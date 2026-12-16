@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "include": [
+    {
+      "language": "ical-fragment-v1",
+      "profile": "rfc5545-eid4271-v1",
+      "text": "DTSTART:20250101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:20250102T090000Z\r\n"
+    }
+  ],
+  "exclude": []
+}

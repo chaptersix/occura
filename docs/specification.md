@@ -52,6 +52,8 @@ search and termination arguments for each supported domain.
 
 ## Open questions and roadmap
 
+The API proposal in the repository (`design/README.md`) explores the query surface, input languages and optional interchange format.
+
 See the [RFC 5545 cases](rfc5545.md) for the verified DST correction and rule bounds.
 
 1. Publish the tested calendar primitives. Keep one crate until distribution
