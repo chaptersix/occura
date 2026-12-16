@@ -19,3 +19,5 @@ jobs:
         working-directory: formal
       - run: lean -DwarningAsError=true Occurrences.lean
         working-directory: formal
+      - run: lean -DwarningAsError=true Series.lean
+        working-directory: formal
