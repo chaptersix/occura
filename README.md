@@ -45,7 +45,8 @@ assert_eq!(plan.between(jan..feb, Limits::default())?.items, [jan]);
 The default recurrence feature requires an allocator. Use
 `--no-default-features` for just the Gregorian functions. Enable `iana`
 for an optional embedded timezone database. See [the engine contract](docs/engine.md)
-for limitations, [testing](docs/testing.md) for model and fuzz tests, and
+for limitations, [the conformance matrix](docs/conformance.md) for coverage,
+[testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
 Rust implementation correspondence remains open.
 

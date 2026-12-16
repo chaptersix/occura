@@ -1,0 +1,33 @@
+# Recurrence conformance and proof matrix
+
+Scope is the development branch's Gregorian recurrence fragment. The
+published alpha predates this work. The [engine contract](engine.md) defines
+the input domain. A row can have tests and a proof about its mathematics
+while Rust correspondence remains open.
+
+| Behavior | Implementation and evidence | Machine-checked scope |
+|---|---|---|
+| Gregorian leap years | [Rust cycle and boundaries](../tests/gregorian.rs) | [Gregorian](../formal/Gregorian.lean) proves the integer and Int32 models for every input. [Anneal](../formal/anneal/LeapCapture.lean) checks six concrete MIR executions. |
+| Civil date and weekday arithmetic | [400-year conversion walk](../tests/recurrence.rs) | [Series](../formal/Series.lean) proves year lengths, day and weekday cycle. No inverse conversion proof. |
+| RECUR grammar and anchor | [Parser and validation](../src/recurrence/rule.rs), [invalid combinations](../tests/periods.rs), [byte fuzzing](../fuzz/fuzz_targets/parse.rs) | No parser proof. Original fragment retained. |
+| WKST, BYWEEKNO | [Paired RFC examples](../tests/periods.rs), [400-year Chrono comparison](../design/properties.rs) for 1, 52, 53, −1 and −53 with Monday start | [Periods](../formal/Periods.lean) proves week alignment, uniqueness, first week and 52/53-week span for any start weekday. |
+| BYYEARDAY, BYMONTHDAY, BYMONTH, BYDAY | [Annual and monthly cases](../tests/periods.rs), [calendar vectors](../tests/recurrence.rs) and [dateutil](../design/differential.rs) | Signed index law only. Date selector composition remains open. |
+| All seven frequencies, BYHOUR, BYMINUTE, BYSECOND | [Subdaily cases](../tests/periods.rs), [dateutil](../design/differential.rs) | Grid successor and product index uniqueness, inversion and order. No proof of expand/limit dispatch. |
+| BYSETPOS | [Monthly property](../design/properties.rs), dense leap year, [structured fuzzing](../design/model.rs) | Finite reference enumeration is sound, complete and strictly ordered given ordered distinct slots. Rust rank selection is not verified. |
+| COUNT, UNTIL | [Calendar and zone cases](../tests/recurrence.rs) and [civil projections](../tests/periods.rs) | Group count upper bound, inclusive cutoff, empty group law, fixed-offset equivalence and changing-offset counterexample. |
+| RDATE, EXDATE, next, matches, between, resume | [Independent model](../design/model.rs), generated set laws | [Occurrences](../formal/Occurrences.lean) proves least witness existence and uniqueness, surviving minimum and range partition. No pagination proof. |
+| Gaps and overlaps | All 25 policy pairs on isolated transitions, clock inversion property, interleaved overlap pages and IANA fixtures | Offset identities and overlap ordering only. No zone lookup proof. |
+
+## How to interpret the evidence
+
+[Testing](testing.md) includes replay instructions. [Verification](verification.md)
+documents pins, assumptions and limitations. RFC examples with a timezone
+converted into UTC-only fixtures check nominal selection independently of DST.
+Real transition tests exercise the optional IANA path separately.
+
+The implementation covers the standard RECUR part names. It does not claim
+complete iCalendar compliance. Unsupported items include VCALENDAR and
+VTIMEZONE components, PERIOD-valued RDATE, mixed time bases, leap seconds,
+quoted parameters, year zero and subdaily DATE rules. The engine evaluates
+start instants only. Recurrence overrides, event duration and scheduling
+actions are outside this fragment.

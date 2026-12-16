@@ -3,7 +3,8 @@
 With [Elan](https://github.com/leanprover/elan) on PATH, enter `formal/` and run
 `lean -DwarningAsError=true Gregorian.lean` and
 `lean -DwarningAsError=true Occurrences.lean` followed by
-`lean -DwarningAsError=true Series.lean`. Only the pinned Lean 4.35.0 standard
+`lean -DwarningAsError=true Series.lean` and
+`lean -DwarningAsError=true Periods.lean`. Only the pinned Lean 4.35.0 standard
 library is required. Warnings (including unfinished proofs) fail the check.
 Run `cargo test --locked` separately for the Rust implementation.
 
@@ -16,6 +17,9 @@ Only the zero tests must agree. The proofs cover all mathematical integers,
 including year zero, and show 400-year periodicity and that the three divisors
 cannot trigger zero-divisor or signed remainder overflow checks. Adding 400
 in the proof does not license adding 400 to a machine integer near its maximum.
+The machineLeap_correct theorem additionally proves the Boolean expression
+using Lean Int32 remainder for every signed 32-bit input. This is a model
+of the Rust expression. The compiled program has separate evidence below.
 
 [Occurrences.lean](../formal/Occurrences.lean) assumes an already resolved
 membership predicate on integer ticks. A later witness guarantees a least
@@ -38,6 +42,12 @@ is over integer indices. The caller must separately enforce a nonnegative
 index and finite schedule bounds. No proof yet links the entire selector,
 timezone provider or pagination implementation to those definitions.
 
+[Periods.lean](../formal/Periods.lean) proves the partition of integer days
+into weeks, week-year lengths, signed rank and product indexing laws, plus
+soundness, completeness and strict ordering for a finite enumeration of
+position-filtered slots. The [matrix](conformance.md) records the premises
+and unverified implementation boundaries.
+
 ## Anneal capture experiment
 
 At [30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99),
@@ -59,12 +69,33 @@ anneal-rustc-capture capture --crate-root src/lib.rs --crate-name occura \
 ```
 
 The run produced capture.json and Captured.lean for scalar Profile v1.
+Re-extracting the body produced identical Captured.lean bytes, SHA-256
+`14745c07b33bd3c2b190fcbd35c561e79d0ce8ceaac259caf51cbe76e19f824b`.
+
 In a scratch copy of Anneal's trusted/lean directory, place Captured.lean
-alongside Trusted and declare Lake libraries Trusted and Captured.
-`lake build Captured` succeeded with Lean 4.35.0. This checks that the
-extracted data type-checks. There is no verification receipt. The remaining
-obligation is to prove normal return and agreement with leapTest on every
-i32 input under the captured MIR semantics. The Result payload used by
+next to Trusted. Copy Anneal's theory/Anneal directory alongside Trusted.
+Use a lakefile.toml with the following library declarations.
+
+```toml
+name = "checkCapture"
+[[lean_lib]]
+name = "Trusted"
+[[lean_lib]]
+name = "Captured"
+[[lean_lib]]
+name = "Anneal"
+```
+
+Run `lake build Captured Anneal.MirWp.Execution` there, followed by
+`lake env lean -DwarningAsError=true /path/to/occura/formal/anneal/LeapCapture.lean`.
+These optional checks require Anneal and are separate from the standard CI job.
+
+[LeapCapture.lean](../formal/anneal/LeapCapture.lean) proved Anneal's Runs
+predicate for six concrete inputs using the captured body with 100 steps of
+fuel. They include the two i32 extremes, −4, 1900, 2000 and 2025. The
+expected Boolean is defined by mathematical divisibility. The remaining
+obligation is verification over every valid input and the complete Anneal
+safety contract. There is no universal receipt. The Result payload used by
 days_in_month needs a separate [Profile v2 assessment](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
 
 ## Trust boundary

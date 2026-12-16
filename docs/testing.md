@@ -26,7 +26,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test differential -- --i
 ```
 
 The last command requires python-dateutil solely as a comparison target.
-It checks 60 UTC rules with 20 occurrences each. CI runs Rust properties
+It checks 105 UTC rules with 20 occurrences each. CI runs Rust properties
 with automatic shrinking and replay. To repeat an exploratory run, set
 PROPTEST_RNG_SEED to a fixed unsigned integer before invoking Cargo.
 
@@ -38,7 +38,7 @@ of a generated range. Its seven pattern families are a sample of the
 supported grammar. It never calls Occura for the reference expansion.
 A separate property inverts a synthetic clock by checking candidate offsets
 against their UTC intervals. It covers literal matching for isolated gaps
-and folds. A third property exercises Unicode parsing and source retention.
+and folds. Additional properties exercise Unicode parsing, source retention and signed monthly positions. A separate test compares ISO week numbers over a full Gregorian cycle.
 
 ## Fuzzing
 

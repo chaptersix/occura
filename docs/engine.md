@@ -19,16 +19,16 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   Instant conversion uses Unix seconds without leap seconds.
-* DAILY, WEEKLY, MONTHLY and YEARLY support INTERVAL, COUNT or inclusive
-  UTC UNTIL, BYMONTH, BYMONTHDAY and BYDAY subject to the
-  [RFC constraints](rfc5545.md). COUNT and UNTIL are mutually exclusive.
-  Weeks start Monday. Signed weekday ordinals refer to the month for monthly
-  rules and yearly rules with BYMONTH, otherwise to the year for yearly rules.
-  Require a synchronized seed. Skip invalid dates without consuming COUNT.
-* No full VCALENDAR, embedded VTIMEZONE, floating or date-only values,
-  mixed zones, subdaily frequency, explicit WKST, BYSETPOS or other BY
-  parts yet. Unknown clauses are rejected. Diagnostics currently identify
-  error classes and reasons without source spans.
+* All seven frequencies, INTERVAL, COUNT or inclusive UNTIL, WKST and the
+  nine BY selectors are supported within the [documented subset](conformance.md).
+  COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
+  Default to Monday week start. Skip invalid Gregorian dates.
+* Floating DATE-TIME uses YYYYMMDDTHHMMSS. DATE uses an explicit VALUE=DATE
+  parameter and YYYYMMDD. Inspect Schedule::basis before compiling.
+  Pass a projection zone to compile_in for either form. DATE projects to
+  local midnight. Missing or repeated projections use the chosen policy.
+  Floating and DATE bounds are compared locally before resolving instants.
+  A TZID must match the supplied zone exactly.
 
 ## Resolution and sets
 
@@ -48,7 +48,7 @@ missing times and emits both branches of overlaps. A custom Policy controls
 gap and overlap independently. Transition snaps to the first instant
 after a gap. Shifts use the actual offset change. Each nominal candidate
 surviving resolution consumes one count, including when it produces two
-instants. A skipped time consumes zero. Apply UNTIL to each branch. Resolve
+instants. A skipped time consumes zero. Apply UTC UNTIL to each branch. Resolve
 explicit dates once, union inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
@@ -66,13 +66,15 @@ are distinct error paths.
   Use resume with the same window and Page.more. The cursor is exclusive.
   Pages hold at most 65,536 results and require a positive cap. A one-item
   lookahead distinguishes more results from an exactly full final page.
-* Queries charge one unit per inspected rule step or explicit addition read
+* Queries charge one unit per visited period, additional candidate in that
+  period, or explicit addition read
   from the compiled set. Compile cost is bounded separately by input limits.
   Insufficient work returns BudgetExceeded without a partial answer.
 * Uncounted rules seek to the window using conservative offset bounds.
-  Unfiltered counted UTC daily and weekly rules also compute rank directly.
+  Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Other counted rules scan from the seed under budget. Monthly, yearly and
-  multi-weekday selection currently inspect civil days. Sparse schedules
+  multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
+  without materializing the full date and clock product. Sparse schedules
   can exhaust the budget. Plans hold no mutable progress between calls.
 * Error policies can fail compilation on explicit dates or the seed. During
   evaluation, speculative candidates wholly beyond the requested window or
