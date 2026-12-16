@@ -174,6 +174,9 @@ impl RRule {
         }
         Ok(r)
     }
+    pub(super) fn weekdays_empty(&self) -> bool {
+        self.weekdays.is_empty()
+    }
     pub(super) fn plain(&self) -> bool {
         self.days.is_empty() && self.weekdays.is_empty() && self.months.is_empty()
     }

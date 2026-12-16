@@ -57,3 +57,213 @@ fn instants() {
         assert!(s.parse::<Instant>().is_err());
     }
 }
+
+fn rule(start: &str, recur: &str) -> Schedule {
+    Schedule::from_rule(t(start), RRule::parse(recur).unwrap()).unwrap()
+}
+fn dates(start: &str, recur: &str, expected: &[&str]) {
+    let s = rule(start, recur);
+    let p = s.compile().unwrap();
+    let window = t(start)..t("99991231T235959Z");
+    let page = p.between(window, Limits::default()).unwrap();
+    assert_eq!(
+        page.items,
+        expected.iter().map(|v| t(v)).collect::<Vec<_>>(),
+        "{recur}"
+    );
+    assert_eq!(page.more, None);
+    for item in &page.items {
+        assert!(p.matches(*item, 100000).unwrap());
+    }
+}
+#[test]
+fn calendar_vectors() {
+    dates(
+        "19970902T130000Z",
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;COUNT=4",
+        &[
+            "19970902T130000Z",
+            "19970904T130000Z",
+            "19970916T130000Z",
+            "19970918T130000Z",
+        ],
+    );
+    dates(
+        "20250131T090000Z",
+        "FREQ=MONTHLY;COUNT=3",
+        &["20250131T090000Z", "20250331T090000Z", "20250531T090000Z"],
+    );
+    dates(
+        "20240229T090000Z",
+        "FREQ=YEARLY;COUNT=3",
+        &["20240229T090000Z", "20280229T090000Z", "20320229T090000Z"],
+    );
+    dates(
+        "20250131T090000Z",
+        "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3",
+        &["20250131T090000Z", "20250228T090000Z", "20250328T090000Z"],
+    );
+    dates(
+        "20250131T090000Z",
+        "FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=3",
+        &["20250131T090000Z", "20250228T090000Z", "20250331T090000Z"],
+    );
+    dates(
+        "20250103T090000Z",
+        "FREQ=YEARLY;BYDAY=1FR;BYMONTH=1,2;COUNT=3",
+        &["20250103T090000Z", "20250207T090000Z", "20260102T090000Z"],
+    );
+    dates(
+        "20250103T090000Z",
+        "FREQ=YEARLY;BYDAY=1FR;COUNT=2",
+        &["20250103T090000Z", "20260102T090000Z"],
+    );
+    dates(
+        "20250101T090000Z",
+        "FREQ=DAILY;INTERVAL=2;UNTIL=20250105T090000Z",
+        &["20250101T090000Z", "20250103T090000Z", "20250105T090000Z"],
+    );
+}
+#[test]
+fn query_laws() {
+    let s=Schedule::parse("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20250102T090000Z,20250105T090000Z\nEXDATE:20250101T090000Z,20250102T090000Z").unwrap();
+    let p = s.compile().unwrap();
+    let (a, b, c, d) = (
+        t("20250101T090000Z"),
+        t("20250103T090000Z"),
+        t("20250105T090000Z"),
+        t("20250106T090000Z"),
+    );
+    assert_eq!(p.next(a, 10), Ok(Next::At(b)));
+    assert_eq!(p.next(c, 10), Ok(Next::Exhausted));
+    assert_eq!(p.matches(a, 10), Ok(false));
+    let limits = Limits { items: 1, work: 20 };
+    assert_eq!(
+        p.between(a..c, limits),
+        Ok(Page {
+            items: vec![b],
+            more: None
+        })
+    );
+    assert_eq!(
+        p.between(a..d, limits),
+        Ok(Page {
+            items: vec![b],
+            more: Some(b)
+        })
+    );
+    assert_eq!(
+        p.resume(a..d, b, limits),
+        Ok(Page {
+            items: vec![c],
+            more: None
+        })
+    );
+    assert!(p.between(d..a, limits).is_err());
+    assert_eq!(p.between(b..b, limits).unwrap().items, vec![]);
+    assert_eq!(
+        Schedule::default().compile().unwrap().next(a, 0),
+        Ok(Next::KnownEmpty)
+    );
+    assert_eq!(
+        Schedule::parse("DTSTART:20250101T090000Z\nEXDATE:20250101T090000Z")
+            .unwrap()
+            .compile()
+            .unwrap()
+            .next(a, 0),
+        Ok(Next::KnownEmpty)
+    );
+}
+#[test]
+fn distant_seek_and_budget() {
+    let a = t("80000101T000000Z");
+    for freq in ["FREQ=DAILY", "FREQ=DAILY;COUNT=4000000"] {
+        let s = rule("00010101T000000Z", freq);
+        let p = s.compile().unwrap();
+        assert_eq!(p.next(a, 1), Ok(Next::At(t("80000102T000000Z"))));
+        assert_eq!(p.next(a, 0), Err(Error::BudgetExceeded));
+        assert_eq!(p.next(t("99991231T235959Z"), 1), Ok(Next::Exhausted));
+    }
+    let s = rule("00010101T000000Z", "FREQ=MONTHLY;COUNT=10000");
+    assert_eq!(s.compile().unwrap().next(a, 3), Err(Error::BudgetExceeded));
+}
+#[test]
+fn zoned_count_and_overlap() {
+    let table = [
+        Transition {
+            at: t("20070311T070000Z"),
+            offset: -14400,
+        },
+        Transition {
+            at: t("20071104T060000Z"),
+            offset: -18000,
+        },
+    ];
+    let z = Zone::new("Test/NY", "2007", -18000, &table).unwrap();
+    let s =
+        Schedule::parse("DTSTART;TZID=Test/NY:20070310T023000\nRRULE:FREQ=DAILY;COUNT=3").unwrap();
+    assert!(matches!(s.compile(), Err(Error::MissingZone)));
+    let a = t("20070310T073000Z");
+    let p = s.compile_in(z, PRE_TRANSITION).unwrap();
+    assert_eq!(p.next(a, 10), Ok(Next::At(t("20070311T073000Z"))));
+    let p = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    assert_eq!(p.next(a, 10), Ok(Next::At(t("20070312T063000Z"))));
+    assert_eq!(
+        p.next(t("20070312T063000Z"), 10),
+        Ok(Next::At(t("20070313T063000Z")))
+    );
+    let s =
+        Schedule::parse("DTSTART;TZID=Test/NY:20071103T013000\nRRULE:FREQ=DAILY;COUNT=2").unwrap();
+    let p = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    let earlier = t("20071104T053000Z");
+    let later = t("20071104T063000Z");
+    assert_eq!(p.next(earlier, 10), Ok(Next::At(later)));
+    assert_eq!(p.next(later, 10), Ok(Next::Exhausted));
+    let s = Schedule::parse(
+        "DTSTART;TZID=Test/NY:20071103T013000\nRRULE:FREQ=DAILY;UNTIL=20071104T053000Z",
+    )
+    .unwrap();
+    assert_eq!(
+        s.compile_in(z, LITERAL_CLOCK).unwrap().next(earlier, 10),
+        Ok(Next::Exhausted)
+    );
+}
+#[cfg(feature = "iana")]
+#[test]
+fn bundled_zones() {
+    for (name, local, first, literal) in [
+        (
+            "America/New_York",
+            "20070311T023000",
+            "20070311T073000Z",
+            None,
+        ),
+        (
+            "Australia/Lord_Howe",
+            "20241006T021500",
+            "20241005T154500Z",
+            None,
+        ),
+        (
+            "America/Los_Angeles",
+            "20201101T013000",
+            "20201101T083000Z",
+            Some("20201101T093000Z"),
+        ),
+        ("Pacific/Apia", "20111230T120000", "20111230T220000Z", None),
+    ] {
+        let z = IanaZone::load(name).unwrap();
+        assert_eq!(z.as_zone().version(), "2026f");
+        let s = Schedule::parse(&format!("DTSTART;TZID={name}:{local}")).unwrap();
+        assert!(s
+            .compile_in(z.as_zone(), PRE_TRANSITION)
+            .unwrap()
+            .matches(t(first), 1)
+            .unwrap());
+        let p = s.compile_in(z.as_zone(), LITERAL_CLOCK).unwrap();
+        assert_eq!(
+            p.next(t(first), 1),
+            Ok(literal.map_or(Next::KnownEmpty, |v| Next::At(t(v))))
+        );
+    }
+}

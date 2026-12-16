@@ -11,6 +11,9 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+      - run: cargo +stable test --locked --no-default-features
+      - run: cargo +stable test --locked --all-features
+      - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo +stable package --locked
       - run: cargo +stable fmt --manifest-path design/Cargo.toml --check
       - run: cargo +stable clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings

@@ -12,3 +12,8 @@ include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/specification.md"
 [features]
 default = ["recurrence"]
 recurrence = []
+iana = ["recurrence", "dep:jiff", "dep:jiff-tzdb"]
+
+[dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["alloc"], optional = true }
+jiff-tzdb = { version = "=1.0.0", optional = true }

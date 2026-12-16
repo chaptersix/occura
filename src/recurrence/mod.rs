@@ -91,13 +91,14 @@ impl Schedule {
                 return Err(Error::Unsupported("mixed time bases"));
             }
             basis = Some(tz);
+            let kind = kind.to_ascii_uppercase();
             for item in value.split(',') {
                 let t = if tz.is_some() {
                     calendar::parse_local(item)?
                 } else {
                     item.parse::<Instant>()?.0
                 };
-                match kind.to_ascii_uppercase().as_str() {
+                match kind.as_str() {
                     "DTSTART" => {
                         if s.start.replace(t).is_some() {
                             return Err(Error::Invalid("duplicate DTSTART"));
@@ -127,3 +128,12 @@ impl Schedule {
         Ok(())
     }
 }
+
+mod query;
+mod resolution;
+mod zone;
+pub use query::{Limits, Next, Page, Plan};
+pub use resolution::{Gap, Overlap, Policy, LITERAL_CLOCK, PRE_TRANSITION};
+#[cfg(feature = "iana")]
+pub use zone::IanaZone;
+pub use zone::{Transition, Zone};

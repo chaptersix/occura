@@ -73,7 +73,7 @@ For a transition at instant T from offset A to B, test both possible UTC
 values for local coordinate L. Keep L−A if strictly before T and L−B if at
 or after T. Two hits are ordered by instant. In a gap, shifting forward by
 B−A yields L−A and shifting backward yields L−B. Snapping to T is distinct.
-[The Rust experiment](resolution.rs) covers an isolated transition using
+[The Rust experiment](../src/recurrence/resolution.rs) covers an isolated transition using
 checked seconds. A real zone provider must validate neighboring transitions
 and data coverage. No host zone or fixed one-hour assumption is needed.
 
