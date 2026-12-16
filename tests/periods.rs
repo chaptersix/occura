@@ -201,3 +201,34 @@ fn matching_types() {
         Ok(Next::At(t("20240102T000000Z")))
     );
 }
+
+#[test]
+fn dense_product_and_limits() {
+    let all = |n| (0..n).map(|i| format!("{i}")).collect::<Vec<_>>().join(",");
+    let s=Schedule::parse(&format!("DTSTART:20240101T000000Z\nRRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={};BYSETPOS=-1,1;COUNT=3",all(24),all(60),all(60))).unwrap();
+    let p = s.compile().unwrap();
+    let jan = t("20240101T000000Z");
+    let dec = t("20241231T235959Z");
+    assert_eq!(p.next(jan, 2), Ok(Next::At(dec)));
+    assert_eq!(p.next(dec, 3), Ok(Next::At(t("20250101T000000Z"))));
+    assert_eq!(p.next(jan, 1), Err(Error::BudgetExceeded));
+}
+#[test]
+fn hourly_overlap_is_sorted_before_paging() {
+    let table = [Transition {
+        at: t("20241103T060000Z"),
+        offset: -18000,
+    }];
+    let z = Zone::new("Test", "1", -14400, &table).unwrap();
+    let s = Schedule::parse(
+        "DTSTART;TZID=Test:20241103T011500\nRRULE:FREQ=HOURLY;BYMINUTE=15,45;COUNT=2",
+    )
+    .unwrap();
+    let p = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    let range = t("20241103T050000Z")..t("20241103T070000Z");
+    let limits = Limits { items: 2, work: 10 };
+    let page = p.between(range.clone(), limits).unwrap();
+    assert_eq!(page.items, [t("20241103T051500Z"), t("20241103T054500Z")]);
+    let rest = p.resume(range, page.more.unwrap(), limits).unwrap();
+    assert_eq!(rest.items, [t("20241103T061500Z"), t("20241103T064500Z")]);
+}

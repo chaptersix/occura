@@ -25,7 +25,11 @@ pub fn check(input: [u8; 12]) {
             while first.month() == (first + Days::new(7)).month() {
                 first += chrono::TimeDelta::days(7)
             }
-            format!("MONTHLY;BYDAY=-1{}", name(first))
+            if size & 128 == 0 {
+                format!("MONTHLY;BYDAY=-1{}", name(first))
+            } else {
+                format!("MONTHLY;BYDAY={};BYSETPOS=-1", name(first))
+            }
         }
         _ => format!("DAILY;BYDAY={},MO", name(first)),
     };

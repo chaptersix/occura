@@ -91,4 +91,27 @@ theorem changing_offset :
     ∃ x y a b : Int, x < y ∧ y-b < x-a := by
   exact ⟨0, 1, 0, 2, by decide⟩
 
+/-- For any week start and either Gregorian year length, consecutive
+    first weeks are exactly 52 or 53 weeks apart. -/
+theorem week_count (wk jan days : Int) (h : days = 365 ∨ days = 366) :
+    let span := start wk (jan+days+3) - start wk (jan+3)
+    span = 52*7 ∨ span = 53*7 := by
+  unfold start
+  omega
+
+/-- Lexicographic order of a flattened date × clock product. -/
+theorem rank_order (i j k l w : Nat) (hj : j < w) (hl : l < w) :
+    i*w+j < k*w+l ↔ (i < k ∨ (i = k ∧ j < l)) := by
+  have step : ∀ a b : Nat, a < b → a*w + w ≤ b*w := by
+    intro a b hab
+    rw [← Nat.succ_mul]
+    exact Nat.mul_le_mul_right w hab
+  rcases Nat.lt_trichotomy i k with h|h|h
+  · have := step i k h
+    omega
+  · subst k
+    omega
+  · have := step k i h
+    omega
+
 end Occura.Periods

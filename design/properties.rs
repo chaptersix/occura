@@ -102,3 +102,45 @@ fn civil_projection_across_leap_day() {
         );
     }
 }
+
+/// Independent ISO oracle over every possible Gregorian year shape.
+#[test]
+fn iso_week_cycle() {
+    use chrono::{Datelike, NaiveDate};
+    let start = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap();
+    let end = NaiveDate::from_ymd_opt(2400, 1, 1).unwrap();
+    let days: Vec<_> = start.iter_days().take_while(|d| *d < end).collect();
+    for wk in [1, 52, 53, -1, -53] {
+        let expected: Vec<_> = days
+            .iter()
+            .copied()
+            .filter(|d| {
+                let iso = d.iso_week();
+                let n = NaiveDate::from_ymd_opt(iso.year(), 12, 28)
+                    .unwrap()
+                    .iso_week()
+                    .week() as i32;
+                iso.week() as i32 == if wk > 0 { wk } else { n + 1 + wk }
+            })
+            .map(tstamp)
+            .collect();
+        let s = Schedule::parse(&format!(
+            "DTSTART:{}\nRRULE:FREQ=YEARLY;BYWEEKNO={wk}",
+            expected[0]
+        ))
+        .unwrap();
+        let got = s
+            .compile()
+            .unwrap()
+            .between(
+                tstamp(start)..tstamp(end),
+                Limits {
+                    work: 10000,
+                    items: 5000,
+                },
+            )
+            .unwrap();
+        assert_eq!(got.more, None);
+        assert_eq!(got.items, expected, "week {wk}");
+    }
+}

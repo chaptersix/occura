@@ -26,4 +26,15 @@ theorem safe_divisor (y d : Int) (hd : d = 4 ∨ d = 100 ∨ d = 400) :
     d ≠ 0 ∧ ¬ (y = -2147483648 ∧ d = -1) := by
   omega
 
+
+/-- Signed machine-width arithmetic, compared to mathematical divisibility. -/
+def machineLeap (y : Int32) : Bool :=
+  y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+theorem machineLeap_correct (y : Int32) : machineLeap y = true ↔ leap y.toInt := by
+  rw [← leapTest_correct]
+  simp only [machineLeap, leapTest, Bool.and_eq_true, Bool.or_eq_true,
+    beq_iff_eq, bne_iff_ne, ne_eq, ← Int32.toInt_inj, Int32.toInt_mod]
+  rfl
+
 end Occura.Gregorian
