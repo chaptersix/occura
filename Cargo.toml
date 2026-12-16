@@ -8,3 +8,7 @@ repository = "https://github.com/chaptersix/occura"
 keywords = ["calendar", "gregorian", "date", "scheduling"]
 categories = ["date-and-time", "no-std"]
 include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/specification.md", "docs/rfc5545.md", "docs/verification.md", "formal/*.lean"]
+
+[features]
+default = ["recurrence"]
+recurrence = []

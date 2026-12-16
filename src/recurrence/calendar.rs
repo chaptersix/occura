@@ -1,0 +1,112 @@
+use super::Error;
+use crate::{days_in_month, is_valid_date};
+use core::{fmt, str::FromStr};
+
+pub(super) const DAY: i64 = 86400;
+pub(super) const fn jan(y: i32) -> i64 {
+    let n = y as i64 - 1;
+    365 * n + n / 4 - n / 100 + n / 400
+}
+pub(super) const END: i64 = jan(10000) * DAY;
+const EPOCH: i64 = jan(1970) * DAY;
+
+/// Whole UTC seconds within Gregorian years 0001 through 9999.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub struct Instant(pub(super) i64);
+impl Instant {
+    pub fn from_unix(seconds: i64) -> Result<Self, Error> {
+        seconds
+            .checked_add(EPOCH)
+            .filter(|s| (0..END).contains(s))
+            .map(Self)
+            .ok_or(Error::OutOfRange)
+    }
+    pub fn unix_seconds(self) -> i64 {
+        self.0 - EPOCH
+    }
+}
+impl FromStr for Instant {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self, Error> {
+        parse_local(
+            s.strip_suffix(['Z', 'z'])
+                .ok_or(Error::Unsupported("expected UTC"))?,
+        )
+        .map(Self)
+    }
+}
+impl fmt::Display for Instant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Date { y, m, d, .. } = date(self.0 / DAY);
+        write!(
+            f,
+            "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+            self.0 % DAY / 3600,
+            self.0 % 3600 / 60,
+            self.0 % 60
+        )
+    }
+}
+pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
+    if s.len() != 15
+        || !s.bytes().enumerate().all(|(i, c)| {
+            if i == 8 {
+                matches!(c, b'T' | b't')
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
+        return Err(Error::Invalid("expected YYYYMMDDTHHMMSS"));
+    }
+    let num = |a, b| s[a..b].parse::<u8>().unwrap();
+    let (y, m, d) = (s[..4].parse::<i32>().unwrap(), num(4, 6), num(6, 8));
+    let (h, min, sec) = (num(9, 11), num(11, 13), num(13, 15));
+    if sec == 60 {
+        return Err(Error::Unsupported("leap second"));
+    }
+    if y == 0 || !is_valid_date(y, m, d) || h >= 24 || min >= 60 || sec >= 60 {
+        return Err(Error::Invalid("date or time"));
+    }
+    let days = jan(y)
+        + (1..m)
+            .map(|i| i64::from(days_in_month(y, i).unwrap()))
+            .sum::<i64>()
+        + i64::from(d)
+        - 1;
+    Ok(days * DAY + i64::from(h) * 3600 + i64::from(min) * 60 + i64::from(sec))
+}
+#[derive(Clone, Copy)]
+pub(super) struct Date {
+    pub y: i32,
+    pub m: u8,
+    pub d: u8,
+    pub day: i64,
+}
+pub(super) fn date(day: i64) -> Date {
+    debug_assert!((0..jan(10000)).contains(&day));
+    let (mut y, mut hi) = (1, 10000);
+    while hi - y > 1 {
+        let mid = (y + hi) / 2;
+        if jan(mid) <= day {
+            y = mid
+        } else {
+            hi = mid
+        }
+    }
+    let mut d = day - jan(y) + 1;
+    let mut m = 1;
+    loop {
+        let len = i64::from(days_in_month(y, m).unwrap());
+        if d <= len {
+            return Date {
+                y,
+                m,
+                d: d as u8,
+                day,
+            };
+        }
+        d -= len;
+        m += 1;
+    }
+}
