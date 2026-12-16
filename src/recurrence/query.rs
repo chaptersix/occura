@@ -4,6 +4,7 @@ use super::{
     zone::hits,
     Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
 };
+use super::{rule::Until, Basis};
 use alloc::{collections::BTreeSet, vec::Vec};
 use core::ops::Range;
 
@@ -47,13 +48,15 @@ pub struct Plan<'a> {
 impl Schedule {
     /// Compile a UTC fragment. Use compile_in for a TZID fragment.
     pub fn compile(&self) -> Result<Plan<'_>, Error> {
-        if self.zone.is_some() {
+        if self.basis != Basis::Utc {
             return Err(Error::MissingZone);
         }
         Plan::new(self, None, PRE_TRANSITION)
     }
     pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
-        if self.zone.as_deref() != Some(zone.name()) {
+        if matches!(self.basis, Basis::Utc)
+            || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
+        {
             return Err(Error::MissingZone);
         }
         Plan::new(self, Some(zone), policy)
@@ -73,7 +76,7 @@ impl<'a> Plan<'a> {
         if let Some(start) = s.start {
             let first = hits(zone, policy, start)?;
             if let Some(r) = &s.rule {
-                if let (Some(end), Some(t)) = (r.until, first[0]) {
+                if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
                     if end.0 < t {
                         return Err(Error::Invalid("UNTIL before DTSTART"));
                     }
@@ -158,7 +161,11 @@ impl<'a> Plan<'a> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
         };
-        let stop = rule.until.map_or(hi, |t| hi.min(t.0 + 1));
+        let (stop, local_stop) = match rule.until {
+            Some(Until::Utc(t)) => (hi.min(t.0 + 1), END),
+            Some(Until::Date(t) | Until::Floating(t)) => (hi, t + 1),
+            None => (hi, END),
+        };
         if lo >= stop {
             return Ok(out);
         }
@@ -183,7 +190,7 @@ impl<'a> Plan<'a> {
             }
         };
         'periods: while let Some(period) = grid.period(index) {
-            if used >= limit || period.start - max >= cutoff(&out) {
+            if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
             index += 1;
@@ -193,7 +200,7 @@ impl<'a> Plan<'a> {
             };
             for (i, local) in product.iter().enumerate() {
                 let upper = cutoff(&out);
-                if used >= limit || local - max >= upper {
+                if local >= local_stop || used >= limit || local - max >= upper {
                     break 'periods;
                 }
                 if i > 0 {

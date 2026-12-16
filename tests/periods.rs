@@ -154,3 +154,50 @@ fn grammar() {
     )
     .is_err());
 }
+
+#[test]
+fn civil_bounds() {
+    let east = Zone::new("east", "test", 7200, &[]).unwrap();
+    let west = Zone::new("west", "test", -18000, &[]).unwrap();
+    let s =
+        Schedule::parse("DTSTART:20250227T090000\nRRULE:FREQ=DAILY;UNTIL=20250301T090000").unwrap();
+    assert!(matches!(s.compile(), Err(Error::MissingZone)));
+    for (z, last) in [(east, "20250301T070000Z"), (west, "20250301T140000Z")] {
+        let p = s.compile_in(z, PRE_TRANSITION).unwrap();
+        assert_eq!(p.matches(t(last), 20), Ok(true));
+        assert_eq!(p.next(t(last), 20), Ok(Next::Exhausted));
+    }
+    let s=Schedule::parse("DTSTART;VALUE=DATE:20240228\nRRULE:FREQ=DAILY;UNTIL=20240301\nEXDATE;VALUE=DATE:20240229\nRDATE;VALUE=DATE:20240302").unwrap();
+    assert!(matches!(s.compile(), Err(Error::MissingZone)));
+    let p = s.compile_in(east, PRE_TRANSITION).unwrap();
+    let first = t("20240227T220000Z");
+    assert_eq!(p.next(first, 20), Ok(Next::At(t("20240229T220000Z"))));
+    assert_eq!(
+        p.next(t("20240229T220000Z"), 20),
+        Ok(Next::At(t("20240301T220000Z")))
+    );
+}
+#[test]
+fn matching_types() {
+    for bad in [
+        "DTSTART:20240101T000000\nRRULE:FREQ=DAILY;UNTIL=20240102T000000Z",
+        "DTSTART:20240101T000000Z\nRRULE:FREQ=DAILY;UNTIL=20240102",
+        "DTSTART;TZID=Test:20240101T000000\nRRULE:FREQ=DAILY;UNTIL=20240102T000000",
+        "DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;UNTIL=20240102T000000",
+        "DTSTART;VALUE=DATE;TZID=Test:20240101",
+        "DTSTART;TZID=Test:20240101T000000Z",
+        "DTSTART:20240101T000000Z\nRDATE;VALUE=DATE:20240102",
+    ] {
+        assert!(Schedule::parse(bad).is_err(), "{bad}");
+    }
+    // RFC 5545 §3.3.10 tells readers to ignore clock selectors on DATE.
+    let d =
+        Schedule::parse("DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;COUNT=2;BYHOUR=12").unwrap();
+    let z = Zone::new("fixed", "v1", 0, &[]).unwrap();
+    assert_eq!(
+        d.compile_in(z, PRE_TRANSITION)
+            .unwrap()
+            .next(t("20240101T000000Z"), 5),
+        Ok(Next::At(t("20240102T000000Z")))
+    );
+}

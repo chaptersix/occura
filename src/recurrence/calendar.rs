@@ -110,3 +110,10 @@ pub(super) fn date(day: i64) -> Date {
         m += 1;
     }
 }
+
+pub(super) fn parse_date(s: &str) -> Result<i64, Error> {
+    if s.len() != 8 {
+        return Err(Error::Invalid("expected YYYYMMDD"));
+    }
+    parse_local(&alloc::format!("{s}T000000"))
+}

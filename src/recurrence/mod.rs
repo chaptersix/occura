@@ -26,18 +26,31 @@ impl fmt::Display for Error {
 }
 impl core::error::Error for Error {}
 
+/// Time basis as supplied. Civil inputs require an explicit projection zone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Basis {
+    #[default]
+    Utc,
+    Zoned(String),
+    Floating,
+    Date,
+}
+
 /// Preserves the source separately from validated selectors. An empty
 /// fragment is Occura's explicit empty set.
 #[derive(Debug, Clone, Default)]
 pub struct Schedule {
     source: String,
-    zone: Option<String>,
+    basis: Basis,
     start: Option<i64>,
     rule: Option<RRule>,
     additions: Vec<i64>,
     exceptions: Vec<i64>,
 }
 impl Schedule {
+    pub fn basis(&self) -> &Basis {
+        &self.basis
+    }
     pub fn source(&self) -> &str {
         &self.source
     }
@@ -45,7 +58,7 @@ impl Schedule {
         self.rule.as_ref()
     }
     pub fn from_rule(start: Instant, rule: RRule) -> Result<Self, Error> {
-        let s = Self {
+        let mut s = Self {
             source: alloc::format!("DTSTART:{start}\r\nRRULE:{}\r\n", rule.source()),
             start: Some(start.0),
             rule: Some(rule),
@@ -76,29 +89,47 @@ impl Schedule {
                 s.rule = Some(RRule::parse(value)?);
                 continue;
             }
-            let (kind, tz) = if let Some((k, p)) = name.split_once(';') {
-                let (key, id) = p.split_once('=').ok_or(Error::Invalid("parameter"))?;
-                if !key.eq_ignore_ascii_case("TZID") || id.contains([';', '"']) {
-                    return Err(Error::Unsupported("parameter"));
-                }
+            let mut fields = name.split(';');
+            let kind = fields.next().unwrap().to_ascii_uppercase();
+            let mut tz = None;
+            let mut is_date = None;
+            for field in fields {
+                let (key, id) = field.split_once('=').ok_or(Error::Invalid("parameter"))?;
                 if id.is_empty() {
-                    return Err(Error::Invalid("empty TZID"));
+                    return Err(Error::Invalid("empty parameter"));
                 }
-                (k, Some(id))
-            } else {
-                (name, None)
-            };
-            if basis.is_some_and(|prev| prev != tz) {
-                return Err(Error::Unsupported("mixed time bases"));
+                match key.to_ascii_uppercase().as_str() {
+                    "VALUE" if is_date.is_none() => {
+                        is_date = Some(match id.to_ascii_uppercase().as_str() {
+                            "DATE" => true,
+                            "DATE-TIME" => false,
+                            _ => return Err(Error::Unsupported("value type")),
+                        })
+                    }
+                    "TZID" if tz.is_none() => {
+                        if id.contains('"') {
+                            return Err(Error::Unsupported("quoted zone"));
+                        }
+                        tz = Some(id)
+                    }
+                    "TZID" | "VALUE" => return Err(Error::Invalid("duplicate parameter")),
+                    _ => return Err(Error::Unsupported("parameter")),
+                }
             }
-            basis = Some(tz);
-            let kind = kind.to_ascii_uppercase();
             for item in value.split(',') {
-                let t = if tz.is_some() {
-                    calendar::parse_local(item)?
-                } else {
-                    item.parse::<Instant>()?.0
+                let (ty, t) = match (is_date.unwrap_or(false), tz, item.ends_with(['Z', 'z'])) {
+                    (true, None, false) => (Basis::Date, calendar::parse_date(item)?),
+                    (false, Some(id), false) => {
+                        (Basis::Zoned(id.into()), calendar::parse_local(item)?)
+                    }
+                    (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
+                    (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
+                    _ => return Err(Error::Invalid("date parameters")),
                 };
+                if basis.as_ref().is_some_and(|old| *old != ty) {
+                    return Err(Error::Unsupported("mixed time bases"));
+                }
+                basis = Some(ty);
                 match kind.as_str() {
                     "DTSTART" => {
                         if s.start.replace(t).is_some() {
@@ -111,18 +142,16 @@ impl Schedule {
                 }
             }
         }
-        s.zone = basis.flatten().map(String::from);
+        s.basis = basis.unwrap_or_default();
         s.validate()?;
         Ok(s)
     }
-    fn validate(&self) -> Result<(), Error> {
+    fn validate(&mut self) -> Result<(), Error> {
         let start = self.start.ok_or(Error::Invalid("missing DTSTART"))?;
-        if let Some(rule) = &self.rule {
+        if let Some(rule) = &mut self.rule {
+            rule.bind(&self.basis, start)?;
             if !rule.synchronized(start) {
                 return Err(Error::Invalid("DTSTART does not match rule"));
-            }
-            if self.zone.is_none() && rule.until.is_some_and(|end| end.0 < start) {
-                return Err(Error::Invalid("UNTIL before DTSTART"));
             }
         }
         Ok(())

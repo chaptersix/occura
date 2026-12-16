@@ -22,7 +22,7 @@ enum Part {
     Frequency(Freq),
     Interval(u32),
     Count(u32),
-    Until(Instant),
+    Until(Until),
     Months(Vec<i8>),
     MonthDays(Vec<i8>),
     Weekdays(Vec<(i8, i8)>),
@@ -42,7 +42,7 @@ pub struct RRule {
     pub(super) freq: Freq,
     pub(super) interval: u32,
     pub(super) count: Option<u32>,
-    pub(super) until: Option<Instant>,
+    pub(super) until: Option<Until>,
     months: Vec<i8>,
     days: Vec<i8>,
     weekdays: Vec<(i8, i8)>,
@@ -129,7 +129,7 @@ fn syntax(text: &str) -> Result<Vec<Part>, Error> {
             }),
             "INTERVAL" => Part::Interval(positive(v)?),
             "COUNT" => Part::Count(positive(v)?),
-            "UNTIL" => Part::Until(v.parse()?),
+            "UNTIL" => Part::Until(Until::parse(v)?),
             "BYMONTH" => Part::Months(list(v, |x| number(x, 12, false))?),
             "BYMONTHDAY" => Part::MonthDays(list(v, |x| number(x, 31, true))?),
             "BYDAY" => Part::Weekdays(list(v, weekday)?),
@@ -325,4 +325,51 @@ fn clock(s: &str, max: u8) -> Result<u8, Error> {
         return Err(Error::Unsupported("leap second"));
     }
     Ok(n)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Until {
+    Utc(Instant),
+    Floating(i64),
+    Date(i64),
+}
+impl Until {
+    fn parse(s: &str) -> Result<Self, Error> {
+        if s.ends_with('Z') {
+            Ok(Self::Utc(s.parse()?))
+        } else if s.len() == 8 {
+            Ok(Self::Date(super::calendar::parse_date(s)?))
+        } else {
+            Ok(Self::Floating(super::calendar::parse_local(s)?))
+        }
+    }
+}
+impl RRule {
+    pub(super) fn bind(&mut self, basis: &super::Basis, start: i64) -> Result<(), Error> {
+        use super::Basis;
+        if let Some(bound) = self.until {
+            let end = match (basis, bound) {
+                (Basis::Utc, Until::Utc(t)) => Some(t.0),
+                (Basis::Zoned(_), Until::Utc(_)) => None,
+                (Basis::Floating, Until::Floating(t)) | (Basis::Date, Until::Date(t)) => Some(t),
+                _ => return Err(Error::Invalid("UNTIL type does not match DTSTART")),
+            };
+            if end.is_some_and(|t| t < start) {
+                return Err(Error::Invalid("UNTIL before DTSTART"));
+            }
+        }
+        if matches!(basis, Basis::Date) {
+            if matches!(self.freq, Secondly | Minutely | Hourly) {
+                return Err(Error::Unsupported("subdaily DATE"));
+            }
+            // RFC 5545 section 3.3.10 requires readers to ignore these.
+            self.hours.clear();
+            self.minutes.clear();
+            self.seconds.clear();
+            if !self.positions.is_empty() && self.plain() {
+                return Err(Error::Invalid("BYSETPOS without date selector"));
+            }
+        }
+        Ok(())
+    }
 }

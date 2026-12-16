@@ -57,4 +57,38 @@ theorem rank_unique (i j k l w : Nat) (hj : j < w) (hl : l < w)
   subst k
   exact ⟨rfl, Nat.add_left_cancel h⟩
 
+
+/-- Reference enumeration from already ordered, distinct candidate slots.
+    Positions are evaluated before any window or exclusion filter. -/
+def enumerate (n : Nat) (ps : List Int) (lo hi : Nat) (excluded : Nat → Bool) :=
+  (List.range n).filter fun (i : Nat) =>
+    (ps.isEmpty || ps.any fun p => index p n == (i : Int)) &&
+    decide (lo ≤ i ∧ i < hi) && !excluded i
+
+theorem sound_complete (n : Nat) (ps : List Int) (lo hi i : Nat) (e : Nat → Bool) :
+    i ∈ enumerate n ps lo hi e ↔
+      i < n ∧ (ps = [] ∨ ∃ p ∈ ps, selects p i ((n : Int)-1-i)) ∧
+      lo ≤ i ∧ i < hi ∧ e i = false := by
+  simp only [enumerate, List.mem_filter, List.mem_range, Bool.and_eq_true,
+    Bool.or_eq_true, List.isEmpty_iff, List.any_eq_true, beq_iff_eq,
+    decide_eq_true_eq, Bool.not_eq_true']
+  by_cases h : i < n
+  · have eq : ∀ p, index p n = i ↔ selects p i ((n : Int)-1-i) :=
+      fun p => rank_iff p i n (by omega)
+    simp only [eq, and_assoc]
+  · simp [h]
+
+theorem strict (n : Nat) (ps : List Int) (lo hi : Nat) (e : Nat → Bool) :
+    (enumerate n ps lo hi e).Pairwise (· < ·) := by
+  exact List.pairwise_lt_range.filter _
+
+/-- A civil bound is tested before projection. A fixed offset can be
+    translated to UTC, but a later offset need not give the same test. -/
+theorem fixed_offset (localTime bound offset : Int) :
+    localTime ≤ bound ↔ localTime-offset ≤ bound-offset := by omega
+
+theorem changing_offset :
+    ∃ x y a b : Int, x < y ∧ y-b < x-a := by
+  exact ⟨0, 1, 0, 2, by decide⟩
+
 end Occura.Periods

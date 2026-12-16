@@ -72,3 +72,33 @@ proptest! {
 fn tstamp(d: chrono::NaiveDate) -> Instant {
     Instant::from_unix(d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()).unwrap()
 }
+
+#[test]
+fn civil_projection_across_leap_day() {
+    let s =
+        Schedule::parse("DTSTART;VALUE=DATE:20240227\nRRULE:FREQ=DAILY;UNTIL=20240302").unwrap();
+    for offset in [-36000, 0, 20700, 43200] {
+        let z = Zone::new("Test", "fixed", offset, &[]).unwrap();
+        let p = s.compile_in(z, PRE_TRANSITION).unwrap();
+        let a = chrono::NaiveDate::from_ymd_opt(2024, 2, 27).unwrap();
+        let b = chrono::NaiveDate::from_ymd_opt(2024, 3, 2).unwrap();
+        let stamps: Vec<_> = a
+            .iter_days()
+            .take_while(|d| *d <= b)
+            .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() - i64::from(offset))
+            .collect();
+        let page = p
+            .between(
+                "20240225T000000Z".parse().unwrap().."20240305T000000Z".parse().unwrap(),
+                Limits::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|t| t.unix_seconds())
+                .collect::<Vec<_>>(),
+            stamps
+        );
+    }
+}
