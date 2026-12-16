@@ -21,3 +21,5 @@ jobs:
         working-directory: formal
       - run: lean -DwarningAsError=true Series.lean
         working-directory: formal
+      - run: lean -DwarningAsError=true Periods.lean
+        working-directory: formal
