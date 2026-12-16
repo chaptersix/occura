@@ -360,3 +360,25 @@ fn sparse_and_adversarial() {
         Err(Error::Invalid(_))
     ));
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn a_future_gap_must_not_hide_an_earlier_hit() {
+    let schedule =
+        Schedule::parse("DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY").unwrap();
+    let ny = IanaZone::load("America/New_York").unwrap();
+    let policy = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Earlier,
+    };
+    let plan = schedule.compile_in(ny.as_zone(), policy).unwrap();
+    let before = t("20240309T070000Z");
+    let first = t("20240309T073000Z");
+    assert_eq!(plan.next(before, 10), Ok(Next::At(first)));
+    assert_eq!(plan.matches(first, 10), Ok(true));
+    assert_eq!(plan.next(first, 10), Err(Error::MissingTime));
+    assert_eq!(
+        plan.next(t("20240310T090000Z"), 10),
+        Ok(Next::At(t("20240311T063000Z")))
+    );
+}

@@ -189,7 +189,13 @@ impl<'a> Plan<'a> {
             }
             charge()?;
             if rule.selects(anchor, date(local / DAY)) {
-                let pair = hits(self.zone, self.policy, local)?;
+                let lower = if rule.count.is_some() { i64::MIN } else { lo };
+                let upper = if out.len() == cap {
+                    stop.min(*out.last().unwrap())
+                } else {
+                    stop
+                };
+                let pair = super::zone::relevant_hits(self.zone, self.policy, local, lower..upper)?;
                 if pair[0].is_some() {
                     used += 1
                 }

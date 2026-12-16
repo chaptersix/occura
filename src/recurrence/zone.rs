@@ -71,10 +71,10 @@ impl<'a> Zone<'a> {
     pub fn name(&self) -> &str {
         self.name
     }
-    pub(super) fn resolve(self, local: i64, policy: Policy) -> Result<Hits, Error> {
+    fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
         if let Some(zone) = self.iana {
-            return apply(policy, zone.mapping(local)?);
+            return zone.mapping(local);
         }
         // Every possible UTC image lies within one day of the nominal coordinate.
         let i = self.changes.partition_point(|t| t.at.0 <= local - DAY);
@@ -88,7 +88,7 @@ impl<'a> Zone<'a> {
         } else {
             Mapping::Unique(local - i64::from(old))
         };
-        apply(policy, mapping)
+        Ok(mapping)
     }
 }
 fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
@@ -104,10 +104,32 @@ pub(super) fn hits(
     policy: Policy,
     local: i64,
 ) -> Result<[Option<i64>; 2], Error> {
-    let h = match zone {
-        Some(z) => z.resolve(local, policy)?,
-        None => Hits::One(local),
+    relevant_hits(zone, policy, local, i64::MIN..i64::MAX)
+}
+
+pub(super) fn relevant_hits(
+    zone: Option<Zone<'_>>,
+    policy: Policy,
+    local: i64,
+    needed: core::ops::Range<i64>,
+) -> Result<[Option<i64>; 2], Error> {
+    let mapping = match zone {
+        Some(z) => z.mapping(local)?,
+        None => Mapping::Unique(local),
     };
+    // Conservative seek bounds can bring unrelated gaps and folds into view.
+    // Only apply the policy when a possible image can affect the answer.
+    let (first, last) = match mapping {
+        Mapping::Unique(t) => (t, t),
+        Mapping::Gap {
+            backward, forward, ..
+        } => (backward, forward),
+        Mapping::Overlap { earlier, later } => (earlier, later),
+    };
+    if last < needed.start || first >= needed.end {
+        return Ok([None, None]);
+    }
+    let h = apply(policy, mapping)?;
     let pair = match h {
         Hits::One(a) => [Some(a), None],
         Hits::Two(a, b) => [Some(a), Some(b)],
