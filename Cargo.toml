@@ -1,0 +1,10 @@
+[package]
+name = "occura"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "Apache-2.0"
+description = "Proleptic Gregorian calendar utilities for deterministic scheduling and recurrence computation"
+repository = "https://github.com/chaptersix/occura"
+keywords = ["calendar", "gregorian", "date", "scheduling"]
+categories = ["date-and-time", "no-std"]
+include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/specification.md"]
