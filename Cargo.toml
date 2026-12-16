@@ -7,4 +7,4 @@ description = "Proleptic Gregorian calendar utilities for deterministic scheduli
 repository = "https://github.com/chaptersix/occura"
 keywords = ["calendar", "gregorian", "date", "scheduling"]
 categories = ["date-and-time", "no-std"]
-include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/specification.md"]
+include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/specification.md", "docs/rfc5545.md", "docs/verification.md", "formal/*.lean"]

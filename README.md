@@ -22,7 +22,9 @@ The proleptic Gregorian calendar applies today's leap-year rule even before
 ## Development status
 
 Version 0.1.0-alpha.1 contains three tested calendar functions. The API may
-change. Recurrence rules, timezone resolution and formal proofs are future work.
+change. Recurrence rules and timezone resolution are future work. The independent
+[Lean model](https://github.com/chaptersix/occura/blob/main/docs/verification.md)
+checks selected mathematical properties. Rust correspondence remains open.
 See the [mathematical model and roadmap](https://github.com/chaptersix/occura/blob/main/docs/specification.md).
 
 Run `cargo test` to check the examples and calendar invariants.
