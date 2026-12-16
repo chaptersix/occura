@@ -35,15 +35,20 @@ for audit. A future cache key also needs the exact policy and data versions.
 3. Parse decoded text verbatim. Preserve case, line endings, escapes within
    the language and parameter order. Diagnostics refer to decoded source bytes.
    Preserve original envelope bytes separately if transport fidelity matters.
-4. Apply [language validation](languages.md). The iCalendar fixture subset
-   accepts UTC only. All cron entries must name a zone and immutable IANA
-   release. Validate existence against the supplied data. Missing versions
-   fail explicitly. Reject embedded timezone directives in this draft.
-5. Resolve each source's own rules and exceptions before outer union and
-   subtraction. The explicit profile requires independent gap and overlap
-   choices. Shift by the actual gap duration. The Temporal calendar profile
-   skips gaps and emits both overlaps. It covers literal calendar matching
-   only. It does not promise full server compatibility.
+4. Apply [language validation](languages.md). For iCalendar and JSCalendar,
+   preserve the zone in the original text. Strict profiles use that zone.
+   The UTC iCalendar example needs no zone data. Named zones require a
+   matching pinned tzdb at semantic validation. This draft requires a pin
+   for every JSCalendar source. Cron always requires zone and tzdb.
+   Reject embedded cron timezone directives. In explicit mode the envelope
+   zone must agree with embedded named zones. Reject conflicting zones,
+   multiple-zone inputs, UTC-only overrides and implicit floating projections.
+   These constraints require source parsing beyond JSON Schema.
+5. Apply [clock policies](editors.md) per source. Standard and compatibility
+   profiles reject gap and overlap overrides. The opt-in explicit-v1 profile
+   requires both fields and preserves the selected language's grammar. The
+   Temporal profile covers only literal calendar matching. Resolve each
+   source's own exceptions before outer union and subtraction.
 
 Schema checks alone cannot validate a rule, zone, or budget. The example
 should yield Jan 1 and 3, 2025 at 09:00Z. That result is a future semantic

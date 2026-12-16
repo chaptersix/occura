@@ -20,20 +20,28 @@
       "additionalProperties": false,
       "required": ["language", "profile", "text"],
       "properties": {
-        "language": {"enum": ["ical-fragment-v1", "cronie-five-v1", "quartz-v1", "temporal-cron-v1"]},
-        "profile": {"enum": ["rfc5545-eid4271-v1", "temporal-calendar-v1", "explicit-v1"]},
+        "language": {"enum": ["ical-fragment-v1", "jscalendar-v1", "cronie-five-v1", "quartz-v1", "temporal-cron-v1"]},
+        "profile": {"enum": ["rfc5545-eid4271-v1", "rfc8984-v1", "temporal-calendar-v1", "explicit-v1"]},
         "text": {"type": "string", "minLength": 1, "maxLength": 65536},
         "zone": {"type": "string", "minLength": 1, "maxLength": 255},
         "tzdb": {"type": "string", "pattern": "^[0-9]{4}[a-z]+$"},
-        "gap": {"enum": ["skip", "shift-forward", "shift-backward", "error"]},
+        "gap": {"enum": ["skip", "shift-forward", "shift-backward", "transition", "error"]},
         "overlap": {"enum": ["earlier", "later", "both", "skip", "error"]}
       },
       "oneOf": [
         {
           "properties": {
+            "language": {"const": "jscalendar-v1"},
+            "profile": {"const": "rfc8984-v1"},
+            "gap": false, "overlap": false, "zone": false
+          },
+          "required": ["tzdb"]
+        },
+        {
+          "properties": {
             "language": {"const": "ical-fragment-v1"},
             "profile": {"const": "rfc5545-eid4271-v1"},
-            "gap": false, "overlap": false, "zone": false, "tzdb": false
+            "gap": false, "overlap": false, "zone": false
           }
         },
         {
@@ -46,7 +54,7 @@
         },
         {
           "properties": {
-            "language": {"enum": ["cronie-five-v1", "quartz-v1"]},
+            "language": {"enum": ["ical-fragment-v1", "jscalendar-v1", "cronie-five-v1", "quartz-v1", "temporal-cron-v1"]},
             "profile": {"const": "explicit-v1"}
           },
           "required": ["zone", "tzdb", "gap", "overlap"]

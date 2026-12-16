@@ -5,10 +5,12 @@ plan. Use an optional versioned JSON document to exchange original schedules.
 Consume Temporal's existing protobuf messages in an adapter. No new protobuf
 schema, RPC service, global clock, or runtime dependency is required.
 
+The [editor and DST proposal](editors.md) covers visual authoring, lossless edits and shared clock policies.
+
 The [survey](survey.md) explains why. The [language contracts](languages.md)
 describe what each adapter must preserve. The [wire proposal](wire.md)
 defines a small interchange experiment. This is design work outside the
-published crate. Only the explicit-instant example below runs today.
+published crate. The runnable experiments cover explicit instants, wire structure and isolated zone transitions.
 
 ## Caller experience
 
@@ -77,9 +79,7 @@ item, and deliberately does no parsing. It chooses no production data structure.
 Compare with [the predicate model](../formal/Occurrences.lean).
 
 ```sh
-rustc --edition=2021 --test design/prototype.rs -o target-prototype
-./target-prototype && rm target-prototype
-python3 design/check_wire.py  # requires Python 3 and jsonschema 4.18+
+cargo test --locked --manifest-path design/Cargo.toml
 ```
 
 ## Cross-language boundary

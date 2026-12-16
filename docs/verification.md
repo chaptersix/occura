@@ -1,7 +1,8 @@
 # Phase 1 verification report
 
-Run `./formal/check.sh` from the repository root with [Elan](https://github.com/leanprover/elan)
-on PATH. The script enters the pinned Lean 4.35.0 directory. Only the standard
+With [Elan](https://github.com/leanprover/elan) on PATH, enter `formal/` and run
+`lean -DwarningAsError=true Gregorian.lean` and
+`lean -DwarningAsError=true Occurrences.lean`. Only the pinned Lean 4.35.0 standard
 library is required. Warnings (including unfinished proofs) fail the check.
 Run `cargo test --locked` separately for the Rust implementation.
 

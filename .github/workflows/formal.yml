@@ -15,4 +15,7 @@ jobs:
           tar xzf elan.tar.gz
           ./elan-init -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - run: ./formal/check.sh
+      - run: lean -DwarningAsError=true Gregorian.lean
+        working-directory: formal
+      - run: lean -DwarningAsError=true Occurrences.lean
+        working-directory: formal

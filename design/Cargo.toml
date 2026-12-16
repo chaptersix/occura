@@ -1,0 +1,23 @@
+[package]
+name = "occura-design"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autotests = false
+
+[[test]]
+name = "prototype"
+path = "prototype.rs"
+
+[[test]]
+name = "wire"
+path = "wire.rs"
+
+[[test]]
+name = "resolution"
+path = "resolution.rs"
+
+[dev-dependencies]
+jsonschema = { version = "0.33", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
