@@ -48,7 +48,9 @@ missing times and emits both branches of overlaps. A custom Policy controls
 gap and overlap independently. Transition snaps to the first instant
 after a gap. Shifts use the actual offset change. Each nominal candidate
 surviving resolution consumes one count, including when it produces two
-instants. A skipped time consumes zero. Apply UTC UNTIL to each branch. Resolve
+instants. A skipped time consumes zero. Count in nominal order before query
+filtering, even when a shift maps a later candidate to an earlier instant.
+Apply UTC UNTIL to each branch. Resolve
 explicit dates once, union inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.

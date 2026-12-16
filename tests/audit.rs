@@ -1,0 +1,153 @@
+#![cfg(feature = "recurrence")]
+use occura::recurrence::*;
+fn t(s: &str) -> Instant {
+    s.parse().unwrap()
+}
+
+#[test]
+fn count_precedes_query_clipping_even_when_local_candidates_reverse() {
+    // 01:45 is the only counted candidate. At 02:00 the clock jumps to
+    // 03:00, so the *uncounted* second candidate would map to 01:00 UTC.
+    let changes = [Transition {
+        at: t("20240310T020000Z"),
+        offset: 3600,
+    }];
+    let z = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let s = Schedule::parse(
+        "DTSTART;TZID=Test:20240310T014500\nRRULE:FREQ=MINUTELY;INTERVAL=15;COUNT=1",
+    )
+    .unwrap();
+    let p = s
+        .compile_in(
+            z,
+            Policy {
+                gap: Gap::ShiftBackward,
+                overlap: Overlap::Both,
+            },
+        )
+        .unwrap();
+    let start = t("20240310T000000Z");
+    let bad = t("20240310T010000Z");
+    let real = t("20240310T014500Z");
+    assert_eq!(p.next(start, 100), Ok(Next::At(real)));
+    assert_eq!(p.matches(bad, 100), Ok(false));
+    assert!(p
+        .between(start..real, Limits::default())
+        .unwrap()
+        .items
+        .is_empty());
+}
+
+// Invert the piecewise clock without using Occura's mapping or policy code.
+// The transition is at Unix second zero. Each value is relative to that instant.
+fn oracle(local: i64, old: i64, new: i64, policy: Policy) -> Vec<i64> {
+    let mut utc: Vec<_> = [local - old, local - new]
+        .into_iter()
+        .filter(|&u| u + if u < 0 { old } else { new } == local)
+        .collect();
+    utc.sort_unstable();
+    match utc.len() {
+        0 => match policy.gap {
+            Gap::ShiftBackward => vec![local - (new - old) - old],
+            Gap::ShiftForward => vec![local + (new - old) - new],
+            Gap::Transition => vec![0],
+            Gap::Skip => vec![],
+            Gap::Error => unreachable!(),
+        },
+        1 => utc,
+        _ => match policy.overlap {
+            Overlap::Both => utc,
+            Overlap::Earlier => vec![utc[0]],
+            Overlap::Later => vec![utc[1]],
+            Overlap::Skip => vec![],
+            Overlap::Error => unreachable!(),
+        },
+    }
+}
+fn instant(s: i64) -> Instant {
+    Instant::from_unix(s).unwrap()
+}
+fn label(s: i64) -> String {
+    instant(s).to_string().trim_end_matches('Z').into()
+}
+
+#[test]
+fn counted_clock_against_full_expansion() {
+    for width in [1800, 3600, 7200] {
+        for (old, new) in [(0, width), (width, 0)] {
+            let changes = [Transition {
+                at: instant(0),
+                offset: new as i32,
+            }];
+            let zone = Zone::new("Test", "1", old as i32, &changes).unwrap();
+            for gap in [
+                Gap::Skip,
+                Gap::ShiftBackward,
+                Gap::ShiftForward,
+                Gap::Transition,
+            ] {
+                for overlap in [
+                    Overlap::Skip,
+                    Overlap::Earlier,
+                    Overlap::Later,
+                    Overlap::Both,
+                ] {
+                    let policy = Policy { gap, overlap };
+                    for count in 1..=10 {
+                        let src = format!(
+                            "DTSTART;TZID=Test:{}\n\
+                             RRULE:FREQ=MINUTELY;INTERVAL=15;COUNT={count}\n\
+                             RDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+                            label(-900),
+                            label(1350),
+                            label(900)
+                        );
+                        let schedule = Schedule::parse(&src).unwrap();
+                        let plan = schedule.compile_in(zone, policy).unwrap();
+                        let map = |l| oracle(l, old, new, policy);
+                        let mut full: Vec<_> = (0..30)
+                            .map(|n| map((n - 1) * 900))
+                            .filter(|v| !v.is_empty())
+                            .take(count)
+                            .flatten()
+                            .chain(map(1350))
+                            .filter(|s| !map(900).contains(s))
+                            .collect();
+                        full.sort_unstable();
+                        full.dedup();
+                        let context = (old, new, policy, count);
+                        for q in (-9000..=10800).step_by(450) {
+                            assert_eq!(
+                                plan.matches(instant(q), 100),
+                                Ok(full.contains(&q)),
+                                "{context:?} {q}"
+                            );
+                            let next = full
+                                .iter()
+                                .find(|&&v| v > q)
+                                .map_or(Next::Exhausted, |&v| Next::At(instant(v)));
+                            assert_eq!(plan.next(instant(q), 100), Ok(next), "{context:?} {q}");
+                        }
+                        let limits = Limits {
+                            work: 100,
+                            items: 2,
+                        };
+                        let window = instant(-9000)..instant(20000);
+                        let mut page = plan.between(window.clone(), limits).unwrap();
+                        let mut result = page.items;
+                        while let Some(cursor) = page.more {
+                            assert!(result.len() < full.len());
+                            page = plan.resume(window.clone(), cursor, limits).unwrap();
+                            result.extend(page.items);
+                        }
+                        assert_eq!(
+                            result,
+                            full.into_iter().map(instant).collect::<Vec<_>>(),
+                            "{context:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

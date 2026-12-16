@@ -104,7 +104,12 @@ pub(super) fn hits(
     policy: Policy,
     local: i64,
 ) -> Result<[Option<i64>; 2], Error> {
-    relevant_hits(zone, policy, local, i64::MIN..i64::MAX)
+    relevant_hits(zone, policy, local, i64::MIN..i64::MAX).map(|r| r.hits)
+}
+
+pub(super) struct Candidate {
+    pub hits: [Option<i64>; 2],
+    pub consumes: bool,
 }
 
 pub(super) fn relevant_hits(
@@ -112,13 +117,13 @@ pub(super) fn relevant_hits(
     policy: Policy,
     local: i64,
     needed: core::ops::Range<i64>,
-) -> Result<[Option<i64>; 2], Error> {
+) -> Result<Candidate, Error> {
     let mapping = match zone {
         Some(z) => z.mapping(local)?,
         None => Mapping::Unique(local),
     };
     // Conservative seek bounds can bring unrelated gaps and folds into view.
-    // Only apply the policy when a possible image can affect the answer.
+    // A nonempty group consumes COUNT even when the query cannot see it.
     let (first, last) = match mapping {
         Mapping::Unique(t) => (t, t),
         Mapping::Gap {
@@ -127,7 +132,10 @@ pub(super) fn relevant_hits(
         Mapping::Overlap { earlier, later } => (earlier, later),
     };
     if last < needed.start || first >= needed.end {
-        return Ok([None, None]);
+        return Ok(Candidate {
+            hits: [None, None],
+            consumes: matches!(policy.resolve(mapping), Ok(Hits::One(_) | Hits::Two(_, _))),
+        });
     }
     let h = apply(policy, mapping)?;
     let pair = match h {
@@ -138,7 +146,10 @@ pub(super) fn relevant_hits(
     if pair.iter().flatten().any(|v| !(0..END).contains(v)) {
         return Err(Error::OutOfRange);
     }
-    Ok(pair)
+    Ok(Candidate {
+        hits: pair,
+        consumes: pair[0].is_some(),
+    })
 }
 
 /// Optional bundled IANA adapter. No filesystem, host clock or implicit zone.

@@ -210,11 +210,12 @@ impl<'a> Plan<'a> {
                     continue;
                 }
                 let from = if rule.count.is_some() { i64::MIN } else { lo };
-                let pair = super::zone::relevant_hits(self.zone, self.policy, local, from..upper)?;
-                if pair[0].is_some() {
+                let candidate =
+                    super::zone::relevant_hits(self.zone, self.policy, local, from..upper)?;
+                if candidate.consumes {
                     used += 1
                 }
-                for t in pair.into_iter().flatten() {
+                for t in candidate.hits.into_iter().flatten() {
                     if t >= lo && t < stop && !self.removed.contains(&t) {
                         out.insert(t);
                         if out.len() > cap {

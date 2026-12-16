@@ -62,4 +62,35 @@ theorem overlap_order (l a b t : Int) (old : l-a < t) (new : t ≤ l-b) :
 
 theorem shift_gap (l a b : Int) : l + (b-a) - b = l-a := by omega
 
+/-- A counted stream consumes one slot per nonempty group, even when
+    all of its hits are rejected by the observer. -/
+def scan (keep : Int → Bool) : List (List Int) → Nat → List Int
+  | [], _ => []
+  | [] :: rest, n => scan keep rest n
+  | (_ :: _) :: _, 0 => []
+  | (t :: ts) :: rest, n+1 => ((t :: ts).filter keep) ++ scan keep rest n
+
+theorem scan_exact (keep : Int → Bool) (gs : List (List Int)) (n : Nat) :
+    scan keep gs n =
+      (((gs.filter (fun g => !g.isEmpty)).take n).flatten.filter keep) := by
+  induction gs generalizing n with
+  | nil => simp [scan]
+  | cons g gs ih =>
+    cases g with
+    | nil => simp [scan, ih]
+    | cons t ts =>
+      cases n <;> simp [scan, ih, List.filter_cons, List.filter_append, -List.filter_flatten] <;>
+        split <;> simp_all
+
+theorem bounded_observation (keep : Int → Bool) (gs : List (List Int)) (n : Nat) (u : Int) :
+    scan keep (gs.map (fun g => g.filter (· ≤ u))) n =
+    (bounded gs u n).flatten.filter keep := by
+  rw [scan_exact]
+  rfl
+
+/-- Filtering out a group before counting changes the answer on reordered hits. -/
+theorem clipping_counterexample :
+    scan (· < 2) [[2], [1]] 1 = [] ∧
+    scan (· < 2) [[2].filter (· < 2), [1].filter (· < 2)] 1 = [1] := by decide
+
 end Occura.Series
