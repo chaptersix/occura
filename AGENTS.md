@@ -11,3 +11,9 @@ See [verification](docs/verification.md) for the Lean checks.
 
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
+
+For recurrence changes, start with an example or property that fails on the
+current implementation. Check the expected result against the relevant profile.
+Keep the smallest counterexample as a regression. Extend the independent
+model for new semantics before updating the evaluator. See docs/testing.md
+for shrink, replay, differential and fuzz commands.
