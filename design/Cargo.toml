@@ -18,3 +18,8 @@ path = "wire.rs"
 jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+occura = { path = ".." }
+
+[[test]]
+name = "differential"
+path = "differential.rs"

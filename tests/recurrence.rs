@@ -267,3 +267,96 @@ fn bundled_zones() {
         );
     }
 }
+
+/// An independent chronological walk checks the date conversion pair
+/// against conventional month lengths for an entire Gregorian cycle.
+#[test]
+fn cycle_roundtrip() {
+    let mut seconds = t("18000101T000000Z").unix_seconds();
+    for year in 1800..2200 {
+        for month in 1..=12 {
+            for day in 1..=occura::days_in_month(year, month).unwrap() {
+                let value = format!("{year:04}{month:02}{day:02}T000000Z");
+                assert_eq!(Instant::from_unix(seconds).unwrap().to_string(), value);
+                assert_eq!(t(&value).unix_seconds(), seconds);
+                seconds += 86400;
+            }
+        }
+    }
+    assert_eq!(seconds, t("22000101T000000Z").unix_seconds());
+}
+
+#[test]
+fn generated_set_laws() {
+    let start = t("20240101T080000Z");
+    for frequency in ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
+        for interval in [1, 2, 5] {
+            for by in ["", ";BYDAY=MO,FR", ";BYMONTH=1,2,3"] {
+                let text=format!("DTSTART:{start}\nRRULE:FREQ={frequency};INTERVAL={interval};COUNT=12{by}\nEXDATE:{start}\nRDATE:20240103T080000Z");
+                let s = Schedule::parse(&text).unwrap();
+                let p = s.compile().unwrap();
+                let end = t("20260101T080000Z");
+                let all = p.between(start..end, Limits::default()).unwrap();
+                assert!(all.more.is_none());
+                let mut a = start;
+                for &hit in &all.items {
+                    assert!(hit > a && hit < end);
+                    assert_eq!(p.next(a, 10000), Ok(Next::At(hit)));
+                    assert_eq!(p.matches(hit, 10000), Ok(true));
+                    a = hit;
+                }
+                for n in [1, 2, 5] {
+                    let limits = Limits {
+                        items: n,
+                        work: 10000,
+                    };
+                    let mut page = p.between(start..end, limits).unwrap();
+                    let mut found = page.items;
+                    while let Some(cursor) = page.more {
+                        assert!(found.len() < all.items.len());
+                        page = p.resume(start..end, cursor, limits).unwrap();
+                        found.extend(page.items);
+                    }
+                    assert_eq!(all.items, found);
+                }
+            }
+        }
+    }
+}
+#[test]
+fn sparse_and_adversarial() {
+    let p = rule("20240101T000000Z", "FREQ=DAILY;INTERVAL=2147483647");
+    assert_eq!(
+        p.compile().unwrap().next(t("20240101T000000Z"), 1),
+        Ok(Next::Exhausted)
+    );
+    let s = rule("20240101T000000Z", "FREQ=DAILY");
+    let plan = s.compile().unwrap();
+    let range = t("20240101T000000Z")..t("20240104T000000Z");
+    assert_eq!(
+        plan.between(range.clone(), Limits { items: 1, work: 1 }),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(
+        plan.between(
+            range,
+            Limits {
+                items: usize::MAX,
+                work: 1
+            }
+        ),
+        Err(Error::InputLimit)
+    );
+    assert!(matches!(
+        Zone::new(
+            "X",
+            "v1",
+            0,
+            &[Transition {
+                at: t("20240101T000000Z"),
+                offset: 0
+            }; 2]
+        ),
+        Err(Error::Invalid(_))
+    ));
+}

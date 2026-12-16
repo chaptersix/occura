@@ -430,10 +430,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "occura"
+version = "0.1.0-alpha.1"
+
+[[package]]
 name = "occura-design"
 version = "0.0.0"
 dependencies = [
  "jsonschema",
+ "occura",
  "serde",
  "serde_json",
 ]
