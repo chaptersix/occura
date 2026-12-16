@@ -3,7 +3,7 @@
 *Time, formally defined.*
 
 Occura provides deterministic Gregorian calendar arithmetic in Rust. This
-alpha works without the standard library, allocation or dependencies.
+calendar API works without the standard library, allocation or dependencies.
 
 ```rust
 use occura::{days_in_month, is_leap_year, is_valid_date, CalendarError};
@@ -19,14 +19,34 @@ The proleptic Gregorian calendar applies today's leap-year rule even before
 1582. Years span the full signed 32-bit range, with year 0 representing
 1 BCE and year −1 representing 2 BCE. Months and days start at 1.
 
-## Development status
+## Recurrence preview
 
-Version 0.1.0-alpha.1 contains three tested calendar functions. The API may
-change. Recurrence rules and timezone resolution are future work. The independent
-[Lean model](https://github.com/chaptersix/occura/blob/main/docs/verification.md)
-checks selected mathematical properties. Rust correspondence remains open.
-See the [mathematical model and roadmap](https://github.com/chaptersix/occura/blob/main/docs/specification.md).
+The development branch adds an experimental RFC 5545 subset. The published
+0.1.0-alpha.1 release contains only the Gregorian utilities above.
 
-Run `cargo test` to check the examples and calendar invariants.
+```rust
+# #[cfg(feature = "recurrence")]
+# {
+use occura::recurrence::{Schedule, Next, Limits};
+
+let schedule = Schedule::parse(
+    "DTSTART:20250131T090000Z\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3\r\n"
+)?;
+let plan = schedule.compile()?;
+let jan = "20250131T090000Z".parse()?;
+let feb = "20250228T090000Z".parse()?;
+assert_eq!(plan.next(jan, 100)?, Next::At(feb));
+assert!(plan.matches(feb, 100)?);
+assert_eq!(plan.between(jan..feb, Limits::default())?.items, [jan]);
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The default recurrence feature requires an allocator. Use
+`--no-default-features` for just the Gregorian functions. Enable `iana`
+for an optional embedded timezone database. See [the engine contract](docs/engine.md)
+for limitations, [testing](docs/testing.md) for model and fuzz tests, and
+[verification](docs/verification.md) for the exact scope of the proofs.
+Rust implementation correspondence remains open.
 
 Licensed under Apache-2.0.

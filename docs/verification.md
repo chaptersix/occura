@@ -1,8 +1,9 @@
-# Phase 1 verification report
+# Verification report
 
 With [Elan](https://github.com/leanprover/elan) on PATH, enter `formal/` and run
 `lean -DwarningAsError=true Gregorian.lean` and
-`lean -DwarningAsError=true Occurrences.lean`. Only the pinned Lean 4.35.0 standard
+`lean -DwarningAsError=true Occurrences.lean` followed by
+`lean -DwarningAsError=true Series.lean`. Only the pinned Lean 4.35.0 standard
 library is required. Warnings (including unfinished proofs) fail the check.
 Run `cargo test --locked` separately for the Rust implementation.
 
@@ -29,28 +30,42 @@ procedure nor a way to decide exhaustion within a budget. A finite machine
 domain, timezone mapping, actual RRULE expansion and output list ordering
 remain separate obligations.
 
-## Anneal feasibility
+[Series.lean](../formal/Series.lean) proves year lengths from the integer
+January index, the exact 400-year day and weekday cycle, bounds on grouped
+COUNT and inclusive UNTIL, skipping empty groups, the least strict successor
+on a regular grid, and isolated gap and overlap identities. The grid lemma
+is over integer indices. The caller must separately enforce a nonnegative
+index and finite schedule bounds. No proof yet links the entire selector,
+timezone provider or pagination implementation to those definitions.
 
-Reviewed [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
-and its [profile card](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
-The checkout pins Lean 4.35.0 and lists Rust 1.100.0 and nightly-2026-09-30
-in `ci/pins/rust-toolchains.toml`. The following is a feasibility review,
-without an Anneal verification run or receipt.
+## Anneal capture experiment
 
-With rustc 1.100.1, run `cargo rustc --locked --lib -- --emit=mir` and inspect
-the generated `*.mir` below target/debug. The is_leap_year body uses i32,
-Boolean comparisons, branches, three Rem operations and panic guards. These
-are promising for scalar Profile v1. The profile lists the necessary operations,
-but successful lowering of this const function still needs demonstration.
-days_in_month returns a Result with a payload error, and is_valid_date calls
-it. These need a separate assessment under experimental Profile v2, where
-the upstream correspondence claims are more limited. Preserve the public API.
+At [30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99),
+the alpha setup command reported no pinned omnibus archive. Building the
+extractor against the general CI nightly failed. The actual compiler pin in
+`trusted/toolchain-epoch-lock.json` is nightly-2026-05-31, rustc f8a08b688.
+Using this toolchain with rustc-dev and llvm-tools-preview, building
+`cargo +nightly-2026-05-31 build --locked -p anneal-rustc-capture` succeeded.
 
-Next experiment: use the pinned extractor on the actual is_leap_year body,
-relate its signed input to the integer model, prove normal return and equality
-to leapTest for every i32, and inspect the receipt for unsupported paths or
-assumptions. Reject a result that assumes away negative years or panic paths.
-Keep Anneal outside required CI until that experiment is reproducible.
+On Linux x86-64, put that binary on PATH, set SYSROOT to the output of
+`rustc +nightly-2026-05-31 --print sysroot`, and include its lib directory
+in LD_LIBRARY_PATH. Run in Occura with a new output directory.
+
+```sh
+anneal-rustc-capture capture --crate-root src/lib.rs --crate-name occura \
+  --target x86_64-unknown-linux-gnu --sysroot "$SYSROOT" --out-dir ../leap-mir \
+  --source-file src/lib.rs --source-file README.md --select is_leap_year \
+  --edition 2021 --overflow-checks
+```
+
+The run produced capture.json and Captured.lean for scalar Profile v1.
+In a scratch copy of Anneal's trusted/lean directory, place Captured.lean
+alongside Trusted and declare Lake libraries Trusted and Captured.
+`lake build Captured` succeeded with Lean 4.35.0. This checks that the
+extracted data type-checks. There is no verification receipt. The remaining
+obligation is to prove normal return and agreement with leapTest on every
+i32 input under the captured MIR semantics. The Result payload used by
+days_in_month needs a separate [Profile v2 assessment](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
 
 ## Trust boundary
 
