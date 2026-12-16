@@ -27,7 +27,7 @@ fn parsing() {
         assert!(matches!(RRule::parse(bad), Err(Error::Invalid(_))), "{bad}");
     }
     assert!(matches!(
-        RRule::parse("FREQ=DAILY;BYHOUR=9"),
+        RRule::parse("FREQ=DAILY;X-UNKNOWN=9"),
         Err(Error::Unsupported(_))
     ));
     assert!(Schedule::parse("DTSTART:20250101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO").is_err());

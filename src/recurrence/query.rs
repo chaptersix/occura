@@ -1,6 +1,6 @@
 use super::{
     calendar::{date, DAY, END},
-    rule::Freq,
+    period::Grid,
     zone::hits,
     Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
 };
@@ -164,38 +164,46 @@ impl<'a> Plan<'a> {
         }
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
         let anchor = date(seed / DAY);
-        let stride = match rule.freq {
-            Freq::Daily => DAY * i64::from(rule.interval),
-            Freq::Weekly if rule.weekdays_empty() => 7 * DAY * i64::from(rule.interval),
-            _ => DAY,
-        };
-        // A grid without filtering has a closed-form rank. With no COUNT
-        // we need only membership, so any rule can start at the query window.
-        let ranked =
-            self.zone.is_none() && rule.plain() && matches!(rule.freq, Freq::Daily | Freq::Weekly);
-        let skip = if rule.count.is_none() || ranked {
-            (lo + min - seed).max(0).div_euclid(stride)
-                + i64::from((lo + min - seed).max(0) % stride != 0)
-        } else {
+        let grid = Grid::new(rule, seed);
+        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        let mut index = if ranked {
+            grid.first_grid_hit(seed, lo)
+        } else if rule.count.is_some() {
             0
+        } else {
+            grid.seek(lo + min)
         };
-        let mut local = seed + skip * stride;
-        let mut used = if ranked { skip } else { 0 };
-        while local < END && local - max < stop && used < i64::from(rule.count.unwrap_or(u32::MAX))
-        {
-            // Even an earlier overlap branch cannot precede this lower bound.
-            if out.len() == cap && out.last().is_some_and(|&last| local - max >= last) {
+        let mut used = if ranked { index } else { 0 };
+        let limit = rule.count.map_or(i64::MAX, i64::from);
+        let cutoff = |out: &BTreeSet<i64>| {
+            if out.len() == cap {
+                stop.min(*out.last().unwrap())
+            } else {
+                stop
+            }
+        };
+        'periods: while let Some(period) = grid.period(index) {
+            if used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
+            index += 1;
             charge()?;
-            if rule.selects(anchor, date(local / DAY)) {
-                let lower = if rule.count.is_some() { i64::MIN } else { lo };
-                let upper = if out.len() == cap {
-                    stop.min(*out.last().unwrap())
-                } else {
-                    stop
-                };
-                let pair = super::zone::relevant_hits(self.zone, self.policy, local, lower..upper)?;
+            let Some(product) = rule.product(seed, anchor, period) else {
+                continue;
+            };
+            for (i, local) in product.iter().enumerate() {
+                let upper = cutoff(&out);
+                if used >= limit || local - max >= upper {
+                    break 'periods;
+                }
+                if i > 0 {
+                    charge()?
+                }
+                if local < seed {
+                    continue;
+                }
+                let from = if rule.count.is_some() { i64::MIN } else { lo };
+                let pair = super::zone::relevant_hits(self.zone, self.policy, local, from..upper)?;
                 if pair[0].is_some() {
                     used += 1
                 }
@@ -208,7 +216,6 @@ impl<'a> Plan<'a> {
                     }
                 }
             }
-            local += stride;
         }
         Ok(out)
     }

@@ -17,6 +17,18 @@ for case in sys.argv[1:]:
     let mut cases = Vec::new();
     for (seed, pattern) in [
         ("19970902", "DAILY"),
+        ("19970902", "SECONDLY"),
+        ("19970902", "MINUTELY;BYSECOND=0,45"),
+        ("19970902", "HOURLY;BYMINUTE=0,30"),
+        (
+            "19970902",
+            "DAILY;BYHOUR=9,16;BYMINUTE=0,20,40;BYSETPOS=1,-1",
+        ),
+        ("19970805", "WEEKLY;WKST=SU;BYDAY=TU,SU"),
+        ("19970904", "MONTHLY;BYDAY=TU,WE,TH;BYSETPOS=3"),
+        ("19970929", "MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-2"),
+        ("20240101", "YEARLY;BYYEARDAY=1,-1"),
+        ("20240101", "YEARLY;BYWEEKNO=1;BYDAY=MO"),
         ("19970902", "DAILY;BYDAY=TU,TH"),
         ("19970902", "WEEKLY;BYDAY=MO,TU,SA"),
         ("19970902", "WEEKLY"),

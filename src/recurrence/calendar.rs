@@ -5,7 +5,7 @@ use core::{fmt, str::FromStr};
 pub(super) const DAY: i64 = 86400;
 pub(super) const fn jan(y: i32) -> i64 {
     let n = y as i64 - 1;
-    365 * n + n / 4 - n / 100 + n / 400
+    365 * n + n.div_euclid(4) - n.div_euclid(100) + n.div_euclid(400)
 }
 pub(super) const END: i64 = jan(10000) * DAY;
 const EPOCH: i64 = jan(1970) * DAY;

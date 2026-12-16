@@ -7,6 +7,9 @@ use alloc::{string::String, vec::Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Freq {
+    Secondly,
+    Minutely,
+    Hourly,
     Daily,
     Weekly,
     Monthly,
@@ -23,6 +26,13 @@ enum Part {
     Months(Vec<i8>),
     MonthDays(Vec<i8>),
     Weekdays(Vec<(i8, i8)>),
+    Hours(Vec<u8>),
+    Minutes(Vec<u8>),
+    Seconds(Vec<u8>),
+    YearDays(Vec<i16>),
+    Weeks(Vec<i8>),
+    Positions(Vec<i16>),
+    WeekStart(i8),
 }
 
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
@@ -36,6 +46,13 @@ pub struct RRule {
     months: Vec<i8>,
     days: Vec<i8>,
     weekdays: Vec<(i8, i8)>,
+    pub(super) hours: Vec<u8>,
+    pub(super) minutes: Vec<u8>,
+    pub(super) seconds: Vec<u8>,
+    year_days: Vec<i16>,
+    weeks: Vec<i8>,
+    pub(super) positions: Vec<i16>,
+    pub(super) wkst: i8,
 }
 
 fn positive(raw: &str) -> Result<u32, Error> {
@@ -105,7 +122,9 @@ fn syntax(text: &str) -> Result<Vec<Part>, Error> {
                 "WEEKLY" => Weekly,
                 "MONTHLY" => Monthly,
                 "YEARLY" => Yearly,
-                "HOURLY" | "MINUTELY" | "SECONDLY" => return Err(Error::Unsupported("frequency")),
+                "SECONDLY" => Secondly,
+                "MINUTELY" => Minutely,
+                "HOURLY" => Hourly,
                 _ => return Err(Error::Invalid("frequency")),
             }),
             "INTERVAL" => Part::Interval(positive(v)?),
@@ -114,6 +133,14 @@ fn syntax(text: &str) -> Result<Vec<Part>, Error> {
             "BYMONTH" => Part::Months(list(v, |x| number(x, 12, false))?),
             "BYMONTHDAY" => Part::MonthDays(list(v, |x| number(x, 31, true))?),
             "BYDAY" => Part::Weekdays(list(v, weekday)?),
+            "BYHOUR" => Part::Hours(list(v, |x| clock(x, 23))?),
+            "BYMINUTE" => Part::Minutes(list(v, |x| clock(x, 59))?),
+            "BYSECOND" => Part::Seconds(list(v, |x| clock(x, 60))?),
+            "BYWEEKNO" => Part::Weeks(list(v, |x| number(x, 53, true))?),
+            "BYYEARDAY" => Part::YearDays(list(v, ordinal)?),
+            "BYSETPOS" => Part::Positions(list(v, ordinal)?),
+            "WKST" if v.len() == 2 => Part::WeekStart(weekday(v)?.1),
+            "WKST" => return Err(Error::Invalid("week start")),
             _ => return Err(Error::Unsupported("rule part")),
         };
         if parts
@@ -151,6 +178,13 @@ impl RRule {
             months: Vec::new(),
             days: Vec::new(),
             weekdays: Vec::new(),
+            hours: Vec::new(),
+            minutes: Vec::new(),
+            seconds: Vec::new(),
+            weeks: Vec::new(),
+            year_days: Vec::new(),
+            positions: Vec::new(),
+            wkst: 0,
         };
         for p in parts {
             match p {
@@ -161,6 +195,13 @@ impl RRule {
                 Part::Months(m) => r.months = m,
                 Part::MonthDays(d) => r.days = d,
                 Part::Weekdays(w) => r.weekdays = w,
+                Part::Hours(v) => r.hours = v,
+                Part::Minutes(v) => r.minutes = v,
+                Part::Seconds(v) => r.seconds = v,
+                Part::YearDays(v) => r.year_days = v,
+                Part::Weeks(v) => r.weeks = v,
+                Part::Positions(v) => r.positions = v,
+                Part::WeekStart(v) => r.wkst = v,
             }
         }
         if r.until.is_some() && r.count.is_some() {
@@ -169,29 +210,63 @@ impl RRule {
         if freq == Weekly && !r.days.is_empty() {
             return Err(Error::Invalid("weekly BYMONTHDAY"));
         }
-        if matches!(freq, Daily | Weekly) && r.weekdays.iter().any(|(n, _)| *n != 0) {
+        if (!matches!(freq, Monthly | Yearly) || !r.weeks.is_empty())
+            && r.weekdays.iter().any(|(n, _)| *n != 0)
+        {
             return Err(Error::Invalid("ordinal BYDAY"));
+        }
+        if freq != Yearly && !r.weeks.is_empty() {
+            return Err(Error::Invalid("BYWEEKNO requires YEARLY"));
+        }
+        if matches!(freq, Daily | Weekly | Monthly) && !r.year_days.is_empty() {
+            return Err(Error::Invalid("BYYEARDAY frequency"));
+        }
+        if !r.positions.is_empty() && r.plain() {
+            return Err(Error::Invalid("BYSETPOS requires another BY part"));
         }
         Ok(r)
     }
-    pub(super) fn weekdays_empty(&self) -> bool {
-        self.weekdays.is_empty()
-    }
     pub(super) fn plain(&self) -> bool {
-        self.days.is_empty() && self.weekdays.is_empty() && self.months.is_empty()
+        self.days.is_empty()
+            && self.weekdays.is_empty()
+            && self.months.is_empty()
+            && self.year_days.is_empty()
+            && self.weeks.is_empty()
+            && self.hours.is_empty()
+            && self.minutes.is_empty()
+            && self.seconds.is_empty()
     }
+
+    // Period alignment is handled before applying any date selectors.
     pub(super) fn selects(&self, a: Date, b: Date) -> bool {
-        let distance = match self.freq {
-            Daily => b.day - a.day,
-            Weekly => b.day / 7 - a.day / 7,
-            Monthly => i64::from(12 * (b.y - a.y) + i32::from(b.m) - i32::from(a.m)),
-            Yearly => i64::from(b.y - a.y),
-        };
-        if distance % i64::from(self.interval) != 0 {
-            return false;
-        }
         if !self.months.is_empty() && !self.months.contains(&(b.m as i8)) {
             return false;
+        }
+        if !self.year_days.is_empty() {
+            let forward = (b.day - jan(b.y) + 1) as i16;
+            let back = (b.day - jan(b.y + 1)) as i16;
+            if self.year_days.binary_search(&forward).is_err()
+                && self.year_days.binary_search(&back).is_err()
+            {
+                return false;
+            }
+        }
+        if !self.weeks.is_empty() {
+            let first = |year| self.week(jan(year) + 3);
+            // The fourth day of a week determines its week-year.
+            let week = self.week(b.day);
+            let year = if week < first(b.y) {
+                b.y - 1
+            } else if week >= first(b.y + 1) {
+                b.y + 1
+            } else {
+                b.y
+            };
+            let forward = ((week - first(year)) / 7 + 1) as i8;
+            let back = ((week - first(year + 1)) / 7) as i8;
+            if !self.weeks.contains(&forward) && !self.weeks.contains(&back) {
+                return false;
+            }
         }
         let len = days_in_month(b.y, b.m).unwrap() as i8;
         let d = b.d as i8;
@@ -202,7 +277,11 @@ impl RRule {
             if self.freq == Weekly {
                 return a.day % 7 == b.day % 7;
             }
-            if matches!(self.freq, Monthly | Yearly) && self.days.is_empty() {
+            if matches!(self.freq, Monthly | Yearly)
+                && self.days.is_empty()
+                && self.year_days.is_empty()
+                && self.weeks.is_empty()
+            {
                 return a.d == b.d
                     && (self.freq == Monthly || !self.months.is_empty() || a.m == b.m);
             }
@@ -218,4 +297,32 @@ impl RRule {
             .iter()
             .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
     }
+    pub(super) fn week(&self, d: i64) -> i64 {
+        d - (d - i64::from(self.wkst)).rem_euclid(7)
+    }
+}
+
+fn ordinal(s: &str) -> Result<i16, Error> {
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    if digits.len() > 3 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Invalid("ordinal syntax"));
+    }
+    s.parse()
+        .ok()
+        .filter(|n| *n != 0 && (-366..=366).contains(n))
+        .ok_or(Error::Invalid("ordinal range"))
+}
+fn clock(s: &str, max: u8) -> Result<u8, Error> {
+    if s.len() > 2 || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Invalid("clock selector syntax"));
+    }
+    let n = s
+        .parse::<u8>()
+        .ok()
+        .filter(|&n| n <= max)
+        .ok_or(Error::Invalid("clock selector range"))?;
+    if n == 60 {
+        return Err(Error::Unsupported("leap second"));
+    }
+    Ok(n)
 }

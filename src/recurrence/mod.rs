@@ -2,6 +2,7 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 mod calendar;
+mod period;
 mod rule;
 pub use calendar::Instant;
 pub use rule::RRule;
@@ -117,8 +118,7 @@ impl Schedule {
     fn validate(&self) -> Result<(), Error> {
         let start = self.start.ok_or(Error::Invalid("missing DTSTART"))?;
         if let Some(rule) = &self.rule {
-            let seed = calendar::date(start / calendar::DAY);
-            if !rule.selects(seed, seed) {
+            if !rule.synchronized(start) {
                 return Err(Error::Invalid("DTSTART does not match rule"));
             }
             if self.zone.is_none() && rule.until.is_some_and(|end| end.0 < start) {

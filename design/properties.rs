@@ -48,3 +48,27 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn ordered_month(year in 1900i32..2100, month in 1u32..13, rank in 1i32..=18, reverse in any::<bool>()){
+        use chrono::{Datelike,NaiveDate,Months};
+        let mut first=NaiveDate::from_ymd_opt(year,month,1).unwrap();
+        let mut expected=Vec::new();
+        for _ in 0..12 {
+            let mut weekdays:Vec<_>=first.iter_days().take_while(|d|d.month()==first.month()).filter(|d|d.weekday().number_from_monday()<=5).collect();
+            if reverse{weekdays.reverse()}
+            expected.push(tstamp(weekdays[rank as usize-1]));
+            first=first+Months::new(1);
+        }
+        let position=if reverse{-rank}else{rank};
+        let s=Schedule::parse(&format!("DTSTART:{}\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS={position}",expected[0])).unwrap();
+        let p=s.compile().unwrap();
+        let page=p.between(expected[0]..tstamp(first), Limits::default()).unwrap();
+        prop_assert_eq!(page.items,expected);
+    }
+}
+fn tstamp(d: chrono::NaiveDate) -> Instant {
+    Instant::from_unix(d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()).unwrap()
+}
