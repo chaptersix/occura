@@ -8,15 +8,15 @@ while Rust correspondence remains open.
 | Behavior | Implementation and evidence | Machine-checked scope |
 |---|---|---|
 | Gregorian leap years | [Rust cycle and boundaries](../tests/gregorian.rs) | [Gregorian](../formal/Gregorian.lean) proves the integer and Int32 models for every input. [Anneal](../formal/anneal/LeapCapture.lean) checks six concrete MIR executions. |
-| Civil date and weekday arithmetic | [400-year conversion walk](../tests/recurrence.rs) | [Series](../formal/Series.lean) proves year lengths, day and weekday cycle. No inverse conversion proof. |
+| Civil date and weekday arithmetic | [400-year conversion walk](../tests/recurrence.rs) and [every supported UTC midnight](../design/audit.rs) | [Series](../formal/Series.lean) proves year lengths, day and weekday cycle. No inverse conversion proof. |
 | RECUR grammar and anchor | [Parser and validation](../src/recurrence/rule.rs), [invalid combinations](../tests/periods.rs), [byte fuzzing](../fuzz/fuzz_targets/parse.rs) | No parser proof. Original fragment retained. |
 | WKST, BYWEEKNO | [Paired RFC examples](../tests/periods.rs), [400-year Chrono comparison](../design/properties.rs) for 1, 52, 53, −1 and −53 with Monday start | [Periods](../formal/Periods.lean) proves week alignment, uniqueness, first week and 52/53-week span for any start weekday. |
 | BYYEARDAY, BYMONTHDAY, BYMONTH, BYDAY | [Annual and monthly cases](../tests/periods.rs), [calendar vectors](../tests/recurrence.rs) and [dateutil](../design/differential.rs) | Signed index law only. Date selector composition remains open. |
 | All seven frequencies, BYHOUR, BYMINUTE, BYSECOND | [Subdaily cases](../tests/periods.rs), [dateutil](../design/differential.rs) | Grid successor and product index uniqueness, inversion and order. No proof of expand/limit dispatch. |
 | BYSETPOS | [Monthly property](../design/properties.rs), dense leap year, [structured fuzzing](../design/model.rs) | Finite reference enumeration is sound, complete and strictly ordered given ordered distinct slots. Rust rank selection is not verified. |
-| COUNT, UNTIL | [Calendar and zone cases](../tests/recurrence.rs) and [civil projections](../tests/periods.rs) | Group count upper bound, inclusive cutoff, empty group law, fixed-offset equivalence and changing-offset counterexample. |
-| RDATE, EXDATE, next, matches, between, resume | [Independent model](../design/model.rs), generated set laws | [Occurrences](../formal/Occurrences.lean) proves least witness existence and uniqueness, surviving minimum and range partition. No pagination proof. |
-| Gaps and overlaps | All 25 policy pairs on isolated transitions, clock inversion property, interleaved overlap pages and IANA fixtures | Offset identities and overlap ordering only. No zone lookup proof. |
+| COUNT, UNTIL | [Calendar and zone cases](../tests/recurrence.rs) and [civil projections](../tests/periods.rs) | Grouped scan equivalence before query filtering, count upper bound, inclusive cutoff, empty group law, fixed-offset equivalence and changing-offset counterexample. |
+| RDATE, EXDATE, next, matches, between, resume | [Independent model](../design/model.rs), generated set laws | [Occurrences](../formal/Occurrences.lean) proves least witness existence and uniqueness, surviving minimum and range partition. Finite set membership, strict order, first result minimality and exclusive cursor suffix. No proof of the Rust lookahead implementation. |
+| Gaps and overlaps | All 25 policy pairs on isolated transitions, clock inversion property, interleaved overlap pages and IANA fixtures, [960 counted schedules](../tests/audit.rs) | [Transitions](../formal/Transitions.lean) proves isolated inversion, gap and overlap endpoints, shifts and a conservative cutoff. No zone lookup proof. |
 
 ## How to interpret the evidence
 

@@ -15,11 +15,5 @@ jobs:
           tar xzf elan.tar.gz
           ./elan-init -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - run: lean -DwarningAsError=true Gregorian.lean
-        working-directory: formal
-      - run: lean -DwarningAsError=true Occurrences.lean
-        working-directory: formal
-      - run: lean -DwarningAsError=true Series.lean
-        working-directory: formal
-      - run: lean -DwarningAsError=true Periods.lean
-        working-directory: formal
+      - name: Compile, replay and independently check core proofs
+        run: cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture

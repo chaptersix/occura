@@ -58,3 +58,41 @@ uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `cargo +nightly-2026-09-30 fuzz run TARGET PATH` and minimized
 with `cargo +nightly-2026-09-30 fuzz tmin TARGET PATH`. Fuzzing samples
 inputs and does not establish correctness over the full domain.
+
+## Extended audit
+
+[The transition regression](../tests/audit.rs) exercises COUNT before query
+filtering. Its independent clock inversion covers 960 schedules across three
+transition sizes, both directions, 16 non-error policy pairs and ten counts.
+Each compares strict next and membership at 45 cursors and walks two-item pages.
+The oracle expands 30 nominal slots. At most eight quarter-hour slots are lost
+in a two-hour gap, so ten surviving groups fit even when gaps are skipped.
+
+[The extended tests](../design/audit.rs) compare UTC parse, formatting and Unix
+seconds at midnight on all 3,652,059 supported dates with Chrono. A separate
+test reads exactly 10,000 consecutive 12-byte cases. For a new experiment,
+fix the implementation, generator and sample size before drawing. Retain
+the file for replay and record any failures before changing code.
+
+```sh
+mkdir -p design/target
+export OCCURA_SAMPLE="$PWD/design/target/audit.bin"
+head -c 120000 /dev/urandom > "$OCCURA_SAMPLE"
+sha256sum "$OCCURA_SAMPLE"
+cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- --ignored
+```
+
+For replay, set OCCURA_SAMPLE to an existing file and run just the cargo
+command. The first post-fix draw had SHA-256
+`85ef2b9917f0bffc81f6ba3dae35452484280413227d2febab812079691b173f`.
+All 10,000 cases agreed on next, membership and paged ranges. Assuming
+independent uniform bytes, the chance of zero disagreements at per-case
+disagreement probability p is (1 − p)^10000. The exact one-sided 95% upper
+confidence limit with zero failures is 1 − 0.05^(1/10000), about 0.029953%.
+
+This limit applies only to [the generator](../design/model.rs). It weights
+byte inputs uniformly, which gives unequal weights to rules. It covers seven
+UTC rule families with COUNT or UNTIL, duplicate inclusions and an exclusion.
+It cannot quantify errors shared by the oracle, other RFC inputs, timezones,
+or the probability that the entire specification is correct. Replaying the
+file, shrinking cases and fuzzing add no independent draws to this estimate.

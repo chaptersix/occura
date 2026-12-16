@@ -1,11 +1,20 @@
 # Verification report
 
-With [Elan](https://github.com/leanprover/elan) on PATH, enter `formal/` and run
-`lean -DwarningAsError=true Gregorian.lean` and
-`lean -DwarningAsError=true Occurrences.lean` followed by
-`lean -DwarningAsError=true Series.lean` and
-`lean -DwarningAsError=true Periods.lean`. Only the pinned Lean 4.35.0 standard
-library is required. Warnings (including unfinished proofs) fail the check.
+With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repository root.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
+```
+
+The [Rust audit](../design/proof_audit.rs) compiles five core modules with
+Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
+46 named theorems and their dependencies through leanexport to con-ron
+in verified mode. It checks each name occurs as a theorem in the export.
+Only propext, Classical.choice and Quot.sound are permitted as exported
+axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
+for discovery. This check excludes the separate Anneal experiment.
+Both checkers consume definitions supplied by the same toolchain.
+
 Run `cargo test --locked` separately for the Rust implementation.
 
 ## What the proofs establish
@@ -31,8 +40,14 @@ range at any in-range boundary preserves membership without overlap.
 These are logical properties. The existence proof uses classical case analysis
 on whether a smaller witness exists. It supplies neither a practical search
 procedure nor a way to decide exhaustion within a budget. A finite machine
-domain, timezone mapping, actual RRULE expansion and output list ordering
-remain separate obligations.
+domain and actual RRULE expansion remain separate obligations.
+
+For finite input lists, materialize_exact and materialize_strict prove
+membership after union and subtraction, strict order and uniqueness.
+first_next connects that list to IsNext. resume_exact proves that filtering
+strictly past a delivered cursor returns the entire suffix of a strictly
+ordered list. These results assume the input occurrences were generated
+correctly. They leave the Rust bounded collector and lookahead to be verified.
 
 [Series.lean](../formal/Series.lean) proves year lengths from the integer
 January index, the exact 400-year day and weekday cycle, bounds on grouped
@@ -41,6 +56,20 @@ on a regular grid, and isolated gap and overlap identities. The grid lemma
 is over integer indices. The caller must separately enforce a nonnegative
 index and finite schedule bounds. No proof yet links the entire selector,
 timezone provider or pagination implementation to those definitions.
+
+scan_exact proves that observing only selected hits during a counted scan
+agrees with counting nonempty groups first, then filtering. The proof permits
+unordered instants and duplicate hits. clipping_counterexample shows why a
+query cutoff cannot discard groups before they consume COUNT. The generalized
+model can compose UNTIL and COUNT for reasoning. RFC input rejects that pair.
+
+[Transitions.lean](../formal/Transitions.lean) inverts a piecewise clock over
+integer seconds with one offset change. It proves the half-open gap and
+overlap intervals, both shift identities and a safe upper cutoff for each
+possible image, including the transition itself. Two transitions separated by
+at least two days cannot both be inside an open two-day search window.
+Selecting the right transition from a table and reading IANA data are separate
+implementation obligations.
 
 [Periods.lean](../formal/Periods.lean) proves the partition of integer days
 into weeks, week-year lengths, signed rank and product indexing laws, plus

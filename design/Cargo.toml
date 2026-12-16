@@ -29,3 +29,11 @@ path = "differential.rs"
 [[test]]
 name = "properties"
 path = "properties.rs"
+
+[[test]]
+name = "audit"
+path = "audit.rs"
+
+[[test]]
+name = "proof_audit"
+path = "proof_audit.rs"

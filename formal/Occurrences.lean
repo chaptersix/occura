@@ -53,4 +53,78 @@ theorem next_exists {s : Schedule} {a t : Int} (ht : a < t) (hs : s t) :
 termination_by (t - a).toNat
 decreasing_by omega
 
+/-- Resuming after the last delivered tick recovers exactly the remaining
+    suffix of a chronologically ordered, duplicate-free result. -/
+theorem resume_exact (prefixItems rest : List Int) (cursor : Int)
+    (sorted : (prefixItems ++ cursor :: rest).Pairwise (· < ·)) :
+    (prefixItems ++ cursor :: rest).filter (fun t => decide (cursor < t)) = rest := by
+  obtain ⟨_, tailOrder, cross⟩ := List.pairwise_append.mp sorted
+  have before : prefixItems.filter (fun t => decide (cursor < t)) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro t ht
+    have h := cross t ht cursor (by simp)
+    simp [show ¬cursor < t by omega]
+  have after : rest.filter (fun t => decide (cursor < t)) = rest := by
+    apply List.filter_eq_self.mpr
+    intro t ht
+    exact decide_eq_true (List.pairwise_cons.mp tailOrder |>.1 t ht)
+  rw [List.filter_append, before, List.filter_cons, after]
+  simp
+
+/-- Independent finite reference set. Keep only the last copy of each tick. -/
+def distinct : List Int → List Int
+  | [] => []
+  | x :: xs => if x ∈ xs then distinct xs else x :: distinct xs
+
+@[simp] theorem distinct_mem (xs : List Int) (t : Int) :
+    t ∈ distinct xs ↔ t ∈ xs := by
+  induction xs with
+  | nil => simp [distinct]
+  | cons x xs ih =>
+    rw [distinct]
+    split <;> simp [ih] <;> grind
+
+theorem distinct_unique (xs : List Int) : (distinct xs).Nodup := by
+  induction xs with
+  | nil => simp [distinct]
+  | cons x xs ih =>
+    rw [distinct]
+    split <;> simp_all
+
+/-- Inputs may arrive out of order and contain duplicates. -/
+def materialize (rule extra excluded : List Int) : List Int :=
+  (distinct ((rule ++ extra).filter (fun t => !excluded.contains t))).mergeSort
+
+theorem materialize_exact (rule extra excluded : List Int) (t : Int) :
+    t ∈ materialize rule extra excluded ↔
+    (t ∈ rule ∨ t ∈ extra) ∧ t ∉ excluded := by
+  simp [materialize, or_and_right]
+
+theorem materialize_strict (rule extra excluded : List Int) :
+    (materialize rule extra excluded).Pairwise (· < ·) := by
+  have nd : (materialize rule extra excluded).Nodup :=
+    (List.mergeSort_perm _ _).symm.nodup (distinct_unique _)
+  have ordered : (materialize rule extra excluded).Pairwise (· ≤ ·) := by
+    unfold materialize
+    have sorted := List.pairwise_mergeSort (le := fun a b : Int => decide (a ≤ b))
+      (by simp; omega) (by simp; omega) (distinct ((rule ++ extra).filter (fun t => !excluded.contains t)))
+    simpa using sorted
+  exact (ordered.and nd).imp (by intro a b h; obtain ⟨le, ne⟩ := h; change a ≠ b at ne; omega)
+
+/-- The first element after filtering by the strict cursor is a least witness. -/
+theorem first_next (rule extra excluded : List Int) (cursor x : Int) (rest : List Int)
+    (page : (materialize rule extra excluded).filter (fun t => decide (cursor < t)) = x :: rest) :
+    IsNext (fun t => (t ∈ rule ∨ t ∈ extra) ∧ t ∉ excluded) cursor x := by
+  have mem (t : Int) : t ∈ x :: rest ↔
+      ((t ∈ rule ∨ t ∈ extra) ∧ t ∉ excluded) ∧ cursor < t := by
+    rw [← page, List.mem_filter, materialize_exact, decide_eq_true_eq]
+  have hx := (mem x).mp (by simp)
+  refine ⟨hx.2, hx.1, ?_⟩
+  intro u hu hs
+  have order := (materialize_strict rule extra excluded).filter (fun t => decide (cursor < t))
+  rw [page] at order
+  rcases List.mem_cons.mp ((mem u).mpr ⟨hs, hu⟩) with rfl | h
+  · exact Int.le_refl _
+  · exact Int.le_of_lt ((List.pairwise_cons.mp order).1 u h)
+
 end Occura
