@@ -230,6 +230,19 @@ the maximum offset and local time minus the minimum offset, including
 boundary snaps. This assumes integer time without range
 errors. It does not certify Rust lookup, TZif parsing or IANA data.
 
+With ANNEAL_ROOT set as below, run
+`cargo test --locked --manifest-path design/Cargo.toml --test anneal policy_dispatch_capture -- --ignored --nocapture`.
+[Policy](../formal/anneal/Policy.lean) interprets the captured Rust
+`Policy::resolve` blocks over symbolic field indices. For every policy pair
+and classified inverse, `agreement` proves the decoded result coincides
+with Resolution.resolve within six blocks, including errors and the order
+of both overlap hits. The interpreter reads assignments, discriminants,
+switch targets, copies, moves and aggregate construction from fresh MIR.
+It assumes the Rust variant and field order, initialized well-typed values
+and the supplied classification. It treats moves as reads and omits layout,
+byte validity and frame semantics. Full Anneal execution, classification
+and caller composition remain open.
+
 Run `cargo kani --harness counted_transition_image` with default features
 for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).
 The harness constructs one transition with arbitrary valid offsets, transition

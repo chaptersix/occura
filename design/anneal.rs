@@ -151,9 +151,8 @@ fn capture(
             "Occurrences" | "Optimization" | "Gregorian" | "Series" | "Civil" | "Clock"
             | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
             | "ClockSelector" | "ClockList" | "Periods" | "WeekNumber" | "Denotation"
-            | "Candidates" | "Product" | "Axes" | "Fields" | "Clipping" | "Positions" => {
-                formal.join(format!("{name}.lean"))
-            }
+            | "Candidates" | "Product" | "Axes" | "Fields" | "Clipping" | "Positions"
+            | "Transitions" | "Resolution" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -615,5 +614,25 @@ fn floor_seek_capture() {
         &["recurrence::period::Grid::seek"],
         &["Captured", "Wide", "FloorSeek"],
         &["Occura.FloorSeek.safe_skip"],
+    );
+}
+
+#[test]
+#[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
+fn policy_dispatch_capture() {
+    verify(
+        2,
+        &["recurrence::resolution::Policy::resolve"],
+        &[
+            "Captured",
+            "Occurrences",
+            "Periods",
+            "Series",
+            "Denotation",
+            "Transitions",
+            "Resolution",
+            "Policy",
+        ],
+        &["Occura.PolicyCapture.agreement"],
     );
 }
