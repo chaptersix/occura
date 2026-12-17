@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-427 core theorems, 165 generated theorems and their dependencies through
+431 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -421,13 +421,15 @@ with Kani 0.68.0.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani compile_filtered -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani collector_filtered -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani compile_minute -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_minute -- --ignored
 ```
 
 The checks share a structured schedule and a reference plan.
-`compile_filtered` verifies that schedule validation preserves the
-valid input and rejects a seed at second one. For valid inputs it
+`compile_filtered` and `compile_minute` verify that schedule validation preserves the
+valid input and rejects a seed at second one. For valid inputs each check
 compares every field returned by `compile()` against the reference plan.
-`collector_filtered` runs strict next from that plan in a separate check.
+`collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
 Period generation, date filtering, candidate iteration and work charging
 use production code. The Kani configuration replaces
 BTreeSet with the [two-entry set model](../src/recurrence/query_set.rs)
@@ -438,40 +440,45 @@ The date stub asserts every lookup
 is day zero and returns January 1 of year 1. The set model, that date
 identity, Kani translation and solver are trusted.
 
-The input is a structured SECONDLY rule at the first civil second,
+The input is a structured SECONDLY or MINUTELY rule at the first civil second,
 interval one, BYSECOND 0 and 2, COUNT one or two. EXDATE at second two
 and RDATE at second three vary independently. For every work budget,
 strict next after the seed must match a closed formula. COUNT one
-requires just the seed visit. COUNT two requires three visits, including
-the rejected middle second. An addition costs one more unit regardless
+requires just the seed visit. COUNT two requires three SECONDLY visits, including
+the rejected middle second. MINUTELY expands both hits in one period
+and charges two visits. An addition costs one more unit regardless
 of whether it wins. The excluded second still consumes COUNT. Kani
 verified the query equality and reached all five query witnesses. Earlier
 combined attempts with real BTreeSet operations or plan construction
 proved expensive. Those
 runs were stopped without a verdict.
 
-The [native matrix](../tests/audit.rs) parses unsorted selectors and
+The [native matrix](../tests/audit.rs) compares parsed schedules using the real
+date converter and BTreeSet with all 80 certified cases and the maximum
+work budget. A separate test parses unsorted selectors and
 checks the exact budget and one unit less. It also compares a MINUTELY
 expansion with the same candidate set, which saves one visit for COUNT
 two.
 
 [Filtered.denotation](../formal/Filtered.lean) derives the candidate
 periods directly from BYSECOND and proves the result and exact work
-threshold for every expansion of at least three periods. The seed
-precedes the query window, the next period is empty, and the third
-contains second two. COUNT exhaustion makes the remaining suffix
+threshold with at least three SECONDLY periods or one MINUTELY period. The seed
+precedes the query window. For SECONDLY the next period is empty and the third
+contains second two. `Filtered.work_difference` proves that for COUNT two,
+adding one unit to the SECONDLY budget gives the same outcome as MINUTELY
+for every budget. COUNT exhaustion makes the remaining suffix
 irrelevant, even when EXDATE removes the second occurrence.
 
 The [proof audit](../design/proof_audit.rs) evaluates the same
 [Rust oracle](../src/recurrence/filtered_oracle.rs) used by Kani.
-It generates 40 Lean theorems covering two counts, both inclusion and
+It generates 80 Lean theorems covering both frequencies, two counts, both inclusion and
 exclusion choices, and five work classes. Only the oracle input is
 capped at four. Lean checks the last class for every budget of four or
 more. The Rust generator, interpretation of result variants and consistent
 oracle execution between the host and Kani remain trusted.
 Parsing and general selector combinations remain open.
 
-`Filtered.synchronized` proves that only starts at seconds zero and two
+`Filtered.synchronized` and `Filtered.minute_synchronized` prove that only starts at seconds zero and two
 match this rule in the first minute. Occura rejects unsynchronized starts
 under its [RFC profile](rfc5545.md). The native parser test covers all
 60 seconds with both counts, two exclusion choices and three addition

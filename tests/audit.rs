@@ -2490,23 +2490,64 @@ fn floating_first_day_checks_every_affected_second() {
 
 #[test]
 fn explicit_dates_do_not_repair_a_filtered_start() {
-    for second in 0..60 {
-        let start = format!("00010101T0000{second:02}Z");
-        for count in [1, 2] {
-            for exclusion in ["", "\nEXDATE:00010101T000002Z"] {
-                for addition in ["", "\nRDATE:00010101T000003Z", &format!("\nRDATE:{start}")] {
-                    let source = format!(
-                        "DTSTART:{start}\nRRULE:FREQ=SECONDLY;COUNT={count};BYSECOND=2,0{exclusion}{addition}"
+    for freq in ["SECONDLY", "MINUTELY"] {
+        for second in 0..60 {
+            let start = format!("00010101T0000{second:02}Z");
+            for count in [1, 2] {
+                for exclusion in ["", "\nEXDATE:00010101T000002Z"] {
+                    for addition in ["", "\nRDATE:00010101T000003Z", &format!("\nRDATE:{start}")] {
+                        let source = format!(
+                        "DTSTART:{start}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0{exclusion}{addition}"
                     );
-                    let parsed = Schedule::parse(&source);
-                    if matches!(second, 0 | 2) {
-                        parsed.unwrap().compile().unwrap();
-                    } else {
-                        assert_eq!(
-                            parsed.unwrap_err(),
-                            Error::Invalid("DTSTART does not match rule"),
-                            "{source}"
-                        );
+                        let parsed = Schedule::parse(&source);
+                        if matches!(second, 0 | 2) {
+                            parsed.unwrap().compile().unwrap();
+                        } else {
+                            assert_eq!(
+                                parsed.unwrap_err(),
+                                Error::Invalid("DTSTART does not match rule"),
+                                "{source}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[path = "../src/recurrence/filtered_oracle.rs"]
+mod filtered_oracle;
+
+#[test]
+fn parsed_seconds_match_every_certified_budget_class() {
+    use filtered_oracle::{decision, Decision};
+    let seed = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    for (minute, freq) in [(false, "SECONDLY"), (true, "MINUTELY")] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\r\nRRULE:FREQ={freq};COUNT={count};BYSECOND=0,2");
+                    if exclude {
+                        source.push_str(&format!("\r\nEXDATE:{second}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\r\nRDATE:{extra}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    assert_eq!(schedule.source(), source);
+                    let plan = schedule.compile().unwrap();
+                    for work in [0, 1, 2, 3, 4, usize::MAX] {
+                        let expected = match decision(minute, count, exclude, add, work.min(4)) {
+                            Decision::Budget => Err(Error::BudgetExceeded),
+                            Decision::Second => Ok(Next::At(second)),
+                            Decision::Addition => Ok(Next::At(extra)),
+                            Decision::Exhausted => Ok(Next::Exhausted),
+                        };
+                        assert_eq!(plan.next(seed, work), expected, "{source}, work={work}");
                     }
                 }
             }

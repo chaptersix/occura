@@ -517,7 +517,9 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 "secondly_product"
                     | "subday_product"
                     | "collector_filtered"
+                    | "collector_minute"
                     | "compile_filtered"
+                    | "compile_minute"
                     | "civil_product"
                     | "civil_compile"
             ) {
@@ -527,11 +529,13 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             },
         )
         // Equality of singleton i64 date lists can compare eight bytes.
-        .args(if harness == "compile_filtered" {
-            &["--unwindset", "memcmp.0:9"][..]
-        } else {
-            &[][..]
-        })
+        .args(
+            if matches!(harness, "compile_filtered" | "compile_minute") {
+                &["--unwindset", "memcmp.0:9"][..]
+            } else {
+                &[][..]
+            },
+        )
         .output()
         .expect("run cargo kani");
     verify(run, checks);
@@ -561,10 +565,20 @@ fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn collector_filtered() {
+    check_filtered("collector_filtered");
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_minute() {
+    check_filtered("collector_minute");
+}
+
+fn check_filtered(harness: &str) {
     check(
         "occura_small_set",
         "stubbing",
-        "collector_filtered",
+        harness,
         &[
             ("answer == expected", "SUCCESS"),
             ("filtered hit", "SATISFIED"),
@@ -649,10 +663,20 @@ fn civil_compile() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn compile_filtered() {
+    check_compile_filtered("compile_filtered");
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn compile_minute() {
+    check_compile_filtered("compile_minute");
+}
+
+fn check_compile_filtered(harness: &str) {
     check(
         "occura_small_set",
         "stubbing",
-        "compile_filtered",
+        harness,
         &[
             ("assertion failed: rejected", "SUCCESS"),
             ("assertion failed: valid", "SUCCESS"),

@@ -7,10 +7,17 @@ pub enum Decision {
     Exhausted,
 }
 
-pub fn decision(count: u32, exclude: bool, add: bool, work: usize) -> Decision {
-    // The seed consumes a count before the lower bound. Second one
-    // costs a visit but fails BYSECOND. Second two completes COUNT.
-    let cost = usize::from(add) + if count == 1 { 1 } else { 3 };
+pub fn decision(minutely: bool, count: u32, exclude: bool, add: bool, work: usize) -> Decision {
+    // SECONDLY visits an empty period between hits. MINUTELY expands both
+    // in one period, charging the second candidate only if COUNT permits.
+    let cost = usize::from(add)
+        + if count == 1 {
+            1
+        } else if minutely {
+            2
+        } else {
+            3
+        };
     if work < cost {
         Decision::Budget
     } else if count == 2 && !exclude {

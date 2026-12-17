@@ -367,7 +367,7 @@ mod contracts {
 #[kani::stub(date, first_day)]
 #[kani::unwind(5)]
 fn collector_filtered() {
-    filtered_case::<false>();
+    filtered_case::<false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -375,17 +375,38 @@ fn collector_filtered() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn compile_filtered() {
-    filtered_case::<true>();
+    filtered_case::<true, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
-fn filtered_case<const COMPILE: bool>() {
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn compile_minute() {
+    filtered_case::<true, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn collector_minute() {
+    filtered_case::<false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn filtered_case<const COMPILE: bool, const MINUTE: bool>() {
     use super::{rule::Freq, RRule};
     let count = if kani::any() { 1 } else { 2 };
     let exclude: bool = kani::any();
     let add: bool = kani::any();
     let work: usize = kani::any();
-    let mut r = RRule::plain_grid(Freq::Secondly, 1, 0);
+    let freq = if MINUTE {
+        Freq::Minutely
+    } else {
+        Freq::Secondly
+    };
+    let mut r = RRule::plain_grid(freq, 1, 0);
     r.seconds = alloc::vec![0, 2];
     r.count = Some(count);
     let s = Schedule {
@@ -442,7 +463,7 @@ fn filtered_case<const COMPILE: bool>() {
         return;
     }
     use super::filtered_oracle::{decision, Decision};
-    let expected = match decision(count, exclude, add, work.min(4)) {
+    let expected = match decision(MINUTE, count, exclude, add, work.min(4)) {
         Decision::Budget => Err(Error::BudgetExceeded),
         Decision::Second => Ok(Next::At(Instant(2))),
         Decision::Addition => Ok(Next::At(Instant(3))),
@@ -450,16 +471,20 @@ fn filtered_case<const COMPILE: bool>() {
     };
     let answer = plan.next(Instant(0), work);
     assert!(answer == expected);
-    kani::cover!(count == 2 && !exclude && !add && work == 3, "filtered hit");
+    let cost = if MINUTE { 2 } else { 3 };
     kani::cover!(
-        count == 2 && exclude && add && work == 4,
+        count == 2 && !exclude && !add && work == cost,
+        "filtered hit"
+    );
+    kani::cover!(
+        count == 2 && exclude && add && work == cost + 1,
         "excluded fallback"
     );
     kani::cover!(
-        count == 2 && exclude && !add && work == 3,
+        count == 2 && exclude && !add && work == cost,
         "excluded exhaustion"
     );
-    kani::cover!(count == 2 && !exclude && add && work == 3, "one short");
+    kani::cover!(count == 2 && !exclude && add && work == cost, "one short");
     kani::cover!(count == 1 && !add && work == 1, "seed exhausts");
 }
 

@@ -83,31 +83,33 @@ fn filtered_certificate() -> String {
     use std::fmt::Write;
     let mut proof =
         String::from("import Filtered\nnamespace Occura.FilteredCertificate\nopen Filtered Work\n");
-    for count in [1, 2] {
-        for exclude in [false, true] {
-            for add in [false, true] {
-                for work in 0..=4 {
-                    let expected = match decision(count, exclude, add, work) {
-                        Decision::Budget => ".budget",
-                        Decision::Second => ".done [2]",
-                        Decision::Addition => ".done [3]",
-                        Decision::Exhausted => ".done []",
-                    };
-                    let budget = if work == 4 {
-                        "4 ≤ w".to_string()
-                    } else {
-                        format!("w = {work}")
-                    };
-                    writeln!(proof,
-                        "theorem case_{count}_{exclude}_{add}_{work} (w : Nat) (_budget : {budget}) :
-    oracle {count} {exclude} {add} w = {expected} := by
+    for minute in [false, true] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    for work in 0..=4 {
+                        let expected = match decision(minute, count, exclude, add, work) {
+                            Decision::Budget => ".budget",
+                            Decision::Second => ".done [2]",
+                            Decision::Addition => ".done [3]",
+                            Decision::Exhausted => ".done []",
+                        };
+                        let budget = if work == 4 {
+                            "4 ≤ w".to_string()
+                        } else {
+                            format!("w = {work}")
+                        };
+                        writeln!(proof,
+                        "theorem case_{minute}_{count}_{exclude}_{add}_{work} (w : Nat) (_budget : {budget}) :
+    oracle {minute} {count} {exclude} {add} w = {expected} := by
   unfold oracle
   grind").unwrap();
+                    }
                 }
             }
         }
     }
-    assert_eq!(proof.matches("theorem case_").count(), 40);
+    assert_eq!(proof.matches("theorem case_").count(), 80);
     proof.push_str("end Occura.FilteredCertificate\n");
     proof
 }
@@ -216,7 +218,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 592);
+    assert!(expected.len() >= 636);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
