@@ -1418,3 +1418,65 @@ mod calendar_seek {
         kani::cover!(interval == 2147483647, "maximum stride");
     }
 }
+
+// Constrain only the civil decoder's output domain. The association
+// between day and date is checked separately over the entire era.
+#[cfg(all(kani, occura_partition))]
+mod month_conversion {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+    static DAY_READ: AtomicI64 = AtomicI64::new(-1);
+    static KEY: AtomicI64 = AtomicI64::new(-1);
+
+    fn civil_day(day: i64) -> Date {
+        let y: i32 = kani::any();
+        let m: u8 = kani::any();
+        kani::assume((1..=9999).contains(&y) && (1..=12).contains(&m));
+        DAY_READ.store(day, Relaxed);
+        KEY.store(12 * (i64::from(y) - 1) + (i64::from(m) - 1), Relaxed);
+        Date {
+            y,
+            m,
+            d: kani::any(),
+            day,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(date, civil_day)]
+    fn calendar_month_key() {
+        let day: i64 = kani::any();
+        kani::assume((0..3652059).contains(&day));
+        let key = month(day);
+        assert!(DAY_READ.load(Relaxed) == day);
+        assert!(key == KEY.load(Relaxed));
+        assert!((0..119988).contains(&key));
+        kani::cover!(key == 0, "first calendar month");
+        kani::cover!(key == 119987, "last calendar month");
+    }
+}
+
+#[test]
+fn calendar_month_partition() {
+    // Independent running day count. Do not use date(), month_start()
+    // or days_in_month() to construct the expected intervals.
+    let mut day = 0i64;
+    for year in 1..=9999 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let feb = if leap { 29 } else { 28 };
+        for (index, len) in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            .into_iter()
+            .enumerate()
+        {
+            let key = (year - 1) * 12 + index as i64;
+            assert_eq!(month_start(key), day * 86400);
+            for _ in 0..len {
+                assert_eq!(month(day), key, "civil day {day}");
+                day += 1;
+            }
+        }
+    }
+    assert_eq!(day, 3652059);
+    assert_eq!(month_start(119988), day * 86400);
+}

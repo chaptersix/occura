@@ -1510,3 +1510,20 @@ fn calendar_grid_seek() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn calendar_month_key() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "calendar_month_key",
+        &[
+            ("DAY_READ.load(Relaxed) == day", "SUCCESS"),
+            ("key == KEY.load(Relaxed)", "SUCCESS"),
+            ("(0..119988).contains(&key)", "SUCCESS"),
+            ("first calendar month", "SATISFIED"),
+            ("last calendar month", "SATISFIED"),
+        ],
+    );
+}

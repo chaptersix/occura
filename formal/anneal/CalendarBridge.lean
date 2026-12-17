@@ -89,18 +89,19 @@ theorem day (m : MemoryState) (lower : Int) (hl : fits lower) :
   rw [test]
   exact div
 
-/-- The converter contract applies only to the day emitted by the capture.
+/-- The converter supplies a containing interval for the requested civil day.
     Frame operations, field loads and control flow remain assumptions. -/
 theorem calendar_index (m : MemoryState) (annual : Bool) (seed interval lower : Int)
     (hs : 0 ≤ seed ∧ seed < 315537897600) (hi : 1 ≤ interval ∧ interval ≤ 2147483647)
     (hl : fits lower) (convert : Val → Int)
-    (monthOK : convert (val (max 0 (min lower 315537897599) / 86400)) = Seek.key lower) :
+    (monthOK : let day := max 0 (min lower 315537897599) / 86400;
+               CalendarSeek.containsDay day (convert (val day))) :
     calendarPath ∧ ∃ arg, dayArg m lower = .ok arg ∧
       compute m (CalendarSeek.origin annual (Seek.month seed)) (convert arg)
         (CalendarSeek.span annual * interval) =
         .ok (val (CalendarSeek.quotient annual seed interval lower)) := by
   refine ⟨pinned,_,day m lower hl,?_⟩
-  rw [monthOK]
+  rw [CalendarSeek.unique_key lower _ monthOK]
   obtain ⟨_,_,kl,ku,bl,bu,dl,du,_⟩ := CalendarSeek.grid_domain annual seed interval lower hs hi
   exact quotient _ _ _ _ (by omega) (by omega) (by omega)
 
@@ -108,7 +109,8 @@ open StartRule PreparedVisits BudgetQuery
 
 theorem calendar_suffix (m : MemoryState) (annual : Bool) (seed lower : Int)
     (hs : 0 ≤ seed ∧ seed < 315537897600) (hl : fits lower) (convert : Val → Int)
-    (monthOK : convert (val (max 0 (min lower 315537897599) / 86400)) = Seek.key lower)
+    (monthOK : let day := max 0 (min lower 315537897599) / 86400;
+               CalendarSeek.containsDay day (convert (val day)))
     (b : RuleShape.Basis) (text : RawRule.Bytes) (r : Input) (h : ready b seed text r)
     (freq : r.fields.freq = if annual then .yearly else .monthly)
     (ps : List Int) (same : Normalization.same ps r.positions)

@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 69 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-631 core theorems, 909 generated theorems and their dependencies through
+633 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1769,10 +1769,33 @@ cargo test --locked --manifest-path design/Cargo.toml --test properties calendar
 cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
 ```
 
+#### Month conversion
+
+`CalendarSeek.decoded_month` proves that a supported Gregorian date
+whose ordinal is the input day gives a month interval containing that
+day. `CalendarSeek.unique_key` proves any such interval identifies
+the reference search key, including for lower bounds outside the era.
+
+The [Kani check](../src/recurrence/period.rs) calls Rust `month` for every
+supported day, substituting a date with any valid year and month. It
+checks that the decoder receives the original day and that the result
+equals the widened month formula and lies in 0–119987. The [native
+partition test](../src/recurrence/period.rs) uses the actual decoder and
+independently accumulates Gregorian month lengths. It checks all 3,652,059
+day keys and 119,989 start boundaries including the exclusive end.
+The Kani formula is manually matched to Lean. The native run is exhaustive
+for this finite domain on the tested build. Linking the compiled decoder
+to the converter in a single execution proof remains open.
+
+```sh
+cargo test --locked --lib calendar_month_partition
+cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_month_key -- --ignored
+```
+
 #### Targeted seek capture
 
 The optional [CalendarBridge](../formal/anneal/CalendarBridge.lean) check
-uses the Rust source at `f477bd0` and nightly-2026-05-31 with overflow checks
+uses the production seek code at `673a4b9` and nightly-2026-05-31 with overflow checks
 on, optimization off and the Linux x86-64 target. After the
 [Anneal setup](#reproduce-the-optional-anneal-checks), run only the seek test.
 
@@ -1786,13 +1809,13 @@ the one external function and builds the model dependencies from source.
 the call to `month` and the join with the fixed-grid quotient. It evaluates
 the captured checked subtraction, clamp, division guards and signed
 division on scalar operands under Anneal semantics. For every signed
-64-bit lower bound it derives the clamped day argument. Given the correct
-month for that argument and the modeled calendar grid fields, the shared
+64-bit lower bound it derives the clamped day argument. Given a
+month interval containing that day and the modeled grid fields, the shared
 arithmetic returns exactly the period index used by
 `CalendarSeek.prepared_suffix`. Thus every skipped local label is strictly
 before the lower bound for that prepared stream.
 
-This check assumes the external month result, loaded operands, control
+This check assumes the external month contract, loaded operands, control
 flow, grid construction, position normalization and the capture toolchain.
 It does not execute a complete MIR frame or establish correctness of
 the native binary. The candidate prefix result alone does not authorize

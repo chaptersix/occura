@@ -75,4 +75,58 @@ theorem prepared_suffix (b : RuleShape.Basis) (seed : Int) (text : RawRule.Bytes
     (interval _ _ _ _ h).1
   simpa only [base,reference,eq] using suffix
 
+/-- Contract for the calendar converter at the day boundary. -/
+def containsDay (day code : Int) :=
+  monthStart code ≤ day * 86400 ∧ day * 86400 < monthStart (code + 1)
+
+theorem decoded_month (day y : Int) (m d : Nat) (valid : Civil.supported y m d)
+    (atDay : Civil.ordinal y m d = day) :
+    containsDay day (12 * (y - 1) + (m - 1 : Int)) := by
+  obtain ⟨_,_,hm,hi,hd,len⟩ := valid
+  unfold Civil.ordinal at atDay
+  let code := 12 * (y - 1) + (m - 1 : Int)
+  have start : monthStart code = (Series.jan y + Civil.before y m) * 86400 := by
+    unfold monthStart
+    rw [show code / 12 + 1 = y by unfold code; omega,
+      show (code % 12).toNat + 1 = m by unfold code; omega]
+  change monthStart code ≤ day * 86400 ∧ day * 86400 < monthStart (code + 1)
+  rw [start]
+  refine ⟨by omega,?_⟩
+  by_cases dec : m = 12
+  · subst m
+    rw [show code + 1 = (y+1-1)*12 by unfold code; omega, january]
+    have total := Civil.total y
+    rw [show 13 = 12+1 by rfl, Civil.before] at total
+    omega
+  · unfold monthStart
+    rw [show (code + 1) / 12 + 1 = y by unfold code; omega,
+      show ((code + 1) % 12).toNat + 1 = m + 1 by unfold code; omega]
+    dsimp only
+    rw [Civil.before]
+    omega
+
+theorem unique_key (lower code : Int)
+    (inside : containsDay (max 0 (min lower 315537897599) / 86400) code) :
+    code = key lower := by
+  let day := max 0 (min lower 315537897599) / 86400
+  have h := Civil.decode_day day (by unfold day; omega) (by unfold day; omega)
+  have other : containsDay day (key lower) := by
+    unfold key month
+    cases e : Civil.civil day with
+    | mk y md =>
+      obtain ⟨m,d⟩ := md
+      rw [e] at h
+      dsimp only
+      simpa only [show (y-1)*12 + (m : Int) - 1 = 12*(y-1) + (m-1 : Int) by omega]
+        using decoded_month day y m d h.1 h.2
+  change containsDay day code at inside
+  unfold containsDay at inside other
+  by_cases lt : code < key lower
+  · have := Window.months (code+1) (key lower) (by omega)
+    omega
+  by_cases gt : key lower < code
+  · have := Window.months (key lower+1) code (by omega)
+    omega
+  omega
+
 end Occura.CalendarSeek
