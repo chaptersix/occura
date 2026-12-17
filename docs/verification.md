@@ -180,6 +180,12 @@ clear overflow flag whenever the operands and result fit in i64.
 [JanOps.lean](../formal/anneal/JanOps.lean) composes those results for
 all nine arithmetic operations for every i32 year, assuming the correct
 branch selects the dividend and correction.
+[JanBranch.lean](../formal/anneal/JanBranch.lean) proves that selection
+from the freshly captured entry for every i32 year. It checks initialization,
+signed widening, subtraction with its overflow assertion and both comparisons.
+At the join in block 7, local 2 holds the widened year minus one, local 6
+holds the dividend and local 10 holds the correction. The remaining MIR
+steps from multiplication through return still need a universal proof.
 
 [JanRun.lean](../formal/anneal/JanRun.lean) checks the captured Profile v2
 entry by reduction with 110 steps of fuel at i32::MIN, zero, 1970, 10000
