@@ -297,7 +297,8 @@ proptest! {
     // RDATEs reach the bounded set first. In a fold, later nominal
     // rule hits can displace even the first branch of an earlier RDATE.
     #[test]
-    fn bounded_fold_collector(
+    fn bounded_transition_collector(
+        gap in any::<bool>(),
         width in 1i32..7201,
         step in 1i64..1200,
         count in 1usize..24,
@@ -313,24 +314,33 @@ proptest! {
         let source = format!(
             "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={step};COUNT={count}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
             label(-1), labels(&additions), labels(&exclusions));
-        let changes = [Transition { at: instant(0), offset: 0 }];
-        let zone = Zone::new("Test", "1", width, &changes).unwrap();
+        let (old, new) = if gap { (0, width) } else { (width, 0) };
+        let changes = [Transition { at: instant(0), offset: new }];
+        let zone = Zone::new("Test", "1", old, &changes).unwrap();
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
-        // Enumerate both possible offsets, retaining only valid inverses.
         let inverse = |n: i64| {
             let local = n * step;
-            [local-i64::from(width),local].into_iter().filter(move |&u|
-                u + if u < 0 { i64::from(width) } else { 0 } == local)
+            [local-i64::from(old),local-i64::from(new)].into_iter().filter(move |&u|
+                u + i64::from(if u < 0 { old } else { new }) == local)
         };
         let removed: Vec<_> = exclusions.into_iter().flat_map(inverse).collect();
-        let mut full: Vec<_> = (-1..).take(count).chain(additions).flat_map(inverse)
-            .filter(|u| (lo..lo+span).contains(u) && !removed.contains(u))
+        // The gap can skip at most width nominal seconds, even at step one.
+        let groups = (-1..count as i64+i64::from(width)).map(|n| inverse(n).collect::<Vec<_>>());
+        let mut full: Vec<_> = groups.filter(|g| !g.is_empty()).take(count).flatten()
+            .chain(additions.into_iter().flat_map(inverse))
+            .filter(|u| !removed.contains(u))
             .map(instant).collect();
         full.sort_unstable();
         full.dedup();
         let window = instant(lo)..instant(lo+span);
-        let limits = Limits {items, work: 1000};
+        for cursor in [instant(lo), instant(lo+span), instant(0)].into_iter().chain(full.iter().copied()) {
+            let expected = full.iter().find(|&&t| t > cursor).copied().map_or(Next::Exhausted, Next::At);
+            prop_assert_eq!(plan.next(cursor, 10000), Ok(expected));
+            prop_assert_eq!(plan.matches(cursor, 10000), Ok(full.contains(&cursor)));
+        }
+        full.retain(|t| window.contains(t));
+        let limits = Limits {items, work: 10000};
         let mut page = plan.between(window.clone(), limits).unwrap();
         let mut rest = full.as_slice();
         loop {

@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-four core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-five core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-167 named theorems and their dependencies through leanexport to con-ron
+173 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -83,10 +83,19 @@ algorithm yields the same page and continuation as full materialization.
 Every discarded tick has at least the capacity in distinct earlier
 witnesses. Subsequent insertions preserve those witnesses in the full
 set. The proof assumes fixed exclusions, an initial set of additions and
-a stream already restricted to eligible hits. The bounded_fold_collector
+a stream already restricted to eligible hits. The bounded_transition_collector
 property checks public Rust pages against an independent inverse-clock
 enumeration with random additions and exclusions. Rust correspondence,
 work charging and production of that stream remain open.
+
+[Query](../formal/Query.lean) connects the grouped scan to bounded collection.
+For any predicate, observing hits after COUNT and filtering additions
+yields the same sorted result as filtering the complete recurrence set.
+The model checks strict next or exhaustion, exact membership, half-open
+pages and continuation from a returned cursor. The Rust property compares
+all four operations with full inverse-clock enumeration across a single
+gap or overlap under LITERAL_CLOCK. Successful finite resolution is still
+assumed. Query errors, work limits and correspondence remain separate.
 
 ## What we assume from dependencies
 
