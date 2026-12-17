@@ -12,6 +12,117 @@ use occura::recurrence::{Gap, Overlap};
 #[path = "../src/recurrence/civil_oracle.rs"]
 mod civil_oracle;
 
+fn lean_policy(gap: Gap, overlap: Overlap) -> (&'static str, &'static str) {
+    let gap = match gap {
+        Gap::Skip => "skip",
+        Gap::ShiftForward => "forward",
+        Gap::ShiftBackward => "backward",
+        Gap::Transition => "boundary",
+        Gap::Error => "reject",
+    };
+    let overlap = match overlap {
+        Overlap::Skip => "skip",
+        Overlap::Earlier => "earlier",
+        Overlap::Later => "later",
+        Overlap::Both => "both",
+        Overlap::Error => "reject",
+    };
+    (gap, overlap)
+}
+
+fn explicit_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Next, Policy, Schedule, Transition, Zone};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import ExplicitReplay\nnamespace Occura.ExplicitCertificate\nopen ExplicitReplay\n",
+    );
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let changes = [
+        Transition {
+            at: tick(86400),
+            offset: 1800,
+        },
+        Transition {
+            at: tick(345600),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "fixture", 0, &changes).unwrap();
+    for a in [false, true] {
+        for b in [false, true] {
+            let mut text = String::from("DTSTART;TZID=Test:00010102T001500\nRDATE;TZID=Test:00010105T001500,00010105T001500");
+            if a {
+                text.push_str("\nEXDATE;TZID=Test:00010102T001500");
+            }
+            if b {
+                text.push_str("\nEXDATE;TZID=Test:00010105T001500");
+            }
+            let schedule = Schedule::parse(&text).unwrap();
+            for i in 0..5 {
+                for j in 0..5 {
+                    let gap = civil_oracle::policies(i).0;
+                    let overlap = civil_oracle::policies(j).1;
+                    let (g, f) = lean_policy(gap, overlap);
+                    let mut check = "apply replay\n  with_unfolding_all rfl".to_owned();
+                    let observed = match schedule.compile_in(zone, Policy { gap, overlap }) {
+                        Err(Error::MissingTime) => ".error (.projection .missing)".to_owned(),
+                        Err(Error::RepeatedTime) => ".error (.projection .repeated)".to_owned(),
+                        Err(e) => panic!("{text} {gap:?} {overlap:?}: {e:?}"),
+                        Ok(plan) => {
+                            let page = plan
+                                .between(tick(0)..tick(432000), Default::default())
+                                .unwrap();
+                            assert!(page.more.is_none());
+                            let xs: Vec<_> = page
+                                .items
+                                .iter()
+                                .map(|t| t.unix_seconds() - origin)
+                                .collect();
+                            check = format!("apply witness _ _ _ _ {xs:?}\n  · with_unfolding_all rfl\n  · decide\n  · with_unfolding_all exact ⟨rfl,rfl⟩\n  · with_unfolding_all rfl");
+                            let mut trace = Vec::new();
+                            for t in [85499, 85500, 86400, 87300, 344700, 346500].map(tick) {
+                                for work in [0, 1] {
+                                    let answer = match plan.next(t, work) {
+                                        Ok(Next::KnownEmpty) => ".knownEmpty".to_owned(),
+                                        Ok(Next::Exhausted) => ".exhausted".to_owned(),
+                                        Ok(Next::At(x)) => {
+                                            format!(".atTick ({})", x.unix_seconds() - origin)
+                                        }
+                                        Err(Error::BudgetExceeded) => ".budget".to_owned(),
+                                        Err(e) => panic!("next: {e:?}"),
+                                    };
+                                    let hit = match plan.matches(t, work) {
+                                        Ok(true) => "some true",
+                                        Ok(false) => "some false",
+                                        Err(Error::BudgetExceeded) => "none",
+                                        Err(e) => panic!("matches: {e:?}"),
+                                    };
+                                    trace.push(format!("({answer},{hit})"));
+                                }
+                            }
+                            format!(".ok [{}]", trace.join(","))
+                        }
+                    };
+                    writeln!(
+                        proof,
+                        "theorem explicit_{i}_{j}_{a}_{b} :
+    validTrace (fixture .{g} .{f} {a} {b}) ({observed}) := by
+  {check}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem explicit_").count(), 100);
+    proof.push_str("end Occura.ExplicitCertificate\n");
+    proof
+}
+
 // Translate only the finite result alphabet. All decisions come from the
 // same Rust functions called by the Kani harness, with work capped at two.
 fn civil_certificate() -> String {
@@ -22,20 +133,7 @@ fn civil_certificate() -> String {
     );
     for mode in 0..=4 {
         let (gap, overlap) = policies(mode);
-        let gap = match gap {
-            Gap::Skip => "skip",
-            Gap::ShiftForward => "forward",
-            Gap::ShiftBackward => "backward",
-            Gap::Transition => "boundary",
-            Gap::Error => "reject",
-        };
-        let overlap = match overlap {
-            Overlap::Skip => "skip",
-            Overlap::Earlier => "earlier",
-            Overlap::Later => "later",
-            Overlap::Both => "both",
-            Overlap::Error => "reject",
-        };
+        let (gap, overlap) = lean_policy(gap, overlap);
         writeln!(
             proof,
             "theorem mode_{mode} : civilMode {mode} = (.{gap}, .{overlap}) := by rfl"
@@ -334,6 +432,8 @@ fn check_proofs() {
         "ZonedPages",
         "ZonedCompile",
         "ZonedExplicit",
+        "ExplicitReplay",
+        "ExplicitCertificate",
         "ZonedHorizon",
         "ZonedPoints",
         "CollisionReplay",
@@ -346,6 +446,7 @@ fn check_proofs() {
         let file = format!("{m}.lean");
         let generated = match m {
             "CivilCertificate" => Some(civil_certificate()),
+            "ExplicitCertificate" => Some(explicit_certificate()),
             "CollisionCertificate" => Some(collision_certificate()),
             "FilteredCertificate" => Some(filtered_certificate()),
             _ => None,
@@ -380,7 +481,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1170);
+    assert!(expected.len() >= 1273);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

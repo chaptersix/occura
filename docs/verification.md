@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 51 core modules and three generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 52 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-485 core theorems, 685 generated theorems and their dependencies through
+488 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -342,6 +342,23 @@ fold addition with all four exclusion choices and 25 policy pairs. It
 checks error precedence, strict next, membership and one-item pagination
 with exact and insufficient budgets. These 100 cases exercise the public
 Rust API. The general theorems concern the model.
+
+[ExplicitReplay](../formal/ExplicitReplay.lean) checks 100 recorded Rust
+compilations on a two-transition table with validated partition indices.
+The source has a gap start and a duplicated fold addition. Four exclusion
+lists are crossed with all 25 policy pairs. For 36 rejected compilations
+Lean checks the exact first error. For the 64 successful ones it checks
+the complete sequence of 12 paired successor and membership observations
+per plan, including zero work, cancellation and exhaustion. The proof
+relates each recorded result to the local-label specification above.
+The generator also requests a full page for each successful compilation
+and rejects a remaining cursor. Lean checks that the recorded items are
+strictly increasing, contain every included image surviving exclusion,
+and contain no other instants. This witness avoids reducing the library
+sort during replay.
+The [generator](../design/proof_audit.rs), fixture encoding, timestamp
+conversion and execution are trusted. This replay does not verify the
+Rust compiler or establish universal implementation correspondence.
 
 ### Explicit UTC dates without a rule
 
