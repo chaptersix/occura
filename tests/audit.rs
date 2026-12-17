@@ -2662,3 +2662,110 @@ fn filtered_lookahead_and_resume_share_a_counted_prefix() {
         }
     }
 }
+
+#[test]
+fn variable_page_sizes_retry_without_losing_the_counted_prefix() {
+    let tick = |s| Instant::from_unix(s).unwrap();
+    let window = tick(0)..tick(10);
+    // The explicit six duplicates a generated hit. Four consumes COUNT
+    // despite exclusion. Nine can only come from the explicit dates.
+    let all = [0, 2, 3, 6, 8, 9];
+    let extras = [3, 6, 9];
+    for freq in ["SECONDLY", "MINUTELY"] {
+        let source = format!(
+            "DTSTART:19700101T000000Z\nRRULE:FREQ={freq};BYSECOND=0,2,4,6,8;COUNT=5\n\
+             EXDATE:19700101T000004Z\nRDATE:19700101T000003Z,19700101T000006Z,19700101T000009Z"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let zero = Limits { items: 1, work: 0 };
+        let empty = Page {
+            items: vec![],
+            more: None,
+        };
+        assert_eq!(plan.between(tick(9)..tick(9), zero).unwrap(), empty);
+        assert_eq!(plan.resume(window.clone(), tick(9), zero).unwrap(), empty);
+        for sizes in [[1, 2, 1, 2], [2, 1, 3, 4], [3, 2, 1, 1], [1, 1, 2, 65536]] {
+            let mut seen = vec![];
+            let mut last = None;
+            for size in sizes {
+                let request = |items, work| {
+                    let limits = Limits { items, work };
+                    match last {
+                        None => plan.between(window.clone(), limits),
+                        Some(cursor) => plan.resume(window.clone(), cursor, limits),
+                    }
+                };
+                // A failed request may be retried with a different page size.
+                assert_eq!(request(1, 0), Err(Error::BudgetExceeded));
+                let remaining = &all[seen.len()..];
+                let preload = extras
+                    .iter()
+                    .filter(|&&x| x >= remaining[0])
+                    .count()
+                    .min(size + 1);
+                // If lookahead was preloaded, stop before visiting its tick.
+                // Otherwise the scan must generate it. COUNT ends at eight.
+                let stop = remaining
+                    .get(size)
+                    .map_or(9, |&x| x + i64::from(!extras.contains(&x)));
+                let visits = (0..stop)
+                    .filter(|x| freq == "SECONDLY" || x % 2 == 0)
+                    .count();
+                let cost = preload + visits;
+                assert_eq!(
+                    request(size, cost - 1),
+                    Err(Error::BudgetExceeded),
+                    "{freq} {last:?} {size}"
+                );
+                let page = request(size, cost).unwrap();
+                let want: Vec<_> = remaining.iter().copied().take(size).map(tick).collect();
+                assert_eq!(page.items, want);
+                let more = (size < remaining.len()).then(|| tick(remaining[size - 1]));
+                assert_eq!(page.more, more);
+                seen.extend(page.items);
+                last = page.more;
+                if last.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(seen, all.map(tick));
+            assert_eq!(last, None);
+        }
+    }
+}
+
+#[test]
+fn explicit_pages_retry_at_both_cursor_boundaries() {
+    for (a, b) in [
+        ("00010101T000000Z", "99991231T235958Z"),
+        ("19691231T235959Z", "19700101T000000Z"),
+        ("99991231T235957Z", "99991231T235958Z"),
+    ] {
+        let s = Schedule::parse(&format!("DTSTART:{a}\nRDATE:{b}")).unwrap();
+        let plan = s.compile().unwrap();
+        let (a, b) = (t(a), t(b));
+        let window = a..Instant::from_unix(b.unix_seconds() + 1).unwrap();
+        for items in [1, 2, 65536] {
+            assert_eq!(
+                plan.between(window.clone(), Limits { items, work: 1 }),
+                Err(Error::BudgetExceeded)
+            );
+            let first = plan
+                .between(window.clone(), Limits { items: 1, work: 2 })
+                .unwrap();
+            assert_eq!(first.items, [a]);
+            assert_eq!(first.more, Some(a));
+            let cursor = first.more.unwrap();
+            assert_eq!(
+                plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 }),
+                Err(Error::BudgetExceeded)
+            );
+            let last = plan
+                .resume(window.clone(), cursor, Limits { items, work: 1 })
+                .unwrap();
+            assert_eq!(last.items, [b]);
+            assert_eq!(last.more, None);
+        }
+    }
+}
