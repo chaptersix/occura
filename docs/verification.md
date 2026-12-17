@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 72 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-654 core theorems, 909 generated theorems and their dependencies through
+661 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1219,8 +1219,15 @@ the affected interval for all four rule bounds.
 [ParsedRank](../formal/ParsedRank.lean) connects the ranked page contract
 to the full civil-era reference for accepted UTC RRULE bytes. It compares
 both horizons at a common extension and derives the permitted end types
-from binding. The model assumes a valid seed, fixed frequency, empty
-selectors and positions, and supplied UTC additions and exclusions.
+from binding. The model assumes a valid seed, fixed frequency, supplied
+UTC additions and exclusions, and a successful eight-list check on the
+prepared selectors. `plain_exact` proves that membership-preserving
+normalization preserves this check. `position_guard` derives the RFC 5545
+§3.3.10 requirement for another BY part from decoded lists and validation
+for every start type, including DATE after clock erasure. Consequently
+`no_positions` discharges the previously assumed absence of BYSETPOS.
+The [duplicate selector test](../tests/periods.rs) covers each of the
+eight lists as the sole companion to BYSETPOS across all four start types.
 The Rust dispatch predicate and projection of explicit dates into those
 inputs remain separate implementation obligations. The native test
 `ranked_retry_recomputes_quota_after_explicit_cursor` retries from an

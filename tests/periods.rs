@@ -890,3 +890,31 @@ fn selector_numeric_grammar() {
         }
     }
 }
+
+#[test]
+fn position_guard_after_duplicate_selector_normalization() {
+    // January 1, 2024 is Monday of week one. Each surviving selector
+    // keeps the start as the first candidate of the year.
+    for (selector, clock) in [
+        ("BYMONTH=1,1", false),
+        ("BYMONTHDAY=1,1", false),
+        ("BYYEARDAY=1,1", false),
+        ("BYWEEKNO=1,1", false),
+        ("BYDAY=MO,MO", false),
+        ("BYHOUR=0,0", true),
+        ("BYMINUTE=0,0", true),
+        ("BYSECOND=0,0", true),
+    ] {
+        for anchor in [
+            "DTSTART:20240101T000000Z",
+            "DTSTART:20240101T000000",
+            "DTSTART;TZID=Test:20240101T000000",
+            "DTSTART;VALUE=DATE:20240101",
+        ] {
+            let source = format!("{anchor}\nRRULE:FREQ=YEARLY;BYSETPOS=1,1;{selector}");
+            let expected = (clock && anchor.contains("VALUE=DATE"))
+                .then_some(Error::Invalid("BYSETPOS without date selector"));
+            assert_eq!(Schedule::parse(&source).err(), expected, "{source}");
+        }
+    }
+}
