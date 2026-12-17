@@ -119,4 +119,37 @@ theorem query_failure (c : Context) (hi : Int) (xs : List Int) (ss : List Slot)
   rw [failure_iff _ _ _ _ _ _ 0 _ cap,Nat.zero_add]
   exact exists_congr fun i => and_congr_right fun _ => by omega
 
+/-- When the independent search finds a fault, every smaller budget
+    fails with budget exhaustion. No partial answer can escape. -/
+theorem fault_budget (c : Context) (hi : Int) (xs : List Int) (ss : List Slot)
+    (quota w i : Nat) (e : Error) (cap : 0 < c.cap)
+    (found : search c (xs.filter (Query.window c.lo hi)) ss quota [] 0 = some (i,e)) :
+    let init := extras c hi xs
+    preload c ss quota init [] w =
+      if w ≤ init.length + i then .budget else .failure e := by
+  intro init
+  have funded (v : Nat) (enough : init.length + i < v) :
+      preload c ss quota init [] v = .failure e :=
+    (query_failure c hi xs ss quota v e cap).mpr ⟨i,found,enough⟩
+  split
+  · rename_i short
+    by_cases spent : w < init.length
+    · rw [preload_cost,ite_eq_left spent]
+    apply Classical.byContradiction
+    intro other
+    have more := funded (w + (init.length + i + 1)) (by omega)
+    have same : preload c ss quota init [] w = .failure e := by
+      rw [preload_cost,ite_eq_right spent,List.nil_append] at other ⊢
+      rw [preload_cost,ite_eq_right (by omega),List.nil_append,
+        show w + (init.length + i + 1) - init.length =
+          w - init.length + (init.length + i + 1) by omega,
+        stable _ _ _ _ _ _ other] at more
+      exact more
+    obtain ⟨j,eq,lt⟩ := (query_failure c hi xs ss quota w e cap).mp same
+    rw [found] at eq
+    have : i = j := (Prod.mk.inj (Option.some.inj eq)).1
+    unfold init at short
+    omega
+  · exact funded w (by omega)
+
 end Occura.FirstError

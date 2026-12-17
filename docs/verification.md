@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-333 named theorems and their dependencies through leanexport to con-ron
+334 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -177,7 +177,10 @@ a work limit, retaining all previous hits and recomputing the cutoff by
 rank after exclusions and deduplication. For a positive cap, `query_failure`
 proves that the bounded collector reports a specific observer error if and
 only if this search finds it and work covers the capped additions and
-every slot through that failure. The proof includes empty visits, skipped
+every slot through that failure. `fault_budget` proves that smaller budgets
+return budget exhaustion without exposing a partial page. The
+[lookahead test](../tests/audit.rs) checks how COUNT and page size affect
+the first visible gap. The proof includes empty visits, skipped
 hits, exhausted quota and a changing cutoff. The reference and collector
 share the observer and the slot stream. Deriving both from Rust remains open.
 

@@ -1018,3 +1018,53 @@ fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
         assert_eq!(plan.matches(early, 2), expected, "{overlap:?}");
     }
 }
+
+#[test]
+fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
+    let changes = [Transition {
+        at: t("20250309T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+    let window = t("20250307T000000Z")..t("20250311T000000Z");
+    let first = t("20250307T023000Z");
+    let policy = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Both,
+    };
+    for count in [2, 3] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:20250307T023000\nRRULE:FREQ=DAILY;COUNT={count}\nRDATE;TZID=Test:20250307T023000"
+        )).unwrap();
+        let plan = schedule.compile_in(zone, policy).unwrap();
+        for work in 0..=5 {
+            // A duplicate RDATE costs one debit, then two daily visits
+            // suffice for a one-item page and its distinct lookahead.
+            let page = plan.between(window.clone(), Limits { items: 1, work });
+            if work < 3 {
+                assert_eq!(page, Err(Error::BudgetExceeded));
+            } else {
+                assert_eq!(
+                    page,
+                    Ok(Page {
+                        items: vec![first],
+                        more: Some(first)
+                    })
+                );
+            }
+            // A two-item page needs a third visit only if COUNT permits it.
+            let page = plan.between(window.clone(), Limits { items: 2, work });
+            let expected = if work < 3 || (count == 3 && work == 3) {
+                Err(Error::BudgetExceeded)
+            } else if count == 3 {
+                Err(Error::MissingTime)
+            } else {
+                Ok(Page {
+                    items: vec![first, t("20250308T023000Z")],
+                    more: None,
+                })
+            };
+            assert_eq!(page, expected, "work={work} count={count}");
+        }
+    }
+}
