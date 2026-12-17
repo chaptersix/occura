@@ -75,6 +75,43 @@ fn civil_certificate() -> String {
     proof
 }
 
+#[path = "../src/recurrence/filtered_oracle.rs"]
+mod filtered_oracle;
+
+fn filtered_certificate() -> String {
+    use filtered_oracle::{decision, Decision};
+    use std::fmt::Write;
+    let mut proof =
+        String::from("import Filtered\nnamespace Occura.FilteredCertificate\nopen Filtered Work\n");
+    for count in [1, 2] {
+        for exclude in [false, true] {
+            for add in [false, true] {
+                for work in 0..=4 {
+                    let expected = match decision(count, exclude, add, work) {
+                        Decision::Budget => ".budget",
+                        Decision::Second => ".done [2]",
+                        Decision::Addition => ".done [3]",
+                        Decision::Exhausted => ".done []",
+                    };
+                    let budget = if work == 4 {
+                        "4 ≤ w".to_string()
+                    } else {
+                        format!("w = {work}")
+                    };
+                    writeln!(proof,
+                        "theorem case_{count}_{exclude}_{add}_{work} (w : Nat) (_budget : {budget}) :
+    oracle {count} {exclude} {add} w = {expected} := by
+  unfold oracle
+  grind").unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem case_").count(), 40);
+    proof.push_str("end Occura.FilteredCertificate\n");
+    proof
+}
+
 #[test]
 #[ignore = "requires the Lean toolchain pinned in formal/"]
 fn check_proofs() {
@@ -137,13 +174,20 @@ fn check_proofs() {
         "BudgetQuery",
         "Seek",
         "Ranked",
+        "Filtered",
+        "FilteredCertificate",
         "CivilCertificate",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
         let file = format!("{m}.lean");
-        let root = if m == "CivilCertificate" {
-            fs::write(out.join(&file), civil_certificate()).unwrap();
+        let generated = match m {
+            "CivilCertificate" => Some(civil_certificate()),
+            "FilteredCertificate" => Some(filtered_certificate()),
+            _ => None,
+        };
+        let root = if let Some(proof) = generated {
+            fs::write(out.join(&file), proof).unwrap();
             &out
         } else {
             &formal
@@ -172,7 +216,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 547);
+    assert!(expected.len() >= 591);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

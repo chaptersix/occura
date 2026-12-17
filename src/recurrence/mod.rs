@@ -4,6 +4,8 @@ use core::fmt;
 mod calendar;
 #[cfg(all(kani, occura_small_set))]
 mod civil_oracle;
+#[cfg(all(kani, occura_small_set))]
+mod filtered_oracle;
 mod period;
 mod rule;
 pub use calendar::Instant;

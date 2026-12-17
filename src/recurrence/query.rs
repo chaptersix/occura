@@ -395,17 +395,12 @@ fn collector_filtered() {
         extra,
         removed,
     };
-    // The seed consumes a count before the lower bound. Second one
-    // costs a visit but fails BYSECOND. Second two completes COUNT.
-    let cost = usize::from(add) + if count == 1 { 1 } else { 3 };
-    let expected = if work < cost {
-        Err(Error::BudgetExceeded)
-    } else if count == 2 && !exclude {
-        Ok(Next::At(Instant(2)))
-    } else if add {
-        Ok(Next::At(Instant(3)))
-    } else {
-        Ok(Next::Exhausted)
+    use super::filtered_oracle::{decision, Decision};
+    let expected = match decision(count, exclude, add, work.min(4)) {
+        Decision::Budget => Err(Error::BudgetExceeded),
+        Decision::Second => Ok(Next::At(Instant(2))),
+        Decision::Addition => Ok(Next::At(Instant(3))),
+        Decision::Exhausted => Ok(Next::Exhausted),
     };
     let answer = plan.next(Instant(0), work);
     assert!(answer == expected);

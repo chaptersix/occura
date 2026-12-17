@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 43 core modules and one generated module with
+The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-422 core theorems, 125 generated theorems and their dependencies through
+426 core theorems, 165 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -445,8 +445,24 @@ runs were stopped without a verdict.
 The [native matrix](../tests/audit.rs) parses unsorted selectors and
 checks the exact budget and one unit less. It also compares a MINUTELY
 expansion with the same candidate set, which saves one visit for COUNT
-two. The Kani assertion is a manual translation of these semantics.
-Parsing, plan construction, general rules and longer scans remain open.
+two.
+
+[Filtered.denotation](../formal/Filtered.lean) derives the candidate
+periods directly from BYSECOND and proves the result and exact work
+threshold for every expansion of at least three periods. The seed
+precedes the query window, the next period is empty, and the third
+contains second two. COUNT exhaustion makes the remaining suffix
+irrelevant, even when EXDATE removes the second occurrence.
+
+The [proof audit](../design/proof_audit.rs) evaluates the same
+[Rust oracle](../src/recurrence/filtered_oracle.rs) used by Kani.
+It generates 40 Lean theorems covering two counts, both inclusion and
+exclusion choices, and five work classes. Only the oracle input is
+capped at four. Lean checks the last class for every budget of four or
+more. The Rust generator, interpretation of result variants and consistent
+oracle execution between the host and Kani remain trusted. The checks
+start with a supplied plan. Parsing, plan construction and general
+selector combinations remain open.
 
 ### Floating SECONDLY from compilation to next
 
