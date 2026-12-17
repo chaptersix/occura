@@ -2612,3 +2612,53 @@ fn counted_pages_recharge_the_prefix_on_resume() {
         }
     }
 }
+
+#[test]
+fn filtered_lookahead_and_resume_share_a_counted_prefix() {
+    let seed = t("00010101T000000Z");
+    let one = t("00010101T000001Z");
+    let two = t("00010101T000002Z");
+    let three = t("00010101T000003Z");
+    let end = t("00010101T000004Z");
+    for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=0,2");
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{two}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{three}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    for work in [0, 1, 2, 3, 4, usize::MAX] {
+                        let limits = Limits { items: 1, work };
+                        let expected = |past_two: bool| {
+                            if work < cost {
+                                return Err(Error::BudgetExceeded);
+                            }
+                            let mut hits = vec![];
+                            if !past_two && count == 2 && !exclude {
+                                hits.push(two);
+                            }
+                            if add {
+                                hits.push(three);
+                            }
+                            Ok(Page {
+                                more: (hits.len() > 1).then_some(two),
+                                items: hits.into_iter().take(1).collect(),
+                            })
+                        };
+                        assert_eq!(plan.between(one..end, limits), expected(false));
+                        assert_eq!(plan.resume(seed..end, seed, limits), expected(false));
+                        assert_eq!(plan.resume(one..end, two, limits), expected(true));
+                    }
+                }
+            }
+        }
+    }
+}

@@ -220,6 +220,14 @@ theorem work_difference (exclude add : Bool) (w : Nat) :
     oracle true 2 exclude add w = oracle false 2 exclude add (w+1) := by
   cases add <;> simp [oracle] <;> grind
 
+theorem common_prefix (minuteMode : Bool) (count n : Nat) (exclude add : Bool)
+    (more : (if minuteMode then 1 else 3) ≤ n) :
+    ∃ tail, visits (choice minuteMode) (rule count exclude add) 1 (List.range n) =
+      ⟨0,some 0⟩ :: ((if minuteMode then [] else [⟨1,none⟩]) ++ (⟨2,some 2⟩ :: tail)) := by
+  cases minuteMode
+  · exact stream_prefix count n exclude add more
+  · exact minute_prefix count n exclude add more
+
 theorem exact_work (minuteMode point : Bool) (count n w : Nat) (exclude add : Bool) (more : (if minuteMode then 1 else 3) ≤ n)
     (quota : count = 1 ∨ count = 2) :
     let r := rule count exclude add
@@ -228,15 +236,12 @@ theorem exact_work (minuteMode point : Bool) (count n w : Nat) (exclude add : Bo
     preload c ss count (extras c c.stop r.additions) [] w =
       oracle minuteMode count exclude (add && !point) w := by
   intro r c ss
-  have prefixEq : ∃ tail, ss = ⟨0,some 0⟩ :: ((if minuteMode then [] else [⟨1,none⟩]) ++ (⟨2,some 2⟩ :: tail)) := by
-    cases minuteMode
-    · exact stream_prefix count n exclude add more
-    · exact minute_prefix count n exclude add more
-  obtain ⟨tail,eq⟩ := prefixEq
+  obtain ⟨tail,eq⟩ := common_prefix minuteMode count n exclude add more
   have exhausted (d : Context) (kept : List Int) (work : Nat) : loop d tail 0 kept work = .done kept := by
     cases tail <;> simp [loop]
   have init : extras c c.stop r.additions = if add && !point then [3] else [] := by
     cases point <;> cases add <;> cases exclude <;> simp [extras,c,context,utc,r,rule,materialize,distinct,Query.window]
+  change ss = _ at eq
   rw [eq,init]
   have keep : Collector.insert 1 [] [3] 2 = [2] := civil_insert 2 3 (by decide)
   rcases quota with rfl | rfl <;> cases minuteMode <;> cases point <;> cases add <;> cases exclude <;>
@@ -285,5 +290,79 @@ theorem matches_second (minuteMode : Bool) (count n w : Nat) (exclude add : Bool
       (hits ≠ [] ↔ denotes r 2)) at result
   rw [work,empty,List.length_nil,Nat.zero_add] at result
   exact result
+
+/-- Recover the one-item page from the certified first-hit table. The
+    sole possible lookahead after second two is the addition at three. -/
+def lookahead (add : Bool) : Outcome → Outcome
+  | .done [2] => .done (if add then [2,3] else [2])
+  | other => other
+
+def pageOracle (minuteMode past : Bool) (count : Nat) (exclude add : Bool) (w : Nat) :=
+  lookahead add (oracle minuteMode count (exclude || past) add w)
+
+/-- The Rust page check reads the first hit and independently checks the
+    cursor. These observations determine the entire one-item page. -/
+theorem page_fields (minuteMode past : Bool) (count w : Nat) (exclude add : Bool) :
+    let first := oracle minuteMode count (exclude || past) add w
+    let answer := pageOracle minuteMode past count exclude add w
+    (answer = .budget ↔ first = .budget) ∧
+      (∀ hits, first = .done hits → ∃ kept, answer = .done kept ∧
+        Page.page 1 kept = (hits, if add ∧ hits = [2] then some 2 else none)) := by
+  intro first answer
+  cases add <;> unfold answer pageOracle first oracle <;>
+    repeat' first | split | simp [lookahead,Page.page]
+
+theorem page_work (minuteMode past : Bool) (count n w : Nat) (exclude add : Bool)
+    (more : (if minuteMode then 1 else 3) ≤ n) (quota : count = 1 ∨ count = 2) :
+    let r := rule count exclude add
+    let c := utc r (if past then 3 else 1) 4 2
+    let ss := visits (choice minuteMode) r 1 (List.range n)
+    preload c ss count (extras c c.stop r.additions) [] w =
+      pageOracle minuteMode past count exclude add w := by
+  intro r c ss
+  obtain ⟨tail,eq⟩ := common_prefix minuteMode count n exclude add more
+  have exhausted (d : Context) (kept : List Int) (work : Nat) : loop d tail 0 kept work = .done kept := by
+    cases tail <;> simp [loop]
+  have init : extras c c.stop r.additions = if add then [3] else [] := by
+    cases past <;> cases add <;> cases exclude <;> simp [extras,c,utc,r,rule,materialize,distinct,Query.window]
+  change ss = _ at eq
+  rw [eq,init]
+  have keep : Collector.insert 2 [] [3] 2 = [2,3] := by
+    have a := materialize_strict [2] [3] []
+    have b : ([2,3] : List Int).Pairwise (· < ·) := by simp
+    have eq : materialize [2] [3] [] = [2,3] := by
+      apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+      apply (List.perm_ext_iff_of_nodup (a.imp (fun l => Int.ne_of_lt l))
+        (b.imp (fun l => Int.ne_of_lt l))).mpr
+      simp [materialize_exact]
+    rw [Collector.insert,eq]
+    rfl
+  rcases quota with rfl | rfl <;> cases minuteMode <;> cases past <;> cases add <;> cases exclude <;>
+    match w with
+    | 0 | 1 | 2 | 3 | _+4 =>
+      simp [exhausted,keep,pageOracle,lookahead,oracle,preload,loop,active,cutoff,utc,r,c,rule,
+        insertBatch,Query.window] <;> (try simp [Collector.insert,materialize,distinct]) <;>
+        first | rfl | (split <;> first | rfl | omega)
+
+theorem filtered_page (minuteMode past : Bool) (count n w : Nat) (exclude add : Bool)
+    (more : (if minuteMode then 1 else 3) ≤ n) (quota : count = 1 ∨ count = 2) :
+    let base := rule count exclude add
+    let lo : Int := if past then 3 else 1
+    let c := utc base lo 4 2
+    let r := expand (choice minuteMode) base 1 n
+    let ss := visits (choice minuteMode) base 1 (List.range n)
+    let init := extras c 4 base.additions
+    let answer := pageOracle minuteMode past count exclude add w
+    let xs := (evaluate r).filter (Query.window lo 4)
+    (answer = .budget ↔ w < init.length + (trace c ss count init).length) ∧
+      (∀ hits, answer = .done hits →
+        Page.page 1 hits = Page.page 1 xs ∧
+        ∀ cursor, (Page.page 1 hits).2 = some cursor →
+          (evaluate r).filter (Query.window (cursor+1) 4) = xs.drop 1 ∧
+          xs.drop 1 ≠ []) := by
+  intro base lo c r ss init answer xs
+  unfold answer
+  rw [← page_work minuteMode past count n w exclude add more quota]
+  exact utc_page (choice minuteMode) base 1 (by decide) count n w 1 lo 4 rfl (fun _ => rfl)
 
 end Occura.Filtered
