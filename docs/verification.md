@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles nineteen core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-138 named theorems and their dependencies through leanexport to con-ron
+143 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -25,7 +25,16 @@ its fourth day. Signed BYWEEKNO values index the 52 or 53 weeks of that
 year. The independent Rust test counts fourth weekdays from both ends of
 the year over 2000–2399. This checks the public engine for five boundary
 positions per week start. The general theorem applies to the mathematics.
-Rust correspondence and composition with the other selectors remain open.
+Rust correspondence remains open.
+
+[Candidates](../formal/Candidates.lean) defines periods for all seven
+frequencies from a valid local seed, positive interval and validated
+selectors. It enumerates civil seconds mathematically. Membership, strict
+order, valid dates and signed positioning are checked for finite period
+prefixes. This model deliberately ignores product indexing and cost.
+The annual_selector_product property independently enumerates dates and
+clock combinations before positioning and compares Rust range and next
+results. It exercises a subset of selector combinations.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions
@@ -37,8 +46,8 @@ images, or a resolved inclusion. Exclusions take precedence.
 The audit checks that a finite scan produces exactly this set in strict
 order and that filtering yields the specified range, least successor or
 exhaustion. The proof allows nonmonotonic images and collisions. It assumes
-successful resolution and complete period inputs. Deriving those inputs
-from a validated rule, resolving policy errors, handling resource limits
+successful resolution and complete period inputs. Establishing a sufficient
+horizon, validating the parser mapping, resolving errors, handling budgets
 and proving the Rust collector agrees remain separate obligations.
 
 ## What we assume from dependencies

@@ -238,3 +238,55 @@ fn week_year_cycle_all_starts() {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Enumerate entire years before positioning. Each year has at least
+    // one selected weekday in its first or last ISO week.
+    #[test]
+    fn annual_selector_product(year in 1900i32..2290, interval in 1i32..5,
+        weekday in 0usize..7, position in 1usize..18, skip in 0usize..4) {
+        use chrono::{Datelike, NaiveDate};
+        let jan = |y| NaiveDate::from_ymd_opt(y, 1, 1).unwrap();
+        let mut all = Vec::new();
+        for i in 0..8 {
+            let y = year + i * interval;
+            let mut ticks = Vec::new();
+            for day in jan(y).iter_days().take_while(|d| d.year() == y) {
+                if !matches!(day.month(), 1 | 12) ||
+                    day.weekday().num_days_from_monday() as usize != weekday {
+                    continue;
+                }
+                let iso = day.iso_week();
+                let last = NaiveDate::from_ymd_opt(iso.year(), 12, 28).unwrap().iso_week().week();
+                if iso.week() != 1 && iso.week() != last {
+                    continue;
+                }
+                for hour in [8, 17] {
+                    for minute in [5, 55] {
+                        let tick = day.and_hms_opt(hour, minute, 0).unwrap().and_utc().timestamp();
+                        ticks.push(Instant::from_unix(tick).unwrap());
+                    }
+                }
+            }
+            for (j, tick) in ticks.iter().enumerate() {
+                if j == 0 || j + 1 == position || ticks.len() - j == position {
+                    all.push(*tick);
+                }
+            }
+        }
+        let name = ["MO","TU","WE","TH","FR","SA","SU"][weekday];
+        let source = format!(
+            "DTSTART:{}\nRRULE:FREQ=YEARLY;INTERVAL={interval};BYMONTH=12,1;BYWEEKNO=-1,1;BYDAY={name};BYHOUR=17,8;BYMINUTE=55,5;BYSETPOS=1,{position},-{position}",
+            all[0]);
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let lo = all[skip];
+        let hi = tstamp(jan(year + interval * 8));
+        let page = plan.between(lo..hi, Limits::default()).unwrap();
+        prop_assert_eq!(page.items.as_slice(), &all[skip..]);
+        prop_assert_eq!(page.more, None);
+        prop_assert_eq!(plan.next(lo, 10000), Ok(Next::At(all[skip+1])));
+    }
+}
