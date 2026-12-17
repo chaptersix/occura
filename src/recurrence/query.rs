@@ -245,15 +245,15 @@ mod contracts {
     // allocation and tree iteration outside this contract.
     static LO: AtomicI64 = AtomicI64::new(-1);
     static HI: AtomicI64 = AtomicI64::new(-1);
-    static CAP: AtomicUsize = AtomicUsize::new(0);
-    static WORK: AtomicUsize = AtomicUsize::new(0);
-    static NONEMPTY: AtomicUsize = AtomicUsize::new(0);
+    static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static WORK: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static NONEMPTY: AtomicUsize = AtomicUsize::new(usize::MAX);
     #[allow(dead_code)]
     struct Empty<T, A>(core::marker::PhantomData<(T, A)>);
     #[allow(dead_code)]
     impl<T, A: alloc::alloc::Allocator + Clone> Empty<T, A> {
         fn is_empty(_: &BTreeSet<T, A>) -> bool {
-            NONEMPTY.load(Relaxed) == 0
+            NONEMPTY.load(Relaxed) == usize::MAX
         }
     }
 

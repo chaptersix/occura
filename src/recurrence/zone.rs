@@ -32,9 +32,13 @@ impl<'a> Zone<'a> {
         changes: &'a [Transition],
     ) -> Result<Self, Error> {
         if changes.len() > 65536 {
+            #[cfg(all(kani, occura_loop))]
+            validation::record(validation::SIZE);
             return Err(Error::InputLimit);
         }
         if name.is_empty() || version.is_empty() {
+            #[cfg(all(kani, occura_loop))]
+            validation::record(validation::IDENTITY);
             return Err(Error::Invalid("zone identity"));
         }
         let mut min = i64::from(initial);
@@ -637,9 +641,11 @@ mod validation {
     pub const ORDER: usize = 2;
     pub const SPACING: usize = 3;
     pub const SUCCESS: usize = 4;
-    pub static BRANCH: AtomicUsize = AtomicUsize::new(0);
-    pub static LOW: AtomicI64 = AtomicI64::new(0);
-    pub static HIGH: AtomicI64 = AtomicI64::new(0);
+    pub const SIZE: usize = 5;
+    pub const IDENTITY: usize = 6;
+    pub static BRANCH: AtomicUsize = AtomicUsize::new(usize::MAX);
+    pub static LOW: AtomicI64 = AtomicI64::new(i64::MIN);
+    pub static HIGH: AtomicI64 = AtomicI64::new(i64::MIN);
 
     pub fn record(code: usize) {
         BRANCH.store(code, Relaxed);
@@ -667,9 +673,11 @@ fn validated_offsets() {
     let result = Zone::new(name, version, initial, changes);
     let branch = BRANCH.load(Relaxed);
     if changes.len() > 65536 {
+        assert!(branch == SIZE);
         kani::cover!(name.is_empty(), "size precedes identity");
         assert!(result.unwrap_err() == Error::InputLimit);
     } else if name.is_empty() || version.is_empty() {
+        assert!(branch == IDENTITY);
         assert!(result.unwrap_err() == Error::Invalid("zone identity"));
     } else {
         match branch {

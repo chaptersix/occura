@@ -422,6 +422,11 @@ fn probe() {
 Changing only the initializer to `i64::MIN` made this check pass. Native
 debug and optimized runs with the witness value 1 passed with the original
 initializer. The exact cause in the verification toolchain remains open.
+The same standalone check failed with `AtomicUsize` and a symbolic
+`usize` value when initialized to zero and passed with `usize::MAX`.
+The query, timezone and calendar harnesses use nonzero static initializers
+as a precaution. The month conversion counter is explicitly reset to
+zero at harness entry. These changes affect verification builds only.
 
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
@@ -1898,13 +1903,23 @@ and a lower bound with one day of offset slack. It records the day
 passed to month conversion and substitutes arbitrary month keys in
 0–119987. MiniSat checks base, stride, width, a nonnegative seed day,
 clamping on both outer edges, arithmetic safety and a nonnegative index.
-The month keys are independent of the supplied days. Exact conversion,
-interior day equality and quotient equality remain
-open in Rust. Attempts to check the quotient directly were stopped
+The month keys are independent of the supplied days. Exact conversion
+and quotient equality remain open in this check.
+Attempts to check the quotient directly were stopped
 without a verdict. An experimental Bitwuzla encoding with Z3 reported
 subtraction overflow despite the bounded keys. That result conflicts
 with the checked MiniSat run and the mathematical bounds and is excluded.
 See the [encoding limitation](#rust-period-indexing).
+
+`calendar_day_arguments` separates the conversion input from the month
+key arithmetic. It replaces month conversion with the identity on valid
+day numbers. The monthly constructor exposes the seed day directly.
+A calendar grid with base zero and unit stride exposes the day for
+every signed 64-bit lower bound through the shared seek path. The harness
+asserts that the converter input is in range, checks the exact quotient
+after clamping and requires both signed extremes and an interior midnight
+to be reachable. It uses CBMC's Bitwuzla encoding with Z3 4.15.4 on PATH.
+The combined arbitrary-key and exact-day check was stopped without a verdict.
 
 The [native test](../design/properties.rs) uses Chrono to derive query
 ticks at all 119,988 month starts and 9,999 year starts. For unit-stride
@@ -1915,6 +1930,7 @@ both budget exhaustion with zero work and a negative result with one.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
 cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_day_arguments -- --ignored
 ```
 
 #### Calendar traversal from parsed rules
@@ -2155,7 +2171,9 @@ pairs are separated by at least 172,800 seconds. The harness uses
 empty or fixed nonempty names and versions, arbitrary slice lengths
 including oversized inputs, and civil Instant values at pair access.
 Single-threaded verification instrumentation records the branch and
-extrema before return. The harness checks all six returned fields,
+extrema before return. The harness checks separate branch markers for
+oversized input and missing identity, including their precedence. It checks
+all six returned fields,
 including slice and string pointer identity, and all five error values
 including diagnostic strings. The unwind bound of 32 accommodates the
 string comparisons. The two table loops use inductive contracts.

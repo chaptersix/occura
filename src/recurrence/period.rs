@@ -1368,7 +1368,7 @@ mod calendar_seek {
     use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
 
     static DAY_ARG: AtomicI64 = AtomicI64::new(-1);
-    static KEY: AtomicI64 = AtomicI64::new(0);
+    static KEY: AtomicI64 = AtomicI64::new(-1);
 
     fn observe_month(day: i64) -> i64 {
         DAY_ARG.store(day, Relaxed);
@@ -1490,7 +1490,8 @@ fn calendar_month_partition() {
 // Expose the month indices supplied to conversion. Reject even a
 // speculative conversion beyond the exclusive end of year 9999.
 #[cfg(all(kani, occura_partition))]
-static MONTH_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static MONTH_CALLS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
 
 #[cfg(all(kani, occura_partition))]
 fn month_argument(m: i64) -> i64 {
@@ -1504,6 +1505,8 @@ fn month_argument(m: i64) -> i64 {
 #[kani::stub(month_start, month_argument)]
 #[kani::unwind(3)]
 fn calendar_period_probe() {
+    let unset = MONTH_CALLS.swap(0, core::sync::atomic::Ordering::Relaxed);
+    assert!(unset == usize::MAX);
     let base = i64::from(kani::any::<u32>() & 0x1ffff);
     let index = i64::from(kani::any::<u32>() & 0x1ffff);
     let stride = (kani::any::<u64>() & ((1 << 35) - 1)) as i64;
@@ -1553,4 +1556,36 @@ impl RRule {
     pub(super) fn unfunded_product(&self, _: i64, _: Date, _: Period) -> Option<Product<'_>> {
         unreachable!("product before debit")
     }
+}
+
+// Return the day argument itself. Unit stride and base zero make seek
+// expose that value without an independent month or quotient oracle.
+#[cfg(all(kani, occura_partition))]
+fn day_identity(day: i64) -> i64 {
+    assert!((0..3652059).contains(&day));
+    day
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(month, day_identity)]
+#[kani::unwind(3)]
+fn calendar_day_arguments() {
+    let seed: i64 = kani::any();
+    kani::assume((0..END).contains(&seed));
+    let rule = RRule::plain_grid(Monthly, 1, 0);
+    let origin = Grid::new(&rule, seed);
+    assert!(origin.base == seed / DAY);
+    let grid = Grid {
+        base: 0,
+        stride: 1,
+        width: 1,
+        months: true,
+    };
+    let lower: i64 = kani::any();
+    let day = grid.seek(lower);
+    assert!(day == lower.clamp(0, END - 1) / DAY);
+    kani::cover!(lower == i64::MIN && day == 0, "minimum lower");
+    kani::cover!(lower == i64::MAX && day == 3652058, "maximum lower");
+    kani::cover!(lower == DAY && day == 1, "interior midnight");
 }

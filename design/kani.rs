@@ -43,6 +43,8 @@ fn validated_offsets() {
         "loop-contracts",
         "validated_offsets",
         &[
+            ("branch == SIZE", "SUCCESS"),
+            ("branch == IDENTITY", "SUCCESS"),
             ("new.loop_invariant_base.1", "SUCCESS"),
             ("new.loop_invariant_step.1", "SUCCESS"),
             ("new.loop_invariant_base.2", "SUCCESS"),
@@ -545,7 +547,9 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--slice-formula",
         ])
         .args(
-            if harness == "product_field_decode" || harness.starts_with("product_clock_") {
+            if matches!(harness, "product_field_decode" | "calendar_day_arguments")
+                || harness.starts_with("product_clock_")
+            {
                 &[
                     "--bitwuzla",
                     "--external-smt2-solver",
@@ -1543,6 +1547,7 @@ fn calendar_period_probe() {
         "calendar_period_probe",
         &[
             ("(0..=119988).contains(&m)", "SUCCESS"),
+            ("unset == usize::MAX", "SUCCESS"),
             ("calls == if start < 119988", "SUCCESS"),
             ("result.is_some() == (start < 119988)", "SUCCESS"),
             ("p.start == start && p.end == start + width", "SUCCESS"),
@@ -1641,6 +1646,24 @@ fn query_point_outcomes() {
             ("forward gap", "SATISFIED"),
             ("forward range error", "SATISFIED"),
             ("forward budget", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing and Z3"]
+fn calendar_day_arguments() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "calendar_day_arguments",
+        &[
+            ("(0..3652059).contains(&day)", "SUCCESS"),
+            ("origin.base == seed / DAY", "SUCCESS"),
+            ("day == lower.clamp(0, END - 1) / DAY", "SUCCESS"),
+            ("minimum lower", "SATISFIED"),
+            ("maximum lower", "SATISFIED"),
+            ("interior midnight", "SATISFIED"),
         ],
     );
 }
