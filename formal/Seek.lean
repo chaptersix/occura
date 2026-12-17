@@ -376,6 +376,71 @@ theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
         rw [after_until r lo hi last ending late]
         exact congrArg Outcome.done (extras_exact c hi r.additions)
 
+/-- Restricting generated instants to the last tick in a half-open window
+    cannot change the window, even when resolution reorders local labels. -/
+theorem unbounded_window (r : Rule) (lo hi : Int) (kind : r.bound = .unbounded) :
+    let capped := {r with bound := Bound.utc (hi-1)}
+    (evaluate capped).filter (Query.window lo hi) =
+      (evaluate r).filter (Query.window lo hi) := by
+  intro capped
+  have a := (Denotation.ordered capped).filter (Query.window lo hi)
+  have b := (Denotation.ordered r).filter (Query.window lo hi)
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+  apply (List.perm_ext_iff_of_nodup (a.imp (fun lt => Int.ne_of_lt lt))
+    (b.imp (fun lt => Int.ne_of_lt lt))).mpr
+  intro t
+  rw [List.mem_filter,List.mem_filter,exact_set,exact_set,utc_membership capped (hi-1) t rfl,
+    denotes,show limit r = (groups r).length by simp [limit,kind],without_count]
+  have hits : (∃ g ∈ groups r, t ∈ g) ↔
+      ∃ x ∈ r.periods.flatMap (select r.positions), r.seed ≤ x ∧ t ∈ r.resolve x := by
+    constructor
+    · rintro ⟨g,hg,ht⟩
+      obtain ⟨x,hx,rfl⟩ := List.mem_map.mp hg
+      exact ⟨x,hx,by simp [image,kind] at ht; grind⟩
+    · rintro ⟨x,hx,anchor,hit⟩
+      exact ⟨image r x,List.mem_map.mpr ⟨x,hx,rfl⟩,
+        by simp [image,kind,Int.not_lt.mpr anchor,hit]⟩
+  rw [hits]
+  simp only [capped,Query.window,decide_eq_true_eq]
+  grind
+
+/-- No COUNT or UNTIL. Only the query cutoff limits observations. -/
+theorem unbounded_policy (s : Selectors) (base : Rule) (stride : Int) (n w : Nat)
+    (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
+    (pos : 0 < stride) (ending : base.bound = .unbounded)
+    (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = policyImages g f a cs)
+    (lo hi : Int) (cap : Nat) (positive : 0 < cap) :
+    let c := { policyContext g f base a cs idx lo hi cap with
+    observe := fun upper x => civilCheck (indexedObserve g f lo upper x a cs (idx x)) }
+    let r := expand s base stride n
+    let k := index s base.seed stride (lo + (extrema a a cs).1)
+    let ss := if lo < c.stop then visits s base stride ((List.range n).drop k) else []
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter (Query.window lo hi)) ss (machineQuota r) [] 0
+    preload c ss (machineQuota r) init [] w =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter (Query.window lo hi)).take cap) := by
+  intro c r k ss init fault
+  let capped := {base with bound := Bound.utc (hi-1)}
+  have eq := utc_policy s capped stride (hi-1) n w loSeed hiSeed pos rfl g f a cs idx
+    built part resolver lo hi cap positive
+  have ctx : utcContext capped g f a cs idx lo hi (hi-1) cap = c := by
+    unfold utcContext
+    rw [show min hi (hi-1+1) = hi by omega]
+    rfl
+  have quota : machineQuota (expand s capped stride n) = machineQuota r := by
+    simp [machineQuota,r,expand,capped,ending]
+  have same : (evaluate (expand s capped stride n)).filter (Query.window lo hi) =
+      (evaluate r).filter (Query.window lo hi) := unbounded_window r lo hi ending
+  dsimp only at eq
+  rw [ctx,quota,same] at eq
+  exact eq
+
 /-- An omitted period whose start fails the civil or UTC guard can
     never add a debit, regardless of prior insertions or policy faults. -/
 theorem inactive_trace (c : Context) (pre : List Slot) (s : Slot) (tail : List Slot)

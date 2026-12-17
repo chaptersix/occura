@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-411 named theorems and their dependencies through leanexport to con-ron
+414 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -631,6 +631,24 @@ to 315,537,897,600 positioned groups, so this quota cannot bind when
 starting at zero. A quota equal to the group count would preserve the set
 but could undercharge empty trailing periods, as illustrated by the
 [February regression](../tests/audit.rs).
+
+### Open-ended queries
+
+`Seek.unbounded_window` proves that a rule without COUNT or UNTIL has
+the same results in a half-open window as one bounded at the last UTC
+second of that window. This identity holds for arbitrary resolved images,
+including labels whose images are out of order. The bound is internal
+to the proof. It need not be a valid user-supplied UNTIL before DTSTART.
+
+`Seek.unbounded_policy` uses that identity for ordinary seeking with the
+same assumptions as `Seek.utc_policy`. It preserves the debit threshold,
+first observable error and funded result. `Ranked.ranked_unbounded`
+applies it to plain UTC SECONDLY through WEEKLY under the ranked observer
+contract. The [Rust comparison](../tests/audit.rs) checks open and bounded
+MINUTELY rules at five window ends with UTC and both directions of a
+one-hour transition, all 25 policy pairs and work budgets zero through
+fourteen. Both variants use the same Rust collector, so this checks the
+relation between queries and leaves implementation correspondence open.
 
 For uncounted queries, `seek` proves equivalence to full evaluation with
 the budget of the visited suffix, assuming an ordered split, a prefix

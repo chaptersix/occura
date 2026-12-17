@@ -2228,3 +2228,83 @@ fn ranked_until_charges_later_additions_independently() {
         );
     }
 }
+
+#[test]
+fn open_ended_window_matches_inclusive_last_second() {
+    // UTC epoch is the transition. Both explicit dates are outside the
+    // affected labels so a rejection must originate in the query itself.
+    let check = |open: &Plan<'_>, capped: &Plan<'_>, end: i64, policy: Policy| {
+        let tick = instant(end - 1);
+        for work in 0..=14 {
+            assert_eq!(
+                open.matches(tick, work),
+                capped.matches(tick, work),
+                "{tick} {policy:?} work={work}"
+            );
+        }
+        for start in [-3601, -1, 0, end - 1] {
+            for work in 0..=14 {
+                let limits = Limits { items: 3, work };
+                let window = instant(start)..instant(end);
+                let actual = open.between(window.clone(), limits);
+                let expected = capped.between(window.clone(), limits);
+                assert_eq!(actual, expected, "{window:?} {policy:?} work={work}");
+                if let Ok(Page {
+                    more: Some(last), ..
+                }) = actual
+                {
+                    assert_eq!(
+                        open.resume(window.clone(), last, limits),
+                        capped.resume(window.clone(), last, limits),
+                        "{window:?} {policy:?} work={work}"
+                    );
+                }
+            }
+        }
+    };
+    for end in [1, 900, 901, 3601, 5401] {
+        let until = format!(";UNTIL={}", instant(end - 1));
+        let utc = "DTSTART:19691231T220000Z\nRDATE:19700101T013000Z\nEXDATE:19691231T230000Z\nRRULE:FREQ=MINUTELY;INTERVAL=15";
+        let open = Schedule::parse(utc).unwrap();
+        let capped = Schedule::parse(&format!("{utc}{until}")).unwrap();
+        check(
+            &open.compile().unwrap(),
+            &capped.compile().unwrap(),
+            end,
+            PRE_TRANSITION,
+        );
+        let local = "DTSTART;TZID=Test:19691231T220000\nRDATE;TZID=Test:19700101T013000\nEXDATE;TZID=Test:19691231T230000\nRRULE:FREQ=MINUTELY;INTERVAL=15";
+        let open = Schedule::parse(local).unwrap();
+        let capped = Schedule::parse(&format!("{local}{until}")).unwrap();
+        for (old, new) in [(0, 3600), (3600, 0)] {
+            let changes = [Transition {
+                at: instant(0),
+                offset: new,
+            }];
+            let zone = Zone::new("Test", "1", old, &changes).unwrap();
+            for gap in [
+                Gap::Skip,
+                Gap::ShiftForward,
+                Gap::ShiftBackward,
+                Gap::Transition,
+                Gap::Error,
+            ] {
+                for overlap in [
+                    Overlap::Earlier,
+                    Overlap::Later,
+                    Overlap::Both,
+                    Overlap::Skip,
+                    Overlap::Error,
+                ] {
+                    let policy = Policy { gap, overlap };
+                    check(
+                        &open.compile_in(zone, policy).unwrap(),
+                        &capped.compile_in(zone, policy).unwrap(),
+                        end,
+                        policy,
+                    );
+                }
+            }
+        }
+    }
+}

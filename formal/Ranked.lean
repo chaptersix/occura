@@ -519,6 +519,40 @@ theorem ranked_until (f : Frequency) (wk step last hi : Int) (base : Rule) (w : 
   exact congrArg (fun xs => Outcome.done (xs.take c.cap))
     (Seek.utc_materialize r last c.lo hi ending past (ticks suffix) parts silent _ large)
 
+/-- The finite query window suffices to apply the ranked UTC proof to
+    an open-ended rule, without altering the submitted specification. -/
+theorem ranked_unbounded (f : Frequency) (wk step hi : Int) (base : Rule) (w : Nat)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (kind : base.bound = .unbounded) (utc : ∀ x, base.resolve x = [x])
+    (lo : 0 ≤ base.seed) (c : Context) (seed : c.seed = base.seed)
+    (excluded : c.excluded = base.exclusions) (offset : c.maxOffset = 0)
+    (civil : c.civilStop = 315537897600) (stop : c.stop = hi)
+    (lower : c.lo ≤ 315537897600)
+    (observer : ∀ upper x, c.lo ≤ x → c.observe upper x = .ok (true,if x < upper then [x] else [])) :
+    let stride := width f * step
+    let n := horizon base.seed stride
+    let r := expand (simple f wk) base step (n+1)
+    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
+    let k := (firstIndex base.seed c.lo stride).toNat
+    let ss := if c.lo < c.stop then
+      slots start base.seed stride ((List.range n).drop k) ++ terminal start n else []
+    let quota := machineQuota r - k
+    let init := extras c hi r.additions
+    preload c ss quota init [] w =
+      if w < init.length + (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter (Query.window c.lo hi)).take c.cap) := by
+  intro stride n r start k ss quota init
+  let capped := {base with bound := Bound.utc (hi-1)}
+  have eq := ranked_until f wk step (hi-1) hi capped w fixed pos positions rfl utc lo
+    c seed excluded offset civil (by omega) lower observer
+  have size : machineQuota (expand (simple f wk) capped step (n+1)) = machineQuota r := by
+    simp [machineQuota,r,expand,capped,kind]
+  have same : (evaluate (expand (simple f wk) capped step (n+1))).filter (Query.window c.lo hi) =
+      (evaluate r).filter (Query.window c.lo hi) := Seek.unbounded_window r c.lo hi kind
+  dsimp only at eq
+  rw [size,same] at eq
+  exact eq
+
 /-- The Rust grid check admits every rank through the probe after
     the first unsupported nominal tick. It bounds the widened product
     before asking whether the machine multiplication is safe. -/
