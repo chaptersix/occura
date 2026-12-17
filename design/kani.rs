@@ -342,7 +342,11 @@ fn collector(harness: &str) -> std::process::Output {
     .unwrap();
     if matches!(
         harness,
-        "collector_ranked" | "collector_civil" | "ranked_suffix_page" | "daily_fold_pair"
+        "collector_ranked"
+            | "collector_civil"
+            | "ranked_suffix_page"
+            | "daily_fold_pair"
+            | "daily_gap_skip"
     ) {
         // Copy the complete Period, Grid, first_index and Grid impl verbatim.
         let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
@@ -373,8 +377,8 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .env(
             "RUSTFLAGS",
-            if harness == "daily_fold_pair" {
-                "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model --cfg collector_daily_fold"
+            if matches!(harness, "daily_fold_pair" | "daily_gap_skip") {
+                "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model --cfg collector_daily_clock"
             } else if harness == "ranked_suffix_page" {
                 "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model"
             } else if matches!(harness, "collector_ranked" | "collector_civil") {
@@ -402,6 +406,7 @@ fn collector(harness: &str) -> std::process::Output {
                     | "compile_fold"
                     | "zoned_page_error"
                     | "daily_fold_pair"
+                    | "daily_gap_skip"
             ) {
                 "cadical"
             } else {
@@ -836,6 +841,23 @@ fn daily_fold_pair() {
             ("exact midnight cutoff", "SATISFIED"),
             ("second group lookahead", "SATISFIED"),
             ("last image", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn daily_gap_skip() {
+    verify(
+        collector("daily_gap_skip"),
+        &[
+            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.0 == hit", "SUCCESS"),
+            ("page.more == more", "SUCCESS"),
+            ("gap shortfall", "SATISFIED"),
+            ("after skipped day", "SATISFIED"),
+            ("gap lookahead", "SATISFIED"),
+            ("count already spent", "SATISFIED"),
         ],
     );
 }

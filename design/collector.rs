@@ -99,7 +99,7 @@ impl Rule {
         cfg!(collector_ranked_model)
     }
     fn product(&self, _seed: i64, _: (), p: period::Period) -> Option<Product> {
-        #[cfg(collector_daily_fold)]
+        #[cfg(collector_daily_clock)]
         if matches!(self.freq, rule::Freq::Daily) {
             return Some(Product(p.start + _seed % calendar::DAY));
         }
@@ -161,7 +161,72 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
-    #[cfg(collector_daily_fold)]
+    #[cfg(collector_daily_clock)]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn daily_gap_skip() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let two: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let seed = 86400 + clock;
+        let changes = [super::zone::Transition {
+            at: Instant(172800),
+            offset: width,
+        }];
+        let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Daily,
+                interval: 1,
+                until: None,
+                count: Some(if two { 2 } else { 1 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = Instant(seed)..Instant(seed + 3 * 86400 + 1);
+        let limits = Limits { items: 1, work };
+        let result = if resume {
+            plan.resume(window, Instant(seed), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = if two { 3 } else { 1 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && two && work == 2, "gap shortfall");
+        } else {
+            let page = result.unwrap();
+            let hit = if resume {
+                two.then_some(Instant(seed + 172800 - d))
+            } else {
+                Some(Instant(seed))
+            };
+            let more = (!resume && two).then_some(Instant(seed));
+            assert!(page.items.0 == hit && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                resume && two && work == 3 && clock == d - 1,
+                "after skipped day"
+            );
+            kani::cover!(!resume && two && work == 3 && clock == 0, "gap lookahead");
+            kani::cover!(resume && !two && work == 1, "count already spent");
+        }
+    }
+    #[cfg(collector_daily_clock)]
     #[kani::proof]
     #[kani::unwind(3)]
     fn daily_fold_pair() {

@@ -2983,3 +2983,61 @@ fn repeated_label_consumes_one_count_across_page_boundaries() {
         }
     }
 }
+
+#[test]
+fn daily_gap_costs_a_visit_but_preserves_the_remaining_count() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: width,
+        }];
+        let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+        for clock in [0, i64::from(width) / 2, i64::from(width) - 1] {
+            let seed = instant(clock - 86400);
+            let next = instant(clock + 86400 - i64::from(width));
+            let window = seed..instant(clock + 2 * 86400 + 1);
+            for count in [1, 2] {
+                let schedule = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT={count}",
+                    label(clock - 86400)
+                ))
+                .unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let cost = if count == 1 { 1 } else { 3 };
+                for work in [0, 1, 2, 3, usize::MAX] {
+                    let limits = Limits { items: 1, work };
+                    let first = plan.between(window.clone(), limits);
+                    let rest = plan.resume(window.clone(), seed, limits);
+                    if work < cost {
+                        assert_eq!(first, Err(Error::BudgetExceeded));
+                        assert_eq!(rest, Err(Error::BudgetExceeded));
+                    } else {
+                        assert_eq!(
+                            first.unwrap(),
+                            Page {
+                                items: vec![seed],
+                                more: (count == 2).then_some(seed)
+                            }
+                        );
+                        assert_eq!(
+                            rest.unwrap(),
+                            Page {
+                                items: if count == 2 { vec![next] } else { vec![] },
+                                more: None
+                            }
+                        );
+                    }
+                }
+                assert_eq!(
+                    plan.next(seed, cost),
+                    Ok(if count == 2 {
+                        Next::At(next)
+                    } else {
+                        Next::Exhausted
+                    })
+                );
+                assert_eq!(plan.matches(next, cost), Ok(count == 2));
+            }
+        }
+    }
+}

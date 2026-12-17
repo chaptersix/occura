@@ -386,15 +386,15 @@ theorem pair_page (resume two : Bool) (t d clock : Int) (w : Nat)
   refine ⟨_,rfl,?_⟩
   cases resume <;> cases two <;> rfl
 
-/-- Derive the two guards and clock readings from full daily periods
-    rather than assuming a supplied prefix. -/
-theorem daily_prefix (base : Rule) (wk t clock : Int) (n : Nat) (enough : 2 ≤ n)
+/-- Derive daily guards and candidates from the selectors for every
+    complete prefix whose final candidate is representable. -/
+theorem daily_slots (base : Rule) (wk t clock : Int) (n k : Nat) (enough : k ≤ n)
     (seed : base.seed = t+clock) (positions : base.positions = [])
     (low : 0 ≤ t) (midnight : t % 86400 = 0) (start : 0 ≤ clock) (small : clock < 86400)
-    (high : t+clock+86401 < 315537897600) :
+    (high : t+clock+((k:Int)-1)*86400 < 315537897600) :
     ∃ tail, visits (Ranked.simple .daily wk) base 1 (List.range n) =
-      ⟨t,some base.seed⟩ :: ⟨t+86400,some (base.seed+86400)⟩ :: tail := by
-  have splitAt := List.take_append_drop 2 (List.range n)
+      Ranked.slots (fun i => t+i*86400) base.seed 86400 (List.range k) ++ tail := by
+  have splitAt := List.take_append_drop k (List.range n)
   rw [List.take_range,Nat.min_eq_left enough] at splitAt
   let s := Ranked.simple .daily wk
   have days (i : Nat) : max 0 (bounds s base.seed 1 i).1 = t + i * 86400 := by
@@ -405,7 +405,7 @@ theorem daily_prefix (base : Rule) (wk t clock : Int) (n : Nat) (enough : 2 ≤ 
       simp [s,Ranked.simple]
       omega
   have first := Ranked.slot_visits .daily wk 1 base (by decide) (by decide) positions
-    (by omega) (List.range 2) (by
+    (by omega) (List.range k) (by
       intro i h
       apply (Ranked.live _ _ (by decide : (0:Int) < Ranked.width .daily * 1) i).mpr
       simp [Ranked.tick,Ranked.width]
@@ -413,10 +413,21 @@ theorem daily_prefix (base : Rule) (wk t clock : Int) (n : Nat) (enough : 2 ≤ 
       omega)
   change visits s base 1 _ = Ranked.slots (fun i => max 0 (bounds s base.seed 1 i).1) _ _ _ at first
   rw [← splitAt]
-  refine ⟨visits s base 1 ((List.range n).drop 2),?_⟩
+  refine ⟨visits s base 1 ((List.range n).drop k),?_⟩
   change visits s base 1 (_ ++ _) = _
   rw [visits,List.flatMap_append,← visits,first]
-  simp [Ranked.slots,days,Ranked.tick,Ranked.width,show List.range 2 = [0,1] by decide,visits]
+  simp [Ranked.slots,days,Ranked.width,visits]
+
+/-- Derive the two guards and clock readings from full daily periods
+    rather than assuming a supplied prefix. -/
+theorem daily_prefix (base : Rule) (wk t clock : Int) (n : Nat) (enough : 2 ≤ n)
+    (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : 0 ≤ t) (midnight : t % 86400 = 0) (start : 0 ≤ clock) (small : clock < 86400)
+    (high : t+clock+86401 < 315537897600) :
+    ∃ tail, visits (Ranked.simple .daily wk) base 1 (List.range n) =
+      ⟨t,some base.seed⟩ :: ⟨t+86400,some (base.seed+86400)⟩ :: tail := by
+  obtain ⟨tail,eq⟩ := daily_slots base wk t clock n 2 enough seed positions low midnight start small (by omega)
+  exact ⟨tail,by simpa [Ranked.slots,Ranked.tick,show List.range 2 = [0,1] by decide] using eq⟩
 
 theorem daily_fold (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w : Nat)
     (enough : 2 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
@@ -435,5 +446,91 @@ theorem daily_fold (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w :
   unfold result ss hit
   rw [eq,seed]
   exact pair_page resume two t d clock w low small start inside high tail
+
+def gapContext (resume : Bool) (t d clock : Int) : Context :=
+  let x := t+clock
+  ⟨x,315537897600,d,x+(if resume then 1 else 0),x+259201,2,[],
+    fun upper l => civilCheck (Relevance.observe .skip .both (-2^63) upper (t+86400) 0 d l)⟩
+
+/-- The second visit is a skipped gap. Its empty group consumes one
+    work unit and no quota. Resuming clips the first hit only after COUNT. -/
+theorem gap_work (resume two : Bool) (t d clock : Int) (w : Nat)
+    (low : 0 ≤ t) (small : d < 86400) (start : 0 ≤ clock) (inside : clock < d)
+    (high : t+clock+259201 < 315537897600) (tail : List Slot) :
+    let x := t+clock
+    let y := x+172800-d
+    let c := gapContext resume t d clock
+    let hits := (if resume then [] else [x]) ++ (if two then [y] else [])
+    loop c (⟨t,some x⟩ :: ⟨t+86400,some (x+86400)⟩ ::
+      ⟨t+172800,some (x+172800)⟩ :: tail) (if two then 2 else 1) [] w =
+      if w < (if two then 3 else 1) then .budget else .done hits := by
+  intro x y c hits
+  have s : c.seed = x := rfl
+  have endAt : c.stop = x+259201 := rfl
+  have cap : c.cap = 2 := rfl
+  have exc : c.excluded = [] := rfl
+  have halt (kept : List Int) (work : Nat) : loop c tail 0 kept work = .done kept := by
+    cases tail <;> simp [loop]
+  have before : c.observe (x+259201) x = .ok (true,[x]) := by
+    change civilCheck (Relevance.observe .skip .both (-2^63) (x+259201) (t+86400) 0 d x) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,
+      show x < t+86400 by omega,show x-d < t+86400 by omega,
+      show (-9223372036854775808:Int) ≤ x by omega,show x < x+259201 by omega,
+      show 0 ≤ x by omega,show x < 315537897600 by omega]
+  have skip : c.observe (x+259201) (x+86400) = .ok (false,[]) := by
+    change civilCheck (Relevance.observe .skip .both (-2^63) (x+259201) (t+86400) 0 d (x+86400)) = _
+    simp [Relevance.observe,Resolution.resolve,civilCheck,show ¬ x < t by omega,
+      show x+86400-d < t+86400 by omega]
+  have after : c.observe (x+259201) (x+172800) = .ok (true,[y]) := by
+    change civilCheck (Relevance.observe .skip .both (-2^63) (x+259201) (t+86400) 0 d (x+172800)) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,y,
+      show ¬ x+172800 < t+86400 by omega,show ¬ x+172800-d < t+86400 by omega,
+      show (-9223372036854775808:Int) ≤ x+172800-d by omega,show d ≤ x+172800 by omega,
+      show x+172800-d < x+259201 by omega,show x+172800-d < 315537897600 by omega]
+  have first : Query.window c.lo (x+259201) x = !resume := by
+    change decide (x+(if resume then 1 else 0) ≤ x ∧ x < x+259201) = _
+    cases resume <;> simp <;> omega
+  have keep : Query.window c.lo (x+259201) y = true := by
+    change decide (x+(if resume then 1 else 0) ≤ y ∧ y < x+259201) = _
+    simp; split <;> omega
+  have live (u : Int) (h : u ≤ x+172800) : active c (x+259201) u = true := by
+    simp [active,show c.civilStop = 315537897600 from rfl,show c.maxOffset = d from rfl]; omega
+  have single (z : Int) : Collector.insert 2 [] [] z = [z] := by
+    simp [Collector.insert,materialize,distinct]
+  cases resume <;> cases two <;>
+    match w with
+    | 0 | 1 | 2 | _+3 =>
+      simp [hits,loop,cutoff,s,endAt,cap,exc,before,skip,after,first,keep,insertBatch,single,
+        append_later x y (by omega),halt,show ¬ x+86400 < x by omega,show ¬ x+172800 < x by omega,
+        live t (by omega),live x (by omega),live (t+86400) (by omega),live (x+86400) (by omega),
+        live (t+172800) (by omega),live (x+172800) (by omega)] <;> try omega
+
+theorem daily_gap (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w : Nat)
+    (enough : 3 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : 0 ≤ t) (midnight : t % 86400 = 0) (small : d < 86400)
+    (start : 0 ≤ clock) (inside : clock < d) (high : t+clock+259201 < 315537897600) :
+    let c := gapContext resume t d clock
+    let next := base.seed+172800-d
+    let ss := visits (Ranked.simple .daily wk) base 1 (List.range n)
+    let result := loop c ss (if two then 2 else 1) [] w
+    if w < (if two then 3 else 1) then result = .budget else ∃ hits, result = .done hits ∧
+      Query.finish 1 hits =
+        (if resume then (if two then [next] else []) else [base.seed],
+         if !resume && two then some base.seed else none) := by
+  intro c next ss result
+  obtain ⟨tail,eq⟩ := daily_slots base wk t clock n 3 enough seed positions low midnight start
+    (by omega) (by omega)
+  simp [Ranked.slots,Ranked.tick,show List.range 3 = [0,1,2] by decide] at eq
+  unfold result ss next
+  rw [eq,seed]
+  have answer := gap_work resume two t d clock w low small start inside high tail
+  dsimp only at answer
+  unfold c
+  rw [answer]
+  by_cases short : w < (if two then 3 else 1)
+  · rw [ite_eq_left short,ite_eq_left short]
+  rw [ite_eq_right short,ite_eq_right short]
+  refine ⟨_,rfl,?_⟩
+  cases resume <;> cases two <;> rfl
 
 end Occura.ZonedPages

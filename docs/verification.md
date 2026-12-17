@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-458 core theorems, 205 generated theorems and their dependencies through
+461 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -412,6 +412,32 @@ range and strict successors at the start and each emitted instant.
 Six civil endpoint cases include an invalid exclusion and cancellation
 of an invalid start. The Rust mapping check below covers the partition
 interface separately.
+
+### Skipped daily labels and pagination
+
+[ZonedPages.daily_slots](../formal/ZonedPages.lean) derives the daily
+period starts and inherited clock readings for any representable prefix
+of a plain daily expansion. `daily_gap` uses the first three days. The
+offset rises from zero by d seconds at the second midnight, with
+0 < d < 86,400. The clock reading k is in [0, d). The gap policy skips
+the second label. When COUNT is two, the first page has a cursor and
+resuming after the seed returns the third day's instant, exactly
+172,800 − d seconds after the seed. Both calls require three visits.
+COUNT one stops after the first visit even on resume, where the seed
+is outside the window. The proof allows any remaining expansion suffix.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani daily_gap_skip -- --ignored
+```
+
+The [Rust check](../design/collector.rs) fixes the transition at the start
+of civil day three and varies d, k, COUNT one or two, the operation and
+the work budget. It uses the daily grid, collector and zone code with the
+same modeled singleton product and collections as the overlap check.
+It starts from a prebuilt plan. The Lean and Rust assertions are paired
+manually. [Native tests](../tests/audit.rs) cover parsed TZID schedules,
+the first and last missing seconds and interior values, with `next`
+and `matches` checks as well as first and resumed pages.
 
 ### Repeated labels and daily page costs
 
