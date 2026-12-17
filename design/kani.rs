@@ -846,6 +846,15 @@ fn ranked_suffix_page() {
             ("distant cursor", "SATISFIED"),
             ("explicit only", "SATISFIED"),
             ("both dates", "SATISFIED"),
+            (
+                "matches!(retry(1, 0), Err(Error::BudgetExceeded))",
+                "SUCCESS",
+            ),
+            ("suffix.items.0 == Some(Instant(add))", "SUCCESS"),
+            ("suffix.items.1.is_none()", "SUCCESS"),
+            ("suffix.more.is_none()", "SUCCESS"),
+            ("last window retry", "SATISFIED"),
+            ("adjacent suffix retry", "SATISFIED"),
         ],
     );
 }

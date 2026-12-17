@@ -1354,6 +1354,11 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_suffix_
 
 The [standalone harness](../design/collector.rs) checks those assertions
 with symbolic ordered ticks, every valid page size and every work budget.
+When a page returns a cursor, the harness passes it back to the same plan
+with the original bounds. A zero-work resume fails, then one work unit
+returns only the later addition with no cursor at any legal retry size.
+Coverage checks require adjacent ticks and a maximum-size retry at the
+last representable exclusive endpoint.
 It includes the production grid and query methods, starts with an
 assembled plan and supplies a singleton product for each full second.
 The two-entry set and output vector are modeled. The mapping to the Lean

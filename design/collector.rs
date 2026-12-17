@@ -499,6 +499,21 @@ mod query {
         );
         kani::cover!(resume && items == 65536 && work == 1, "explicit only");
         kani::cover!(last == seed && second.is_some(), "both dates");
+        // Feed the actual cursor back into the same plan and window.
+        // A failed attempt must leave the suffix available at a new size.
+        if let Some(after) = page.more {
+            let retry =
+                |items, work| p.resume(Instant(last)..Instant(hi), after, Limits { items, work });
+            assert!(matches!(retry(1, 0), Err(Error::BudgetExceeded)));
+            let size: usize = kani::any();
+            kani::assume((1..=65536).contains(&size));
+            let suffix = retry(size, 1).unwrap();
+            assert!(suffix.items.0 == Some(Instant(add)));
+            assert!(suffix.items.1.is_none());
+            assert!(suffix.more.is_none());
+            kani::cover!(size == 65536 && add + 1 == END - 1, "last window retry");
+            kani::cover!(size == 1 && add == last + 1, "adjacent suffix retry");
+        }
     }
 
     // The cursor puts the first searched second inside the affected
