@@ -39,6 +39,7 @@ fn check_proofs() {
         "Assembly",
         "DateTime",
         "BasicUTC",
+        "Positive",
         "ClockSelector",
         "ClockList",
         "Transitions",

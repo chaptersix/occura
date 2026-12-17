@@ -586,6 +586,25 @@ outside these checks. The same Kani trust boundary applies.
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored
 ```
 
+### COUNT and INTERVAL parsing
+
+[Positive](../formal/Positive.lean) defines decimal value by positional
+weights and proves a guarded left-to-right scan equivalent for any
+length. The guard ensures both multiplication and addition stay within
+2,147,483,647. The [profile](rfc5545.md#rule-bounds-and-set-operations)
+requires a nonempty digit string and a positive result.
+
+Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
+on all ASCII lengths 0–11 with unwind bound 20. This covers both the
+profile and u32 overflow thresholds, including a leading zero.
+positive_integer compares acceptance with a widened u64 accumulator.
+positive_result checks the exact error or, on success, the low 32 bits
+of the decimal value. The Lean theorems wideSafe and lowAccepted justify
+the width and the modular comparison respectively. The translation to
+assertions is manual. Rust uses the standard integer parser. Its general
+correspondence and the enclosing rule parser are open. [Native tests](../tests/periods.rs)
+also exercise leading zeros at the rule byte limit.
+
 ### Clock selector items
 
 [ClockSelector](../formal/ClockSelector.lean) models a single BYHOUR,

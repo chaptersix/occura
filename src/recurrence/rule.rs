@@ -442,3 +442,53 @@ fn clock_status_domain() {
         }
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(20)]
+fn positive_integer() {
+    let bytes: [u8; 11] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= bytes.len());
+    let mut value = 0u64;
+    let mut valid = true;
+    for &b in &bytes[..len] {
+        if (48..=57).contains(&b) {
+            value = 10 * value + u64::from(b - 48);
+        } else {
+            valid = false;
+        }
+    }
+    let expect_ok = valid && (1..=2147483647).contains(&value);
+    let actual = positive(chars[..len].as_str());
+    assert_eq!(actual.is_ok(), expect_ok);
+}
+
+// Check returned values separately from acceptance. Success implies a
+// mathematical value within the profile range, so its low 32 bits suffice.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(20)]
+fn positive_result() {
+    let bytes: [u8; 11] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= bytes.len());
+    match positive(chars[..len].as_str()) {
+        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+        Ok(n) => {
+            let mut acc = 0u32;
+            for &b in &bytes[..len] {
+                acc = acc.wrapping_mul(10).wrapping_add(u32::from(b - 48));
+            }
+            assert_eq!(n, acc);
+        }
+    }
+}

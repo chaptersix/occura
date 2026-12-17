@@ -259,3 +259,46 @@ fn clock_item_grammar() {
         }
     }
 }
+
+#[test]
+fn count_and_interval_numeric_domain() {
+    for part in ["COUNT", "INTERVAL"] {
+        let prefix = format!("FREQ=DAILY;{part}=");
+        for value in ["1", "0001", "2147483647", "000000002147483647"] {
+            let text = format!("{prefix}{value}");
+            assert_eq!(RRule::parse(&text).unwrap().source(), text);
+        }
+        for bad in [
+            "0",
+            "000",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1x",
+            "2147483648",
+            "4294967295",
+            "4294967296",
+            "9999999999999999999999999",
+        ] {
+            let text = format!("{prefix}{bad}");
+            assert_eq!(
+                RRule::parse(&text).unwrap_err(),
+                Error::Invalid("positive integer"),
+                "{text}"
+            );
+        }
+        // Leading zeros count against the rule byte budget, not the numeric limit.
+        let text = format!("{prefix}{}1", "0".repeat(65536 - prefix.len() - 1));
+        assert_eq!(RRule::parse(&text).unwrap().source(), text);
+        assert_eq!(
+            RRule::parse(&format!("{text}0")).unwrap_err(),
+            Error::InputLimit
+        );
+    }
+    check(
+        "20250101T000000Z",
+        "FREQ=DAILY;COUNT=0002;INTERVAL=0003",
+        &["20250101T000000Z", "20250104T000000Z"],
+    );
+}
