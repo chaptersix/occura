@@ -693,3 +693,20 @@ fn civil_until_excludes_gap_before_policy_and_keeps_later_addition() {
         })
     );
 }
+
+#[test]
+fn distant_zoned_seek_keeps_the_first_tick_at_the_minimum_offset() {
+    // The earliest civil search key is exactly the start of a selected
+    // minute. Two minutes later the query lies in a stride gap.
+    let zone = Zone::new("Test", "audit", -1800, &[]).unwrap();
+    let schedule =
+        Schedule::parse("DTSTART;TZID=Test:00010101T000000\nRRULE:FREQ=MINUTELY;INTERVAL=3")
+            .unwrap();
+    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+    let edge = t("99991231T003000Z");
+    assert_eq!(plan.matches(edge, 1), Ok(true));
+    assert_eq!(plan.next(edge, 1), Err(Error::BudgetExceeded));
+    assert_eq!(plan.next(edge, 2), Ok(Next::At(t("99991231T003300Z"))));
+    let gap = t("99991231T003200Z");
+    assert_eq!(plan.next(gap, 2), Ok(Next::At(t("99991231T003300Z"))));
+}
