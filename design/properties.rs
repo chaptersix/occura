@@ -894,3 +894,57 @@ fn parsed_position_queries() {
         }
     }
 }
+
+#[test]
+fn parsed_overlap_retry() {
+    // At UTC midnight the offset drops from +01:00 to zero.
+    // 00:15 maps to -2700 and 900. 00:45 maps to -900 and 2700.
+    // One local label consumes one COUNT even when it has two images.
+    let at = |s| Instant::from_unix(s).unwrap();
+    let changes = [Transition {
+        at: at(0),
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "fold", 3600, &changes).unwrap();
+    for (bound, expected) in [
+        ("COUNT=2", vec![-2700, -900, 900, 2700, 7200]),
+        ("UNTIL=19700101T001500Z", vec![-2700, -900, 900, 7200]),
+    ] {
+        let source = format!("DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=HOURLY;BYMINUTE=45,15,45;BYSETPOS=-1,1;{bound}\nRDATE;TZID=Test:19700101T020000,19700101T003000\nEXDATE;TZID=Test:19700101T003000");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let window = at(-3600)..at(10800);
+        let mut cursor = None;
+        let mut remaining = expected.as_slice();
+        for size in [1, 2, 3] {
+            let request = |work| {
+                let limits = Limits { items: size, work };
+                match cursor {
+                    None => plan.between(window.clone(), limits),
+                    Some(last) => plan.resume(window.clone(), last, limits),
+                }
+            };
+            assert_eq!(request(0), Err(Error::BudgetExceeded));
+            let page = request(1000).unwrap();
+            let (head, tail) = remaining.split_at(size.min(remaining.len()));
+            assert_eq!(page.items, head.iter().copied().map(at).collect::<Vec<_>>());
+            cursor = if tail.is_empty() {
+                None
+            } else {
+                page.items.last().copied()
+            };
+            assert_eq!(page.more, cursor);
+            remaining = tail;
+        }
+        assert!(remaining.is_empty());
+        for t in [-2700, -1800, -900, 900, 1800, 2700, 4500, 7200] {
+            assert_eq!(plan.matches(at(t), 1000), Ok(expected.contains(&t)));
+            let next = expected
+                .iter()
+                .copied()
+                .find(|&n| n > t)
+                .map_or(Next::Exhausted, |n| Next::At(at(n)));
+            assert_eq!(plan.next(at(t), 1000), Ok(next));
+        }
+    }
+}

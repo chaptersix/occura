@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 65 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 66 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-607 core theorems, 901 generated theorems and their dependencies through
+616 core theorems, 901 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -770,6 +770,33 @@ with explicit expected instants.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties parsed_position_queries
+```
+
+#### Parsed rules and zoned queries
+
+[ParsedZone](../formal/ParsedZone.lean) connects a synchronized RRULE
+to compilation, policy resolution, seeking and budgeted queries. It
+derives the positive interval and civil UNTIL bound from the parser.
+The normalized plan has the same reference set as the parsed input
+with explicit dates projected under the supplied policies. Lean proves
+existence of a least sufficient period count for each upper endpoint.
+At any sufficient stop the model covers compilation errors, short work
+budgets, observable resolution errors, matches, strict next or exhaustion
+and sequences of page requests including retries and size changes.
+
+The theorem assumes a decoded in-domain start, local additions and
+exclusions in the same basis, an accepted transition table appropriate
+to that basis and a correct partition index. It does not verify TZID
+selection, external data, parsing of schedule properties, or correspondence
+between the modeled traversal and Rust work charges. The separate UTC
+fixed-grid rank optimization and explicit-only schedules are outside it.
+
+The native overlap test checks COUNT versus inclusive UTC UNTIL, both
+images of each repeated label, an excluded addition, and retries with
+page sizes one through three.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties parsed_overlap_retry
 ```
 
 ### Explicit zoned dates without a rule
