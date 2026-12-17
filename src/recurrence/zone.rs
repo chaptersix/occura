@@ -39,6 +39,19 @@ impl<'a> Zone<'a> {
         }
         let mut min = i64::from(initial);
         let mut max = min;
+        // Kani tracks an arbitrary entry and pair through both passes.
+        // Independent of the probe, the constructor visits the entire slice.
+        #[cfg(all(kani, occura_loop))]
+        let probe: usize = kani::any();
+        #[cfg(all(kani, occura_loop))]
+        let sample = changes.get(probe).map_or(0, |c| i64::from(c.offset));
+        #[cfg(all(kani, occura_loop))]
+        let spaced = probe >= changes.len().saturating_sub(1)
+            || changes[probe].at.0 as i128 + 172800 <= changes[probe + 1].at.0 as i128;
+        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+            min <= initial as i64 && initial as i64 <= max &&
+            (probe >= kani::index || (min <= sample && sample <= max))
+        ))]
         for t in changes {
             min = min.min(t.offset.into());
             max = max.max(t.offset.into());
@@ -46,12 +59,44 @@ impl<'a> Zone<'a> {
         if min <= -DAY || max >= DAY {
             return Err(Error::Unsupported("zone offset"));
         }
-        for w in changes.windows(2) {
+        // Kani 0.68 lacks a Windows model. Its indexed range supplies
+        // the same adjacent slices and assumes valid Instant values.
+        #[cfg(not(all(kani, occura_loop)))]
+        let pairs = changes.windows(2);
+        #[cfg(all(kani, occura_loop))]
+        let pairs = 0..changes.len().saturating_sub(1);
+        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+            probe >= kani::index || spaced
+        ))]
+        for w in pairs {
+            #[cfg(all(kani, occura_loop))]
+            let w = {
+                let pair = &changes[w..w + 2];
+                kani::assume((0..END).contains(&pair[0].at.0) && (0..END).contains(&pair[1].at.0));
+                pair
+            };
             if w[1].at <= w[0].at {
                 return Err(Error::Invalid("transition order"));
             }
             if w[1].at.0 - w[0].at.0 < 2 * DAY {
                 return Err(Error::Unsupported("closely spaced transitions"));
+            }
+        }
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert!(-86400 < min && max < 86400);
+            assert!(min <= initial as i64 && initial as i64 <= max);
+            kani::cover!(changes.is_empty(), "accepted empty table");
+            kani::cover!(
+                changes.len() == 65536 && probe == 65534,
+                "accepted last pair"
+            );
+            if probe < changes.len() {
+                let offset = sample;
+                assert!(min <= offset && offset <= max);
+            }
+            if probe < changes.len().saturating_sub(1) {
+                assert!(spaced);
             }
         }
         Ok(Self {
@@ -519,4 +564,15 @@ fn zone_constructor() {
             "offset extremes"
         );
     }
+}
+
+#[cfg(all(kani, occura_loop, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn validated_offsets() {
+    let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
+    kani::assume(changes.len() <= 65536);
+    let initial: i32 = kani::any();
+    kani::cover!(changes.len() == 65536, "full constructor input");
+    let _ = Zone::new("test", "1", initial, changes);
 }

@@ -272,8 +272,28 @@ and i32 offsets, and empty or single fixed nonempty metadata strings.
 It checks the first failing error category, the initial offset, table
 length and exact extrema on success. All three cover conditions were
 reached with unwind bound five. [Boundary tests](../tests/audit.rs)
-check error ordering at lengths 65,536 and 65,537. General Rust loop
-correspondence and diagnostic strings remain outside the proof.
+check error ordering at lengths 65,536 and 65,537.
+
+Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated_offsets -- --ignored`
+for the two inductive safety checks on all supported lengths. The
+[runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
+both entry and preservation checks for each loop. An arbitrary probe
+tracks one offset and one adjacent pair. At the success path, the
+assertions check that the running bounds contain the initial offset and
+every transition offset, lie strictly inside ±24 hours, and that every
+adjacent pair is separated by at least 172,800 seconds. The harness uses
+nonempty identity strings and assumes civil Instant values at pair access.
+The loop contracts abstract iteration. Coverage in this abstraction is
+not a concrete witness for a complete traversal. The public boundary
+tests exercise actual traversal.
+
+Kani lacks a model for `slice::Windows`. In this verification configuration
+only, the second loop indexes adjacent slices over 0..len.saturating_sub(1).
+Trust includes this substitution, the Kani iterator models and the loop
+contract transformation. A scratch mutation accepting 172,799 seconds
+failed the second preservation check. Exact extrema, acceptance of all
+valid tables, diagnostic precedence and equivalence to the compiled
+production iterator remain open for arbitrary lengths.
 
 For explicit tables, `table_agreement` connects the indexed lookup model
 to captured policy dispatch and the independent local interval scan,

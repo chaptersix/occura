@@ -35,6 +35,35 @@ fn indexed_mapping() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0 with loop contracts"]
+fn validated_offsets() {
+    check(
+        "occura_loop",
+        "loop-contracts",
+        "validated_offsets",
+        &[
+            ("new.loop_invariant_base.1", "SUCCESS"),
+            ("new.loop_invariant_step.1", "SUCCESS"),
+            ("new.loop_invariant_base.2", "SUCCESS"),
+            ("new.loop_invariant_step.2", "SUCCESS"),
+            (
+                "assertion failed: min <= offset && offset <= max",
+                "SUCCESS",
+            ),
+            (
+                "assertion failed: min <= initial as i64 && initial as i64 <= max",
+                "SUCCESS",
+            ),
+            ("assertion failed: -86400 < min && max < 86400", "SUCCESS"),
+            ("assertion failed: spaced", "SUCCESS"),
+            ("accepted empty table", "SATISFIED"),
+            ("accepted last pair", "SATISFIED"),
+            ("full constructor input", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let run = Command::new("cargo")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
@@ -45,6 +74,12 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             feature,
             "--harness",
             harness,
+            "--solver",
+            if harness == "validated_offsets" {
+                "minisat"
+            } else {
+                "cadical"
+            },
             "-Z",
             "unstable-options",
             "--cbmc-args",
