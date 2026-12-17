@@ -149,4 +149,28 @@ theorem instantInvalid (xs : List Nat) :
 theorem missingSuffix (xs : List Nat) : instant xs = none ↔ ¬ utcSuffix xs := by
   simp [instant]
 
+/-- All syntactically valid tokens are ASCII, even when the numeric fields
+    fail validation. A non-ASCII byte therefore precludes a leap diagnostic. -/
+theorem lexicalASCII (xs : List Nat) (f : Fields) (h : lexical xs = some f) :
+    ∀ b ∈ xs, b < 128 := by
+  unfold lexical at h
+  split at h
+  · split at h
+    · rename_i valid
+      simp only [digit] at valid
+      intro b member
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at member
+      omega
+    · contradiction
+  · contradiction
+
+theorem nonASCII (xs : List Nat) (h : ∃ b ∈ xs, 128 ≤ b) :
+    instant xs = if utcSuffix xs then some .invalid else none := by
+  apply malformed
+  cases eq : lexical xs with
+  | none => rfl
+  | some f =>
+    obtain ⟨b,mem,hi⟩ := h
+    exact False.elim (Nat.not_lt_of_ge hi (lexicalASCII xs f eq b mem))
+
 end Occura.BasicUTC

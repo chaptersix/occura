@@ -156,3 +156,20 @@ fn utc_adapter() {
     };
     assert_eq!(input.parse::<Instant>(), expected);
 }
+
+// Any valid string of length < 17 can be followed by 0xff to end the
+// first valid chunk. A valid 17-byte string fills the array exactly.
+#[kani::proof]
+#[kani::unwind(25)]
+fn non_ascii_utc() {
+    let storage: [u8; 17] = kani::any();
+    let input = storage.utf8_chunks().next().unwrap().valid();
+    let bytes = input.as_bytes();
+    kani::assume(!bytes.is_ascii());
+    let result = input.parse::<Instant>();
+    if matches!(bytes.last(), Some(b'Z' | b'z')) {
+        assert_eq!(result, Err(Error::Invalid("expected YYYYMMDDTHHMMSS")));
+    } else {
+        assert_eq!(result, Err(Error::Unsupported("expected UTC")));
+    }
+}

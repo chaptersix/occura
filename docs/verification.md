@@ -544,8 +544,18 @@ Instant returned on success. Both sides use parse_basic. This isolates
 the wrapper from the arithmetic checked by Anneal. The unwind bound of
 25 includes the comparison of the longest diagnostic (24 bytes). Native
 [regressions](../tests/recurrence.rs) exercise multibyte replacements and
-longer inputs. The all-Unicode Kani experiment exceeded available memory.
-These checks leave general UTF-8 and arbitrary lengths open.
+longer inputs.
+
+The non_ascii_utc harness covers the remaining valid UTF-8 strings up
+to 17 bytes with the same unwind bound. It takes the first valid prefix
+of an arbitrary 17-byte array and requires at least one non-ASCII byte.
+Every shorter string can be followed by 0xff to terminate that prefix.
+This coverage argument relies on the standard library's utf8_chunks
+contract. [BasicUTC.nonASCII](../formal/BasicUTC.lean) proves at every
+length that such bytes rule out even a leap-second diagnosis. The
+harness checks the exact syntax error for a Z or z suffix and the UTC
+requirement otherwise. Public Rust inputs longer than 17 bytes remain
+outside both bounded checks.
 
 The utc_numeric_status harness uses an unwind bound of 20. It checks the
 public Instant parser on all 14 independent decimal digits with uppercase
@@ -575,6 +585,22 @@ outside these checks. The same Kani trust boundary applies.
 ```sh
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored
 ```
+
+### Clock selector items
+
+[ClockSelector](../formal/ClockSelector.lean) models a single BYHOUR,
+BYMINUTE or BYSECOND item under RFC 5545 §3.3.10. The proofs characterize
+accepted values, unsupported second 60 and invalid items for every input
+list. One or two digits are allowed, including a leading zero.
+
+`cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
+for all ASCII inputs of zero through three bytes with each of the three
+limits and an unwind bound of 25. The assertions distinguish syntax and
+range errors within the model's invalid outcome. The public parser rejects
+an empty part before calling the helper. [Integration tests](../tests/periods.rs)
+cover this distinction and all decimal spellings. The Kani assertions
+are a manual translation. Arbitrary widths, list parsing, validation in
+context and a composed MIR proof remain open for the implementation.
 
 ### Reproduce the optional Anneal checks
 

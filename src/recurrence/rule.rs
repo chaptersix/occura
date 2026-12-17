@@ -373,3 +373,39 @@ impl RRule {
         Ok(())
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(25)]
+fn clock_item() {
+    // syntax() rejects non-ASCII before splitting rule parts. Length three
+    // exercises the width guard. The entire one- and two-byte space is symbolic.
+    let bytes: [u8; 3] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= 3);
+    let max: u8 = kani::any();
+    kani::assume(matches!(max, 23 | 59 | 60));
+    let result = clock(chars[..len].as_str(), max);
+    let digit = |b: u8| (48..=57).contains(&b);
+    if len == 0 {
+        assert_eq!(result, Err(Error::Invalid("clock selector range")));
+    } else if len > 2 || !digit(bytes[0]) || (len == 2 && !digit(bytes[1])) {
+        assert_eq!(result, Err(Error::Invalid("clock selector syntax")));
+    } else {
+        let mut n = bytes[0] - 48;
+        if len == 2 {
+            n = 10 * n + (bytes[1] - 48);
+        }
+        if n > max {
+            assert_eq!(result, Err(Error::Invalid("clock selector range")));
+        } else if n == 60 {
+            assert_eq!(result, Err(Error::Unsupported("leap second")));
+        } else {
+            assert_eq!(result, Ok(n));
+        }
+    }
+}

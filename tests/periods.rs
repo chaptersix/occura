@@ -232,3 +232,30 @@ fn hourly_overlap_is_sorted_before_paging() {
     let rest = p.resume(range, page.more.unwrap(), limits).unwrap();
     assert_eq!(rest.items, [t("20241103T061500Z"), t("20241103T064500Z")]);
 }
+
+#[test]
+fn clock_item_grammar() {
+    for (part, limit) in [("BYHOUR", 23), ("BYMINUTE", 59), ("BYSECOND", 60)] {
+        let parse = |s: &str| RRule::parse(&format!("FREQ=DAILY;{part}={s}")).map(|_| ());
+        for n in 0..100 {
+            let expected = if n > limit {
+                Err(Error::Invalid("clock selector range"))
+            } else if n == 60 {
+                Err(Error::Unsupported("leap second"))
+            } else {
+                Ok(())
+            };
+            for spelling in [n.to_string(), format!("{n:02}")] {
+                assert_eq!(parse(&spelling), expected, "{part}={spelling}");
+            }
+        }
+        assert_eq!(parse(""), Err(Error::Invalid("empty part")));
+        for bad in ["000", "0060", "+1", "-0", "1x", "0,1x"] {
+            assert_eq!(
+                parse(bad),
+                Err(Error::Invalid("clock selector syntax")),
+                "{part}={bad}"
+            );
+        }
+    }
+}
