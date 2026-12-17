@@ -328,11 +328,48 @@ fn native_pages(proof: &mut String) {
     assert_eq!(proof.matches("theorem native_").count(), 192);
 }
 
+// Check the whole minute as one ordered observation per plan and budget.
+// No expected answer or cost calculation is shared with the Rust harness.
+fn native_offset_points(proof: &mut String) {
+    use occura::recurrence::{Error, Instant, Schedule};
+    use std::fmt::Write;
+    for last in [false, true] {
+        let position = if last { ";BYSETPOS=-1" } else { "" };
+        let input =
+            format!("DTSTART:00010101T000002Z\nRRULE:FREQ=MINUTELY;COUNT=1;BYSECOND=0,2{position}");
+        let schedule = Schedule::parse(&input).unwrap();
+        let plan = schedule.compile().unwrap();
+        for work in [0, 1, 2, usize::MAX] {
+            let mut observations = Vec::new();
+            for second in 0..60 {
+                let tick = format!("00010101T0000{second:02}Z")
+                    .parse::<Instant>()
+                    .unwrap();
+                observations.push(match plan.matches(tick, work) {
+                    Ok(true) => "some true",
+                    Ok(false) => "some false",
+                    Err(Error::BudgetExceeded) => "none",
+                    Err(e) => panic!("{input} second={second} work={work}: {e:?}"),
+                });
+            }
+            writeln!(
+                proof,
+                "theorem offset_{last}_{work} :
+    (List.range 60).map (fun t : Nat => OffsetSeed.point {last} t {work}) = [{}] := by rfl",
+                observations.join(", ")
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(proof.matches("theorem offset_").count(), 8);
+}
+
 fn filtered_certificate() -> String {
     use filtered_oracle::{decision, Decision};
     use std::fmt::Write;
-    let mut proof =
-        String::from("import Filtered\nnamespace Occura.FilteredCertificate\nopen Filtered Work\n");
+    let mut proof = String::from(
+        "import OffsetSeed\nnamespace Occura.FilteredCertificate\nopen Filtered Work\n",
+    );
     for minute in [false, true] {
         for count in [1, 2] {
             for exclude in [false, true] {
@@ -361,6 +398,7 @@ fn filtered_certificate() -> String {
     }
     assert_eq!(proof.matches("theorem case_").count(), 80);
     native_pages(&mut proof);
+    native_offset_points(&mut proof);
     proof.push_str("end Occura.FilteredCertificate\n");
     proof
 }
@@ -708,7 +746,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1520);
+    assert!(expected.len() >= 1529);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

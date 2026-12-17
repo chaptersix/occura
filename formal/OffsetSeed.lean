@@ -61,4 +61,25 @@ theorem membership_at_cost (last : Bool) (n : Nat) (more : 1 ≤ n) (t : Int) (l
   rw [← iff]
   split <;> simp_all
 
+/-- A public membership observation. Outer none records an unexpected failure,
+    inner none records an exhausted work budget. -/
+def observe : Outcome → Option (Option Bool)
+  | .budget => some none
+  | .done xs => some (some (!xs.isEmpty))
+  | .failure _ => none
+
+def point (last : Bool) (t : Int) (w : Nat) : Option Bool :=
+  if w < cost last t then none else some (decide (t = 2))
+
+theorem public_result (last : Bool) (n w : Nat) (more : 1 ≤ n) (t : Int) (low : 0 ≤ t) :
+    let c := utc (base last) t (t+1) 1
+    let ss := visits minute (base last) 1 (List.range n)
+    observe (loop c ss 1 [] w) = some (point last t w) := by
+  intro c ss
+  rw [show loop c ss 1 [] w = _ from exact last n w more t low]
+  unfold point
+  split
+  · rfl
+  split <;> simp_all [observe]
+
 end Occura.OffsetSeed

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 67 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-619 core theorems, 901 generated theorems and their dependencies through
+620 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1297,6 +1297,14 @@ bounded set model described below. For BYSETPOS=-1 the harness also
 replaces slice sorting with an identity operation after asserting the
 slice contains at most one rank. The translation of the formula to
 Rust and the input plan are manually matched to Lean.
+
+The [proof audit](../design/proof_audit.rs) records 480 public Rust
+`matches` results for both parsed schedules, every second in the first
+minute and work budgets 0, 1, 2 and `usize::MAX`. Lean checks eight
+ordered lists against `OffsetSeed.point`. The theorem `public_result`
+derives that prediction from the budgeted model for any nonempty
+expansion horizon. The native run trusts the input mapping and capture
+code. It does not prove the parser or compiler correct for other inputs.
 
 ### Filtered UTC seconds
 
