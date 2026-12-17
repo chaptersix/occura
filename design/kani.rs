@@ -126,6 +126,8 @@ fn query_windows() {
             ("CAP.load(Relaxed) == limits.items + 1", "SUCCESS"),
             ("WORK.load(Relaxed) == limits.work", "SUCCESS"),
             ("resume at final tick", "SATISFIED"),
+            ("ranked empty suffix", "SATISFIED"),
+            ("rule-free empty range", "SATISFIED"),
             ("largest page", "SATISFIED"),
         ],
     );
@@ -570,6 +572,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "matches_offset_seed_all"
                     | "matches_offset_seed_last"
                     | "page_minute"
+                    | "page_conversion_success"
                     | "matches_filtered"
                     | "compile_filtered"
                     | "compile_minute"
@@ -1586,6 +1589,25 @@ fn ranked_next() {
             ("excluded last hit", "SATISFIED"),
             ("second debit missing", "SATISFIED"),
             ("fourth hit", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_page_conversion() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "page_conversion_success",
+        &[
+            ("page.more == trim.then_some", "SUCCESS"),
+            ("page.items.len() == items.min", "SUCCESS"),
+            ("page.items[0] == Instant(a)", "SUCCESS"),
+            ("page.items[1] == Instant(b)", "SUCCESS"),
+            ("resume trims lookahead", "SATISFIED"),
+            ("exact fit", "SATISFIED"),
+            ("empty largest page", "SATISFIED"),
         ],
     );
 }

@@ -1,7 +1,7 @@
 use core::ops::Range;
 // Two values suffice for a cap of one, including transient overflow.
 // Explicit assertion guards against widening the harness silently.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BTreeSet<T> {
     first: Option<T>,
     second: Option<T>,

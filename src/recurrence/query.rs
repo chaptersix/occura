@@ -285,7 +285,20 @@ mod contracts {
     #[kani::unwind(24)]
     #[kani::stub(Plan::collect, Plan::record)]
     fn query_windows() {
-        let s = Schedule::default();
+        let ranked: bool = kani::any();
+        let s = if ranked {
+            Schedule {
+                start: Some(0),
+                rule: Some(super::super::RRule::plain_grid(
+                    super::super::rule::Freq::Secondly,
+                    1,
+                    0,
+                )),
+                ..Schedule::default()
+            }
+        } else {
+            Schedule::default()
+        };
         let p = Plan {
             schedule: &s,
             zone: None,
@@ -321,6 +334,11 @@ mod contracts {
             assert!(CAP.load(Relaxed) == limits.items + 1);
             assert!(WORK.load(Relaxed) == limits.work);
             kani::cover!(resume && lower == end.0, "resume at final tick");
+            kani::cover!(
+                ranked && resume && lower == end.0 && limits.items == 65536,
+                "ranked empty suffix"
+            );
+            kani::cover!(!ranked && !resume && start == end, "rule-free empty range");
             kani::cover!(!resume && limits.items == 65536, "largest page");
             return;
         }
@@ -913,5 +931,76 @@ mod ranked_next {
             (Freq::Daily, 86400),
         ][kind as usize];
         check(freq, width);
+    }
+}
+
+// Model a successful collector independently of recurrence evaluation.
+// Any ordered result up to two entries fits every positive page's cap.
+#[cfg(all(kani, occura_small_set))]
+mod page_conversion {
+    use super::*;
+
+    impl Plan<'_> {
+        fn supplied_hits(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            _: usize,
+        ) -> Result<BTreeSet<i64>, Error> {
+            assert!(cap >= 2 && self.extra.len() <= cap);
+            if let Some(first) = self.extra.first() {
+                assert!(lo <= *first && *self.extra.last().unwrap() < hi);
+            }
+            Ok(self.extra.clone())
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(Plan::collect, Plan::supplied_hits)]
+    #[kani::unwind(5)]
+    fn page_conversion_success() {
+        let (a, b, len, items, resume): (i64, i64, u8, usize, bool) = kani::any();
+        kani::assume(0 <= a && a < b && b < END - 1);
+        kani::assume(!resume || a > 0);
+        kani::assume(len <= 2 && (1..=65536).contains(&items));
+        let mut extra = BTreeSet::new();
+        if len == 2 {
+            extra.insert(b);
+        }
+        if len > 0 {
+            extra.insert(a);
+        }
+        let schedule = Schedule::default();
+        let plan = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let limits = Limits {
+            items,
+            work: kani::any(),
+        };
+        let window = Instant(0)..Instant(b + 1);
+        let page = if resume {
+            plan.resume(window, Instant(a - 1), limits)
+        } else {
+            plan.between(window, limits)
+        }
+        .unwrap();
+        let trim = len == 2 && items == 1;
+        assert!(page.more == trim.then_some(Instant(a)));
+        assert!(page.items.len() == items.min(usize::from(len)));
+        if len > 0 {
+            assert!(page.items[0] == Instant(a));
+        }
+        if len == 2 && !trim {
+            assert!(page.items[1] == Instant(b));
+        }
+        kani::cover!(resume && trim && b == END - 2, "resume trims lookahead");
+        kani::cover!(!resume && len == 2 && items == 2, "exact fit");
+        kani::cover!(len == 0 && items == 65536, "empty largest page");
     }
 }

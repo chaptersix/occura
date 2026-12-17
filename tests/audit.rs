@@ -3850,3 +3850,52 @@ fn ranked_points_with_duplicate_final_second() {
         }
     }
 }
+
+#[test]
+fn ranked_public_window_guards_precede_work() {
+    let seed = t("99991231T235950Z");
+    let at = |i: i64| instant(seed.unix_seconds() + i);
+    let schedule =
+        Schedule::parse("DTSTART:99991231T235950Z\nRRULE:FREQ=SECONDLY;INTERVAL=2;COUNT=5")
+            .unwrap();
+    let plan = schedule.compile().unwrap();
+    for items in [0, 1, 65536, 65537, usize::MAX] {
+        let limits = Limits { items, work: 0 };
+        let invalid = Err(Error::Invalid("range or page size"));
+        assert_eq!(plan.between(at(9)..seed, limits), invalid);
+        for last in [seed, at(9)] {
+            assert_eq!(
+                plan.resume(at(1)..at(9), last, limits),
+                Err(Error::Invalid("cursor"))
+            );
+        }
+        // The last included second is a hit. Its strict suffix is empty.
+        let empty = match items {
+            0 => invalid,
+            1..=65536 => Ok(Page {
+                items: vec![],
+                more: None,
+            }),
+            _ => Err(Error::InputLimit),
+        };
+        assert_eq!(plan.resume(seed..at(9), at(8), limits), empty);
+        assert_eq!(plan.between(at(9)..at(9), limits), empty);
+    }
+    // An off-grid cursor is a lower bound, independent of prior pages.
+    let resume = |items, work| plan.resume(seed..at(9), at(3), Limits { items, work });
+    assert_eq!(resume(1, 1), Err(Error::BudgetExceeded));
+    assert_eq!(
+        resume(1, 2),
+        Ok(Page {
+            items: vec![at(4)],
+            more: Some(at(4))
+        })
+    );
+    assert_eq!(
+        resume(65536, 3),
+        Ok(Page {
+            items: vec![at(4), at(6), at(8)],
+            more: None
+        })
+    );
+}

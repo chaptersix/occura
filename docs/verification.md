@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 74 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 75 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-676 core theorems, 909 generated theorems and their dependencies through
+679 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -377,13 +377,29 @@ exclusive resume, the half-open interval and one extra lookahead item.
 `query_points` checks the known-empty shortcut, strict next and single
 tick membership, including the upper sentinel. Both check work forwarding
 and propagation of a forced budget error. The collector stub records
-arguments and rejects a second request. The harnesses use a rule-free
-plan with no zone. For point queries the emptiness of the explicit set
-is supplied by a stub. These checks assume the Kani translation, stubs
-and solver. They leave rule-bearing plans, collector execution and
-successful result conversion (including page trimming) open.
+arguments and rejects a second request. The window check selects either
+a plain SECONDLY plan or a rule-free plan, both without a zone. The
+point check uses a rule-free plan and a stub for explicit set emptiness.
+
+`query_page_conversion` supplies zero to two ordered hits through the
+two-entry set model. For every legal size, it checks successful page
+conversion, lookahead removal and cursor selection for both entry points.
+The window starts at zero and ends after the larger symbolic timestamp.
+These checks assume the Kani translation, stubs and solver. They leave
+collector execution and conversion of larger result sets open.
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
+
+[RankedWindow](../formal/RankedWindow.lean) connects the public range
+and resume guards to the ranked UTC page model. The specification filters
+the original window by a strict cursor predicate. The implementation model
+advances the lower bound by one second. They agree for arbitrary cursors,
+including a cursor between hits, and for invalid sizes and reversed ranges.
+Cursor rejection takes precedence over size errors. A successful request
+for 65,536 items allows 65,537 collector entries. The [native test](../tests/audit.rs)
+`ranked_public_window_guards_precede_work` covers conflicting errors,
+an empty suffix and lookahead near the last civil second. Linking these
+Lean definitions to the compiled Rust guards remains open.
 
 The separate [collector harness](../design/collector.rs) includes the
 production query, timezone and policy sources unchanged in a standalone
