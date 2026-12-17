@@ -162,6 +162,34 @@ successful result conversion (including page trimming) open.
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
 
+The separate [collector harness](../design/collector.rs) includes the
+production query source unchanged in a standalone Rust 2021 translation
+unit. Run with the same Kani version.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_points -- --ignored
+```
+
+This check executes `Plan::collect`, `next` and `matches` for two supplied
+strictly increasing UTC ticks. Each is the sole candidate at the start of
+its period. DTSTART equals the first tick, COUNT is one or two and the
+rank shortcut is disabled. The compiled plan may have one explicit date
+and one exclusion, including coincidences. A value of −1 represents
+absence in the harness only. For every civil cursor and 64-bit work
+budget the oracle takes the minimum eligible set member and computes
+the exact debit threshold from the two period starts and the visible
+explicit date. This checks clipping after COUNT, displacement, duplicates,
+exhaustion, membership and budget errors. The runner requires both
+result assertions and seven reachable witnesses.
+
+The check trusts the supplied grid, identity resolution, a two-element
+ordered set model (including transient overflow), the standalone types,
+Kani and its solver. The two-element bound is asserted at insertion.
+Parsing, compilation, general period generation, longer streams, zones,
+page conversion and the translation of the mathematical specification
+into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
+exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
 [Collector](../formal/Collector.lean) proves the bounded insertion
 algorithm yields the same page and continuation as full materialization.
 Every discarded tick has at least the capacity in distinct earlier

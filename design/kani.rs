@@ -158,7 +158,54 @@ fn query_points() {
     );
 }
 
-fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_points() {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Standalone Kani places artifacts beside its input.
+    let out = root.join("target/collector");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
+    let run = Command::new("kani")
+        .current_dir(out)
+        .env(
+            "OCCURA_QUERY",
+            root.parent().unwrap().join("src/recurrence/query.rs"),
+        )
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "collector.rs",
+            "--harness",
+            "collector_points",
+            "--solver",
+            "minisat",
+            "-Z",
+            "unstable-options",
+            "--cbmc-args",
+            "--slice-formula",
+            "--object-bits",
+            "12",
+        ])
+        .output()
+        .expect("run standalone Kani");
+    verify(
+        run,
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("membership == expected.map", "SUCCESS"),
+            ("match after exclusion", "SATISFIED"),
+            ("match underfunded", "SATISFIED"),
+            ("second tick", "SATISFIED"),
+            ("duplicate cutoff", "SATISFIED"),
+            ("excluded then displaced", "SATISFIED"),
+            ("count before clipping", "SATISFIED"),
+            ("one debit short", "SATISFIED"),
+        ],
+    );
+}
+
+fn artifact_lock() -> std::fs::File {
     // Kani rewrites intermediate GOTO files in place. Serialize even
     // separate test processes sharing this workspace.
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
@@ -169,6 +216,11 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         .open(directory.join("kani.lock"))
         .unwrap();
     lock.lock().expect("lock Kani artifacts");
+    lock
+}
+
+fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
+    let _lock = artifact_lock();
     let run = Command::new("cargo")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
@@ -197,6 +249,10 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         ])
         .output()
         .expect("run cargo kani");
+    verify(run, checks);
+}
+
+fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
     let log = format!(
         "{}\n{}",
         String::from_utf8_lossy(&run.stdout),

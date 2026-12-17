@@ -1166,3 +1166,68 @@ fn tightened_lookahead_hides_gap_at_equality_until_resume() {
         Err(Error::MissingTime)
     );
 }
+
+#[test]
+fn counted_point_queries_charge_through_the_first_eligible_hit() {
+    // BYSECOND disables the plain-grid shortcut. Both selected periods
+    // begin on their candidate, as in the standalone collector check.
+    let at = |second| t(&format!("20250101T0000{second:02}Z"));
+    for count in [1, 2] {
+        for extra in [None, Some(1), Some(2), Some(3), Some(4)] {
+            for excluded in [None, Some(1), Some(2), Some(3), Some(4)] {
+                let mut source = format!(
+                    "DTSTART:{}\nRRULE:FREQ=SECONDLY;INTERVAL=2;BYSECOND=1,3;COUNT={count}",
+                    at(1)
+                );
+                if let Some(x) = extra {
+                    source.push_str(&format!("\nRDATE:{}", at(x)));
+                }
+                if let Some(x) = excluded {
+                    source.push_str(&format!("\nEXDATE:{}", at(x)));
+                }
+                let schedule = Schedule::parse(&source).unwrap();
+                let plan = schedule.compile().unwrap();
+                for cursor in 0..=4 {
+                    for point in [false, true] {
+                        let window = if point {
+                            cursor..cursor + 1
+                        } else {
+                            cursor + 1..5
+                        };
+                        let mut due = extra.filter(|x| window.contains(x) && Some(*x) != excluded);
+                        let mut cost = usize::from(due.is_some());
+                        for tick in [1, 3].into_iter().take(count) {
+                            if tick >= due.unwrap_or(window.end) {
+                                break;
+                            }
+                            cost += 1;
+                            if window.contains(&tick) && Some(tick) != excluded {
+                                due = Some(tick);
+                            }
+                        }
+                        for work in 0..=3 {
+                            let result = if work < cost {
+                                Err(Error::BudgetExceeded)
+                            } else {
+                                Ok(due.map(at))
+                            };
+                            if point {
+                                assert_eq!(
+                                    plan.matches(at(cursor), work),
+                                    result.map(|x| x.is_some()),
+                                    "{source} cursor={cursor} work={work}"
+                                );
+                            } else {
+                                assert_eq!(
+                                    plan.next(at(cursor), work),
+                                    result.map(|x| x.map_or(Next::Exhausted, Next::At)),
+                                    "{source} cursor={cursor} work={work}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

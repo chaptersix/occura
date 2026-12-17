@@ -1,0 +1,280 @@
+//! Standalone Kani translation unit. Include the production query methods
+//! verbatim, supplying only the dependencies at the collector boundary.
+#![allow(dead_code, unexpected_cfgs)]
+extern crate self as alloc;
+pub mod vec {
+    pub use std::vec::Vec;
+}
+pub mod collections {
+    use std::ops::Range;
+    // Two values suffice for a cap of one, including transient overflow.
+    // Explicit assertion guards against widening the harness silently.
+    #[derive(Debug, Default)]
+    pub struct BTreeSet<T> {
+        first: Option<T>,
+        second: Option<T>,
+    }
+    impl BTreeSet<i64> {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn range(&self, r: Range<i64>) -> impl Iterator<Item = &i64> {
+            self.first
+                .iter()
+                .chain(&self.second)
+                .filter(move |t| r.contains(t))
+        }
+        pub fn first(&self) -> Option<&i64> {
+            self.first.as_ref()
+        }
+        pub fn last(&self) -> Option<&i64> {
+            self.second.as_ref().or(self.first())
+        }
+        pub fn len(&self) -> usize {
+            self.first.is_some() as usize + self.second.is_some() as usize
+        }
+        pub fn is_empty(&self) -> bool {
+            self.first.is_none()
+        }
+        pub fn contains(&self, t: &i64) -> bool {
+            self.first == Some(*t) || self.second == Some(*t)
+        }
+        pub fn insert(&mut self, t: i64) {
+            if self.contains(&t) {
+                return;
+            }
+            assert!(self.second.is_none());
+            if let Some(x) = self.first {
+                self.first = Some(t.min(x));
+                self.second = Some(t.max(x));
+            } else {
+                self.first = Some(t);
+            }
+        }
+        pub fn pop_last(&mut self) -> Option<i64> {
+            if self.second.is_some() {
+                self.second.take()
+            } else {
+                self.first.take()
+            }
+        }
+        pub fn retain(&mut self, _: impl FnMut(&i64) -> bool) {
+            unreachable!()
+        }
+        pub fn extend(&mut self, _: impl IntoIterator<Item = i64>) {
+            unreachable!()
+        }
+        pub fn into_iter(self) -> impl Iterator<Item = i64> {
+            self.first.into_iter().chain(self.second)
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+enum Error {
+    MissingZone,
+    Invalid(&'static str),
+    InputLimit,
+    BudgetExceeded,
+    MissingTime,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Instant(i64);
+#[derive(Debug, PartialEq)]
+enum Basis {
+    Utc,
+    Zoned(String),
+}
+type Policy = ();
+const PRE_TRANSITION: Policy = ();
+#[derive(Debug, Clone, Copy)]
+struct Zone<'a> {
+    min: i64,
+    max: i64,
+    id: &'a str,
+}
+impl Zone<'_> {
+    fn name(&self) -> &str {
+        self.id
+    }
+}
+#[derive(Debug)]
+struct Schedule {
+    basis: Basis,
+    start: Option<i64>,
+    rule: Option<Rule>,
+    additions: Vec<i64>,
+    exceptions: Vec<i64>,
+}
+mod calendar {
+    pub const DAY: i64 = 86400;
+    pub const END: i64 = 315537897600;
+    pub fn date(_: i64) {}
+}
+mod rule {
+    #[derive(Debug, Clone, Copy)]
+    pub enum Until {
+        Utc(super::Instant),
+        Date(i64),
+        Floating(i64),
+    }
+}
+#[derive(Debug)]
+struct Rule {
+    until: Option<rule::Until>,
+    count: Option<u32>,
+    ticks: [i64; 2],
+}
+impl Rule {
+    fn plain(&self) -> bool {
+        false
+    }
+    fn product(&self, _: i64, _: (), p: period::Period) -> Option<Product> {
+        Some(Product(p.start))
+    }
+}
+struct Product(i64);
+impl Product {
+    fn iter(&self) -> std::iter::Once<i64> {
+        std::iter::once(self.0)
+    }
+}
+mod period {
+    pub struct Period {
+        pub start: i64,
+    }
+    pub struct Grid([i64; 2]);
+    impl Grid {
+        pub fn new(rule: &super::Rule, _: i64) -> Self {
+            Self(rule.ticks)
+        }
+        pub fn fixed(&self) -> bool {
+            false
+        }
+        pub fn first_grid_hit(&self, _: i64, _: i64) -> i64 {
+            unreachable!()
+        }
+        pub fn seek(&self, _: i64) -> i64 {
+            0
+        }
+        pub fn period(&self, i: i64) -> Option<Period> {
+            self.0.get(i as usize).map(|&start| Period { start })
+        }
+    }
+}
+mod zone {
+    use super::*;
+    pub struct Candidate {
+        pub hits: [Option<i64>; 2],
+        pub consumes: bool,
+    }
+    pub fn hits(_: Option<Zone>, _: Policy, t: i64) -> Result<[Option<i64>; 2], Error> {
+        Ok([Some(t), None])
+    }
+    pub fn relevant_hits(
+        _: Option<Zone>,
+        _: Policy,
+        t: i64,
+        needed: std::ops::Range<i64>,
+    ) -> Result<Candidate, Error> {
+        Ok(Candidate {
+            hits: [needed.contains(&t).then_some(t), None],
+            consumes: true,
+        })
+    }
+}
+mod query {
+    include!(env!("OCCURA_QUERY"));
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_points() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        let after: i64 = kani::any();
+        kani::assume(0 <= a && a < b && b < END && 0 <= after && after < END);
+        let count = if kani::any() { 1 } else { 2 };
+        let s = Schedule {
+            basis: Basis::Utc,
+            start: Some(a),
+            rule: Some(super::Rule {
+                until: None,
+                count: Some(count),
+                ticks: [a, b],
+            }),
+            additions: Vec::new(),
+            exceptions: Vec::new(),
+        };
+        // A compiled plan has already removed excluded explicit dates.
+        let x: i64 = kani::any();
+        let excluded: i64 = kani::any();
+        kani::assume((-1..END).contains(&x) && (-1..END).contains(&excluded));
+        let mut extra = BTreeSet::new();
+        let mut removed = BTreeSet::new();
+        if excluded >= 0 {
+            removed.insert(excluded);
+        }
+        if x >= 0 && x != excluded {
+            extra.insert(x);
+        }
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: (),
+            extra,
+            removed,
+        };
+        let work: usize = kani::any();
+
+        let point: bool = kani::any();
+        let lo = if point { after } else { after + 1 };
+        let hi = if point { after + 1 } else { END };
+        let visible = |t| lo <= t && t < hi && t != excluded;
+
+        // Full set semantics independent of the streaming insertion order.
+        let explicit = if visible(x) { x } else { hi };
+        let first = if visible(a) { a } else { hi };
+        let second = if count == 2 && visible(b) { b } else { hi };
+        let best = first.min(second).min(explicit);
+        // Periods strictly earlier than the best explicit date are
+        // charged through the first eligible rule hit, including hidden
+        // and excluded COUNT groups. The final cursor has an empty range.
+        let visit_a = lo < hi && a < explicit;
+        let visit_b = lo < hi && count == 2 && b < explicit && first == hi;
+        let cost = usize::from(explicit < hi) + usize::from(visit_a) + usize::from(visit_b);
+        let expected = if work < cost {
+            Err(Error::BudgetExceeded)
+        } else if best < hi {
+            Ok(Next::At(Instant(best)))
+        } else {
+            Ok(Next::Exhausted)
+        };
+        if point {
+            let membership = p.matches(Instant(after), work);
+            assert!(membership == expected.map(|v| matches!(v, Next::At(_))));
+            kani::cover!(
+                after == b && excluded == a && visit_b && work >= cost,
+                "match after exclusion"
+            );
+            kani::cover!(after == a && work == 0 && cost == 1, "match underfunded");
+            return;
+        }
+        let answer = p.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(
+            after == a && count == 2 && work == 2 && best == b && visit_b,
+            "second tick"
+        );
+        kani::cover!(
+            x == a && after < a && x != excluded && work == 1,
+            "duplicate cutoff"
+        );
+        kani::cover!(
+            after < a && excluded == a && b < x && best == b && work == 3,
+            "excluded then displaced"
+        );
+        kani::cover!(
+            after == a && count == 1 && best == END && work == 1,
+            "count before clipping"
+        );
+        kani::cover!(work == 2 && cost == 3, "one debit short");
+    }
+}
