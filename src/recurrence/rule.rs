@@ -717,3 +717,26 @@ fn week_start_partition() {
     kani::cover!(start == -6 && day == 0);
     kani::cover!(day == 3_652_428);
 }
+
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    pub(super) fn plain_grid(freq: Freq, interval: u32, wkst: i8) -> Self {
+        Self {
+            original: String::new(),
+            freq,
+            interval,
+            count: None,
+            until: None,
+            months: Vec::new(),
+            days: Vec::new(),
+            weekdays: Vec::new(),
+            hours: Vec::new(),
+            minutes: Vec::new(),
+            seconds: Vec::new(),
+            weeks: Vec::new(),
+            year_days: Vec::new(),
+            positions: Vec::new(),
+            wkst,
+        }
+    }
+}

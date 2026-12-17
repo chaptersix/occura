@@ -521,3 +521,91 @@ fn fixed_seek_period_edges() {
         }
     }
 }
+
+// Check period construction for any fixed grid meeting the constructor
+// contract. The widened product is bounded by Ranked.probe_domain.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn fixed_period_edges() {
+    let base: i64 = kani::any();
+    let width: i64 = kani::any();
+    let stride: i64 = kani::any();
+    kani::assume((1..=604800).contains(&width));
+    kani::assume((-518400..315537897600).contains(&base));
+    kani::assume(base + width > 0);
+    kani::assume((width..=604800 * 2147483647).contains(&stride));
+    let index: i64 = kani::any();
+    kani::assume((0..=315537897601).contains(&index));
+    let offset = i128::from(index) * i128::from(stride);
+    kani::assume(offset <= 315537897600 + 2 * i128::from(stride));
+    let start = i128::from(base) + offset;
+    let grid = Grid {
+        base,
+        width,
+        stride,
+        months: false,
+    };
+    let result = grid.period(index);
+    assert!(result.is_some() == (start < 315537897600));
+    if let Some(p) = result {
+        assert!(i128::from(p.start) == start.max(0));
+        assert!(i128::from(p.end) == (start + i128::from(width)).min(315537897600));
+        assert!(p.start < p.end);
+        kani::cover!(start < 0 && p.start == 0, "clipped start");
+        kani::cover!(start + i128::from(width) > 315537897600, "clipped end");
+        kani::cover!(index > 2147483647, "distant rank");
+    }
+}
+
+// Compare each constructor arm with the formula in Ranked.constructor_domain.
+// The bit masks span all valid seeds (less than 2^39), intervals and WKST.
+#[cfg(all(kani, occura_partition))]
+mod ranked {
+    use super::super::rule::Freq;
+    use super::*;
+    fn check(freq: Freq, width: i64) {
+        let seed = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+        let interval = kani::any::<u32>() & 0x7fff_ffff;
+        let wkst = kani::any::<i8>() & 7;
+        kani::assume(seed < 315537897600 && interval > 0 && wkst < 7);
+        let rule = RRule::plain_grid(freq, interval, wkst);
+        let grid = Grid::new(&rule, seed);
+        assert!(grid.fixed() && rule.plain());
+        assert!(grid.width == width);
+        let stride = width * i64::from(interval);
+        assert!(grid.stride == stride);
+        let day = seed / 86400;
+        let expected = if freq == Weekly {
+            (day - (day - i64::from(wkst)).rem_euclid(7)) * 86400
+        } else {
+            seed / width * width
+        };
+        assert!(grid.base == expected);
+        kani::cover!(
+            seed == 315537897599 && interval == 2147483647,
+            "maximum inputs"
+        );
+        kani::cover!(seed == 0 && wkst == 1, "first day Tuesday start");
+    }
+    #[kani::proof]
+    fn grid_secondly() {
+        check(Secondly, 1)
+    }
+    #[kani::proof]
+    fn grid_minutely() {
+        check(Minutely, 60)
+    }
+    #[kani::proof]
+    fn grid_hourly() {
+        check(Hourly, 3600)
+    }
+    #[kani::proof]
+    fn grid_daily() {
+        check(Daily, 86400)
+    }
+    #[kani::proof]
+    fn grid_weekly() {
+        check(Weekly, 604800)
+    }
+}

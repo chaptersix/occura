@@ -323,4 +323,89 @@ theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (count w : 
         exact eq]
   repeat' first | rfl | omega | split
 
+/-- The Rust grid check admits every rank through the probe after
+    the first unsupported nominal tick. It bounds the widened product
+    before asking whether the machine multiplication is safe. -/
+theorem probe_domain (seed stride : Int) (i : Nat)
+    (s : 0 ≤ seed ∧ seed < 315537897600)
+    (d : 0 < stride ∧ stride ≤ 2147483647 * 604800)
+    (probe : i ≤ horizon seed stride + 1) :
+    (i : Int) ≤ 315537897601 ∧ (i : Int) * stride ≤ 315537897600 + 2 * stride := by
+  have h := grid_bounds seed 315537897600 stride s (by omega) d
+  let k := firstIndex seed 315537897600 stride
+  have hi : k * stride ≤ max (315537897600 - seed) 0 + stride - 1 :=
+    (Int.le_ediv_iff_mul_le d.1).mp (Int.le_refl k)
+  change i ≤ k.toNat + 1 at probe
+  have idx : (i : Int) ≤ k + 1 := by unfold k at *; omega
+  have offset := Int.mul_le_mul_of_nonneg_right idx (by omega : 0 ≤ stride)
+  rw [Int.add_mul, Int.one_mul] at offset
+  unfold k at *
+  omega
+
+/-- The seed lies in exactly one aligned period. WKST fixes the
+    alignment for weekly grids, even if the first start is negative. -/
+def origin (f : Frequency) (wk : Int) : Int :=
+  match f with
+  | .weekly => wk * 86400
+  | _ => 0
+
+theorem grid_bounds_exact (f : Frequency) (wk seed step base : Int) (i : Nat)
+    (fixed : 0 < width f) (contains : base ≤ seed ∧ seed < base + width f)
+    (alignedBase : (base - origin f wk) % width f = 0) :
+    let start := base + (i : Int) * (width f * step)
+    bounds (simple f wk) seed step i = (start, start + width f) := by
+  unfold bounds
+  cases Civil.civil (seed / 86400) with
+  | mk y date =>
+    obtain ⟨m,d⟩ := date
+    have mul : (i : Int)*step = step*i := Int.mul_comm _ _
+    cases f <;> simp [simple,width,origin,Periods.start,Int.mul_left_comm (i : Int),
+      mul] at fixed contains alignedBase ⊢ <;> omega
+
+/-- Clipping both ends of a fixed period before date selection preserves
+    the complete ordered list. In particular, positional selection sees
+    exactly the same ranks in a partial first or last week. -/
+theorem clipped_slots (r : Selectors) (seed lo hi : Int) :
+    Candidates.slots r seed (max 0 lo) (min hi 315537897600) = Candidates.slots r seed lo hi := by
+  have a := Candidates.strict r seed (max 0 lo) (min hi 315537897600)
+  have b := Candidates.strict r seed lo hi
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+  apply (List.perm_ext_iff_of_nodup (a.imp (fun lt => Int.ne_of_lt lt))
+    (b.imp (fun lt => Int.ne_of_lt lt))).mpr
+  intro t
+  rw [membership,membership]
+  constructor <;> rintro ⟨h,k,l,m,ok⟩ <;> exact ⟨by omega,by omega,l,m,ok⟩
+
+theorem grid_candidates (r : Selectors) (seed step base : Int) (i : Nat)
+    (fixed : 0 < width r.freq) (contains : base ≤ seed ∧ seed < base + width r.freq)
+    (alignedBase : (base - origin r.freq r.wkst) % width r.freq = 0) :
+    let start := base + (i : Int) * (width r.freq * step)
+    (if start < 315537897600 then
+      Candidates.slots r seed (max 0 start) (min (start + width r.freq) 315537897600)
+     else []) = Candidates.period r seed step i := by
+  intro start
+  have bound : bounds r seed step i = (start,start + width r.freq) :=
+    grid_bounds_exact r.freq r.wkst seed step base i fixed contains alignedBase
+  rw [Candidates.period,bound]
+  split
+  · exact clipped_slots _ _ _ _
+  · symm
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro t ht
+    have h := (membership _ _ _ _ _).mp ht
+    simp only at h
+    omega
+
+/-- Connect the constructor's direct origin formula to the alignment
+    premise and the machine ranges of the period check. -/
+theorem constructor_domain (f : Frequency) (wk seed step : Int)
+    (fixed : 0 < width f) (civil : 0 ≤ seed ∧ seed < 315537897600)
+    (interval : 1 ≤ step ∧ step ≤ 2147483647) :
+    let base := if f = .weekly then Periods.start wk (seed/86400) * 86400
+                else seed / width f * width f
+    (-518400 : Int) ≤ base ∧ base < 315537897600 ∧ base ≤ seed ∧ seed < base + width f ∧
+    (base - origin f wk) % width f = 0 ∧
+    width f ≤ 604800 ∧ width f ≤ width f * step ∧ width f * step ≤ 604800 * 2147483647 := by
+  cases f <;> simp [width,origin,Periods.start] at fixed ⊢ <;> omega
+
 end Occura.Ranked

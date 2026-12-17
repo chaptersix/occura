@@ -1435,3 +1435,46 @@ fn until_splits_utc_images_but_civil_midnight_keeps_both() {
         assert_eq!(plan.next(late, 10), Ok(Next::Exhausted));
     }
 }
+
+#[test]
+fn distant_fixed_grids_keep_seed_phase_across_the_civil_era() {
+    // Midnight on day zero is Monday. A seed later that day exercises
+    // a clipped first week for every other week start.
+    let seed = t("00010101T235959Z");
+    let end = t("99991231T235959Z");
+    let span = end.unix_seconds() - seed.unix_seconds();
+    for (frequency, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        for interval in [1, 37, 2147483647] {
+            let stride = interval * width;
+            let rank = span / stride;
+            let last = seed.unix_seconds() + rank * stride;
+            for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+                let source = format!(
+                    "DTSTART:{seed}\nRRULE:FREQ={frequency};INTERVAL={interval};WKST={wkst}"
+                );
+                let schedule = Schedule::parse(&source).unwrap();
+                let plan = schedule.compile().unwrap();
+                assert_eq!(
+                    plan.next(instant(last - 1), 1),
+                    Ok(Next::At(instant(last))),
+                    "{source}"
+                );
+                assert_eq!(plan.matches(instant(last), 1), Ok(true), "{source}");
+                assert_eq!(plan.next(instant(last), 1), Ok(Next::Exhausted), "{source}");
+                if rank > 0 {
+                    assert_eq!(
+                        plan.next(instant(last - stride), 1),
+                        Ok(Next::At(instant(last))),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}

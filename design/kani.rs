@@ -160,6 +160,52 @@ fn query_points() {
 
 #[test]
 #[ignore = "requires Kani 0.68.0"]
+fn ranked_period() {
+    for harness in [
+        "grid_secondly",
+        "grid_minutely",
+        "grid_hourly",
+        "grid_daily",
+        "grid_weekly",
+    ] {
+        eprintln!("checking {harness}");
+        check(
+            "occura_partition",
+            "stubbing",
+            harness,
+            &[
+                ("grid.fixed() && rule.plain()", "SUCCESS"),
+                ("grid.width == width", "SUCCESS"),
+                ("grid.stride == stride", "SUCCESS"),
+                ("grid.base == expected", "SUCCESS"),
+                ("maximum inputs", "SATISFIED"),
+                ("first day Tuesday start", "SATISFIED"),
+            ],
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn fixed_period_edges() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "fixed_period_edges",
+        &[
+            ("result.is_some() ==", "SUCCESS"),
+            ("i128::from(p.start) ==", "SUCCESS"),
+            ("i128::from(p.end) ==", "SUCCESS"),
+            ("p.start < p.end", "SUCCESS"),
+            ("clipped start", "SATISFIED"),
+            ("clipped end", "SATISFIED"),
+            ("distant rank", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
 fn collector_page() {
     verify(
         collector("collector_page"),

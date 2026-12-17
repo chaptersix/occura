@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-352 named theorems and their dependencies through leanexport to con-ron
+357 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -798,6 +798,35 @@ the civil domain, a lower bound through its exclusive end and a positive
 stride up to 2,147,483,647 weeks in seconds, the captured helper terminates
 with the unique rank. Its decoded answer satisfies grid_prefix and the
 finite-window existence test. Rust caller composition remains open.
+
+Two Kani checks exercise the production [fixed grid](../src/recurrence/period.rs)
+without replacing arithmetic or enumerating the intervening periods.
+Replay with Kani 0.68.0 on the 64-bit target.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani -- ranked_period fixed_period_edges --ignored
+```
+
+`ranked_period` constructs a plain rule directly and checks grid base,
+width and stride across SECONDLY through WEEKLY, every valid interval,
+every week start and every supported seed. `fixed_period_edges` checks
+the existence and clipped endpoints of a period against widened arithmetic
+for arbitrary fixed grids in the declared ranges. The harness admits ranks
+through 315,537,897,601 whose elapsed seconds are at most the exclusive
+civil end plus two strides. It checks partial weeks at both ends and
+requires a reachable rank beyond the maximum COUNT.
+
+In [Ranked](../formal/Ranked.lean), `constructor_domain` derives the
+alignment and arithmetic premises from the base formula.
+`probe_domain` proves the rank and elapsed-time bounds include every
+index through the probe following the first unsupported nominal hit.
+`grid_bounds_exact`, `clipped_slots` and `grid_candidates` relate these
+endpoints to the complete ordered candidate list for arbitrary selectors
+on the five fixed frequencies. The Rust assertions are a manual translation.
+The checks leave Rust product generation, parsing and composition with
+the actual seek and collector open. A [native test](../tests/audit.rs)
+queries the final hit of schedules starting on day zero for each frequency,
+week start and three intervals including the maximum.
 
 [Ranked](../formal/Ranked.lean) derives the singleton candidate of each
 plain SECONDLY through WEEKLY period whose nominal hit is in the civil
