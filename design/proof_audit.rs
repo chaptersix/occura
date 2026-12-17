@@ -334,6 +334,7 @@ fn check_proofs() {
         "ZonedPages",
         "ZonedCompile",
         "ZonedHorizon",
+        "ZonedPoints",
         "CollisionReplay",
         "CollisionCertificate",
         "FilteredCertificate",
@@ -378,7 +379,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1161);
+    assert!(expected.len() >= 1165);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

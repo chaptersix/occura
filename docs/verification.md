@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 49 core modules and three generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 50 core modules and three generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-476 core theorems, 685 generated theorems and their dependencies through
+480 core theorems, 685 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -580,6 +580,25 @@ changes page size and retries. At cutoff equality the resumed page ends
 with the addition. Moving the endpoint one second later requires one
 more visit and exposes a rejected gap once funded. It covers all seven
 frequencies with COUNT, UTC UNTIL and no bound.
+
+[ZonedPoints](../formal/ZonedPoints.lean) applies the same horizon to
+rule-backed strict successor and membership. Both operations use a
+collector of capacity one. In the model this is the internal traversal
+with zero additional items. Public page sizes still have to be positive.
+The contract reports a compilation failure first. Otherwise the full
+traversal determines budget exhaustion or the first observable error.
+For a successful query, `membership` proves the boolean exactly matches
+the denotation at the requested second. `successor` proves minimality
+or exhaustion in the representable civil domain. Restricting the result
+to this domain matters because a projected label may fall outside it.
+The separate known-empty branch for explicit-only schedules is excluded.
+
+The native fixture above checks that an earlier RDATE lets `next`
+succeed before the gap. Advancing the cursor past the RDATE exposes the
+gap once funded. It also probes membership immediately before and at the
+gap's backward edge and checks exhaustion at the last civil second.
+These examples use the real Rust collector. The general proofs concern
+the model and inherit its zone index and input assumptions.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani zoned_page_error -- --ignored

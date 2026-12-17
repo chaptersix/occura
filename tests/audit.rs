@@ -3299,6 +3299,22 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
                     },
                 )
                 .unwrap();
+            // Capacity one lets the addition hide the fault from next(seed).
+            // Advancing past the addition exposes it on the second visit.
+            assert_eq!(plan.next(seed, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(seed, 2), Ok(Next::At(extra)));
+            assert_eq!(plan.next(extra, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(extra, 2), Err(Error::MissingTime));
+            assert_eq!(plan.matches(extra, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.matches(extra, 2), Ok(true));
+            // The rule must visit the seed even where its hit is clipped.
+            assert_eq!(plan.matches(instant(threshold - 1), 1), Ok(false));
+            assert_eq!(
+                plan.matches(instant(threshold), 1),
+                Err(Error::BudgetExceeded)
+            );
+            assert_eq!(plan.matches(instant(threshold), 2), Err(Error::MissingTime));
+            assert_eq!(plan.next(t("99991231T235959Z"), 0), Ok(Next::Exhausted));
             for delta in [0, 1] {
                 let window = seed..instant(threshold + delta);
                 // Lookahead tightens the first page's cutoff to the addition.
