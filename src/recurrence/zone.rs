@@ -312,3 +312,76 @@ fn counted_transition_image() {
     };
     assert!(actual.map(|c| (c.hits, c.consumes)) == result);
 }
+
+// Invert each UTC segment separately. This exercises both partition
+// boundaries without using the engine's one-day search window as an oracle.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn two_transition_inverse() {
+    let local: i64 = kani::any();
+    let t: i64 = kani::any();
+    let u: i64 = kani::any();
+    kani::assume((0..END).contains(&local));
+    kani::assume((0..END).contains(&t) && (0..END).contains(&u));
+    kani::assume(u - t >= 172800);
+    let offsets: [i32; 3] = kani::any();
+    let [a, b, c] = offsets;
+    kani::assume((-86399..=86399).contains(&a));
+    kani::assume((-86399..=86399).contains(&b));
+    kani::assume((-86399..=86399).contains(&c));
+    let changes = [
+        Transition {
+            at: Instant(t),
+            offset: b,
+        },
+        Transition {
+            at: Instant(u),
+            offset: c,
+        },
+    ];
+    let zone = Zone::new("test", "v", a, &changes).unwrap();
+    let x = local - i64::from(a);
+    let y = local - i64::from(b);
+    let z = local - i64::from(c);
+    let first = x < t;
+    let middle = t <= y && y < u;
+    let last = u <= z;
+    let expected = match (first, middle, last) {
+        (true, false, false) => Mapping::Unique(x),
+        (false, true, false) => Mapping::Unique(y),
+        (false, false, true) => Mapping::Unique(z),
+        (true, true, false) => Mapping::Overlap {
+            earlier: x,
+            later: y,
+        },
+        (false, true, true) => Mapping::Overlap {
+            earlier: y,
+            later: z,
+        },
+        (false, false, false) if y < t => Mapping::Gap {
+            backward: y,
+            transition: t,
+            forward: x,
+        },
+        (false, false, false) => Mapping::Gap {
+            backward: z,
+            transition: u,
+            forward: y,
+        },
+        (true, _, true) => unreachable!("nonadjacent segments cannot share an image"),
+    };
+    kani::cover!(first && middle, "first fold");
+    kani::cover!(middle && last, "second fold");
+    kani::cover!(!first && !middle && !last && y < t, "first gap");
+    kani::cover!(!first && !middle && !last && y >= u, "second gap");
+    kani::cover!(
+        u - t == 172800 && local == t + 86400 && middle,
+        "tight spacing"
+    );
+    kani::cover!(local == u + 86400 && last, "search past table");
+    assert!(zone.mapping(local) == Ok(expected));
+    assert!(local - zone.max <= x && x <= local - zone.min);
+    assert!(local - zone.max <= y && y <= local - zone.min);
+    assert!(local - zone.max <= z && z <= local - zone.min);
+}

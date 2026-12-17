@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles thirty-seven core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-248 named theorems and their dependencies through leanexport to con-ron
+250 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -133,7 +133,12 @@ its early cutoff, and bounding the cost of each charge remain open.
 table with offsets strictly inside ±24 hours and changes at least 48
 hours apart. It proves that using the first transition strictly after
 local time minus one day gives exactly the inverse of the full piecewise
-clock under literal matching. This assumes integer time without range
+clock under literal matching. For every policy pair, `scan_exact` proves
+that this lookup yields the same result or error as advancing through
+local transition intervals. Both models share isolated policy resolution.
+`image_bounds` proves every successful image lies between local time minus
+the maximum offset and local time minus the minimum offset, including
+boundary snaps. This assumes integer time without range
 errors. It does not certify Rust lookup, TZif parsing or IANA data.
 
 Run `cargo kani --harness counted_transition_image` with default features
@@ -146,6 +151,15 @@ A hidden successful group consumes once if nonempty. Hidden policy errors
 consume nothing. The unwind bound is five with unwinding assertions enabled.
 The Rust oracle is a manual translation. General tables, the IANA adapter,
 query cutoff selection and the loop updating COUNT remain outside this check.
+
+Run `cargo kani --harness two_transition_inverse` for the Rust lookup on
+exactly two valid transitions. The oracle inverts all three UTC segments
+independently and compares the complete mapping, including gap boundaries
+and ordered overlap images. It also checks the search bounds computed by
+`Zone::new` against all three offsets. All six cover assertions were reached,
+including the minimum 48-hour spacing and a lookup beyond the last change.
+This uses default features and an unwind bound of five. Policy application
+and query execution are outside this harness.
 
 [Horizon](../formal/Horizon.lean) proves a finite upper bound on the
 number of periods for each frequency given a valid seed and positive
