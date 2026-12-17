@@ -678,4 +678,182 @@ theorem fixed_seek (base width stride lo minOffset i x : Int)
   rw [Int.add_mul,Int.one_mul] at h
   omega
 
+/-- Indexed lookup implements the recursive observer even when policy
+    resolution can fail or the cutoff hides the entire envelope. -/
+def indexedObserve (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper x a : Int) (cs : List Change) (i : Nat) :=
+  let old := previous a cs i
+  match cs[i]? with
+  | none => Except.ok (true, if lower ≤ x-old ∧ x-old < upper then [x-old] else [])
+  | some d => Relevance.observe g f lower upper d.atUtc old d.offset x
+
+theorem indexed_table (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper x a : Int) (cs : List Change) (i : Nat) (h : partition cs x i) :
+    indexedObserve g f lower upper x a cs i = table g f lower upper x a cs := by
+  induction cs generalizing a i with
+  | nil =>
+    have : i = 0 := Nat.eq_zero_of_le_zero h.1
+    subst i
+    rfl
+  | cons d ds ih =>
+    cases i with
+    | zero =>
+      have late := mt (h.2 0 d rfl).mpr (Nat.lt_irrefl 0)
+      rw [table,ite_eq_right late]
+      rfl
+    | succ i =>
+      obtain ⟨early,rest⟩ := partition_tail d ds x i h
+      rw [table,ite_eq_left early,← ih _ i rest]
+      have prev : previous a (d::ds) (i+1) = previous d.offset ds i := by
+        cases i with
+        | zero => rfl
+        | succ j =>
+          obtain ⟨e,he,_⟩ := predecessor ds x j rest
+          simp [previous,he]
+      simp only [indexedObserve,prev,List.getElem?_cons_succ]
+
+/-- A concrete COUNT context keeps the full history for quota consumption. -/
+def literalContext (base : Rule) (a : Int) (cs : List Change) (idx : Int → Nat)
+    (lo hi : Int) (cap : Nat) : Context where
+  seed := base.seed
+  civilStop := 315537897600
+  maxOffset := (extrema a a cs).2
+  lo := lo
+  stop := hi
+  cap := cap
+  excluded := base.exclusions
+  observe upper x := civilCheck
+    (indexedObserve .skip .both (-2^63) upper x a cs (idx x))
+
+/-- No assumption about the observer, resolution success or individual
+    UTC images. The offset envelope must fit the civil era for the
+    positioned labels in this finite expansion. -/
+theorem literal_counted (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = images a cs idx)
+    (interior : ∀ x ∈ Horizon.nominal (expand s base stride periods),
+      (extrema a a cs).2 ≤ x ∧ x < 315537897600 + (extrema a a cs).1)
+    (lo hi : Int) (cap : Nat) (start : 0 ≤ lo) :
+    let c := literalContext base a cs idx lo hi cap
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window lo hi
+    let init := extras c hi r.additions
+    preload c ss quota init [] w =
+      if w < init.length + (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take cap) := by
+  intro c r ss keep init
+  obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+  have exactImage (x : Int) : project .skip .both x a cs = .ok (base.resolve x) := by
+    rw [resolver, ← lookup_project _ _ _ _ _ _ (part x), lookup_literal]
+  have safe (x : Int) (hx : x ∈ Horizon.nominal r) (u : Int) (hu : u ∈ base.resolve x) :
+      0 ≤ u ∧ u < 315537897600 := by
+    have := image_bounds .skip .both x a _ _ u cs _ initial offsets (exactImage x) hu
+    have := interior x hx
+    omega
+  have impl (upper x : Int) :
+      c.observe upper x = civilCheck (table .skip .both (-2^63) upper x a cs) := by
+    exact congrArg civilCheck (indexed_table _ _ _ _ _ _ _ _ (part x))
+  have eq := checked_counted_table s base stride pos periods (w-init.length) quota count
+    c rfl rfl rfl .skip .both a (-2^63) _ cs (show -2^63 ≤ lo by omega)
+    va vc sep initial offsets impl safe
+    (fun x _ => (scan_exact _ _ _ _ _ va vc sep).symm.trans (exactImage x))
+  rw [preload_cost,List.nil_append]
+  split
+  · rw [ite_eq_left (by omega)]
+  have initialEq : init = (materialize [] (r.additions.filter keep) r.exclusions).take cap := by
+    unfold init
+    rw [extras_exact]
+    rfl
+  rw [show loop c ss quota init (w-init.length) =
+    (if w-init.length < (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take cap)) from by
+        generalize w - init.length = u at eq ⊢
+        rw [initialEq]
+        exact eq]
+  repeat' first | rfl | omega | split
+
+/-- Count nominal labels with an inverse, independently of the lookup
+    algorithm and of the number of UTC instants for each label. -/
+def hasInverse (a : Int) (cs : List Change) (seed x : Int) : Prop :=
+  seed ≤ x ∧ ∃ u, u + offset u a cs = x
+
+noncomputable def localRank (a : Int) (cs : List Change) (seed : Int) (xs : List Int) :=
+  open Classical in (xs.filter (fun x => decide (hasInverse a cs seed x))).length
+
+theorem literal_group (r : Rule) (quota : Nat) (count : r.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : r.resolve = images a cs idx) (x u : Int) :
+    u ∈ image r x ↔ r.seed ≤ x ∧ u + offset u a cs = x := by
+  have h := images_exact a u cs idx built part [x]
+  simp only [List.flatMap_cons,List.flatMap_nil,List.append_nil,List.mem_singleton] at h
+  rw [image,count,resolver]
+  split <;> simp [h] <;> omega
+
+theorem literal_rank (r : Rule) (quota : Nat) (count : r.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : r.resolve = images a cs idx) (xs : List Int) :
+    (survivors (xs.map (image r))).length = localRank a cs r.seed xs := by
+  classical
+  have test (x : Int) : (image r x).isEmpty = false ↔ hasInverse a cs r.seed x := by
+    rw [List.isEmpty_eq_false_iff]
+    constructor
+    · intro ne
+      obtain ⟨u, mem⟩ := List.exists_mem_of_ne_nil _ ne
+      obtain ⟨le, eq⟩ := (literal_group r quota count a cs idx built part resolver x u).mp mem
+      exact ⟨le,u,eq⟩
+    · rintro ⟨le,u,eq⟩ empty
+      have := (literal_group r quota count a cs idx built part resolver x u).mpr ⟨le,eq⟩
+      simp [empty] at this
+  unfold survivors localRank
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    have agree : (!(image r x).isEmpty) = true ↔ hasInverse a cs r.seed x := by
+      rw [← test]; cases (image r x).isEmpty <;> simp
+    simp only [List.map_cons,List.filter_cons,agree,decide_eq_true_eq]
+    split <;> simp [ih]
+
+theorem literal_generated (r : Rule) (quota : Nat) (count : r.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : r.resolve = images a cs idx) (u : Int) :
+    generated (groups r) (limit r) u ↔
+      r.seed ≤ u + offset u a cs ∧ ∃ past rest,
+        Horizon.nominal r = past ++ (u + offset u a cs) :: rest ∧
+        localRank a cs r.seed past < quota := by
+  have eq : groups r = (Horizon.nominal r).map (image r) := rfl
+  rw [generated,eq,limit,count]
+  constructor
+  · rintro ⟨before,g,after,split,mem,lt⟩
+    obtain ⟨past,tail,h,pre,post⟩ := List.map_eq_append_iff.mp split
+    cases tail with
+    | nil => simp at post
+    | cons x rest =>
+      simp only [List.map_cons,List.cons.injEq] at post
+      rw [← post.1,literal_group r quota count a cs idx built part resolver] at mem
+      rw [← pre,literal_rank r quota count a cs idx built part resolver] at lt
+      exact ⟨by omega,past,rest,by rw [mem.2]; exact h,lt⟩
+  · rintro ⟨le,past,rest,split,lt⟩
+    rw [split,List.map_append,List.map_cons]
+    exact ⟨_,_,_,rfl,(literal_group r quota count a cs idx built part resolver _ _).mpr ⟨le,rfl⟩,
+      by rw [literal_rank r quota count a cs idx built part resolver]; exact lt⟩
+
+theorem literal_membership (r : Rule) (quota : Nat) (count : r.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : r.resolve = images a cs idx) (inc exc : List Int)
+    (added : r.additions = inc.flatMap (images a cs idx))
+    (removed : r.exclusions = exc.flatMap (images a cs idx)) (u : Int) :
+    let x := u + offset u a cs
+    u ∈ evaluate r ↔
+      ((r.seed ≤ x ∧ ∃ past rest, Horizon.nominal r = past ++ x :: rest ∧
+        localRank a cs r.seed past < quota) ∨ x ∈ inc) ∧ x ∉ exc := by
+  rw [exact_set,denotes,literal_generated r quota count a cs idx built part resolver,
+    added,removed,images_exact _ _ _ _ built part,images_exact _ _ _ _ built part]
+
 end Occura.BudgetQuery

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-383 named theorems and their dependencies through leanexport to con-ron
+389 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -524,6 +524,35 @@ range error otherwise. Finding the first such slot in an arbitrary query
 and proving Rust control flow remain open. The
 [March boundary test](../tests/audit.rs) distinguishes
 entering a period from reaching its first eligible candidate.
+
+### Counted literal-clock queries
+
+For the literal-clock profile, [BudgetQuery.literal_counted](../formal/BudgetQuery.lean)
+derives the observation and civil safety conditions for a finite expansion
+of a COUNT rule. The transition table must be accepted, the index must
+meet the partition contract and the full offset envelope of each
+positioned label must fit the civil era. This last condition is sufficient
+and conservative. It can fail near years 1 and 9999 even if the query
+never visits the offending label. The proof uses the indexed observer,
+including relevance filtering, and charges explicit additions before
+the period loop. The result is either budget exhaustion below the trace
+cost or the capped window of the full mathematical evaluation.
+
+`literal_membership` characterizes membership in that evaluation using
+the forward clock alone. A UTC tick is generated if its local label is
+at or after DTSTART, occurs in the positioned sequence and has fewer
+than COUNT preceding eligible labels. Eligibility requires a UTC inverse
+and the DTSTART lower bound. A skipped label has no rank contribution.
+Both images of a repeated label share a rank. Explicit inclusion and
+exclusion operate after counting. This result assumes the literal
+resolver for the rule and both explicit lists. It concerns the finite
+sequence supplied to the model. Sufficient horizon, compilation,
+cross-language translation and general Rust correspondence remain open.
+
+The [native audit](../tests/audit.rs) scans UTC seconds across four
+changes to obtain midnight labels and runs 220 parsed DAILY schedules
+with varying COUNT, RDATE and EXDATE. It checks the exact range budget,
+one unit less, each strict successor and final exhaustion.
 
 For floating and DATE bounds, `civil_until` stops at the first local
 second after UNTIL. It requires successful observations only between

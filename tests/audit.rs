@@ -1774,3 +1774,62 @@ fn literal_compilation_rejects_out_of_range_even_when_cancelled() {
         }
     }
 }
+
+#[test]
+fn daily_count_uses_local_rank_across_multiple_transitions() {
+    const DAY: i64 = 86400;
+    let changes = [2, 4, 6, 8].map(|day| Transition {
+        at: instant(day * DAY),
+        offset: if day % 4 == 2 { 1800 } else { 0 },
+    });
+    let zone = Zone::new("Test", "rank", 0, &changes).unwrap();
+    // Scan UTC forward. Midnight is missing on days 2 and 6, repeated
+    // on days 4 and 8. A label's rank is independent of its image count.
+    let mut by_day = [const { Vec::new() }; 13];
+    for u in 0..=12 * DAY {
+        let offset = if (2 * DAY..4 * DAY).contains(&u) || (6 * DAY..8 * DAY).contains(&u) {
+            1800
+        } else {
+            0
+        };
+        let local = u + offset;
+        if local % DAY == 0 {
+            by_day[(local / DAY) as usize].push(instant(u));
+        }
+    }
+    let eligible: Vec<_> = (0..by_day.len())
+        .filter(|&i| !by_day[i].is_empty())
+        .collect();
+    let window = instant(-DAY)..instant(13 * DAY);
+    for count in 1..=eligible.len() {
+        let visits = eligible[count - 1] + 1;
+        for add in [2, 4, 8, 12] {
+            for remove in [0, 4, 6, 8, 12] {
+                let input = format!(
+                    "DTSTART;TZID=Test:19700101T000000\nRRULE:FREQ=DAILY;COUNT={count}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+                    label(add as i64*DAY),label(remove as i64*DAY)
+                );
+                let schedule = Schedule::parse(&input).unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let expected: Vec<_> = by_day
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != remove && (*i == add || eligible[..count].contains(i)))
+                    .flat_map(|(_, xs)| xs.iter().copied())
+                    .collect();
+                let work = visits + if add == remove { 0 } else { by_day[add].len() };
+                let query = |work| plan.between(window.clone(), Limits { work, items: 64 });
+                assert_eq!(query(work - 1), Err(Error::BudgetExceeded), "{input}");
+                let page = query(work).unwrap();
+                assert_eq!(page.items, expected, "{input}");
+                assert_eq!(page.more, None);
+                let mut cursor = window.start;
+                for hit in expected {
+                    assert_eq!(plan.next(cursor, work), Ok(Next::At(hit)), "{input}");
+                    cursor = hit;
+                }
+                assert_eq!(plan.next(cursor, work), Ok(Next::Exhausted), "{input}");
+            }
+        }
+    }
+}
