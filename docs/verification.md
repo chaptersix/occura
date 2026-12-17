@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-nine core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-194 named theorems and their dependencies through leanexport to con-ron
+199 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -125,8 +125,15 @@ positive intervals across all seven frequencies. When the next local
 period start minus the maximum offset reaches the exclusive window end,
 further periods cannot change the page or its continuation. This assumes
 successful resolution and an offset bound covering every image. The proof
-does not require UTC order within or across groups. Dynamic cutoffs and
-implementation correspondence remain separate obligations.
+does not require UTC order within or across groups.
+
+[Dynamic](../formal/Dynamic.lean) allows an earlier cutoff when the
+bounded collector is full. If the next period start minus the maximum
+offset reaches the last retained tick, all later period expansions give
+the same retained list. With one extra slot this proves equality to the
+full page and cursor. Equality at the cutoff is safe because duplicates
+cannot change the set. This covers successful resolution at period
+boundaries. The Rust loop, mid-period stops and work charges remain open.
 
 ## What we assume from dependencies
 

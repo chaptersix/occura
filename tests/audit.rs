@@ -440,3 +440,37 @@ fn backward_gap_shift_crosses_the_exclusive_window_end() {
         );
     }
 }
+
+#[test]
+fn dynamic_cutoff_stops_before_the_duplicate_lookahead() {
+    // Both additions arrive first. January 1 displaces January 10 and
+    // moves the cutoff to January 2, exactly the next period start.
+    let schedule = Schedule::parse(
+        "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY;COUNT=31\nRDATE:20250102T000000Z,20250110T000000Z",
+    )
+    .unwrap();
+    let p = schedule.compile().unwrap();
+    let first = t("20250101T000000Z");
+    let second = t("20250102T000000Z");
+    let window = first..t("20250201T000000Z");
+    let limits = Limits { items: 1, work: 3 };
+    assert_eq!(
+        p.between(window.clone(), Limits { work: 2, ..limits }),
+        Err(Error::BudgetExceeded)
+    );
+    let page = p.between(window.clone(), limits).unwrap();
+    assert_eq!(page.items, [first]);
+    assert_eq!(page.more, Some(first));
+    assert_eq!(p.next(first, 1), Ok(Next::At(second)));
+    // On resume the duplicate is below the initial cutoff. It takes a
+    // further distinct rule hit to replace the January 10 lookahead.
+    assert_eq!(
+        p.resume(window.clone(), first, limits),
+        Err(Error::BudgetExceeded)
+    );
+    let resumed = p
+        .resume(window, first, Limits { work: 4, ..limits })
+        .unwrap();
+    assert_eq!(resumed.items, [second]);
+    assert_eq!(resumed.more, Some(second));
+}
