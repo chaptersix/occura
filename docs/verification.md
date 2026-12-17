@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 75 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 75 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-682 core theorems, 909 generated theorems and their dependencies through
+683 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1347,6 +1347,15 @@ items and cursor for a unit SECONDLY window beginning at the inclusive
 last rule hit with one later addition inside the window. The first page
 costs two units. A size-one page has a cursor at the last rule hit.
 Resuming after that tick costs one unit and returns just the addition.
+
+[RankedWindow.suffix_retry](../formal/RankedWindow.lean) proves the three
+public responses together for any such window and legal retry size.
+The [audit](../design/proof_audit.rs) parses and compiles four UTC schedules,
+then records the native first page, zero-work resume and funded retry for
+sizes 1, 2 and 65,536. Each of the 12 generated theorems instantiates
+the general result with the observed items, cursors and budget error.
+This checks concrete executions through the native collections. It trusts
+the Rust driver to construct the inputs and report the replies faithfully.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_suffix_page -- --ignored

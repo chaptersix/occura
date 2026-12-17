@@ -175,4 +175,30 @@ theorem decoded_sequence (s : Source) (seed : Int) (add drop : List Int) (r : St
   exact RankedDates.pages s seed add drop r decoded parsed fixed dispatch hi lo endOk calls
     (fun q h => (valid q h).1) ys
 
+/-- Preserve every response, including a failed resume. Both attempts
+    use the cursor from the first page and the original bounds. -/
+def retryTrace (fetch : Fetch) (start hi : Int) (size : Nat) : List Response :=
+  let first := request fetch start hi none ⟨1,2⟩
+  match first with
+  | .success (_,some c) =>
+    [first, request fetch start hi (some c) ⟨1,0⟩, request fetch start hi (some c) ⟨size,1⟩]
+  | _ => [first]
+
+noncomputable def suffixTrace (seed last add hi : Int) (size : Nat) :=
+  retryTrace (fun lo q =>
+    (grid .secondly 0 1 (suffixRule seed last add) hi lo q.size).fetch q.work) last hi size
+
+theorem suffix_retry (seed last add hi : Int) (size : Nat)
+    (low : 0 ≤ seed) (prior : seed ≤ last) (later : last < add)
+    (inside : add < hi) (high : hi < 315537897600) (valid : 0 < size ∧ size ≤ 65536) :
+    suffixTrace seed last add hi size =
+      [.success ([last],some last), .budget, .success ([add],none)] := by
+  have first := suffix_result seed last add hi 1 2 false low prior later inside high (by decide)
+  have short := suffix_result seed last add hi 1 0 true low prior later inside high (by decide)
+  have paid := suffix_result seed last add hi size 1 true low prior later inside high valid.1
+  simp only [Bool.false_eq_true,ite_false,ite_true] at first short paid
+  simp [suffixTrace,retryTrace,request,first,short,paid,Query.finish,
+    show last < hi by omega, show ¬ hi < last by omega, show ¬ hi < last+1 by omega,
+    show ¬ size < 1 by omega, show size ≠ 0 by omega, show ¬ size > 65536 by omega]
+
 end Occura.RankedWindow

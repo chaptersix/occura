@@ -30,6 +30,76 @@ fn lean_policy(gap: Gap, overlap: Overlap) -> (&'static str, &'static str) {
     (gap, overlap)
 }
 
+fn ranked_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Limits, Page, Schedule};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import RankedWindow\nnamespace Occura.RankedCertificate\nopen RankedWindow\n",
+    );
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let index = |t: Instant| t.unix_seconds() - origin;
+    let observe = |reply: Result<Page, Error>| match reply {
+        Err(Error::BudgetExceeded) => ".budget".to_owned(),
+        Ok(page) => {
+            let hits = page.items.into_iter().map(index).collect::<Vec<_>>();
+            let more = page
+                .more
+                .map_or_else(|| "none".to_owned(), |t| format!("some {}", index(t)));
+            format!(".success ({hits:?},{more})")
+        }
+        Err(e) => panic!("unexpected ranked reply {e:?}"),
+    };
+    for (case, (seed, last, add, hi)) in [
+        (0, 0, 1, 2),
+        (1, 2_147_483_649, 2_147_483_650, 2_147_483_651),
+        (0, 315_537_897_597, 315_537_897_598, 315_537_897_599),
+        (
+            63_082_281_600,
+            63_082_281_601,
+            63_082_368_000,
+            63_082_454_400,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!(
+            "DTSTART:{}\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+            tick(seed),
+            tick(last),
+            tick(add)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let window = tick(last)..tick(hi);
+        for size in [1, 2, 65536] {
+            let first = plan
+                .between(window.clone(), Limits { items: 1, work: 2 })
+                .unwrap();
+            let cursor = first.more.expect("expected a continuation");
+            let short = plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 });
+            let paid = plan.resume(
+                window.clone(),
+                cursor,
+                Limits {
+                    items: size,
+                    work: 1,
+                },
+            );
+            let replies = [observe(Ok(first)), observe(short), observe(paid)].join(", ");
+            writeln!(proof,
+                "theorem retry_{case}_{size} : suffixTrace {seed} {last} {add} {hi} {size} = [{replies}] := by
+  apply suffix_retry <;> decide").unwrap();
+        }
+    }
+    proof.push_str("end Occura.RankedCertificate\n");
+    proof
+}
+
 fn explicit_certificate() -> String {
     use occura::recurrence::{Error, Instant, Next, Policy, Schedule, Transition, Zone};
     use std::fmt::Write;
@@ -708,6 +778,7 @@ fn check_proofs() {
         "RankedDates",
         "RankedPoints",
         "RankedWindow",
+        "RankedCertificate",
         "CollisionReplay",
         "CollisionCertificate",
         "FilteredCertificate",
@@ -722,6 +793,7 @@ fn check_proofs() {
             "ExplicitCertificate" => Some(explicit_certificate()),
             "CollisionCertificate" => Some(collision_certificate()),
             "FilteredCertificate" => Some(filtered_certificate()),
+            "RankedCertificate" => Some(ranked_certificate()),
             _ => None,
         };
         let root = if let Some(proof) = generated {
@@ -754,7 +826,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1591);
+    assert!(expected.len() >= 1604);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
