@@ -135,7 +135,10 @@ fn capture(
             "Captured" => out.join("Captured.lean"),
             "Occurrences" | "Optimization" | "Gregorian" | "Series" | "Civil" | "Clock"
             | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
-            | "ClockSelector" | "ClockList" | "Periods" => formal.join(format!("{name}.lean")),
+            | "ClockSelector" | "ClockList" | "Periods" | "WeekNumber" | "Denotation"
+            | "Candidates" | "Product" | "Axes" | "Fields" | "Clipping" | "Positions" => {
+                formal.join(format!("{name}.lean"))
+            }
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -558,7 +561,31 @@ fn signed_position_capture() {
     verify(
         2,
         &["recurrence::period::position_rank"],
-        &["Captured", "Periods", "Wide", "ParserFrame", "PositionRank"],
-        &["Occura.PositionRank.decision"],
+        &[
+            "Captured",
+            "Periods",
+            "Gregorian",
+            "Occurrences",
+            "Series",
+            "Civil",
+            "WeekNumber",
+            "Denotation",
+            "Candidates",
+            "Product",
+            "Axes",
+            "Fields",
+            "Clipping",
+            "Positions",
+            "Wide",
+            "ParserFrame",
+            "PositionRank",
+            "PositionUnit",
+        ],
+        &[
+            "Occura.PositionRank.decision",
+            "Occura.PositionUnit.execution",
+            "Occura.PositionUnit.membership",
+            "Occura.PositionUnit.assembled",
+        ],
     );
 }

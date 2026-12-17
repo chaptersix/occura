@@ -259,8 +259,18 @@ freshly captured Profile v2 execution from block 0 statement 13 after
 the input casts. For sizes 0–31,622,400 and positions −366 through 366,
 it reaches block 7 with the exact Periods.index when the position is
 nonzero and in range, or block 10 on rejection. Both checked arithmetic
-branches avoid overflow. Entry, input conversions, Option construction
-and return remain outside this execution proof.
+branches avoid overflow.
+
+[PositionUnit.execution](../formal/anneal/PositionUnit.lean) extends this
+result from entry through both input casts, Option construction and the
+unique return on the pinned 64-bit target. PositionUnit.membership decodes
+the returned index against the count of candidates on either side.
+PositionUnit.assembled uses actual MIR return observations to discharge
+Positions.rankContract and prove agreement with full rank enumeration.
+The caller must still establish the size and position bounds, execute the
+correct calls, and retain exactly their successful ranks in strict order.
+The theorem includes zero as a rejected position. Parser rejection of an
+explicit zero remains a separate obligation.
 
 Run `cargo kani --harness positioned_product_iteration` to check the Rust
 iterator over all subsets of three fixed candidates plus the omitted
