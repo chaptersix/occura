@@ -9,8 +9,23 @@ noncomputable section
 set_option maxHeartbeats 180000
 set_option maxRecDepth 16384
 
-abbrev body := Captured.body_0
-abbrev prog := Captured.program
+abbrev body := Captured.body_2
+
+/-- The same captured body runs alone or with the date loop suspended. -/
+inductive Context where
+  | standalone
+  | nested (caller : FrameState) (destination : Place) (resume : BasicBlockId)
+
+abbrev prog (ctx : Context) := entryProgForBody Captured.program
+  (match ctx with | .standalone => 2 | .nested .. => 3)
+
+abbrev callers : Context → List FrameState
+  | .standalone => []
+  | .nested f _ _ => [f]
+
+abbrev frame (ctx : Context) (b i : Nat) (ls : List LocalSlot) : FrameState :=
+  ⟨2,b,i,ls,none,match ctx with | .standalone => none | .nested _ p _ => some p,
+    match ctx with | .standalone => none | .nested _ _ t => some t⟩
 abbrev empty := LocalSlot.immediate none
 abbrev dead := LocalSlot.dead
 abbrev put (v : Val) := LocalSlot.immediate (some v)
@@ -20,22 +35,25 @@ abbrev init (y : Int) : List LocalSlot :=
    dead,dead,dead,dead,dead,dead,dead,dead,empty,dead,
    dead,empty,empty,empty,empty,empty,dead,dead,empty,empty,
    empty,empty,empty,dead,dead,empty,empty,empty,empty,empty,dead,empty]
-abbrev state (b i : Nat) (ls : List LocalSlot) := mkState b i ls 0
-abbrev To := RunsToV2 prog
+abbrev state (ctx : Context) (b i : Nat) (ls : List LocalSlot) :=
+  stackStateV2 (frame ctx b i ls :: callers ctx) ⟨[]⟩ entryMemory
+abbrev To (ctx : Context) := RunsToV2 (prog ctx)
 
-def walk : Nat → State → Option State
+variable (ctx : Context)
+
+def walk (ctx : Context) : Nat → State → Option State
   | 0, s => some s
-  | n+1, s => match evalStepV2 prog s with
-    | .step t => walk n t
+  | n+1, s => match evalStepV2 (prog ctx) s with
+    | .step t => walk ctx n t
     | _ => none
 
 theorem advance {s u : State} (n : Nat) (t : State)
-    (steps : walk n s = some t) (next : To t u) : To s u := by
+    (steps : walk ctx n s = some t) (next : To ctx t u) : To ctx s u := by
   induction n generalizing s with
   | zero => simp [walk] at steps; exact steps.symm ▸ next
   | succ n ih =>
     rw [walk] at steps
-    cases h : evalStepV2 prog s <;> rw [h] at steps
+    cases h : evalStepV2 (prog ctx) s <;> rw [h] at steps
     · exact .step h (ih steps)
     all_goals contradiction
 
@@ -51,28 +69,28 @@ theorem assign {ty : MirTy} {b i dst : Nat} {ls mid final : List LocalSlot}
     (write : setElem? mid dst (put x) = some final)
     (haz : checkAssignCopyHazardV2 body.locals ls entryMemory
        (.local dst) ty rv = .ok ())
-    (later : To (state b (i+1) final) u) : To (state b i ls) u := by
+    (later : To ctx (state ctx b (i+1) final) u) : To ctx (state ctx b i ls) u := by
   cases he : Trusted.MirSemantics.getElem? body.basicBlocks b with
   | none => simp [he] at lookup
   | some bb =>
     simp only [he, Option.bind_some] at lookup
-    exact .step (evalStepV2_assign_local_callers (f := ⟨0,b,i,ls,none,none,none⟩)
+    exact .step (evalStepV2_assign_local_callers (f := frame ctx b i ls)
       (body := body) (l1 := mid) (l2 := final) (v := x)
       (m1 := entryMemory) (m2 := entryMemory) rfl he lookup typeOk rhs
       (writePlaceDestV2_immediate_ok valid live write) haz) later
 abbrev beforeSub (y : Int) := (((init y).set 2 empty).set 3 (slot y)).set 4 dead
 
 theorem widen (y : Int) (hy : Mir.fits y) :
-    To (state 0 0 (init y)) (state 0 6 (beforeSub y)) := by
-  refine advance 3 (state 0 3 ((((init y).set 2 empty).set 3 empty).set 4 empty)) rfl ?_
+    To ctx (state ctx 0 0 (init y)) (state ctx 0 6 (beforeSub y)) := by
+  refine advance ctx 3 (state ctx 0 3 ((((init y).set 2 empty).set 3 empty).set 4 empty)) (by cases ctx <;> rfl) ?_
   let ls := (((init y).set 2 empty).set 3 empty).set 4 empty
-  refine assign (ty := .int .i32 true) (dst := 4) (mid := ls) (final := ls.set 4 (put (Mir.val y)))
+  refine assign ctx (ty := .int .i32 true) (dst := 4) (mid := ls) (final := ls.set 4 (put (Mir.val y)))
     (.use (.copy ⟨1,[]⟩)) (Mir.val y) (checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩)
     rfl rfl rfl rfl rfl rfl ?_
-  refine assign (ty := .int .i64 true) (dst := 3) (mid := ls) (final := ls.set 3 (slot y))
+  refine assign ctx (ty := .int .i64 true) (dst := 3) (mid := ls) (final := ls.set 3 (slot y))
     (.cast .intToInt (.move ⟨4,[]⟩) (.int .i64 true)) (Wide.val y)
     (checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩) rfl rfl ?_ rfl rfl rfl ?_
-  case refine_2 => exact advance 1 (state 0 6 (beforeSub y)) rfl (.refl _)
+  case refine_2 => exact advance ctx 1 (state ctx 0 6 (beforeSub y)) (by cases ctx <;> rfl) (.refl _)
   let x := bvOfInt 128 (decodeScalar (Mir.scalar y))
   have eq : BitVec.ofNat 128 x.toNat = bvOfInt 128 y := by
     unfold x
@@ -98,9 +116,9 @@ abbrev afterSub (y : Int) := (beforeSub y).set 5 (put (result (y-1)))
 abbrev asserted (y : Int) := (afterSub y).set 5 (.partialTuple [some (Wide.val (y-1)),none])
 theorem subtract (year : Int32) :
     let y := year.toInt
-    To (state 0 6 (beforeSub y)) (state 1 0 (asserted y)) := by
+    To ctx (state ctx 0 6 (beforeSub y)) (state ctx 1 0 (asserted y)) := by
   let y := year.toInt
-  refine assign (ty := pair) (dst := 5) (mid := beforeSub y) (final := afterSub y)
+  refine assign ctx (ty := pair) (dst := 5) (mid := beforeSub y) (final := afterSub y)
     (.binaryOp .subWithOverflow (.copy ⟨3,[]⟩) one) (result (y-1)) (validPair _)
     rfl rfl ?_ rfl rfl rfl ?_
   · have op := (Wide.january year).1
@@ -116,7 +134,7 @@ theorem subtract (year : Int32) :
     rw [right]
     dsimp only
     rw [op]
-  · exact advance 1 (state 1 0 (asserted y)) rfl (.refl _)
+  · exact advance ctx 1 (state ctx 1 0 (asserted y)) (by cases ctx <;> rfl) (.refl _)
 
 abbrev yearVal (y : Int) := put (Mir.val y)
 abbrev preTest (y : Int) : List LocalSlot :=
@@ -150,46 +168,46 @@ theorem greater {ls mid : List LocalSlot} {n : Nat} (y : Int) (hy : Mir.fits y)
   rw [h]
 
 theorem testOne (y : Int) (hy : Mir.fits y) :
-    To (state 1 0 (asserted y)) (state 1 7 (tested y (decide (0 < y)))) := by
+    To ctx (state ctx 1 0 (asserted y)) (state ctx 1 7 (tested y (decide (0 < y)))) := by
   let mid := (asserted y).set 5 empty
-  refine assign (ty := i64) (dst := 2) (mid := mid) (final := mid.set 2 (slot (y-1)))
+  refine assign ctx (ty := i64) (dst := 2) (mid := mid) (final := mid.set 2 (slot (y-1)))
     (.use (.move ⟨5,[.field 0 i64]⟩)) (Wide.val (y-1)) (valid _) rfl rfl rfl rfl rfl rfl ?_
-  refine advance 4 (state 1 5 (preTest y)) rfl ?_
-  refine assign (ty := .int .i32 true) (dst := 8) (mid := preTest y)
+  refine advance ctx 4 (state ctx 1 5 (preTest y)) (by cases ctx <;> rfl) ?_
+  refine assign ctx (ty := .int .i32 true) (dst := 8) (mid := preTest y)
     (final := (preTest y).set 8 (yearVal y)) (.use (.copy ⟨1,[]⟩)) (Mir.val y)
     (checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩) rfl rfl rfl rfl rfl rfl ?_
-  exact assign (ty := .bool) (dst := 7) (mid := preTest y) (final := tested y (decide (0 < y)))
+  exact assign ctx (ty := .bool) (dst := 7) (mid := preTest y) (final := tested y (decide (0 < y)))
     (.binaryOp .gt (.move ⟨8,[]⟩) zero) (.bool (decide (0 < y))) rfl rfl rfl
     (greater y hy rfl rfl) rfl rfl rfl (.refl _)
 
 abbrev dividend (y : Int) := if 0 < y then y-1 else y
 abbrev chosen (y k : Int) := ((preTest y).set 8 dead).set 6 (slot k)
 theorem choose (y : Int) (hy : Mir.fits y) :
-    To (state 1 7 (tested y (decide (0 < y)))) (state 4 0 (chosen y (dividend y))) := by
+    To ctx (state ctx 1 7 (tested y (decide (0 < y)))) (state ctx 4 0 (chosen y (dividend y))) := by
   unfold dividend
   split
   next h =>
     rw [decide_eq_true h]
     let ls := (preTest y).set 8 dead
-    refine advance 2 (state 2 1 ls) rfl ?_
-    refine assign (ty := i64) (dst := 6) (mid := ls) (final := chosen y (y-1))
+    refine advance ctx 2 (state ctx 2 1 ls) (by cases ctx <;> rfl) ?_
+    refine assign ctx (ty := i64) (dst := 6) (mid := ls) (final := chosen y (y-1))
       (.use (.copy ⟨2,[]⟩)) (Wide.val (y-1)) (valid _) rfl rfl rfl rfl rfl rfl ?_
-    exact advance 1 (state 4 0 (chosen y (y-1))) rfl (.refl _)
+    exact advance ctx 1 (state ctx 4 0 (chosen y (y-1))) (by cases ctx <;> rfl) (.refl _)
   next h =>
     rw [decide_eq_false h]
     let ls := ((preTest y).set 8 dead).set 9 empty
-    refine advance 3 (state 3 2 ls) rfl ?_
-    refine assign (ty := .int .i32 true) (dst := 9) (mid := ls)
+    refine advance ctx 3 (state ctx 3 2 ls) (by cases ctx <;> rfl) ?_
+    refine assign ctx (ty := .int .i32 true) (dst := 9) (mid := ls)
       (final := ls.set 9 (yearVal y)) (.use (.copy ⟨1,[]⟩)) (Mir.val y)
       (checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩) rfl rfl rfl rfl rfl rfl ?_
-    refine assign (ty := i64) (dst := 6) (mid := ls) (final := ls.set 6 (slot y))
+    refine assign ctx (ty := i64) (dst := 6) (mid := ls) (final := ls.set 6 (slot y))
       (.cast .intToInt (.move ⟨9,[]⟩) i64) (Wide.val y) (valid _) rfl rfl ?_ rfl rfl rfl ?_
     · have eq : BitVec.ofNat 128 (bvOfInt 128 (decodeScalar (Mir.scalar y))).toNat =
           bvOfInt 128 y := by rw [Mir.decode y hy, BitVec.ofNat_toNat]; rfl
       unfold Wide.val Wide.scalar
       rw [← eq]
       rfl
-    · exact advance 2 (state 4 0 (chosen y y)) rfl (.refl _)
+    · exact advance ctx 2 (state ctx 4 0 (chosen y y)) (by cases ctx <;> rfl) (.refl _)
 
 abbrev second (y : Int) :=
   ((((chosen y (dividend y)).set 7 dead).set 10 empty).set 11 empty).set 12 empty
@@ -197,36 +215,29 @@ abbrev correction (y : Int) : Int := if 0 < y then 0 else 1
 abbrev ready (y : Int) := ((second y).set 12 dead).set 10 (slot (correction y))
 
 theorem adjust (y : Int) (hy : Mir.fits y) :
-    To (state 4 0 (chosen y (dividend y))) (state 7 0 (ready y)) := by
-  refine advance 4 (state 4 4 (second y)) rfl ?_
-  refine assign (ty := .int .i32 true) (dst := 12) (mid := second y)
+    To ctx (state ctx 4 0 (chosen y (dividend y))) (state ctx 7 0 (ready y)) := by
+  refine advance ctx 4 (state ctx 4 4 (second y)) (by cases ctx <;> rfl) ?_
+  refine assign ctx (ty := .int .i32 true) (dst := 12) (mid := second y)
     (final := (second y).set 12 (yearVal y)) (.use (.copy ⟨1,[]⟩)) (Mir.val y)
     (checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩) rfl rfl rfl rfl rfl rfl ?_
-  refine assign (ty := .bool) (dst := 11) (mid := second y)
+  refine assign ctx (ty := .bool) (dst := 11) (mid := second y)
     (final := (second y).set 11 (put (.bool (decide (0 < y)))))
     (.binaryOp .gt (.move ⟨12,[]⟩) zero) (.bool (decide (0 < y))) rfl rfl rfl
     (greater y hy rfl rfl) rfl rfl rfl ?_
-  refine advance 4 (state 7 0 (ready y)) ?_ (.refl _)
+  refine advance ctx 4 (state ctx 7 0 (ready y)) ?_ (.refl _)
   unfold ready correction
   split
-  next h => rw [decide_eq_true h]; rfl
-  next h => rw [decide_eq_false h]; rfl
+  next h => rw [decide_eq_true h]; cases ctx <;> rfl
+  next h => rw [decide_eq_false h]; cases ctx <;> rfl
 
 /-- From the captured entry to the join after both signed comparisons. -/
 theorem branches (year : Int32) :
     let y := year.toInt
-    initStateV2 prog {args := [Mir.val y]} = .ok (state 0 0 (init y)) ∧
-    To (state 0 0 (init y)) (state 7 0 (ready y)) := by
+    To ctx (state ctx 0 0 (init y)) (state ctx 7 0 (ready y)) := by
   let y := year.toInt
   have hy : Mir.fits y := ⟨year.le_toInt,year.toInt_lt⟩
-  have hc : checkArgsMatchV2 [Mir.val y] [.int .i32 true] = true :=
-    checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,
-      checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩,rfl⟩
-  constructor
-  · exact initStateV2_ok_of (p := prog) (q := {args := [Mir.val y]})
-      (body := body) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hc rfl rfl
-  · exact runsToV2_trans (widen y hy) (runsToV2_trans (subtract year)
-      (runsToV2_trans (testOne y hy) (runsToV2_trans (choose y hy) (adjust y hy))))
+  exact runsToV2_trans (widen ctx y hy) (runsToV2_trans (subtract ctx year)
+    (runsToV2_trans (testOne ctx y hy) (runsToV2_trans (choose ctx y hy) (adjust ctx y hy))))
 
 #print axioms branches
 end

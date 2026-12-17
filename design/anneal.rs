@@ -129,6 +129,8 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     assert_eq!(data["configuration"]["overflow_checks"], true);
     assert_eq!(data["configuration"]["target"], "x86_64-unknown-linux-gnu");
     assert_eq!(data["configuration"]["opt_level"], 0);
+    assert_eq!(data["configuration"]["debug_assertions"], false);
+    assert_eq!(data["configuration"]["panic"], "unwind");
     let cfg = if recurrence {
         serde_json::json!([r#"feature="recurrence""#])
     } else {
@@ -198,10 +200,15 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn january_unit_and_samples() {
+fn civil_date_entry_and_january() {
     verify(
         2,
-        &["recurrence::calendar::jan"],
+        &[
+            "is_leap_year",
+            "days_in_month",
+            "recurrence::calendar::jan",
+            "recurrence::calendar::date",
+        ],
         &[
             "Captured",
             "Series",
@@ -212,12 +219,14 @@ fn january_unit_and_samples() {
             "Scalar",
             "JanBranch",
             "JanUnit",
+            "CivilEntry",
             "JanRun",
         ],
         &[
             "Occura.Wide.january",
             "Occura.Jan.branches",
             "Occura.Jan.january",
+            "Occura.Conversion.firstReturn",
             "Occura.JanRun.samples",
         ],
     );

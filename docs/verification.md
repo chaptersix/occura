@@ -197,13 +197,29 @@ blocks through multiplication, the division guards, quotient accumulation,
 correction and return. For every i32 year, Occura.Jan.january establishes
 WellFormedV2 and the unique returned scalar with empty caller memory.
 Decoding that signed i64 scalar gives Series.jan exactly. This proof
-covers the standalone entry. Calls from the date conversion loop still
-require a proof with the calling frame present.
+covers the standalone entry. The execution proof also preserves the
+suspended date frame when the loop calls jan.
 
 [JanRun.lean](../formal/anneal/JanRun.lean) checks the captured Profile v2
 entry by reduction with 110 steps of fuel at i32::MIN, zero, 1970, 10000
 and i32::MAX. It compares the returned scalar and empty memory to the
 reference result as a separate regression check.
+
+### Civil date conversion
+
+The pinned extractor rejects Range::contains and Result::unwrap in date.
+Explicit comparisons and a match keep both the debug assertion and the
+invalid-month panic in the source. The capture disables debug assertions.
+The date input domain is the supported day indices 0 through 3,652,058.
+
+[CivilEntry.lean](../formal/anneal/CivilEntry.lean) checks the date entry
+through the first midpoint call and return for every encoded day. The
+initial year interval is [1, 10000) and the first midpoint is 5000.
+Occura.Conversion.midpoint also proves the nested call for any i32 midpoint
+in the specified pre-call frame. It checks argument transfer, the suspended
+caller, return to block 16 and the January value in local 31. The subsequent
+comparison, search induction, final year lookup, month loop and returned
+Date remain open.
 
 ### Reproduce the optional checks
 
@@ -240,7 +256,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored
 The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
-selection. Only the January capture enables the recurrence feature. The
+selection. Only the joint January and date capture enables the recurrence feature. The
 other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.

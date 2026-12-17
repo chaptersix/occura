@@ -89,7 +89,8 @@ pub(super) struct Date {
     pub day: i64,
 }
 pub(super) fn date(day: i64) -> Date {
-    debug_assert!((0..jan(10000)).contains(&day));
+    // Keep the range test and month result explicit for Anneal MIR capture.
+    debug_assert!(0 <= day && day < jan(10000));
     let (mut y, mut hi) = (1, 10000);
     while hi - y > 1 {
         let mid = (y + hi) / 2;
@@ -102,7 +103,10 @@ pub(super) fn date(day: i64) -> Date {
     let mut d = day - jan(y) + 1;
     let mut m = 1;
     loop {
-        let len = i64::from(days_in_month(y, m).unwrap());
+        let len = match days_in_month(y, m) {
+            Ok(n) => n as i64,
+            Err(_) => panic!("invalid calendar month"),
+        };
         if d <= len {
             return Date {
                 y,

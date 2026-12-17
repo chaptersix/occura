@@ -8,7 +8,7 @@ noncomputable section
 set_option maxHeartbeats 2500000
 set_option maxRecDepth 12288
 def agrees (y : Int) :=
-  execProgV2 Captured.program 110
+  execProgV2 (entryProgForBody Captured.program 2) 110
     { args := [.scalar ⟨.i32,true,BitVec.ofNat 128 (y % 4294967296).toNat⟩] }
     (fun o => o = .returned
       ⟨.scalar ⟨.i64,true,BitVec.ofNat 128 (Series.jan y % 18446744073709551616).toNat⟩,⟨[]⟩⟩)
