@@ -223,4 +223,94 @@ theorem yearly_reduction (r : Selectors) (freq : r.freq = .yearly)
   simp only [dates,(encode_date validY).2.2,(encode_date validZ).2.2,weeks,true_or,true_and,
     byDay,explicit,ite_false,freq,left,back,wd,len]
 
+/-- The fourth day of a boundary week may lie in the adjacent year. -/
+def sameWindow (y z : Int) :=
+  sameCalendar y z ∧ Gregorian.leapTest (y-1) = Gregorian.leapTest (z-1) ∧
+    Gregorian.leapTest (y+1) = Gregorian.leapTest (z+1)
+
+theorem window_cover (y : Int) : ∃ z, 1 ≤ z ∧ z ≤ 28 ∧ sameWindow y z := by
+  have cover : ∀ w : Fin 7, ∀ k : Fin 4, ∃ i : Fin 28,
+      let z := (i.val : Int) + 1
+      weekday (jan z) = w.val ∧
+      Gregorian.leapTest (z-1) = (k.val == 1) ∧
+      Gregorian.leapTest z = (k.val == 2) ∧
+      Gregorian.leapTest (z+1) = (k.val == 3) := by decide
+  let w : Fin 7 := ⟨(weekday (jan y)).toNat,by unfold weekday; omega⟩
+  have hw : (w.val : Int) = weekday (jan y) := Int.toNat_of_nonneg (by unfold weekday; omega)
+  have pattern : ∃ k : Fin 4, Gregorian.leapTest (y-1) = (k.val == 1) ∧
+      Gregorian.leapTest y = (k.val == 2) ∧ Gregorian.leapTest (y+1) = (k.val == 3) := by
+    by_cases a : Gregorian.leapTest (y-1) = true
+    · refine ⟨1,?_⟩
+      simp [Bool.eq_false_iff, Gregorian.leapTest_correct, Gregorian.leap] at a ⊢
+      omega
+    by_cases b : Gregorian.leapTest y = true
+    · refine ⟨2,?_⟩
+      simp [Bool.eq_false_iff, Gregorian.leapTest_correct, Gregorian.leap] at a b ⊢
+      omega
+    by_cases c : Gregorian.leapTest (y+1) = true
+    · exact ⟨3,by simp [a,b,c]; decide⟩
+    · exact ⟨0,by simp [a,b,c]⟩
+  obtain ⟨k,p,q,s⟩ := pattern
+  obtain ⟨i,h,u,v,t⟩ := cover w k
+  exact ⟨i.val+1,by omega,by omega,⟨q.trans v.symm,(h.trans hw).symm⟩,
+    p.trans u.symm,s.trans t.symm⟩
+
+theorem width_eq (y z : Int) (h : Gregorian.leapTest y = Gregorian.leapTest z) :
+    jan (y+1) - jan y = jan (z+1) - jan z := by
+  have iff : Gregorian.leap y ↔ Gregorian.leap z := by
+    rw [← Gregorian.leapTest_correct,← Gregorian.leapTest_correct,h]
+  unfold Gregorian.leap at iff
+  simp only [year_length,iff]
+
+theorem week_transfer (y z a b wk p : Int) (same : sameWindow y z)
+    (offset : a - jan y = b - jan z) :
+    WeekNumber.matchesNumber wk (WeekNumber.owner wk y a) a p ↔
+    WeekNumber.matchesNumber wk (WeekNumber.owner wk z b) b p := by
+  have prev := width_eq _ _ same.2.1
+  rw [Int.sub_add_cancel,Int.sub_add_cancel] at prev
+  have curr := width_eq _ _ same.1.1
+  have next := width_eq _ _ same.2.2
+  have wd := same.1.2
+  unfold weekday at wd
+  have shift (x t : Int) (h : x - t = jan y - jan z) :
+      Periods.start wk x - Periods.start wk t = jan y - jan z := by
+    unfold Periods.start
+    omega
+  have w := shift a b (by omega)
+  have first := shift (jan y + 3) (jan z + 3) (by omega)
+  have last := shift (jan (y+1) + 3) (jan (z+1) + 3) (by omega)
+  have earlier := shift (jan (y-1) + 3) (jan (z-1) + 3) (by omega)
+  have later := shift (jan (y+1+1) + 3) (jan (z+1+1) + 3) (by omega)
+  unfold WeekNumber.owner WeekNumber.matchesNumber WeekNumber.first
+  dsimp only
+  all_goals (repeat' split) <;> (try simp only [Int.sub_add_cancel]) <;> omega
+
+/-- Preserve the seed weekday for an omitted BYDAY. A month day or
+    year day suppresses this inheritance when week numbers are present. -/
+theorem numbered_reduction (r : Selectors) (freq : r.freq = .yearly)
+    (weeks : r.weeks ≠ []) (y : Int) (m d : Nat) (validY : supported y m d) :
+    ∃ z, 1 ≤ z ∧ z ≤ 28 ∧ supported z m d ∧ ∀ seed other,
+      weekday seed = weekday other →
+      (dates r seed (Civil.ordinal y m d) ↔ dates r other (Civil.ordinal z m d)) := by
+  obtain ⟨z,lo,hi,same⟩ := window_cover y
+  have len := (same_lengths y z same.1 m).1
+  have validZ : supported z m d := by
+    refine ⟨lo,by omega,?_⟩
+    simpa only [valid,len] using validY.2.2
+  refine ⟨z,lo,hi,validZ,?_⟩
+  intro seed other seedDay
+  obtain ⟨left,right,wd⟩ := same_offsets y z same.1 m d
+  have transfer := fun p => week_transfer y z _ _ r.wkst p same left
+  have back : jan (y+1)-1-Civil.ordinal y m d = jan (z+1)-1-Civil.ordinal z m d := by omega
+  unfold dates
+  rw [(encode_date validY).2.2,(encode_date validZ).2.2]
+  unfold byDay inheritDay
+  cases civil seed with
+  | mk sy sd =>
+    obtain ⟨sm,sd⟩ := sd
+    cases civil other with
+    | mk oy od =>
+      obtain ⟨om,od⟩ := od
+      simp [freq,weeks,transfer,left,back,wd,len,seedDay]
+
 end Occura.DateSelection

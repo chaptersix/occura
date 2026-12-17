@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-527 core theorems, 785 generated theorems and their dependencies through
+531 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -59,6 +59,25 @@ a running year boundary and a search for the fourth weekday. It shares
 the verified leap predicate. Run `cargo test --locked --release --lib
 all_signed_week_numbers -- --ignored`. The separate 400-year comparison
 exercises five boundary positions per week start through public queries.
+
+`DateSelection.numbered_reduction` covers YEARLY date selection with
+nonempty BYWEEKNO. Preserve the seed weekday and match the January 1
+weekday and leap status of the candidate year, plus leap status on both
+sides. At most one of three consecutive years can be leap. Years 1–28
+cover all four patterns for each weekday, including the no-leap pattern
+around a skipped century leap day. `week_transfer` proves that the two
+signed ranks are preserved even across week-year boundaries. This
+reduction concerns the date predicate, independent of period alignment.
+
+Matching only the current calendar can give a wrong result. January 1
+in 2001 and 2018 was Monday in a common year. With Wednesday as WKST,
+the first date belongs to week 53 of 2000 and the second to week 52 of
+2017. The native test checks this example and all 106 singleton signed
+week numbers for all dates in years 1–28 and all seven week starts with
+a Monday or matching anchor. It also checks a matching negative week
+with explicit weekday or month day. Run `cargo test --locked --lib
+numbered_week_selection_over_representatives`. General Rust predicate
+equivalence across years and selector lists remains open.
 
 `cargo kani --harness week_start_partition` checks that the Rust week
 start has the requested weekday and contains the input day for all

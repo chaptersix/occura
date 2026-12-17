@@ -1041,3 +1041,49 @@ fn yearly_representative_dates() {
     }
     assert_eq!(count, 3_652_059);
 }
+
+#[test]
+fn numbered_week_selection_over_representatives() {
+    // Both common years start on Monday, but only 2001 follows a leap
+    // year. With Wednesday as WKST, January 1 belongs to the prior year.
+    assert_eq!(week_numbers(2, 2001, jan(2001)), (53, -1));
+    assert_eq!(week_numbers(2, 2018, jan(2018)), (52, -1));
+    use super::calendar::date;
+
+    // A shifted year boundary can affect either sign. Enumerate the fourth
+    // weekday of each week independently of the January 4 computation.
+    let mut rule = RRule::parse("FREQ=YEARLY;BYWEEKNO=1").unwrap();
+    let anchor = date(0);
+    for wkst in 0..7 {
+        rule.wkst = wkst;
+        for day in 0..jan(29) {
+            let b = date(day);
+            let fourth = (day - 3..=day + 3)
+                .find(|x| (x - i64::from(wkst) - 3).rem_euclid(7) == 0)
+                .unwrap();
+            let owner = if fourth < jan(b.y) {
+                b.y - 1
+            } else if fourth >= jan(b.y + 1) {
+                b.y + 1
+            } else {
+                b.y
+            };
+            let forward = 1 + (fourth - jan(owner)) / 7;
+            let backward = -1 - (jan(owner + 1) - 1 - fourth) / 7;
+            for p in (-53..=-1).chain(1..=53) {
+                rule.weeks[0] = p;
+                let hit = i64::from(p) == forward || i64::from(p) == backward;
+                assert_eq!(rule.selects(anchor, b), hit && day % 7 == 0);
+                assert_eq!(rule.selects(b, b), hit);
+            }
+            // Month-day selection suppresses the inherited weekday.
+            rule.days.push(b.d as i8);
+            rule.weeks[0] = backward as i8;
+            assert!(rule.selects(anchor, b));
+            rule.days.clear();
+            rule.weekdays.push((0, (day % 7) as i8));
+            assert!(rule.selects(anchor, b));
+            rule.weekdays.clear();
+        }
+    }
+}
