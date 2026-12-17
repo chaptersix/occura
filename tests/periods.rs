@@ -302,3 +302,25 @@ fn count_and_interval_numeric_domain() {
         &["20250101T000000Z", "20250104T000000Z"],
     );
 }
+
+#[test]
+fn position_uses_complete_first_week_and_week_number_uses_week_year() {
+    // Wednesday is second even though Monday precedes DTSTART.
+    check(
+        "20250108T090000Z",
+        "FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=2;COUNT=3",
+        &["20250108T090000Z", "20250115T090000Z", "20250122T090000Z"],
+    );
+    // With WKST=MO the first week of 2011 starts January 3.
+    // January 1 belongs to the week starting December 27, week 52 of 2010.
+    check(
+        "20100102T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=53;BYDAY=SA;COUNT=2",
+        &["20100102T090000Z", "20160102T090000Z"],
+    );
+    check(
+        "20110101T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=52;BYDAY=SA;COUNT=2",
+        &["20110101T090000Z", "20111231T090000Z"],
+    );
+}

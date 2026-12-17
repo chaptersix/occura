@@ -31,6 +31,7 @@ fn check_proofs() {
         "Occurrences",
         "Periods",
         "Series",
+        "Denotation",
         "Optimization",
         "January",
         "Civil",
@@ -71,7 +72,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 122);
+    assert!(expected.len() >= 132);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles seventeen core modules with
+The [Rust audit](../design/proof_audit.rs) compiles eighteen core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-122 named theorems and their dependencies through leanexport to con-ron
+132 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -16,6 +16,22 @@ for discovery. This check excludes the separate Anneal experiment.
 Both checkers consume definitions supplied by the same toolchain.
 
 Run `cargo test --locked` separately for the Rust implementation.
+
+## From candidate periods to query results
+
+[Denotation](../formal/Denotation.lean) starts with complete periods of
+ordered, distinct local ticks after the other BY selectors. Positions
+use the full period before clipping at DTSTART. The model applies a
+civil UNTIL before resolution or a UTC UNTIL to individual images.
+Membership requires a witness with fewer than COUNT earlier nonempty
+images, or a resolved inclusion. Exclusions take precedence.
+
+The audit checks that a finite scan produces exactly this set in strict
+order and that filtering yields the specified range, least successor or
+exhaustion. The proof allows nonmonotonic images and collisions. It assumes
+successful resolution and complete period inputs. Deriving those inputs
+from a validated rule, resolving policy errors, handling resource limits
+and proving the Rust collector agrees remain separate obligations.
 
 ## What we assume from dependencies
 
