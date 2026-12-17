@@ -474,4 +474,77 @@ theorem secondly_domain (t seed : Int)
     t / 86400 * 86400 + t / 3600 % 24 * 3600 + t / 60 % 60 * 60 + t % 60 = t := by
   omega
 
+/-- A single-day clock template retains clock selectors, but the
+    original day predicate must be applied separately. -/
+def clockOnly (r : Selectors) : Selectors :=
+  {simple r.freq r.wkst with hours := r.hours, minutes := r.minutes, seconds := r.seconds}
+
+theorem clock_template (r : Selectors) (seed day x : Int)
+    (sub : 0 < width r.freq ∧ width r.freq ≤ 86400) (inside : 0 ≤ x ∧ x < 86400) :
+    accepts r seed (day * 86400 + x) ↔
+      dates r (seed / 86400) day ∧ accepts (clockOnly r) (seed % 86400) x := by
+  have yes : dates (clockOnly r) (seed % 86400 / 86400) (x / 86400) := by
+    change dates (simple r.freq r.wkst) _ _
+    rw [plain_date_selection]
+    cases e : r.freq <;> simp [e,width] at sub ⊢
+  rw [accepts, accepts, show (day * 86400 + x) / 86400 = day by omega]
+  simp only [yes, true_and]
+  simp only [clockOnly,simple,
+    show (day * 86400 + x) / 3600 % 24 = x / 3600 % 24 by omega,
+    show (day * 86400 + x) / 60 % 60 = x / 60 % 60 by omega,
+    show (day * 86400 + x) % 60 = x % 60 by omega,
+    show seed % 86400 / 3600 % 24 = seed / 3600 % 24 by omega,
+    show seed % 86400 / 60 % 60 = seed / 60 % 60 by omega,
+    show seed % 86400 % 60 = seed % 60 by omega]
+
+theorem position_map (ps xs : List Int) (f : Int → Int) :
+    select ps (xs.map f) = (select ps xs).map f := by
+  simp [select,List.map_filterMap]
+
+open scoped Classical
+/-- Apply the date filter on the original civil day. The clock product
+    and BYSETPOS may then be computed entirely on day zero. -/
+theorem relocate (r : Selectors) (seed day lo hi : Int) (ps : List Int)
+    (sub : 0 < width r.freq ∧ width r.freq ≤ 86400)
+    (civil : 0 ≤ day ∧ day < 3652059) (span : 0 ≤ lo ∧ hi ≤ 86400) :
+    let offset := day * 86400
+    let xs := Candidates.slots (clockOnly r) (seed % 86400) lo hi
+    select ps (Candidates.slots r seed (offset + lo) (offset + hi)) =
+      if dates r (seed / 86400) day then
+        (select ps xs).map (offset + ·) else [] := by
+  classical
+  intro offset xs
+  have left := Candidates.strict r seed (offset + lo) (offset + hi)
+  have right : (xs.map (offset + ·)).Pairwise (· < ·) := by
+    rw [List.pairwise_map]
+    exact (Candidates.strict _ _ _ _).imp (by intro a b h; omega)
+  split
+  · rename_i ok
+    rw [← position_map]
+    congr 1
+    apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) left right
+    apply (List.perm_ext_iff_of_nodup (left.imp (fun h => Int.ne_of_lt h))
+      (right.imp (fun h => Int.ne_of_lt h))).mpr
+    intro t
+    rw [membership, List.mem_map]
+    unfold xs offset
+    constructor
+    · rintro ⟨a,b,_,_,accept⟩
+      refine ⟨t - day * 86400, (membership _ _ _ _ _).mpr ⟨by omega,by omega,by omega,by omega,?_⟩,by omega⟩
+      apply ((clock_template r seed day _ sub (by omega)).mp _).2
+      simpa only [show day * 86400 + (t - day * 86400) = t by omega] using accept
+    · rintro ⟨x,h,rfl⟩
+      obtain ⟨a,b,_,_,accept⟩ := (membership _ _ _ _ _).mp h
+      exact ⟨by omega,by omega,by omega,by omega,
+        (clock_template r seed day x sub (by omega)).mpr ⟨ok,accept⟩⟩
+  · rename_i bad
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro t h
+    obtain ⟨i,hit,_⟩ := (selected _ _ _).mp h
+    obtain ⟨a,b,_,_,accept⟩ := (membership _ _ _ _ _).mp (List.mem_of_getElem? hit)
+    unfold offset at a b
+    apply bad
+    apply ((clock_template r seed day (t - day * 86400) sub (by omega)).mp _).1
+    simpa only [show day * 86400 + (t - day * 86400) = t by omega] using accept
+
 end Occura.Ranked

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-363 named theorems and their dependencies through leanexport to con-ron
+366 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -666,6 +666,25 @@ grid construction, validation and product iteration still require
 implementation correspondence.
 
 ### Clock inheritance within a day
+
+[Ranked.relocate](../formal/Ranked.lean) proves a separation
+for SECONDLY, MINUTELY, HOURLY and DAILY. For any window contained
+within one supported day, apply the original date predicate to that day.
+If it fails, no candidates survive. Otherwise strip the date selectors,
+reduce DTSTART to its clock reading, run the same clock selectors and
+positions on day zero, and add the day offset to each result. The list
+equality preserves order even with duplicate requests and
+positions counted from either end. Use the complete frequency period
+as the window when applying BYSETPOS to a rule. Moving a query cutoff
+before position selection would change the result.
+
+The [Rust property](../design/properties.rs) compares public UTC queries
+for corresponding periods with interval one. It varies the clock lists,
+signed positions and BYDAY, BYMONTHDAY and BYMONTH filters. Chrono
+determines date membership independently. Both queries use Occura for
+clock selection, so a shared clock error could pass this property.
+This theorem concerns the mathematical candidate lists. The production
+builder still needs a proof that its projections obey the same law.
 
 For SECONDLY, MINUTELY, HOURLY and DAILY with no BY parts,
 [Ranked.subday_product](../formal/Ranked.lean) proves that an aligned

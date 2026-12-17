@@ -418,3 +418,58 @@ proptest! {
         prop_assert_eq!(plan.next(expected[count - 1], 10_000), Ok(Next::Exhausted));
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Ranked.relocate: every frequency here divides a civil day. With
+    // interval one the target period has a matching period on day zero.
+    #[test]
+    fn relocate_positioned_clock(
+        day in prop_oneof![8 => 0u64..3_652_059, 1 => Just(3_652_058), 1 => Just(0)],
+        freq in 0usize..4,
+        hour in 0u32..24, minute in 0u32..60, second in 0u32..60,
+        extra in 1i16..=366, mask in 0u8..8,
+    ) {
+        use chrono::{Datelike, Days, NaiveDate};
+        let epoch = NaiveDate::from_ymd_opt(1, 1, 1).unwrap();
+        let date = epoch + Days::new(day);
+        let (name, width) = [("SECONDLY",1), ("MINUTELY",60), ("HOURLY",3600), ("DAILY",86400)][freq];
+        let at = i64::from(hour * 3600 + minute * 60 + second);
+        let start = at / width * width;
+        let rule = format!("DTSTART:00010101T000000Z\nRRULE:FREQ={name};BYHOUR={hour},0,23;BYMINUTE={minute},0,59;BYSECOND={second},0,59;BYSETPOS=1,-1,{extra},-{extra}");
+        let mut original = rule.clone();
+        let mut keep = true;
+        if mask & 1 != 0 {
+            original.push_str(";BYDAY=MO,TH");
+            keep &= matches!(date.weekday(), chrono::Weekday::Mon | chrono::Weekday::Thu);
+        }
+        if mask & 2 != 0 {
+            original.push_str(";BYMONTHDAY=1,-1");
+            keep &= date.day() == 1 || date.succ_opt().unwrap().day() == 1;
+        }
+        if mask & 4 != 0 {
+            original.push_str(";BYMONTH=1,2,12");
+            keep &= matches!(date.month(), 1 | 2 | 12);
+        }
+        let query = |source: &str, d: NaiveDate| {
+            let midnight = d.and_hms_opt(0,0,0).unwrap().and_utc().timestamp();
+            let instant = |offset| Instant::from_unix(midnight + offset).unwrap();
+            let schedule = Schedule::parse(source).unwrap();
+            let plan = schedule.compile().unwrap();
+            // The exclusive end of the civil era has no Instant.
+            let final_second = day == 3_652_058 && d == date && start + width == 86400;
+            let upper = start + width - i64::from(final_second);
+            let page = plan.between(instant(start)..instant(upper), Limits::default()).unwrap();
+            assert!(page.more.is_none());
+            let mut offsets = page.items.into_iter().map(|t| t.unix_seconds() - midnight).collect::<Vec<_>>();
+            if final_second && plan.matches(instant(86399), 100).unwrap() {
+                offsets.push(86399);
+            }
+            offsets
+        };
+        let mut expected = query(&rule, epoch);
+        if !keep { expected.clear(); }
+        prop_assert_eq!(query(&original, date), expected, "day {} rule {}", day, original);
+    }
+}
