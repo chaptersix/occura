@@ -66,6 +66,7 @@ fn check_proofs() {
         "Positions",
         "Work",
         "Debit",
+        "FirstError",
         "BudgetQuery",
         "Seek",
         "Ranked",
@@ -96,7 +97,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 327);
+    assert!(expected.len() >= 333);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

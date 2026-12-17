@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
+The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-327 named theorems and their dependencies through leanexport to con-ron
+333 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -171,6 +171,15 @@ adds one debit per retained date to the dynamic trace length. Given a
 first observed fault, `full_failure` proves exactly when the budget masks
 it. The model assumes ascending range iteration and successful compilation.
 The end of the explicit date range may exceed the rule’s UNTIL.
+
+[FirstError](../formal/FirstError.lean) searches the supplied slots without
+a work limit, retaining all previous hits and recomputing the cutoff by
+rank after exclusions and deduplication. For a positive cap, `query_failure`
+proves that the bounded collector reports a specific observer error if and
+only if this search finds it and work covers the capped additions and
+every slot through that failure. The proof includes empty visits, skipped
+hits, exhausted quota and a changing cutoff. The reference and collector
+share the observer and the slot stream. Deriving both from Rust remains open.
 
 [BudgetQuery](../formal/BudgetQuery.lean) connects Debit to Streaming.
 For a finite expansion starting at period zero, `expanded` generates
