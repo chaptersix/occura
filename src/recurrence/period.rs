@@ -1164,3 +1164,102 @@ fn first_period_membership_across_signed_boundaries() {
         }
     }
 }
+
+// Isolate the decision to construct a product from date selection and
+// rank collection. A single scanned day either passes or fails the filter.
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    fn day_passes(&self, _: Date, candidate: Date) -> bool {
+        assert_eq!(candidate.day, 0);
+        self.wkst == 1
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+fn missed_position(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    assert_eq!(size, 1);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0], 2);
+    (Vec::new(), 0)
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::stub(RRule::selects, RRule::day_passes)]
+#[kani::stub(collect_positions, missed_position)]
+#[kani::unwind(5)]
+fn product_presence() {
+    let day_ok: bool = kani::any();
+    let f = usize::from(kani::any::<u8>() & 7);
+    kani::assume(f < 7);
+    let freq = [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][f];
+    let mut r = RRule::plain_grid(freq, 1, i8::from(day_ok));
+    let t = i64::from(kani::any::<u32>() & 0x1ffff);
+    kani::assume(t < DAY);
+    let h: u8 = kani::any();
+    let m: u8 = kani::any();
+    let s: u8 = kani::any();
+    kani::assume(h < 24 && m < 60 && s < 60);
+    r.hours.push(h);
+    r.minutes.push(m);
+    r.seconds.push(s);
+    r.positions.push(2);
+    let period = Period {
+        start: t,
+        end: t + 1,
+    };
+    let product = r.product(t, date(0), period);
+    let hour_ok = f >= 3 || i64::from(h) == t / 3600;
+    let minute_ok = f >= 2 || i64::from(m) == t / 60 % 60;
+    let second_ok = f >= 1 || i64::from(s) == t % 60;
+    let expected = day_ok && hour_ok && minute_ok && second_ok;
+    assert!(product.is_some() == expected);
+    if let Some(p) = product {
+        assert_eq!(p.size, 0);
+        assert_eq!(p.days.len(), 1);
+        assert_eq!(p.days[0], 0);
+        kani::cover!(f == 0, "position miss retains product");
+        kani::cover!(f == 6, "all clock axes expand");
+    }
+    kani::cover!(!day_ok && f == 3, "day rejected");
+    kani::cover!(day_ok && !hour_ok, "hour rejected");
+    kani::cover!(day_ok && hour_ok && !minute_ok, "minute rejected");
+    kani::cover!(
+        day_ok && hour_ok && minute_ok && !second_ok,
+        "second rejected"
+    );
+}
+
+#[test]
+fn product_presence_at_civil_limits() {
+    for seed in [0, END - 1] {
+        let anchor = date(seed / DAY);
+        let second = seed % 60;
+        for freq in [
+            "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+        ] {
+            for position in [1, 2] {
+                let source = alloc::format!("FREQ={freq};BYSECOND={second};BYSETPOS={position}");
+                let rule = RRule::parse(&source).unwrap();
+                let first = Grid::new(&rule, seed).period(0).unwrap();
+                let product = rule.product(seed, anchor, first).unwrap();
+                assert_eq!(product.size, usize::from(position == 1));
+                assert_eq!(rule.synchronized(seed), position == 1);
+            }
+        }
+        for (freq, field, value) in [
+            ("SECONDLY", "BYSECOND", second),
+            ("MINUTELY", "BYMINUTE", seed / 60 % 60),
+            ("HOURLY", "BYHOUR", seed / 3600 % 24),
+            ("DAILY", "BYMONTH", i64::from(anchor.m)),
+        ] {
+            let other = if value == 1 { 2 } else { 1 };
+            let source = alloc::format!("FREQ={freq};{field}={other};BYSETPOS=1");
+            let rule = RRule::parse(&source).unwrap();
+            let first = Grid::new(&rule, seed).period(0).unwrap();
+            assert!(rule.product(seed, anchor, first).is_none());
+            assert!(!rule.synchronized(seed));
+        }
+    }
+}

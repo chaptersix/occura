@@ -356,4 +356,67 @@ theorem first_membership (search : Nat → (Nat → Int) → Int → Bool)
   exact dispatch search binary _ (Product.capacity a.p nd nh nm ns).1 ps _
     (collection _ ps resolve normalize h std) _ (by rw [full]; exact Candidates.strict _ _ _ _) seed
 
+/-- Field::select rejection is an empty clock axis. Only the size before
+    collecting positions determines whether there is a product. -/
+def prepare (a : Axes.Table) (ps : List Int) (resolve : Nat → Int → Option Nat)
+    (normalize : List Nat → List Nat) : Option (List Nat × Nat) :=
+  if a.p.hours = 0 then none
+  else if a.p.minutes = 0 then none
+  else if a.p.seconds = 0 then none
+  else if Product.size a.p = 0 then none
+  else some (collectPositions (Product.size a.p) ps resolve normalize)
+
+theorem prepare_size (a : Axes.Table) (ps : List Int) (resolve : Nat → Int → Option Nat)
+    (normalize : List Nat → List Nat) :
+    prepare a ps resolve normalize =
+      if Product.size a.p = 0 then none
+      else some (collectPositions (Product.size a.p) ps resolve normalize) := by
+  unfold prepare
+  split
+  · rename_i e; simp [Product.size,e]
+  split
+  · rename_i e; simp [Product.size,e]
+  split
+  · rename_i e; simp [Product.size,e]
+  rfl
+
+noncomputable def table (r : Selectors) (seed step : Int) (i : Nat) :=
+  let b := bounds r seed step i
+  build (Clipping.days r seed b.1 b.2) r seed (max b.1 0)
+
+theorem prepare_none (r : Selectors) (seed step : Int) (i : Nat)
+    (hs : 0 ≤ seed) (hp : 0 < step)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60)
+    (ps : List Int) (resolve : Nat → Int → Option Nat) (normalize : List Nat → List Nat) :
+    prepare (table r seed step i) ps resolve normalize = none ↔ period r seed step i = [] := by
+  rw [prepare_size,← Clipping.exact r seed step i hs hp hours minutes seconds]
+  change _ ↔ Axes.ticks (table r seed step i) = []
+  simp [Axes.ticks]
+
+theorem prepared_start (search : Nat → (Nat → Int) → Int → Bool)
+    (binary : binaryContract search) (r : Selectors) (seed step : Int)
+    (hs : 0 ≤ seed) (hp : 0 < step)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60)
+    (ps : List Int) (resolve : Nat → Int → Option Nat) (normalize : List Nat → List Nat)
+    (std : ∀ xs, (normalize xs).Pairwise (· < ·) ∧ ∀ i, i ∈ normalize xs ↔ i ∈ xs) :
+    let a := table r seed step 0
+    let n := Product.size a.p
+    n ≤ 31622400 → (∀ p ∈ ps, rankContract n p (resolve n p)) →
+    ((prepare a ps resolve normalize).any (fun out =>
+      contains search out (fun i => Axes.tick a (Product.decode a.p i)) seed) = true ↔
+        synchronized seed ps (period r seed step 0)) := by
+  intro a n cap h
+  have full : Axes.ticks a = period r seed step 0 :=
+    Clipping.exact r seed step 0 hs hp hours minutes seconds
+  rw [prepare_size]
+  split
+  · rename_i empty
+    rw [← full]
+    simp [Axes.ticks,empty,synchronized]
+  · have ord : (Axes.ticks a).Pairwise (· < ·) := by
+      rw [full]
+      exact Candidates.strict _ _ _ _
+    rw [← full]
+    exact dispatch search binary n cap ps _ (collection n ps resolve normalize h std) _ ord seed
+
 end Occura.Positions

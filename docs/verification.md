@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-513 core theorems, 785 generated theorems and their dependencies through
+516 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1868,12 +1868,29 @@ composes this decision with collection and clock decoding for a supplied
 first-period table. It assumes correct axis selection, ordering, bounds,
 rank resolution, normalization, slot reads and the binary search contract.
 The Rust dispatch and iterator contracts are manually modeled. The proof
-starts with a table and does not establish when Rust returns `None`.
+starts with a supplied table.
+
+`Positions.prepare_none` proves that preparation returns `None` exactly
+when the complete civil period is empty before BYSETPOS. The model treats
+clock rejection as a zero-length axis and uses the clipped day scan.
+`Positions.prepared_start` connects that decision and both search paths
+to synchronization for the first period. It uses the mathematical slot
+decoder, assumes clean clock selectors, a nonnegative seed, a positive
+interval, the product size bound and the rank, sort and search contracts.
+
+The `product_presence` Kani check runs Rust `RRule::product` for all seven
+frequencies on a synthetic one-second window in day zero with the seed
+at its start and singleton clock selectors. It substitutes a day predicate,
+date conversion and a missed second position on a one-slot product.
+The native test uses real grids and selectors at both civil limits.
+General Rust construction across multiple days and clock lists remains open.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani position_membership -- --ignored
 cargo test --locked --test periods weekly_start_rank_in_full_period
 cargo test --locked --lib first_period_membership_across_signed_boundaries
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_presence -- --ignored
+cargo test --locked --lib product_presence_at_civil_limits
 ```
 
 Kani checks both branches of Rust `Product::contains` for any i64 seed,

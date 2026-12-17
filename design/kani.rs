@@ -551,6 +551,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             } else if matches!(
                 harness,
                 "secondly_product"
+                    | "product_presence"
                     | "subday_product"
                     | "collector_filtered"
                     | "collector_minute"
@@ -1138,6 +1139,25 @@ fn positioned_lookup() {
             ("empty selection", "SATISFIED"),
             ("unfiltered last", "SATISFIED"),
             ("last selected", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn product_presence() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "product_presence",
+        &[
+            ("assertion failed: product.is_some() == expected", "SUCCESS"),
+            ("position miss retains product", "SATISFIED"),
+            ("all clock axes expand", "SATISFIED"),
+            ("day rejected", "SATISFIED"),
+            ("hour rejected", "SATISFIED"),
+            ("minute rejected", "SATISFIED"),
+            ("second rejected", "SATISFIED"),
         ],
     );
 }
