@@ -130,8 +130,20 @@ pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
         LocalStatus::Invalid => return Err(Error::Invalid("date or time")),
         LocalStatus::Valid => {}
     }
-    let days = jan(y) + days_before_month(y, m) + i64::from(d) - 1;
-    Ok(days * DAY + i64::from(h) * 3600 + i64::from(min) * 60 + i64::from(sec))
+    Ok(civil_tick(
+        jan(y),
+        days_before_month(y, m),
+        i64::from(d),
+        i64::from(h),
+        i64::from(min),
+        i64::from(sec),
+    ))
+}
+
+// Inputs come from a validated date and time. Both offsets count whole days.
+fn civil_tick(january: i64, preceding: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    let days = january + preceding + day - 1;
+    days * DAY + hour * 3600 + minute * 60 + second
 }
 #[derive(Clone, Copy)]
 pub(super) struct Date {
@@ -184,6 +196,18 @@ mod verification;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn civil_tick_boundaries() {
+        assert_eq!(super::civil_tick(0, 0, 1, 0, 0, 0), 0);
+        assert_eq!(super::civil_tick(719_162, 0, 1, 0, 0, 0), 62_135_596_800);
+        assert_eq!(
+            super::civil_tick(3_651_694, 334, 31, 23, 59, 59),
+            315_537_897_599
+        );
+        assert_eq!(super::parse_local("00010101T000000"), Ok(0));
+        assert_eq!(super::parse_local("99991231T235959"), Ok(315_537_897_599));
+    }
+
     #[test]
     fn numeric_validation_preserves_diagnostic_precedence() {
         use super::{local_status, LocalStatus::*};

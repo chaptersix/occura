@@ -404,3 +404,26 @@ fn local_status() {
         &["Occura.Status.localStatus"],
     );
 }
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn civil_tick() {
+    verify(
+        2,
+        &["recurrence::calendar::civil_tick"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "Wide",
+            "DateTime",
+            "BasicUTC",
+            "DecimalOps",
+            "TickOps",
+            "TickUnit",
+        ],
+        &["Occura.Tick.civilTick", "Occura.Tick.roundTrip"],
+    );
+}

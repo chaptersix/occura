@@ -374,8 +374,26 @@ diagnostic priority is a profile decision.
 The [date validator proof](../formal/anneal/ValidUnit.lean) establishes the
 Gregorian predicate independently. The parser now computes it even on
 second 60 and year zero. The captured proofs do not yet establish the
-outer slice conversion, wiring of these helpers, civil tick calculation
-or mapping from enum variants to public errors.
+outer slice conversion, wiring of these helpers or mapping from enum
+variants to public errors.
+
+### Civil tick arithmetic
+
+[TickOps](../formal/anneal/TickOps.lean) checks the six signed i64 inputs
+and the MIR sequence for a checked operation, its overflow assertion and
+the move of the result. [TickUnit](../formal/anneal/TickUnit.lean) follows
+all nine operations through the normal return of civil_tick. For every
+supported Gregorian date and valid time, civilTick proves the unique
+return is exactly [Clock.tick](../formal/Clock.lean), with no intermediate
+overflow. Decoding the result recovers the original fields. Conversely,
+roundTrip proves that every tick from 0 through 315537897599 has exactly
+representable input components that reproduce it.
+
+The inputs are the mathematical January day index, days preceding the
+month, one-based day of month, hour, minute and second. The proofs for
+January and preceding months check their own captured entries. The call
+from parse_local, including the widening conversions and passing those
+results to civil_tick, remains a separate correspondence obligation.
 
 ### Days preceding a month
 
