@@ -220,6 +220,7 @@ fn civil_date_entry_and_january() {
             "JanBranch",
             "JanUnit",
             "CivilEntry",
+            "CivilCompare",
             "JanRun",
         ],
         &[
@@ -227,6 +228,7 @@ fn civil_date_entry_and_january() {
             "Occura.Jan.branches",
             "Occura.Jan.january",
             "Occura.Conversion.firstReturn",
+            "Occura.Conversion.firstIteration",
             "Occura.JanRun.samples",
         ],
     );

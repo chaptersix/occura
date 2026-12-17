@@ -12,11 +12,19 @@ set_option maxRecDepth 16384
 abbrev body := Captured.body_3
 abbrev prog := entryProgForBody Captured.program 3
 abbrev put (v : Val) := LocalSlot.immediate (some v)
-abbrev int (n : Nat) := put (.scalar ⟨.i32,true,BitVec.ofNat 128 n⟩)
+abbrev int (n : Int) := put (Mir.val n)
 abbrev state (b i : Nat) (ls : List LocalSlot) := mkState b i ls 3
 abbrev init (day : Int) := initLocalsLoop body [Wide.val day] 0 body.locals
-abbrev search (day : Int) (lo hi : Nat) :=
-  ((((init day).set 11 (int lo)).set 12 (int hi)).set 14 (put .unit))
+abbrev empty := LocalSlot.immediate none
+abbrev search (day : Int) (lo hi : Int) : List LocalSlot :=
+  [empty,put (Wide.val day),.dead,.dead,.dead,.dead,.dead,.dead,.dead,.dead,
+   .dead,int lo,int hi,.dead,put .unit,put .unit,.dead,.dead,.dead,.dead,
+   empty,.dead,.dead,.dead,.dead,empty,empty,empty,empty,empty,
+   .dead,.dead,.dead,.dead,.dead,.dead,empty,.dead,empty,.dead,
+   .dead,.dead,.dead,.dead,empty,empty,.dead,.dead,.dead,.dead,
+   .dead,.dead,empty,.dead,.dead,empty,empty,put .unit,.dead,.dead,
+   .dead,.dead,empty,.dead,.dead,.dead,.dead,.dead,.dead,empty,
+   empty]
 abbrev To := RunsToV2 prog
 
 def walk : Nat → State → Option State
@@ -46,29 +54,28 @@ theorem entry (day : Int) :
       (body := body) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hc rfl rfl
   · exact advance 18 (state 10 0 (search day 1 10000)) rfl (.refl _)
 
-abbrev empty := LocalSlot.immediate none
-abbrev atCall (day : Int) (lo hi mid : Nat) :=
+abbrev atCall (day : Int) (lo hi mid : Int) :=
   ((((((search day lo hi).set 16 empty).set 21 (int mid)).set 30 empty).set 31 empty).set 32 (int mid))
 
 theorem first (day : Int) :
     To (state 10 0 (search day 1 10000)) (state 15 6 (atCall day 1 10000 5000)) := by
   exact advance 37 (state 15 6 (atCall day 1 10000 5000)) rfl (.refl _)
 
-abbrev waiting (day : Int) (lo hi : Nat) (mid : Int) :=
+abbrev waiting (day : Int) (lo hi : Int) (mid : Int) :=
   ((((((search day lo hi).set 16 empty).set 21 (put (Mir.val mid))).set 30 empty).set 31 empty).set 32 empty)
-abbrev caller (day : Int) (lo hi : Nat) (mid : Int) : FrameState :=
+abbrev caller (day : Int) (lo hi : Int) (mid : Int) : FrameState :=
   ⟨3,15,6,waiting day lo hi mid,none,none,none⟩
-abbrev ctx (day : Int) (lo hi : Nat) (mid : Int) :=
+abbrev ctx (day : Int) (lo hi : Int) (mid : Int) :=
   Jan.Context.nested (caller day lo hi mid) ⟨31,[]⟩ 16
-abbrev primed (day : Int) (lo hi : Nat) (mid : Int) :=
+abbrev primed (day : Int) (lo hi : Int) (mid : Int) :=
   (waiting day lo hi mid).set 32 (put (Mir.val mid))
-abbrev resumed (day : Int) (lo hi : Nat) (mid : Int) :=
+abbrev resumed (day : Int) (lo hi : Int) (mid : Int) :=
   (waiting day lo hi mid).set 31 (put (Wide.val (Series.jan mid)))
 abbrev bb (b : Nat) (h : b < body.basicBlocks.length) := body.basicBlocks.get ⟨b,h⟩
 
 /-- Execute the midpoint call and restore the date frame with the exact
     January index in local 31. No special case for the first midpoint. -/
-theorem midpoint (day : Int) (lo hi : Nat) (year : Int32) :
+theorem midpoint (day : Int) (lo hi : Int) (year : Int32) :
     let y := year.toInt
     To (state 15 6 (primed day lo hi y)) (state 16 0 (resumed day lo hi y)) := by
   let y := year.toInt

@@ -217,9 +217,15 @@ through the first midpoint call and return for every encoded day. The
 initial year interval is [1, 10000) and the first midpoint is 5000.
 Occura.Conversion.midpoint also proves the nested call for any i32 midpoint
 in the specified pre-call frame. It checks argument transfer, the suspended
-caller, return to block 16 and the January value in local 31. The subsequent
-comparison, search induction, final year lookup, month loop and returned
-Date remain open.
+caller, return to block 16 and the January value in local 31.
+
+[CivilCompare.lean](../formal/anneal/CivilCompare.lean) proves that the
+comparison keeps the midpoint as the lower bound on equality and on later
+days. Earlier days make it the exclusive upper bound. Both paths restore
+the loop-head state. Occura.Conversion.firstIteration composes the entry,
+first midpoint, nested call and comparison for every supported day.
+The general midpoint calculation, search induction, final year lookup,
+month loop and returned Date remain open.
 
 ### Reproduce the optional checks
 
