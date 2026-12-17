@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-416 named theorems and their dependencies through leanexport to con-ron
+419 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -475,11 +475,22 @@ Six witnesses cover both rejection errors, budget precedence, the
 explicit-only suffix, the transition boundary and a surviving fold image.
 
 The checks use the two-entry set model and a date stub asserting day zero.
-The plan boundary is matched manually. A combined run was stopped during
+Both harnesses construct the same reference plan before branching. The
+compiler check compares all fields against it, including both storage
+slots of each modeled set. Exhaustive patterns on Plan and Zone require
+new fields to be considered. The query check consumes that reference
+plan. These are separate Kani runs. A combined run was stopped during
 symbolic execution without a verdict.
-The formula is a manual specialization of the query semantics. Parsing,
-general transitions and machine-checked correspondence to Lean remain
-open. The [native test](../tests/audit.rs) parses each case, uses the
+
+[BudgetQuery.civil_oracle](../formal/BudgetQuery.lean) derives the
+expected outcome from the budgeted loop, relevance observer and isolated
+transition model. It allows arbitrary positive widths satisfying the
+civil bounds and any suffix with guards after the queried label. It
+assumes one preloaded addition, a singleton first period at the query
+lower bound and no exclusions. The Rust formula and mode mapping are
+transcribed manually. Parsing, general transitions and machine-checked
+correspondence to Lean remain open. The [native test](../tests/audit.rs)
+parses each case, uses the
 real set and calendar, and compares 72,000 queries with an independent
 clock inversion at the exact budget and one unit below it.
 

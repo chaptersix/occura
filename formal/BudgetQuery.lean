@@ -1185,4 +1185,90 @@ theorem policy_counted (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < s
         exact False.elim (by have := same.symm.trans ref; contradiction)
       · rfl
 
+/-- The strict-next oracle for the floating SECONDLY checks. The last
+    candidate is at the inclusive lower bound, inside one transition.
+    A later explicit date has already been selected for preloading. -/
+def civilOracle (fold included : Bool) (mode w : Nat) (t width x : Int) : Outcome :=
+  if w < 1 + (if included then 1 else 0) then .budget
+  else if included && mode == 4 then .failure (if fold then .repeated else .missing)
+  else if included && (mode == 2 || (mode == 3 && (fold || x == t))) then .done [x]
+  else .done [t+width]
+
+def civilMode : Nat → Resolution.Gap × Resolution.Fold
+  | 0 => (.skip,.skip)
+  | 1 => (.backward,.earlier)
+  | 2 => (.forward,.later)
+  | 3 => (.boundary,.both)
+  | _ => (.reject,.reject)
+
+theorem civil_insert (x y : Int) (lt : x < y) : Collector.insert 1 [] [y] x = [x] := by
+  have eq : materialize [x] [y] [] = [x,y] := by
+    have a := materialize_strict [x] [y] []
+    have b : [x,y].Pairwise (· < ·) := by simp [lt]
+    apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+    apply (List.perm_ext_iff_of_nodup (a.imp (fun l => Int.ne_of_lt l))
+      (b.imp (fun l => Int.ne_of_lt l))).mpr
+    simp [materialize_exact]
+  rw [Collector.insert,eq]
+  rfl
+
+theorem civil_tail (c : Context) (ss : List Slot) (n w : Nat) (kept : List Int)
+    (past : ∀ s ∈ ss, c.civilStop ≤ s.guardTick) :
+    loop c ss n kept w = .done kept := by
+  cases ss with
+  | nil => rfl
+  | cons s ss =>
+    have late := past s (by simp)
+    simp [loop,active,Int.not_lt.mpr late]
+
+theorem civil_oracle (fold included : Bool) (mode w : Nat) (seed t width x : Int)
+    (tail : List Slot) (later : ∀ s ∈ tail, x < s.guardTick)
+    (valid : mode ≤ 4) (start : width ≤ seed) (prior : seed < t)
+    (inside : t ≤ x) (before : x < t+width) (high : t+width < 315537897600) :
+    let p := civilMode mode
+    let a := if fold then width else 0
+    let b := if fold then 0 else width
+    let c : Context := ⟨seed,if included then x+1 else x,width,x,315537897600,1,[],
+      fun hi l => civilCheck (Relevance.observe p.1 p.2 x hi t a b l)⟩
+    preload c (⟨x,some x⟩ :: tail) 9223372036854775807 [t+width] [] w =
+      civilOracle fold included mode w t width x := by
+  intro p a b c
+  have stop (d : Context) (n w : Nat) (kept : List Int) (h : d.civilStop = x+1) :
+      loop d tail n kept w = .done kept := by
+    apply civil_tail
+    intro s hs
+    have := later s hs
+    omega
+  have pos : 0 < width := by omega
+  have lo : 0 ≤ x-width := by omega
+  have lt : x-width < t := by omega
+  have cap : min 315537897600 (t+width) = t+width := by omega
+  have keep := civil_insert x (t+width) before
+  cases w with
+  | zero => simp [preload,civilOracle]
+  | succ w =>
+    cases included with
+    | false => simp [preload,loop,active,c,civilOracle]
+    | true =>
+      cases w with
+      | zero => simp [preload,loop,active,cutoff,c,cap,civilOracle,show x-width < t+width by omega]; omega
+      | succ w =>
+        have options : mode = 0 ∨ mode = 1 ∨ mode = 2 ∨ mode = 3 ∨ mode = 4 := by omega
+        have left : ¬ x < t := by omega
+        have below : ¬ x < seed := by omega
+        have reject : ¬ x ≤ x-width := by omega
+        have ok : x-width < t+width := by omega
+        have hx : x < 315537897600 := by omega
+        have hx' : x-width < 315537897600 := by omega
+        have ht : t < 315537897600 := by omega
+        have cast : 0 ≤ t := by omega
+        have cast' : 0 ≤ x := by omega
+        cases fold <;> rcases options with rfl | rfl | rfl | rfl | rfl <;>
+          simp [preload,loop,stop,active,cutoff,c,cap,civilOracle,a,b,p,civilMode,
+            Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,
+            civilCheck,insertBatch,Query.window,left,below,reject,ok,lt,hx,hx',ht,cast,cast',keep,
+            show width ≤ x by omega,show ¬ x+1 ≤ x by omega,show ¬ w+1+1 < 2 by omega]
+        by_cases h : x = t
+        · subst t; simp [Query.window,hx,keep]
+        · simp [Query.window,h,show ¬ x ≤ t by omega]
 end Occura.BudgetQuery

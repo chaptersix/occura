@@ -485,18 +485,6 @@ fn civil_case<const COMPILE: bool>() {
         ..Schedule::default()
     };
     let policy = Policy { gap, overlap };
-    if COMPILE {
-        let plan = schedule.compile_in(zone, policy).unwrap();
-        assert!(core::ptr::eq(plan.schedule, &schedule));
-        assert!(plan.zone.unwrap().same_snapshot(zone));
-        assert!(plan.policy == policy);
-        assert!(plan.extra.len() == 1);
-        assert!(plan.extra.first() == Some(&extra));
-        assert!(plan.removed.is_empty());
-        kani::cover!(fold && mode == 4, "fold plan");
-        kani::cover!(!fold && mode == 4, "gap plan");
-        return;
-    }
     let mut dates = BTreeSet::new();
     dates.insert(extra);
     let plan = Plan {
@@ -506,6 +494,25 @@ fn civil_case<const COMPILE: bool>() {
         extra: dates,
         removed: BTreeSet::new(),
     };
+    if COMPILE {
+        // Compare every field against the very plan consumed below. The
+        // exhaustive pattern also forces new fields to be accounted for.
+        let Plan {
+            schedule,
+            zone,
+            policy,
+            extra,
+            removed,
+        } = schedule.compile_in(zone, policy).unwrap();
+        assert!(core::ptr::eq(schedule, plan.schedule));
+        assert!(zone.unwrap().same_snapshot(plan.zone.unwrap()));
+        assert!(policy == plan.policy);
+        assert!(extra == plan.extra);
+        assert!(removed == plan.removed);
+        kani::cover!(fold && mode == 4, "fold plan");
+        kani::cover!(!fold && mode == 4, "gap plan");
+        return;
+    }
     // The earlier inverse precedes the window. The transition itself
     // remains visible only when querying the first missing label.
     let visible = mode == 2 || (mode == 3 && (fold || local == at));
