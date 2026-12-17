@@ -464,3 +464,31 @@ fn clock_defaults_expansion_and_rejection() {
         }
     }
 }
+
+#[test]
+fn ordinal_scope_and_intersecting_date_selectors() {
+    let seed = at(2024, 1, 1);
+    let end = at(2026, 12, 31);
+    let mut r = Rule::new(Yearly);
+    r.weekdays = vec![(1, 0), (-1, 0)];
+    check(r, seed, end, "FREQ=YEARLY;BYDAY=1MO,-1MO");
+    let mut r = Rule::new(Yearly);
+    r.weekdays = vec![(1, 0), (-1, 0)];
+    r.months = vec![1, 2, 12];
+    check(r, seed, end, "FREQ=YEARLY;BYDAY=1MO,-1MO;BYMONTH=1,2,12");
+
+    let mut r = Rule::new(Yearly);
+    r.weekdays = vec![(1, 0), (53, 0), (-1, 0)];
+    check(r, seed, end, "FREQ=YEARLY;BYDAY=1MO,53MO,-1MO");
+
+    let mut r = Rule::new(Yearly);
+    r.weekdays = vec![(1, 0), (0, 2)];
+    r.year_days = (1..=7).collect();
+    r.month_days = (1..=7).collect();
+    check(
+        r,
+        seed,
+        end,
+        "FREQ=YEARLY;BYDAY=1MO,WE;BYYEARDAY=1,2,3,4,5,6,7;BYMONTHDAY=1,2,3,4,5,6,7",
+    );
+}

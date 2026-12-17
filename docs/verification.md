@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-six core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-seven core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-239 named theorems and their dependencies through leanexport to con-ron
+248 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -49,6 +49,15 @@ prefixes. This model deliberately ignores product indexing and cost.
 The annual_selector_product property independently enumerates dates and
 clock combinations before positioning and compares Rust range and next
 results. It exercises a subset of selector combinations.
+
+[DateSelection](../formal/DateSelection.lean) proves that signed date lookups,
+ordinal weekday probes and inherited DTSTART fields together implement
+`Candidates.dates` in the mathematical model for each civil day. Counting
+equal weekdays in either direction independently justifies division by seven.
+The model assumes explicit zero ordinals have been rejected. The Rust link
+remains open for integer conversions, sorted selector construction and the
+captured control flow of `RRule::selects`. Lookup assumes standard membership
+and binary search contracts on the appropriate tables.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions

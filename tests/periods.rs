@@ -480,3 +480,27 @@ fn position_aliases_and_periods_without_valid_ranks() {
         ],
     );
 }
+
+#[test]
+fn omitted_weekday_inherits_only_missing_date_components() {
+    check(
+        "20240229T090000Z",
+        "FREQ=YEARLY;COUNT=3",
+        &["20240229T090000Z", "20280229T090000Z", "20320229T090000Z"],
+    );
+    check(
+        "20240229T090000Z",
+        "FREQ=YEARLY;BYMONTH=2,3;COUNT=3",
+        &["20240229T090000Z", "20240329T090000Z", "20250329T090000Z"],
+    );
+    check(
+        "20240101T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=1;COUNT=3",
+        &["20240101T090000Z", "20240102T090000Z", "20240103T090000Z"],
+    );
+    check(
+        "20240101T090000Z",
+        "FREQ=WEEKLY;BYMONTH=1;COUNT=3",
+        &["20240101T090000Z", "20240108T090000Z", "20240115T090000Z"],
+    );
+}
