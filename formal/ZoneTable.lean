@@ -254,4 +254,97 @@ theorem accepted_bounds (identity : Bool) (a : Int) (cs : List Change)
   obtain ⟨lo,hi,all⟩ := (extrema_exact a a b.1 b.2 cs).mp ⟨Int.le_refl _,Int.le_refl _⟩
   exact ⟨va,vc,from_adjacent cs adj,⟨lo,hi⟩,all⟩
 
+inductive Problem where
+  | size | identity | offset | order | spacing
+
+def pairError : List Change → Option Problem
+  | [] | [_] => none
+  | c :: d :: cs =>
+    if d.atUtc ≤ c.atUtc then some .order
+    else if d.atUtc - c.atUtc < 172800 then some .spacing
+    else pairError (d :: cs)
+
+/-- The first offending pair determines the diagnosis. The prefix
+    includes the left member so the preceding boundary is also checked. -/
+theorem pair_diagnosis (cs : List Change) (p : Problem) :
+    pairError cs = some p ↔ ∃ pre c d tail, cs = pre ++ c :: d :: tail ∧
+      adjacent (pre ++ [c]) ∧ d.atUtc < c.atUtc + 172800 ∧
+      p = (if d.atUtc ≤ c.atUtc then .order else .spacing) := by
+  induction cs with
+  | nil => simp [pairError]
+  | cons c cs ih =>
+    cases cs with
+    | nil =>
+      constructor
+      · simp [pairError]
+      · rintro ⟨pre,x,y,tail,e,_⟩
+        have := congrArg List.length e
+        simp at this
+        omega
+    | cons d ds =>
+      constructor
+      · intro h
+        rw [pairError] at h
+        split at h
+        · exact ⟨[],c,d,ds,rfl,True.intro,by omega,by simpa [*] using (Option.some.inj h).symm⟩
+        split at h
+        · exact ⟨[],c,d,ds,rfl,True.intro,by omega,by simpa [*] using (Option.some.inj h).symm⟩
+        obtain ⟨pre,x,y,tail,e,good,bad,kind⟩ := ih.mp h
+        refine ⟨c::pre,x,y,tail,by simp [e],?_,bad,kind⟩
+        cases pre with
+        | nil =>
+          simp at e
+          simp [adjacent,← e.1]
+          omega
+        | cons z zs =>
+          simp at e
+          exact ⟨by simp only [← e.1]; omega,good⟩
+      · rintro ⟨pre,x,y,tail,e,good,bad,kind⟩
+        cases pre with
+        | nil =>
+          simp at e
+          obtain ⟨rfl,rfl,rfl⟩ := e
+          rw [pairError,kind]
+          split <;> simp_all <;> omega
+        | cons z zs =>
+          simp only [List.cons_append,List.cons.injEq] at e
+          have step : c.atUtc + 172800 ≤ d.atUtc := by
+            cases zs <;> simp [adjacent] at good e <;> grind
+          rw [pairError,ite_eq_right (by omega),ite_eq_right (by omega)]
+          apply ih.mpr
+          refine ⟨zs,x,y,tail,e.2,?_,bad,kind⟩
+          cases zs <;> exact good.2
+
+def diagnosis (identity : Bool) (a : Int) (cs : List Change) : Option Problem :=
+  if cs.length > 65536 then some .size
+  else if identity = false then some .identity
+  else if (extrema a a cs).1 ≤ -86400 ∨ 86400 ≤ (extrema a a cs).2 then some .offset
+  else pairError cs
+
+theorem diagnosis_success (identity : Bool) (a : Int) (cs : List Change) :
+    diagnosis identity a cs = none ↔ accepted identity a cs := by
+  have eq : pairError cs = none ↔ separated cs = true := by
+    induction cs with
+    | nil => simp [pairError,separated]
+    | cons c cs ih =>
+      cases cs with
+      | nil => simp [pairError,separated]
+      | cons d ds =>
+        rw [pairError,separated]
+        split
+        · simp
+        split <;> simp [*]
+  unfold diagnosis accepted
+  grind
+
+theorem diagnosis_pairs (identity : Bool) (a : Int) (cs : List Change)
+    (size : cs.length ≤ 65536) (named : identity = true)
+    (va : valid a) (vc : ∀ c ∈ cs, valid c.offset) :
+    diagnosis identity a cs = pairError cs := by
+  have bounds := (extrema_exact a a (-86399) 86399 cs).mpr
+    ⟨by unfold valid at va; omega,by unfold valid at va; omega,
+      fun c mem => by have := vc c mem; unfold valid at this; omega⟩
+  unfold diagnosis
+  rw [ite_eq_right (by omega),ite_eq_right (by simp [named]),ite_eq_right (by omega)]
+
 end Occura.ZoneTable

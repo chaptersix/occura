@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-318 named theorems and their dependencies through leanexport to con-ron
+321 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -265,6 +265,12 @@ transitions. [BudgetQuery](../formal/BudgetQuery.lean) uses these facts in
 `constructed_table` to obtain the spacing and offset hypotheses for
 successful COUNT queries from acceptance and the computed maximum.
 Civil transition instants are a precondition supplied by the Instant type.
+The model diagnoses size, identity and offset errors before inspecting
+pairs. `diagnosis_success` proves absence of errors equivalent to acceptance.
+With valid metadata, length and offsets, `diagnosis_pairs` and
+`pair_diagnosis` characterize the first failing pair by a valid prefix
+ending at its left member. A nonpositive delta means an order error. A
+positive delta below 172,800 seconds means a spacing error.
 
 Run `cargo kani --harness zone_constructor` with default features for
 the actual constructor on zero through three changes, all civil instants
@@ -285,7 +291,13 @@ loop checks that every earlier pair meets the spacing requirement and
 that an order or spacing rejection has a corresponding offending pair.
 On success the bounds lie strictly inside ±24 hours and all adjacent
 pairs are separated by at least 172,800 seconds. The harness uses
-nonempty identity strings and assumes civil Instant values at pair access.
+empty or fixed nonempty names and versions, arbitrary slice lengths
+including oversized inputs, and civil Instant values at pair access.
+Single-threaded verification instrumentation records the branch and
+extrema before return. The harness checks all six returned fields,
+including slice and string pointer identity, and all five error values
+including diagnostic strings. The unwind bound of 32 accommodates the
+string comparisons. The two table loops use inductive contracts.
 The loop contracts abstract iteration. Coverage in this abstraction is
 not a concrete witness for a complete traversal. The public boundary
 tests exercise actual traversal.
@@ -295,10 +307,10 @@ only, the second loop indexes adjacent slices over 0..len.saturating_sub(1).
 Trust includes this substitution, the Kani iterator models and the loop
 contract transformation. A scratch mutation accepting 172,799 seconds
 failed the second preservation check. Widening the minimum to include
-zero failed the first preservation check. All eight cover conditions
-were reached. These checks concern the running variables and branch
-conditions. Returned fields, exact error values and equivalence to the
-production iterator remain open for arbitrary lengths. The public
+zero failed the first preservation check. Swapping the returned extrema
+failed the minimum field check. All nine cover conditions were reached.
+General metadata contents, equivalence of the instrumented iterators and
+mechanized translation between Lean and Kani remain open. The public
 [budget test](../tests/audit.rs) exercises both signs of the offset with
 the last entry supplying the new extremum.
 

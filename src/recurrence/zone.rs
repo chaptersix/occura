@@ -96,6 +96,7 @@ impl<'a> Zone<'a> {
             {
                 let bad_offset = min <= -86400 || max >= 86400;
                 assert!(bad_offset);
+                validation::record(validation::OFFSET);
                 kani::cover!(
                     seen == 65536 && low == seen && min <= -86400,
                     "invalid final offset"
@@ -125,6 +126,7 @@ impl<'a> Zone<'a> {
                 {
                     let unordered = w[1].at.0 <= w[0].at.0;
                     assert!(unordered);
+                    validation::record(validation::ORDER);
                     kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
                 }
                 return Err(Error::Invalid("transition order"));
@@ -134,6 +136,7 @@ impl<'a> Zone<'a> {
                 {
                     let delta = i128::from(w[1].at.0) - i128::from(w[0].at.0);
                     assert!(0 < delta && delta < 172800);
+                    validation::record(validation::SPACING);
                     kani::cover!(delta == 172799, "one second short");
                 }
                 return Err(Error::Unsupported("closely spaced transitions"));
@@ -142,6 +145,7 @@ impl<'a> Zone<'a> {
         #[cfg(all(kani, occura_loop))]
         {
             assert!(-86400 < min && max < 86400);
+            validation::success(min, max);
             assert!(min <= initial as i64 && initial as i64 <= max);
             kani::cover!(changes.is_empty(), "accepted empty table");
             kani::cover!(
@@ -623,13 +627,67 @@ fn zone_constructor() {
     }
 }
 
-#[cfg(all(kani, occura_loop, not(feature = "iana")))]
+#[cfg(all(kani, occura_loop))]
+mod validation {
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    // Observe the reached branch and running extrema independently of
+    // the public return expression, in this single-threaded harness.
+    pub const OFFSET: usize = 1;
+    pub const ORDER: usize = 2;
+    pub const SPACING: usize = 3;
+    pub const SUCCESS: usize = 4;
+    pub static BRANCH: AtomicUsize = AtomicUsize::new(0);
+    pub static LOW: AtomicI64 = AtomicI64::new(0);
+    pub static HIGH: AtomicI64 = AtomicI64::new(0);
+
+    pub fn record(code: usize) {
+        BRANCH.store(code, Relaxed);
+    }
+
+    pub fn success(low: i64, high: i64) {
+        LOW.store(low, Relaxed);
+        HIGH.store(high, Relaxed);
+        record(SUCCESS);
+    }
+}
+
+#[cfg(all(kani, occura_loop))]
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(32)]
 fn validated_offsets() {
+    use core::sync::atomic::Ordering::Relaxed;
+    use validation::*;
+
     let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
-    kani::assume(changes.len() <= 65536);
     let initial: i32 = kani::any();
+    let name = if kani::any() { "test" } else { "" };
+    let version = if kani::any() { "1" } else { "" };
     kani::cover!(changes.len() == 65536, "full constructor input");
-    let _ = Zone::new("test", "1", initial, changes);
+    let result = Zone::new(name, version, initial, changes);
+    let branch = BRANCH.load(Relaxed);
+    if changes.len() > 65536 {
+        kani::cover!(name.is_empty(), "size precedes identity");
+        assert!(result.unwrap_err() == Error::InputLimit);
+    } else if name.is_empty() || version.is_empty() {
+        assert!(result.unwrap_err() == Error::Invalid("zone identity"));
+    } else {
+        match branch {
+            OFFSET => assert!(result.unwrap_err() == Error::Unsupported("zone offset")),
+            ORDER => assert!(result.unwrap_err() == Error::Invalid("transition order")),
+            SPACING => {
+                assert!(result.unwrap_err() == Error::Unsupported("closely spaced transitions"))
+            }
+            SUCCESS => {
+                let zone = result.unwrap();
+                assert!(core::ptr::eq(zone.changes, changes));
+                assert!(core::ptr::eq(zone.name(), name));
+                assert!(core::ptr::eq(zone.version(), version));
+                assert!(zone.initial == initial);
+                assert!(zone.min == LOW.load(Relaxed));
+                assert!(zone.max == HIGH.load(Relaxed));
+            }
+            _ => unreachable!(),
+        }
+    }
 }

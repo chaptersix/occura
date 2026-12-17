@@ -76,6 +76,30 @@ fn validated_offsets() {
             ("accepted empty table", "SATISFIED"),
             ("accepted last pair", "SATISFIED"),
             ("full constructor input", "SATISFIED"),
+            ("size precedes identity", "SATISFIED"),
+            ("result.unwrap_err() == Error::InputLimit", "SUCCESS"),
+            (
+                r#"result.unwrap_err() == Error::Invalid("zone identity")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Unsupported("zone offset")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Invalid("transition order")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Unsupported("closely spaced transitions")"#,
+                "SUCCESS",
+            ),
+            ("core::ptr::eq(zone.changes, changes)", "SUCCESS"),
+            ("core::ptr::eq(zone.name(), name)", "SUCCESS"),
+            ("core::ptr::eq(zone.version(), version)", "SUCCESS"),
+            ("zone.initial == initial", "SUCCESS"),
+            ("zone.min == LOW.load(Relaxed)", "SUCCESS"),
+            ("zone.max == HIGH.load(Relaxed)", "SUCCESS"),
         ],
     );
 }
