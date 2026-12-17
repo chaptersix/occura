@@ -461,4 +461,17 @@ theorem subday_product (f : Frequency) (wk seed t : Int)
   unfold start
   cases f <;> simp [width,field,simple] at sub ⊢ <;> omega
 
+/-- The arithmetic premises used by the Rust SECONDLY product check
+    cover every supported tick and seed, including the exclusive end. -/
+theorem secondly_domain (t seed : Int)
+    (ht : 0 ≤ t ∧ t < 315537897600) (hs : 0 ≤ seed ∧ seed < 315537897600) :
+    1 ≤ t + 1 ∧ t + 1 ≤ 315537897600 ∧ t + 1 < 2^39 ∧ seed < 2^39 ∧
+    0 ≤ t / 86400 ∧ t / 86400 < 3652059 ∧
+    0 ≤ seed / 86400 ∧ seed / 86400 < 3652059 ∧
+    0 ≤ t / 3600 % 24 ∧ t / 3600 % 24 < 24 ∧
+    0 ≤ t / 60 % 60 ∧ t / 60 % 60 < 60 ∧
+    0 ≤ t % 60 ∧ t % 60 < 60 ∧
+    t / 86400 * 86400 + t / 3600 % 24 * 3600 + t / 60 % 60 * 60 + t % 60 = t := by
+  omega
+
 end Occura.Ranked

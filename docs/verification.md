@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-362 named theorems and their dependencies through leanexport to con-ron
+363 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -704,6 +704,23 @@ exactly once and stay within the civil domain. Both extreme ticks were
 reachable. This checks the assumptions on the output side of the
 product builder. It does not establish that the builder creates these
 axes or connect the Rust expression to Lean automatically.
+
+[Ranked.secondly_domain](../formal/Ranked.lean) proves that every
+supported seed and exclusive period end fits in the 39-bit inputs,
+that the projected days and clock fields satisfy the harness bounds
+before narrowing, and that recomposition returns the input tick.
+These input lemmas do not prove the builder's output assertions.
+
+A separate [native audit](../design/audit.rs) checks membership and
+strict next with a one-unit budget at one instant per civil day for a
+single SECONDLY rule starting in year 1. Chrono supplies the midnight
+timestamps. Advancing the clock reading by 7,919 seconds modulo 86,400
+covers every second of the day in each full cycle. The last civil
+second is checked separately. This samples day and clock combinations.
+
+```sh
+cargo test --locked --release --manifest-path design/Cargo.toml --test audit secondly_across_civil_days -- --ignored
+```
 
 The combined builder and iterator check remains open. Replay this experimental check separately.
 

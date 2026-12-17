@@ -61,3 +61,27 @@ fn every_epoch_time_token() {
     }
     assert_eq!(counts, [10_000, 86_400, 903_600]);
 }
+
+#[test]
+#[ignore = "one public query pair per supported civil day, run in release mode"]
+fn secondly_across_civil_days() {
+    use occura::recurrence::{Next, Schedule};
+    let schedule = Schedule::parse("DTSTART:00010101T000000Z\nRRULE:FREQ=SECONDLY").unwrap();
+    let plan = schedule.compile().unwrap();
+    let first = NaiveDate::from_ymd_opt(1, 1, 1).unwrap();
+    let mut days = 0;
+    for d in first.iter_days().take_while(|d| d.year() <= 9999) {
+        // 7919 is coprime to 86400. Each cycle visits every clock value.
+        let second = (days * 7919_i64) % 86400;
+        let midnight = d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let t = Instant::from_unix(midnight + second).unwrap();
+        assert_eq!(plan.matches(t, 1), Ok(true), "{d}");
+        let next = Instant::from_unix(midnight + second + 1).unwrap();
+        assert_eq!(plan.next(t, 1), Ok(Next::At(next)), "{d}");
+        days += 1;
+    }
+    assert_eq!(days, 3_652_059);
+    let last: Instant = "99991231T235959Z".parse().unwrap();
+    assert_eq!(plan.matches(last, 1), Ok(true));
+    assert_eq!(plan.next(last, 0), Ok(Next::Exhausted));
+}

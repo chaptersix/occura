@@ -630,20 +630,25 @@ fn valid_day(day: i64) -> Date {
 #[kani::stub(date, valid_day)]
 #[kani::unwind(5)]
 fn secondly_product() {
-    let tick = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
-    kani::assume(tick < END);
-    let seed: i64 = kani::any();
-    kani::assume((0..END).contains(&seed));
+    // Ranked.secondly_domain proves the masks and projection bounds
+    // below retain every civil seed and every one-second period.
+    let end = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+    kani::assume((1..=END).contains(&end));
+    let tick = end - 1;
+    let seed = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+    kani::assume(seed < END);
+    let day = tick / DAY;
+    let h = (tick / 3600 % 24) as u8;
+    let m = (tick / 60 % 60) as u8;
+    let s = (tick % 60) as u8;
+    kani::assume((0..3652059).contains(&day));
+    kani::assume((0..3652059).contains(&(seed / DAY)));
+    kani::assume(h < 24 && m < 60 && s < 60);
     let r = RRule::plain_grid(Secondly, 1, 0);
-    let p = Period {
-        start: tick,
-        end: tick + 1,
-    };
+    let p = Period { start: tick, end };
     let product = r.product(seed, date(seed / DAY), p).unwrap();
     let mut hits = product.iter();
-    // Ranked.secondly_product proves this expression equals the sole
-    // reference hit. Avoid asking the SAT solver to rediscover division laws.
-    let expected = tick / DAY * DAY + tick / 3600 % 24 * 3600 + tick / 60 % 60 * 60 + tick % 60;
+    let expected = day * DAY + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
     assert!(hits.next() == Some(expected));
     assert!(hits.next().is_none());
     kani::cover!(tick == 0 && seed == END - 1, "earliest tick");
