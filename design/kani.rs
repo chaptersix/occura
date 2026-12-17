@@ -355,6 +355,8 @@ fn collector(harness: &str) -> std::process::Output {
             "RUSTFLAGS",
             if harness == "collector_ranked" {
                 "--edition=2021 --cfg collector_ranked_model"
+            } else if harness == "compile_explicit" {
+                "--edition=2021 --cfg collector_explicit_model"
             } else if harness == "collector_page" {
                 "--edition=2021 --cfg collector_page_model"
             } else {
@@ -366,7 +368,7 @@ fn collector(harness: &str) -> std::process::Output {
             "--harness",
             harness,
             "--solver",
-            if harness == "collector_points" {
+            if matches!(harness, "collector_points" | "compile_explicit") {
                 "cadical"
             } else {
                 "minisat"
@@ -539,6 +541,22 @@ fn collector_filtered() {
             ("excluded exhaustion", "SATISFIED"),
             ("one short", "SATISFIED"),
             ("seed exhausts", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn compile_explicit() {
+    verify(
+        collector("compile_explicit"),
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("fully cancelled", "SATISFIED"),
+            ("surviving maximum", "SATISFIED"),
+            ("addition wins", "SATISFIED"),
+            ("empty suffix", "SATISFIED"),
+            ("duplicate unfunded", "SATISFIED"),
         ],
     );
 }

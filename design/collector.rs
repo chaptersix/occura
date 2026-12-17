@@ -49,7 +49,13 @@ struct Schedule {
     basis: Basis,
     start: Option<i64>,
     rule: Option<Rule>,
+    #[cfg(collector_explicit_model)]
+    additions: [i64; 1],
+    #[cfg(not(collector_explicit_model))]
     additions: Vec<i64>,
+    #[cfg(collector_explicit_model)]
+    exceptions: [i64; 1],
+    #[cfg(not(collector_explicit_model))]
     exceptions: Vec<i64>,
 }
 mod calendar {
@@ -218,7 +224,7 @@ mod query {
             "past count"
         );
     }
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_points() {
@@ -316,7 +322,7 @@ mod query {
     // Two local candidates inside a backward transition. Their UTC
     // images interleave, so emitting both before considering the second
     // group can return the wrong successor.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_fold() {
@@ -393,7 +399,7 @@ mod query {
 
     // One valid start, one nonexistent label, one valid successor.
     // COUNT=2. Only Skip should reach the third period.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_gap() {
@@ -516,7 +522,7 @@ mod query {
 
     // One repeated local label. UTC UNTIL can split its images.
     // A later RDATE survives even when the rule window is empty.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_until() {
@@ -593,7 +599,7 @@ mod query {
     }
 
     #[cfg(collector_page_model)]
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_page() {
@@ -679,6 +685,54 @@ mod query {
         kani::cover!(
             resume && empty_window && limits.work == 0,
             "empty resumed window"
+        );
+    }
+    #[cfg(collector_explicit_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn compile_explicit() {
+        let seed: i64 = kani::any();
+        let add: i64 = kani::any();
+        let remove: i64 = kani::any();
+        let after: i64 = kani::any();
+        let work: usize = kani::any();
+        kani::assume((0..END).contains(&seed) && (0..END).contains(&add));
+        kani::assume((0..END).contains(&remove) && (0..END).contains(&after));
+        let s = Schedule {
+            start: Some(seed),
+            additions: [add],
+            exceptions: [remove],
+            basis: Basis::Utc,
+            rule: None,
+        };
+        let plan = s.compile().unwrap();
+        let lo = seed.min(add);
+        let hi = seed.max(add);
+        let eligible = |t| t > after && t != remove;
+        let expected = if lo == remove && hi == remove {
+            Ok(Next::KnownEmpty)
+        } else if !eligible(lo) && !eligible(hi) {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else {
+            Ok(Next::At(Instant(if eligible(lo) { lo } else { hi })))
+        };
+        let answer = plan.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(lo == remove && hi == remove && work == 0, "fully cancelled");
+        kani::cover!(
+            lo == remove && hi > after && hi != remove && work == 1,
+            "surviving maximum"
+        );
+        kani::cover!(
+            after < add && add < seed && seed != remove && add != remove && work == 1,
+            "addition wins"
+        );
+        kani::cover!(after == hi && hi != remove && work == 0, "empty suffix");
+        kani::cover!(
+            seed == add && seed != remove && seed > after && work == 0,
+            "duplicate unfunded"
         );
     }
 }

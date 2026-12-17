@@ -50,11 +50,17 @@ impl BTreeSet<i64> {
             self.first.take()
         }
     }
-    pub fn retain(&mut self, _: impl FnMut(&i64) -> bool) {
-        unreachable!()
+    pub fn retain(&mut self, mut keep: impl FnMut(&i64) -> bool) {
+        self.first = self.first.filter(&mut keep);
+        self.second = self.second.filter(keep);
+        if self.first.is_none() {
+            self.first = self.second.take();
+        }
     }
-    pub fn extend(&mut self, _: impl IntoIterator<Item = i64>) {
-        unreachable!()
+    pub fn extend(&mut self, values: impl IntoIterator<Item = i64>) {
+        for t in values {
+            self.insert(t);
+        }
     }
     pub fn into_iter(self) -> impl Iterator<Item = i64> {
         self.first.into_iter().chain(self.second)

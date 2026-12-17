@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-371 named theorems and their dependencies through leanexport to con-ron
+374 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -298,6 +298,39 @@ Parsing, compilation, general period generation, longer streams, general zones,
 general page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
+### Explicit UTC dates without a rule
+
+For arbitrary finite lists of resolved inclusions and exclusions,
+[Occurrences](../formal/Occurrences.lean) proves that strict next has
+exactly one outcome. Global cancellation yields KnownEmpty. A nonempty
+set with no future instant yields Exhausted. Otherwise one unit of work
+suffices to return the least eligible instant and zero yields a budget
+error. These work costs concern queries after compilation. The proof
+uses the set difference of inclusions and exclusions (RFC 5545 §3.8.5.1).
+The four outcomes and their costs are Occura API choices.
+
+`pair_exact` specializes this result to two inclusions and one exclusion.
+It proves the minimum/maximum formula in the [Kani harness](../design/collector.rs)
+against the full materialized set, including duplicates and cancellation.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani compile_explicit -- --ignored
+```
+
+The standalone input contains one DTSTART, one RDATE and one EXDATE.
+Single-element arrays replace the two input vectors. The library run
+with allocated vectors was stopped without a verdict.
+The harness calls UTC compilation and strict next with arbitrary civil
+ticks, cursor and work budget. It uses production UTC resolution and a
+[two-element set model](../src/recurrence/query_set.rs) with checked
+capacity, including insertion and retention during compilation.
+Kani with CaDiCaL verified the outcome and all five witnesses.
+Translation of the Lean formula into Rust is manual. The text parser,
+longer lists, zones and rule-bearing plans are outside this check.
+The [native audit](../tests/audit.rs) parses all combinations of these
+three dates and cursor drawn from the civil endpoints and Unix epoch at
+three budgets, using the real collections.
 
 ### Filtered UTC seconds
 
