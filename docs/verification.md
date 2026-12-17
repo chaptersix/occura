@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-eight core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-nine core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-252 named theorems and their dependencies through leanexport to con-ron
+256 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -128,6 +128,16 @@ on insufficient work. Given successful batches flattening to the full
 filtered grouped scan, the budgeted result agrees with Query at the exact
 threshold and above. Producing these traces from the Rust loop, including
 its early cutoff, and bounding the cost of each charge remain open.
+
+[Debit](../formal/Debit.lean) constructs the charge trace for the recurrence
+loop from supplied period slots, remaining quota and the retained set after
+additions. It recomputes the cutoff from that set, shares the first candidate
+charge with the period visit and stops at the first observed policy failure.
+`replay` connects this trace to the budgeted loop. `threshold` proves that
+work below its length is exactly the budget error case. `stable` preserves
+both completed answers and policy failures under additional work. The
+observer supplies relevance, hits and COUNT consumption. Civil range errors,
+Rust trace extraction and equivalence to successful Streaming remain open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48

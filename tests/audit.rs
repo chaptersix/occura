@@ -519,3 +519,50 @@ fn shifted_gap_displaces_both_retained_hits_inside_one_period() {
     );
     assert_eq!(full.more, None);
 }
+
+#[test]
+fn budget_at_gap_depends_on_page_lookahead_and_exclusion() {
+    let changes = [Transition {
+        at: t("20250309T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let window = t("20250309T000000Z")..t("20250310T000000Z");
+    let first = t("20250309T001500Z");
+    // At 02:15 local the earliest possible image is 01:15 UTC, exactly
+    // the second retained tick. Removing that tick forces gap resolution.
+    for excluded in [false, true] {
+        let mut source = String::from(
+            "DTSTART;TZID=Test:20250309T001500\nRRULE:FREQ=DAILY;BYHOUR=0,1,2;COUNT=3",
+        );
+        if excluded {
+            source.push_str("\nEXDATE;TZID=Test:20250309T011500");
+        }
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule
+            .compile_in(
+                zone,
+                Policy {
+                    gap: Gap::Error,
+                    overlap: Overlap::Error,
+                },
+            )
+            .unwrap();
+        for items in 1..=2 {
+            let reaches_gap = excluded || items == 2;
+            let threshold = if reaches_gap { 3 } else { 2 };
+            for work in [0, 1, 2, 3, 4, usize::MAX] {
+                let result = plan.between(window.clone(), Limits { items, work });
+                if work < threshold {
+                    assert_eq!(result, Err(Error::BudgetExceeded));
+                } else if reaches_gap {
+                    assert_eq!(result, Err(Error::MissingTime));
+                } else {
+                    let page = result.unwrap();
+                    assert_eq!(page.items, [first]);
+                    assert_eq!(page.more, Some(first));
+                }
+            }
+        }
+    }
+}
