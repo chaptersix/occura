@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-three core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-four core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-216 named theorems and their dependencies through leanexport to con-ron
+224 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -157,6 +157,14 @@ for each axis. That contract fixes coarse clock units to the period
 start and restricts dates to the supported era. Proving that Rust builds
 these axes, decodes the ranks and implements position selection remains
 open.
+
+[Fields](../formal/Fields.lean) derives the three clock contracts from
+the expansion and filter decisions for all seven frequencies. A missing
+expansion inherits the seed value. A failed filter produces an empty
+period. The resulting indexed list equals the reference period given
+a correct sorted day list and sorted, unique, in-range clock selectors.
+This models full period bounds. Rust clipping at the era boundaries,
+selector validation and correspondence of Field::select remain open.
 
 ## What we assume from dependencies
 

@@ -431,3 +431,36 @@ fn iana_transition_series() {
         }
     }
 }
+
+#[test]
+fn clock_defaults_expansion_and_rejection() {
+    use chrono::TimeDelta;
+    let seed = at(2024, 2, 28).date().and_hms_opt(23, 58, 57).unwrap();
+    for (freq, name, duration) in [
+        (Secondly, "SECONDLY", TimeDelta::seconds(67)),
+        (Minutely, "MINUTELY", TimeDelta::minutes(65)),
+        (Hourly, "HOURLY", TimeDelta::hours(25)),
+        (Daily, "DAILY", TimeDelta::days(3)),
+        (Weekly, "WEEKLY", TimeDelta::weeks(3)),
+        (Monthly, "MONTHLY", TimeDelta::days(95)),
+        (Yearly, "YEARLY", TimeDelta::days(1100)),
+    ] {
+        for mask in 0..8 {
+            let mut r = Rule::new(freq);
+            let mut text = format!("FREQ={name}");
+            if mask & 1 != 0 {
+                r.hours = vec![23, 1];
+                text.push_str(";BYHOUR=23,1");
+            }
+            if mask & 2 != 0 {
+                r.minutes = vec![58, 2];
+                text.push_str(";BYMINUTE=58,2");
+            }
+            if mask & 4 != 0 {
+                r.seconds = vec![57, 3];
+                text.push_str(";BYSECOND=57,3");
+            }
+            check(r, seed, seed + duration, &text);
+        }
+    }
+}
