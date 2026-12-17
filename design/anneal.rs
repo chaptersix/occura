@@ -633,6 +633,9 @@ fn policy_dispatch_capture() {
             "Resolution",
             "Policy",
         ],
-        &["Occura.PolicyCapture.agreement"],
+        &[
+            "Occura.PolicyCapture.agreement",
+            "Occura.PolicyCapture.interval_agreement",
+        ],
     );
 }

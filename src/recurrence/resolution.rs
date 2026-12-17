@@ -172,3 +172,52 @@ mod tests {
         assert_eq!(classify(i64::MAX, 0, 0, -1), Err(Error::OutOfRange));
     }
 }
+
+// Independent local-interval oracle. Widen before adding offsets to the
+// transition, including when the boundary itself is outside i64.
+#[cfg(kani)]
+#[kani::proof]
+fn transition_classification() {
+    let local: i64 = kani::any();
+    let at: i64 = kani::any();
+    let old: i32 = kani::any();
+    let new: i32 = kani::any();
+    let actual = classify(local, at, old, new);
+    let l = i128::from(local);
+    let t = i128::from(at);
+    let a = i128::from(old);
+    let b = i128::from(new);
+    let left = t + a.min(b);
+    let right = t + a.max(b);
+    let early = l - a.max(b);
+    let late = l - a.min(b);
+    let outside = early < i128::from(i64::MIN) || late > i128::from(i64::MAX);
+    kani::cover!(outside && early < i128::from(i64::MIN), "image underflow");
+    kani::cover!(outside && late > i128::from(i64::MAX), "image overflow");
+    kani::cover!(!outside && l == left && a < b, "gap start");
+    kani::cover!(!outside && l == left && a > b, "overlap start");
+    kani::cover!(!outside && l == right && a != b, "return to unique");
+    kani::cover!(
+        !outside && right > i128::from(i64::MAX),
+        "wide local boundary"
+    );
+    let expected = if outside {
+        Err(Error::OutOfRange)
+    } else if l < left {
+        Ok(Mapping::Unique((l - a) as i64))
+    } else if l >= right {
+        Ok(Mapping::Unique((l - b) as i64))
+    } else if a < b {
+        Ok(Mapping::Gap {
+            backward: early as i64,
+            transition: at,
+            forward: late as i64,
+        })
+    } else {
+        Ok(Mapping::Overlap {
+            earlier: early as i64,
+            later: late as i64,
+        })
+    };
+    assert!(actual == expected);
+}

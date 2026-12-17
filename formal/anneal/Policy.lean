@@ -115,5 +115,24 @@ theorem agreement (g : Gap) (f : Fold) (t a b l : Int) :
   · exact missing _ _ _ _ _
   · exact unique _ _ _
 
+def applyMapping (g : Gap) (f : Fold) : Transitions.Mapping → Option Resolution.Result
+  | .unique x => decode [x] (dispatch g f 0)
+  | .gap x t y => decode [x,t,y] (dispatch g f 1)
+  | .overlap x y => decode [x,y] (dispatch g f 2)
+
+/-- The Kani oracle uses the interval form. Its Rust translation and
+    the encoding of Mapping are trusted across the tool boundary. -/
+theorem interval_agreement (g : Gap) (f : Fold) (t a b l : Int)
+    (civil : 0 ≤ l ∧ l < 315537897600)
+    (old : -2147483648 ≤ a ∧ a ≤ 2147483647)
+    (new : -2147483648 ≤ b ∧ b ≤ 2147483647) :
+    Transitions.representable l a b ∧
+    applyMapping g f (Transitions.intervalMapping l t a b) = some (resolve g f t a b l) := by
+  refine ⟨Transitions.civil_images l a b civil old new,?_⟩
+  rw [Transitions.interval_inverse,← agreement]
+  unfold Transitions.inverseMapping observed
+  split <;> split <;> rfl
+
 #print axioms Occura.PolicyCapture.agreement
+#print axioms Occura.PolicyCapture.interval_agreement
 end Occura.PolicyCapture

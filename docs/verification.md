@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-305 named theorems and their dependencies through leanexport to con-ron
+308 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -240,8 +240,22 @@ of both overlap hits. The interpreter reads assignments, discriminants,
 switch targets, copies, moves and aggregate construction from fresh MIR.
 It assumes the Rust variant and field order, initialized well-typed values
 and the supplied classification. It treats moves as reads and omits layout,
-byte validity and frame semantics. Full Anneal execution, classification
-and caller composition remain open.
+byte validity and frame semantics. Full Anneal execution and caller
+composition remain open.
+
+Anneal rejects `classify` at the core `From<i32> for i64` call. Run
+`cargo kani --harness transition_classification` to check the actual
+[isolated classifier](../src/recurrence/resolution.rs) for all i64 local
+and transition seconds and all i32 offsets. The independent oracle widens
+to i128 and compares against local interval endpoints. It reports overflow
+if either inverse subtraction fails, even for an unused image. All six
+cover conditions were reached. [Transitions](../formal/Transitions.lean)
+proves this range test equivalent to checking both subtractions and the
+interval cases equivalent to the UTC inverse tests. `interval_agreement`
+then proves representability for civil inputs and agreement of the interval
+model followed by captured policy dispatch with `Resolution.resolve`.
+The Rust oracle and its Lean counterpart are manually matched. Neither
+checker certifies that translation or the link between toolchains.
 
 Run `cargo kani --harness counted_transition_image` with default features
 for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).
