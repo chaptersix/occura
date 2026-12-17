@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-465 core theorems, 205 generated theorems and their dependencies through
+465 core theorems, 397 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -663,6 +663,25 @@ remains active. Native tests also compare the same window with resuming
 after the seed in [0, 4). The SECONDLY harness requires more than 4,096
 addressable objects during symbolic execution. Its runner uses 14 object
 bits and retains the unwinding assertions.
+
+The [proof audit](../design/proof_audit.rs) also records 192 native page
+observations from the public Rust API. It parses the unsorted selector
+BYSECOND=2,0, validates and compiles 16 UTC schedules, then calls
+`between` and `resume` with work budgets zero through four and
+`usize::MAX`. These calls use production date conversion, selection and
+collections. For every call Lean checks the observed budget error or the
+entire item list and cursor by reduction against `Filtered.pageOracle`.
+`Filtered.filtered_page` relates that oracle to the recurrence denotation.
+Unexpected Rust errors fail generation. A modeled failure cannot match a
+budget error or a successful page.
+
+The Rust generator, input translation, conversion to seconds relative to
+the seed, and fidelity of the recorded execution are trusted. Each proof
+certifies one recorded result. It gives no universal guarantee about the
+parser or compiled executable. Attempts to run the entire structured
+validation, compiler and page collector together under Kani were stopped
+without a verdict due to solver cost. The separate Kani checks still
+meet at the shared reference plan.
 
 ### Filtered UTC seconds
 

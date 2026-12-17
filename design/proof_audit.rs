@@ -78,6 +78,66 @@ fn civil_certificate() -> String {
 #[path = "../src/recurrence/filtered_oracle.rs"]
 mod filtered_oracle;
 
+// Replay the native public API without the Kani date or set models.
+// Emit observations only. Lean computes the expected page independently.
+fn native_pages(proof: &mut String) {
+    use occura::recurrence::{Error, Instant, Limits, Schedule};
+    use std::fmt::Write;
+    let tick = |n: u8| format!("00010101T0000{n:02}Z").parse::<Instant>().unwrap();
+    let origin = tick(0).unix_seconds();
+    let seconds = |t: Instant| t.unix_seconds() - origin;
+    proof.push_str(
+        "def observePage : Outcome → Option (Option (List Int × Option Int))\n  | .budget => some none\n  | .done xs => some (some (Page.page 1 xs))\n  | .failure _ => none\n",
+    );
+    for (minute, freq) in [(false, "SECONDLY"), (true, "MINUTELY")] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut text = format!(
+                        "DTSTART:00010101T000000Z\nRRULE:FREQ={freq};BYSECOND=2,0;COUNT={count}"
+                    );
+                    if exclude {
+                        text.push_str("\nEXDATE:00010101T000002Z");
+                    }
+                    if add {
+                        text.push_str("\nRDATE:00010101T000003Z");
+                    }
+                    let schedule = Schedule::parse(&text).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    for past in [false, true] {
+                        for work in [0, 1, 2, 3, 4, usize::MAX] {
+                            let limits = Limits { items: 1, work };
+                            let window = tick(1)..tick(4);
+                            let result = if past {
+                                plan.resume(window, tick(2), limits)
+                            } else {
+                                plan.between(window, limits)
+                            };
+                            let observed = match result {
+                                Err(Error::BudgetExceeded) => "none".to_owned(),
+                                Err(e) => panic!("{text} past={past} work={work}: {e:?}"),
+                                Ok(page) => {
+                                    let items: Vec<_> =
+                                        page.items.into_iter().map(seconds).collect();
+                                    let cursor = page.more.map_or_else(
+                                        || "none".to_owned(),
+                                        |t| format!("some ({})", seconds(t)),
+                                    );
+                                    format!("some ({items:?}, {cursor})")
+                                }
+                            };
+                            writeln!(proof,
+                                "theorem native_{minute}_{count}_{exclude}_{add}_{past}_{work} :
+    observePage (pageOracle {minute} {past} {count} {exclude} {add} {work}) = some ({observed}) := by rfl").unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem native_").count(), 192);
+}
+
 fn filtered_certificate() -> String {
     use filtered_oracle::{decision, Decision};
     use std::fmt::Write;
@@ -110,6 +170,7 @@ fn filtered_certificate() -> String {
         }
     }
     assert_eq!(proof.matches("theorem case_").count(), 80);
+    native_pages(&mut proof);
     proof.push_str("end Occura.FilteredCertificate\n");
     proof
 }
@@ -220,7 +281,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 670);
+    assert!(expected.len() >= 862);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
