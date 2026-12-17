@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-321 named theorems and their dependencies through leanexport to con-ron
+327 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -136,7 +136,7 @@ charge with the period visit and stops at the first observed policy failure.
 `replay` connects this trace to the budgeted loop. `threshold` proves that
 work below its length is exactly the budget error case. `stable` preserves
 both completed answers and policy failures under additional work. The
-observer supplies relevance, hits and COUNT consumption. Civil range errors,
+observer supplies relevance, hits and COUNT consumption. General failure composition,
 Rust trace extraction and observer correspondence remain open.
 
 For resolved explicit dates, `extras_exact` proves that compiling a distinct
@@ -161,8 +161,15 @@ using the transition table model and proves equality to capped full
 evaluation when every positioned candidate resolves successfully. This
 assumes integer seconds, valid separated transitions, correct offset
 bounds and an observation lower bound at or before the window start.
-Seeking, range and policy errors and Rust control
-flow remain open. The [March boundary test](../tests/audit.rs) distinguishes
+`checked_counted_table` adds the post-relevance civil range check when
+all selected images are representable. `civil_visible` characterizes
+range failure on a successfully resolved isolated transition, and
+`civil_hidden` proves that a hidden group retains COUNT consumption
+without range failure. `range_slot` proves that an active candidate with
+an invalid selected hit fails with a budget error at zero work and a
+range error otherwise. Finding the first such slot in an arbitrary query
+and proving Rust control flow remain open. The
+[March boundary test](../tests/audit.rs) distinguishes
 entering a period from reaching its first eligible candidate.
 
 For floating and DATE bounds, `civil_until` stops at the first local

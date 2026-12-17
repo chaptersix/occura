@@ -101,3 +101,16 @@ A page needs one more distinct hit than it returns to determine Page.more.
 If a DST error affects that lookahead, the page fails even when next can
 already return the first hit. Once the lookahead is known, a candidate whose
 earliest projection is at or beyond that cutoff cannot change the page.
+
+### Civil range errors at a transition
+
+After testing relevance, the engine checks every instant selected by the
+policy against years 1 through 9999, before filtering by query bounds.
+For example, suppose a repeated time maps to 23:15 UTC on December 31,
+9999 and 00:15 UTC the following day. A query for the earlier instant
+returns OutOfRange under Both. Earlier selects only the representable
+instant and can succeed. If the requested interval ends at or before
+23:15, the whole pair is hidden and cannot cause a range error. Visiting
+the period still costs work. If that work is unavailable, BudgetExceeded
+takes precedence. Explicit dates and DTSTART are resolved at compilation
+without a query cutoff.

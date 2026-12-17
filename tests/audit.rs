@@ -972,3 +972,49 @@ fn final_offset_extremum_controls_the_exact_query_budget() {
         assert_eq!(plan.matches(target, 1), first);
     }
 }
+
+#[test]
+fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
+    let changes = [
+        Transition {
+            at: t("99991225T000000Z"),
+            offset: 0,
+        },
+        Transition {
+            at: t("99991231T233000Z"),
+            offset: -3600,
+        },
+    ];
+    // A past positive offset makes the final candidate pass the conservative
+    // search guard even when the upper bound hides its entire envelope.
+    let zone = Zone::new("Test", "edge", 3600, &changes).unwrap();
+    let seed = t("99991230T231500Z");
+    let early = t("99991231T231500Z");
+    let source =
+        Schedule::parse("DTSTART;TZID=Test:99991230T231500\nRRULE:FREQ=DAILY;COUNT=2").unwrap();
+    let plan = source.compile_in(zone, LITERAL_CLOCK).unwrap();
+    // Local 23:15 resolves to 23:15 and 00:15 the following year.
+    let before = t("99991231T231459Z");
+    assert_eq!(plan.matches(before, 1), Err(Error::BudgetExceeded));
+    assert_eq!(plan.matches(before, 2), Ok(false));
+    assert_eq!(plan.matches(early, 1), Err(Error::BudgetExceeded));
+    assert_eq!(plan.matches(early, 2), Err(Error::OutOfRange));
+    assert_eq!(plan.next(seed, 2), Err(Error::OutOfRange));
+    for (overlap, expected) in [
+        (Overlap::Earlier, Ok(true)),
+        (Overlap::Later, Err(Error::OutOfRange)),
+        (Overlap::Skip, Ok(false)),
+        (Overlap::Error, Err(Error::RepeatedTime)),
+    ] {
+        let plan = source
+            .compile_in(
+                zone,
+                Policy {
+                    gap: Gap::Skip,
+                    overlap,
+                },
+            )
+            .unwrap();
+        assert_eq!(plan.matches(early, 2), expected, "{overlap:?}");
+    }
+}

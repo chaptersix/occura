@@ -11,7 +11,7 @@ inductive Fold where
   | earlier | later | both | skip | reject
 
 inductive Error where
-  | missing | repeated
+  | missing | repeated | outOfRange
 
 abbrev Result := Except Error (List Int)
 

@@ -482,6 +482,70 @@ theorem table_hidden (c : Context) (g : Resolution.Gap) (f : Resolution.Fold)
       rw [ite_eq_right near] at impl
       exact isolated c g f lower upper d.atUtc a d.offset x xs low impl ok
 
+/-- Check the entire selected image after envelope relevance but before
+    window filtering. A hidden image has no ticks left to validate. -/
+def civilCheck : Except Resolution.Error (Bool × List Int) →
+    Except Resolution.Error (Bool × List Int)
+  | .error e => .error e
+  | .ok (used,ys) =>
+    if ys.all (fun t => decide (0 ≤ t ∧ t < 315537897600)) then .ok (used,ys)
+    else .error .outOfRange
+
+theorem civil_failure (used : Bool) (ys : List Int) :
+    civilCheck (.ok (used,ys)) = .error .outOfRange ↔
+      ∃ t ∈ ys, t < 0 ∨ 315537897600 ≤ t := by
+  simp [civilCheck,List.all_eq_true]
+  grind
+
+theorem civil_hidden (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper t a b x : Int) (xs : List Int)
+    (ok : Resolution.resolve g f t a b x = .ok xs)
+    (hidden : ¬ Relevance.needed lower upper t a b x) :
+    civilCheck (Relevance.observe g f lower upper t a b x) = .ok (!xs.isEmpty,[]) := by
+  simp [Relevance.observe,ok,hidden,civilCheck]
+
+theorem civil_visible (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper t a b x : Int) (xs : List Int)
+    (ok : Resolution.resolve g f t a b x = .ok xs) :
+    civilCheck (Relevance.observe g f lower upper t a b x) = .error .outOfRange ↔
+      Relevance.needed lower upper t a b x ∧
+      ∃ u ∈ xs, u < 0 ∨ 315537897600 ≤ u := by
+  by_cases see : Relevance.needed lower upper t a b x
+  · simp [Relevance.observe,ok,see,civil_failure]
+  rw [civil_hidden _ _ _ _ _ _ _ _ _ ok see]
+  simp [see]
+
+/-- A visited slot debits work before checking all selected images,
+    even if an out-of-era member would be filtered from the page. -/
+theorem range_slot (c : Context) (guardTick x : Int) (ss : List Slot)
+    (quota w : Nat) (kept ys : List Int) (used : Bool)
+    (visit : active c (cutoff c kept) guardTick = true)
+    (attempt : active c (cutoff c kept) x = true) (after : c.seed ≤ x)
+    (impl : c.observe (cutoff c kept) x = civilCheck (.ok (used,ys)))
+    (outside : ∃ t ∈ ys, t < 0 ∨ 315537897600 ≤ t) :
+    loop c (⟨guardTick,some x⟩ :: ss) (quota+1) kept w =
+      if w = 0 then .budget else .failure .outOfRange := by
+  rw [(civil_failure _ _).mpr outside] at impl
+  cases w <;> simp [loop,visit,attempt,Int.not_lt.mpr after,impl]
+
+theorem checked_observation (c : Context) (upper x : Int) (xs : List Int)
+    {g : Resolution.Gap} {f : Resolution.Fold} {lower a : Int} {cs : List Change}
+    (safe : ∀ t ∈ xs, 0 ≤ t ∧ t < 315537897600)
+    (impl : ∀ hi l, c.observe hi l = civilCheck (table g f lower hi l a cs))
+    (low : lower ≤ c.lo)
+    (ok : project g f x a cs = .ok xs) : observes c upper x xs := by
+  let raw := { c with observe := fun hi l => table g f lower hi l a cs }
+  obtain ⟨ys,eq,shape⟩ := table_hidden raw g f lower upper x a cs xs low rfl ok
+  have valid : ∀ t ∈ ys, 0 ≤ t ∧ t < 315537897600 := by
+    rcases shape with rfl | ⟨rfl,_⟩
+    · exact safe
+    · simp
+  refine ⟨ys,?_,shape⟩
+  change table g f lower upper x a cs = _ at eq
+  rw [impl,eq]
+  simp [civilCheck,List.all_eq_true]
+  exact valid
+
 theorem counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
     (periods w quota : Nat) (count : base.bound = .count quota)
     (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
@@ -509,6 +573,38 @@ theorem counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < st
   · intro x hx after _ upper
     rw [image,ite_eq_right (by omega),count]
     exact table_hidden c g f lower upper x a cs _ low (impl upper x) (correct x hx)
+  · intro x hx t ht
+    exact (image_bounds g f x a minOffset c.maxOffset t cs _ initial offsets (correct x hx) ht).1
+
+theorem checked_counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
+    (civil : c.civilStop = 315537897600) (g : Resolution.Gap) (f : Resolution.Fold)
+    (a lower minOffset : Int) (cs : List Change) (low : lower ≤ c.lo)
+    (va : valid a) (vc : ∀ d ∈ cs, valid d.offset) (sep : spaced cs)
+    (initial : minOffset ≤ a ∧ a ≤ c.maxOffset)
+    (offsets : ∀ d ∈ cs, minOffset ≤ d.offset ∧ d.offset ≤ c.maxOffset)
+    (impl : ∀ upper x, c.observe upper x = civilCheck (table g f lower upper x a cs))
+    (safe : ∀ x ∈ Horizon.nominal (expand s base stride periods),
+      ∀ t ∈ base.resolve x, 0 ≤ t ∧ t < 315537897600)
+    (ok : ∀ x ∈ Horizon.nominal (expand s base stride periods),
+      localScan g f x a cs = .ok (base.resolve x)) :
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window c.lo c.stop
+    let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
+    loop c ss quota init w =
+      if w < (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap) := by
+  have correct (x : Int) (hx : x ∈ Horizon.nominal (expand s base stride periods)) :=
+    (ZoneTable.scan_exact g f x a cs va vc sep).trans (ok x hx)
+  have eq : machineQuota (expand s base stride periods) = quota := by simp [machineQuota,expand,count]
+  intro r ss keep init
+  rw [← eq]
+  apply expanded s base stride pos periods w c seed excluded civil
+  · intro x hx after _ upper
+    rw [image,ite_eq_right (by omega),count]
+    exact checked_observation c upper x _ (safe x hx) impl low (correct x hx)
   · intro x hx t ht
     exact (image_bounds g f x a minOffset c.maxOffset t cs _ initial offsets (correct x hx) ht).1
 
