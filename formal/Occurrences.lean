@@ -127,4 +127,81 @@ theorem first_next (rule extra excluded : List Int) (cursor x : Int) (rest : Lis
   · exact Int.le_refl _
   · exact Int.le_of_lt ((List.pairwise_cons.mp order).1 u h)
 
+/-- Rule-free plans distinguish global cancellation from an empty suffix.
+    Work is charged only for the first visible explicit instant. -/
+inductive ExplicitResult where
+  | knownEmpty
+  | exhausted
+  | budget
+  | atTick (t : Int)
+
+def explicitNext (included excluded : List Int) (cursor : Int) (work : Nat) :=
+  let plan := materialize [] included excluded
+  if plan = [] then ExplicitResult.knownEmpty
+  else match plan.filter (fun t => decide (cursor < t)) with
+    | [] => ExplicitResult.exhausted
+    | t :: _ => if work = 0 then ExplicitResult.budget else ExplicitResult.atTick t
+
+def explicitSpec (s : Schedule) (cursor : Int) (work : Nat) : ExplicitResult → Prop
+  | .knownEmpty => ∀ t, ¬ s t
+  | .exhausted => (∃ t, s t) ∧ Exhausted s cursor
+  | .budget => work = 0 ∧ ∃ t, cursor < t ∧ s t
+  | .atTick t => 0 < work ∧ IsNext s cursor t
+
+theorem explicit_correct (included excluded : List Int) (cursor : Int) (work : Nat) :
+    explicitSpec (fun t => t ∈ included ∧ t ∉ excluded) cursor work
+      (explicitNext included excluded cursor work) := by
+  let plan := materialize [] included excluded
+  have mem (t : Int) : t ∈ plan ↔ t ∈ included ∧ t ∉ excluded := by
+    simp [plan, materialize_exact]
+  unfold explicitNext
+  dsimp only
+  split
+  · intro h
+    exact fun ht => by simpa [show plan = [] by assumption] using (mem h).mpr ht
+  · rename_i ne
+    have existsHit : ∃ t, t ∈ included ∧ t ∉ excluded := by
+      obtain ⟨t,ht⟩ := List.exists_mem_of_ne_nil plan ne
+      exact ⟨t,(mem t).mp ht⟩
+    split
+    · rename_i empty
+      refine ⟨existsHit, fun t later hit => ?_⟩
+      have present : t ∈ plan.filter (fun u => decide (cursor < u)) :=
+        List.mem_filter.mpr ⟨(mem t).mpr hit, decide_eq_true later⟩
+      rw [show plan.filter (fun u => decide (cursor < u)) = [] from empty] at present
+      contradiction
+    · rename_i t rest page
+      have least := first_next [] included excluded cursor t rest page
+      simp only [List.not_mem_nil, false_or] at least
+      split
+      · exact ⟨by assumption,t,least.1,least.2.1⟩
+      · exact ⟨by omega,least⟩
+
+theorem explicit_unique {s : Schedule} {c : Int} {w : Nat} {x y : ExplicitResult}
+    (hx : explicitSpec s c w x) (hy : explicitSpec s c w y) : x = y := by
+  cases x <;> cases y <;> simp only [explicitSpec, Exhausted, IsNext] at * <;> grind
+
+/-- Closed formula used by the Rust compilation check. -/
+def pairNext (seed add remove cursor : Int) (work : Nat) :=
+  let lo := min seed add
+  let hi := max seed add
+  let eligible := fun t => cursor < t ∧ t ≠ remove
+  if lo = remove ∧ hi = remove then ExplicitResult.knownEmpty
+  else if ¬ eligible lo ∧ ¬ eligible hi then ExplicitResult.exhausted
+  else if work = 0 then ExplicitResult.budget
+  else ExplicitResult.atTick (if eligible lo then lo else hi)
+
+theorem pair_exact (seed add remove cursor : Int) (work : Nat) :
+    pairNext seed add remove cursor work =
+      explicitNext [seed,add] [remove] cursor work := by
+  apply explicit_unique _ (explicit_correct _ _ _ _)
+  unfold pairNext
+  dsimp only
+  repeat' split
+  all_goals simp [explicitSpec, Exhausted, IsNext] <;> try grind
+  refine ⟨by assumption, ?_⟩
+  by_cases lo : cursor < min seed add ∧ min seed add ≠ remove
+  · exact ⟨min seed add, by grind⟩
+  · exact ⟨max seed add, by grind⟩
+
 end Occura

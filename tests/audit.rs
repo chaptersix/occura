@@ -1595,3 +1595,41 @@ fn filtered_and_expanded_seconds_agree_with_different_visit_costs() {
         }
     }
 }
+
+#[test]
+fn explicit_dates_distinguish_global_cancellation_from_empty_suffix() {
+    let ticks = [
+        t("00010101T000000Z"),
+        t("19700101T000000Z"),
+        t("99991231T235959Z"),
+    ];
+    for seed in ticks {
+        for add in ticks {
+            for remove in ticks {
+                let s = Schedule::parse(&format!("DTSTART:{seed}\nRDATE:{add}\nEXDATE:{remove}"))
+                    .unwrap();
+                let plan = s.compile().unwrap();
+                let kept: Vec<_> = ticks
+                    .into_iter()
+                    .filter(|&x| (x == seed || x == add) && x != remove)
+                    .collect();
+                for after in ticks {
+                    for work in [0, 1, usize::MAX] {
+                        let answer = match kept.iter().find(|&&x| x > after) {
+                            None if kept.is_empty() => Ok(Next::KnownEmpty),
+                            None => Ok(Next::Exhausted),
+                            Some(_) if work == 0 => Err(Error::BudgetExceeded),
+                            Some(&x) => Ok(Next::At(x)),
+                        };
+                        assert_eq!(
+                            plan.next(after, work),
+                            answer,
+                            "{} after {after} work {work}",
+                            s.source()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
