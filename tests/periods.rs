@@ -722,3 +722,64 @@ fn recur_selector_combinations_preserve_diagnostic_order() {
         }
     }
 }
+
+#[test]
+fn recur_binding_matrix() {
+    for (anchor, expected_type) in [
+        ("DTSTART:20240101T000000Z", "utc"),
+        ("DTSTART;TZID=Test:20240101T000000", "utc"),
+        ("DTSTART:20240101T000000", "floating"),
+        ("DTSTART;VALUE=DATE:20240101", "date"),
+    ] {
+        let zoned = anchor.contains("TZID");
+        let date = expected_type == "date";
+        for (kind, values) in [
+            (
+                "utc",
+                ["20231231T235959Z", "20240101T000000Z", "20240101T000001Z"],
+            ),
+            (
+                "floating",
+                ["20231231T235959", "20240101T000000", "20240101T000001"],
+            ),
+            ("date", ["20231231", "20240101", "20240102"]),
+        ] {
+            for (i, end) in values.iter().enumerate() {
+                for freq in [
+                    "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+                ] {
+                    for selector in ["", ";BYMONTH=1"] {
+                        let source = format!(
+                            "RRULE:FREQ={freq};UNTIL={end};BYHOUR=0;BYSETPOS=1{selector}\n{anchor}"
+                        );
+                        let expected = if kind != expected_type {
+                            Some(Error::Invalid("UNTIL type does not match DTSTART"))
+                        } else if !zoned && i == 0 {
+                            Some(Error::Invalid("UNTIL before DTSTART"))
+                        } else if date && matches!(freq, "SECONDLY" | "MINUTELY" | "HOURLY") {
+                            Some(Error::Unsupported("subdaily DATE"))
+                        } else if date && selector.is_empty() {
+                            Some(Error::Invalid("BYSETPOS without date selector"))
+                        } else {
+                            None
+                        };
+                        let result = Schedule::parse(&source);
+                        assert_eq!(result.as_ref().err(), expected.as_ref(), "{source}");
+                        if zoned && kind == "utc" {
+                            let s = result.unwrap();
+                            // All three endpoints lie between the two possible UTC starts.
+                            for offset in [3600, -3600] {
+                                let z = Zone::new("Test", "fixed", offset, &[]).unwrap();
+                                assert_eq!(
+                                    s.compile_in(z, PRE_TRANSITION).err(),
+                                    (offset < 0).then_some(Error::Invalid("UNTIL before DTSTART")),
+                                    "{source}, offset {offset}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

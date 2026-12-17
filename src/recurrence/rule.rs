@@ -797,3 +797,74 @@ fn plain_date_selection() {
         "year requires month"
     );
 }
+
+// A fresh parse has no erased clocks. Any reparse would violate that contract.
+#[cfg(all(kani, occura_small_set))]
+fn unexpected_reparse(_: &str) -> Result<RRule, Error> {
+    unreachable!()
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(RRule::parse, unexpected_reparse)]
+#[kani::unwind(6)]
+fn rule_bind() {
+    use super::Basis;
+    let (kind, end, frequency): (u8, u8, u8) = kani::any();
+    kani::assume(kind < 4 && end < 4 && frequency < 7);
+    let basis = match kind {
+        0 => Basis::Utc,
+        1 => Basis::Zoned(String::new()),
+        2 => Basis::Floating,
+        _ => Basis::Date,
+    };
+    let (start, stop): (i64, i64) = kani::any();
+    let mut r = RRule::plain_grid(
+        [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(frequency)],
+        1,
+        0,
+    );
+    r.until = match end {
+        0 => None,
+        1 => Some(Until::Utc(Instant(stop))),
+        2 => Some(Until::Floating(stop)),
+        _ => Some(Until::Date(stop)),
+    };
+    let [hour, minute, second, day, pos]: [bool; 5] = kani::any();
+    if hour {
+        r.hours = alloc::vec![12];
+    }
+    if minute {
+        r.minutes = alloc::vec![30];
+    }
+    if second {
+        r.seconds = alloc::vec![45];
+    }
+    if day {
+        r.weekdays = alloc::vec![(0, 0)];
+    }
+    if pos {
+        r.positions = alloc::vec![1];
+    }
+    let date = kind == 3;
+    let compatible = end == 0 || (end == kind.max(1) && (kind == 1 || start <= stop));
+    let allowed = compatible && (!date || (frequency >= 3 && (!pos || day)));
+    let accepted = r.bind(&basis, start).is_ok();
+    assert!(accepted == allowed);
+    if accepted {
+        assert!(r.hours.is_empty() == (date || !hour));
+        assert!(r.minutes.is_empty() == (date || !minute));
+        assert!(r.seconds.is_empty() == (date || !second));
+        assert!(r.date_clocks_ignored == (date && (hour || minute || second)));
+        assert!(r.weekdays.is_empty() != day && r.positions.is_empty() != pos);
+    }
+    kani::cover!(
+        accepted && kind == 1 && end == 1 && stop < start,
+        "deferred UTC comparison"
+    );
+    kani::cover!(accepted && date && pos && hour, "retained date position");
+    kani::cover!(
+        !accepted && compatible && date && frequency >= 3 && hour,
+        "lost date selector"
+    );
+}

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-491 core theorems, 785 generated theorems and their dependencies through
+495 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -348,6 +348,28 @@ checks acceptance and the plain-rule predicate. The [native test](../tests/perio
 checks exact diagnostics and source retention on 21,504 combinations in
 two part orders. These checks leave general parsing and arbitrary-length
 Rust weekday scans open.
+
+The same Lean module proves when a fresh rule binds to DTSTART and
+that successful DATE clock erasure preserves applicability. The endpoint
+predicate compares UTC, floating and date coordinates in their own domains.
+For TZID it checks only the endpoint type. Compilation compares the UTC
+bound with the first resolved start when one exists.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani rule_bind -- --ignored
+cargo test --locked --test periods recur_binding_matrix
+```
+
+The in-crate Kani harness calls `RRule::bind` with all four bases, all
+seven frequencies, optional bounds of every type, arbitrary i64 endpoints
+and independent empty or singleton hour, minute, second, weekday and
+position lists. Other selectors are absent. It checks acceptance, list
+presence and the erased-clock flag. A stub fails if binding a fresh rule
+tries to reparse the source. The translation of the predicate to Rust
+assertions is manual. The native matrix checks diagnostic precedence for
+504 inputs and compares compilation under opposite offsets in 84 cases.
+Rebinding a previously erased rule, arbitrary lists, synchronization
+and general Rust correspondence through zone resolution remain open.
 
 ### Explicit zoned dates without a rule
 

@@ -68,4 +68,68 @@ theorem plain (r : Selectors) (count hasUntil : Bool) (ps : List Int) :
       r.weekdays = [] ∧ r.hours = [] ∧ r.minutes = [] ∧ r.seconds = [] := by
   simp [ofSelectors,anyBy,and_assoc]
 
+inductive Basis where
+  | utc | zoned | floating | date
+  deriving DecidableEq
+
+inductive Ending where
+  | utc (t : Int) | floating (t : Int) | date (t : Int)
+
+inductive BindError where
+  | mismatch | before | subdaily | noDateSelector
+  deriving DecidableEq
+
+def erase (s : Shape) := { s with hours := false, minutes := false, seconds := false }
+
+/-- RFC 5545 §3.3.10. Zoned starts are local labels, so only compilation
+    can compare their resolved instants to a UTC bound. -/
+def compatible (b : Basis) (start : Int) : Option Ending → Prop
+  | none => True
+  | some (.utc t) => b = .zoned ∨ (b = .utc ∧ start ≤ t)
+  | some (.floating t) => b = .floating ∧ start ≤ t
+  | some (.date t) => b = .date ∧ start ≤ t
+
+def checkEnd (b : Basis) (start : Int) (e : Option Ending) : Option BindError :=
+  match b,e with
+  | _,none | .zoned,some (.utc _) => none
+  | .utc,some (.utc t) | .floating,some (.floating t) | .date,some (.date t) =>
+    if t < start then some .before else none
+  | _,_ => some .mismatch
+
+theorem end_acceptance (b : Basis) (start : Int) (e : Option Ending) :
+    checkEnd b start e = none ↔ compatible b start e := by
+  cases e with
+  | none => cases b <;> simp [checkEnd,compatible]
+  | some e => cases e <;> cases b <;> simp [checkEnd,compatible] <;> omega
+
+def binding (s : Shape) (b : Basis) (start : Int) (e : Option Ending) : Option BindError :=
+  (checkEnd b start e).orElse fun _ =>
+    if b ≠ .date then none
+    else if s.freq = .secondly ∨ s.freq = .minutely ∨ s.freq = .hourly then some .subdaily
+    else if s.positions && !anyBy (erase s) then some .noDateSelector
+    else none
+
+theorem bind_acceptance (s : Shape) (b : Basis) (start : Int) (e : Option Ending) :
+    binding s b start e = none ↔ compatible b start e ∧
+      (b = .date → (s.freq = .daily ∨ s.freq = .weekly ∨ s.freq = .monthly ∨
+        s.freq = .yearly) ∧ (s.positions → anyBy (erase s))) := by
+  rw [← end_acceptance]
+  unfold binding
+  cases checkEnd b start e with
+  | some _ => simp [Option.orElse]
+  | none => cases h : s.freq <;> simp [Option.orElse] <;> grind
+
+theorem preserves_allowed (s : Shape) (b : Basis) (start : Int) (e : Option Ending)
+    (ha : allowed s) (hb : binding s b start e = none) :
+    allowed (if b = .date then erase s else s) := by
+  split
+  · rename_i hd
+    exact ⟨ha.1,ha.2.1,ha.2.2.1,ha.2.2.2.1,ha.2.2.2.2.1,
+      ((bind_acceptance s b start e).mp hb |>.2 hd).2⟩
+  · exact ha
+
+theorem erase_selectors (r : Selectors) (count hasUntil : Bool) (ps : List Int) :
+    ofSelectors {r with hours := [], minutes := [], seconds := []} count hasUntil ps =
+      erase (ofSelectors r count hasUntil ps) := by rfl
+
 end Occura.RuleShape

@@ -545,6 +545,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 | "matches_filtered"
                 | "compile_filtered"
                 | "compile_minute"
+                | "rule_bind"
                 | "civil_product"
                 | "civil_compile"
         ) {
@@ -934,6 +935,23 @@ fn rule_shape() {
             ("subdaily year day", "SATISFIED"),
             ("second weekday ordinal", "SATISFIED"),
             ("lone position", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn rule_bind() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "rule_bind",
+        &[
+            ("accepted == allowed", "SUCCESS"),
+            ("date_clocks_ignored ==", "SUCCESS"),
+            ("deferred UTC comparison", "SATISFIED"),
+            ("retained date position", "SATISFIED"),
+            ("lost date selector", "SATISFIED"),
         ],
     );
 }
