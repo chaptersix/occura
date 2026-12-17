@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 58 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 59 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-567 core theorems, 785 generated theorems and their dependencies through
+572 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -525,6 +525,18 @@ into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
 
 ### RRULE part combinations
+
+[RawRule](../formal/RawRule.lean) models byte length and ASCII guards,
+uppercasing, semicolon splitting and the first equals sign. The value may
+contain further equals signs. Missing separators and empty fields fail
+before dispatch. Given any name/value decoder, Lean proves that the
+collector agrees with PartScan on the first failing index and category
+(token or duplicate) and preserves decoded payloads in order on success.
+The 15-token bound applies after the global guards pass. The supplied
+decoder, correspondence to Rust string operations and concrete error
+messages remain separate obligations. The native rule_part_raw_scan test
+compares RRule::parse with expected results constructed before rendering
+all 65,536 four-token sequences from 16 valid and malformed spellings.
 
 [PartScan](../formal/PartScan.lean) models each decoded part as one of
 14 tags or a token failure. It proves the first failing index after any

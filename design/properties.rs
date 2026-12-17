@@ -741,3 +741,58 @@ fn rule_part_scan_horizon() {
         assert_eq!(RRule::parse(&text).unwrap_err(), InputLimit);
     }
 }
+
+// Construct the expected result from token identities before rendering text.
+// The valid subset has no cross-field conflicts, so only FREQ is required.
+#[test]
+fn rule_part_raw_scan() {
+    use Error::{Invalid, Unsupported};
+    let tokens = [
+        ("fReQ=dAiLy", Ok(1u8)),
+        ("FREQ=weekly", Ok(1)),
+        ("count=1", Ok(2)),
+        ("COUNT=2", Ok(2)),
+        ("wkst=mo", Ok(4)),
+        ("byhour=2,1", Ok(8)),
+        ("", Err(Invalid("rule part"))),
+        ("COUNT", Err(Invalid("rule part"))),
+        ("=1", Err(Invalid("empty part"))),
+        ("=", Err(Invalid("empty part"))),
+        ("count=", Err(Invalid("empty part"))),
+        ("count=1=2", Err(Invalid("positive integer"))),
+        ("byhour=1,,2", Err(Invalid("clock selector range"))),
+        ("wkst=mo=", Err(Invalid("week start"))),
+        ("freq=daily=", Err(Invalid("frequency"))),
+        ("x==", Err(Unsupported("rule part"))),
+    ];
+    for mut code in 0..tokens.len().pow(4) {
+        let parts: [_; 4] = std::array::from_fn(|_| {
+            let item = &tokens[code % tokens.len()];
+            code /= tokens.len();
+            item
+        });
+        let text = parts.map(|(s, _)| *s).join(";");
+        let mut seen = 0;
+        let mut expected = Err(Invalid("missing FREQ"));
+        for (_, parsed) in parts {
+            match parsed {
+                Err(e) => {
+                    expected = Err(e.clone());
+                    break;
+                }
+                Ok(bit) if seen & bit != 0 => {
+                    expected = Err(Invalid("duplicate part"));
+                    break;
+                }
+                Ok(bit) => {
+                    seen |= bit;
+                    if *bit == 1 {
+                        expected = Ok(());
+                    }
+                }
+            }
+        }
+        let actual = RRule::parse(&text).map(|r| assert_eq!(r.source(), text));
+        assert_eq!(actual, expected, "{text}");
+    }
+}
