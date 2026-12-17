@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-two core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-209 named theorems and their dependencies through leanexport to con-ron
+216 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -146,8 +146,17 @@ nothing about whether the Rust product iterator emits those candidates.
 axes is a bijection between in-range ranks and valid slots in day, hour,
 minute, second order. With at most 366 days and 24 × 60 × 60 clock
 values, the product and the sum of two search endpoints fit in 32 bits.
-The bounds are hypotheses. Connecting selected values to civil ticks
-and checking the Rust iterator against this model remain open.
+The bounds are hypotheses.
+
+[Axes](../formal/Axes.lean) connects product ranks to the independent
+second-by-second enumeration in Candidates. For all seven frequencies,
+the ordered lists coincide before and after applying the same BYSETPOS
+operation. This includes empty products. The proof assumes strictly
+increasing axes, valid clock ranges and a separate selection contract
+for each axis. That contract fixes coarse clock units to the period
+start and restricts dates to the supported era. Proving that Rust builds
+these axes, decodes the ranks and implements position selection remains
+open.
 
 ## What we assume from dependencies
 
