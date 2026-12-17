@@ -1086,3 +1086,58 @@ fn product_interior_decode() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positioned_lookup() {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = root.join("target/positioned_lookup");
+    std::fs::create_dir_all(&out).unwrap();
+    let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
+    let body = source
+        .split_once("pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {")
+        .unwrap()
+        .1
+        .split_once("\n    }")
+        .unwrap()
+        .0
+        .trim();
+    let lookup = body
+        .strip_prefix("(0..self.size).map(|i| ")
+        .unwrap()
+        .strip_suffix(')')
+        .unwrap();
+    std::fs::write(
+        out.join("lookup.rs"),
+        format!("impl Product<'_> {{ fn lookup(&self,i:usize)->i64 {{ {lookup} }} }}"),
+    )
+    .unwrap();
+    std::fs::copy(
+        root.join("positioned_lookup.rs"),
+        out.join("positioned_lookup.rs"),
+    )
+    .unwrap();
+    let run = Command::new("kani")
+        .current_dir(out)
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "positioned_lookup.rs",
+            "--harness",
+            "positioned_lookup",
+            "--solver",
+            "cadical",
+        ])
+        .output()
+        .unwrap();
+    verify(
+        run,
+        &[
+            ("i < self.full", "SUCCESS"),
+            ("actual == expected", "SUCCESS"),
+            ("empty selection", "SATISFIED"),
+            ("unfiltered last", "SATISFIED"),
+            ("last selected", "SATISFIED"),
+        ],
+    );
+}

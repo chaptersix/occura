@@ -1068,3 +1068,26 @@ fn mixed_clock_order() {
         }
     }
 }
+
+#[test]
+fn positioned_iteration_at_capacity() {
+    let clock: [u8; 60] = core::array::from_fn(|i| i as u8);
+    let all: Vec<i16> = (-366..=-1).chain(1..=366).collect();
+    let (positions, size) = collect_positions(31_622_400, &all);
+    let product = Product {
+        days: (0..366).collect(),
+        hours: Field::Many(&clock[..24]),
+        minutes: Field::Many(&clock),
+        seconds: Field::Many(&clock),
+        positions,
+        size,
+    };
+    let expected = (0..366).chain(31_622_034..31_622_400);
+    assert!(product.iter().eq(expected.clone()));
+    for (i, tick) in expected.enumerate() {
+        assert_eq!(product.iter().nth(i), Some(tick));
+    }
+    assert_eq!(product.iter().nth(732), None);
+    assert!(!product.contains(366));
+    assert!(product.contains(31_622_399));
+}

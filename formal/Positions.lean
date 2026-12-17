@@ -200,4 +200,63 @@ theorem first_trace (r : Selectors) (seed step : Int)
   rw [h.2.2.1,← sync_iff,Denotation.selected]
   simp [List.mem_iff_getElem?,eq_comm]
 
+/-- Storage bounds for normalized ranks. Each surviving rank is both
+    an index in the full product and the image of a submitted position. -/
+theorem storage_bounds (n : Nat) (ps : List Int) (stored : List Nat)
+    (ok : normalized n ps stored) :
+    stored.length ≤ n ∧ stored.length ≤ ps.length := by
+  have unique : stored.Nodup := ok.1.imp (by intros; omega)
+  have sub : stored ⊆ requested n ps := fun i hi => (ok.2 i).mp hi
+  have inRange : stored ⊆ List.range n := by
+    intro i hi
+    exact List.mem_range.mpr ((translated _ _ _).mp (sub hi)).1
+  exact ⟨by simpa using unique.length_le_of_subset inRange,
+    Nat.le_trans (unique.length_le_of_subset sub) (List.length_filterMap_le _ ps)⟩
+
+theorem read_indices (n : Nat) (ps : List Int) (stored : List Nat)
+    (ok : normalized n ps stored) (f : Nat → Int) :
+    (ranks n ps stored).map f = Denotation.select ps ((List.range n).map f) := by
+  unfold Denotation.select
+  simp only [List.length_map,List.length_range]
+  rw [← same_ranks n ps stored ok]
+  have aux (xs : List Nat) (bound : ∀ i ∈ xs, i < n) :
+      xs.map f = xs.filterMap (fun i => ((List.range n).map f)[i]?) := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      have hx := bound x (by simp)
+      have tail := ih (by intro i hi; exact bound i (by simp [hi]))
+      simp only [List.map_cons,List.filterMap_cons,List.getElem?_map,
+        List.getElem?_range hx,Option.map_some,tail]
+  exact aux _ (safe n ps stored ok)
+
+/-- Evaluate only selected indices, including an empty explicit selection.
+    The evaluator never needs to construct the full list on the right. -/
+theorem sparse_period (a : Axes.Table) (read : Nat → Axes.Reads)
+    (run : Nat → Axes.Reads → Int)
+    (reads : Axes.clockContract a read) (caller : Axes.callerContract a run)
+    (r : Selectors) (seed step : Int) (n : Nat) (ps : List Int) (stored : List Nat)
+    (ok : normalized (Product.size a.p) ps stored)
+    (ord : Axes.ordered a) (bd : Axes.bounded a)
+    (sel : Axes.Selected a r seed (bounds r seed step n).1 (bounds r seed step n).2)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60) :
+    (ranks (Product.size a.p) ps stored).map (fun i => run i (read i)) =
+      Denotation.select ps (period r seed step n) := by
+  rw [read_indices _ _ _ ok]
+  exact (Axes.composed_period a read run reads caller r seed step n ps ord bd sel nd nh nm ns).2
+
+theorem signed_capacity (ps : List Int) (unique : ps.Nodup)
+    (domain : ∀ p ∈ ps, -366 ≤ p ∧ p ≤ 366 ∧ p ≠ 0) : ps.length ≤ 732 := by
+  let choices := (List.range 366).map (fun i : Nat => (i : Int) - 366) ++
+    (List.range 366).map (fun i : Nat => (i : Int) + 1)
+  have sub : ps ⊆ choices := by
+    intro p hp
+    have := domain p hp
+    simp only [choices,List.mem_append,List.mem_map,List.mem_range]
+    by_cases neg : p < 0
+    · exact Or.inl ⟨(p+366).toNat,by omega,by omega⟩
+    · exact Or.inr ⟨(p-1).toNat,by omega,by omega⟩
+  simpa [choices] using unique.length_le_of_subset sub
+
 end Occura.Positions

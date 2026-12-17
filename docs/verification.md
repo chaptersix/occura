@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-504 core theorems, 785 generated theorems and their dependencies through
+508 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1811,9 +1811,31 @@ overlapping and disjoint groups, and generated aliases under COUNT.
 Run `cargo kani --harness positioned_product_iteration` to check the Rust
 iterator over all subsets of three fixed candidates plus the omitted
 selector case. The harness supplies the normalized ranks and iterator
-length. Rust construction of those inputs and arbitrary-sized iteration
-remain open. [Public tests](../tests/periods.rs) check signed aliases,
-empty February selections and COUNT across periods.
+length. [Public tests](../tests/periods.rs) check signed aliases, empty
+February selections and COUNT across periods.
+
+`Positions.signed_capacity` bounds the deduplicated legal input at 732
+positions. `storage_bounds` bounds stored ranks by both the submitted
+length and the product size. `read_indices` and `sparse_period` prove
+that decoding only those ranks, in order, agrees with selecting from
+the full civil period under the decoder and normalization contracts.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani positioned_lookup -- --ignored
+cargo test --locked --lib positioned_iteration_at_capacity
+```
+
+The [runner](../design/kani.rs) extracts the body of the range map from
+`Product::iter`. The [harness](../design/positioned_lookup.rs) checks the
+rank supplied to `at` at any valid iterator index, for product sizes up
+to 31,622,400 and up to 732 stored ranks. It assumes the probed stored
+rank is in bounds, observes that rank in place of decoding it and uses
+a slice for the vector. Empty selections have no valid index. A cover
+checks that this case is reachable. The native test exercises the real
+iterator and decoder at both maximum sizes. Source extraction, slice
+equivalence, the range and map contracts and the translation to Lean
+are trusted. Rust construction of the normalized vector and iteration
+length remains open.
 
 `Positions.sync_indexed` proves that membership in the indexed first
 period is equivalent to finding DTSTART in the complete civil period
