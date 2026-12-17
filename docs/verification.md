@@ -650,8 +650,14 @@ block. Otherwise the compiler reads the slice metadata again for its
 bounds assertion. Both lengths equal the mathematical list length,
 and execution reaches the indexed load with the original cursor.
 The proof allows a previous metadata value in the temporary slot.
-Other memory layouts, the load itself, nested calls and the loop
-back edge still need a composed MIR proof.
+
+[SliceRead](../formal/anneal/SliceRead.lean) follows the dynamic index
+from the Rust local through slice address calculation and the one-byte
+memory read. For every in-bounds cursor, readStep composes the guard,
+bounds assertion and assignment. At the call site the byte argument
+equals the corresponding list element, with caller memory unchanged.
+Other memory layouts, nested calls and the loop back edge still need
+a composed MIR proof.
 
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
