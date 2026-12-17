@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 67 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 68 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-620 core theorems, 909 generated theorems and their dependencies through
+627 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -770,6 +770,37 @@ with explicit expected instants.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties parsed_position_queries
+```
+
+#### Prepared products and work budgets
+
+[PreparedVisits](../formal/PreparedVisits.lean) connects product preparation
+and signed position lookup to the budgeted evaluator. For parsed rules
+with a nonnegative seed it allows any supplied sequence of period indices,
+including a suffix after seeking. The prepared iterator and the civil
+reference produce identical visits, including the start guard of each
+period. This preserves charges for empty periods, candidates before DTSTART
+and first candidates beyond the cutoff. Replacing the iterator preserves
+the result at every budget under the same observer, quota and explicit
+dates, including errors.
+
+For each supplied period the number of charges is at most 31,622,400
+(366 × 24 × 60 × 60). An explicit BYSETPOS list further bounds it by
+the number of requested positions. One additional unit per preloaded
+instant suffices. This bounds logical charges. It does not bound CPU
+time for constructing a product or prove that a given search horizon
+is sufficient. A funded query can still return a resolution error.
+
+The theorem assumes position normalization preserves membership, and
+rank sorting returns a strictly increasing list with the same members.
+Rust code generation, calendar selection and the actual search remain
+separate correspondence obligations. The [monthly property](../design/properties.rs)
+checks the native threshold and returned page against independent month
+lengths and forward and backward day ranks. It includes short months,
+duplicate selector values and positions before the January 31 seed.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties positioned_month_work
 ```
 
 #### Parsed rules and zoned queries

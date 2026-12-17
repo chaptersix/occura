@@ -948,3 +948,44 @@ fn parsed_overlap_retry() {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn positioned_month_work(year in 1900i32..2100, months in 1usize..=12,
+        extra in prop::collection::vec(prop_oneof![-6i32..0, 1i32..7], 0..10)) {
+        // Position four synchronizes January 31. Short months can have
+        // no selected candidates. Count one debit even for those visits.
+        let mut positions = vec![4];
+        positions.extend(extra);
+        let ps = positions.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+        let text = format!("DTSTART:{year}0131T000000Z\nRRULE:FREQ=MONTHLY;COUNT=100;BYMONTHDAY=31,30,28,29,28;BYSETPOS={ps}");
+        let schedule = Schedule::parse(&text).unwrap();
+        let plan = schedule.compile().unwrap();
+        let tick = |y, m, d| format!("{y}{m:02}{d:02}T000000Z").parse::<Instant>().unwrap();
+        let end = if months == 12 { tick(year+1,1,1) } else { tick(year,months as u32 + 1,1) };
+        let window = tick(year,1,1)..end;
+        let mut expected = Vec::new();
+        let mut cost = 0;
+        for m in 1..=months as u32 {
+            let days: Vec<_> = (28..=31).filter(|&d| chrono::NaiveDate::from_ymd_opt(year,m,d).is_some()).collect();
+            let mut selected = 0;
+            for (i,d) in days.iter().enumerate() {
+                let forward = i as i32 + 1;
+                let backward = i as i32 - days.len() as i32;
+                if positions.contains(&forward) || positions.contains(&backward) {
+                    selected += 1;
+                    if m != 1 || *d == 31 {
+                        expected.push(tick(year,m,*d));
+                    }
+                }
+            }
+            cost += selected.max(1);
+        }
+        let page = |work| plan.between(window.clone(), Limits { items: 100, work });
+        prop_assert_eq!(page(cost-1).unwrap_err(), Error::BudgetExceeded);
+        let result = page(cost).unwrap();
+        prop_assert_eq!(result.items, expected);
+        prop_assert_eq!(result.more, None);
+    }
+}
