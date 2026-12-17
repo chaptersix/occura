@@ -306,10 +306,22 @@ dereference and From conversion. The current local_fields helper takes
 a fixed array and uses widening casts. [FieldEntry](../formal/anneal/FieldEntry.lean)
 proves the captured branch for every 15-byte input. Only T and t in the
 ninth position enter the decimal path. Every other separator yields the
-unique normal return None. The Lean proof has yet to follow the seven
-nested decimal calls, the four-digit year calculation and field assembly.
-The outer slice conversion, semantic validation and error mapping also
-remain outside these captured proofs.
+unique normal return None.
+
+[FieldCall](../formal/anneal/FieldCall.lean) proves the call and return
+at each of the seven decimal call sites in local_fields. The theorem
+starts at the call terminator with an empty destination and two immediate
+byte arguments in the expected slots. It checks the captured block,
+argument moves, destination and continuation. The same decimal execution
+proof runs with the caller suspended and at the standalone entry. On
+return, the two argument slots are empty, the destination holds the exact
+Option result and every other local is unchanged. Both success and
+rejection are covered for all byte values.
+
+The proof still needs to connect these call sites along the actual paths
+from entry, including array indexing, early returns on None, the
+four-digit year calculation and field assembly. The outer slice
+conversion, semantic validation and error mapping also remain open.
 
 ### Days preceding a month
 

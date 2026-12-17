@@ -348,11 +348,13 @@ fn decimal_pair_and_field_entry() {
             "DecimalValue",
             "DecimalUnit",
             "FieldEntry",
+            "FieldCall",
         ],
         &[
             "Occura.Decimal.decimalPair",
             "Occura.Field.dispatch",
             "Occura.Field.badSeparator",
+            "Occura.Field.pairCall",
         ],
     );
 }
