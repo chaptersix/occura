@@ -255,7 +255,25 @@ cursor and all requests succeed. It makes no equality claim for work
 costs. The [fold pagination test](../tests/audit.rs) varies the second
 page size with interleaved images, duplicates and exclusions.
 
-The five checks trust the supplied grid, a two-element
+`collector_ranked` runs the production Grid constructor, rank calculation,
+period lookup, collector and strict next together for plain UTC SECONDLY
+rules with interval one, valid COUNT and up to one EXDATE. There are no
+additions. The runner extracts the grid definitions directly from
+`period.rs` on each run. Calls to calendar-month or week helpers fail
+the check. The harness supplies a plain rule and one candidate at each
+period start. It bypasses date conversion, parsing and compilation.
+
+The oracle intersects [seed, seed + COUNT) with the civil domain and
+the strict cursor suffix, then removes the excluded second. Each
+attempt costs one unit, including an excluded hit. A second attempt
+is necessary only when the first hit is excluded and another remains.
+Six witnesses include a retry beyond two billion seconds, insufficient
+budget, and exclusions at the COUNT and civil boundaries. A
+[native test](../tests/audit.rs) exercises the distant retry with parsed
+rules and the production candidate generator.
+
+The five supplied-grid checks trust their period streams. All six checks
+trust a two-element
 ordered set model (including transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
 Parsing, compilation, general period generation, longer streams, general zones,

@@ -294,6 +294,23 @@ fn collector_fold() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_ranked() {
+    verify(
+        collector("collector_ranked"),
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("before seed", "SATISFIED"),
+            ("distant retry", "SATISFIED"),
+            ("retry underfunded", "SATISFIED"),
+            ("last counted excluded", "SATISFIED"),
+            ("last civil excluded", "SATISFIED"),
+            ("past count", "SATISFIED"),
+        ],
+    );
+}
+
 fn collector(harness: &str) -> std::process::Output {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -301,6 +318,21 @@ fn collector(harness: &str) -> std::process::Output {
     let out = root.join("target/collector");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
+    if harness == "collector_ranked" {
+        // Copy the complete Period, Grid, first_index and Grid impl verbatim.
+        let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
+        let types = source
+            .find("#[derive(Clone, Copy)]\npub(super) struct Period")
+            .unwrap();
+        let months = source.find("fn month(day:").unwrap();
+        let rank = source.find("fn first_index(").unwrap();
+        let fields = source.find("#[derive(Clone, Copy)]\nenum Field").unwrap();
+        std::fs::write(
+            out.join("grid.rs"),
+            format!("{}{}", &source[types..months], &source[rank..fields]),
+        )
+        .unwrap();
+    }
     for file in ["zone.rs", "resolution.rs"] {
         std::fs::copy(
             root.parent().unwrap().join("src/recurrence").join(file),
@@ -316,7 +348,9 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .env(
             "RUSTFLAGS",
-            if harness == "collector_page" {
+            if harness == "collector_ranked" {
+                "--edition=2021 --cfg collector_ranked_model"
+            } else if harness == "collector_page" {
                 "--edition=2021 --cfg collector_page_model"
             } else {
                 "--edition=2021"

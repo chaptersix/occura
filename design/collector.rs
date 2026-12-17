@@ -121,6 +121,17 @@ mod calendar {
     pub fn date(_: i64) {}
 }
 mod rule {
+    #[cfg(collector_ranked_model)]
+    #[derive(Debug, Copy, Clone)]
+    pub enum Freq {
+        Secondly,
+        Minutely,
+        Hourly,
+        Daily,
+        Weekly,
+        Monthly,
+        Yearly,
+    }
     #[derive(Debug, Clone, Copy)]
     pub enum Until {
         Utc(super::Instant),
@@ -130,13 +141,18 @@ mod rule {
 }
 #[derive(Debug)]
 struct Rule {
+    #[cfg(collector_ranked_model)]
+    freq: rule::Freq,
+    #[cfg(collector_ranked_model)]
+    interval: u32,
     until: Option<rule::Until>,
     count: Option<u32>,
+    #[cfg(not(collector_ranked_model))]
     ticks: [i64; 3],
 }
 impl Rule {
     fn plain(&self) -> bool {
-        false
+        cfg!(collector_ranked_model)
     }
     fn product(&self, _: i64, _: (), p: period::Period) -> Option<Product> {
         Some(Product(p.start))
@@ -148,6 +164,7 @@ impl Product {
         std::iter::once(self.0)
     }
 }
+#[cfg(not(collector_ranked_model))]
 mod period {
     pub struct Period {
         pub start: i64,
@@ -174,8 +191,97 @@ mod period {
         }
     }
 }
+#[cfg(collector_ranked_model)]
+mod period {
+    use super::{
+        calendar::{DAY, END},
+        rule::Freq::*,
+        Rule as RRule,
+    };
+    impl RRule {
+        fn week(&self, _: i64) -> i64 {
+            unreachable!()
+        }
+    }
+    fn month(_: i64) -> i64 {
+        unreachable!()
+    }
+    fn month_start(_: i64) -> i64 {
+        unreachable!()
+    }
+    include!("grid.rs");
+}
 mod query {
     include!(env!("OCCURA_QUERY"));
+    // Unit stride makes the oracle a discrete interval, with no division,
+    // period loop or rank computation. A single hole costs at most one retry.
+    #[cfg(collector_ranked_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_ranked() {
+        let seed: i64 = kani::any();
+        let after: i64 = kani::any();
+        let hole: i64 = kani::any();
+        let count: u32 = kani::any();
+        let work: usize = kani::any();
+        kani::assume((0..END).contains(&seed) && (0..END).contains(&after));
+        kani::assume((-1..END).contains(&hole) && (1..=2147483647).contains(&count));
+        let s = Schedule {
+            basis: Basis::Utc,
+            start: Some(seed),
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: 1,
+                until: None,
+                count: Some(count),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let mut removed = BTreeSet::new();
+        if hole >= 0 {
+            removed.insert(hole);
+        }
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed,
+        };
+        let end = END.min(seed + i64::from(count));
+        let first = seed.max(after + 1);
+        let eligible = first + i64::from(first == hole);
+        let cost = usize::from(first < end) + usize::from(first == hole && eligible < end);
+        let expected = if work < cost {
+            Err(Error::BudgetExceeded)
+        } else if eligible < end {
+            Ok(Next::At(Instant(eligible)))
+        } else {
+            Ok(Next::Exhausted)
+        };
+        let answer = p.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(after < seed && cost == 1 && work == 1, "before seed");
+        kani::cover!(
+            first - seed > 2000000000 && cost == 2 && work == 2,
+            "distant retry"
+        );
+        kani::cover!(cost == 2 && work == 1, "retry underfunded");
+        kani::cover!(
+            first == hole && eligible == end && end < END && work == 1,
+            "last counted excluded"
+        );
+        kani::cover!(
+            first == hole && eligible == END && work == 1 && first < end,
+            "last civil excluded"
+        );
+        kani::cover!(
+            first - seed > 2147483647 && first < END && work == 0,
+            "past count"
+        );
+    }
+    #[cfg(not(collector_ranked_model))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_points() {
@@ -273,6 +379,7 @@ mod query {
     // Two local candidates inside a backward transition. Their UTC
     // images interleave, so emitting both before considering the second
     // group can return the wrong successor.
+    #[cfg(not(collector_ranked_model))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_fold() {
@@ -349,6 +456,7 @@ mod query {
 
     // One valid start, one nonexistent label, one valid successor.
     // COUNT=2. Only Skip should reach the third period.
+    #[cfg(not(collector_ranked_model))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_gap() {
@@ -471,6 +579,7 @@ mod query {
 
     // One repeated local label. UTC UNTIL can split its images.
     // A later RDATE survives even when the rule window is empty.
+    #[cfg(not(collector_ranked_model))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_until() {
@@ -547,6 +656,7 @@ mod query {
     }
 
     #[cfg(collector_page_model)]
+    #[cfg(not(collector_ranked_model))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_page() {

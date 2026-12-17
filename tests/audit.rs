@@ -1478,3 +1478,24 @@ fn distant_fixed_grids_keep_seed_phase_across_the_civil_era() {
         }
     }
 }
+
+#[test]
+fn distant_exclusion_debits_retry_only_while_count_remains() {
+    // Unix second 2,000,000,001 is excluded after a direct seek.
+    for (count, retries) in [(2000000002, false), (2000000003, true)] {
+        let fragment = format!(
+            "DTSTART:19700101T000000Z\nRRULE:FREQ=SECONDLY;COUNT={count}\nEXDATE:20330518T033321Z"
+        );
+        let schedule = Schedule::parse(&fragment).unwrap();
+        let plan = schedule.compile().unwrap();
+        let cursor = instant(2000000000);
+        assert_eq!(plan.next(cursor, 0), Err(Error::BudgetExceeded));
+        if retries {
+            assert_eq!(plan.next(cursor, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(cursor, 2), Ok(Next::At(instant(2000000002))));
+        } else {
+            assert_eq!(plan.next(cursor, 1), Ok(Next::Exhausted));
+        }
+        assert_eq!(plan.next(instant(2000000002), 0), Ok(Next::Exhausted));
+    }
+}
