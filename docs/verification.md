@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-520 core theorems, 785 generated theorems and their dependencies through
+522 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -102,6 +102,27 @@ requires correct date conversion. The fixture fixes interval one and
 Monday week start, with no COUNT or UNTIL. The production predicate
 ignores these parameters for this fixture. The Lean and Rust contracts
 are matched by inspection. Explicit selectors remain outside this check.
+
+[Clipping.scan_contract](../formal/Clipping.lean) lifts agreement with
+`DateSelection.test` on supported day indices to equality of the ordered
+day lists. `scan_expansion` carries this equality through the clock product
+and any finite prefix of periods, preserving all other rule fields.
+Agreement of the Rust predicate with the lookup model is a premise.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani month_intersection -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test reference monthly_intersection_over_gregorian_cycle
+```
+
+Kani checks the monthly Rust predicate with independently omitted or
+singleton BYMONTH, BYMONTHDAY and BYDAY, including signed ordinals.
+It allows any supported day index independently of the valid Gregorian
+label, and any anchor day number from 1 to 31. The expected predicate
+counts earlier and later days in the original month. The harness uses
+Rust month lengths and assumes the correspondence to Lean by inspection.
+The public range test covers one multi-value intersection from 2000
+through 2399 using Chrono to enumerate months and weekdays. Arbitrary
+selector lists and other frequencies remain outside this Kani check.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions

@@ -868,3 +868,72 @@ fn rule_bind() {
         "lost date selector"
     );
 }
+
+// Check the intersection independently of Gregorian decoding. A candidate
+// has any valid month label and an arbitrary weekday. A year label is
+// needed only to obtain the February length.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn month_intersection() {
+    let year = i32::from(kani::any::<u16>());
+    let month: u8 = kani::any();
+    kani::assume((1..=9999).contains(&year) && (1..=12).contains(&month));
+    let len = days_in_month(year, month).unwrap();
+    let d: u8 = kani::any();
+    kani::assume(d >= 1 && d <= len);
+    let day = i64::from(kani::any::<u32>());
+    kani::assume(day < 3652059);
+    let b = Date {
+        y: year,
+        m: month,
+        d,
+        day,
+    };
+    let seed: u8 = kani::any();
+    kani::assume((1..=31).contains(&seed));
+    let a = Date { d: seed, ..b };
+    let mut r = RRule::plain_grid(Monthly, 1, 0);
+    let m: i8 = kani::any();
+    let p: i8 = kani::any();
+    let w: i8 = kani::any();
+    let n: i8 = kani::any();
+    kani::assume((0..=12).contains(&m) && (-31..=31).contains(&p));
+    kani::assume((-1..=6).contains(&w) && (-53..=53).contains(&n));
+    if m != 0 {
+        r.months.push(m);
+    }
+    if p != 0 {
+        r.days.push(p);
+    }
+    if w >= 0 {
+        r.weekdays.push((n, w));
+    }
+
+    let before = i16::from(d) - 1;
+    let after = i16::from(len - d);
+    let signed = |x: i8, left: i16, right: i16| {
+        x == 0 || i16::from(x) == left + 1 || i16::from(x) == -(right + 1)
+    };
+    let expected = (m == 0 || m as u8 == month)
+        && signed(p, before, after)
+        && if w < 0 {
+            p != 0 || seed == d
+        } else {
+            i64::from(w) == day % 7 && signed(n, before / 7, after / 7)
+        };
+    assert!(r.selects(a, b) == expected);
+    kani::cover!(
+        expected && m == 2 && d == 29 && p == -1 && n == 5 && w >= 0,
+        "leap fifth"
+    );
+    kani::cover!(expected && p == 1 && n == -5 && w >= 0, "reverse fifth");
+    kani::cover!(
+        !expected && p == -1 && after == 0 && w >= 0 && n == 1,
+        "weekday veto"
+    );
+    kani::cover!(
+        !expected && p == 0 && w < 0 && seed != d && m == 0,
+        "inherited day"
+    );
+}

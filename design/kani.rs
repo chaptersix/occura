@@ -553,6 +553,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 "secondly_product"
                     | "product_presence"
                     | "product_block"
+                    | "month_intersection"
                     | "subday_product"
                     | "collector_filtered"
                     | "collector_minute"
@@ -1176,6 +1177,23 @@ fn product_block() {
             ("all days rejected", "SATISFIED"),
             ("skip middle day", "SATISFIED"),
             ("last clock slot", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn month_intersection() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "month_intersection",
+        &[
+            ("r.selects(a, b) == expected", "SUCCESS"),
+            ("leap fifth", "SATISFIED"),
+            ("reverse fifth", "SATISFIED"),
+            ("weekday veto", "SATISFIED"),
+            ("inherited day", "SATISFIED"),
         ],
     );
 }
