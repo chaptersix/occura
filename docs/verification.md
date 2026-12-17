@@ -202,6 +202,37 @@ date predicate RRule::selects separately passes a closure to Iterator::any
 that capture cannot lower. The mapping from these Kani assertions to
 Fields.choose is manual. A composed proof remains open.
 
+### Rust period indexing
+
+Use the same Kani setup with `cargo kani --harness product_`.
+The [two harnesses](../src/recurrence/period.rs) check different domains.
+
+* product_field_decode checks Field::take against the quotient and
+  remainder in Product.decode. It covers the first and last 256 ranks
+  of the maximum product, Field::One and every nonempty prefix of a
+  symbolic 60-byte array. The all-ranks symbolic check for variable
+  widths was interrupted before a verdict. The Z3 backend also failed
+  during CBMC translation. Run the separate exhaustive Rust test below
+  to check all 31,622,400 ranks at each width with one distinct-value
+  array against nested iteration. This is test evidence only.
+* product_annual_rank calls Product::at at a symbolic rank in a
+  366 × 24 × 60 × 60 product. It reads the expected entries directly
+  using Product.decode's projections. Only the selected entries need
+  valid civil values. The check compares the resulting timestamp with
+  Axes.tick's arithmetic and checks the supported civil range. Covers
+  exercise both rank endpoints and both civil extremes. The maximum
+  rank paired with the maximum timestamp is synthetic because year
+  9999 has 365 days. The [public tests](../tests/periods.rs) separately
+  exercise dense rules from leap year 9996 through exhaustion in 9999.
+
+```sh
+cargo test --locked --lib --release every_product_rank_and_width -- --ignored
+```
+
+Both checks use particular storage layouts. General Product::at shapes,
+the caller's rank bounds, position selection and machine-checked linkage
+of these assertions to Lean remain open.
+
 ## What we assume from dependencies
 
 Use the documented contracts of Rust core, alloc and std and of external

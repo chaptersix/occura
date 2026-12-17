@@ -262,3 +262,86 @@ fn field_selection() {
     kani::cover!(matches!(output, Some(Field::Many(_))));
     kani::cover!(len == 0 && expand);
 }
+
+#[cfg(kani)]
+#[kani::proof]
+fn product_field_decode() {
+    // A digit of Product.decode. Check both representations, including
+    // a one-element slice, independently of the caller's rank arithmetic.
+    let data: [u8; 60] = kani::any();
+    let n = usize::from(kani::any::<u8>());
+    kani::assume((1..=60).contains(&n));
+    let delta = usize::from(kani::any::<u8>());
+    let rank = if kani::any() {
+        delta
+    } else {
+        31_622_399 - delta
+    };
+    let mut remaining = rank;
+    let actual = Field::Many(&data[..n]).take(&mut remaining);
+    assert_eq!(remaining, rank / n);
+    assert_eq!(actual, i64::from(data[rank % n]));
+    let mut single = rank;
+    assert_eq!(Field::One(data[0]).take(&mut single), i64::from(data[0]));
+    assert_eq!(single, rank);
+    kani::cover!(rank == 31_622_399 && n == 60);
+    kani::cover!(rank == 0 && n == 1);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn product_annual_rank() {
+    // Use the projections in Product.decode on an arbitrary rank.
+    // Only the selected entries need to satisfy the civil bounds.
+    let rank: usize = kani::any();
+    kani::assume(rank < 31_622_400);
+    let days = kani::vec::exact_vec::<i64, 366>();
+    let hours: [u8; 24] = kani::any();
+    let minutes: [u8; 60] = kani::any();
+    let seconds: [u8; 60] = kani::any();
+    let day = days[rank / 60 / 60 / 24];
+    let hour = hours[rank / 60 / 60 % 24];
+    let minute = minutes[rank / 60 % 60];
+    let second = seconds[rank % 60];
+    kani::assume((0..3_652_059).contains(&day));
+    kani::assume(hour < 24 && minute < 60 && second < 60);
+    let product = Product {
+        days,
+        hours: Field::Many(&hours),
+        minutes: Field::Many(&minutes),
+        seconds: Field::Many(&seconds),
+        positions: Vec::new(),
+        size: 31_622_400,
+    };
+    let actual = product.at(rank);
+    let expected =
+        day * 86400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);
+    assert_eq!(actual, expected);
+    assert!((0..315_537_897_600).contains(&actual));
+    kani::cover!(rank == 31_622_399 && actual == 315_537_897_599);
+    kani::cover!(rank == 0 && actual == 0);
+}
+
+#[test]
+#[ignore = "exhaustive product digit scan, run in release mode"]
+fn every_product_rank_and_width() {
+    let values: [u8; 60] = core::array::from_fn(|i| (59 - i) as u8);
+    for n in 1..=60 {
+        let field = Field::Many(&values[..n]);
+        let mut rank = 0;
+        for group in 0.. {
+            for &value in &values[..n] {
+                let mut remaining = rank;
+                assert_eq!(field.take(&mut remaining), i64::from(value));
+                assert_eq!(remaining, group);
+                rank += 1;
+                if rank == 31_622_400 {
+                    break;
+                }
+            }
+            if rank == 31_622_400 {
+                break;
+            }
+        }
+    }
+}

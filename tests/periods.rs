@@ -436,3 +436,21 @@ fn first_and_last_clock_positions_in_partial_weeks() {
         check(&seed, &rule, &[&seed, "99991231T213045Z"]);
     }
 }
+
+#[test]
+fn dense_annual_product_at_end_of_era() {
+    let all = |n| (0..n).map(|i| format!("{i}")).collect::<Vec<_>>().join(",");
+    let rule = format!(
+        "DTSTART:99960101T000000Z\nRRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={};BYSETPOS=1,-1",
+        all(24), all(60), all(60)
+    );
+    let schedule = Schedule::parse(&rule).unwrap();
+    let plan = schedule.compile().unwrap();
+    for year in 9996..=9999 {
+        let start = t(&format!("{year}0101T000000Z"));
+        let last = t(&format!("{year}1231T235959Z"));
+        assert_eq!(plan.next(start, 4), Ok(Next::At(last)));
+        assert_eq!(plan.matches(last, 4), Ok(true));
+    }
+    assert_eq!(plan.next(t("99991231T235959Z"), 4), Ok(Next::Exhausted));
+}
