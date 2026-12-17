@@ -2,6 +2,8 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 mod calendar;
+#[cfg(all(kani, occura_small_set))]
+mod civil_oracle;
 mod period;
 mod rule;
 pub use calendar::Instant;

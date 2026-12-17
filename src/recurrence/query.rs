@@ -451,7 +451,11 @@ fn civil_compile() {
 
 #[cfg(all(kani, occura_small_set))]
 fn civil_case<const COMPILE: bool>() {
-    use super::{rule::Freq, Gap, Overlap, RRule, Transition};
+    use super::{
+        civil_oracle::{decision, policies, Decision},
+        rule::Freq,
+        RRule, Transition,
+    };
     let at = 3600;
     let width = 1800;
     let seed = 1800;
@@ -467,13 +471,7 @@ fn civil_case<const COMPILE: bool>() {
         offset: new as i32,
     }];
     let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
-    let (gap, overlap) = match mode {
-        0 => (Gap::Skip, Overlap::Skip),
-        1 => (Gap::ShiftBackward, Overlap::Earlier),
-        2 => (Gap::ShiftForward, Overlap::Later),
-        3 => (Gap::Transition, Overlap::Both),
-        _ => (Gap::Error, Overlap::Error),
-    };
+    let (gap, overlap) = policies(mode);
     let mut rule = RRule::plain_grid(Freq::Secondly, 1, 0);
     rule.until = Some(Until::Floating(if included { local } else { local - 1 }));
     let extra = at + width;
@@ -513,21 +511,12 @@ fn civil_case<const COMPILE: bool>() {
         kani::cover!(!fold && mode == 4, "gap plan");
         return;
     }
-    // The earlier inverse precedes the window. The transition itself
-    // remains visible only when querying the first missing label.
-    let visible = mode == 2 || (mode == 3 && (fold || local == at));
-    let expected = if work < 1 + usize::from(included) {
-        Err(Error::BudgetExceeded)
-    } else if included && mode == 4 {
-        Err(if fold {
-            Error::RepeatedTime
-        } else {
-            Error::MissingTime
-        })
-    } else if included && visible {
-        Ok(Next::At(Instant(local)))
-    } else {
-        Ok(Next::At(Instant(extra)))
+    let expected = match decision(fold, included, mode, work.min(2), local == at) {
+        Decision::Budget => Err(Error::BudgetExceeded),
+        Decision::Missing => Err(Error::MissingTime),
+        Decision::Repeated => Err(Error::RepeatedTime),
+        Decision::Candidate => Ok(Next::At(Instant(local))),
+        Decision::Addition => Ok(Next::At(Instant(extra))),
     };
     let answer = plan.next(Instant(local - 1), work);
     assert!(answer == expected);

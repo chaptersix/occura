@@ -8,6 +8,73 @@ use std::{
     process::Command,
 };
 
+use occura::recurrence::{Gap, Overlap};
+#[path = "../src/recurrence/civil_oracle.rs"]
+mod civil_oracle;
+
+// Translate only the finite result alphabet. All decisions come from the
+// same Rust functions called by the Kani harness, with work capped at two.
+fn civil_certificate() -> String {
+    use civil_oracle::{decision, policies, Decision};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import BudgetQuery\nnamespace Occura.CivilCertificate\nopen BudgetQuery Work\n",
+    );
+    for mode in 0..=4 {
+        let (gap, overlap) = policies(mode);
+        let gap = match gap {
+            Gap::Skip => "skip",
+            Gap::ShiftForward => "forward",
+            Gap::ShiftBackward => "backward",
+            Gap::Transition => "boundary",
+            Gap::Error => "reject",
+        };
+        let overlap = match overlap {
+            Overlap::Skip => "skip",
+            Overlap::Earlier => "earlier",
+            Overlap::Later => "later",
+            Overlap::Both => "both",
+            Overlap::Error => "reject",
+        };
+        writeln!(
+            proof,
+            "theorem mode_{mode} : civilMode {mode} = (.{gap}, .{overlap}) := by rfl"
+        )
+        .unwrap();
+        for fold in [false, true] {
+            for included in [false, true] {
+                for boundary in [false, true] {
+                    for work in 0..=2 {
+                        let expected = match decision(fold, included, mode, work, boundary) {
+                            Decision::Budget => ".budget",
+                            Decision::Missing => ".failure .missing",
+                            Decision::Repeated => ".failure .repeated",
+                            Decision::Candidate => ".done [x]",
+                            Decision::Addition => ".done [t + width]",
+                        };
+                        let relation = if boundary { "=" } else { "≠" };
+                        let budget = if work == 2 {
+                            "2 ≤ w".to_string()
+                        } else {
+                            format!("w = {work}")
+                        };
+                        writeln!(proof,
+                            "theorem case_{mode}_{fold}_{included}_{boundary}_{work} (t width x : Int) (w : Nat)
+    (_label : x {relation} t) (_budget : {budget}) :
+    civilOracle {fold} {included} {mode} w t width x = {expected} := by
+  unfold civilOracle
+  grind").unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem case_").count(), 120);
+    assert_eq!(proof.matches("theorem mode_").count(), 5);
+    proof.push_str("end Occura.CivilCertificate\n");
+    proof
+}
+
 #[test]
 #[ignore = "requires the Lean toolchain pinned in formal/"]
 fn check_proofs() {
@@ -70,11 +137,19 @@ fn check_proofs() {
         "BudgetQuery",
         "Seek",
         "Ranked",
+        "CivilCertificate",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
         let file = format!("{m}.lean");
+        let root = if m == "CivilCertificate" {
+            fs::write(out.join(&file), civil_certificate()).unwrap();
+            &out
+        } else {
+            &formal
+        };
         assert!(tool("lean")
+            .current_dir(root)
             .args(["-DwarningAsError=true", "-o"])
             .arg(out.join(format!("{m}.olean")))
             .arg(&file)
@@ -83,7 +158,7 @@ fn check_proofs() {
             .success());
         // Core files use a single fully qualified namespace and one
         // top-level 'theorem NAME' header per proof.
-        let source = fs::read_to_string(formal.join(file)).unwrap();
+        let source = fs::read_to_string(root.join(file)).unwrap();
         let mut ns = "";
         for line in source.lines().map(str::trim) {
             if let Some(name) = line.strip_prefix("namespace ") {
@@ -97,7 +172,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 419);
+    assert!(expected.len() >= 544);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

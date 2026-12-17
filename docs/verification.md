@@ -31,9 +31,10 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
+The [Rust audit](../design/proof_audit.rs) compiles 43 core modules and one generated module with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-419 named theorems and their dependencies through leanexport to con-ron
+419 core theorems, 125 generated theorems and their dependencies through
+leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -487,11 +488,25 @@ expected outcome from the budgeted loop, relevance observer and isolated
 transition model. It allows arbitrary positive widths satisfying the
 civil bounds and any suffix with guards after the queried label. It
 assumes one preloaded addition, a singleton first period at the query
-lower bound and no exclusions. The Rust formula and mode mapping are
-transcribed manually. Parsing, general transitions and machine-checked
-correspondence to Lean remain open. The [native test](../tests/audit.rs)
-parses each case, uses the
-real set and calendar, and compares 72,000 queries with an independent
+lower bound and no exclusions.
+
+The [Rust audit](../design/proof_audit.rs) calls the [same oracle](../src/recurrence/civil_oracle.rs)
+as the Kani harness. It writes `design/target/proofs/CivilCertificate.lean`
+and checks five policy pairs and 120 decision cases against `civilMode`
+and `civilOracle`. The cases cover both transition directions, both
+inclusion choices, five modes, equality or inequality with the transition
+instant, and zero, one or at least two work units. Only the oracle input
+is capped at two. The collector receives the full symbolic budget. Lean
+checks the last class for every budget of two or more, with symbolic
+transition times, widths and local labels.
+
+This finite check relies on the Rust generator, the translation of enum
+variants and timestamps, and consistent execution of the oracle in the
+host build and Kani. The proof audit runs in CI. Kani remains manual.
+Parsing, general transitions and a composed Rust execution proof remain
+open. The [native test](../tests/audit.rs)
+parses each case, uses the real set and calendar, and compares 72,000
+queries with an independent
 clock inversion at the exact budget and one unit below it.
 
 ### Collector model
