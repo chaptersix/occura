@@ -345,3 +345,40 @@ fn every_product_rank_and_width() {
         }
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn positioned_product_iteration() {
+    // The builder supplies sorted distinct ranks. Check the iterator's
+    // fallback and length contract separately from that normalization.
+    let mut positions = Vec::new();
+    let mask: u8 = kani::any();
+    kani::assume(mask < 8);
+    let specified: bool = kani::any();
+    kani::assume(specified || mask == 0);
+    for i in 0..3 {
+        if mask & (1 << i) != 0 {
+            positions.push(i);
+        }
+    }
+    let size = if specified { positions.len() } else { 3 };
+    let product = Product {
+        days: Vec::from([0]),
+        hours: Field::One(0),
+        minutes: Field::One(0),
+        seconds: Field::Many(&[2, 17, 59]),
+        positions,
+        size,
+    };
+    let mut stream = product.iter();
+    for (bit, expected) in [(1, 2), (2, 17), (4, 59)] {
+        if !specified || mask & bit != 0 {
+            assert_eq!(stream.next(), Some(expected));
+        }
+    }
+    assert_eq!(stream.next(), None);
+    kani::cover!(specified && mask == 0);
+    kani::cover!(!specified);
+    kani::cover!(mask == 5);
+}

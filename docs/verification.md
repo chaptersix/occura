@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-five core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-six core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-229 named theorems and their dependencies through leanexport to con-ron
+234 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -232,6 +232,23 @@ cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 Both checks use particular storage layouts. General Product::at shapes,
 the caller's rank bounds, position selection and machine-checked linkage
 of these assertions to Lean remain open.
+
+### Signed position selection
+
+[Positions](../formal/Positions.lean) proves that converting each signed
+position to an index and dropping invalid indices gives the same ordered
+list as testing every candidate against the reference definition. The
+contract for sorting and deduplication requires strict order and unchanged
+membership. Every resulting rank is in bounds. An omitted selector iterates
+the whole period. A supplied selector with no in-range ranks yields an
+empty list. The proof composes with Clipping for each complete period.
+
+Run `cargo kani --harness positioned_product_iteration` to check the Rust
+iterator over all subsets of three fixed candidates plus the omitted
+selector case. The harness supplies the normalized ranks and iterator
+length. Rust construction of those inputs and arbitrary-sized iteration
+remain open. [Public tests](../tests/periods.rs) check signed aliases,
+empty February selections and COUNT across periods.
 
 ## What we assume from dependencies
 

@@ -454,3 +454,29 @@ fn dense_annual_product_at_end_of_era() {
     }
     assert_eq!(plan.next(t("99991231T235959Z"), 4), Ok(Next::Exhausted));
 }
+
+#[test]
+fn position_aliases_and_periods_without_valid_ranks() {
+    // In January and March both signed positions select the middle
+    // date. February has only one candidate, so neither applies.
+    check(
+        "20250130T090000Z",
+        "FREQ=MONTHLY;BYMONTHDAY=1,30,31;BYSETPOS=-2,2,2;COUNT=4",
+        &[
+            "20250130T090000Z",
+            "20250330T090000Z",
+            "20250401T090000Z",
+            "20250430T090000Z",
+        ],
+    );
+    check(
+        "20250101T090000Z",
+        "FREQ=MONTHLY;BYMONTHDAY=1,30,31;COUNT=4",
+        &[
+            "20250101T090000Z",
+            "20250130T090000Z",
+            "20250131T090000Z",
+            "20250201T090000Z",
+        ],
+    );
+}
