@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-511 core theorems, 785 generated theorems and their dependencies through
+513 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1859,9 +1859,21 @@ a negative rank. This is Occura's validation policy for the mismatch
 case left undefined by RFC 5545 §3.8.5.3. It assumes normalized ranks,
 clean clock axes, a nonnegative seed and a positive interval.
 
+`Positions.dispatch` proves both membership paths using the stored ranks
+and iteration length. If the stored vector is empty, binary search sees
+either the full ordered product or zero slots. In particular, a supplied
+selector whose positions all miss cannot accept a start. Otherwise the
+iterator tests equality on selected ranks. `Positions.first_membership`
+composes this decision with collection and clock decoding for a supplied
+first-period table. It assumes correct axis selection, ordering, bounds,
+rank resolution, normalization, slot reads and the binary search contract.
+The Rust dispatch and iterator contracts are manually modeled. The proof
+starts with a table and does not establish when Rust returns `None`.
+
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani position_membership -- --ignored
 cargo test --locked --test periods weekly_start_rank_in_full_period
+cargo test --locked --lib first_period_membership_across_signed_boundaries
 ```
 
 Kani checks both branches of Rust `Product::contains` for any i64 seed,
@@ -1869,7 +1881,9 @@ all subsets of three slots and omitted BYSETPOS. It supplies normalized
 ranks and stubs `at` with the ordered slots 2, 17 and 59. The public
 parser test checks 105,791 weekly cases with all seven week starts,
 all nonempty weekday masks, every start weekday and either no position
-or a single signed position of magnitude 1 through 8. General Rust
+or a single signed position of magnitude 1 through 8. A native test probes
+every slot and its following second in products spanning the 366- and
+732-slot boundaries, including all legal signed positions together. General Rust
 product construction and membership correspondence remain open.
 
 #### DTSTART search without BYSETPOS

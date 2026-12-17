@@ -304,4 +304,56 @@ theorem lookup_bounds (n : Nat) (ps : List Int) (out : List Nat × Nat)
     refine ⟨fun h => by simpa [h] using hi, safe n ps out.1 ok.1 _ ?_⟩
     exact List.mem_map.mpr ⟨i,List.mem_range.mpr hi,rfl⟩
 
+/-- Search receives the iterator length. For an explicit empty selection
+    this is zero even if the underlying product is nonempty. -/
+def binaryContract (search : Nat → (Nat → Int) → Int → Bool) :=
+  ∀ n f seed cut hit, n ≤ 31622400 →
+    trace ((List.range n).map f) seed cut hit → search n f seed = hit
+
+def contains (search : Nat → (Nat → Int) → Int → Bool)
+    (out : List Nat × Nat) (f : Nat → Int) (seed : Int) : Bool :=
+  if out.1.isEmpty then search out.2 f seed
+  else (List.range out.2).any fun i => f (out.1[i]?.getD i) == seed
+
+theorem dispatch (search : Nat → (Nat → Int) → Int → Bool) (binary : binaryContract search)
+    (n : Nat) (cap : n ≤ 31622400) (ps : List Int) (out : List Nat × Nat)
+    (ok : collectionOK n ps out) (f : Nat → Int)
+    (ord : ((List.range n).map f).Pairwise (· < ·)) (seed : Int) :
+    contains search out f seed = true ↔ synchronized seed ps ((List.range n).map f) := by
+  rw [← sync_iff, ← collection_reads n ps out ok f]
+  unfold contains
+  split
+  · rename_i empty
+    have e := List.isEmpty_iff.mp empty
+    have size : out.2 = n ∨ out.2 = 0 := by
+      rw [ok.2,e]
+      split <;> simp
+    have sorted : ((List.range out.2).map f).Pairwise (· < ·) := by
+      rcases size with h | h
+      · rwa [h]
+      · simp [h]
+    obtain ⟨cut,hit,tr⟩ := trace_exists _ seed sorted
+    rw [binary out.2 f seed cut hit (by omega) tr,tr.2.2.1]
+    simp [e]
+  · simp [List.any_eq_true]
+
+theorem first_membership (search : Nat → (Nat → Int) → Int → Bool)
+    (binary : binaryContract search)
+    (a : Axes.Table) (read : Nat → Axes.Reads) (run : Nat → Axes.Reads → Int)
+    (reads : Axes.clockContract a read) (caller : Axes.callerContract a run)
+    (r : Selectors) (seed step : Int) (ps : List Int)
+    (ord : Axes.ordered a) (bd : Axes.bounded a)
+    (sel : Axes.Selected a r seed (bounds r seed step 0).1 (bounds r seed step 0).2)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60)
+    (resolve : Nat → Int → Option Nat) (normalize : List Nat → List Nat)
+    (h : ∀ p ∈ ps, rankContract (Product.size a.p) p (resolve (Product.size a.p) p))
+    (std : ∀ xs, (normalize xs).Pairwise (· < ·) ∧ ∀ i, i ∈ normalize xs ↔ i ∈ xs) :
+    contains search (collectPositions (Product.size a.p) ps resolve normalize)
+      (fun i => run i (read i)) seed = true ↔ synchronized seed ps (period r seed step 0) := by
+  have full := (Axes.composed_period a read run reads caller r seed step 0 ps ord bd sel nd nh nm ns).1
+  rw [← full]
+  exact dispatch search binary _ (Product.capacity a.p nd nh nm ns).1 ps _
+    (collection _ ps resolve normalize h std) _ (by rw [full]; exact Candidates.strict _ _ _ _) seed
+
 end Occura.Positions

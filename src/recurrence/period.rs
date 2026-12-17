@@ -1134,3 +1134,33 @@ fn sort_pair<T: Ord>(xs: &mut [T]) {
         xs.swap(0, 1);
     }
 }
+
+#[test]
+fn first_period_membership_across_signed_boundaries() {
+    // Enumerate independently of the product decoder. Each date contributes
+    // three slots, so the two groups of 366 meet at exactly 244 days.
+    let all: Vec<i16> = (-366..=-1).chain(1..=366).collect();
+    for days in [1, 121, 122, 123, 243, 244, 245, 366] {
+        let slots: Vec<i64> = (0..days)
+            .flat_map(|d| [2, 17, 59].map(|s| d * DAY + s))
+            .collect();
+        for ps in [&[][..], &[-366, 366], &[1, -1, 2, -2], &all] {
+            let (positions, size) = collect_positions(slots.len(), ps);
+            let product = Product {
+                days: (0..days).collect(),
+                hours: Field::One(0),
+                minutes: Field::One(0),
+                seconds: Field::Many(&[2, 17, 59]),
+                positions,
+                size,
+            };
+            for (i, &seed) in slots.iter().enumerate() {
+                let expected = ps.is_empty()
+                    || ps.contains(&(i as i16 + 1))
+                    || ps.contains(&(i as i16 - slots.len() as i16));
+                assert_eq!(product.contains(seed), expected, "{days} days, {i}, {ps:?}");
+                assert!(!product.contains(seed + 1));
+            }
+        }
+    }
+}
