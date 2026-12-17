@@ -713,3 +713,55 @@ fn subday_product() {
     kani::cover!(freq == Hourly && t == 82800 && seed == 3599, "seed minute");
     kani::cover!(freq == Daily && t == 0 && seed == 86399, "seed hour");
 }
+
+// Supply the ordered slot contract independently of mixed-radix indexing.
+#[cfg(all(kani, occura_small_set))]
+impl Product<'_> {
+    fn three_slots(&self, i: usize) -> i64 {
+        [2, 17, 59][i]
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(Product::at, Product::three_slots)]
+#[kani::unwind(5)]
+fn position_membership() {
+    let mask: u8 = kani::any();
+    kani::assume(mask < 8);
+    let specified: bool = kani::any();
+    kani::assume(specified || mask == 0);
+    let mut positions = alloc::vec![0usize; 3];
+    let mut used = 0;
+    for i in 0..3 {
+        if mask & (1 << i) != 0 {
+            positions[used] = i;
+            used += 1;
+        }
+    }
+    positions.truncate(used);
+    let product = Product {
+        days: Vec::from([0]),
+        hours: Field::One(0),
+        minutes: Field::One(0),
+        seconds: Field::Many(&[2, 17, 59]),
+        positions,
+        size: if specified { used } else { 3 },
+    };
+    // DTSTART may also fall between candidates. Check both membership
+    // paths against full-period ranks, including an empty explicit selection.
+    let seed: i64 = kani::any();
+    let expected = match seed {
+        2 => !specified || mask & 1 != 0,
+        17 => !specified || mask & 2 != 0,
+        59 => !specified || mask & 4 != 0,
+        _ => false,
+    };
+    let synchronized = product.contains(seed);
+    assert!(synchronized == expected);
+    kani::cover!(synchronized && mask == 2, "middle rank accepted");
+    kani::cover!(
+        !synchronized && seed == 17 && mask == 5,
+        "middle rank excluded"
+    );
+}

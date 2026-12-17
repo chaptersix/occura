@@ -112,4 +112,47 @@ theorem assembled (n : Nat) (ps : List Int) (resolve : Int → Option Nat)
     ranks n ps stored = Periods.enumerate n ps 0 n (fun _ => false) :=
   same_ranks n ps stored ⟨strict,fun i => (preserve i).trans (collected n ps resolve contract i)⟩
 
+/-- Occura's synchronization requirement (§3.8.5.3 leaves mismatch undefined).
+    Count candidates on each side of DTSTART in the complete local period.
+    No query cutoff, exclusion or time-zone resolution enters this decision. -/
+def synchronized (seed : Int) (ps slots : List Int) : Prop :=
+  ∃ earlier later : List Int, slots = earlier ++ seed :: later ∧
+    (ps = [] ∨ ((earlier.length : Int) + 1) ∈ ps ∨ -((later.length : Int) + 1) ∈ ps)
+
+theorem sync_iff (seed : Int) (ps slots : List Int) :
+    seed ∈ Denotation.select ps slots ↔ synchronized seed ps slots := by
+  rw [Denotation.selected]
+  constructor
+  · rintro ⟨i,hit,hp⟩
+    obtain ⟨hi,eq⟩ := List.getElem?_eq_some_iff.mp hit
+    have split := List.take_append_drop i slots
+    rw [List.drop_eq_getElem_cons hi,eq] at split
+    refine ⟨_,_,split.symm,?_⟩
+    rw [List.length_take_of_le (by omega),List.length_drop]
+    rcases hp with h | ⟨p,h,hp⟩
+    · exact Or.inl h
+    unfold Periods.selects at hp
+    rcases hp with h₁ | h₂
+    · exact Or.inr (Or.inl (h₁ ▸ h))
+    · right; right
+      rw [show -(((slots.length - (i + 1) : Nat) : Int) + 1) = p by omega]
+      exact h
+  · rintro ⟨a,b,rfl,h⟩
+    refine ⟨a.length,by rw [List.getElem?_append_right (by omega)]; simp,?_⟩
+    rcases h with h | h | h
+    · exact Or.inl h
+    · exact Or.inr ⟨_,h,Or.inl rfl⟩
+    · exact Or.inr ⟨_,h,Or.inr (by simp; omega)⟩
+
+theorem sync_indexed (r : Selectors) (seed step : Int)
+    (hs : 0 ≤ seed) (hp : 0 < step)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60)
+    (ps : List Int) (stored : List Nat)
+    (ok : normalized (Clipping.indexed r seed step 0).length ps stored) :
+    let xs := Clipping.indexed r seed step 0
+    seed ∈ (ranks xs.length ps stored).filterMap (fun j => xs[j]?) ↔
+      synchronized seed ps (period r seed step 0) := by
+  dsimp only
+  rw [positioned r seed step 0 hs hp hours minutes seconds ps stored ok, sync_iff]
+
 end Occura.Positions

@@ -955,3 +955,18 @@ fn rule_bind() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn position_membership() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "position_membership",
+        &[
+            ("synchronized == expected", "SUCCESS"),
+            ("middle rank accepted", "SATISFIED"),
+            ("middle rank excluded", "SATISFIED"),
+        ],
+    );
+}

@@ -783,3 +783,46 @@ fn recur_binding_matrix() {
         }
     }
 }
+
+#[test]
+fn weekly_start_rank_in_full_period() {
+    // 2024-01-01 was Monday. Count selected weekdays before and after
+    // the start, independently of which civil week contains January 1.
+    let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    for (wkst, name) in names.iter().enumerate() {
+        for mask in 1..128u8 {
+            let selected = |day: usize| mask & (1 << day) != 0;
+            let days = (0..7)
+                .filter(|&d| selected(d))
+                .map(|d| names[d])
+                .collect::<Vec<_>>()
+                .join(",");
+            for start in 0..7 {
+                let order = |d: usize| (d + 7 - wkst) % 7;
+                let count = |before: bool| {
+                    (0..7)
+                        .filter(|&d| {
+                            selected(d) && d != start && (order(d) < order(start)) == before
+                        })
+                        .count() as i32
+                };
+                let positive = count(true) + 1;
+                let negative = -count(false) - 1;
+                for p in -8..=8 {
+                    let suffix = if p == 0 {
+                        String::new()
+                    } else {
+                        format!(";BYSETPOS={p}")
+                    };
+                    let source = format!("DTSTART:2024010{}T120000Z\nRRULE:FREQ=WEEKLY;WKST={name};BYDAY={days}{suffix}", start+1);
+                    let accepted = selected(start) && (p == 0 || p == positive || p == negative);
+                    assert_eq!(
+                        Schedule::parse(&source).err(),
+                        (!accepted).then_some(Error::Invalid("DTSTART does not match rule")),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}

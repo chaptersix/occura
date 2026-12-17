@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-495 core theorems, 785 generated theorems and their dependencies through
+497 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1761,6 +1761,26 @@ selector case. The harness supplies the normalized ranks and iterator
 length. Rust construction of those inputs and arbitrary-sized iteration
 remain open. [Public tests](../tests/periods.rs) check signed aliases,
 empty February selections and COUNT across periods.
+
+`Positions.sync_indexed` proves that membership in the indexed first
+period is equivalent to finding DTSTART in the complete civil period
+and counting candidates before it for a positive rank or after it for
+a negative rank. This is Occura's validation policy for the mismatch
+case left undefined by RFC 5545 §3.8.5.3. It assumes normalized ranks,
+clean clock axes, a nonnegative seed and a positive interval.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani position_membership -- --ignored
+cargo test --locked --test periods weekly_start_rank_in_full_period
+```
+
+Kani checks both branches of Rust `Product::contains` for any i64 seed,
+all subsets of three slots and omitted BYSETPOS. It supplies normalized
+ranks and stubs `at` with the ordered slots 2, 17 and 59. The public
+parser test checks 105,791 weekly cases with all seven week starts,
+all nonempty weekday masks, every start weekday and either no position
+or a single signed position of magnitude 1 through 8. General Rust
+product construction and membership correspondence remain open.
 
 ## What we assume from dependencies
 
