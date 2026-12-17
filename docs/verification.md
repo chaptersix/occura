@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-265 named theorems and their dependencies through leanexport to con-ron
+271 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -146,9 +146,15 @@ and gives the exact remaining budget threshold after additions. Below
 that threshold the outcome is a budget error. At or above it the retained
 ticks equal the capped window of full evaluation. This assumes the civil
 domain end as the local stop, a valid projection bound and an observer
-returning complete successful rule images including any UNTIL filtering.
-It does not cover hidden images, an earlier civil stop, seeking or Rust
-control flow. The [March boundary test](../tests/audit.rs) distinguishes
+returning successful rule images including any UNTIL filtering. The
+observer can hide entire groups outside the live interval if it preserves
+quota consumption. `counted_table` derives that property for COUNT rules
+using the transition table model and proves equality to capped full
+evaluation when every positioned candidate resolves successfully. This
+assumes integer seconds, valid separated transitions, correct offset
+bounds and an observation lower bound at or before the window start.
+Earlier civil stops, seeking, range and policy errors and Rust control
+flow remain open. The [March boundary test](../tests/audit.rs) distinguishes
 entering a period from reaching its first eligible candidate.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition

@@ -59,13 +59,81 @@ theorem next_tick (c : Context) (r : Rule) (xs : List Int) (x : Int) (n : Nat)
     | some t => simp [h] at last; simp [full,h] at ok; omega
   rfl
 
-/-- The observer supplies complete successful images here. A hidden
-    successful image may require a separate clipping argument. -/
+/-- The observer may suppress a whole group outside the live interval,
+    retaining its contribution to the quota. -/
+def observes (c : Context) (upper x : Int) (xs : List Int) :=
+  ∃ ys, c.observe upper x = .ok (!xs.isEmpty,ys) ∧
+    (ys = xs ∨ (ys = [] ∧ ∀ t ∈ xs, c.lo ≤ t → upper ≤ t))
+
+theorem isolated (c : Context) (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper t a b x : Int) (xs : List Int) (low : lower ≤ c.lo)
+    (impl : c.observe upper x = Relevance.observe g f lower upper t a b x)
+    (ok : Resolution.resolve g f t a b x = .ok xs) :
+    observes c upper x xs := by
+  unfold observes
+  rw [impl,Relevance.observe,ok]
+  by_cases h : Relevance.needed lower upper t a b x
+  · exact ⟨xs,by simp [h],.inl rfl⟩
+  refine ⟨[],by simp [h],.inr ⟨rfl,?_⟩⟩
+  intro u hu le
+  have := Relevance.encloses g f t a b x u xs ok hu
+  unfold Relevance.needed at h
+  omega
+
+def retained (c : Context) (kept : List Int) :=
+  ∃ seen extra, kept = (materialize seen extra c.excluded).take c.cap
+
+theorem preserve (c : Context) (kept batch : List Int) (inv : retained c kept) :
+    retained c (insertBatch c kept batch) := by
+  obtain ⟨seen,extra,rfl⟩ := inv
+  exact ⟨seen ++ batch,extra,Collector.stream _ _ _ _ _⟩
+
+theorem hidden (c : Context) (kept xs : List Int) (inv : retained c kept)
+    (late : ∀ t ∈ xs, c.lo ≤ t → cutoff c kept ≤ t) :
+    insertBatch c kept (xs.filter (Query.window c.lo c.stop)) = kept := by
+  have h (t : Int) (ht : t ∈ xs.filter (Query.window c.lo c.stop)) :
+      cutoff c kept ≤ t ∧ t < c.stop := by
+    obtain ⟨mem,inside⟩ := List.mem_filter.mp ht
+    simp [Query.window] at inside
+    exact ⟨late t mem inside.1,inside.2⟩
+  cases eq : xs.filter (Query.window c.lo c.stop) with
+  | nil => rfl
+  | cons x rest =>
+    rw [eq] at h
+    have lt := h x (by simp)
+    unfold cutoff at lt
+    split at lt
+    · rename_i full
+      cases edge : kept.getLast? with
+      | none => simp [edge] at lt; omega
+      | some last =>
+        have bound (t : Int) (ht : t ∈ x :: rest) : last ≤ t := by
+          have hh := h t ht
+          simp [cutoff,full,edge] at hh
+          omega
+        obtain ⟨seen,extra,rfl⟩ := inv
+        rw [List.length_take] at full
+        rw [insertBatch,Collector.stream]
+        exact Page.cutoff _ _ _ _ _ _ (by omega) edge bound
+    · omega
+
+theorem observed_batch (c : Context) (kept xs : List Int) (x : Int)
+    (inv : retained c kept) (obs : observes c (cutoff c kept) x xs) :
+    ∃ ys, c.observe (cutoff c kept) x = .ok (!xs.isEmpty,ys) ∧
+      insertBatch c kept (ys.filter (Query.window c.lo c.stop)) =
+      insertBatch c kept (xs.filter (Query.window c.lo c.stop)) := by
+  obtain ⟨ys,h,eq⟩ := obs
+  refine ⟨ys,h,?_⟩
+  rcases eq with rfl|⟨rfl,late⟩
+  · rfl
+  exact (hidden c kept xs inv late).symm
+
 theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : List Int)
     (seed : c.seed = r.seed) (excluded : c.excluded = r.exclusions)
     (guard : guards ss) (civil : ∀ x ∈ ticks ss, x < c.civilStop)
     (obs : ∀ x ∈ ticks ss, c.seed ≤ x → ∀ upper,
-      c.observe upper x = .ok (!(image r x).isEmpty,image r x))
+      observes c upper x (image r x))
+    (inv : retained c kept)
     (paid : loop c ss n kept w ≠ .budget) :
     loop c ss n kept w = .done (stream c r (ticks ss) n kept) := by
   induction ss generalizing n w kept with
@@ -100,7 +168,7 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
       cases h : s.candidate with
       | none =>
         simp only [h,ticks,List.filterMap_cons] at paid ⊢
-        exact recEq n w kept paid
+        exact recEq n w kept inv paid
       | some x =>
         have eq : ticks (s::ss) = x :: ticks ss := by simp [ticks,h]
         have mem : x ∈ ticks (s::ss) := by simp [eq]
@@ -113,10 +181,12 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
             by_cases early : x < c.seed
             · have empty : image r x = [] := by simp [image,← seed,early]
               simp [live,early,empty] at paid ⊢
-              exact recEq _ _ _ paid
-            have hit := obs x mem (by omega) (cutoff c kept)
-            simp [live,early,hit,insertBatch,excluded] at paid ⊢
-            cases e : image r x <;> simp [e] at paid ⊢ <;> exact recEq _ _ _ paid
+              exact recEq _ _ _ inv paid
+            obtain ⟨ys,hit,batch⟩ := observed_batch c kept _ x inv (obs x mem (by omega) (cutoff c kept))
+            simp [live,early,hit,batch] at paid ⊢
+            have next := preserve c kept ((image r x).filter (Query.window c.lo c.stop)) inv
+            have recStep := recEq _ _ _ next paid
+            simpa [insertBatch,excluded] using recStep
         · simp [live]
           have := civil x mem
           simp [active] at live
@@ -130,7 +200,7 @@ theorem budget_query (c : Context) (r : Rule) (ss : List Slot) (w : Nat)
     (seed : c.seed = r.seed) (excluded : c.excluded = r.exclusions)
     (guard : guards ss) (civil : ∀ x ∈ ticks ss, x < c.civilStop)
     (obs : ∀ x ∈ ticks ss, c.seed ≤ x → ∀ upper,
-      c.observe upper x = .ok (!(image r x).isEmpty,image r x))
+      observes c upper x (image r x))
     (eq : ticks ss = Horizon.nominal r)
     (order : (ticks ss).Pairwise (· < ·))
     (bound : ∀ l ∈ ticks ss, ∀ t ∈ r.resolve l, l-c.maxOffset ≤ t) :
@@ -144,7 +214,7 @@ theorem budget_query (c : Context) (r : Rule) (ss : List Slot) (w : Nat)
   · exact (threshold _ _ _ _ _).mpr (by assumption)
   rename_i enough
   have paid := mt (threshold c ss (limit r) init w).mp enough
-  rw [complete c r _ _ _ _ seed excluded guard civil obs paid]
+  rw [complete c r _ _ _ _ seed excluded guard civil obs ⟨[],r.additions.filter keep,by simp [init,excluded]⟩ paid]
   unfold stream init keep
   rw [Streaming.exact_run _ _ _ _ _ _ bound order,List.nil_append,eq]
   change Outcome.done ((materialize (Series.scan _ (groups r) _) _ _).take _) = _
@@ -210,7 +280,7 @@ theorem expanded (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
     (periods w : Nat) (c : Context) (seed : c.seed = base.seed)
     (excluded : c.excluded = base.exclusions) (civil : c.civilStop = 315537897600)
     (obs : ∀ x ∈ Horizon.nominal (expand s base stride periods), c.seed ≤ x → ∀ upper,
-      c.observe upper x = .ok (!(image base x).isEmpty,image base x))
+      observes c upper x (image base x))
     (bound : ∀ l ∈ Horizon.nominal (expand s base stride periods),
       ∀ t ∈ base.resolve l, l-c.maxOffset ≤ t) :
     let r := expand s base stride periods
@@ -233,5 +303,70 @@ theorem expanded (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
     obtain ⟨i,_,j,h,_⟩ := (positioned s base stride periods x).mp hx
     exact ((complete_period s base.seed stride i x).mp (List.mem_of_getElem? h)).2.2.2.1
   · rw [eq]; exact obs
+
+open ZoneTable
+
+def table (g : Resolution.Gap) (f : Resolution.Fold) (lower upper x a : Int) :
+    List Change → Except Resolution.Error (Bool × List Int)
+  | [] => .ok (true,if lower ≤ x-a ∧ x-a < upper then [x-a] else [])
+  | d :: ds => if d.atUtc ≤ x-86400 then table g f lower upper x d.offset ds
+    else Relevance.observe g f lower upper d.atUtc a d.offset x
+
+theorem table_hidden (c : Context) (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper x a : Int) (cs : List Change) (xs : List Int) (low : lower ≤ c.lo)
+    (impl : c.observe upper x = table g f lower upper x a cs)
+    (ok : project g f x a cs = .ok xs) :
+    observes c upper x xs := by
+  induction cs generalizing a with
+  | nil =>
+    rw [project] at ok
+    cases ok
+    unfold observes
+    rw [impl,table]
+    split
+    · exact ⟨_,rfl,.inl rfl⟩
+    · refine ⟨[],rfl,.inr ⟨rfl,?_⟩⟩
+      simp
+      omega
+  | cons d ds ih =>
+    rw [table] at impl
+    rw [project] at ok
+    split at ok
+    · rename_i old
+      rw [ite_eq_left old] at impl
+      exact ih _ impl ok
+    · rename_i near
+      rw [ite_eq_right near] at impl
+      exact isolated c g f lower upper d.atUtc a d.offset x xs low impl ok
+
+theorem counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
+    (civil : c.civilStop = 315537897600) (g : Resolution.Gap) (f : Resolution.Fold)
+    (a lower minOffset : Int) (cs : List Change) (low : lower ≤ c.lo)
+    (va : valid a) (vc : ∀ d ∈ cs, valid d.offset) (sep : spaced cs)
+    (initial : minOffset ≤ a ∧ a ≤ c.maxOffset)
+    (offsets : ∀ d ∈ cs, minOffset ≤ d.offset ∧ d.offset ≤ c.maxOffset)
+    (impl : ∀ upper x, c.observe upper x = table g f lower upper x a cs)
+    (ok : ∀ x ∈ Horizon.nominal (expand s base stride periods),
+      localScan g f x a cs = .ok (base.resolve x)) :
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window c.lo c.stop
+    let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
+    loop c ss quota init w =
+      if w < (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap) := by
+  have correct (x : Int) (hx : x ∈ Horizon.nominal (expand s base stride periods)) :=
+    (ZoneTable.scan_exact g f x a cs va vc sep).trans (ok x hx)
+  have eq : limit (expand s base stride periods) = quota := by simp [limit,expand,count]
+  intro r ss keep init
+  rw [← eq]
+  apply expanded s base stride pos periods w c seed excluded civil
+  · intro x hx after upper
+    rw [image,ite_eq_right (by omega),count]
+    exact table_hidden c g f lower upper x a cs _ low (impl upper x) (correct x hx)
+  · intro x hx t ht
+    exact (image_bounds g f x a minOffset c.maxOffset t cs _ initial offsets (correct x hx) ht).1
 
 end Occura.BudgetQuery

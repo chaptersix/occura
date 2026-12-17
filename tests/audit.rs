@@ -594,3 +594,45 @@ fn empty_month_then_first_candidate_at_exclusive_cutoff() {
         }
     }
 }
+
+#[test]
+fn hidden_first_group_counts_before_visible_backward_shift() {
+    let changes = [
+        Transition {
+            at: t("20240310T020000Z"),
+            offset: 3600,
+        },
+        Transition {
+            at: t("20240312T020000Z"),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let policy = Policy {
+        gap: Gap::ShiftBackward,
+        overlap: Overlap::Both,
+    };
+    let window = t("20240310T000000Z")..t("20240310T013000Z");
+    // 01:45 is hidden above the window. 02:00 and 02:15 map back
+    // into it, but only the former fits the remaining quota.
+    let schedule = Schedule::parse(
+        "DTSTART;TZID=Test:20240310T014500\nRRULE:FREQ=MINUTELY;INTERVAL=15;COUNT=2",
+    )
+    .unwrap();
+    let plan = schedule.compile_in(zone, policy).unwrap();
+    for work in 0..=4 {
+        let page = plan.between(window.clone(), Limits { items: 1, work });
+        if work < 2 {
+            assert_eq!(page, Err(Error::BudgetExceeded));
+        } else {
+            assert_eq!(
+                page,
+                Ok(Page {
+                    items: vec![t("20240310T010000Z")],
+                    more: None
+                })
+            );
+        }
+    }
+    assert_eq!(plan.matches(t("20240310T011500Z"), 2), Ok(false));
+}
