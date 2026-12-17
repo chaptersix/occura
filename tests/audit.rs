@@ -566,3 +566,31 @@ fn budget_at_gap_depends_on_page_lookahead_and_exclusion() {
         }
     }
 }
+
+#[test]
+fn empty_month_then_first_candidate_at_exclusive_cutoff() {
+    let schedule =
+        Schedule::parse("DTSTART:20250131T090000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=31;COUNT=3")
+            .unwrap();
+    let plan = schedule.compile().unwrap();
+    let start = t("20250101T000000Z");
+    let january = t("20250131T090000Z");
+    // February has no slot. Entering March costs one charge even when
+    // its only candidate is exactly at the exclusive upper bound.
+    for (end, threshold) in [("20250301T000000Z", 2), ("20250331T090000Z", 3)] {
+        for work in 0..=4 {
+            let result = plan.between(start..t(end), Limits { items: 1, work });
+            if work < threshold {
+                assert_eq!(result, Err(Error::BudgetExceeded));
+            } else {
+                assert_eq!(
+                    result,
+                    Ok(Page {
+                        items: vec![january],
+                        more: None
+                    })
+                );
+            }
+        }
+    }
+}

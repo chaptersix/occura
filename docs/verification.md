@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-nine core modules with
+The [Rust audit](../design/proof_audit.rs) compiles forty core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-256 named theorems and their dependencies through leanexport to con-ron
+265 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -137,7 +137,19 @@ charge with the period visit and stops at the first observed policy failure.
 work below its length is exactly the budget error case. `stable` preserves
 both completed answers and policy failures under additional work. The
 observer supplies relevance, hits and COUNT consumption. Civil range errors,
-Rust trace extraction and equivalence to successful Streaming remain open.
+Rust trace extraction and observer correspondence remain open.
+
+[BudgetQuery](../formal/BudgetQuery.lean) connects Debit to Streaming.
+For a finite expansion starting at period zero, `expanded` generates
+visits from the complete positioned periods, proves their guard order
+and gives the exact remaining budget threshold after additions. Below
+that threshold the outcome is a budget error. At or above it the retained
+ticks equal the capped window of full evaluation. This assumes the civil
+domain end as the local stop, a valid projection bound and an observer
+returning complete successful rule images including any UNTIL filtering.
+It does not cover hidden images, an earlier civil stop, seeking or Rust
+control flow. The [March boundary test](../tests/audit.rs) distinguishes
+entering a period from reaching its first eligible candidate.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48
