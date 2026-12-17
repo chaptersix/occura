@@ -56,6 +56,7 @@ fn check_proofs() {
         "Horizon",
         "Window",
         "Dynamic",
+        "Nominal",
         "Work",
     ];
     let mut expected = BTreeSet::new();
@@ -84,7 +85,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 199);
+    assert!(expected.len() >= 203);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

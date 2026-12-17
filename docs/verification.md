@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-one core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-199 named theorems and their dependencies through leanexport to con-ron
+203 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -133,7 +133,14 @@ offset reaches the last retained tick, all later period expansions give
 the same retained list. With one extra slot this proves equality to the
 full page and cursor. Equality at the cutoff is safe because duplicates
 cannot change the set. This covers successful resolution at period
-boundaries. The Rust loop, mid-period stops and work charges remain open.
+boundaries. The Rust loop and work charges remain open.
+
+[Nominal](../formal/Nominal.lean) proves strict civil ordering across
+all seven frequencies after BYSETPOS. The same cutoff works inside a
+period once the next positioned candidate minus the maximum offset
+reaches the last retained hit. Position selection uses the complete
+period. This result assumes successful bounded projection and says
+nothing about whether the Rust product iterator emits those candidates.
 
 ## What we assume from dependencies
 

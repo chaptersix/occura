@@ -369,3 +369,44 @@ fn weekly_periods_clip_to_representable_dates_before_positioning() {
         &["99991226T090000Z", "99991231T090000Z"],
     );
 }
+
+#[test]
+fn mid_period_cutoff_preserves_negative_positions_and_lookahead() {
+    // The complete day has five slots. Its selected slots are 09, 12, 13.
+    // Position -2 must still select noon when we stop before visiting 13.
+    let schedule = Schedule::parse(
+        "DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;COUNT=3;BYHOUR=9,10,11,12,13;BYSETPOS=1,-2,-1",
+    )
+    .unwrap();
+    let plan = schedule.compile().unwrap();
+    let first = t("20250101T090000Z");
+    let noon = t("20250101T120000Z");
+    let last = t("20250101T130000Z");
+    let window = first..t("20250102T000000Z");
+    let limits = Limits { items: 1, work: 2 };
+    assert_eq!(
+        plan.between(window.clone(), limits).unwrap(),
+        Page {
+            items: vec![first],
+            more: Some(first)
+        }
+    );
+    assert_eq!(plan.next(first, 2), Ok(Next::At(noon)));
+    assert_eq!(
+        plan.resume(window.clone(), first, limits),
+        Err(Error::BudgetExceeded)
+    );
+    let resumed = plan
+        .resume(window.clone(), first, Limits { work: 3, ..limits })
+        .unwrap();
+    assert_eq!(resumed.items, [noon]);
+    assert_eq!(resumed.more, Some(noon));
+    assert_eq!(
+        plan.resume(window, noon, Limits { work: 3, ..limits })
+            .unwrap(),
+        Page {
+            items: vec![last],
+            more: None
+        }
+    );
+}
