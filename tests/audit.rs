@@ -2876,6 +2876,26 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
             assert_eq!(page.items, [first]);
             assert_eq!(page.more, Some(first));
             let cursor = page.more.unwrap();
+            // Enough work exposes the transition. Invalid cursors and
+            // sizes must still fail before consulting the zone.
+            for (items, expected) in [
+                (0, Error::Invalid("range or page size")),
+                (65537, Error::InputLimit),
+            ] {
+                for work in [0, 3] {
+                    let limits = Limits { items, work };
+                    assert_eq!(
+                        p.resume(window.clone(), window.end, limits),
+                        Err(Error::Invalid("cursor")),
+                        "{source}"
+                    );
+                    assert_eq!(
+                        p.resume(window.clone(), cursor, limits),
+                        Err(expected.clone()),
+                        "{source}"
+                    );
+                }
+            }
             for items in [1, 2, 65536] {
                 assert_eq!(
                     p.resume(window.clone(), cursor, Limits { items, work: 2 }),

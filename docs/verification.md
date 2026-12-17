@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 75 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 76 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-683 core theorems, 921 generated theorems and their dependencies through
+687 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1978,6 +1978,19 @@ compilation and evaluation errors, page lookahead and sequences of retries.
 It uses the zoned model's observer, quota and explicit sets and assumes
 the parsed input, date and zone contracts in [ParsedZone](../formal/ParsedZone.lean).
 The actual Rust loop and its connection to those contracts remain open.
+
+[ZonedWindow](../formal/ZonedWindow.lean) carries that result through
+the public range and cursor guards. For one request on a valid plan with
+a nonnegative start, a bad cursor takes precedence over range and size
+errors. Validation precedes budget exhaustion and a visible resolution
+error. For an ordered window, valid initial cursor or no cursor, and
+legal page sizes, the parsed sequence theorem compares every response
+to the full reference. It preserves earlier pages when a later request
+fails, retries short budgets at the same cursor and stops at a resolution
+error. The [native test](../tests/audit.rs)
+`zoned_retry_changes_lookahead_before_reaching_a_rejected_transition`
+checks conflicting validation errors at both a gap and an overlap with
+zero work and enough work to reach the transition.
 
 The [Rust test](../tests/audit.rs) compares unbounded, UTC UNTIL and
 COUNT rules with the same six rule hits near year 9999. An exclusion

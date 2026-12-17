@@ -108,6 +108,20 @@ def publicRun (fetch : Fetch) (start hi : Int) (last : Option Int) :
     | .success (xs,some c) => (publicRun fetch start hi (some c) qs).map (xs ++ ·)
     | _ => none
 
+theorem forward_request (fetch : Fetch) (start hi : Int) (last : Option Int) (q : Request)
+    (order : start ≤ hi) (cursor : ∀ c, last = some c → start ≤ c ∧ c < hi)
+    (size : 0 < q.size ∧ q.size ≤ 65536) : request fetch start hi last q =
+    match fetch (lower start last) q with
+    | .failure e => Response.fault e
+    | .budget => .budget
+    | .done hits => .success (Query.finish q.size hits) := by
+  have small : ¬ q.size > 65536 := by omega
+  cases last with
+  | none => simp [request,lower,Int.not_lt.mpr order,Nat.ne_of_gt size.1,small]
+  | some c =>
+    have inside := cursor c rfl
+    simp [request,lower,inside,show ¬ hi < c+1 by omega,Nat.ne_of_gt size.1,small]
+
 theorem retry (fetch : Fetch) (cost : Int → Nat → Nat) (r : Rule) (start hi : Int)
     (ok : contract fetch cost r hi) (order : start ≤ hi) (last : Option Int)
     (cursor : ∀ c, last = some c → start ≤ c ∧ c < hi)
@@ -125,18 +139,7 @@ theorem retry (fetch : Fetch) (cost : Int → Nat → Nat) (r : Rule) (start hi 
       | some c =>
         have := cursor c rfl
         simp [lower]; omega
-    have guard : request fetch start hi last q =
-        match fetch (lower start last) q with
-        | .failure e => Response.fault e
-        | .budget => .budget
-        | .done hits => .success (Query.finish q.size hits) := by
-      have small : ¬ q.size > 65536 := by omega
-      cases last with
-      | none => simp [request,lower,Int.not_lt.mpr order,Nat.ne_of_gt size.1,small]
-      | some c =>
-        have inside := cursor c rfl
-        simp [request,lower,inside,show ¬ hi < c+1 by omega,Nat.ne_of_gt size.1,small]
-    rw [publicRun,guard,run,ok]
+    rw [publicRun,forward_request fetch start hi last q order cursor size,run,ok]
     by_cases short : q.work < cost (lower start last) q.size
     · rw [ite_eq_left short]
       exact ih last cursor tail

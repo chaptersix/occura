@@ -169,16 +169,7 @@ theorem sequence (p : Plan) (valid : Valid p) (hi lo : Int) (lower : 0 ≤ lo)
           rw [Query.page]
           exact h
         have suffix := (Query.resume (rule p) lo hi cursor q.size more).1
-        have mem : cursor ∈ xs := by
-          unfold Page.page at h
-          dsimp only at h
-          split at h
-          · obtain ⟨pre,eq⟩ := List.getLast?_eq_some_iff.mp h
-            apply List.mem_of_mem_take (i := q.size)
-            rw [eq]
-            simp
-          contradiction
-        have bound : lo ≤ cursor ∧ cursor < hi := of_decide_eq_true (List.mem_filter.mp mem).2
+        have bound := Query.cursor_bounds (rule p) lo hi cursor q.size more
         have next := ih (cursor+1) (by omega)
         rw [suffix] at next
         simp only [next]
