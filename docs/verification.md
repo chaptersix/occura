@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles five core modules with
+The [Rust audit](../design/proof_audit.rs) compiles seven core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-46 named theorems and their dependencies through leanexport to con-ron
+60 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -77,6 +77,22 @@ soundness, completeness and strict ordering for a finite enumeration of
 position-filtered slots. The [matrix](conformance.md) records the premises
 and unverified implementation boundaries.
 
+## Calendar conversion in the model
+
+[Civil.lean](../formal/Civil.lean) uses a month-length table, sums the days
+preceding a month and establishes that the sum through December equals the
+distance between adjacent January boundaries. The inverse searches for
+the year by bisection, then subtracts whole months. Both searches have
+decreasing measures. The proofs establish a bijection between valid dates
+in years 1–9999 and day indices 0–3,652,058.
+
+[Clock.lean](../formal/Clock.lean) extends both round trips to all
+315,537,897,600 whole-second ticks in the UTC domain. Unix seconds range
+from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
+fit signed 64-bit integers. The engine still needs checked arithmetic for
+arbitrary external inputs. This model excludes leap seconds. Linking the
+Rust conversion loops, parsing and formatting to these proofs remains open.
+
 ## Rust correspondence for is_leap_year
 
 [LeapUnit.lean](../formal/anneal/LeapUnit.lean) proves Anneal's Profile v1
@@ -108,7 +124,32 @@ prover resources. Anneal also describes [differential trace comparisons](https:/
 across execution engines. The Occura check uses symbolic MIR execution and
 does not require collecting native branch traces.
 
-### Reproduce the optional check
+## Rust correspondence for days_in_month
+
+The Result and CalendarError payloads use Anneal's experimental
+[Profile v2](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
+[DateUnit.lean](../formal/anneal/DateUnit.lean) proves WellFormedV2 and
+an exact equivalence for BehaviorV2 at the days_in_month entry. For every
+Int32 year and UInt8 month with empty caller memory, execution terminates
+without a fault. Its only observable outcome is the expected return value
+with empty caller memory.
+
+* [Month.lean](../formal/anneal/Month.lean) checks every non-February byte
+  by kernel reduction with a symbolic year. The 244 invalid months return
+  InvalidMonth with the original byte. The model's internal zero length
+  for invalid table indices never appears as a successful result.
+* February requires the actual nested call. The proof follows the captured
+  caller into the leap-year function, preserves the suspended frame and
+  checks the return to the correct continuation. Both profiles use
+  [Scalar.lean](../formal/anneal/Scalar.lean) for signed arithmetic.
+
+The capture includes is_valid_date. Its own entry and arbitrary caller
+memory are outside this theorem. This is an entry-specific proof, with
+no claim of a whole-program Profile v2 certificate. The Profile v2 run
+accepted 5,161 declarations. Its Captured.lean had SHA-256
+`f92ff2b23a0b7d8f9bc5f489de95c848aab312b0aae1abb343329bab6f48086a`.
+
+### Reproduce the optional checks
 
 Use a scratch checkout of [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
 on Linux x86-64. Set ANNEAL_ROOT to its absolute path. The extractor needs
@@ -134,19 +175,19 @@ name = "Trusted"
 name = "Anneal"
 ```
 
-Run `lake build Anneal.MirWp.Execution` there. Then run this from Occura's root.
+Run `lake build Anneal.MirWp.Execution Anneal.MirWp.V2StepShield` there. Then run this from Occura's root.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored --nocapture
 ```
 
-The [Rust test](../design/anneal.rs) captures just is_leap_year from the
+The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, no feature flags, optimization level zero
-and the x86_64-unknown-linux-gnu target. It checks the compiler commit and
-selection, builds fresh Captured and Gregorian modules, checks both proofs,
-checks the unit theorem's axioms and replays its dependency closure using
-con-ron in verified mode. The audited run accepted 3,182 declarations.
-The generated Captured.lean had SHA-256
+and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
+selection. Each run builds fresh Captured and Gregorian modules,
+checks the requested theorem’s axioms and replays its dependency closure using
+con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
+The Profile v1 Captured.lean had SHA-256
 `14745c07b33bd3c2b190fcbd35c561e79d0ce8ceaac259caf51cbe76e19f824b`.
 Each run keeps the capture and proof artifacts under design/target/anneal.
 The caller supplies the pinned Anneal build. Its provenance remains a trust
@@ -156,10 +197,8 @@ assumption. This optional test runs separately from the core proof CI job.
 
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
-intended calendar and RFC semantics. For is_leap_year, the additional trust
+intended calendar and RFC semantics. For the captured functions, the additional trust
 boundary includes the pinned compiler, MIR extraction and Anneal semantics.
-The unit proof covers the captured body. It provides no guarantee about
+The proofs cover the specified MIR entries. They provide no guarantee about
 backend code generation, other build configurations, timezone data or the
 rest of the recurrence engine. No official Anneal audit receipt was issued.
-The Result payload of days_in_month needs a separate
-[Profile v2 assessment](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).

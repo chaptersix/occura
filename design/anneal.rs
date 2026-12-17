@@ -15,6 +15,34 @@ fn run(cmd: &mut Command) -> String {
 #[test]
 #[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
 fn leap_unit() {
+    verify(
+        1,
+        &["is_leap_year"],
+        &["Captured", "Gregorian", "Scalar", "LeapCapture", "LeapUnit"],
+        "Occura.Mir.leapUnit",
+    );
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn month_length() {
+    verify(
+        2,
+        &["is_leap_year", "days_in_month", "is_valid_date"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Scalar",
+            "Month",
+            "DateUnit",
+        ],
+        "Occura.Date.days_in_month",
+    );
+}
+
+fn verify(profile: u64, selected: &[&str], modules: &[&str], theorem: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let anneal = fs::canonicalize(env::var_os("ANNEAL_ROOT").expect("set ANNEAL_ROOT")).unwrap();
     let libs = anneal.join("trusted/lean/.lake/build/lib/lean");
@@ -60,12 +88,11 @@ fn leap_unit() {
                 "src/lib.rs",
                 "--source-file",
                 "README.md",
-                "--select",
-                "is_leap_year",
                 "--edition",
                 "2021",
                 "--overflow-checks",
-            ]),
+            ])
+            .args(selected.iter().flat_map(|name| ["--select", *name])),
     );
     let data: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("capture.json")).unwrap()).unwrap();
@@ -73,19 +100,24 @@ fn leap_unit() {
         data["compiler"]["commit"],
         "f8a08b688cbe60acc386ed1fbd1b7cbaaf5576b1"
     );
-    assert_eq!(data["selected"].as_array().unwrap().len(), 1);
-    assert_eq!(data["selected"][0]["path"], "is_leap_year");
+    assert_eq!(data["selected"].as_array().unwrap().len(), selected.len());
+    for (index, name) in selected.iter().enumerate() {
+        assert_eq!(data["selected"][index]["path"], *name);
+        assert_eq!(data["selected"][index]["body_index"], index);
+    }
+    assert!(data["unsupported"].as_array().unwrap().is_empty());
     assert_eq!(data["configuration"]["overflow_checks"], true);
-    assert_eq!(data["program"]["mir_profile_version"], 1);
+    assert_eq!(data["program"]["mir_profile_version"], profile);
 
     let formal = root.join("formal");
     let path = env::join_paths([&out, &libs]).unwrap();
-    for (name, source) in [
-        ("Captured", out.join("Captured.lean")),
-        ("Gregorian", formal.join("Gregorian.lean")),
-        ("LeapCapture", formal.join("anneal/LeapCapture.lean")),
-        ("LeapUnit", formal.join("anneal/LeapUnit.lean")),
-    ] {
+    let unit = *modules.last().unwrap();
+    for &name in modules {
+        let source = match name {
+            "Captured" => out.join("Captured.lean"),
+            "Gregorian" | "Series" | "Civil" => formal.join(format!("{name}.lean")),
+            _ => formal.join("anneal").join(format!("{name}.lean")),
+        };
         let log = run(Command::new("lean")
             .current_dir(&formal)
             .env("LEAN_PATH", &path)
@@ -95,8 +127,13 @@ fn leap_unit() {
             .arg("-o")
             .arg(out.join(format!("{name}.olean")))
             .arg(&source));
-        if name == "LeapUnit" {
-            assert!(log.contains("'Occura.Mir.leapUnit' depends on axioms: [propext, Classical.choice, Quot.sound]"),"{log}");
+        if name == unit {
+            assert!(
+                log.contains(&format!(
+                    "'{theorem}' depends on axioms: [propext, Classical.choice, Quot.sound]"
+                )),
+                "{log}"
+            );
             eprintln!("{log}Capture and proofs in {}", out.display());
         }
     }
@@ -110,7 +147,7 @@ fn leap_unit() {
     let status = Command::new(bin.join("leanexport"))
         .current_dir(&formal)
         .env("LEAN_PATH", &path)
-        .args(["LeapUnit", "--", "Occura.Mir.leapUnit"])
+        .args([unit, "--", theorem])
         .stdout(fs::File::create(&export).unwrap())
         .status()
         .unwrap();
