@@ -3186,3 +3186,83 @@ fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
         }
     }
 }
+
+#[test]
+fn zoned_compilation_orders_errors_and_merges_explicit_images_before_paging() {
+    const DAY: i64 = 86400;
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(3 * DAY),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "compile", 0, &changes).unwrap();
+    let missing = label(900);
+    let repeated = label(3 * DAY + 900);
+    for reverse in [false, true] {
+        let (remove, add) = if reverse {
+            (&repeated, &missing)
+        } else {
+            (&missing, &repeated)
+        };
+        // RDATE comes first in the source. Compilation processes EXDATE first.
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT=1\nRDATE;TZID=Test:{add},{add}\nEXDATE;TZID=Test:{remove}",
+            label(-DAY)
+        )).unwrap();
+        for gap in [
+            Gap::Skip,
+            Gap::ShiftForward,
+            Gap::ShiftBackward,
+            Gap::Transition,
+            Gap::Error,
+        ] {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                let policy = Policy { gap, overlap };
+                let plan = schedule.compile_in(zone, policy);
+                let fault = match (gap, overlap) {
+                    (Gap::Error, Overlap::Error) if reverse => Some(Error::RepeatedTime),
+                    (Gap::Error, _) => Some(Error::MissingTime),
+                    (_, Overlap::Error) => Some(Error::RepeatedTime),
+                    _ => None,
+                };
+                if let Some(error) = fault {
+                    assert_eq!(plan.unwrap_err(), error);
+                    continue;
+                }
+                let plan = plan.unwrap();
+                let mut expected = vec![instant(-DAY)];
+                let (at, old, new) = if reverse {
+                    (0, 0, 1800)
+                } else {
+                    (3 * DAY, 1800, 0)
+                };
+                expected.extend(
+                    oracle(900, old, new, policy)
+                        .into_iter()
+                        .map(|t| instant(at + t)),
+                );
+                let window = instant(-2 * DAY)..instant(4 * DAY);
+                let limits = Limits { items: 1, work: 3 };
+                let mut page = plan.between(window.clone(), limits).unwrap();
+                for (i, &hit) in expected.iter().enumerate() {
+                    assert_eq!(page.items, [hit]);
+                    assert_eq!(page.more, (i + 1 < expected.len()).then_some(hit));
+                    if let Some(cursor) = page.more {
+                        page = plan.resume(window.clone(), cursor, limits).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}

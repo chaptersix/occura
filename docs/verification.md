@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 47 core modules and three generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 48 core modules and three generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-467 core theorems, 685 generated theorems and their dependencies through
+473 core theorems, 685 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -542,6 +542,25 @@ the threshold and the full-history search for error visibility. The
 denotation is consulted for page contents only on success. This theorem
 does not establish that a particular expansion horizon suffices or that
 the Rust implementation satisfies all these assumptions.
+
+[ZonedCompile.compiled_pages](../formal/ZonedCompile.lean) starts one
+step earlier for a parsed rule with local RDATE and EXDATE lists. For
+any accepted transition table with a correct partition index, indexed
+lookup agrees with a sequential scan under all modeled policy pairs.
+The model checks EXDATEs, then RDATEs, then DTSTART, preserving the first
+projection or civil-range failure. For UTC UNTIL it compares the first
+start image, when present, with the inclusive end. A compilation failure
+precedes every query. On success, deduplicating the explicit sets and
+removing excluded additions before evaluation preserves the ordered
+denotation. The sequence theorem then applies to the resulting plan.
+
+The input assumes validated syntax, selector combinations, DTSTART
+synchronization and time bases. The theorem inherits the finite expansion
+and query assumptions above. It does not cover schedules without a rule.
+A [native test](../tests/audit.rs) swaps a gap and overlap between EXDATE
+and duplicated RDATE across two transitions and all 25 policy pairs. It
+checks compilation error precedence or every item and cursor. General
+correspondence to Rust compilation remains open.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani zoned_page_error -- --ignored
