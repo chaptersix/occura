@@ -3535,3 +3535,81 @@ fn terminal_calendar_probe_never_costs_a_visit() {
         }
     }
 }
+
+#[test]
+fn calendar_history_and_seek_at_exact_page_budgets() {
+    for (freq, seed, middle, last, month) in [
+        ("MONTHLY", "999910", "999911", "999912", ""),
+        ("YEARLY", "999701", "999801", "999901", ";BYMONTH=1"),
+    ] {
+        let day = |prefix: &str, n: u8| t(&format!("{prefix}{n:02}T000000Z"));
+        let excluded = day(middle, 1);
+        let cursor = day(middle, 2);
+        let first = day(last, 1);
+        let second = day(last, 2);
+        let extra = day(last, 3);
+        let window = excluded..day(last, 4);
+        for bound in [
+            "".to_owned(),
+            format!(";UNTIL={second}"),
+            ";COUNT=6".to_owned(),
+        ] {
+            let text = format!(
+                "DTSTART:{seed}01T000000Z\nRRULE:FREQ={freq}{month};BYMONTHDAY=2,1;BYSETPOS=-1,1{bound}\nEXDATE:{excluded}\nRDATE:{extra}"
+            );
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            // COUNT must replay the two seed-period candidates on every call.
+            let history = if bound.starts_with(";COUNT") { 2 } else { 0 };
+            let limits = |work| Limits { items: 1, work };
+            // The addition is preloaded. The excluded hit and cursor both
+            // cost work. The next period's first hit completes lookahead.
+            let cost = history + 4;
+            assert_eq!(
+                plan.between(window.clone(), limits(cost - 1)),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(
+                plan.between(window.clone(), limits(cost)),
+                Ok(Page {
+                    items: vec![cursor],
+                    more: Some(cursor)
+                }),
+                "{text}"
+            );
+            // Resume still visits both candidates in the cursor period.
+            let retry = |work| plan.resume(window.clone(), cursor, limits(work));
+            assert_eq!(retry(cost), Err(Error::BudgetExceeded), "{text}");
+            assert_eq!(
+                retry(cost + 1),
+                Ok(Page {
+                    items: vec![first],
+                    more: Some(first)
+                }),
+                "{text}"
+            );
+            // Membership has its own lower bound and excludes the addition.
+            let point_cost = if history == 0 { 2 } else { 6 };
+            assert_eq!(
+                plan.matches(second, point_cost - 1),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(plan.matches(second, point_cost), Ok(true), "{text}");
+            // UTC UNTIL bypasses the rule here. The other two variants
+            // visit the final period before reaching the end or quota.
+            let tail = match bound.as_str() {
+                "" => 3,
+                ";COUNT=6" => 7,
+                _ => 1,
+            };
+            assert_eq!(
+                plan.next(second, tail - 1),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(plan.next(second, tail), Ok(Next::At(extra)), "{text}");
+        }
+    }
+}

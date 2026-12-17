@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 70 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 71 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-638 core theorems, 909 generated theorems and their dependencies through
+648 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1767,6 +1767,34 @@ both budget exhaustion with zero work and a negative result with one.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
 cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
+```
+
+#### Calendar traversal from parsed rules
+
+[CalendarTraversal](../formal/CalendarTraversal.lean) combines period
+selection, prepared iteration and the first missing period for MONTHLY
+and YEARLY. COUNT starts at zero. Uncounted rules seek with the minimum
+zone offset, and a UTC UNTIL earlier than the window suppresses rule
+visits while preserving eligible additions. The dispatch theorem proves
+the prepared visit stream equals the zoned model's stream. A sufficient
+budget is the number of preloaded additions plus the number of selected
+periods times the [per-period bound](#prepared-products-and-work-budgets).
+It may overestimate the work before an early stop.
+
+The first missing period supplies a sufficient horizon for every cursor
+and work limit. The proof covers membership, strict next, exhaustion,
+compilation and evaluation errors, page lookahead and sequences of retries.
+It uses the zoned model's observer, quota and explicit sets and assumes
+the parsed input, date and zone contracts in [ParsedZone](../formal/ParsedZone.lean).
+The actual Rust loop and its connection to those contracts remain open.
+
+The [Rust test](../tests/audit.rs) compares unbounded, UTC UNTIL and
+COUNT rules with the same six rule hits near year 9999. An exclusion
+removes the first hit in the window. An addition lies beyond the last
+rule hit. Each query runs at and one below its predicted cost.
+
+```sh
+cargo test --locked --test audit calendar_history_and_seek_at_exact_page_budgets
 ```
 
 #### Last calendar period
