@@ -996,4 +996,191 @@ theorem literal_boundary (s : Selectors) (base : Rule) (stride : Int) (pos : 0 <
     rw [bad] at success
     contradiction
 
+/-- The total reference is used only after ruling out observable errors.
+    Rejected labels hidden by relevance consume no quota. -/
+def totalGap : Resolution.Gap → Resolution.Gap
+  | .reject => .skip
+  | g => g
+
+def totalFold : Resolution.Fold → Resolution.Fold
+  | .reject => .skip
+  | f => f
+
+def policyImages (g : Resolution.Gap) (f : Resolution.Fold) (a : Int)
+    (cs : List Change) (x : Int) :=
+  match localScan g f x a cs with
+  | .ok hits => hits
+  | .error _ => []
+
+theorem total_scan (g : Resolution.Gap) (f : Resolution.Fold) (a x : Int)
+    (cs : List Change) :
+    localScan (totalGap g) (totalFold f) x a cs = .ok (policyImages g f a cs x) := by
+  unfold policyImages
+  induction cs generalizing a with
+  | nil => rfl
+  | cons d ds ih =>
+    simp only [localScan]
+    split
+    · exact ih _
+    unfold Resolution.resolve
+    split <;> split
+    · rfl
+    · cases f <;> rfl
+    · cases g <;> rfl
+    · rfl
+
+theorem total_observation (g : Resolution.Gap) (f : Resolution.Fold)
+    (lower upper x a : Int) (cs : List Change) (p : Bool × List Int)
+    (ok : civilCheck (table g f lower upper x a cs) = .ok p) :
+    table (totalGap g) (totalFold f) lower upper x a cs = .ok p := by
+  have raw : table g f lower upper x a cs = .ok p := by
+    cases h : table g f lower upper x a cs with
+    | error e => rw [h,civilCheck] at ok; contradiction
+    | ok q =>
+      obtain ⟨used,ys⟩ := q
+      rw [h,civilCheck] at ok
+      split at ok <;> first | exact ok | contradiction
+  clear ok
+  induction cs generalizing a with
+  | nil => exact raw
+  | cons d ds ih =>
+    rw [table] at raw ⊢
+    split at raw <;> rename_i h <;> simp only [h,↓reduceIte]
+    · exact ih _ raw
+    unfold Relevance.observe Resolution.resolve at raw ⊢
+    by_cases u : x-a < d.atUtc <;> by_cases v : x-d.offset < d.atUtc <;>
+      simp only [u,v,↓reduceIte] at raw ⊢
+    · exact raw
+    · cases f <;> first | exact raw | skip
+      by_cases see : Relevance.needed lower upper d.atUtc a d.offset x <;>
+        simp [totalFold,see] at raw ⊢ <;> exact raw
+    · cases g <;> first | exact raw | skip
+      by_cases see : Relevance.needed lower upper d.atUtc a d.offset x <;>
+        simp [totalGap,see] at raw ⊢ <;> exact raw
+    · exact raw
+    all_goals split at raw <;> simp_all [totalFold,totalGap]
+
+/-- Changing the interpretation of errors cannot change a successful
+    traversal if each successful observation is preserved exactly. -/
+theorem success_transfer (c : Context)
+    (obs : Int → Int → Except Resolution.Error (Bool × List Int))
+    (agree : ∀ upper x p, c.observe upper x = .ok p → obs upper x = .ok p)
+    (ss : List Slot) (quota w : Nat) (kept out : List Int)
+    (done : loop c ss quota kept w = .done out) :
+    loop {c with observe := obs} ss quota kept w = .done out := by
+  let d := {c with observe := obs}
+  change loop d ss quota kept w = _
+  induction ss generalizing quota kept w with
+  | nil => exact done
+  | cons s ss ih =>
+    rw [loop.eq_def] at done ⊢
+    dsimp only at done ⊢
+    have cut : cutoff d kept = cutoff c kept := rfl
+    have act (x : Int) : active d (cutoff c kept) x = active c (cutoff c kept) x := rfl
+    have seed : d.seed = c.seed := rfl
+    simp only [cut,act,seed]
+    split at done <;> rename_i h <;> try simp only [h,↓reduceIte]
+    · exact done
+    cases w with
+    | zero => contradiction
+    | succ w =>
+      cases cand : s.candidate with
+      | none =>
+        simp only [cand] at done
+        exact ih _ _ _ done
+      | some x =>
+        simp only [cand] at done
+        dsimp only at done ⊢
+        split at done <;> rename_i h <;> simp only [h,↓reduceIte]
+        · exact done
+        split at done <;> rename_i h <;> simp only [h,↓reduceIte]
+        · exact ih _ _ _ done
+        cases hit : c.observe (cutoff c kept) x with
+        | error e => rw [hit] at done; contradiction
+        | ok p =>
+          obtain ⟨used,hits⟩ := p
+          rw [hit] at done
+          have same : d.observe (cutoff c kept) x = .ok (used,hits) := agree _ _ _ hit
+          rw [same]
+          exact ih _ _ _ done
+
+def policyContext (g : Resolution.Gap) (f : Resolution.Fold) (base : Rule) (a : Int)
+    (cs : List Change) (idx : Int → Nat) (lo hi : Int) (cap : Nat) :=
+  { literalContext base a cs idx lo hi cap with
+    observe := fun upper x => civilCheck (indexedObserve g f (-2^63) upper x a cs (idx x)) }
+
+/-- All gap and fold policies, including rejection. The reference
+    materialization is consulted only when no live observation fails. -/
+theorem policy_counted (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = policyImages g f a cs)
+    (lo hi : Int) (cap : Nat) (start : 0 ≤ lo) (positive : 0 < cap) :
+    let c := policyContext g f base a cs idx lo hi cap
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window lo hi
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter keep) ss quota [] 0
+    preload c ss quota init [] w =
+      if w < init.length + (trace c ss quota init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter keep).take cap) := by
+  intro c r ss keep init fault
+  split
+  · exact (full_threshold _ _ _ _ _).mpr (by assumption)
+  rename_i enough
+  have funded := (not_congr (full_threshold c ss quota init w)).mpr enough
+  cases h : fault with
+  | some p =>
+    obtain ⟨i,e⟩ := p
+    have bad := FirstError.fault_budget c hi r.additions ss quota w i e positive h
+    change preload c ss quota init [] w = (if w ≤ init.length+i then .budget else .failure e) at bad
+    split at bad
+    · contradiction
+    exact bad
+  | none =>
+    cases answer : preload c ss quota init [] w with
+    | budget => contradiction
+    | failure e =>
+      obtain ⟨i,hit,_⟩ := (FirstError.query_failure c hi r.additions ss quota w e positive).mp answer
+      change fault = some (i,e) at hit
+      rw [h] at hit
+      contradiction
+    | done out =>
+      rw [preload_cost,List.nil_append] at answer
+      split at answer
+      · contradiction
+      let obs := fun upper x => table (totalGap g) (totalFold f) (-2^63) upper x a cs
+      let raw := {c with observe := obs}
+      have agree (upper x : Int) (p : Bool × List Int) (ok : c.observe upper x = .ok p) :
+          obs upper x = .ok p := by
+        apply total_observation g f _ _ _ _ _ _
+        change civilCheck (indexedObserve g f (-2^63) upper x a cs (idx x)) = .ok p at ok
+        rw [indexed_table _ _ _ _ _ _ _ _ (part x)] at ok
+        exact ok
+      have same := success_transfer c obs agree ss quota (w-init.length) init out answer
+      have full := constructed_table s base stride pos periods (w-init.length) quota count
+        raw rfl rfl rfl (totalGap g) (totalFold f) a (-2^63) cs (show -2^63 ≤ lo by omega)
+        built rfl (fun _ _ => rfl) (fun x _ => by rw [resolver]; exact total_scan _ _ _ _ _)
+      have initialEq : init = (materialize [] (r.additions.filter keep) r.exclusions).take cap := by
+        unfold init
+        rw [extras_exact]
+        rfl
+      have ref : loop raw ss quota init (w-init.length) =
+          (if w-init.length < (trace raw ss quota init).length then .budget
+          else .done (((evaluate r).filter keep).take cap)) := by
+        generalize w - init.length = u at full ⊢
+        rw [initialEq]
+        exact full
+      rw [← same,ref]
+      split
+      · rename_i short
+        rw [ite_eq_left short] at ref
+        exact False.elim (by have := same.symm.trans ref; contradiction)
+      · rfl
+
 end Occura.BudgetQuery

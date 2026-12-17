@@ -1892,3 +1892,90 @@ fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
         }
     }
 }
+
+#[test]
+fn counted_policy_and_civil_faults_follow_first_funded_visit() {
+    let changes = [
+        Transition {
+            at: t("99991229T233000Z"),
+            offset: 1800,
+        },
+        Transition {
+            at: t("99991231T233000Z"),
+            offset: -3600,
+        },
+    ];
+    let zone = Zone::new("Test", "end", 0, &changes).unwrap();
+    let seed = t("99991228T234500Z");
+    let window = seed..t("99991231T235959Z");
+    for count in [3, 4] {
+        let s = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:99991228T234500\nRRULE:FREQ=DAILY;COUNT={count}\nEXDATE;TZID=Test:99991230T234500\nRDATE;TZID=Test:99991228T234500"
+        )).unwrap();
+        for gap in [
+            Gap::Skip,
+            Gap::ShiftBackward,
+            Gap::ShiftForward,
+            Gap::Transition,
+            Gap::Error,
+        ] {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                let policy = Policy { gap, overlap };
+                let p = s.compile_in(zone, policy).unwrap();
+                // The duplicate seed costs one preload. The excluded
+                // third day still consumes COUNT. A skipped gap does not.
+                let reaches_fold = count == 4 || gap == Gap::Skip;
+                let mut hits = vec![seed];
+                match gap {
+                    Gap::ShiftBackward => hits.push(t("99991229T231500Z")),
+                    Gap::ShiftForward => hits.push(t("99991229T234500Z")),
+                    Gap::Transition => hits.push(t("99991229T233000Z")),
+                    _ => (),
+                }
+                let (visits, fault) = if gap == Gap::Error {
+                    (2, Some(Error::MissingTime))
+                } else if !reaches_fold {
+                    (3, None)
+                } else {
+                    // The later image lands in year 10000. Both must
+                    // validate the full pair before clipping to the window.
+                    (
+                        4,
+                        match overlap {
+                            Overlap::Earlier => {
+                                hits.push(t("99991231T231500Z"));
+                                None
+                            }
+                            Overlap::Skip => None,
+                            Overlap::Error => Some(Error::RepeatedTime),
+                            Overlap::Later | Overlap::Both => Some(Error::OutOfRange),
+                        },
+                    )
+                };
+                for work in 0..=6 {
+                    let expected = if work < 1 + visits {
+                        Err(Error::BudgetExceeded)
+                    } else if let Some(e) = fault.clone() {
+                        Err(e)
+                    } else {
+                        Ok(Page {
+                            items: hits.clone(),
+                            more: None,
+                        })
+                    };
+                    assert_eq!(
+                        p.between(window.clone(), Limits { items: 8, work }),
+                        expected,
+                        "{count} {policy:?} work={work}"
+                    );
+                }
+            }
+        }
+    }
+}

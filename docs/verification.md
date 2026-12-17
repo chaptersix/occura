@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-392 named theorems and their dependencies through leanexport to con-ron
+396 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -570,6 +570,33 @@ The [native audit](../tests/audit.rs) scans UTC seconds across four
 changes to obtain midnight labels and runs 220 parsed DAILY schedules
 with varying COUNT, RDATE and EXDATE. It checks the exact range budget,
 one unit less, each strict successor and final exhaustion.
+
+### Counted queries under all DST policies
+
+[BudgetQuery.policy_counted](../formal/BudgetQuery.lean) covers all
+25 gap and overlap policy combinations for a finite COUNT expansion.
+It assumes an accepted explicit transition table, the partition contract,
+a compiled plan and positive collector capacity. The model covers the
+traversal after the public empty-window shortcut.
+
+Work below the preload and visited trace cost yields budget exhaustion.
+Otherwise the first error found by the full-history search determines
+the outcome, including a rejected gap, a rejected overlap or a civil
+range failure. This search shares the model's observer and slot order.
+It computes its cutoff from all previous hits.
+
+Only when no error is observed does the proof compare the answer with
+the capped window of full evaluation. For this comparison the reference
+assigns an empty image to a rejected label. A hidden rejection consumes
+no quota. A visible rejection stops evaluation before this comparison.
+`total_observation` and `success_transfer` prove that the substitution
+preserves successful observations and their traversal. The proof leaves
+Rust control flow, parsing, compilation and horizon selection open.
+
+The [native matrix](../tests/audit.rs) exercises 350 queries across all
+policy pairs. A gap precedes an excluded label and a repeated time
+whose later image crosses into year 10000. Varying COUNT and work
+distinguishes each error from exhaustion and a successful page.
 
 For floating and DATE bounds, `civil_until` stops at the first local
 second after UNTIL. It requires successful observations only between
