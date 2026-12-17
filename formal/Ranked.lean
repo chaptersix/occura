@@ -444,4 +444,21 @@ theorem plain_date_selection (f : Frequency) (wk seed day : Int) :
       obtain ⟨m,d⟩ := md
       cases f <;> simp [simple,signed,byDay,inheritDay,Series.weekday,a,eq_comm,and_comm]
 
+/-- Even when a period is supplied independently of DTSTART and the
+    interval, only the clock suffix below the frequency is inherited. -/
+theorem subday_product (f : Frequency) (wk seed t : Int)
+    (sub : 0 < width f ∧ width f ≤ 86400) (civil : 0 ≤ t ∧ t < 315537897600) :
+    let start := t / width f * width f
+    Candidates.slots (simple f wk) seed start (start + width f) =
+      [start + seed % width f] := by
+  intro start
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega)
+    (Candidates.strict _ _ _ _) (by simp)
+  apply (List.perm_ext_iff_of_nodup
+    ((Candidates.strict _ _ _ _).imp (fun lt => Int.ne_of_lt lt)) (by simp)).mpr
+  intro x
+  rw [membership, List.mem_singleton, accepts, plain_date_selection]
+  unfold start
+  cases f <;> simp [width,field,simple] at sub ⊢ <;> omega
+
 end Occura.Ranked

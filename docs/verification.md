@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-361 named theorems and their dependencies through leanexport to con-ron
+362 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -664,6 +664,29 @@ for any finite horizon, including partial weeks before BYSETPOS. Both
 sides use the same mathematical date predicate. The Rust date predicate,
 grid construction, validation and product iteration still require
 implementation correspondence.
+
+### Clock inheritance within a day
+
+For SECONDLY, MINUTELY, HOURLY and DAILY with no BY parts,
+[Ranked.subday_product](../formal/Ranked.lean) proves that an aligned
+period containing any supported civil second has exactly one candidate.
+It is the period start plus the seed modulo the period width. The proof
+uses the independent candidate predicate and requires no alignment
+between the period and DTSTART.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani subday_product -- --ignored
+```
+
+The [Kani check](../src/recurrence/period.rs) runs the production builder
+and iterator on the first civil day. It admits all 86,400 seed clock values
+independently of all 86,400 target clock values and all four frequencies.
+It checks the sole hit against the formula above and requires iterator
+exhaustion. Four covers reach the last second of the day via four different
+combinations of inherited fields. It uses the date stub described below,
+interval one and Monday week start. The Rust check does not establish
+invariance under changing either day index. The all-day-index proof in
+Lean concerns the reference model and the formula is translated manually.
 
 ### Plain SECONDLY candidate
 

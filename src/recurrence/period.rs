@@ -675,3 +675,36 @@ fn singleton_iteration() {
     kani::cover!(expected == 0, "first civil second");
     kani::cover!(expected == END - 1, "last civil second");
 }
+
+// Isolate the filtering and inheritance of clock axes from date selection.
+// A single day spans every clock label, including both endpoint seconds.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(4)]
+fn subday_product() {
+    let t = i64::from(kani::any::<u32>() & 0x1ffff);
+    let seed = i64::from(kani::any::<u32>() & 0x1ffff);
+    kani::assume(t < DAY && seed < DAY);
+    let index = kani::any::<u8>() & 3;
+    let (freq, width) =
+        [(Secondly, 1), (Minutely, 60), (Hourly, 3600), (Daily, DAY)][usize::from(index)];
+    let start = (t / width) * width;
+    let rule = RRule::plain_grid(freq, 1, 0);
+    let p = Period {
+        start,
+        end: start + width,
+    };
+    let product = rule.product(seed, date(0), p).unwrap();
+    let mut hits = product.iter();
+    let expected = start + seed % width;
+    assert!(hits.next() == Some(expected));
+    assert!(hits.next().is_none());
+    kani::cover!(
+        freq == Secondly && t == 86399 && seed == 0,
+        "current second"
+    );
+    kani::cover!(freq == Minutely && t == 86340 && seed == 59, "seed second");
+    kani::cover!(freq == Hourly && t == 82800 && seed == 3599, "seed minute");
+    kani::cover!(freq == Daily && t == 0 && seed == 86399, "seed hour");
+}

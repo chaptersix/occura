@@ -441,6 +441,24 @@ fn plain_date_selection() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn subday_product() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "subday_product",
+        &[
+            ("hits.next() == Some(expected)", "SUCCESS"),
+            ("hits.next().is_none()", "SUCCESS"),
+            ("current second", "SATISFIED"),
+            ("seed second", "SATISFIED"),
+            ("seed minute", "SATISFIED"),
+            ("seed hour", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let run = Command::new("cargo")
@@ -466,11 +484,13 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--cbmc-args",
             "--slice-formula",
         ])
-        .args(if harness == "secondly_product" {
-            &["--object-bits", "12"][..]
-        } else {
-            &["--arrays-uf-always", "--object-bits", "9"][..]
-        })
+        .args(
+            if matches!(harness, "secondly_product" | "subday_product") {
+                &["--object-bits", "12"][..]
+            } else {
+                &["--arrays-uf-always", "--object-bits", "9"][..]
+            },
+        )
         .output()
         .expect("run cargo kani");
     verify(run, checks);
