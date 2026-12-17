@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-340 named theorems and their dependencies through leanexport to con-ron
+344 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -219,6 +219,20 @@ return budget exhaustion without exposing a partial page. The
 the first visible gap. The proof includes empty visits, skipped
 hits, exhausted quota and a changing cutoff. The reference and collector
 share the observer and the slot stream. Deriving both from Rust remains open.
+
+For a fixed context, `tightening` proves the retained cutoff never
+increases as batches arrive, even when a later local candidate supplies
+an earlier instant. In `prune_trace` and `prune_loop`, if the first omitted
+slot's guard minus the maximum offset reaches the initial cutoff, dropping
+that suffix preserves the entire charged trace and the outcome for every
+budget. The guard belongs to the period for its first candidate. Using
+that candidate's own tick could incorrectly skip a debit.
+`learned_cutoff` also permits the decision after a successful prefix
+tightens the bound, even with no work left. These statements concern
+the model's stopping rule. They assume the supplied offset bound and
+slot construction are appropriate for the query. The
+[gap test](../tests/audit.rs) exercises equality after a displacement,
+then resumes with a larger cutoff that exposes the error on the fifth debit.
 
 [BudgetQuery](../formal/BudgetQuery.lean) connects Debit to Streaming.
 For a finite expansion starting at period zero, `expanded` generates

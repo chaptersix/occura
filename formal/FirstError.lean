@@ -152,4 +152,129 @@ theorem fault_budget (c : Context) (hi : Int) (xs : List Int) (ss : List Slot)
     omega
   · exact funded w (by omega)
 
+/-- Appending any batch can only tighten the cutoff. This includes
+    out-of-order hits and explicit dates beyond the rule's UNTIL. -/
+theorem tightening (c : Context) (extra seen xs : List Int) :
+    cutoff c (insertBatch c (retained c extra seen) xs) ≤
+      cutoff c (retained c extra seen) := by
+  rw [batch]
+  let old := retained c extra seen
+  let all := materialize (seen ++ xs) extra c.excluded
+  have ord : old.Pairwise (· < ·) := (materialize_strict _ _ _).take
+  have included : old ⊆ all := by
+    intro t ht
+    have prev := (materialize_exact _ _ _ _).mp (List.mem_of_mem_take ht)
+    unfold all
+    rw [materialize_exact,List.mem_append]
+    grind
+  have nd : old.Nodup := ord.imp (fun h => Int.ne_of_lt h)
+  change cutoff c (all.take c.cap) ≤ cutoff c old
+  unfold cutoff
+  by_cases full : old.length = c.cap
+  · have size : c.cap ≤ all.length := full ▸ nd.length_le_of_subset included
+    rw [ite_eq_left full,ite_eq_left (by simp [size])]
+    cases edge : old.getLast? with
+    | none => simp; omega
+    | some last =>
+      obtain ⟨pre,e⟩ := List.getLast?_eq_some_iff.mp edge
+      cases high : (all.take c.cap).getLast? with
+      | none =>
+        have empty := List.getLast?_eq_none_iff.mp high
+        have := congrArg List.length empty
+        rw [List.length_take] at this
+        simp [e] at full
+        simp only [List.length_nil] at this
+        omega
+      | some x =>
+        have le : x ≤ last := by
+          apply Int.le_of_not_gt
+          intro gt
+          apply Collector.crowded all old c.cap x (materialize_strict _ _ _) nd (by omega)
+          · intro u hu
+            refine ⟨included hu,?_⟩
+            rw [e] at hu ord
+            rcases List.mem_append.mp hu with mem | mem
+            · exact Int.lt_trans ((List.pairwise_append.mp ord).2.2 _ mem last (by simp)) gt
+            · simp at mem
+              omega
+          · obtain ⟨ys,eq⟩ := List.getLast?_eq_some_iff.mp high
+            simp [eq]
+        simp only [Option.getD_some]
+        omega
+  · rw [ite_eq_right full]
+    split <;> omega
+
+/-- If the first omitted period or candidate is already beyond the
+    initial cutoff, processing the prefix cannot make it relevant.
+    Even a failing observer in the omitted suffix cannot add a debit. -/
+theorem prune_trace (c : Context) (extra seen : List Int) (prefixSlots : List Slot)
+    (s : Slot) (tail : List Slot) (quota : Nat)
+    (late : cutoff c (retained c extra seen) ≤ s.guardTick - c.maxOffset) :
+    trace c (prefixSlots ++ s :: tail) quota (retained c extra seen) =
+      trace c prefixSlots quota (retained c extra seen) := by
+  induction prefixSlots generalizing seen quota with
+  | nil =>
+    have inactive : active c (cutoff c (retained c extra seen)) s.guardTick = false := by
+      simp [active]
+      omega
+    simp [trace,step,inactive]
+  | cons a rest ih =>
+    rw [List.cons_append,trace.eq_def,trace.eq_def c (a :: rest)]
+    dsimp only
+    cases step c a quota (retained c extra seen) with
+    | advance k xs =>
+      have bound := Int.le_trans (tightening c extra seen xs) late
+      rw [batch] at bound
+      simp only [batch,ih _ k bound]
+    | _ => rfl
+
+theorem prune_loop (c : Context) (extra seen : List Int) (prefixSlots : List Slot)
+    (s : Slot) (tail : List Slot) (quota work : Nat)
+    (late : cutoff c (retained c extra seen) ≤ s.guardTick - c.maxOffset) :
+    loop c (prefixSlots ++ s :: tail) quota (retained c extra seen) work =
+      loop c prefixSlots quota (retained c extra seen) work := by
+  rw [replay,replay,prune_trace c extra seen prefixSlots s tail quota late]
+
+/-- The bound can also be learned from a completed prefix. A suffix
+    whose first guard fails at the *new* cutoff needs no remaining
+    work, including when the prefix used the entire budget. -/
+theorem learned_cutoff (c : Context) (kept result : List Int) (past : List Slot)
+    (s : Slot) (tail : List Slot) (quota work : Nat)
+    (done : loop c past quota kept work = .done result)
+    (late : cutoff c result ≤ s.guardTick - c.maxOffset) :
+    loop c (past ++ s :: tail) quota kept work = .done result := by
+  induction past generalizing kept quota work with
+  | nil =>
+    simp [loop] at done
+    subst kept
+    have inactive : active c (cutoff c result) s.guardTick = false := by
+      simp [active]
+      omega
+    simp [loop,inactive]
+  | cons a rest ih =>
+    rw [List.cons_append]
+    rw [loop.eq_def] at done ⊢
+    dsimp only at done ⊢
+    split at done <;> rename_i h <;> simp only [h,↓reduceIte]
+    · exact done
+    · cases work with
+      | zero => contradiction
+      | succ w =>
+        cases cand : a.candidate with
+        | none =>
+          simp only [cand] at done
+          exact ih _ _ _ done
+        | some x =>
+          simp only [cand] at done
+          split at done <;> rename_i h <;> simp only [h,↓reduceIte]
+          · exact done
+          · split at done <;> rename_i h <;> simp only [h,↓reduceIte]
+            · exact ih _ _ _ done
+            · cases obs : c.observe (cutoff c kept) x with
+              | error e => simp [obs] at done
+              | ok pair =>
+                obtain ⟨used,hits⟩ := pair
+                simp only [obs] at done
+                exact ih _ _ _ done
+
 end Occura.FirstError

@@ -1118,3 +1118,51 @@ fn final_tick_and_cursor_validation_precede_collection() {
         Err(Error::InputLimit)
     );
 }
+
+#[test]
+fn tightened_lookahead_hides_gap_at_equality_until_resume() {
+    let changes = [Transition {
+        at: t("20240310T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let schedule = Schedule::parse(
+        "DTSTART;TZID=Test:20240310T000000\nRRULE:FREQ=HOURLY;COUNT=4\nRDATE;TZID=Test:20240310T010000,20240310T040000",
+    ).unwrap();
+    let plan = schedule
+        .compile_in(
+            zone,
+            Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Both,
+            },
+        )
+        .unwrap();
+    let midnight = t("20240310T000000Z");
+    let window = midnight..t("20240311T000000Z");
+    let limits = |work| Limits { items: 1, work };
+    // Two additions, then midnight displaces 03:00 UTC. The duplicate
+    // 01:00 costs one visit. The gap's earliest image equals the new
+    // 01:00 cutoff, so no fifth debit or resolution is allowed.
+    assert_eq!(
+        plan.between(window.clone(), limits(3)),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(
+        plan.between(window.clone(), limits(4)),
+        Ok(Page {
+            items: vec![midnight],
+            more: Some(midnight),
+        })
+    );
+    // The cursor now excludes midnight. COUNT still visits it, but
+    // the retained maximum stays at 03:00 and the gap becomes relevant.
+    assert_eq!(
+        plan.resume(window.clone(), midnight, limits(4)),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(
+        plan.resume(window, midnight, limits(5)),
+        Err(Error::MissingTime)
+    );
+}
