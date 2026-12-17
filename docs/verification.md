@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-one core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-203 named theorems and their dependencies through leanexport to con-ron
+209 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -141,6 +141,13 @@ period once the next positioned candidate minus the maximum offset
 reaches the last retained hit. Position selection uses the complete
 period. This result assumes successful bounded projection and says
 nothing about whether the Rust product iterator emits those candidates.
+
+[Product](../formal/Product.lean) proves that indexing the four selected
+axes is a bijection between in-range ranks and valid slots in day, hour,
+minute, second order. With at most 366 days and 24 × 60 × 60 clock
+values, the product and the sum of two search endpoints fit in 32 bits.
+The bounds are hypotheses. Connecting selected values to civil ticks
+and checking the Rust iterator against this model remain open.
 
 ## What we assume from dependencies
 

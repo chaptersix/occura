@@ -246,7 +246,7 @@ proptest! {
     // one selected weekday in its first or last ISO week.
     #[test]
     fn annual_selector_product(year in 1900i32..2290, interval in 1i32..5,
-        weekday in 0usize..7, position in 1usize..18, skip in 0usize..4) {
+        weekday in 0usize..7, position in 1usize..40, skip in 0usize..4, positioned in any::<bool>()) {
         use chrono::{Datelike, NaiveDate};
         let jan = |y| NaiveDate::from_ymd_opt(y, 1, 1).unwrap();
         let mut all = Vec::new();
@@ -265,26 +265,29 @@ proptest! {
                 }
                 for hour in [8, 17] {
                     for minute in [5, 55] {
-                        let tick = day.and_hms_opt(hour, minute, 0).unwrap().and_utc().timestamp();
-                        ticks.push(Instant::from_unix(tick).unwrap());
+                        for second in [1, 29, 59] {
+                            let tick = day.and_hms_opt(hour, minute, second).unwrap().and_utc().timestamp();
+                            ticks.push(Instant::from_unix(tick).unwrap());
+                        }
                     }
                 }
             }
             for (j, tick) in ticks.iter().enumerate() {
-                if j == 0 || j + 1 == position || ticks.len() - j == position {
+                if !positioned || j == 0 || j + 1 == position || ticks.len() - j == position {
                     all.push(*tick);
                 }
             }
         }
         let name = ["MO","TU","WE","TH","FR","SA","SU"][weekday];
+        let positions = if positioned { format!(";BYSETPOS=1,{position},-{position}") } else { String::new() };
         let source = format!(
-            "DTSTART:{}\nRRULE:FREQ=YEARLY;INTERVAL={interval};BYMONTH=12,1;BYWEEKNO=-1,1;BYDAY={name};BYHOUR=17,8;BYMINUTE=55,5;BYSETPOS=1,{position},-{position}",
+            "DTSTART:{}\nRRULE:FREQ=YEARLY;INTERVAL={interval};BYMONTH=12,1;BYWEEKNO=-1,1;BYDAY={name};BYHOUR=17,8;BYMINUTE=55,5;BYSECOND=59,1,29{positions}",
             all[0]);
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile().unwrap();
         let lo = all[skip];
         let hi = tstamp(jan(year + interval * 8));
-        let page = plan.between(lo..hi, Limits::default()).unwrap();
+        let page = plan.between(lo..hi, Limits { items: all.len(), ..Limits::default() }).unwrap();
         prop_assert_eq!(page.items.as_slice(), &all[skip..]);
         prop_assert_eq!(page.more, None);
         prop_assert_eq!(plan.next(lo, 10000), Ok(Next::At(all[skip+1])));
