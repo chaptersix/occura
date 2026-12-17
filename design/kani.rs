@@ -554,6 +554,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "product_presence"
                     | "product_block"
                     | "month_intersection"
+                    | "year_ordinal_scope"
                     | "subday_product"
                     | "collector_filtered"
                     | "collector_minute"
@@ -1194,6 +1195,23 @@ fn month_intersection() {
             ("reverse fifth", "SATISFIED"),
             ("weekday veto", "SATISFIED"),
             ("inherited day", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn year_ordinal_scope() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "year_ordinal_scope",
+        &[
+            ("r.selects(b, b) == expected", "SUCCESS"),
+            ("last leap day", "SATISFIED"),
+            ("reverse annual", "SATISFIED"),
+            ("local fifth", "SATISFIED"),
+            ("month excludes annual rank", "SATISFIED"),
         ],
     );
 }

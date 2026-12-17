@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-522 core theorems, 785 generated theorems and their dependencies through
+523 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -123,6 +123,30 @@ Rust month lengths and assumes the correspondence to Lean by inspection.
 The public range test covers one multi-value intersection from 2000
 through 2399 using Chrono to enumerate months and weekdays. Arbitrary
 selector lists and other frequencies remain outside this Kani check.
+
+`DateSelection.yearly_contract` proves the yearly harness formula
+against `Candidates.dates` for one BYDAY entry, optional singleton
+BYYEARDAY, and either no BYMONTH or a singleton matching the candidate.
+The ordinal counts weekdays in the whole year without BYMONTH and in
+the original month with it, before intersection with BYYEARDAY.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani year_ordinal_scope -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test reference yearly_weekday_scope_over_gregorian_cycle
+```
+
+The yearly Kani check covers 14 representative years, one per January 1
+weekday and leap status. It does not prove a reduction from arbitrary
+year numbers to those representatives.
+The Rust harness allows a valid month and day label independently of
+the offset inside its year. It uses the same date for anchor and candidate
+and assumes the January and month-length helpers agree with Lean. The
+formula translation is manual. Rust measures from the January boundaries.
+Lean rewrites the year offset and width to those differences. The harness
+assumes 365 or 366 days and in-range January and candidate indices.
+The native range test enumerates the
+first Saturday, last Friday, 53rd Sunday and 53rd Monday from the end
+over 400 years, both annually and within January, February and December.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions

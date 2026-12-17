@@ -595,3 +595,56 @@ fn monthly_intersection_over_gregorian_cycle() {
         assert_eq!(*actual, wanted);
     }
 }
+
+#[test]
+fn yearly_weekday_scope_over_gregorian_cycle() {
+    use chrono::{Datelike, Weekday};
+    let instant = |d: NaiveDateTime| Instant::from_unix(d.and_utc().timestamp()).unwrap();
+    for suffix in ["", ";BYMONTH=12,2,1"] {
+        let source = format!(
+            "DTSTART:20000101T090000Z\nRRULE:FREQ=YEARLY;BYDAY=1SA,-1FR,53SU,-53MO{suffix}"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let mut expected = Vec::new();
+        for year in 2000..2400 {
+            let year_days: Vec<_> = (1..=366)
+                .filter_map(|i| NaiveDate::from_yo_opt(year, i))
+                .collect();
+            let scopes: &[u32] = if suffix.is_empty() { &[0] } else { &[1, 2, 12] };
+            for &month in scopes {
+                let occurrences = |weekday| {
+                    year_days.iter().filter(move |d| {
+                        (month == 0 || d.month() == month) && d.weekday() == weekday
+                    })
+                };
+                for day in [
+                    occurrences(Weekday::Sat).next(),
+                    occurrences(Weekday::Fri).next_back(),
+                    occurrences(Weekday::Sun).nth(52),
+                    occurrences(Weekday::Mon).nth_back(52),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    expected.push(instant(day.and_hms_opt(9, 0, 0).unwrap()));
+                }
+            }
+        }
+        expected.sort_unstable();
+        let page = plan
+            .between(
+                instant(at(2000, 1, 1))..instant(at(2400, 1, 1)),
+                Limits {
+                    items: expected.len() + 1,
+                    work: 500_000,
+                },
+            )
+            .unwrap();
+        assert_eq!(page.more, None);
+        assert_eq!(page.items.len(), expected.len(), "{source}");
+        for (actual, wanted) in page.items.iter().zip(expected) {
+            assert_eq!(*actual, wanted, "{source}");
+        }
+    }
+}

@@ -937,3 +937,62 @@ fn month_intersection() {
         "inherited day"
     );
 }
+
+// Allow any valid month label independently of the day within the year.
+// The ordinal scope must depend only on whether BYMONTH was supplied.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn year_ordinal_scope() {
+    // One common and one leap year per January weekday, Monday first.
+    let index = usize::from(kani::any::<u8>() & 15);
+    kani::assume(index < 14);
+    let y = [1, 2, 3, 9, 10, 11, 6, 24, 8, 20, 4, 16, 28, 12][index];
+    let m: u8 = kani::any();
+    kani::assume((1..=9999).contains(&y) && (1..=12).contains(&m));
+    let len = days_in_month(y, m).unwrap();
+    let d: u8 = kani::any();
+    kani::assume(d >= 1 && d <= len);
+    let offset = i64::from(kani::any::<u16>());
+    let width = jan(y + 1) - jan(y);
+    // Series.year_length and Civil.date_bounds supply these bounds.
+    kani::assume(width == 365 || width == 366);
+    kani::assume((0..3_652_059).contains(&jan(y)));
+    kani::assume(offset < width);
+    let day = jan(y) + offset;
+    kani::assume((0..3_652_059).contains(&day));
+    kani::assume((0..366).contains(&offset));
+    let b = Date { day, y, m, d };
+    let mut r = RRule::plain_grid(Yearly, 1, 0);
+    let local: bool = kani::any();
+    if local {
+        r.months.push(m as i8);
+    }
+    let p: i16 = kani::any();
+    kani::assume((-366..=366).contains(&p));
+    if p != 0 {
+        r.year_days.push(p);
+    }
+    let n: i8 = kani::any();
+    let w: i8 = kani::any();
+    kani::assume((-53..=53).contains(&n) && (0..7).contains(&w));
+    r.weekdays.push((n, w));
+    let (before, after) = if local {
+        (i64::from(d - 1), i64::from(len - d))
+    } else {
+        (day - jan(y), jan(y + 1) - 1 - day)
+    };
+    // Count from the appropriate boundary, never from the filtered dates.
+    let matches_day =
+        p == 0 || i64::from(p) == day - jan(y) + 1 || i64::from(p) == day - jan(y + 1);
+    let matches_rank = n == 0 || i64::from(n) == before / 7 + 1 || i64::from(n) == -(after / 7 + 1);
+    let expected = matches_day && matches_rank && i64::from(w) == day % 7;
+    assert!(r.selects(b, b) == expected);
+    kani::cover!(expected && n == 53 && p == 366, "last leap day");
+    kani::cover!(expected && n == -53 && p == 1, "reverse annual");
+    kani::cover!(expected && local && n == 5 && offset > 31, "local fifth");
+    kani::cover!(
+        !expected && local && n == 53 && offset == 365 && matches_day && i64::from(w) == day % 7,
+        "month excludes annual rank"
+    );
+}

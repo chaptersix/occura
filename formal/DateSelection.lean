@@ -137,4 +137,34 @@ theorem composition (r : Selectors) (ok : validKeys r) (seed day : Int)
     simp only [WeekNumber.matchesNumber,and_or_left,exists_or,exists_eq_right,pair]
     exact and_congr_right fun _ => and_left_comm
 
+/-- Contract for the yearly predicate harness. Zero encodes an omitted
+    year day or an unnumbered weekday in the validated representation. -/
+def yearlyHit (day y : Int) (m d : Nat) (localMonth : Bool) (p n w : Int) :=
+  let offset := day - jan y
+  let width := jan (y+1) - jan y
+  let left := if localMonth then (d : Int) - 1 else offset
+  let right := if localMonth then (length y m : Int) - d else width - 1 - offset
+  (p = 0 ∨ p = offset + 1 ∨ p = offset - width) ∧
+    (n = 0 ∨ n = left / 7 + 1 ∨ n = -(right / 7 + 1)) ∧ w = weekday day
+
+theorem yearly_contract (r : Selectors) (seed day y : Int) (m d : Nat)
+    (label : civil day = (y,m,d)) (lo : 0 ≤ day) (hi : day < 3652059)
+    (localMonth : Bool) (p n w : Int)
+    (freq : r.freq = .yearly) (months : r.months = if localMonth then [m] else [])
+    (years : r.yearDays = if p = 0 then [] else [p])
+    (weeks : r.weeks = []) (monthDays : r.monthDays = [])
+    (weekdays : r.weekdays = [(if n = 0 then none else some n,w)]) :
+    yearlyHit day y m d localMonth p n w ↔ dates r seed day := by
+  have ok : validKeys r := by
+    intro u
+    by_cases hz : n = 0 <;> simp [weekdays,hz,eq_comm]
+  rw [← composition r ok seed day lo hi]
+  have offset : day - jan y - (jan (y+1) - jan y) = day - jan (y+1) := by omega
+  have right : jan (y+1) - jan y - 1 - (day - jan y) = jan (y+1) - 1 - day := by omega
+  have key : keys r = [(n,w)] := by
+    by_cases hz : n = 0 <;> simp [keys,weekdays,hz]
+  cases localMonth <;> by_cases hp : p = 0 <;>
+    simp [yearlyHit,test,dayTest,probes,pair,label,offset,right,freq,months,years,weeks,
+      monthDays,weekdays,key,hp,eq_comm] <;> grind
+
 end Occura.DateSelection
