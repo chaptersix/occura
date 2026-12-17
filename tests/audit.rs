@@ -710,3 +710,24 @@ fn distant_zoned_seek_keeps_the_first_tick_at_the_minimum_offset() {
     let gap = t("99991231T003200Z");
     assert_eq!(plan.next(gap, 2), Ok(Next::At(t("99991231T003300Z"))));
 }
+
+#[test]
+fn month_seek_clamps_only_the_search_key() {
+    let west = Zone::new("Test", "audit", -3600, &[]).unwrap();
+    let east = Zone::new("Test", "audit", 3600, &[]).unwrap();
+    for frequency in ["MONTHLY", "YEARLY"] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:00010101T010000\nRRULE:FREQ={frequency};INTERVAL=2"
+        ))
+        .unwrap();
+        let first = t("00010101T000000Z");
+        // The westward offset places the lower search key before year one.
+        let plan = schedule.compile_in(west, LITERAL_CLOCK).unwrap();
+        assert_eq!(plan.next(first, 1), Ok(Next::At(t("00010101T020000Z"))));
+        let plan = schedule.compile_in(east, LITERAL_CLOCK).unwrap();
+        assert_eq!(plan.matches(t("99990101T000000Z"), 1), Ok(true));
+        // The local key is in year 10000. Clamping to December must
+        // neither wrap to January nor manufacture a final occurrence.
+        assert_eq!(plan.next(t("99991231T233000Z"), 1), Ok(Next::Exhausted));
+    }
+}

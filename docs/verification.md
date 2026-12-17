@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles forty core modules with
+The [Rust audit](../design/proof_audit.rs) compiles forty-one core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-279 named theorems and their dependencies through leanexport to con-ron
+285 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -173,8 +173,15 @@ before the lower bound plus minimum offset and sound projection bounds.
 `fixed_seek` proves the skipped-period inequality for integer quotient
 seeking with positive stride at least the period width. The [distant
 zoned test](../tests/audit.rs) exercises an exact boundary and a stride gap.
-Deriving the split from the Rust iterator, month-based seeking, ranked
-initial usage and machine arithmetic correspondence remain open.
+[Seek](../formal/Seek.lean) derives that split from the integer grid
+index for all seven frequencies. For monthly and yearly rules it proves
+that clamping the search key to the supported civil domain is safe, even
+when the offset moves the key outside the era. `Seek.query` connects the
+resulting suffix to budgeted evaluation from a valid seed with a positive
+interval and no COUNT. It assumes successful observation, valid projection
+bounds and a silent civil suffix. The theorem uses a finite expansion
+and the remaining budget after additions. Rust iterator correspondence,
+machine arithmetic, ranked starts and error behavior remain open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48

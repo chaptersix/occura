@@ -67,6 +67,7 @@ fn check_proofs() {
         "Work",
         "Debit",
         "BudgetQuery",
+        "Seek",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
@@ -94,7 +95,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 279);
+    assert!(expected.len() >= 285);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
