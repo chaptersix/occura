@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-six core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-seven core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-179 named theorems and their dependencies through leanexport to con-ron
+182 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -105,6 +105,13 @@ on insufficient work. Given successful batches flattening to the full
 filtered grouped scan, the budgeted result agrees with Query at the exact
 threshold and above. Producing these traces from the Rust loop, including
 its early cutoff, and bounding the cost of each charge remain open.
+
+[ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
+table with offsets strictly inside ±24 hours and changes at least 48
+hours apart. It proves that using the first transition strictly after
+local time minus one day gives exactly the inverse of the full piecewise
+clock under literal matching. This assumes integer time without range
+errors. It does not certify Rust lookup, TZif parsing or IANA data.
 
 ## What we assume from dependencies
 

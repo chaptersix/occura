@@ -48,6 +48,7 @@ fn check_proofs() {
         "ClockList",
         "Transitions",
         "Resolution",
+        "ZoneTable",
         "Relevance",
         "Page",
         "Collector",
@@ -80,7 +81,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 179);
+    assert!(expected.len() >= 182);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

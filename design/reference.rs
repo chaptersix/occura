@@ -342,3 +342,92 @@ fn explicit_dates_reject_missing_and_repeated_times() {
         }
     }
 }
+
+/// Fixed UTC transitions and offsets (seconds east of UTC). The reference
+/// clock never consults Jiff, TZif or the machine's zone database.
+#[test]
+fn iana_transition_series() {
+    use occura::recurrence::{Gap as G, IanaZone, Overlap as F, Policy};
+    let instant = |s| Instant::from_unix(s).unwrap();
+    let civil = |s| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
+    let label = |s| civil(s).format("%Y%m%dT%H%M%S").to_string();
+    for (name, utc, old, new) in [
+        ("America/New_York", "20240310T070000", -18000, -14400),
+        ("America/New_York", "20241103T060000", -14400, -18000),
+        ("Europe/London", "20240331T010000", 0, 3600),
+        ("Europe/London", "20241027T010000", 3600, 0),
+        ("Australia/Lord_Howe", "20240406T150000", 39600, 37800),
+        ("Australia/Lord_Howe", "20241005T153000", 37800, 39600),
+        ("Pacific/Apia", "20111230T100000", -36000, 50400),
+    ] {
+        let at = NaiveDateTime::parse_from_str(utc, "%Y%m%dT%H%M%S")
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let zone = IanaZone::load(name).unwrap();
+        assert_eq!(zone.as_zone().version(), "2026f");
+        let first = at + old.min(new);
+        let last = at + old.max(new);
+        // Visit both edges of the exceptional interval and walk beyond
+        // it even when the skip policy drops an entire civil day.
+        let step = (last - first) / 2;
+        let seed = first - step;
+        let mut rule = Rule::new(Secondly);
+        rule.interval = step as u32;
+        let locals: Vec<_> = rule
+            .enumerate(civil(seed), civil(seed + 10 * step), 11)
+            .unwrap()
+            .into_iter()
+            .map(|x| x.and_utc().timestamp())
+            .collect();
+        let extra = first + step;
+        let excluded = last + step;
+        let source = format!(
+            "DTSTART;TZID={name}:{}\nRRULE:FREQ=SECONDLY;INTERVAL={step};COUNT=7\nRDATE;TZID={name}:{}\nEXDATE;TZID={name}:{}",
+            label(seed),label(extra),label(excluded));
+        let schedule = Schedule::parse(&source).unwrap();
+        for (gap, g) in [
+            (Gap::Skip, G::Skip),
+            (Gap::Forward, G::ShiftForward),
+            (Gap::Backward, G::ShiftBackward),
+            (Gap::Boundary, G::Transition),
+        ] {
+            for (fold, f) in [
+                (Fold::Earlier, F::Earlier),
+                (Fold::Later, F::Later),
+                (Fold::Both, F::Both),
+                (Fold::Skip, F::Skip),
+            ] {
+                let clock = Clock {
+                    initial: old,
+                    changes: vec![(at, new)],
+                    gap,
+                    fold,
+                };
+                let expected: Vec<_> = clock
+                    .expand(&locals, Bound::Count(7), &[extra], &[excluded])
+                    .unwrap()
+                    .into_iter()
+                    .map(instant)
+                    .collect();
+                let plan = schedule
+                    .compile_in(zone.as_zone(), Policy { gap: g, overlap: f })
+                    .unwrap();
+                let context = format!("{source} {gap:?} {fold:?}");
+                compare(
+                    &plan,
+                    instant(at - 2 * 86400)..instant(at + 6 * 86400),
+                    &expected,
+                    &context,
+                );
+                for t in [at - 1, at, at + 1] {
+                    assert_eq!(
+                        plan.matches(instant(t), 10000),
+                        Ok(expected.contains(&instant(t))),
+                        "{context}"
+                    );
+                }
+            }
+        }
+    }
+}

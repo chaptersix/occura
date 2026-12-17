@@ -49,6 +49,13 @@ These checks assume validated inputs, isolated transitions and a sufficient
 civil horizon. They do not cover arbitrary TZif data, query-specific error
 precedence or every combination of selectors.
 
+The design test crate enables the IANA adapter without changing public
+crate defaults. The iana_transition_series test compares bundled 2026f
+against seven fixed UTC transition fixtures for New York, London, Lord
+Howe and Apia. It checks counted schedules with additions and exclusions
+under all 16 successful policy pairs, including a 24-hour gap. Fixture
+offsets apply only to the tested windows.
+
 [model.rs](../design/model.rs) generates complete UTC result sets from a
 12-byte input using Chrono dates. It advances weeks, months and years,
 handles last weekdays, count or inclusive end, additional dates, exclusions

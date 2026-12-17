@@ -20,7 +20,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-occura = { path = ".." }
+occura = { path = "..", features = ["iana"] }
 
 [[test]]
 name = "differential"
