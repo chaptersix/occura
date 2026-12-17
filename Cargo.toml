@@ -17,3 +17,6 @@ iana = ["recurrence", "dep:jiff", "dep:jiff-tzdb"]
 [dependencies]
 jiff = { version = "1.1.1", default-features = false, features = ["alloc"], optional = true }
 jiff-tzdb = { version = "=1.0.0", optional = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

@@ -133,6 +133,9 @@ pub(super) fn parse_date(s: &str) -> Result<i64, Error> {
     parse_local(&alloc::format!("{s}T000000"))
 }
 
+#[cfg(kani)]
+mod verification;
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -289,7 +289,32 @@ explicit guards now capture, but Profile v2 still rejects the borrowed
 string fields of the public Error enum. The Lean proof therefore stops
 before Instant::from_unix maps None to Error::OutOfRange via Option::ok_or.
 
-### Reproduce the optional checks
+### Public Unix conversion with Kani
+
+The [Rust harness](../src/recurrence/calendar/verification.rs) passes an
+unconstrained i64 to Instant::from_unix. It computes the mathematical sum
+in i128, using the numerical constants from Clock.unix_domain independently
+of the engine. It checks the exact stored tick and unix_seconds round trip
+on success, and exactly Error::OutOfRange on rejection. There are no input
+assumptions or data-dependent loops in this check.
+
+Reproduce on Linux x86-64 from the repository root with rustup available.
+
+```sh
+cargo install --locked --version 0.68.0 kani-verifier
+cargo kani setup
+cargo kani --harness unix_public
+```
+
+[Kani](https://github.com/model-checking/kani/releases/tag/kani-0.68.0)
+uses bounded model checking. This harness covers the full finite input
+space under Kani's translation and checks. It uses nightly-2026-08-21
+and CBMC 6.11.0. Trust extends to that compiler, Kani, CBMC, its solver
+and the manual translation of the specification into Rust assertions.
+The result is independent of the Anneal capture. Composing the public
+wrapper with the numeric theorem in Lean remains open.
+
+### Reproduce the optional Anneal checks
 
 Use a scratch checkout of [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
 on Linux x86-64. Set ANNEAL_ROOT to its absolute path. The extractor needs
