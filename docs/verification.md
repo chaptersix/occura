@@ -290,7 +290,28 @@ budget, and exclusions at the COUNT and civil boundaries. A
 [native test](../tests/audit.rs) exercises the distant retry with parsed
 rules and the production candidate generator.
 
-The five supplied-grid checks trust their period streams. All six
+`collector_civil` connects production SECONDLY seek, period construction,
+zone lookup, policy resolution and strict next for floating UNTIL.
+The interval is one second. A single transition changes the offset
+between zero and a positive width below one day. The seed precedes the
+transition. The first queried second is any label inside the gap or
+overlap and UNTIL includes that label or ends one second earlier.
+A compiled addition follows the affected interval. Every work budget
+and all five relevant choices for each transition direction are checked.
+The unused half of the policy pair is fixed by the relevant choice.
+
+The earlier inverse precedes the window. The later inverse equals the
+first queried second. A gap shifted to the transition remains visible
+only at the first missing second. The oracle charges one unit for the
+addition and one for the label exactly when included. Six witnesses
+exercise rejection, budget precedence, a surviving later image and
+a transition behind the cursor. The harness supplies the compiled plan
+and singleton product. CaDiCaL checks an unwind bound of three with
+unwinding assertions enabled. The [parsed test](../tests/audit.rs) exercises
+all 25 pairs with the production product and a distant seed. The link
+to `Seek.civil_policy` is a manual translation of this restricted case.
+
+The five supplied-grid checks trust their period streams. All seven
 standalone checks trust a two-element ordered set model (including
 transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.

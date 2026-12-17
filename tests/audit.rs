@@ -2360,3 +2360,70 @@ fn civil_until_guards_midnight_before_policy_errors() {
         }
     }
 }
+
+#[test]
+fn floating_secondly_seeks_to_last_transition_label() {
+    for width in [1, 1800, 86399] {
+        for (old, new) in [(width, 0), (0, width)] {
+            let changes = [Transition {
+                at: instant(0),
+                offset: new as i32,
+            }];
+            let zone = Zone::new("Test", "1", old as i32, &changes).unwrap();
+            for local in [0, width / 2, width - 1] {
+                for included in [true, false] {
+                    let last = local - i64::from(!included);
+                    let source = format!(
+                        "DTSTART:00010102T000000\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+                        label(last),
+                        label(width + new)
+                    );
+                    let schedule = Schedule::parse(&source).unwrap();
+                    for gap in [
+                        Gap::ShiftBackward,
+                        Gap::ShiftForward,
+                        Gap::Skip,
+                        Gap::Transition,
+                        Gap::Error,
+                    ] {
+                        for overlap in [
+                            Overlap::Earlier,
+                            Overlap::Later,
+                            Overlap::Both,
+                            Overlap::Skip,
+                            Overlap::Error,
+                        ] {
+                            let policy = Policy { gap, overlap };
+                            let plan = schedule.compile_in(zone, policy).unwrap();
+                            let funded = if !included {
+                                Ok(Next::At(instant(width)))
+                            } else if new > old && gap == Gap::Error {
+                                Err(Error::MissingTime)
+                            } else if old > new && overlap == Overlap::Error {
+                                Err(Error::RepeatedTime)
+                            } else {
+                                let hit = oracle(local, old, new, policy)
+                                    .into_iter()
+                                    .filter(|&t| t >= local)
+                                    .min()
+                                    .unwrap_or(width);
+                                Ok(Next::At(instant(hit)))
+                            };
+                            for work in 0..=2 {
+                                let result = plan.next(instant(local - 1), work);
+                                if work < 1 + usize::from(included) {
+                                    assert_eq!(result, Err(Error::BudgetExceeded));
+                                } else {
+                                    assert_eq!(
+                                        result, funded,
+                                        "{source} {policy:?} old={old} local={local}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

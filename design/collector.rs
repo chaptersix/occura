@@ -38,6 +38,7 @@ struct Instant(i64);
 #[derive(Debug, PartialEq)]
 enum Basis {
     Utc,
+    Floating,
     Zoned(String),
 }
 mod resolution;
@@ -156,6 +157,98 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    // The cursor puts the first searched second inside the affected
+    // interval. With minimum offset zero the exact seek key is local.
+    #[cfg(collector_ranked_model)]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn collector_civil() {
+        use super::resolution::{Gap, Overlap};
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let local: i64 = kani::any();
+        let seed: i64 = kani::any();
+        let included: bool = kani::any();
+        let fold: bool = kani::any();
+        let mode: u8 = kani::any();
+        let work: usize = kani::any();
+        let delta = i64::from(width);
+        kani::assume((1..86400).contains(&width) && mode <= 4);
+        kani::assume(delta <= seed && seed < at && at < END - 2 * delta);
+        kani::assume(at <= local && local < at + delta);
+        let (old, new) = if fold { (width, 0) } else { (0, width) };
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: new,
+        }];
+        let zone = Zone::new("test", "1", old, &changes).unwrap();
+        let (gap, overlap) = match mode {
+            0 => (Gap::Skip, Overlap::Skip),
+            1 => (Gap::ShiftBackward, Overlap::Earlier),
+            2 => (Gap::ShiftForward, Overlap::Later),
+            3 => (Gap::Transition, Overlap::Both),
+            _ => (Gap::Error, Overlap::Error),
+        };
+        let s = Schedule {
+            basis: Basis::Floating,
+            start: Some(seed),
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: 1,
+                until: Some(Until::Floating(if included { local } else { local - 1 })),
+                count: None,
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let extra = at + delta;
+        let mut dates = BTreeSet::new();
+        dates.insert(extra);
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: Policy { gap, overlap },
+            extra: dates,
+            removed: BTreeSet::new(),
+        };
+        // The earlier image is always before the search window. The gap
+        // boundary is visible only at its first missing second.
+        let visible = mode == 2 || (mode == 3 && (fold || local == at));
+        let expected = if work < 1 + usize::from(included) {
+            Err(Error::BudgetExceeded)
+        } else if included && mode == 4 {
+            Err(if fold {
+                Error::RepeatedTime
+            } else {
+                Error::MissingTime
+            })
+        } else if included && visible {
+            Ok(Next::At(Instant(local)))
+        } else {
+            Ok(Next::At(Instant(extra)))
+        };
+        let next = p.next(Instant(local - 1), work);
+        assert!(next == expected);
+        kani::cover!(
+            !included && mode == 4 && work == 1,
+            "civil stop before rejection"
+        );
+        kani::cover!(
+            included && mode == 4 && work == 1,
+            "budget before rejection"
+        );
+        kani::cover!(matches!(next, Err(Error::RepeatedTime)), "civil fold error");
+        kani::cover!(matches!(next, Err(Error::MissingTime)), "civil gap error");
+        kani::cover!(
+            included && fold && mode == 3 && work == 2,
+            "civil later image"
+        );
+        kani::cover!(
+            included && !fold && mode == 3 && local > at && work == 2,
+            "boundary behind cursor"
+        );
+    }
+
     // Unit stride makes the oracle a discrete interval, with no division,
     // period loop or rank computation. A single hole costs at most one retry.
     #[cfg(collector_ranked_model)]

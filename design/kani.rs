@@ -311,6 +311,23 @@ fn collector_ranked() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_civil() {
+    verify(
+        collector("collector_civil"),
+        &[
+            ("next == expected", "SUCCESS"),
+            ("civil stop before rejection", "SATISFIED"),
+            ("budget before rejection", "SATISFIED"),
+            ("civil fold error", "SATISFIED"),
+            ("civil gap error", "SATISFIED"),
+            ("civil later image", "SATISFIED"),
+            ("boundary behind cursor", "SATISFIED"),
+        ],
+    );
+}
+
 fn collector(harness: &str) -> std::process::Output {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -323,7 +340,7 @@ fn collector(harness: &str) -> std::process::Output {
         out.join("collections.rs"),
     )
     .unwrap();
-    if harness == "collector_ranked" {
+    if matches!(harness, "collector_ranked" | "collector_civil") {
         // Copy the complete Period, Grid, first_index and Grid impl verbatim.
         let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
         let types = source
@@ -353,7 +370,7 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .env(
             "RUSTFLAGS",
-            if harness == "collector_ranked" {
+            if matches!(harness, "collector_ranked" | "collector_civil") {
                 "--edition=2021 --cfg collector_ranked_model"
             } else if matches!(harness, "compile_explicit" | "compile_fold") {
                 "--edition=2021 --cfg collector_explicit_model"
@@ -370,7 +387,7 @@ fn collector(harness: &str) -> std::process::Output {
             "--solver",
             if matches!(
                 harness,
-                "collector_points" | "compile_explicit" | "compile_fold"
+                "collector_points" | "collector_civil" | "compile_explicit" | "compile_fold"
             ) {
                 "cadical"
             } else {
