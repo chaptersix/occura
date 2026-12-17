@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-396 named theorems and their dependencies through leanexport to con-ron
+399 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -597,6 +597,30 @@ The [native matrix](../tests/audit.rs) exercises 350 queries across all
 policy pairs. A gap precedes an excluded label and a repeated time
 whose later image crosses into year 10000. Varying COUNT and work
 distinguishes each error from exhaustion and a successful page.
+
+### UTC UNTIL after seeking
+
+[Seek.utc_policy](../formal/Seek.lean) covers all seven frequencies and
+all gap and overlap policies on accepted explicit transition tables.
+It assumes a valid seed, positive stride and capacity, a compiled plan,
+the partition contract and a finite expansion. It models the ordinary
+seek path. Ranked UTC starts and the IANA adapter remain separate.
+
+The observer uses the query lower bound and a changing cutoff capped
+by the smaller of the query end and the second after inclusive UNTIL.
+The initial explicit additions still use the whole window. When the
+rule window is empty the traversal charges only those additions.
+Otherwise the proof accounts for preloading, the visited suffix,
+budget exhaustion and the first error in the full-history search.
+For successful queries, `utc_materialize` proves equality to the full
+filtered denotation even when only one image of a fold survives.
+This proof uses a nonbinding quota, so an image removed by UNTIL
+cannot affect the quota of a later candidate.
+
+The [native matrix](../tests/audit.rs) runs 640 queries seeking from
+year 1 to a repeated time in 2025. It varies the lower bound, UTC
+UNTIL, overlap policy, exclusion of a later RDATE and work budget.
+General Rust correspondence and horizon selection remain open.
 
 For floating and DATE bounds, `civil_until` stops at the first local
 second after UNTIL. It requires successful observations only between

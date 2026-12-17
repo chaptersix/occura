@@ -1979,3 +1979,88 @@ fn counted_policy_and_civil_faults_follow_first_funded_visit() {
         }
     }
 }
+
+#[test]
+fn utc_until_seeks_into_overlap_before_charging_rule_work() {
+    let change = [Transition {
+        at: t("20250104T020000Z"),
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "until", 3600, &change).unwrap();
+    let early = t("20250104T011500Z");
+    let late = t("20250104T021500Z");
+    let extra = t("20250105T021500Z");
+    let end = t("20250106T000000Z");
+    let bounds = [
+        early.unix_seconds() - 1,
+        early.unix_seconds(),
+        late.unix_seconds() - 1,
+        late.unix_seconds(),
+    ];
+    for last in bounds.map(instant) {
+        for lo in bounds.map(instant) {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                for excluded in [false, true] {
+                    let mut input = format!("DTSTART;TZID=Test:00010102T021500\nRRULE:FREQ=DAILY;UNTIL={last}\nRDATE;TZID=Test:20250105T021500");
+                    if excluded {
+                        input.push_str("\nEXDATE;TZID=Test:20250105T021500");
+                    }
+                    let s = Schedule::parse(&input).unwrap();
+                    let plan = s
+                        .compile_in(
+                            zone,
+                            Policy {
+                                gap: Gap::Error,
+                                overlap,
+                            },
+                        )
+                        .unwrap();
+                    // The UTC seek key is in January 4. The period starts
+                    // before both images even when UNTIL hides the pair.
+                    let cost = usize::from(!excluded) + usize::from(lo <= last);
+                    let reject =
+                        overlap == Overlap::Error && lo <= last && early <= last && lo <= late;
+                    let mut expected = Vec::new();
+                    if matches!(overlap, Overlap::Earlier | Overlap::Both)
+                        && lo <= early
+                        && early <= last
+                    {
+                        expected.push(early);
+                    }
+                    if matches!(overlap, Overlap::Later | Overlap::Both)
+                        && lo <= late
+                        && late <= last
+                    {
+                        expected.push(late);
+                    }
+                    if !excluded {
+                        expected.push(extra);
+                    }
+                    for work in 0..=3 {
+                        let answer = if work < cost {
+                            Err(Error::BudgetExceeded)
+                        } else if reject {
+                            Err(Error::RepeatedTime)
+                        } else {
+                            Ok(Page {
+                                items: expected.clone(),
+                                more: None,
+                            })
+                        };
+                        assert_eq!(
+                            plan.between(lo..end, Limits { items: 4, work }),
+                            answer,
+                            "{input} {overlap:?} {lo} work={work}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

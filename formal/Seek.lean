@@ -186,4 +186,191 @@ theorem next_probe (base stride i : Int)
   rw [Int.add_mul,Int.one_mul]
   omega
 
+/-- UTC UNTIL cuts the rule window only. The seek suffix uses raw
+    resolution, so either image of a repeated label can survive. -/
+theorem utc_materialize (r : Rule) (last lo hi : Int) (bound : r.bound = .utc last)
+    (past post : List Int) (splitAt : Horizon.nominal r = past ++ post)
+    (silent : ∀ x ∈ past, ∀ u ∈ r.resolve x, u < lo)
+    (quota : Nat) (large : post.length ≤ quota) :
+    let raw := { r with bound := Bound.unbounded }
+    let hits := scan (Query.window lo (min hi (last+1))) (post.map (image raw)) quota
+    materialize hits (r.additions.filter (Query.window lo hi)) r.exclusions =
+      (evaluate r).filter (Query.window lo hi) := by
+  intro raw hits
+  have a := materialize_strict hits (r.additions.filter (Query.window lo hi)) r.exclusions
+  have b := (Denotation.ordered r).filter (Query.window lo hi)
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+  apply (List.perm_ext_iff_of_nodup (a.imp (fun lt => Int.ne_of_lt lt))
+    (b.imp (fun lt => Int.ne_of_lt lt))).mpr
+  intro t
+  have mem : t ∈ hits ↔ (∃ x ∈ post, r.seed ≤ x ∧ t ∈ r.resolve x) ∧
+      lo ≤ t ∧ t < hi ∧ t ≤ last := by
+    unfold hits
+    rw [scan_exact,List.take_of_length_le (Nat.le_trans (List.length_filter_le _ _)
+      (by simpa using large : (post.map (image raw)).length ≤ quota)), List.mem_filter,
+      List.mem_flatten]
+    simp only [List.mem_filter,List.mem_map,Query.window,decide_eq_true_eq]
+    constructor
+    · rintro ⟨⟨g,⟨⟨x,hx,rfl⟩,_⟩,ht⟩,win⟩
+      simp [raw,image] at ht
+      exact ⟨⟨x,hx,by grind⟩,by omega⟩
+    · rintro ⟨⟨x,hx,le,ht⟩,win⟩
+      have h : t ∈ image raw x := by simp [raw,image,Int.not_lt.mpr le,ht]
+      refine ⟨⟨_,⟨⟨x,hx,rfl⟩,?_⟩,h⟩,by omega⟩
+      cases e : image raw x <;> simp_all
+  rw [materialize_exact,mem,List.mem_filter,List.mem_filter,exact_set,utc_membership r last t bound]
+  unfold Horizon.nominal at splitAt
+  rw [splitAt]
+  simp only [Query.window,decide_eq_true_eq,List.mem_append]
+  grind
+
+/-- A funded traversal after seeking agrees with the full UTC-bounded
+    denotation even if an explicit addition falls after UNTIL. -/
+theorem utc_success (s : Selectors) (base : Rule) (stride minOffset last hi : Int)
+    (n w : Nat) (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
+    (pos : 0 < stride) (ending : base.bound = .utc last)
+    (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
+    (civil : c.civilStop = 315537897600) (stop : c.stop = min hi (last+1))
+    (obs : ∀ x ∈ Horizon.nominal (expand s base stride n), c.seed ≤ x → x < c.civilStop →
+      ∀ upper, observes c upper x (base.resolve x))
+    (bounds : ∀ x ∈ Horizon.nominal (expand s base stride n),
+      ∀ t ∈ base.resolve x, x-c.maxOffset ≤ t ∧ t ≤ x-minOffset) :
+    let r := expand s base stride n
+    let k := index s base.seed stride (c.lo + minOffset)
+    let ss := visits s base stride ((List.range n).drop k)
+    let init := extras c hi r.additions
+    loop c ss (machineQuota r) init w ≠ .budget →
+    loop c ss (machineQuota r) init w =
+      .done (((evaluate r).filter (Query.window c.lo hi)).take c.cap) := by
+  intro r k ss init paid
+  let raw := {r with bound := Bound.unbounded}
+  obtain ⟨guard,past,eq,early⟩ := split_visits s base stride (c.lo+minOffset) n loSeed hiSeed pos
+  have sub (x : Int) (hx : x ∈ ticks ss) : x ∈ Horizon.nominal r :=
+    eq.symm ▸ List.mem_append_right past hx
+  have order := Nominal.ordered s base stride n pos
+  rw [eq] at order
+  have sorted : (ticks ss).Pairwise (· < ·) := (List.pairwise_append.mp order).2.1
+  have range (x : Int) (hx : x ∈ ticks ss) : x < c.civilStop := by
+    obtain ⟨i,_,j,h,_⟩ := (positioned s base stride n x).mp (sub x hx)
+    rw [civil]
+    exact ((complete_period s base.seed stride i x).mp (List.mem_of_getElem? h)).2.2.2.1
+  have initial : init = (materialize [] (r.additions.filter (Query.window c.lo hi))
+      raw.exclusions).take c.cap := by
+    unfold init
+    rw [extras_exact,excluded]
+    rfl
+  rw [complete c raw ss _ _ _ seed excluded guard sorted
+    (fun x hx late => False.elim (Int.not_lt_of_ge late (range x hx)))
+    (fun x hx after before upper => by
+      rw [image,ite_eq_right (show ¬ x < raw.seed by change ¬ x < base.seed; omega)]
+      exact obs x (sub x hx) after before upper) ⟨[],r.additions.filter (Query.window c.lo hi),extras_exact _ _ _⟩ paid]
+  have size : (groups r).length ≤ 315537897600 := group_bound s base stride pos n
+  have len : (groups r).length = past.length + (ticks ss).length := by
+    change ((Horizon.nominal r).map _).length = _
+    rw [List.length_map,show Horizon.nominal r = _ from eq,List.length_append]
+  have quota : (ticks ss).length ≤ machineQuota r := by
+    simp only [machineQuota,show r.bound = .utc last from ending]
+    omega
+  have silent (x : Int) (hx : x ∈ past) (u : Int) (hu : u ∈ r.resolve x) : u < c.lo := by
+    have := (bounds x (eq.symm ▸ List.mem_append_left _ hx) u hu).2
+    have := early x hx
+    omega
+  unfold stream
+  unfold init at initial
+  rw [initial,Streaming.exact_run raw _ _ _ _ _ (fun x hx u hu => (bounds x (sub x hx) u hu).1)
+    sorted,List.nil_append,stop]
+  exact congrArg (fun xs => Outcome.done (xs.take c.cap))
+    (utc_materialize r last c.lo hi ending past (ticks ss) eq silent _ quota)
+
+open ZoneTable
+
+def utcContext (base : Rule) (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat) (lo hi last : Int) (cap : Nat) : Context :=
+  { policyContext g f base a cs idx lo hi cap with
+    stop := min hi (last+1)
+    observe := fun upper x => civilCheck (indexedObserve g f lo upper x a cs (idx x)) }
+
+theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
+    (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
+    (pos : 0 < stride) (ending : base.bound = .utc last)
+    (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = policyImages g f a cs)
+    (lo hi : Int) (cap : Nat) (positive : 0 < cap) :
+    let c := utcContext base g f a cs idx lo hi last cap
+    let r := expand s base stride n
+    let k := index s base.seed stride (lo + (extrema a a cs).1)
+    let ss := if lo < c.stop then visits s base stride ((List.range n).drop k) else []
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter (Query.window lo hi)) ss (machineQuota r) [] 0
+    preload c ss (machineQuota r) init [] w =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter (Query.window lo hi)).take cap) := by
+  intro c r k ss init fault
+  split
+  · exact (full_threshold _ _ _ _ _).mpr (by assumption)
+  rename_i enough
+  have funded := (not_congr (full_threshold c ss (machineQuota r) init w)).mpr enough
+  cases h : fault with
+  | some p =>
+    obtain ⟨i,e⟩ := p
+    have bad := FirstError.fault_budget c hi r.additions ss (machineQuota r) w i e positive h
+    change preload c ss (machineQuota r) init [] w =
+      (if w ≤ init.length+i then .budget else .failure e) at bad
+    split at bad
+    · contradiction
+    exact bad
+  | none =>
+    cases answer : preload c ss (machineQuota r) init [] w with
+    | budget => contradiction
+    | failure e =>
+      obtain ⟨i,hit,_⟩ := (FirstError.query_failure c hi r.additions ss _ w e positive).mp answer
+      change fault = some (i,e) at hit
+      rw [h] at hit
+      contradiction
+    | done out =>
+      rw [preload_cost,List.nil_append] at answer
+      split at answer
+      · contradiction
+      unfold ss at answer
+      split at answer
+      · let obs := fun upper x => table (totalGap g) (totalFold f) lo upper x a cs
+        let raw := {c with observe := obs}
+        have agree (upper x : Int) (p : Bool × List Int) (ok : c.observe upper x = .ok p) :
+            obs upper x = .ok p := by
+          apply total_observation g f _ _ _ _ _ _
+          change civilCheck (indexedObserve g f lo upper x a cs (idx x)) = .ok p at ok
+          rw [indexed_table _ _ _ _ _ _ _ _ (part x)] at ok
+          exact ok
+        have same := success_transfer c obs agree _ _ _ _ _ answer
+        obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+        have correct (x : Int) :
+            project (totalGap g) (totalFold f) x a cs = .ok (base.resolve x) := by
+          rw [scan_exact _ _ _ _ _ va vc sep,resolver,total_scan]
+        have full := utc_success s base stride (extrema a a cs).1 last hi n (w-init.length)
+          loSeed hiSeed pos ending raw rfl rfl rfl rfl
+          (fun x _ _ _ upper => table_hidden raw _ _ lo upper x a cs _ (Int.le_refl lo) rfl (correct x))
+          (fun x _ t ht => image_bounds _ _ x a _ _ t cs _ initial offsets (correct x) ht)
+        exact same.symm.trans (full (fun budget => by have := same.symm.trans budget; contradiction))
+      · rename_i late
+        rw [loop] at answer
+        rw [← answer]
+        have empty : (evaluate r).filter (Query.window lo hi) =
+            materialize [] (r.additions.filter (Query.window lo hi)) r.exclusions := by
+          have first := (Denotation.ordered r).filter (Query.window lo hi)
+          have second := materialize_strict [] (r.additions.filter (Query.window lo hi)) r.exclusions
+          apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) first second
+          apply (List.perm_ext_iff_of_nodup (first.imp (fun lt => Int.ne_of_lt lt))
+            (second.imp (fun lt => Int.ne_of_lt lt))).mpr
+          intro t
+          change ¬ lo < min hi (last+1) at late
+          rw [List.mem_filter,exact_set,utc_membership r last t ending,materialize_exact,List.mem_filter]
+          simp only [Query.window,decide_eq_true_eq,List.not_mem_nil,false_or]
+          grind
+        rw [empty]
+        exact congrArg Outcome.done (extras_exact c hi r.additions)
+
 end Occura.Seek
