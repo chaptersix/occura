@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-four core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-five core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-224 named theorems and their dependencies through leanexport to con-ron
+229 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -163,8 +163,17 @@ the expansion and filter decisions for all seven frequencies. A missing
 expansion inherits the seed value. A failed filter produces an empty
 period. The resulting indexed list equals the reference period given
 a correct sorted day list and sorted, unique, in-range clock selectors.
-This models full period bounds. Rust clipping at the era boundaries,
-selector validation and correspondence of Field::select remain open.
+This result uses full period bounds.
+
+[Clipping](../formal/Clipping.lean) constructs the day list from a scan
+restricted to years 1–9999. A nonnegative seed and positive interval
+ensure clipping cannot move a sub-day clock filter. For sorted, unique,
+in-range clock selectors, replacing every civil second scan by the
+clipped day scan and indexed clock product preserves the entire rule
+for any finite horizon, including partial weeks before BYSETPOS. Both
+sides use the same mathematical date predicate. The Rust date predicate,
+grid construction, validation and product iteration still require
+implementation correspondence.
 
 ## What we assume from dependencies
 

@@ -410,3 +410,29 @@ fn mid_period_cutoff_preserves_negative_positions_and_lookahead() {
         }
     );
 }
+
+#[test]
+fn first_and_last_clock_positions_in_partial_weeks() {
+    // 0001-01-01 is Monday and 9999-12-31 is Friday. Each retained
+    // date contributes two slots, even in a one-day boundary week.
+    for (start, wkst) in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        .iter()
+        .enumerate()
+    {
+        let rule =
+            format!("FREQ=WEEKLY;WKST={wkst};BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=21,8;BYSETPOS=-1,1");
+        let january_last = if start == 0 { 7 } else { start };
+        check(
+            "00010101T083045Z",
+            &format!("{rule};COUNT=3"),
+            &[
+                "00010101T083045Z",
+                &format!("000101{january_last:02}T213045Z"),
+                &format!("000101{:02}T083045Z", january_last + 1),
+            ],
+        );
+        let december_first = 31 - (4 + 7 - start) % 7;
+        let seed = format!("999912{december_first}T083045Z");
+        check(&seed, &rule, &[&seed, "99991231T213045Z"]);
+    }
+}

@@ -60,6 +60,7 @@ fn check_proofs() {
         "Product",
         "Axes",
         "Fields",
+        "Clipping",
         "Work",
     ];
     let mut expected = BTreeSet::new();
@@ -88,7 +89,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 224);
+    assert!(expected.len() >= 229);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
