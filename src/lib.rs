@@ -1,5 +1,9 @@
 #![no_std]
 #![cfg_attr(kani, feature(ascii_char))]
+#![cfg_attr(
+    all(kani, occura_loop),
+    feature(stmt_expr_attributes, proc_macro_hygiene)
+)]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 

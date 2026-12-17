@@ -629,9 +629,33 @@ positive_result checks the exact error or, on success, the low 32 bits
 of the decimal value. The Lean theorems wideSafe and lowAccepted justify
 the width and the modular comparison respectively. The translation to
 assertions is manual. Anneal profile v2 rejects the borrowed str in
-the Error payload of positive. General correspondence of the Rust byte
-loop and error mapping remains open. [Native tests](../tests/periods.rs)
+the Error payload of positive. [Native tests](../tests/periods.rs)
 also exercise leading zeros at the rule byte limit.
+
+The separate numeric_loop harness checks positive_bytes on arbitrary
+byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored
+```
+
+Only this build enables the experimental loop contract. A second cursor
+counts down from the slice length. A u64 reference accumulator follows
+Positive.scan, checking the decimal bound before multiplication. The
+invariant relates both cursors and accumulators at entry and after each
+successful step. Assertions check rejection, the final value, the exact
+error and strict decrease of the remaining length. The latter is explicit
+because the experimental loop_decreases annotation did not reliably
+produce a check. The unwind bound of 20 covers auxiliary loops such as
+error string comparison. The numeric loop uses induction.
+
+The [runner](../design/kani.rs) requires successful entry, step and
+progress checks and a reachable maximum length. Trust includes Kani's
+loop transformation and CBMC's symbolic array representation. Scratch
+mutations to stall or skip a byte, reject the upper bound, suppress a
+rejection or change the diagnostic all failed verification. The Rust
+reference is a manual translation of Lean. A machine-checked link between
+the two and an end-to-end proof through the str adapter remain open.
 
 ### Clock selector items
 

@@ -82,11 +82,53 @@ fn positive_finish(acc: i64) -> Option<u32> {
 }
 
 fn positive(raw: &str) -> Result<u32, Error> {
+    positive_bytes(raw.as_bytes())
+}
+
+fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
     let mut acc = 0;
-    for b in raw.bytes() {
-        acc = positive_step(acc, b).ok_or(Error::Invalid("positive integer"))?;
+    let mut i = 0;
+    // Only the loop-contract harness tracks a second, widened prefix.
+    #[cfg(all(kani, occura_loop))]
+    let (mut remaining, mut value) = (raw.len(), 0u64);
+    #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+        i <= raw.len() && 0 <= acc && acc <= 2_147_483_647
+        && remaining == raw.len() - i && value == acc as u64
+    ))]
+    while i < raw.len() {
+        let next = positive_step(acc, raw[i]);
+        #[cfg(all(kani, occura_loop))]
+        let (before, expected) = {
+            let expected = reference_digit(value, raw[raw.len() - remaining]);
+            assert_eq!(next.map(|v| v as u64), expected);
+            value = expected.unwrap_or_default();
+            let old = remaining;
+            remaining -= 1;
+            (old, expected)
+        };
+        let Some(n) = next else {
+            #[cfg(all(kani, occura_loop))]
+            assert!(expected.is_none());
+            return Err(Error::Invalid("positive integer"));
+        };
+        acc = n;
+        i += 1;
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert_eq!(expected, Some(acc as u64));
+            assert!(raw.len() - i < before);
+        }
     }
-    positive_finish(acc).ok_or(Error::Invalid("positive integer"))
+    let answer = positive_finish(acc).ok_or(Error::Invalid("positive integer"));
+    #[cfg(all(kani, occura_loop))]
+    {
+        assert_eq!(remaining, 0);
+        assert_eq!(
+            answer.as_ref().ok().copied().map(u64::from),
+            (value > 0).then_some(value)
+        );
+    }
+    answer
 }
 
 fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
@@ -553,4 +595,32 @@ fn positive_finish_domain() {
         positive_finish(acc).map(i64::from),
         (acc != 0).then_some(acc)
     );
+}
+
+#[cfg(all(kani, occura_loop))]
+#[kani::proof]
+#[kani::unwind(20)]
+fn numeric_loop() {
+    let raw = kani::arbitrary::any_slice_ref_unbounded::<u8>();
+    kani::assume(raw.len() <= 65536);
+    kani::cover!(raw.len() == 65536, "full input budget");
+    let result = positive_bytes(raw);
+    match result {
+        Ok(n) => assert!((1..=2_147_483_647).contains(&n)),
+        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+    }
+}
+
+// Positive.scan checks the bound before accumulating the digit.
+#[cfg(all(kani, occura_loop))]
+fn reference_digit(value: u64, byte: u8) -> Option<u64> {
+    if !(48..=57).contains(&byte) {
+        return None;
+    }
+    let d = u64::from(byte - 48);
+    if value < 214_748_364 || (value == 214_748_364 && d <= 7) {
+        Some(10 * value + d)
+    } else {
+        None
+    }
 }
