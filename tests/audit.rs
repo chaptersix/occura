@@ -3933,3 +3933,35 @@ fn ranked_public_window_guards_precede_work() {
         })
     );
 }
+
+#[test]
+fn cutoff_charges_a_new_period_but_skips_a_late_additional_candidate() {
+    let first = t("20250101T001500Z");
+    let second = t("20250101T011500Z");
+    // Both plans generate 00:15 and 01:15. With an exclusive end at
+    // 01:15, the hourly plan has already entered the 01:00 period.
+    // The daily plan can stop before charging for its second candidate.
+    for (rule, cost) in [("HOURLY;BYMINUTE=15", 2), ("DAILY;BYHOUR=0,1", 1)] {
+        let source = format!("DTSTART:{first}\nRRULE:FREQ={rule};COUNT=2");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |end, work| plan.between(first..end, Limits { items: 1, work });
+        assert_eq!(page(second, cost - 1), Err(Error::BudgetExceeded));
+        assert_eq!(
+            page(second, cost),
+            Ok(Page {
+                items: vec![first],
+                more: None
+            })
+        );
+        let later = instant(second.unix_seconds() + 1);
+        assert_eq!(page(later, 1), Err(Error::BudgetExceeded));
+        assert_eq!(
+            page(later, 2),
+            Ok(Page {
+                items: vec![first],
+                more: Some(first)
+            })
+        );
+    }
+}

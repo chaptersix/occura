@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 76 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 77 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-687 core theorems, 921 generated theorems and their dependencies through
+693 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1713,6 +1713,24 @@ work below its length is exactly the budget error case. `stable` preserves
 both completed answers and policy failures under additional work. The
 observer supplies relevance, hits and COUNT consumption. General failure composition,
 Rust trace extraction and observer correspondence remain open.
+
+[CollectorLoop](../formal/CollectorLoop.lean) models the outer period
+loop and inner product loop separately. For any finite list of periods
+and products, `flatten` proves that counting consumed labels upward and
+breaking either loop gives the same outcome as the flat debit sequence
+with a remaining quota. A period costs one unit even when empty or when
+its first candidate is beyond the cutoff. Later candidates check the
+cutoff before charging. The [native test](../tests/audit.rs)
+`cutoff_charges_a_new_period_but_skips_a_late_additional_candidate`
+compares hourly and daily rules with the same two hits at this boundary.
+
+`execute_exact` connects the nested loops to prepared calendar products
+on the general path. `budget_exact` gives the work threshold for nonempty
+windows and `parsed_sequence` carries the result through public retries.
+These proofs use mathematical counters and share the modeled observer,
+cutoff, preload inputs and set insertion. They do not establish that the
+compiled Rust loops implement those operations or that machine counters
+cannot overflow.
 
 For resolved explicit dates, `extras_exact` proves that compiling a distinct
 set with exclusions before restricting its range gives the same capped
