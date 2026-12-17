@@ -538,7 +538,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--slice-formula",
         ])
         .args(
-            if matches!(harness, "product_field_decode" | "product_clock_indices") {
+            if harness == "product_field_decode" || harness.starts_with("product_clock_") {
                 &[
                     "--bitwuzla",
                     "--external-smt2-solver",
@@ -1045,20 +1045,27 @@ fn product_projection() {
 #[test]
 #[ignore = "requires Kani 0.68.0 and Z3"]
 fn product_clock_indices() {
-    check(
-        "occura_small_set",
-        "stubbing",
-        "product_clock_indices",
-        &[
+    for suffix in [
+        "indices", "hms", "hm_only", "hs", "ms", "h_only", "m_only", "s_only",
+    ] {
+        let mut checks = vec![
             ("index == d", "SUCCESS"),
             ("h_actual == i64::from(hour)", "SUCCESS"),
             ("m_actual == i64::from(minute)", "SUCCESS"),
             ("s_actual == i64::from(second)", "SUCCESS"),
             ("annual endpoint", "SATISFIED"),
             ("singleton origin", "SATISFIED"),
-            ("unequal widths", "SATISFIED"),
-        ],
-    );
+        ];
+        if suffix == "indices" {
+            checks.push(("unequal widths", "SATISFIED"));
+        }
+        check(
+            "occura_small_set",
+            "stubbing",
+            &format!("product_clock_{suffix}"),
+            &checks,
+        );
+    }
 }
 
 #[test]

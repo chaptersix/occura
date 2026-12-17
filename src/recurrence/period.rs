@@ -936,12 +936,18 @@ fn clock_width_rollovers() {
 }
 
 #[cfg(kani)]
-#[kani::proof]
-#[kani::unwind(4)]
-fn product_clock_indices() {
-    let h = kani::any::<u8>() as usize;
-    let m = kani::any::<u8>() as usize;
-    let s = kani::any::<u8>() as usize;
+fn clock_reads<const H: bool, const M: bool, const S: bool>() {
+    fn read<const SINGLE: bool>(values: &[u8], n: usize, index: &mut usize) -> i64 {
+        let field = if SINGLE {
+            Field::One(values[0])
+        } else {
+            Field::Many(&values[..n])
+        };
+        field.take(index)
+    }
+    let h = if H { 1 } else { kani::any::<u8>() as usize };
+    let m = if M { 1 } else { kani::any::<u8>() as usize };
+    let s = if S { 1 } else { kani::any::<u8>() as usize };
     let len = kani::any::<u16>() as usize;
     kani::assume(h > 0 && h <= 24 && m > 0 && m <= 60 && s > 0 && s <= 60);
     kani::assume(len > 0 && len <= 366);
@@ -956,20 +962,107 @@ fn product_clock_indices() {
     let minute = minutes[rank / s % m];
     let second = seconds[rank % s];
     let mut index = rank;
-    let s_actual = Field::Many(&seconds[..s]).take(&mut index);
-    let m_actual = Field::Many(&minutes[..m]).take(&mut index);
-    let h_actual = Field::Many(&hours[..h]).take(&mut index);
+    let s_actual = read::<S>(&seconds, s, &mut index);
+    let m_actual = read::<M>(&minutes, m, &mut index);
+    let h_actual = read::<H>(&hours, h, &mut index);
     assert!(index == d);
     assert!(h_actual == i64::from(hour));
     assert!(m_actual == i64::from(minute));
     assert!(s_actual == i64::from(second));
     kani::cover!(
-        len == 366 && h == 24 && m == 60 && s == 60 && rank == 31_622_399,
+        len == 1 && h == 1 && m == 1 && s == 1 && rank == 0,
+        "singleton origin"
+    );
+    // Constants keep checked multiplication out of the SMT encoding.
+    let last = match (H, M, S) {
+        (false, false, false) => 31_622_399,
+        (true, false, false) => 1_317_599,
+        (false, true, false) | (false, false, true) => 527_039,
+        (true, true, false) | (true, false, true) => 21_959,
+        (false, true, true) => 8_783,
+        (true, true, true) => 365,
+    };
+    kani::cover!(
+        len == 366 && (H || h == 24) && (M || m == 60) && (S || s == 60) && rank == last,
         "annual endpoint"
     );
-    kani::cover!(len == 1 && h == 1 && m == 1 && s == 1, "singleton origin");
-    kani::cover!(
-        rank == 11234 && h == 7 && m == 13 && s == 37,
-        "unequal widths"
-    );
+    if !H && !M && !S {
+        kani::cover!(
+            rank == 11234 && h == 7 && m == 13 && s == 37,
+            "unequal widths"
+        );
+    }
+}
+
+#[cfg(kani)]
+macro_rules! clock_layout {
+    ($name:ident,$h:literal,$m:literal,$s:literal) => {
+        #[kani::proof]
+        #[kani::unwind(4)]
+        fn $name() {
+            clock_reads::<$h, $m, $s>();
+        }
+    };
+}
+
+#[cfg(kani)]
+mod layouts {
+    use super::clock_reads;
+    clock_layout!(product_clock_indices, false, false, false);
+    clock_layout!(product_clock_h_only, true, false, false);
+    clock_layout!(product_clock_m_only, false, true, false);
+    clock_layout!(product_clock_s_only, false, false, true);
+    clock_layout!(product_clock_hm_only, true, true, false);
+    clock_layout!(product_clock_hs, true, false, true);
+    clock_layout!(product_clock_ms, false, true, true);
+    clock_layout!(product_clock_hms, true, true, true);
+}
+
+#[test]
+fn mixed_clock_order() {
+    // A singleton slice and an inherited value have the same semantics.
+    // Enumerate sparse fields independently, including the last civil tick.
+    let axis = |values: &'static [u8], mode| match mode {
+        0 => Field::One(values[0]),
+        1 => Field::Many(&values[..1]),
+        _ => Field::Many(values),
+    };
+    let hours = &[2, 13, 23];
+    let minutes = &[7, 59];
+    let seconds = &[1, 11, 40, 59];
+    for h in 0..3 {
+        for m in 0..3 {
+            for s in 0..3 {
+                let mut expected = Vec::new();
+                let days = Vec::from([3_651_694, 3_651_753, 3_652_058]);
+                for &day in &days {
+                    for &hour in hours.iter().take(if h == 2 { hours.len() } else { 1 }) {
+                        for &minute in minutes.iter().take(if m == 2 { minutes.len() } else { 1 }) {
+                            for &second in
+                                seconds.iter().take(if s == 2 { seconds.len() } else { 1 })
+                            {
+                                expected.push(
+                                    ((day * 24 + i64::from(hour)) * 60 + i64::from(minute)) * 60
+                                        + i64::from(second),
+                                );
+                            }
+                        }
+                    }
+                }
+                let product = Product {
+                    days,
+                    hours: axis(hours, h),
+                    minutes: axis(minutes, m),
+                    seconds: axis(seconds, s),
+                    positions: Vec::new(),
+                    size: expected.len(),
+                };
+                assert!(product.iter().eq(expected.iter().copied()));
+                for tick in expected {
+                    assert!(product.contains(tick));
+                    assert!(!product.contains(tick - 1));
+                }
+            }
+        }
+    }
 }

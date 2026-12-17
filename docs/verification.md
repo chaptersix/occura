@@ -1694,10 +1694,15 @@ retains checked arithmetic and real day storage.
   singleton and slice representations are covered. The reference uses
   Rust division and remainder as the integer operations in Product.decode.
 * product_clock_indices chains the three production `Field::take` calls
-  on arbitrary nonempty slices of up to 24, 60 and 60 values. It compares
-  all three returned values and the remaining day index with Product.decode.
-  The premise that the decoded day fits the day vector follows from
-  Product.decode_valid. This check uses slice storage even at width one.
+  for all eight combinations of singleton and slice storage. Each slice
+  ranges over nonempty prefixes of arbitrary arrays of 24, 60 and 60
+  bytes respectively, including one-element slices. The runner compares
+  the three returned values and remaining day index with Product.decode
+  and requires witnesses at rank zero and each layout’s maximum rank.
+  The day index bound follows from Product.decode_valid.
+* mixed_clock_order exercises real day lookup, timestamp construction,
+  iteration and binary search with 27 combinations of singleton values,
+  one-element slices and sparse lists, including the last civil tick.
 * product_interior_decode retains the independent CaDiCaL run at width
   37 and with singleton storage. The exhaustive native test separately
   compares nested iteration with one distinct-value array at each width.
@@ -1729,6 +1734,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani product_clock_
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_interior_decode -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_projection -- --ignored
 cargo test --locked --lib clock_width_rollovers
+cargo test --locked --lib mixed_clock_order
 cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 ```
 
@@ -1736,7 +1742,7 @@ cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 field reads yield strictly increasing timestamps when each read returns
 the remainder-indexed value and the remaining quotient. It assumes ordered
 axes, bounded clock values and the annual capacity bound. The link to the
-Rust field contract is manual. Composition with mixed field storage and day lookup,
+Rust field contract is manual. Composition of the clock reads with day lookup,
 the caller's rank bounds, position selection and machine-checked linkage
 of these assertions to Lean remain open.
 
