@@ -31,6 +31,8 @@ fn check_proofs() {
         "Occurrences",
         "Periods",
         "Series",
+        "Civil",
+        "Clock",
         "Transitions",
     ];
     let mut expected = BTreeSet::new();
@@ -59,7 +61,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 46);
+    assert!(expected.len() >= 60);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

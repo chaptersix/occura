@@ -151,3 +151,19 @@ fn counted_clock_against_full_expansion() {
         }
     }
 }
+
+#[test]
+fn unix_bounds_from_clock_model() {
+    for (seconds, stamp) in [
+        (-62_135_596_800, "00010101T000000Z"),
+        (-1, "19691231T235959Z"),
+        (0, "19700101T000000Z"),
+        (253_402_300_799, "99991231T235959Z"),
+    ] {
+        assert_eq!(Instant::from_unix(seconds), Ok(t(stamp)));
+        assert_eq!(t(stamp).unix_seconds(), seconds);
+    }
+    for seconds in [i64::MIN, -62_135_596_801, 253_402_300_800, i64::MAX] {
+        assert_eq!(Instant::from_unix(seconds), Err(Error::OutOfRange));
+    }
+}
