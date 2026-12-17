@@ -1324,3 +1324,79 @@ fn weekday_name_dispatch() {
         }
     }
 }
+
+#[test]
+fn yearly_field_assembly() {
+    // All subsets of the eleven optional non-bound fields, rotating
+    // FREQ through every slot. Compare real collections and source bytes.
+    let options = [
+        "interval=17",
+        "wkst=su",
+        "bymonth=12,1,12",
+        "bymonthday=31,-2",
+        "byday=we,mo",
+        "byhour=23,4",
+        "byminute=59,5",
+        "bysecond=58,6",
+        "byyearday=366,-3",
+        "byweekno=53,-4",
+        "bysetpos=8,-5",
+    ];
+    for mask in 0..(1 << options.len()) {
+        let has = |i: usize| mask & (1usize << i) != 0;
+        for bound in [None, Some("count=42"), Some("until=19700101t000000z")] {
+            let mut fields: Vec<_> = options
+                .iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(i, v)| has(i).then_some(v))
+                .chain(bound)
+                .collect();
+            for slot in 0..=fields.len() {
+                fields.insert(slot, "freq=yearly");
+                let text = fields.join(";");
+                fields.remove(slot);
+                let parsed = RRule::parse(&text);
+                if has(10) && !(2..10).any(has) {
+                    assert_eq!(
+                        parsed.unwrap_err(),
+                        Error::Invalid("BYSETPOS requires another BY part")
+                    );
+                    continue;
+                }
+                let r = parsed.unwrap();
+                assert_eq!(r.source(), text);
+                assert_eq!(r.freq, Yearly);
+                assert!(!r.date_clocks_ignored);
+                assert_eq!(r.interval, if has(0) { 17 } else { 1 });
+                assert_eq!(r.wkst, if has(1) { 6 } else { 0 });
+                assert_eq!(r.count, (bound == Some("count=42")).then_some(42));
+                match (bound, r.until) {
+                    (Some("until=19700101t000000z"), Some(Until::Utc(t))) => {
+                        assert_eq!(t.unix_seconds(), 0)
+                    }
+                    (None | Some("count=42"), None) => (),
+                    _ => panic!("wrong bound for {text}"),
+                }
+                macro_rules! check_list {
+                    ($i:literal,$field:ident,$items:expr) => {
+                        if has($i) {
+                            assert_eq!(r.$field, $items);
+                        } else {
+                            assert!(r.$field.is_empty());
+                        }
+                    };
+                }
+                check_list!(2, months, [1, 12]);
+                check_list!(3, days, [-2, 31]);
+                check_list!(4, weekdays, [(0, 0), (0, 2)]);
+                check_list!(5, hours, [4, 23]);
+                check_list!(6, minutes, [5, 59]);
+                check_list!(7, seconds, [6, 58]);
+                check_list!(8, year_days, [-3, 366]);
+                check_list!(9, weeks, [-4, 53]);
+                check_list!(10, positions, [-5, 8]);
+            }
+        }
+    }
+}

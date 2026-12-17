@@ -1332,6 +1332,20 @@ fn part_failure() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn part_assembly() {
+    check_parts(
+        "part_assembly",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("complete prefix", "SATISFIED"),
+            ("no frequency", "SATISFIED"),
+            ("frequency only", "SATISFIED"),
+        ],
+    );
+}
+
 fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1353,39 +1367,50 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
         generated.push_str(&item(name));
         generated.push('\n');
     }
-    let defaults = source
-        .split_once("        let mut r = Self {")
-        .unwrap()
-        .1
-        .split_once("        };")
-        .unwrap()
-        .0;
-    generated.push_str(&format!(
+    if harness == "part_assembly" {
+        let assembly = source
+            .split_once("let parts = syntax(text, date)?;")
+            .unwrap()
+            .1
+            .split_once("        if r.until.is_some()")
+            .unwrap()
+            .0;
+        generated.push_str(&format!("impl RRule {{ fn assemble(text: String, parts: Parts) -> Result<Self, Error> {{ {assembly} Ok(r) }} }}"));
+    } else {
+        let defaults = source
+            .split_once("        let mut r = Self {")
+            .unwrap()
+            .1
+            .split_once("        };")
+            .unwrap()
+            .0;
+        generated.push_str(&format!(
         "impl RRule {{ fn initial(text: String, freq: Freq) -> Self {{ Self {{{defaults} }} }} }}"
     ));
-    let (_, tail) = source.split_once("        for p in parts {\n").unwrap();
-    let (step, _) = tail.split_once("\n        }\n").unwrap();
-    generated.push_str(&format!(
-        "fn assign(mut r: RRule, p: Part) -> RRule {{\n{step}\nr\n}}"
-    ));
-    let dispatch = source
-        .split_once("        let p = match name {")
-        .unwrap()
-        .1
-        .split_once("\n        };")
-        .unwrap()
-        .0;
-    generated.push_str(&format!("fn dispatch(name: &str, v: &str, date: bool) -> Result<Part, Error> {{ use Freq::*; let p = match name {{{dispatch} }}; Ok(p) }}"));
-    let lookup = source
-        .split_once("let parts = syntax(text, date)?;")
-        .unwrap()
-        .1
-        .split_once("let mut r = Self {")
-        .unwrap()
-        .0;
-    generated.push_str(&format!(
-        "fn frequency(parts: &[Part]) -> Result<Freq,Error> {{ {lookup} Ok(freq) }}"
-    ));
+        let (_, tail) = source.split_once("        for p in parts {\n").unwrap();
+        let (step, _) = tail.split_once("\n        }\n").unwrap();
+        generated.push_str(&format!(
+            "fn assign(mut r: RRule, p: Part) -> RRule {{\n{step}\nr\n}}"
+        ));
+        let dispatch = source
+            .split_once("        let p = match name {")
+            .unwrap()
+            .1
+            .split_once("\n        };")
+            .unwrap()
+            .0;
+        generated.push_str(&format!("fn dispatch(name: &str, v: &str, date: bool) -> Result<Part, Error> {{ use Freq::*; let p = match name {{{dispatch} }}; Ok(p) }}"));
+        let lookup = source
+            .split_once("let parts = syntax(text, date)?;")
+            .unwrap()
+            .1
+            .split_once("let mut r = Self {")
+            .unwrap()
+            .0;
+        generated.push_str(&format!(
+            "fn frequency(parts: &[Part]) -> Result<Freq,Error> {{ {lookup} Ok(freq) }}"
+        ));
+    }
     std::fs::write(out.join("assign.rs"), generated).unwrap();
     let file = format!("{harness}.rs");
     std::fs::copy(root.join(&file), out.join(&file)).unwrap();

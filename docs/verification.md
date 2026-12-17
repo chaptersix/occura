@@ -555,7 +555,20 @@ missing-FREQ error for every slice of zero to 14 symbolic parts, including
 repeated names. Fourteen covers the entire distinct-name domain before
 semantic validation. The reference scans backwards, overwriting each hit.
 
-The same harness checks the extracted name match on all 14 uppercase
+[Assembly](../design/part_assembly.rs) checks frequency lookup, defaults
+and the full assignment loop together, from the return of syntax to the
+first applicability check. An independent reverse lookup per field gives
+the first FREQ and last value of every other supplied field. For distinct
+tags these are the unique payloads in PartScan. Repetitions in this check
+exercise a larger input domain than syntax permits. The check uses all
+lengths through 14, symbolic payloads under the same identity abstraction
+and a copied slice iterator in place of consuming a vector. It trusts
+iteration order and payload preservation. The native yearly_field_assembly
+test exercises 44,032 real parser inputs with fixed payloads, every subset
+of eleven optional fields, no bound or either bound and each position for
+FREQ. It checks every stored field or the lone BYSETPOS error.
+
+The part_assignment harness checks the extracted name match on all 14 uppercase
 names plus UNKNOWN, crossed with the seven frequencies, MO, 1 and 1MO
 and both DATE flags. Successful decoder stubs encode numeric limits,
 sign permissions and clock flags as payloads. This checks routing,
@@ -570,12 +583,14 @@ when WKST rejects the length before decoding. The list stub fails at
 entry. It does not exercise individual list elements. Native tests cover
 real first errors through RRule and Schedule, including the DATE exception
 for leap seconds. Longer values, raw input splitting and case conversion,
-arbitrary unknown spellings, the full assignment loop and composition
+arbitrary unknown spellings and composition
 with actual decoders remain outside these Kani checks.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_assignment -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani part_assembly -- --ignored
+cargo test --locked --lib yearly_field_assembly
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_failure -- --ignored
 ```
 
