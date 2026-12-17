@@ -224,8 +224,24 @@ comparison keeps the midpoint as the lower bound on equality and on later
 days. Earlier days make it the exclusive upper bound. Both paths restore
 the loop-head state. Occura.Conversion.firstIteration composes the entry,
 first midpoint, nested call and comparison for every supported day.
-The general midpoint calculation, search induction, final year lookup,
-month loop and returned Date remain open.
+
+[YearOps.lean](../formal/anneal/YearOps.lean) and
+[YearStep.lean](../formal/anneal/YearStep.lean) verify the signed i32
+width test, checked sum and midpoint division on any interval satisfying
+1 ≤ lo < hi ≤ 10000. [YearSearch.lean](../formal/anneal/YearSearch.lean)
+follows each recursive step of DateBounds.years with a complete captured
+iteration. For every supported day, 14 units of model fuel suffice to
+reach block 20 with adjacent bounds y and y+1 and
+Series.jan y ≤ day < Series.jan (y+1). This counts midpoint evaluations.
+It gives no bound on individual MIR instructions or CPU cycles.
+
+[YearOrigin.lean](../formal/anneal/YearOrigin.lean) verifies the second
+January call site with a different return destination.
+[DayIndex.lean](../formal/anneal/DayIndex.lean) composes the search,
+lookup, checked subtraction and addition through block 24. The first
+month is January and the one-based residual lies between 1 and the
+length of the selected year, at most 366. The month loop and the
+returned Date remain open.
 
 ### Reproduce the optional checks
 

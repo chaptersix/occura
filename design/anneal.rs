@@ -145,7 +145,9 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" | "January" => formal.join(format!("{name}.lean")),
+            "Gregorian" | "Series" | "Civil" | "DateBounds" | "January" => {
+                formal.join(format!("{name}.lean"))
+            }
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -221,6 +223,13 @@ fn civil_date_entry_and_january() {
             "JanUnit",
             "CivilEntry",
             "CivilCompare",
+            "Civil",
+            "DateBounds",
+            "YearOps",
+            "YearStep",
+            "YearSearch",
+            "YearOrigin",
+            "DayIndex",
             "JanRun",
         ],
         &[
@@ -229,6 +238,8 @@ fn civil_date_entry_and_january() {
             "Occura.Jan.january",
             "Occura.Conversion.firstReturn",
             "Occura.Conversion.firstIteration",
+            "Occura.Conversion.yearSearch",
+            "Occura.Conversion.dayIndex",
             "Occura.JanRun.samples",
         ],
     );
