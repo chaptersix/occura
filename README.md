@@ -51,6 +51,8 @@ for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 The captured Rust MIR for `is_leap_year`, `days_in_month`, `is_valid_date`
 and the January day index helper `jan`
 has proofs covering every input value of their integer parameters.
+The captured `date` helper is also verified for all 3,652,059 day indices
+from 0001-01-01 through 9999-12-31.
 Correspondence for the full recurrence engine remains open.
 
 Licensed under Apache-2.0.

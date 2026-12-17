@@ -145,7 +145,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" | "DateBounds" | "January" => {
+            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" => {
                 formal.join(format!("{name}.lean"))
             }
             _ => formal.join("anneal").join(format!("{name}.lean")),
@@ -202,7 +202,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn civil_date_entry_and_january() {
+fn civil_date_and_january() {
     verify(
         2,
         &[
@@ -230,6 +230,15 @@ fn civil_date_entry_and_january() {
             "YearSearch",
             "YearOrigin",
             "DayIndex",
+            "Month",
+            "DateUnit",
+            "MonthLookup",
+            "MonthTest",
+            "MonthAdvance",
+            "MonthLoop",
+            "DateFields",
+            "DateReturn",
+            "CivilUnit",
             "JanRun",
         ],
         &[
@@ -240,7 +249,29 @@ fn civil_date_entry_and_january() {
             "Occura.Conversion.firstIteration",
             "Occura.Conversion.yearSearch",
             "Occura.Conversion.dayIndex",
+            "Occura.Conversion.monthLoop",
+            "Occura.Conversion.date",
+            "Occura.Conversion.ordinalToDate",
             "Occura.JanRun.samples",
         ],
+    );
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn unix_seconds() {
+    verify(
+        2,
+        &["recurrence::calendar::Instant::unix_seconds"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "Wide",
+            "UnixSeconds",
+        ],
+        &["Occura.Unix.unixSeconds"],
     );
 }

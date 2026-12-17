@@ -97,7 +97,7 @@ They exclude the final January lookup and do not measure MIR steps.
 from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
 fit signed 64-bit integers. The engine still needs checked arithmetic for
 arbitrary external inputs. This model excludes leap seconds. Linking the
-Rust conversion loops, parsing and formatting to these proofs remains open.
+Rust Unix input conversion, parsing and formatting to these proofs remains open.
 
 ## Rust correspondence for is_leap_year
 
@@ -240,8 +240,44 @@ January call site with a different return destination.
 [DayIndex.lean](../formal/anneal/DayIndex.lean) composes the search,
 lookup, checked subtraction and addition through block 24. The first
 month is January and the one-based residual lies between 1 and the
-length of the selected year, at most 366. The month loop and the
-returned Date remain open.
+length of the selected year, at most 366.
+
+[MonthLookup.lean](../formal/anneal/MonthLookup.lean) checks the call to
+days_in_month with the date frame suspended. February reuses the symbolic
+leap-year proof with both callers on the stack. [MonthTest.lean](../formal/anneal/MonthTest.lean)
+checks the Ok discriminant, unsigned length projection, widening and
+inclusive comparison. [MonthAdvance.lean](../formal/anneal/MonthAdvance.lean)
+checks the signed subtraction and the month increment for January through
+November. [MonthLoop.lean](../formal/anneal/MonthLoop.lean) follows the
+successful DateBounds.months run with 12 units of lookup fuel. It proves
+the loop never skips December and selects the month and day in Civil.civil.
+
+[DateFields.lean](../formal/anneal/DateFields.lean) proves the day fits
+the unsigned byte field. [DateReturn.lean](../formal/anneal/DateReturn.lean)
+checks the struct construction and return. [CivilUnit.lean](../formal/anneal/CivilUnit.lean)
+composes the entire captured date entry. For every supported day, it
+proves fault freedom and a unique return with empty caller memory. The
+decoded year, month and day form a valid date whose ordinal equals the
+input. The fourth field preserves that input. Conversely, the captured
+entry decodes the mathematical ordinal of every supported Gregorian date
+back to that date. The inverse uses the model encoder. Rust parsing,
+formatting, out-of-domain calls and native struct layout remain outside
+this claim.
+
+### Instant to Unix seconds
+
+[UnixSeconds.lean](../formal/anneal/UnixSeconds.lean) verifies the captured
+Instant::unix_seconds entry with empty caller memory for every whole-second
+tick in Clock.domain. It checks the Instant field projection, subtraction
+of the 1970 epoch, the overflow assertion and the return. Both signed i64
+encodings decode exactly. Adding the mathematical epoch to the returned
+seconds recovers the input tick. The proof assumes an in-domain Instant.
+The inverse constructor still needs a proof for all i64 inputs.
+The pinned extractor rejects the closure passed to Option::filter in
+Instant::from_unix. An experiment with explicit bounds checks exposed a
+second limitation. Profile v2 rejects the borrowed string fields in the
+public Error enum, even when only OutOfRange is returned. A proof of a
+private numeric helper would still leave the public error mapping open.
 
 ### Reproduce the optional checks
 
@@ -278,7 +314,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored
 The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
-selection. Only the joint January and date capture enables the recurrence feature. The
+selection. The date and Unix captures enable the recurrence feature. The
 other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
