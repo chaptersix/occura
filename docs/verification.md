@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 62 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 63 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-585 core theorems, 885 generated theorems and their dependencies through
+591 core theorems, 901 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -689,6 +689,22 @@ that successful DATE clock erasure preserves applicability. The endpoint
 predicate compares UTC, floating and date coordinates in their own domains.
 For TZID it checks only the endpoint type. Compilation compares the UTC
 bound with the first resolved start when one exists.
+
+[BoundRule](../formal/BoundRule.lean) connects this predicate to raw
+RRULE bytes and a decoded start. It derives the DATE reader mode and
+extracts the UNTIL basis and tick from the validated payload. Lean proves
+the acceptance conditions in both directions, retention of the source,
+preservation of frequency and applicability, and exact removal of clock
+parts for DATE. The output carries the effective parts in source order.
+It precedes synchronization and zone resolution.
+
+The decoder audit also generates 16 binding comparisons from
+Schedule::parse, each exercised with both property orders. All four
+bases use the civil label at the start of 1970. The cases cover equality,
+earlier bounds, type mismatches, deferred TZID comparison, DATE clock
+erasure and diagnostic precedence. Successful inputs were selected to
+match DTSTART. These finite checks compare acceptance or the binding
+error and rely on the generator for the decoded start and source mapping.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani rule_bind -- --ignored

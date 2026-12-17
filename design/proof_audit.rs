@@ -370,6 +370,7 @@ fn decoder_certificate(out: &Path) -> String {
     use std::fmt::Write;
     let mut proof = String::from(
         "import DecoderReplay
+import BoundRule
 namespace Occura.DecoderCertificate
 open RawRule RuleDecoder
 def classify (text : String) : Nat :=
@@ -386,6 +387,11 @@ def classify (text : String) : Nat :=
   | .error (.incompatible .lonePosition) => 10
   | .error (.token _ (.duplicate _)) => 11
   | .error _ => 3
+def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.BindError) :=
+  match BoundRule.bind basis 62135596800 (ascii text) with
+  | .ok _ => some none
+  | .error (.anchor e) => some (some e)
+  | .error (.invalid _) => none
 ",
     );
     let mut index = 0;
@@ -471,6 +477,60 @@ def classify (text : String) : Nat :=
         writeln!(
             proof,
             "theorem conflict{i} : classify {text:?} = {category} := by decide"
+        )
+        .unwrap();
+    }
+    // January 1, 1970 was Thursday. Every successful sample is synchronized.
+    for (i, (basis, text)) in [
+        ("date", "FREQ=DAILY;BYSECOND=60"),
+        ("date", "FREQ=DAILY;BYHOUR=12;BYDAY=TH;BYSETPOS=1"),
+        ("date", "FREQ=DAILY;BYMINUTE=9;BYSETPOS=1"),
+        ("date", "FREQ=HOURLY"),
+        ("date", "FREQ=SECONDLY;UNTIL=19691231"),
+        ("date", "FREQ=DAILY;UNTIL=19700101"),
+        ("date", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19691231T235959Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("floating", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("floating", "FREQ=DAILY;UNTIL=19691231T235959"),
+        ("floating", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("zoned", "FREQ=DAILY;UNTIL=19691231T235959Z"),
+        ("zoned", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("zoned", "FREQ=DAILY;UNTIL=19700101"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let anchor = match *basis {
+            "date" => "DTSTART;VALUE=DATE:19700101",
+            "utc" => "DTSTART:19700101T000000Z",
+            "floating" => "DTSTART:19700101T000000",
+            "zoned" => "DTSTART;TZID=Test:19700101T000000",
+            _ => unreachable!(),
+        };
+        let rule = format!("RRULE:{text}");
+        let parse = |s: &str| match occura::recurrence::Schedule::parse(s) {
+            Ok(schedule) => {
+                assert_eq!(schedule.rule().unwrap().source(), *text);
+                "accepted"
+            }
+            Err(Error::Invalid("UNTIL type does not match DTSTART")) => "mismatch",
+            Err(Error::Invalid("UNTIL before DTSTART")) => "before",
+            Err(Error::Unsupported("subdaily DATE")) => "subdaily",
+            Err(Error::Invalid("BYSETPOS without date selector")) => "noDateSelector",
+            other => panic!("{s} {other:?}"),
+        };
+        let result = parse(&format!("{anchor}\n{rule}"));
+        assert_eq!(result, parse(&format!("{rule}\n{anchor}")));
+        let expected = if result == "accepted" {
+            "none".to_owned()
+        } else {
+            format!("some .{result}")
+        };
+        writeln!(
+            proof,
+            "theorem bind{i} : anchor .{basis} {text:?} = some ({expected}) := by decide"
         )
         .unwrap();
     }
@@ -563,6 +623,7 @@ fn check_proofs() {
         "ClockList",
         "RuleDecoder",
         "ValidatedRule",
+        "BoundRule",
         "DecoderReplay",
         "DecoderCertificate",
         "Transitions",
@@ -643,7 +704,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1470);
+    assert!(expected.len() >= 1492);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
