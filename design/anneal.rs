@@ -480,10 +480,13 @@ fn positive_slice() {
             "recurrence::rule::positive_finish",
             "recurrence::rule::positive_scan",
         ],
-        &["Captured", "ParserFrame", "PositiveSlice"],
+        &["Captured", "ParserFrame", "PositiveSlice", "SliceGuard"],
         &[
             "Occura.Positive.Slice.entry",
             "Occura.Positive.Slice.firstLength",
+            "Occura.Positive.Slice.guard",
+            "Occura.Positive.Slice.bounds",
+            "Occura.Positive.Slice.exhausted",
         ],
     );
 }

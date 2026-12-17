@@ -641,9 +641,17 @@ the shared reference, including length zero. Starting from that query,
 firstLength follows the compiled initialization, reborrow and sliceLen
 call to the first comparison. The accumulator and index are zero,
 the measured length equals the input length and memory is unchanged.
-This covers a single live allocation at offset zero. Other layouts,
-the comparison, indexed load, nested calls and loop back edge still
-need a composed MIR proof.
+This covers a single live allocation at offset zero.
+
+[SliceGuard](../formal/anneal/SliceGuard.lean) starts at the loop
+header with any cursor from zero through the slice length. At the
+end, including on empty input, execution branches to the finalization
+block. Otherwise the compiler reads the slice metadata again for its
+bounds assertion. Both lengths equal the mathematical list length,
+and execution reaches the indexed load with the original cursor.
+The proof allows a previous metadata value in the temporary slot.
+Other memory layouts, the load itself, nested calls and the loop
+back edge still need a composed MIR proof.
 
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
