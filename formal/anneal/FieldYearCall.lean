@@ -3,6 +3,7 @@ import FieldYear
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1000000
@@ -17,7 +18,7 @@ theorem yearCall (f : Bytes) (n : Nat) :
   refine assign (old := none) (ty := ty) (dst := 35) (mid := prepared f n) (final := first)
     (.use (.copy ⟨5,[]⟩)) (octet (f 2)) (Decimal.valid _ (f 2).isLt)
     rfl rfl rfl rfl rfl rfl ?_
-  refine advance 1 (atPos 9 9 next) rfl ?_
+  refine advance 1 (atPos 9 9 next) (by cases mode <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := 36) (mid := next)
     (final := layout .year (yearSlots f n) (yearTail f) empty (slot (f 2)) (slot (f 3)))
     (.use (.copy ⟨6,[]⟩)) (octet (f 3)) (Decimal.valid _ (f 3).isLt)
@@ -37,23 +38,20 @@ theorem secondPair (f : Bytes) (h : separator (f 8)) (ha : digits (f 0) (f 1)) :
   exact yearCall f _
 
 theorem rejectYear (f : Bytes) (n : Nat) :
-    RunsV2 prog (fun o => o = .returned ⟨.adtVal 0 (.tuple []),⟨[]⟩⟩)
+    Result (.adtVal 0 (.tuple []))
       (yearReturn f n (.optionVal none)) := by
-  exact ⟨41,rfl⟩
+  cases mode
+  · exact ⟨41,rfl⟩
+  · exact ParserFrame.advance (c := Parser.ctx) 37 _ rfl (.refl _)
 
 theorem badYear (f : Bytes) (bad : ¬ (digits (f 0) (f 1) ∧ digits (f 2) (f 3))) :
-    WellFormedV2 prog (query f) ∧
-    ∀ o, BehaviorV2 prog (query f) o ↔ o = .returned ⟨.adtVal 0 (.tuple []),⟨[]⟩⟩ := by
+    Result (.adtVal 0 (.tuple [])) (state f 0 0) := by
   by_cases ha : digits (f 0) (f 1)
   · by_cases h : separator (f 8)
     · have steps := secondPair f h ha
       unfold Decimal.result at steps
       rw [ite_eq_right (show ¬ digits (f 2) (f 3) from fun hb => bad ⟨ha,hb⟩)] at steps
-      have run := runsToV2_runsV2 steps (rejectYear f _)
-      obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry f) run
-      refine ⟨safe, fun _ => ⟨behaviorV2_eq_of_runsV2 (entry f) run,?_⟩⟩
-      rintro rfl
-      exact ret
+      exact prepend steps (rejectYear f _)
     · exact badSeparator f h
   · exact badCentury f ha
 

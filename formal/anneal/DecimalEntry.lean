@@ -37,9 +37,9 @@ theorem pack (c : Context) (a b : Nat) (ha : a < 256) (hb : b < 256) :
     change (checkValV2 (byte a) ty && (checkValV2 (byte b) ty && true)) = true
     rw [valid a ha,valid b hb]
     rfl
-  have ok : checkValV2 (packed a b) Captured.ty_0 = true := fields
-  refine assign (old := none) (ty := Captured.ty_0) (dst := 3) (mid := mid)
-    (final := mid.set 3 (put (packed a b))) (.aggregateStruct Captured.ty_0
+  have ok : checkValV2 (packed a b) Captured.ty_5 = true := fields
+  refine assign (old := none) (ty := Captured.ty_5) (dst := 3) (mid := mid)
+    (final := mid.set 3 (put (packed a b))) (.aggregateStruct Captured.ty_5
       [.move ⟨4,[]⟩,.move ⟨5,[]⟩]) (packed a b) ok rfl rfl ?_ rfl rfl rfl ?_
   · have args : evalArgOperandsV2 body.locals both entryMemory [.move ⟨4,[]⟩,.move ⟨5,[]⟩] =
         .ok ([(ty,byte a),(ty,byte b)],mid,entryMemory) := rfl

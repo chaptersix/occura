@@ -3,6 +3,7 @@ import FieldEntry
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1200000
 
@@ -31,13 +32,13 @@ abbrev dst (s : Site) : Place := ⟨(edge s).dst,[]⟩
 abbrev args (s : Site) : List Operand :=
   [.move ⟨(edge s).dst+1,[]⟩,.move ⟨(edge s).dst+2,[]⟩]
 abbrev frame (s : Site) (ls : List LocalSlot) : FrameState :=
-  ⟨1,(edge s).block,(edge s).index,ls,none,none,none⟩
+  ParserFrame.frame ctx (edge s).block (edge s).index ls
 abbrev context (s : Site) (ls : List LocalSlot) : Decimal.Context :=
-  ⟨1,some (dst s),some (edge s).next,[frame s ls]⟩
+  ⟨ctx.root,some (dst s),some (edge s).next,frame s ls :: ctx.callers⟩
 abbrev opt := MirTy.option Decimal.ty
 abbrev before (s : Site) (ls : List LocalSlot) :=
-  mkState (edge s).block (edge s).index ls 1
-abbrev after (s : Site) (ls : List LocalSlot) := mkState (edge s).next 0 ls 1
+  ParserFrame.state ctx (edge s).block (edge s).index ls
+abbrev after (s : Site) (ls : List LocalSlot) := ParserFrame.state ctx (edge s).next 0 ls
 
 theorem enter (s : Site) (a b : Fin 256) (ls mid : List LocalSlot)
     (read : evalArgOperandsV2 body.locals ls entryMemory (args s) =
@@ -52,16 +53,16 @@ theorem enter (s : Site) (a b : Fin 256) (ls mid : List LocalSlot)
       checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,Decimal.valid _ b.isLt,rfl⟩⟩
   refine .step ?_ (.refl _)
   refine evalStepV2_call_ok_imm (body := body) (calleeBody := Decimal.body)
-    (bb := bb s) (frame := frame s ls) (callee := 0) (args := args s)
+    (bb := bb s) (frame := frame s ls) (callee := 5) (args := args s)
     (dst := dst s) (t := (edge s).next) (dstTy := opt) (retTy := opt)
     (typedArgs := [(Decimal.ty,octet a),(Decimal.ty,octet b)]) (vals := [octet a,octet b])
     (locals1 := mid) (calleeLocals := Decimal.initial a.val b.val)
     (mem1 := entryMemory) (v := none) (u := .continue_)
-    rfl ?_ ?_ ?_ ?_ ?_ rfl rfl rfl rfl read rfl rfl hc rfl rfl rfl rfl ?_ live direct localDst
-  all_goals cases s <;> rfl
+    (by cases mode <;> rfl) ?_ ?_ ?_ ?_ ?_ rfl rfl rfl rfl read rfl rfl hc rfl rfl rfl rfl ?_ live direct localDst
+  all_goals cases mode <;> cases s <;> rfl
 
 abbrev returning (s : Site) (a b : Fin 256) : FrameState :=
-  ⟨0,10,1,(Decimal.slots a b).set 0 (Decimal.put (Decimal.result a b)),
+  ⟨5,10,1,(Decimal.slots a b).set 0 (Decimal.put (Decimal.result a b)),
     none,some (dst s),some (edge s).next⟩
 
 theorem resume (s : Site) (a b : Fin 256) (mid final : List LocalSlot)
@@ -71,14 +72,14 @@ theorem resume (s : Site) (a b : Fin 256) (mid final : List LocalSlot)
   refine .step ?_ (.refl _)
   refine evalStepV2_return_call_ok (body := Decimal.body) (callerBody := body)
     (bb := Decimal.body.basicBlocks.get ⟨10,by decide⟩) (callerBb := bb s)
-    (f := returning s a b) (caller := frame s mid) (rest := [])
+    (f := returning s a b) (caller := frame s mid) (rest := ctx.callers)
     (m1 := entryMemory) (retTy := opt) (dstTy := opt) (retVal := Decimal.result a b)
-    (dst := dst s) (t := (edge s).next) (c := 0) (as := args s) (d := dst s)
+    (dst := dst s) (t := (edge s).next) (c := 5) (as := args s) (d := dst s)
     (tt := some (edge s).next) (uu := .continue_)
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl ?_ ?_ rfl rfl rfl ?_ ?_ ?_ ?_ rfl write
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl ?_ ?_ rfl rfl (by cases mode <;> rfl) ?_ ?_ ?_ ?_ rfl write
   · unfold Decimal.result; split <;> rfl
   · unfold Decimal.result; split <;> rfl
-  all_goals cases s <;> rfl
+  all_goals cases mode <;> cases s <;> rfl
 
 /-- Execute one complete call, given the caller's operand moves and
     destination layout. The byte values are arbitrary at every site. -/

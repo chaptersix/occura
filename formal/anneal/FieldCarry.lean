@@ -3,6 +3,7 @@ import FieldOption
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1800000
@@ -61,7 +62,7 @@ theorem carry (f : Bytes) (p : Part) (n : Nat) (hn : n < 100) :
     (rest f p).drop 5
   let tmp := ls.set (pos p + 9) (slot n)
   have ok := Decimal.valid n (by omega)
-  refine advance 5 (atPos (block p) 1 ls) (by cases p <;> rfl) ?_
+  refine advance 5 (atPos (block p) 1 ls) (by cases mode <;> cases p <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := pos p + 9) (mid := ls) (final := tmp)
     (.use (.copy ⟨pos p + 1,[.downcast 0,.field 0 ty]⟩)) (Decimal.byte n) ok
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
@@ -70,7 +71,7 @@ theorem carry (f : Bytes) (p : Part) (n : Nat) (hn : n < 100) :
     (final := tmp.set (pos p) (slot n))
     (.use (.copy ⟨pos p + 9,[]⟩)) (Decimal.byte n) ok ?_ ?_ ?_ ?_ ?_ ?_ ?_
   iterate 6 (focus cases p <;> rfl)
-  exact advance 1 (stored f p n) (by cases p <;> rfl) (.refl _)
+  exact advance 1 (stored f p n) (by cases mode <;> cases p <;> rfl) (.refl _)
 
 end
 end Occura.Field

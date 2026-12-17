@@ -4,6 +4,7 @@ import Scalar
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 900000
@@ -31,11 +32,11 @@ def scales (f : Bytes) : Nat → Prop
   | 0 => True
   | n+1 => scales f n ∧ scaling f n
 
-set_option maxHeartbeats 4500000 in
+set_option maxHeartbeats 9500000 in
 /-- Only the century value is enumerated. Every input byte remains symbolic.
     Replay the Option branch, widening cast, checked product and assertion. -/
 theorem allCenturies (f : Bytes) : scales f 100 := by
-  simp only [scales]
+  cases mode <;> simp only [scales]
   repeat' first | constructor | rfl
 
 theorem scale (f : Bytes) (n : Nat) (hn : n < 100) :

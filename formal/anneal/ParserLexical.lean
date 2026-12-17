@@ -42,7 +42,7 @@ theorem lexicalReturn (v : Val) (xs : List Nat) :
     · exact malformed v
   · exact malformed v
 
-/-- Open obligation for the nested decoder, including its return to parse_basic. -/
+/-- Interface for the nested decoder, including its return to parse_basic. -/
 def decoderPath (f : Fin 15 → Fin 256) :=
   let v := raw f
   To (ParserFrame.state (decodeCtx v) 0 0 (initLocalsLoop fieldBody [v] 0 fieldBody.locals))

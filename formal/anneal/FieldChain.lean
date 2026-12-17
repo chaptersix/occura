@@ -3,6 +3,7 @@ import FieldCarry
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 2000000
@@ -13,11 +14,13 @@ abbrev front (f : Bytes) (p : Part) : prefixSlots (site p) :=
 abbrev argsPrefix (f : Bytes) (p : Part) : Fin (edge (site p)).dst → LocalSlot :=
   fun i => (previous f p ++ [empty,empty])[i.val]'(by cases p <;> exact i.isLt)
 
+omit mode in
 theorem frontEq (f : Bytes) (p : Part) :
     List.ofFn (front f p) = previous f p ++ [empty] := by
   have eq := List.ofFn_getElem (xs := previous f p ++ [empty])
   cases p <;> exact eq
 
+omit mode in
 theorem prefixEq (f : Bytes) (p : Part) :
     List.ofFn (argsPrefix f p) = previous f p ++ [empty,empty] := by
   have eq := List.ofFn_getElem (xs := previous f p ++ [empty,empty])
@@ -72,12 +75,12 @@ theorem chain (f : Bytes) (k : Link) :
   let ls := argsLayout f p empty dead
   let first := argsLayout f p (slot (left f p)) dead
   let both := argsLayout f p (slot (left f p)) empty
-  refine advance 4 (atPos (block (src k)) 8 ls) (by cases k <;> rfl) ?_
+  refine advance 4 (atPos (block (src k)) 8 ls) (by cases mode <;> cases k <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := (edge s).dst+1) (mid := ls) (final := first)
     (.use (.copy ⟨inputSlot k,[]⟩)) (octet (left f p)) (Decimal.valid _ (left f p).isLt)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
   iterate 6 (focus cases k <;> rfl)
-  refine advance 1 (atPos (block (src k)) 10 both) (by cases k <;> rfl) ?_
+  refine advance 1 (atPos (block (src k)) 10 both) (by cases mode <;> cases k <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := (edge s).dst+2) (mid := both)
     (final := argsLayout f p (slot (left f p)) (slot (right f p)))
     (.use (.copy ⟨inputSlot k+1,[]⟩)) (octet (right f p)) (Decimal.valid _ (right f p).isLt)
@@ -90,9 +93,16 @@ theorem chain (f : Bytes) (k : Link) :
   cases k <;> exact call
 
 theorem reject (f : Bytes) (p : Part) :
-    RunsV2 prog (fun o => o = .returned ⟨.adtVal 0 (.tuple []),⟨[]⟩⟩)
+    Result (.adtVal 0 (.tuple []))
       (received f p (.optionVal none)) := by
-  cases p <;> exact ⟨55,rfl⟩
+  cases mode
+  · cases p <;> exact ⟨55,rfl⟩
+  · cases p
+    · exact ParserFrame.advance (c := Parser.ctx) 36 _ rfl (.refl _)
+    · exact ParserFrame.advance (c := Parser.ctx) 39 _ rfl (.refl _)
+    · exact ParserFrame.advance (c := Parser.ctx) 42 _ rfl (.refl _)
+    · exact ParserFrame.advance (c := Parser.ctx) 45 _ rfl (.refl _)
+    · exact ParserFrame.advance (c := Parser.ctx) 47 _ rfl (.refl _)
 
 end
 end Occura.Field

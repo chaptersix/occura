@@ -3,6 +3,7 @@ import FieldLoad
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1200000
@@ -22,11 +23,11 @@ theorem century (f : Bytes) (rest : List LocalSlot) :
   let ls := layout .century (centurySlots f) rest empty empty dead
   let first := layout .century (centurySlots f) rest empty (slot (f 0)) dead
   let next := layout .century (centurySlots f) rest empty (slot (f 0)) empty
-  refine advance 7 (atPos 2 35 ls) rfl ?_
+  refine advance 7 (atPos 2 35 ls) (by cases mode <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := 23) (mid := ls) (final := first)
     (.use (.copy ⟨3,[]⟩)) (octet (f 0)) (Decimal.valid _ (f 0).isLt)
     rfl rfl rfl rfl rfl rfl ?_
-  refine advance 1 (atPos 2 37 next) rfl ?_
+  refine advance 1 (atPos 2 37 next) (by cases mode <;> rfl) ?_
   refine assign (old := none) (ty := ty) (dst := 24) (mid := next)
     (final := layout .century (centurySlots f) rest empty (slot (f 0)) (slot (f 1)))
     (.use (.copy ⟨4,[]⟩)) (octet (f 1)) (Decimal.valid _ (f 1).isLt)
@@ -46,22 +47,19 @@ theorem firstPair (f : Bytes) (h : separator (f 8)) :
   exact runsToV2_trans (extract f _) (century f _)
 
 theorem rejectCentury (f : Bytes) :
-    RunsV2 prog (fun o => o = .returned ⟨.adtVal 0 (.tuple []),⟨[]⟩⟩)
+    Result (.adtVal 0 (.tuple []))
       (returned f (tailSlots f) (.optionVal none)) := by
-  exact ⟨40,rfl⟩
+  cases mode
+  · exact ⟨40,rfl⟩
+  · exact ParserFrame.advance (c := Parser.ctx) 36 _ rfl (.refl _)
 
 theorem badCentury (f : Bytes) (bad : ¬ (BasicUTC.digit (f 0) ∧ BasicUTC.digit (f 1))) :
-    WellFormedV2 prog (query f) ∧
-    ∀ o, BehaviorV2 prog (query f) o ↔ o = .returned ⟨.adtVal 0 (.tuple []),⟨[]⟩⟩ := by
+    Result (.adtVal 0 (.tuple [])) (state f 0 0) := by
   by_cases h : separator (f 8)
   · have steps := firstPair f h
     unfold Decimal.result at steps
     rw [ite_eq_right bad] at steps
-    have run := runsToV2_runsV2 steps (rejectCentury f)
-    obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry f) run
-    refine ⟨safe, fun _ => ⟨behaviorV2_eq_of_runsV2 (entry f) run,?_⟩⟩
-    rintro rfl
-    exact ret
+    exact prepend steps (rejectCentury f)
   · exact badSeparator f h
 
 #print axioms firstPair

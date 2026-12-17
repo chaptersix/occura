@@ -437,10 +437,16 @@ model tick and return normally.
 
 [ParserLexical](../formal/anneal/ParserLexical.lean) proves the complete
 return from the decoder result, including malformed input, using the
-field bounds implied by the grammar. Its parserOfDecoder theorem depends
-on one open premise, decoderPath. This requires executing local_fields
-with the parser suspended and returning the exact lexical result to slot 9.
-The standalone decoder proof does not establish that premise.
+field bounds implied by the grammar. [ParserUnit](../formal/anneal/ParserUnit.lean)
+connects the decoder to the parser. Its decoderCall theorem executes
+local_fields with parse_basic suspended and returns the exact lexical
+result to slot 9. The same decoder proof also runs at its standalone entry.
+
+The parseBasic theorem covers every 15-byte array with empty caller memory
+under Anneal Profile v2. It proves fault freedom and a unique normal return
+matching the model, including malformed bytes, invalid fields, unsupported
+leap seconds and the exact civil tick on success. No time zone is applied.
+
 The enclosing parse_local adapter checks the input length and maps the
 four results to public values and errors. Anneal rejected the borrowed
 str field of recurrence::Error under its Profile v2 owned data rules.

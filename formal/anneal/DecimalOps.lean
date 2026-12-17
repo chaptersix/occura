@@ -7,8 +7,8 @@ namespace Occura.Decimal
 noncomputable section
 set_option maxRecDepth 8192
 
-abbrev body := Captured.body_0
-abbrev prog := Captured.program
+abbrev body := Captured.body_5
+abbrev prog := entryProgForBody Captured.program 5
 abbrev ty := MirTy.int .i8 false
 abbrev byte (x : Nat) := Val.scalar ⟨.i8,false,BitVec.ofNat 128 x⟩
 abbrev lit (x : Nat) := Operand.constant ⟨ty,.scalar (BitVec.ofNat 128 x)⟩
@@ -23,10 +23,10 @@ structure Context where
   target : Option BasicBlockId
   callers : List FrameState
 
-abbrev standalone : Context := ⟨0,none,none,[]⟩
+abbrev standalone : Context := ⟨5,none,none,[]⟩
 abbrev state (c : Context) (b i : Nat) (ls : List LocalSlot) :=
-  stackStateV2 (⟨0,b,i,ls,none,c.dest,c.target⟩ :: c.callers) ⟨[]⟩ entryMemory
-abbrev To (c : Context) := RunsToV2 (entryProgForBody prog c.root)
+  stackStateV2 (⟨5,b,i,ls,none,c.dest,c.target⟩ :: c.callers) ⟨[]⟩ entryMemory
+abbrev To (c : Context) := RunsToV2 (entryProgForBody Captured.program c.root)
 
 theorem valid (x : Nat) (h : x < 256) : checkValV2 (byte x) ty = true := by
   refine checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_of_toNat_lt ?_⟩
@@ -75,7 +75,7 @@ theorem arithmetic (op : BinOp) (x y z : Nat) (hx : x < 256) (hy : y < 256) (hz 
 
 def walk (c : Context) : Nat → State → Option State
   | 0, s => some s
-  | n+1, s => match evalStepV2 (entryProgForBody prog c.root) s with
+  | n+1, s => match evalStepV2 (entryProgForBody Captured.program c.root) s with
     | .step t => walk c n t
     | _ => none
 
@@ -85,7 +85,7 @@ theorem advance {c : Context} {s u : State} (n : Nat) (t : State)
   | zero => simp [walk] at steps; exact steps.symm ▸ next
   | succ n ih =>
     rw [walk] at steps
-    cases h : evalStepV2 (entryProgForBody prog c.root) s <;> rw [h] at steps
+    cases h : evalStepV2 (entryProgForBody Captured.program c.root) s <;> rw [h] at steps
     · exact .step h (ih steps)
     all_goals contradiction
 
@@ -106,7 +106,7 @@ theorem assign {c : Context} {old : Option Val} {ty : MirTy} {b i dst : Nat} {ls
   | none => simp [he] at lookup
   | some bb =>
     simp only [he, Option.bind_some] at lookup
-    exact .step (evalStepV2_assign_local_callers (f := ⟨0,b,i,ls,none,c.dest,c.target⟩)
+    exact .step (evalStepV2_assign_local_callers (f := ⟨5,b,i,ls,none,c.dest,c.target⟩)
       (body := body) (l1 := mid) (l2 := final) (v := x)
       (m1 := entryMemory) (m2 := entryMemory) rfl he lookup typeOk rhs
       (writePlaceDestV2_immediate_ok valid live write) haz) later

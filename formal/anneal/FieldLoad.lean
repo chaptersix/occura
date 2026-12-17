@@ -3,11 +3,12 @@ import FieldCall
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead ty slot)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 350000
 
-abbrev atPos (b i : Nat) (ls : List LocalSlot) := mkState b i ls 1
+abbrev atPos (b i : Nat) (ls : List LocalSlot) := ParserFrame.state ctx b i ls
 abbrev To := RunsToV2 prog
 
 def walk : Nat → State → Option State
@@ -43,9 +44,9 @@ theorem assign {old : Option Val} {ty : MirTy} {b i dst : Nat} {ls mid final : L
   | none => simp [he] at lookup
   | some bb =>
     simp only [he, Option.bind_some] at lookup
-    exact .step (evalStepV2_assign_local_callers (f := ⟨1,b,i,ls,none,none,none⟩)
+    exact .step (evalStepV2_assign_local_callers (f := ParserFrame.frame ctx b i ls)
       (body := body) (l1 := mid) (l2 := final) (v := x)
-      (m1 := entryMemory) (m2 := entryMemory) rfl he lookup typeOk rhs
+      (m1 := entryMemory) (m2 := entryMemory) (by cases mode <;> rfl) he lookup typeOk rhs
       (writePlaceDestV2_immediate_ok valid live write) haz) later
 abbrev tailSlots (f : Bytes) := (locals f).drop 25
 
@@ -53,6 +54,7 @@ abbrev raw (f : Bytes) (rest : List LocalSlot) : List LocalSlot :=
   [empty,put (array f),empty,dead,dead,dead,dead,dead,dead,dead,
    dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead] ++ rest
 
+omit mode in
 theorem initialLayout (f : Bytes) : locals f = raw f (tailSlots f) := by rfl
 
 abbrev staged (f : Bytes) (rest : List LocalSlot) : List LocalSlot :=
@@ -86,20 +88,20 @@ abbrev progress (f : Bytes) (rest : List LocalSlot) (n : Nat) :=
 
 theorem extract (f : Bytes) (rest : List LocalSlot) :
     To (atPos 2 0 (raw f rest)) (atPos 2 28 (staged f rest)) := by
-  refine load (final := progress f rest (3+1)) 3 0 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (4+1)) 4 1 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (5+1)) 5 2 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (6+1)) 6 3 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (7+1)) 7 4 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (8+1)) 8 5 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (9+1)) 9 6 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (10+1)) 10 7 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (11+1)) 11 9 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (12+1)) 12 10 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (13+1)) 13 11 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (14+1)) 14 12 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (15+1)) 15 13 f rfl rfl rfl rfl rfl rfl rfl ?_
-  refine load (final := progress f rest (16+1)) 16 14 f rfl rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (3+1)) 3 0 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (4+1)) 4 1 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (5+1)) 5 2 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (6+1)) 6 3 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (7+1)) 7 4 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (8+1)) 8 5 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (9+1)) 9 6 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (10+1)) 10 7 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (11+1)) 11 9 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (12+1)) 12 10 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (13+1)) 13 11 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (14+1)) 14 12 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (15+1)) 15 13 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
+  refine load (final := progress f rest (16+1)) 16 14 f (by cases mode <;> rfl) rfl rfl rfl rfl rfl rfl ?_
   exact .refl _
 
 end

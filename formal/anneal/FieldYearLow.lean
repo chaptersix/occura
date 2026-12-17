@@ -3,6 +3,7 @@ import FieldYearCall
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 900000
@@ -18,9 +19,9 @@ def widens (f : Bytes) (hi : Nat) : Nat → Prop
   | 0 => True
   | n+1 => widens f hi n ∧ widen f hi n
 
-set_option maxHeartbeats 4500000 in
+set_option maxHeartbeats 9500000 in
 theorem allLow (f : Bytes) (hi : Nat) : widens f hi 100 := by
-  simp only [widens]
+  cases mode <;> simp only [widens]
   repeat' first | constructor | rfl
 
 theorem lowPair (f : Bytes) (hi lo : Nat) (hlo : lo < 100) :

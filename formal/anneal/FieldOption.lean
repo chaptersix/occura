@@ -3,12 +3,14 @@ import FieldMonth
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 open Decimal (put empty dead slot ty)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 900000
 abbrev cont (n : Nat) := Val.adtVal 0 (.tuple [Decimal.byte n])
+omit mode in
 theorem accept (n : Nat) (hn : n < 100) :
-    checkValV2 (cont n) Captured.ty_10 = true := by
+    checkValV2 (cont n) Captured.ty_15 = true := by
   change checkValV2 (Decimal.byte n) ty && true = true
   rw [Decimal.valid _ (by omega)]
   rfl
@@ -25,16 +27,16 @@ theorem takeSome (s : Site) (pre : prefixSlots s) (rest : List LocalSlot)
       (atPos ((edge s).next+1) 0 (optionSlots s pre rest (flow n) empty dead dead)) := by
   let ls := optionSlots s pre rest empty (put (someByte n)) dead dead
   let mid := optionSlots s pre rest empty empty dead dead
-  refine advance 2 (atPos (edge s).next 2 ls) (by cases s <;> rfl) ?_
+  refine advance 2 (atPos (edge s).next 2 ls) (by cases mode <;> cases s <;> rfl) ?_
   refine .step ?_ (.refl _)
   refine evalStepV2_coreCall_contract_ok (body := body)
     (bb := body.basicBlocks.get ⟨(edge s).next,by cases s <;> decide⟩)
-    (f := ⟨1,(edge s).next,2,ls,none,none,none⟩) (m1 := entryMemory) (m2 := entryMemory)
+    (f := ParserFrame.frame ctx (edge s).next 2 ls) (m1 := entryMemory) (m2 := entryMemory)
     (op := .tryBranchOption ty) (args := [.move (dst s)]) (dst := ⟨(edge s).dst-1,[]⟩)
-    (target := (edge s).next+1) (uw := .continue_) (dstTy := Captured.ty_10)
+    (target := (edge s).next+1) (uw := .continue_) (dstTy := Captured.ty_15)
     (typedArgs := [(opt,someByte n)]) (resVal := cont n)
     (locals1 := mid) (locals2 := optionSlots s pre rest (flow n) empty dead dead)
-    rfl ?_ ?_ ?_ ?_ rfl ?_ ?_ rfl ?_ rfl ?_ rfl
+    (by cases mode <;> rfl) ?_ ?_ ?_ ?_ rfl ?_ ?_ rfl ?_ rfl ?_ rfl
   all_goals try refine writePlaceV2_immediate_ok (oldOpt := none) (accept n hn) ?_ ?_
   all_goals cases s <;> rfl
 

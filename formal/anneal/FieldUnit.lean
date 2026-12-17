@@ -4,30 +4,21 @@ import FieldReturn
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Field
 noncomputable section
+variable [mode : Mode]
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1400000
 
-abbrev uniqueResult (f : Bytes) (v : Val) :=
-  WellFormedV2 prog (query f) ∧
-  ∀ o, BehaviorV2 prog (query f) o ↔ o = .returned ⟨v,⟨[]⟩⟩
-
-theorem finish (f : Bytes) (v : Val)
-    (run : RunsV2 prog (fun o => o = .returned ⟨v,⟨[]⟩⟩) (state f 0 0)) :
-    uniqueResult f v := by
-  obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry f) run
-  refine ⟨safe, fun _ => ⟨behaviorV2_eq_of_runsV2 (entry f) run,?_⟩⟩
-  rintro rfl
-  exact ret
+abbrev outcome (f : Bytes) (v : Val) := Result v (state f 0 0)
 
 abbrev noneFields := Val.adtVal 0 (.tuple [])
 abbrev reached (f : Bytes) (p : Part) := To (state f 0 0) (readPair f p)
 abbrev yearDigits (f : Bytes) := digits (f 0) (f 1) ∧ digits (f 2) (f 3)
 
 theorem failed (f : Bytes) (p : Part) (steps : reached f p) (bad : ¬ numeric f p) :
-    uniqueResult f noneFields := by
+    outcome f noneFields := by
   unfold reached readPair Decimal.result at steps
   rw [ite_eq_right bad] at steps
-  exact finish f _ (runsToV2_runsV2 steps (reject f p))
+  exact (prepend steps (reject f p))
 
 theorem progressPair (f : Bytes) (k : Link) (steps : reached f (src k))
     (ok : numeric f (src k)) : reached f (dest k) :=
@@ -36,7 +27,7 @@ theorem progressPair (f : Bytes) (k : Link) (steps : reached f (src k))
 abbrev shape (f : Bytes) := separator (f 8) ∧ yearDigits f ∧ ∀ p, numeric f p
 
 theorem evaluate (f : Bytes) :
-    (shape f ∧ uniqueResult f (someFields f)) ∨ (¬ shape f ∧ uniqueResult f noneFields) := by
+    (shape f ∧ outcome f (someFields f)) ∨ (¬ shape f ∧ outcome f noneFields) := by
   by_cases h : separator (f 8)
   · by_cases y : yearDigits f
     · have m : reached f .month := thirdPair f h y
@@ -52,8 +43,8 @@ theorem evaluate (f : Bytes) :
               · have ok : ∀ p, numeric f p := by
                   intro p
                   cases p <;> assumption
-                exact .inl ⟨⟨h,y,ok⟩,finish f _ (runsToV2_runsV2 s
-                  (runsToV2_runsV2 (storePair f .second hs) (assemble f ok)))⟩
+                exact .inl ⟨⟨h,y,ok⟩,(prepend s
+                  (prepend (storePair f .second hs) (assemble f ok)))⟩
               · exact .inr ⟨fun a => hs (a.2.2 _),failed f .second s hs⟩
             · exact .inr ⟨fun a => hi (a.2.2 _),failed f .minute mi hi⟩
           · exact .inr ⟨fun a => hh (a.2.2 _),failed f .hour hr hh⟩
@@ -71,7 +62,7 @@ def encode : Option DateTime.Fields → Val
   | some ((y,m,d),h,i,s) => .adtVal 1 (.tuple [.tuple [Mir.val y,Decimal.byte m,
       Decimal.byte d,Decimal.byte h.toNat,Decimal.byte i.toNat,Decimal.byte s.toNat]])
 
-theorem localFields (f : Bytes) : uniqueResult f (encode (reference f)) := by
+theorem executeFields (f : Bytes) : outcome f (encode (reference f)) := by
   let test := fun (i : Fin 15) => BasicUTC.digit (f i)
   let ok := test 0 ∧ test 1 ∧ test 2 ∧ test 3 ∧ test 4 ∧ test 5 ∧ test 6 ∧ test 7 ∧
     separator (f 8) ∧ test 9 ∧ test 10 ∧ test 11 ∧ test 12 ∧ test 13 ∧ test 14 ∧
@@ -90,7 +81,7 @@ theorem localFields (f : Bytes) : uniqueResult f (encode (reference f)) := by
       · exact ⟨k,l⟩
       · exact ⟨m,n⟩
       · exact ⟨p,q⟩
-  change uniqueResult f (encode (BasicUTC.lexical [(f 0).val,(f 1).val,(f 2).val,(f 3).val,
+  change outcome f (encode (BasicUTC.lexical [(f 0).val,(f 1).val,(f 2).val,(f 3).val,
     (f 4).val,(f 5).val,(f 6).val,(f 7).val,(f 8).val,(f 9).val,(f 10).val,(f 11).val,
     (f 12).val,(f 13).val,(f 14).val,90]))
   rw [BasicUTC.lexical.eq_1]
@@ -104,6 +95,19 @@ theorem localFields (f : Bytes) : uniqueResult f (encode (reference f)) := by
       exact False.elim (no (iff.mpr good))
     · exact run
 
+omit mode in
+theorem localFields (f : Bytes) :
+    WellFormedV2 (@prog .direct) (query f) ∧
+    ∀ o, BehaviorV2 (@prog .direct) (query f) o ↔
+      o = .returned ⟨encode (reference f),⟨[]⟩⟩ := by
+  have run : RunsV2 (@prog .direct) (fun o => o = .returned ⟨encode (reference f),⟨[]⟩⟩)
+      (@state .direct f 0 0) := @executeFields .direct f
+  obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry f) run
+  refine ⟨safe, fun _ => ⟨behaviorV2_eq_of_runsV2 (entry f) run,?_⟩⟩
+  rintro rfl
+  exact ret
+
 #print axioms localFields
+#print axioms executeFields
 end
 end Occura.Field
