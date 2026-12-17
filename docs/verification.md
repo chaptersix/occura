@@ -372,8 +372,8 @@ diagnostic priority is a profile decision.
 The [date validator proof](../formal/anneal/ValidUnit.lean) establishes the
 Gregorian predicate independently. The parser now computes it even on
 second 60 and year zero. The nested proof below connects that result to
-the diagnostic decision. Outer slice conversion and mapping from enum
-variants to public errors remain open.
+the diagnostic decision. An unbounded implementation proof of slice
+conversion and mapping from enum variants to public errors remains open.
 
 ### Civil tick arithmetic
 
@@ -450,8 +450,18 @@ leap seconds and the exact civil tick on success. No time zone is applied.
 The enclosing parse_local adapter checks the input length and maps the
 four results to public values and errors. Anneal rejected the borrowed
 str field of recurrence::Error under its Profile v2 owned data rules.
-The adapter remains outside this capture. The Rust regressions check its
-messages and diagnostic precedence.
+The adapter remains outside this capture.
+
+[ParserAdapter](../formal/anneal/ParserAdapter.lean) models the public
+Instant adapter as a relation over arbitrary byte lists. Missing Z or z
+yields an unsupported time basis before length checking. With a suffix,
+a prefix of any length other than 15 is invalid. For the remaining inputs
+the relation uses BehaviorV2 of the captured parse_basic and decodes its
+actual signed return value. The adapterExact theorem proves totality and
+exact agreement with BasicUTC.instant. The adapterAccepted theorem gives
+both directions of the spelling and tick correspondence. These theorems
+cover the wrapper model. Correspondence of the Rust string operations
+and diagnostic mapping remains open outside the bounded check below.
 
 ### Days preceding a month
 
@@ -526,6 +536,16 @@ fields against their decimal weights and rejects malformed syntax.
 The domain includes non-UTF-8 bytes. The check ends before interpreting
 field values as dates or times. The assertions are a manual translation
 of the grammar and share the Kani trust boundary above.
+
+The utc_adapter harness compares the public Instant parser with the
+byte-level adapter rules for all ASCII strings of length 0 through 17.
+It checks suffix priority, length, all diagnostic strings and the exact
+Instant returned on success. Both sides use parse_basic. This isolates
+the wrapper from the arithmetic checked by Anneal. The unwind bound of
+25 includes the comparison of the longest diagnostic (24 bytes). Native
+[regressions](../tests/recurrence.rs) exercise multibyte replacements and
+longer inputs. The all-Unicode Kani experiment exceeded available memory.
+These checks leave general UTF-8 and arbitrary lengths open.
 
 The utc_numeric_status harness uses an unwind bound of 20. It checks the
 public Instant parser on all 14 independent decimal digits with uppercase

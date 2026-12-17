@@ -350,6 +350,7 @@ fn civil_tick() {
             "FieldReturn",
             "FieldUnit",
             "ParserUnit",
+            "ParserAdapter",
         ],
         &[
             "Occura.Tick.civilTick",
@@ -392,6 +393,8 @@ fn civil_tick() {
             "Occura.Field.localFields",
             "Occura.Parser.decoderCall",
             "Occura.Parser.parseBasic",
+            "Occura.Parser.adapterExact",
+            "Occura.Parser.adapterAccepted",
         ],
     );
 }

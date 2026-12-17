@@ -59,6 +59,30 @@ fn instants() {
 }
 
 #[test]
+fn utc_adapter_diagnostics() {
+    let syntax = Error::Invalid("expected YYYYMMDDTHHMMSS");
+    let basis = Error::Unsupported("expected UTC");
+    for n in [0, 1, 14, 16, 17, 255, 65_536] {
+        let body = "0".repeat(n);
+        assert_eq!(body.parse::<Instant>(), Err(basis.clone()));
+        for suffix in ['Z', 'z'] {
+            assert_eq!(
+                format!("{body}{suffix}").parse::<Instant>(),
+                Err(syntax.clone())
+            );
+        }
+    }
+    for (text, err) in [
+        ("20000229t235960Ｚ", basis),
+        ("20000229t2359éz", syntax),
+        ("19000229T235960z", Error::Unsupported("leap second")),
+        ("19000229T235959Z", Error::Invalid("date or time")),
+    ] {
+        assert_eq!(text.parse::<Instant>(), Err(err), "{text}");
+    }
+}
+
+#[test]
 fn utc_lexical_boundaries() {
     // RFC 5545 §3.3.5 positive leap second. The preview profile rejects it.
     assert!(matches!(

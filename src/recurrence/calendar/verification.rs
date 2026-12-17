@@ -126,3 +126,33 @@ fn utc_numeric_status() {
         assert!(result.is_ok());
     }
 }
+
+// Check the actual adapters, including ASCII lengths, suffix priority and
+// diagnostic payloads. The fixed-width parser is the verified boundary.
+#[kani::proof]
+#[kani::unwind(25)]
+fn utc_adapter() {
+    let storage: [u8; 17] = kani::any();
+    let chars = storage.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= storage.len());
+    let bytes = &storage[..len];
+    let input = chars[..len].as_str();
+    let expected = if !matches!(bytes.last(), Some(b'Z' | b'z')) {
+        Err(Error::Unsupported("expected UTC"))
+    } else if len != 16 {
+        Err(Error::Invalid("expected YYYYMMDDTHHMMSS"))
+    } else {
+        let prefix = core::array::from_fn(|i| bytes[i]);
+        match super::parse_basic(prefix) {
+            super::LocalResult::Malformed => Err(Error::Invalid("expected YYYYMMDDTHHMMSS")),
+            super::LocalResult::Invalid => Err(Error::Invalid("date or time")),
+            super::LocalResult::LeapSecond => Err(Error::Unsupported("leap second")),
+            super::LocalResult::Accepted(tick) => Ok(Instant(tick)),
+        }
+    };
+    assert_eq!(input.parse::<Instant>(), expected);
+}
