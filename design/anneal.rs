@@ -152,7 +152,7 @@ fn capture(
             | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
             | "ClockSelector" | "ClockList" | "Periods" | "WeekNumber" | "Denotation"
             | "Candidates" | "Product" | "Axes" | "Fields" | "Clipping" | "Positions"
-            | "Transitions" | "Resolution" => formal.join(format!("{name}.lean")),
+            | "Transitions" | "Resolution" | "ZoneTable" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -631,11 +631,13 @@ fn policy_dispatch_capture() {
             "Denotation",
             "Transitions",
             "Resolution",
+            "ZoneTable",
             "Policy",
         ],
         &[
             "Occura.PolicyCapture.agreement",
             "Occura.PolicyCapture.interval_agreement",
+            "Occura.PolicyCapture.table_agreement",
         ],
     );
 }

@@ -859,3 +859,45 @@ fn capped_explicit_dates_are_charged_before_the_first_gap_error() {
         }
     }
 }
+
+#[test]
+fn maximum_table_matches_utc_segments_at_partition_boundaries() {
+    const DAY: i64 = 86400;
+    let changes: Vec<_> = (0..65536)
+        .map(|i| Transition {
+            at: instant(i * 2 * DAY),
+            offset: if i % 2 == 0 { 86399 } else { -86399 },
+        })
+        .collect();
+    let zone = Zone::new("Test", "max", -86399, &changes).unwrap();
+    for i in [0, 1, 32767, 32768, 65534, 65535] {
+        for delta in [-DAY, -DAY + 1, 0, DAY - 2, DAY - 1, DAY, DAY + 1] {
+            let local = i * 2 * DAY + delta;
+            // Invert every UTC segment without the one-day search key.
+            let mut expected = Vec::new();
+            let mut start = i64::MIN;
+            let mut offset = -86399;
+            for change in &changes {
+                let end = change.at.unix_seconds();
+                let u = local - offset;
+                if (start..end).contains(&u) {
+                    expected.push(instant(u));
+                }
+                start = end;
+                offset = i64::from(change.offset);
+            }
+            if local - offset >= start {
+                expected.push(instant(local - offset));
+            }
+            let s = Schedule::parse(&format!("DTSTART;TZID=Test:{}", label(local))).unwrap();
+            let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+            let page = plan
+                .between(
+                    instant(local - DAY)..instant(local + DAY),
+                    Limits::default(),
+                )
+                .unwrap();
+            assert_eq!(page.items, expected, "index={i} delta={delta}");
+        }
+    }
+}

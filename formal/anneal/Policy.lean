@@ -1,5 +1,6 @@
 import Captured
 import Resolution
+import ZoneTable
 
 namespace Occura.PolicyCapture
 open Trusted.MirAst Resolution
@@ -133,6 +134,61 @@ theorem interval_agreement (g : Gap) (f : Fold) (t a b l : Int)
   unfold Transitions.inverseMapping observed
   split <;> split <;> rfl
 
+open ZoneTable
+
+/-- Lookup by the returned slice index, including the constant tail. -/
+def indexed (g : Gap) (f : Fold) (l a : Int) (cs : List Change) (i : Nat) :=
+  let old := previous a cs i
+  match cs[i]? with
+  | none => applyMapping g f (.unique (l-old))
+  | some c => applyMapping g f (Transitions.intervalMapping l c.atUtc old c.offset)
+
+theorem indexed_project (g : Gap) (f : Fold) (l a : Int) (cs : List Change) (i : Nat)
+    (civil : 0 ≤ l ∧ l < 315537897600)
+    (ha : valid a) (hc : ∀ c ∈ cs, valid c.offset) (h : partition cs l i) :
+    indexed g f l a cs i = some (project g f l a cs) := by
+  induction cs generalizing a i with
+  | nil =>
+    have : i = 0 := Nat.eq_zero_of_le_zero h.1
+    subst i
+    exact unique g f (l-a)
+  | cons c cs ih =>
+    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp hc
+    cases i with
+    | zero =>
+      have late : ¬ c.atUtc ≤ l-86400 := mt (h.2 0 c rfl).mpr (Nat.lt_irrefl 0)
+      rw [project,ite_eq_right late]
+      unfold valid at head ha
+      exact (interval_agreement g f c.atUtc a c.offset l civil (by omega) (by omega)).2
+    | succ i =>
+      obtain ⟨early,rest⟩ := partition_tail c cs l i h
+      rw [project,ite_eq_left early,← ih _ i head tail rest]
+      have prev : previous a (c::cs) (i+1) = previous c.offset cs i := by
+        cases i with
+        | zero => rfl
+        | succ j =>
+          obtain ⟨d,hd,_⟩ := predecessor cs l j rest
+          simp [previous,hd]
+      simp only [indexed,prev,List.getElem?_cons_succ]
+
+theorem table_agreement (g : Gap) (f : Fold) (l a : Int) (cs : List Change) (i : Nat)
+    (civil : 0 ≤ l ∧ l < 315537897600)
+    (ha : valid a) (hc : ∀ c ∈ cs, valid c.offset) (spacing : adjacent cs)
+    (h : partition cs l i) :
+    -9223372036854775808 ≤ l-86400 ∧ l-86400 ≤ 9223372036854775807 ∧
+    Transitions.representable l (previous a cs i) ((cs[i]?.map Change.offset).getD a) ∧
+    indexed g f l a cs i = some (localScan g f l a cs) := by
+  have old := previous_valid a l cs i ha hc h
+  unfold valid at old
+  have nextValid : valid ((cs[i]?.map Change.offset).getD a) := by
+    cases he : cs[i]? with
+    | none => exact ha
+    | some d => exact hc d (List.mem_of_getElem? he)
+  unfold valid at nextValid
+  refine ⟨by omega,by omega,Transitions.civil_images _ _ _ civil (by omega) (by omega),?_⟩
+  rw [indexed_project g f l a cs i civil ha hc h,scan_exact g f l a cs ha hc (from_adjacent cs spacing)]
+
 #print axioms Occura.PolicyCapture.agreement
 #print axioms Occura.PolicyCapture.interval_agreement
+#print axioms Occura.PolicyCapture.table_agreement
 end Occura.PolicyCapture

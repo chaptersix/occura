@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-308 named theorems and their dependencies through leanexport to con-ron
+313 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -256,6 +256,18 @@ then proves representability for civil inputs and agreement of the interval
 model followed by captured policy dispatch with `Resolution.resolve`.
 The Rust oracle and its Lean counterpart are manually matched. Neither
 checker certifies that translation or the link between toolchains.
+
+For explicit tables, `table_agreement` connects the indexed lookup model
+to captured policy dispatch and the independent local interval scan,
+including errors. Adjacent spacing implies pairwise spacing and makes
+the partition predicate monotone. Given the standard library partition
+contract, Lean checks the predecessor index, initial offset fallback,
+constant tail and representability of the search key and offset images.
+The Rust index selection and constructor are modeled manually. This
+theorem assumes valid offsets and civil local seconds. It ends before
+filtering by relevance or checking the resulting civil range. The
+[maximum table test](../tests/audit.rs) compares 42 boundary lookups
+with full UTC segment inversion on 65,536 changes at minimum spacing.
 
 Run `cargo kani --harness counted_transition_image` with default features
 for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).

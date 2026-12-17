@@ -130,4 +130,63 @@ theorem image_bounds (g : Resolution.Gap) (f : Resolution.Fold) (l a lo hi u : I
     · cases g <;> cases ok <;> simp at mem <;> omega
     · cases ok; simp at mem; omega
 
+/-- Adjacent checks performed by the table constructor. -/
+def adjacent : List Change → Prop
+  | [] | [_] => True
+  | c :: d :: cs => c.atUtc + 172800 ≤ d.atUtc ∧ adjacent (d :: cs)
+
+theorem from_adjacent (cs : List Change) (h : adjacent cs) : spaced cs := by
+  induction cs with
+  | nil => exact .nil
+  | cons c cs ih =>
+    cases cs with
+    | nil => exact .cons (by simp) .nil
+    | cons d ds =>
+      rw [adjacent] at h
+      have tail := ih h.2
+      refine .cons ?_ tail
+      intro e mem
+      rcases List.mem_cons.mp mem with rfl | later
+      · exact h.1
+      have := (List.pairwise_cons.mp tail).1 e later
+      omega
+
+/-- The slice predicate is monotone. Trust the standard library to
+    return a partition index with the contract below. -/
+theorem monotone_key (cs : List Change) (h : adjacent cs) (l : Int) :
+    cs.Pairwise (fun c d => d.atUtc ≤ l-86400 → c.atUtc ≤ l-86400) := by
+  apply List.Pairwise.imp _ (from_adjacent cs h)
+  intro c d sep before
+  omega
+
+def partition (cs : List Change) (l : Int) (i : Nat) :=
+  i ≤ cs.length ∧ ∀ j d, cs[j]? = some d → (j < i ↔ d.atUtc ≤ l-86400)
+
+def previous (a : Int) (cs : List Change) : Nat → Int
+  | 0 => a
+  | j+1 => (cs[j]?.map Change.offset).getD a
+
+theorem predecessor (cs : List Change) (l : Int) (j : Nat)
+    (h : partition cs l (j+1)) : ∃ d, cs[j]? = some d ∧ d.atUtc ≤ l-86400 := by
+  have hj : j < cs.length := h.1
+  have atJ := List.getElem?_eq_getElem hj
+  exact ⟨_,atJ,(h.2 j _ atJ).mp (by omega)⟩
+
+theorem partition_tail (c : Change) (cs : List Change) (l : Int) (i : Nat)
+    (h : partition (c::cs) l (i+1)) :
+    c.atUtc ≤ l-86400 ∧ partition cs l i := by
+  refine ⟨(h.2 0 c rfl).mp (by omega),Nat.le_of_succ_le_succ h.1,?_⟩
+  intro j d hd
+  simpa using h.2 (j+1) d (by simpa using hd)
+
+theorem previous_valid (a l : Int) (cs : List Change) (i : Nat)
+    (ha : valid a) (hc : ∀ c ∈ cs, valid c.offset) (h : partition cs l i) :
+    valid (previous a cs i) := by
+  cases i with
+  | zero => exact ha
+  | succ j =>
+    obtain ⟨d,hd,_⟩ := predecessor cs l j h
+    rw [previous,hd]
+    exact hc d (List.mem_of_getElem? hd)
+
 end Occura.ZoneTable
