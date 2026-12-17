@@ -551,7 +551,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     "--object-bits",
                     "12",
                 ][..]
-            } else if harness == "page_filtered" {
+            } else if harness == "page_filtered" || harness.starts_with("ranked_next_") {
                 &["--object-bits", "14"][..]
             } else if matches!(
                 harness,
@@ -1568,6 +1568,24 @@ fn collector_dispatch() {
             ("zone replays", "SATISFIED"),
             ("month filter replays", "SATISFIED"),
             ("second filter seeks", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn ranked_next() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "ranked_next_through_daily",
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("rank exhausted", "SATISFIED"),
+            ("last eligible hit", "SATISFIED"),
+            ("excluded last hit", "SATISFIED"),
+            ("second debit missing", "SATISFIED"),
+            ("fourth hit", "SATISFIED"),
         ],
     );
 }

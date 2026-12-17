@@ -504,6 +504,28 @@ to isolate the quota guard. Reaching product generation fails the check.
 Real period bounds, parsing, zone binding,
 candidate generation and later visits are outside this check.
 
+**Ranked next through candidate generation**
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_next -- --ignored
+```
+
+[ranked_next_through_daily](../src/recurrence/query.rs) exercises the
+production UTC grid, product, collector and strict next for plain SECONDLY
+through DAILY at interval one. The seed is second 17 of day zero and
+the cursor is one second before the third nominal hit. COUNT ranges from
+1 through 2147483647, work spans usize and EXDATE may remove the third
+hit. There are no additions. Skipping two hits costs zero. Visiting the
+third costs one unit even when excluded. Only an exclusion with COUNT
+at least four requires a second debit to return the fourth hit.
+
+The check supplies a plan, uses the two-entry set model and substitutes
+January 0001 date conversion with an assertion that each day is in range.
+The [native regression](../tests/audit.rs) covers the same boundary via
+parsing and compilation for five fixed frequencies including WEEKLY,
+two seeds and five COUNT values. These cases leave arbitrary cursors,
+other intervals and general filtered traversal open.
+
 `collector_ranked` runs the production Grid constructor, rank calculation,
 period lookup, collector and strict next together for plain UTC SECONDLY
 rules with interval one, valid COUNT and up to one EXDATE. There are no

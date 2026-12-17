@@ -837,3 +837,81 @@ fn collector_dispatch() {
         "second filter seeks"
     );
 }
+
+// Exercise the actual fixed grid, product, collector and next together.
+// With a Monday origin, even the fourth WEEKLY period fits in January.
+#[cfg(all(kani, occura_small_set))]
+mod ranked_next {
+    use super::*;
+    use crate::recurrence::{calendar::Date, rule::Freq, RRule};
+
+    fn january(day: i64) -> Date {
+        assert!((0..31).contains(&day));
+        Date {
+            y: 1,
+            m: 1,
+            d: day as u8 + 1,
+            day,
+        }
+    }
+
+    fn check(freq: Freq, width: i64) {
+        let (count, exclude, work): (u32, bool, usize) = kani::any();
+        kani::assume((1..=2147483647).contains(&count));
+        let mut rule = RRule::plain_grid(freq, 1, 0);
+        rule.count = Some(count);
+        let schedule = Schedule {
+            start: Some(17),
+            rule: Some(rule),
+            ..Schedule::default()
+        };
+        let third = 17 + 2 * width;
+        let fourth = third + width;
+        let mut removed = BTreeSet::new();
+        if exclude {
+            removed.insert(third);
+        }
+        let plan = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed,
+        };
+        let answer = plan.next(Instant(third - 1), work);
+        let expected = if count <= 2 {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else if !exclude {
+            Ok(Next::At(Instant(third)))
+        } else if count == 3 {
+            Ok(Next::Exhausted)
+        } else if work == 1 {
+            Err(Error::BudgetExceeded)
+        } else {
+            Ok(Next::At(Instant(fourth)))
+        };
+        assert!(answer == expected);
+        kani::cover!(count == 2 && work == 0, "rank exhausted");
+        kani::cover!(count == 3 && !exclude && work == 1, "last eligible hit");
+        kani::cover!(count == 3 && exclude && work == 1, "excluded last hit");
+        kani::cover!(count == 4 && exclude && work == 1, "second debit missing");
+        kani::cover!(count == 2147483647 && exclude && work == 2, "fourth hit");
+    }
+
+    #[kani::proof]
+    #[kani::stub(date, january)]
+    #[kani::unwind(3)]
+    fn ranked_next_through_daily() {
+        let kind: u8 = kani::any();
+        kani::assume(kind < 4);
+        let (freq, width) = [
+            (Freq::Secondly, 1),
+            (Freq::Minutely, 60),
+            (Freq::Hourly, 3600),
+            (Freq::Daily, 86400),
+        ][kind as usize];
+        check(freq, width);
+    }
+}

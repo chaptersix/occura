@@ -3714,3 +3714,46 @@ fn ranked_retry_recomputes_quota_after_explicit_cursor() {
         }
     }
 }
+
+#[test]
+fn ranked_next_after_two_hits() {
+    // Same boundary as the collector harness, through parsing and compilation.
+    // Repeat with a non-midnight seed and a partial first week.
+    for seed in [t("00010101T000017Z"), t("20240229T235959Z")] {
+        for (freq, width) in [
+            ("SECONDLY", 1),
+            ("MINUTELY", 60),
+            ("HOURLY", 3600),
+            ("DAILY", 86400),
+            ("WEEKLY", 604800),
+        ] {
+            let third = instant(seed.unix_seconds() + 2 * width);
+            let fourth = instant(seed.unix_seconds() + 3 * width);
+            let cursor = instant(third.unix_seconds() - 1);
+            for count in [1, 2, 3, 4, 2147483647] {
+                for exclude in [false, true] {
+                    let mut input = format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count}");
+                    if exclude {
+                        input.push_str(&format!("\nEXDATE:{third}"));
+                    }
+                    let schedule = Schedule::parse(&input).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let (cost, answer) = match (count, exclude) {
+                        (1 | 2, _) => (0, Next::Exhausted),
+                        (_, false) => (1, Next::At(third)),
+                        (3, true) => (1, Next::Exhausted),
+                        _ => (2, Next::At(fourth)),
+                    };
+                    if cost > 0 {
+                        assert_eq!(
+                            plan.next(cursor, cost - 1),
+                            Err(Error::BudgetExceeded),
+                            "{input}"
+                        );
+                    }
+                    assert_eq!(plan.next(cursor, cost), Ok(answer), "{input}");
+                }
+            }
+        }
+    }
+}
