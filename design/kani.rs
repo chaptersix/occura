@@ -424,6 +424,23 @@ fn singleton_iteration() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn plain_date_selection() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "plain_date_selection",
+        &[
+            ("r.selects(a, b) == expected", "SUCCESS"),
+            ("full span", "SATISFIED"),
+            ("different weekday", "SATISFIED"),
+            ("month changes", "SATISFIED"),
+            ("year requires month", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let run = Command::new("cargo")

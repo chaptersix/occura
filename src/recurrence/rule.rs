@@ -754,3 +754,44 @@ impl RRule {
         }
     }
 }
+
+// Check default date selection independently of calendar conversion.
+// Allow any day number and month/day labels in range, including pairs
+// that do not correspond to a Gregorian date.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(4)]
+fn plain_date_selection() {
+    fn label() -> Date {
+        let day = i64::from(kani::any::<u32>());
+        let m: u8 = kani::any();
+        let d: u8 = kani::any();
+        kani::assume(day < 3652059 && (1..=12).contains(&m) && (1..=31).contains(&d));
+        Date {
+            day,
+            m,
+            d,
+            y: kani::any(),
+        }
+    }
+    let a = label();
+    let b = label();
+    let freq: u8 = kani::any();
+    kani::assume(freq < 7);
+    let f = [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(freq)];
+    let r = RRule::plain_grid(f, 1, 0);
+    let expected = match f {
+        Secondly | Minutely | Hourly | Daily => true,
+        Weekly => a.day % 7 == b.day % 7,
+        Monthly => a.d == b.d,
+        Yearly => (a.m, a.d) == (b.m, b.d),
+    };
+    assert!(r.selects(a, b) == expected);
+    kani::cover!(f == Secondly && a.day == 0 && b.day == 3652058, "full span");
+    kani::cover!(f == Weekly && !expected, "different weekday");
+    kani::cover!(f == Monthly && a.m != b.m && expected, "month changes");
+    kani::cover!(
+        f == Yearly && a.d == b.d && !expected,
+        "year requires month"
+    );
+}

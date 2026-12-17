@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-360 named theorems and their dependencies through leanexport to con-ron
+361 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -83,6 +83,24 @@ The model assumes explicit zero ordinals have been rejected. The Rust link
 remains open for integer conversions, sorted selector construction and the
 captured control flow of `RRule::selects`. Lookup assumes standard membership
 and binary search contracts on the appropriate tables.
+
+For rules without BY selectors, [Ranked.plain_date_selection](../formal/Ranked.lean)
+reduces the date predicate to four cases. SECONDLY through DAILY accept
+the day. WEEKLY requires the same weekday, MONTHLY the same day number
+within the month, and YEARLY the same month and day. Replay the matching
+[production predicate check](../src/recurrence/rule.rs) with Kani 0.68.0.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani plain_date_selection -- --ignored
+```
+
+The check ranges over all seven frequencies, every pair of civil day
+indices and arbitrary labels with month 1–12, day 1–31 and any i32 year.
+It includes inconsistent labels. Relating a given label to its day index
+requires correct date conversion. The fixture fixes interval one and
+Monday week start, with no COUNT or UNTIL. The production predicate
+ignores these parameters for this fixture. The Lean and Rust contracts
+are matched by inspection. Explicit selectors remain outside this check.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions

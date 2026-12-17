@@ -426,4 +426,22 @@ theorem secondly_product (wk seed step : Int) (i : Nat)
   simp only [List.cons.injEq]
   exact ⟨by omega, by omega, by omega, trivial⟩
 
+/-- Contract for RRule::selects when no BY parts are specified.
+    The candidate and seed are day indices, not seconds. -/
+theorem plain_date_selection (f : Frequency) (wk seed day : Int) :
+    dates (simple f wk) seed day ↔
+      match f with
+      | .weekly => seed % 7 = day % 7
+      | .monthly => (Civil.civil seed).2.2 = (Civil.civil day).2.2
+      | .yearly => (Civil.civil seed).2 = (Civil.civil day).2
+      | _ => True := by
+  unfold dates
+  cases a : Civil.civil seed with
+  | mk sy sd =>
+    obtain ⟨sm,s⟩ := sd
+    cases b : Civil.civil day with
+    | mk y md =>
+      obtain ⟨m,d⟩ := md
+      cases f <;> simp [simple,signed,byDay,inheritDay,Series.weekday,a,eq_comm,and_comm]
+
 end Occura.Ranked
