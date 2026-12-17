@@ -23,6 +23,22 @@ fn leap_unit() {
     );
 }
 
+// Build the model dependencies from source in the fresh capture directory.
+// The seek check must not rely on cached oleans from a previous core audit.
+fn model_imports(formal: &Path, name: &str, order: &mut Vec<String>) {
+    if name == "Std" || order.iter().any(|module| module == name) {
+        return;
+    }
+    let source = fs::read_to_string(formal.join(format!("{name}.lean"))).unwrap();
+    for import in source
+        .lines()
+        .filter_map(|line| line.strip_prefix("import "))
+    {
+        model_imports(formal, import.trim(), order);
+    }
+    order.push(name.to_owned());
+}
+
 fn capture(
     profile: u64,
     selected: &[&str],
@@ -49,7 +65,7 @@ fn capture(
     let mut flags = Vec::new();
     let floor_seek = selected == ["recurrence::period::Grid::seek"];
     if floor_seek {
-        // Only the unvisited monthly branch needs this external body.
+        // Calendar seek assumes the checked day maps to its civil month.
         flags.extend(["--assume-stub", "recurrence::period::month"]);
     }
     let numeric = selected.contains(&"recurrence::rule::reference_fits");
@@ -148,6 +164,9 @@ fn capture(
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
+            _ if floor_seek && formal.join(format!("{name}.lean")).is_file() => {
+                formal.join(format!("{name}.lean"))
+            }
             "Occurrences" | "Optimization" | "Gregorian" | "Series" | "Civil" | "Clock"
             | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
             | "ClockSelector" | "ClockList" | "Periods" | "WeekNumber" | "Denotation"
@@ -609,11 +628,23 @@ fn signed_position_capture() {
 #[test]
 #[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
 fn floor_seek_capture() {
+    let formal = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("formal");
+    let mut model = Vec::new();
+    model_imports(&formal, "CalendarSeek", &mut model);
+    let mut modules = vec!["Captured", "Wide", "FloorSeek"];
+    modules.extend(model.iter().map(String::as_str));
+    modules.push("CalendarBridge");
     verify(
         2,
         &["recurrence::period::Grid::seek"],
-        &["Captured", "Wide", "FloorSeek"],
-        &["Occura.FloorSeek.safe_skip"],
+        &modules,
+        &[
+            "Occura.FloorSeek.safe_skip",
+            "Occura.CalendarBridge.calendar_suffix",
+        ],
     );
 }
 

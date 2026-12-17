@@ -3,7 +3,8 @@
 ## Anneal snapshot
 
 The Anneal experiment is frozen at `e4a1b27` on `archive/anneal-experiment`.
-All Anneal results in this report and the conformance matrix describe
+Except for the [targeted seek capture](#targeted-seek-capture), Anneal
+results in this report and the conformance matrix describe
 individual captures made during the experiment. The snapshot preserves
 the sources and replay instructions. It does not certify that every proof
 was rerun together at that commit. CI checks the core Lean model.
@@ -1767,6 +1768,36 @@ both budget exhaustion with zero work and a negative result with one.
 cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
 cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
 ```
+
+#### Targeted seek capture
+
+The optional [CalendarBridge](../formal/anneal/CalendarBridge.lean) check
+uses the Rust source at `f477bd0` and nightly-2026-05-31 with overflow checks
+on, optimization off and the Linux x86-64 target. After the
+[Anneal setup](#reproduce-the-optional-anneal-checks), run only the seek test.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test anneal floor_seek_capture -- --ignored --nocapture
+```
+
+The driver generates fresh MIR for `Grid::seek`, checks the identity of
+the one external function and builds the model dependencies from source.
+`CalendarBridge.calendar_suffix` pins the monthly and yearly path through
+the call to `month` and the join with the fixed-grid quotient. It evaluates
+the captured checked subtraction, clamp, division guards and signed
+division on scalar operands under Anneal semantics. For every signed
+64-bit lower bound it derives the clamped day argument. Given the correct
+month for that argument and the modeled calendar grid fields, the shared
+arithmetic returns exactly the period index used by
+`CalendarSeek.prepared_suffix`. Thus every skipped local label is strictly
+before the lower bound for that prepared stream.
+
+This check assumes the external month result, loaded operands, control
+flow, grid construction, position normalization and the capture toolchain.
+It does not execute a complete MIR frame or establish correctness of
+the native binary. The candidate prefix result alone does not authorize
+skipping COUNT history. The driver exports the two targeted theorems
+and their dependencies to con-ron separately from the core audit.
 
 ### Seek contracts and fixed grids
 
