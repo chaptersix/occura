@@ -3965,3 +3965,39 @@ fn cutoff_charges_a_new_period_but_skips_a_late_additional_candidate() {
         );
     }
 }
+
+#[test]
+fn maximum_count_and_work_on_filtered_candidates() {
+    let seed = t("20250201T000000Z");
+    let second = t("20250201T000001Z");
+    let extra = t("20250201T000002Z");
+    let end = t("20250201T000003Z");
+    let input = |bound: &str| {
+        format!(
+            "DTSTART:{seed}\nRRULE:FREQ=MINUTELY;BYSECOND=0,1{bound}\nEXDATE:{seed}\nRDATE:{extra}"
+        )
+    };
+    assert!(matches!(
+        Schedule::parse(&input(";COUNT=2147483648")),
+        Err(Error::Invalid(_))
+    ));
+    for bound in [";COUNT=2147483647", ""] {
+        let schedule = Schedule::parse(&input(bound)).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |work| plan.between(seed..end, Limits { items: 2, work });
+        // Preload the addition, charge the period whose first hit is
+        // excluded, then pay separately for the second candidate.
+        for work in 0..3 {
+            assert_eq!(page(work), Err(Error::BudgetExceeded));
+        }
+        for work in [3, usize::MAX] {
+            assert_eq!(
+                page(work),
+                Ok(Page {
+                    items: vec![second, extra],
+                    more: None
+                })
+            );
+        }
+    }
+}
