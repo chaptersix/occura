@@ -314,6 +314,26 @@ fn product_field_decode() {
 
 #[cfg(kani)]
 #[kani::proof]
+fn product_interior_decode() {
+    // A non-power-of-two width exercises interior quotients at every rank.
+    let data: [u8; 60] = kani::any();
+    let n = 37;
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let mut remaining = rank;
+    let actual = Field::Many(&data[..n]).take(&mut remaining);
+    assert!(remaining == rank / n);
+    assert!(actual == i64::from(data[rank % n]));
+    let mut single = rank;
+    assert_eq!(Field::One(data[0]).take(&mut single), i64::from(data[0]));
+    assert_eq!(single, rank);
+    kani::cover!(rank == 31_622_399, "maximum digit");
+    kani::cover!(rank == 0, "first digit");
+    kani::cover!(rank == 12345678, "interior digit");
+}
+
+#[cfg(kani)]
+#[kani::proof]
 fn product_annual_rank() {
     // Use the projections in Product.decode on an arbitrary rank.
     // Only the selected entries need to satisfy the civil bounds.

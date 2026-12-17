@@ -161,4 +161,39 @@ theorem positioned (a : Table) (r : Selectors) (seed step : Int) (i : Nat)
   rw [enumeration a r seed _ _ ord bd (aligned_bounds r seed step i) sel]
   rfl
 
+/-- Contract of a clock field read. The second component is the
+    remaining rank passed to the next larger clock unit. -/
+def digit (take : Nat → Int × Nat) (axis : Nat → Int) (width : Nat) :=
+  ∀ i < 31622400, take i = (axis (i % width), i / width)
+
+def project (day : Nat → Int) (hour minute second : Nat → Int × Nat) (i : Nat) :=
+  let (s,j) := second i
+  let (m,k) := minute j
+  let (h,d) := hour k
+  day d * 86400 + h * 3600 + m * 60 + s
+
+theorem projection (a : Table) (hour minute second : Nat → Int × Nat)
+    (h : digit hour a.hour a.p.hours) (m : digit minute a.minute a.p.minutes)
+    (s : digit second a.second a.p.seconds) (cap : size a.p ≤ 31622400)
+    (i : Nat) (hi : i < size a.p) :
+    project a.day hour minute second i = tick a (decode a.p i) := by
+  have h₀ := Nat.lt_of_lt_of_le hi cap
+  have h₁ := Nat.lt_of_le_of_lt (Nat.div_le_self i a.p.seconds) h₀
+  have h₂ := Nat.lt_of_le_of_lt (Nat.div_le_self _ a.p.minutes) h₁
+  simp [project,s _ h₀,m _ h₁,h _ h₂,tick,decode]
+
+theorem projection_order (a : Table) (hour minute second : Nat → Int × Nat)
+    (h : digit hour a.hour a.p.hours) (m : digit minute a.minute a.p.minutes)
+    (s : digit second a.second a.p.seconds) (cap : size a.p ≤ 31622400)
+    (ord : ordered a) (bd : bounded a) :
+    increasing (project a.day hour minute second) (size a.p) := by
+  intro i j lt hj
+  have hi := Nat.lt_trans lt hj
+  have sorted := strict a ord bd
+  unfold ticks at sorted
+  rw [List.pairwise_map] at sorted
+  rw [projection a _ _ _ h m s cap i hi,projection a _ _ _ h m s cap j hj]
+  have pair := List.pairwise_iff_getElem.mp sorted i j (by simpa) (by simpa) lt
+  simpa using pair
+
 end Occura.Axes

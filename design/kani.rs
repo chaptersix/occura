@@ -995,3 +995,20 @@ fn rank_search() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn product_interior_decode() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "product_interior_decode",
+        &[
+            ("remaining == rank / n", "SUCCESS"),
+            ("actual == i64::from(data[rank % n])", "SUCCESS"),
+            ("maximum digit", "SATISFIED"),
+            ("first digit", "SATISFIED"),
+            ("interior digit", "SATISFIED"),
+        ],
+    );
+}

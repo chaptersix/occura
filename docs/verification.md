@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-499 core theorems, 785 generated theorems and their dependencies through
+501 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1677,7 +1677,7 @@ Fields.choose is manual. A composed proof remains open.
 ### Rust period indexing
 
 Use the same Kani setup with `cargo kani --harness product_`.
-The [two harnesses](../src/recurrence/period.rs) check different domains.
+The [harnesses](../src/recurrence/period.rs) check different domains.
 
 * product_field_decode checks Field::take against the quotient and
   remainder in Product.decode. It covers the first and last 256 ranks
@@ -1687,6 +1687,10 @@ The [two harnesses](../src/recurrence/period.rs) check different domains.
   during CBMC translation. Run the separate exhaustive Rust test below
   to check all 31,622,400 ranks at each width with one distinct-value
   array against nested iteration. This is test evidence only.
+* product_interior_decode checks every rank with a 37-element slice
+  of symbolic values and the singleton representation. Width 37 exercises
+  a non-power-of-two divisor. This adds coverage between the endpoints
+  without claiming symbolic coverage of all widths together.
 * product_annual_rank calls Product::at at a symbolic rank in a
   366 × 24 × 60 × 60 product. It reads the expected entries directly
   using Product.decode's projections. Only the selected entries need
@@ -1698,10 +1702,15 @@ The [two harnesses](../src/recurrence/period.rs) check different domains.
   exercise dense rules from leap year 9996 through exhaustion in 9999.
 
 ```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_interior_decode -- --ignored
 cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 ```
 
-Both checks use particular storage layouts. General Product::at shapes,
+[Axes.projection_order](../formal/Axes.lean) proves that three successive
+field reads yield strictly increasing timestamps when each read returns
+the remainder-indexed value and the remaining quotient. It assumes ordered
+axes, bounded clock values and the annual capacity bound. The link to the
+Rust field contract is manual. General Product::at shapes,
 the caller's rank bounds, position selection and machine-checked linkage
 of these assertions to Lean remain open.
 
