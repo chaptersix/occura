@@ -47,6 +47,11 @@ fn capture(
         .as_nanos();
     let out = dir.join(format!("capture-{stamp}"));
     let mut flags = Vec::new();
+    let floor_seek = selected == ["recurrence::period::Grid::seek"];
+    if floor_seek {
+        // Only the unvisited monthly branch needs this external body.
+        flags.extend(["--assume-stub", "recurrence::period::month"]);
+    }
     let numeric = selected.contains(&"recurrence::rule::reference_fits");
     if numeric {
         flags.extend(["--cfg", "occura_loop"]);
@@ -126,6 +131,16 @@ fn capture(
     };
     assert_eq!(data["configuration"]["cfg"], cfg);
     assert_eq!(data["program"]["mir_profile_version"], profile);
+    if floor_seek {
+        let bodies = data["program"]["bodies"].as_array().unwrap();
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0]["blocks"].as_array().unwrap().len(), 13);
+        assert_eq!(bodies[1]["is_external"], true);
+        assert_eq!(
+            bodies[1]["identity"],
+            "rust-path-v1::recurrence::period::month"
+        );
+    }
 
     let formal = root.join("formal");
     let path = env::join_paths([&out, &libs]).unwrap();
@@ -589,5 +604,16 @@ fn signed_position_capture() {
             "Occura.PositionUnit.collection",
             "Occura.PositionUnit.civil",
         ],
+    );
+}
+
+#[test]
+#[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
+fn floor_seek_capture() {
+    verify(
+        2,
+        &["recurrence::period::Grid::seek"],
+        &["Captured", "Wide", "FloorSeek"],
+        &["Occura.FloorSeek.safe_skip"],
     );
 }

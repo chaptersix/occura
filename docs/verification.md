@@ -188,8 +188,18 @@ base addition, period width and subsequent probe after any live period
 for fixed grids. The domain includes weekly starts six days before the
 era, one day of offset slack at both ends and INTERVAL up to 2147483647.
 The direct Anneal capture of `Grid::seek` encounters an unsupported
-`From<u8> for i32` call in the month branch. The proofs do not establish
-MIR correspondence for this method.
+`From<u8> for i32` call in the month branch. The optional
+`floor_seek_capture` test marks only the month function external and
+checks its identity. [FloorSeek](../formal/anneal/FloorSeek.lean) checks
+the exact fixed branch blocks and reads their operators from fresh MIR.
+Given loaded scalar inputs, `safe_skip` checks signed subtraction, the
+maximum with zero, division guards and division using Anneal semantics.
+The result is the floor quotient. Every earlier period ends by the search
+key and the following period starts strictly after it for a positive width
+no greater than the stride. The scalar evaluator manually supplies operand
+values and control flow. Branch dispatch, field loads, frame execution,
+return and the monthly branch are outside this result.
+
 Run `cargo kani --harness fixed_seek_safety` to check the fixed branch of
 [Grid::seek](../src/recurrence/period.rs) for arithmetic safety and
 nonnegative indices over those base and lower bounds and every positive
@@ -197,7 +207,7 @@ stride up to the weekly maximum. Width is unused in this method. Both
 cover checks were reached. Separate attempts at symbolic quotient equality
 with CaDiCaL and Z3 were stopped without a verdict. The Rust test
 `fixed_seek_period_edges` checks quotient inequalities in i128 and probes
-neighboring periods on a finite boundary matrix. General quotient
+neighboring periods on a finite boundary matrix. Full method
 correspondence is still open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
