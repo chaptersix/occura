@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-301 named theorems and their dependencies through leanexport to con-ron
+305 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -138,6 +138,14 @@ work below its length is exactly the budget error case. `stable` preserves
 both completed answers and policy failures under additional work. The
 observer supplies relevance, hits and COUNT consumption. Civil range errors,
 Rust trace extraction and observer correspondence remain open.
+
+For resolved explicit dates, `extras_exact` proves that compiling a distinct
+set with exclusions before restricting its range gives the same capped
+initial values as filtering the submitted dates first. `full_threshold`
+adds one debit per retained date to the dynamic trace length. Given a
+first observed fault, `full_failure` proves exactly when the budget masks
+it. The model assumes ascending range iteration and successful compilation.
+The end of the explicit date range may exceed the rule’s UNTIL.
 
 [BudgetQuery](../formal/BudgetQuery.lean) connects Debit to Streaming.
 For a finite expansion starting at period zero, `expanded` generates
@@ -489,7 +497,7 @@ plain SECONDLY through WEEKLY period whose nominal hit is in the civil
 domain. For UTC COUNT rules, `expanded_query` derives the first index
 outside that domain and proves that seeking and deducting the skipped
 rank yields the same capped result as full evaluation when funded. The
-suffix trace determines the budget threshold after addition charges.
+budget threshold includes both the capped explicit dates and the suffix trace.
 It includes a possible empty final period when the period begins before
 year 10000 but its nominal hit falls beyond the era. The proof assumes
 identity resolution and a counted observer that hides hits at or above

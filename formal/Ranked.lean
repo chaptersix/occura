@@ -285,10 +285,10 @@ theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (count w : 
     let k := (firstIndex base.seed c.lo stride).toNat
     let ss := slots start base.seed stride ((List.range n).drop k) ++ terminal start n
     let keep := Query.window c.lo c.stop
-    let init := (materialize [] (base.additions.filter keep) base.exclusions).take c.cap
+    let init := extras c c.stop base.additions
     k ≤ n ∧ 0 < n ∧ 315537897600 ≤ start (n+1) ∧
-    loop c ss (count-k) init w =
-      if w < (trace c ss (count-k) init).length then .budget
+    preload c ss (count-k) init [] w =
+      if w < init.length + (trace c ss (count-k) init).length then .budget
       else .done (((evaluate r).filter keep).take c.cap) := by
   intro stride n r start k ss keep init
   have positive := Int.mul_pos fixed pos
@@ -305,8 +305,22 @@ theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (count w : 
   have final := final_start f wk step base.seed n fixed pos (by omega)
   refine ⟨seek_within _ _ _ positive lower,(live _ _ positive 0).mpr (by simpa [tick] using hi),
     by unfold start; omega,?_⟩
-  exact query r c start stride n count w positive kind seed excluded offset
+  rw [preload_cost,List.nil_append]
+  split
+  · rw [ite_eq_left (by omega)]
+  have eq := query r c start stride n count (w-init.length) positive kind seed excluded offset
     (clipped f wk step base fixed pos positions lo (n+1) (Nat.le_succ n)) begins
     (fun i h => civil.symm ▸ (inside i h).2) utc observer
+
+  have initial : init = (materialize [] (base.additions.filter keep) base.exclusions).take c.cap := by
+    unfold init
+    rw [extras_exact,excluded]
+  rw [show loop c ss (count-k) init (w-init.length) =
+    (if w-init.length < (trace c ss (count-k) init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap)) from by
+        generalize w - init.length = u at eq ⊢
+        rw [initial]
+        exact eq]
+  repeat' first | rfl | omega | split
 
 end Occura.Ranked

@@ -813,3 +813,49 @@ fn ranked_weekly_count_charges_the_last_partial_period_only_when_visited() {
         }
     }
 }
+
+#[test]
+fn capped_explicit_dates_are_charged_before_the_first_gap_error() {
+    let changes = [Transition {
+        at: instant(0),
+        offset: 1800,
+    }];
+    let zone = Zone::new("Test", "1", 0, &changes).unwrap();
+    let schedule = Schedule::parse(concat!(
+        "DTSTART;TZID=Test:19691231T234500\nRRULE:FREQ=MINUTELY;INTERVAL=15;COUNT=3\n",
+        "RDATE;TZID=Test:19691231T230000,19700101T010000,19700101T010000,",
+        "19700101T020000,19700101T030000,19700101T040000,19700101T050000\n",
+        "EXDATE;TZID=Test:19700101T020000"
+    ))
+    .unwrap();
+    let plan = schedule
+        .compile_in(
+            zone,
+            Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Both,
+            },
+        )
+        .unwrap();
+    // Three distinct additions survive in the window. next takes one,
+    // between takes items + 1 for lookahead. The counted scan then
+    // debits the seed before attempting midnight in the gap.
+    for work in 0..=6 {
+        let error = |extras| {
+            if work < extras + 2 {
+                Error::BudgetExceeded
+            } else {
+                Error::MissingTime
+            }
+        };
+        assert_eq!(plan.next(instant(-900), work), Err(error(1)));
+        for items in 1..=4 {
+            let result = plan.between(instant(-899)..instant(16200), Limits { items, work });
+            assert_eq!(
+                result,
+                Err(error((items + 1).min(3))),
+                "items={items} work={work}"
+            );
+        }
+    }
+}

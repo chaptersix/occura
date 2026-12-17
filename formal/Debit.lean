@@ -136,4 +136,58 @@ theorem threshold (c : Context) (ss : List Slot) (n : Nat) (kept : List Int) (w 
       | zero => simp [Work.run]
       | succ w => simpa [Work.run,insertBatch] using ih k (insertBatch c kept batch) w
 
+/-- Compile exclusions and duplicates away before selecting the capped
+    range. The query end for additions is independent of RRULE UNTIL. -/
+def extras (c : Context) (hi : Int) (xs : List Int) :=
+  ((materialize [] xs c.excluded).filter (Query.window c.lo hi)).take c.cap
+
+theorem extras_exact (c : Context) (hi : Int) (xs : List Int) :
+    extras c hi xs =
+      (materialize [] (xs.filter (Query.window c.lo hi)) c.excluded).take c.cap := by
+  let keep := Query.window c.lo hi
+  let a := (materialize [] xs c.excluded).filter keep
+  let b := materialize [] (xs.filter keep) c.excluded
+  have ha : a.Pairwise (· < ·) := (materialize_strict _ _ _).filter _
+  have hb : b.Pairwise (· < ·) := materialize_strict _ _ _
+  have same (t : Int) : t ∈ a ↔ t ∈ b := by
+    simp [a,b,materialize_exact]
+    grind
+  have nd : b.Nodup := hb.imp (fun h => Int.ne_of_lt h)
+  have size := nd.length_le_of_subset (show b ⊆ a from fun {t} => (same t).mpr)
+  have e := Page.earliest a b ha hb (fun t => (same t).mp)
+    (fun t h hn => False.elim (hn ((same t).mpr h)))
+  rw [List.take_of_length_le size] at e
+  exact congrArg (List.take c.cap) e.symm
+
+/-- Ordered range iteration supplies distinct ascending values. Each
+    successful debit extends the accumulator before the rule is visited. -/
+def preload (c : Context) (ss : List Slot) (n : Nat) :
+    List Int → List Int → Nat → Outcome
+  | [], kept, w => loop c ss n kept w
+  | _ :: _, _, 0 => .budget
+  | t :: ts, kept, w+1 => preload c ss n ts (kept ++ [t]) w
+
+theorem preload_cost (c : Context) (ss : List Slot) (n : Nat)
+    (xs kept : List Int) (w : Nat) :
+    preload c ss n xs kept w =
+      if w < xs.length then .budget else loop c ss n (kept ++ xs) (w-xs.length) := by
+  induction xs generalizing kept w with
+  | nil => simp [preload]
+  | cons t ts ih => cases w <;> simp [preload,ih]
+
+theorem full_threshold (c : Context) (ss : List Slot) (n : Nat) (xs : List Int) (w : Nat) :
+    preload c ss n xs [] w = .budget ↔ w < xs.length + (trace c ss n xs).length := by
+  rw [preload_cost,List.nil_append]
+  split
+  · simp only [true_iff]; omega
+  · rw [threshold]; omega
+
+theorem full_failure (c : Context) (ss : List Slot) (n : Nat) (xs : List Int)
+    (w : Nat) (past : List (List Int)) (e : Error) (rest : List Result)
+    (fault : trace c ss n xs = past.map Except.ok ++ .error e :: rest) :
+    preload c ss n xs [] w =
+      if w ≤ xs.length + past.length then .budget else .failure e := by
+  rw [preload_cost,List.nil_append,replay,fault,Work.first_failure]
+  repeat' first | rfl | omega | split
+
 end Occura.Debit
