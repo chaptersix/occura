@@ -7,7 +7,7 @@ while Rust correspondence remains open.
 
 | Behavior | Implementation and evidence | Machine-checked scope |
 |---|---|---|
-| Gregorian leap years | [Rust cycle and boundaries](../tests/gregorian.rs) | [Gregorian](../formal/Gregorian.lean) proves the integer and Int32 models for every input. [Anneal](../formal/anneal/LeapCapture.lean) checks six concrete MIR executions. |
+| Gregorian leap years | [Rust cycle and boundaries](../tests/gregorian.rs) | [Gregorian](../formal/Gregorian.lean) proves the integer and Int32 models for every input. [Anneal](../formal/anneal/LeapUnit.lean) proves safety and the exact result for all i32 inputs to the captured Rust function. |
 | Civil date and weekday arithmetic | [400-year conversion walk](../tests/recurrence.rs) and [every supported UTC midnight](../design/audit.rs) | [Series](../formal/Series.lean) proves year lengths, day and weekday cycle. No inverse conversion proof. |
 | RECUR grammar and anchor | [Parser and validation](../src/recurrence/rule.rs), [invalid combinations](../tests/periods.rs), [byte fuzzing](../fuzz/fuzz_targets/parse.rs) | No parser proof. Original fragment retained. |
 | WKST, BYWEEKNO | [Paired RFC examples](../tests/periods.rs), [400-year Chrono comparison](../design/properties.rs) for 1, 52, 53, −1 and −53 with Monday start | [Periods](../formal/Periods.lean) proves week alignment, uniqueness, first week and 52/53-week span for any start weekday. |

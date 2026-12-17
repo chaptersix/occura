@@ -37,3 +37,7 @@ path = "audit.rs"
 [[test]]
 name = "proof_audit"
 path = "proof_audit.rs"
+
+[[test]]
+name = "anneal"
+path = "anneal.rs"

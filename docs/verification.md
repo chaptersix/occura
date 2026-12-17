@@ -77,62 +77,89 @@ soundness, completeness and strict ordering for a finite enumeration of
 position-filtered slots. The [matrix](conformance.md) records the premises
 and unverified implementation boundaries.
 
-## Anneal capture experiment
+## Rust correspondence for is_leap_year
 
-At [30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99),
-the alpha setup command reported no pinned omnibus archive. Building the
-extractor against the general CI nightly failed. The actual compiler pin in
-`trusted/toolchain-epoch-lock.json` is nightly-2026-05-31, rustc f8a08b688.
-Using this toolchain with rustc-dev and llvm-tools-preview, building
-`cargo +nightly-2026-05-31 build --locked -p anneal-rustc-capture` succeeded.
+[LeapUnit.lean](../formal/anneal/LeapUnit.lean) proves Anneal's Profile v1
+`UnitTheorem` for a fresh capture of the Rust function in [lib.rs](../src/lib.rs).
+The specification requires the unique normal result for every signed 32-bit
+year to be the Boolean given by 400 dividing the year, or 4 dividing it and
+100 failing to divide it. This includes negative years, zero and both endpoints.
+The safety precondition is true for every input.
 
-On Linux x86-64, put that binary on PATH, set SYSROOT to the output of
-`rustc +nightly-2026-05-31 --print sysroot`, and include its lib directory
-in LD_LIBRARY_PATH. Run in Occura with a new output directory.
+* The input proof covers every argument list accepted by the captured
+  signature. The encoding and decoding proofs handle both signs.
+* The execution proof checks the captured MIR statements and terminators
+  against Anneal's step semantics. It proves signed remainder safety and
+  follows each short-circuit path symbolically. The numbers in `advance`
+  count steps to the next checkpoint. A fault, early return or different
+  state fails that obligation.
+* Anneal's `Executes` certificate gives safety, normal return and uniqueness.
+  The [Gregorian theorem](../formal/Gregorian.lean) connects the result to
+  divisibility. The unit theorem lifts this result to the captured program's
+  behavior and checks static admission and body safety.
+
+[LeapCapture.lean](../formal/anneal/LeapCapture.lean) separately replays
+six inputs with 100 steps of fuel. These are useful regression checks.
+For example, reversing the comparison with zero after remainder by 400 in
+a scratch copy made the 1900 and 2000 checks fail. The symbolic proof also
+failed to check at the last checkpoint, reaching Lean's heartbeat limit.
+A proof timeout alone cannot distinguish incorrect code from insufficient
+prover resources. Anneal also describes [differential trace comparisons](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/README.md)
+across execution engines. The Occura check uses symbolic MIR execution and
+does not require collecting native branch traces.
+
+### Reproduce the optional check
+
+Use a scratch checkout of [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
+on Linux x86-64. Set ANNEAL_ROOT to its absolute path. The extractor needs
+the rustc-dev and llvm-tools-preview components from the pinned compiler.
+Use Elan with the Lean version pinned in Occura's formal directory.
 
 ```sh
-anneal-rustc-capture capture --crate-root src/lib.rs --crate-name occura \
-  --target x86_64-unknown-linux-gnu --sysroot "$SYSROOT" --out-dir ../leap-mir \
-  --source-file src/lib.rs --source-file README.md --select is_leap_year \
-  --edition 2021 --overflow-checks
+export ANNEAL_ROOT=/absolute/path/to/anneal
+cd "$ANNEAL_ROOT"
+rustup toolchain install nightly-2026-05-31 --component rustc-dev --component llvm-tools-preview
+cargo +nightly-2026-05-31 build --locked -p anneal-rustc-capture
+cd trusted/lean
+cp -R ../../theory/Anneal .
 ```
 
-The run produced capture.json and Captured.lean for scalar Profile v1.
-Re-extracting the body produced identical Captured.lean bytes, SHA-256
-`14745c07b33bd3c2b190fcbd35c561e79d0ce8ceaac259caf51cbe76e19f824b`.
-
-In a scratch copy of Anneal's trusted/lean directory, place Captured.lean
-next to Trusted. Copy Anneal's theory/Anneal directory alongside Trusted.
-Use a lakefile.toml with the following library declarations.
+In that scratch trusted/lean directory use this lakefile.toml.
 
 ```toml
 name = "checkCapture"
 [[lean_lib]]
 name = "Trusted"
 [[lean_lib]]
-name = "Captured"
-[[lean_lib]]
 name = "Anneal"
 ```
 
-Run `lake build Captured Anneal.MirWp.Execution` there, followed by
-`lake env lean -DwarningAsError=true /path/to/occura/formal/anneal/LeapCapture.lean`.
-These optional checks require Anneal and are separate from the standard CI job.
+Run `lake build Anneal.MirWp.Execution` there. Then run this from Occura's root.
 
-[LeapCapture.lean](../formal/anneal/LeapCapture.lean) proved Anneal's Runs
-predicate for six concrete inputs using the captured body with 100 steps of
-fuel. They include the two i32 extremes, −4, 1900, 2000 and 2025. The
-expected Boolean is defined by mathematical divisibility. The remaining
-obligation is verification over every valid input and the complete Anneal
-safety contract. There is no universal receipt. The Result payload used by
-days_in_month needs a separate [Profile v2 assessment](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored --nocapture
+```
+
+The [Rust test](../design/anneal.rs) captures just is_leap_year from the
+working tree with overflow checks, no feature flags, optimization level zero
+and the x86_64-unknown-linux-gnu target. It checks the compiler commit and
+selection, builds fresh Captured and Gregorian modules, checks both proofs,
+checks the unit theorem's axioms and replays its dependency closure using
+con-ron in verified mode. The audited run accepted 3,182 declarations.
+The generated Captured.lean had SHA-256
+`14745c07b33bd3c2b190fcbd35c561e79d0ce8ceaac259caf51cbe76e19f824b`.
+Each run keeps the capture and proof artifacts under design/target/anneal.
+The caller supplies the pinned Anneal build. Its provenance remains a trust
+assumption. This optional test runs separately from the core proof CI job.
 
 ## Trust boundary
 
-The checked mathematics relies on the Lean kernel, its standard logical
-axioms, the toolchain and execution environment. Human review connects the
-definitions to calendar conventions. The Rust expression was transcribed by
-hand. The compiler, MIR extraction, Anneal semantics, target execution and
-timezone data have no end-to-end proof here. Rust cycle tests exercise a
-finite sample. No bounded model checker was run. Neither testing nor the
-Lean model establishes Rust implementation correspondence.
+The mathematical proofs rely on the Lean kernel, standard logical axioms
+and execution environment. Human review connects the definitions to the
+intended calendar and RFC semantics. For is_leap_year, the additional trust
+boundary includes the pinned compiler, MIR extraction and Anneal semantics.
+The unit proof covers the captured body. It provides no guarantee about
+backend code generation, other build configurations, timezone data or the
+rest of the recurrence engine. No official Anneal audit receipt was issued.
+The Result payload of days_in_month needs a separate
+[Profile v2 assessment](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).

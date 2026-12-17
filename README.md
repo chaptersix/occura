@@ -48,6 +48,7 @@ for an optional embedded timezone database. See [the engine contract](docs/engin
 for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
-Rust implementation correspondence remains open.
+The captured Rust MIR for `is_leap_year` has a proof for every i32 input.
+Correspondence for the full recurrence engine remains open.
 
 Licensed under Apache-2.0.
