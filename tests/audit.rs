@@ -3672,3 +3672,45 @@ fn fixed_rank_and_replay_same_hits_distinct_work() {
         }
     }
 }
+
+#[test]
+fn ranked_retry_recomputes_quota_after_explicit_cursor() {
+    let seed = t("19991231T235957Z");
+    for (freq, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |i: i64| instant(seed.unix_seconds() + 3 * width * i);
+        let cursor = instant(at(2).unix_seconds() + 1);
+        let window = at(2)..at(8);
+        // A duplicate addition at rank 4 and an excluded rank 3 leave the
+        // cursor between grid points. The last addition outlives the rule.
+        for bound in ["COUNT=6".to_owned(), format!("UNTIL={}", at(5))] {
+            let input = format!(
+                "DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL=3;WKST=SU;{bound}\nRDATE:{cursor},{},{}\nEXDATE:{}",
+                at(4), at(7), at(3)
+            );
+            let schedule = Schedule::parse(&input).unwrap();
+            let plan = schedule.compile().unwrap();
+            let first = plan
+                .between(window.clone(), Limits { items: 2, work: 20 })
+                .unwrap();
+            assert_eq!(first.items, [at(2), cursor], "{input}");
+            assert_eq!(first.more, Some(cursor));
+            // Two additions and three visits, including the excluded hit.
+            let retry = |work| plan.resume(window.clone(), cursor, Limits { items: 3, work });
+            assert_eq!(retry(4), Err(Error::BudgetExceeded), "{input}");
+            assert_eq!(
+                retry(5),
+                Ok(Page {
+                    items: vec![at(4), at(5), at(7)],
+                    more: None
+                }),
+                "{input}"
+            );
+        }
+    }
+}

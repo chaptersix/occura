@@ -704,6 +704,7 @@ fn check_proofs() {
         "CalendarSeek",
         "CalendarProbe",
         "CalendarTraversal",
+        "ParsedRank",
         "CollisionReplay",
         "CollisionCertificate",
         "FilteredCertificate",
@@ -750,7 +751,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1559);
+    assert!(expected.len() >= 1563);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

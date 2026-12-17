@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 71 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 72 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-650 core theorems, 909 generated theorems and their dependencies through
+654 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1167,6 +1167,16 @@ is manual. [Parsed tests](../tests/audit.rs) also exercise retries inside
 the affected interval for all four rule bounds.
 
 ### Pagination after a ranked seek
+
+[ParsedRank](../formal/ParsedRank.lean) connects the ranked page contract
+to the full civil-era reference for accepted UTC RRULE bytes. It compares
+both horizons at a common extension and derives the permitted end types
+from binding. The model assumes a valid seed, fixed frequency, empty
+selectors and positions, and supplied UTC additions and exclusions.
+The Rust dispatch predicate and projection of explicit dates into those
+inputs remain separate implementation obligations. The native test
+`ranked_retry_recomputes_quota_after_explicit_cursor` retries from an
+off-grid RDATE with a changed page size across all five frequencies.
 
 [Pagination.grid_pages](../formal/Pagination.lean) applies the retry and
 reconstruction theorem to plain UTC SECONDLY through WEEKLY with a positive
