@@ -552,6 +552,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 harness,
                 "secondly_product"
                     | "product_presence"
+                    | "product_block"
                     | "subday_product"
                     | "collector_filtered"
                     | "collector_minute"
@@ -1158,6 +1159,23 @@ fn product_presence() {
             ("hour rejected", "SATISFIED"),
             ("minute rejected", "SATISFIED"),
             ("second rejected", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn product_block() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "product_block",
+        &[
+            ("product.size == selected * 24", "SUCCESS"),
+            ("product.at(probe) == expected", "SUCCESS"),
+            ("all days rejected", "SATISFIED"),
+            ("skip middle day", "SATISFIED"),
+            ("last clock slot", "SATISFIED"),
         ],
     );
 }

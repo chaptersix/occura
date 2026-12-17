@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-516 core theorems, 785 generated theorems and their dependencies through
+520 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1876,14 +1876,26 @@ clock rejection as a zero-length axis and uses the clipped day scan.
 `Positions.prepared_start` connects that decision and both search paths
 to synchronization for the first period. It uses the mathematical slot
 decoder, assumes clean clock selectors, a nonnegative seed, a positive
-interval, the product size bound and the rank, sort and search contracts.
+interval and the rank, sort and search contracts. `Positions.table_capacity`
+derives the 31,622,400-slot bound for every modeled period. The clipped
+day scan spans at most 366 days by `Fields.day_span`. Strictly ordered
+clock lists within their legal ranges give at most 24 hours, 60 minutes
+and 60 seconds, including fields inherited from the seed.
 
 The `product_presence` Kani check runs Rust `RRule::product` for all seven
 frequencies on a synthetic one-second window in day zero with the seed
 at its start and singleton clock selectors. It substitutes a day predicate,
 date conversion and a missed second position on a one-slot product.
 The native test uses real grids and selectors at both civil limits.
-General Rust construction across multiple days and clock lists remains open.
+
+The `product_block` check uses a synthetic three-day window and a weekly
+rule. It checks every subset of those days with fixed lists of two hours,
+three minutes and four seconds. Kani checks the ordered days, size and
+any decoded slot. Date conversion, the day predicate and the omitted
+position selector are stubbed. The annual native test uses all clock
+values and real date selection for a 400-year Gregorian cycle, checking
+the full size and four signed positions per year. General Rust construction
+for arbitrary lists and day predicates remains open.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani position_membership -- --ignored
@@ -1891,6 +1903,8 @@ cargo test --locked --test periods weekly_start_rank_in_full_period
 cargo test --locked --lib first_period_membership_across_signed_boundaries
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_presence -- --ignored
 cargo test --locked --lib product_presence_at_civil_limits
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_block -- --ignored
+cargo test --locked --lib annual_product_size_over_gregorian_cycle
 ```
 
 Kani checks both branches of Rust `Product::contains` for any i64 seed,

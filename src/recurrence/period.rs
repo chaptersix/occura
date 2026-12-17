@@ -1263,3 +1263,93 @@ fn product_presence_at_civil_limits() {
         }
     }
 }
+
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    fn mask_day(&self, _: Date, candidate: Date) -> bool {
+        assert!((0..3).contains(&candidate.day));
+        self.wkst & (1 << candidate.day) != 0
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+fn no_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    assert!(requested.is_empty());
+    (Vec::new(), size)
+}
+
+// The day predicate is independent of the clock axes. Check all subsets
+// of three scanned days, including a hole between two selected days.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::stub(RRule::selects, RRule::mask_day)]
+#[kani::stub(collect_positions, no_positions)]
+#[kani::unwind(6)]
+fn product_block() {
+    let mask = (kani::any::<u8>() & 7) as i8;
+    let mut rule = RRule::plain_grid(Weekly, 1, mask);
+    rule.hours = Vec::from([0, 23]);
+    rule.minutes = Vec::from([1, 30, 59]);
+    rule.seconds = Vec::from([0, 7, 28, 59]);
+    let p = Period {
+        start: 0,
+        end: 3 * DAY,
+    };
+    let result = rule.product(0, date(0), p);
+    assert!(result.is_none() == (mask == 0));
+    kani::cover!(mask == 0, "all days rejected");
+    if let Some(product) = result {
+        let mut selected = 0;
+        for day in 0..3 {
+            if mask & (1 << day) != 0 {
+                assert_eq!(product.days[selected], day);
+                selected += 1;
+            }
+        }
+        assert_eq!(product.days.len(), selected);
+        assert!(product.size == selected * 24);
+        let probe = usize::from(kani::any::<u8>());
+        kani::assume(probe < product.size);
+        let expected = product.days[probe / 24] * DAY
+            + [0, 23][probe / 12 % 2] * 3600
+            + [1, 30, 59][probe / 4 % 3] * 60
+            + [0, 7, 28, 59][probe % 4];
+        assert!(product.at(probe) == expected);
+        kani::cover!(mask == 5 && probe == 24, "skip middle day");
+        kani::cover!(probe == 71, "last clock slot");
+    }
+}
+
+#[test]
+fn annual_product_size_over_gregorian_cycle() {
+    use alloc::string::ToString;
+    let axis = |n| {
+        (0..n)
+            .rev()
+            .map(|v: i32| v.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let source = alloc::format!(
+        "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={}",
+        axis(24),
+        axis(60),
+        axis(60)
+    );
+    let full = RRule::parse(&source).unwrap();
+    let ends = RRule::parse(&alloc::format!("{source};BYSETPOS=-1,1,-366,366")).unwrap();
+    let mut start = 0;
+    for year in 1..=400 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let width = if leap { 31_622_400 } else { 31_536_000 };
+        let end = start + width;
+        let anchor = date(start / DAY);
+        let period = Grid::new(&full, start).period(0).unwrap();
+        let product = full.product(start, anchor, period).unwrap();
+        assert_eq!(product.size, width as usize);
+        let selected = ends.product(start, anchor, period).unwrap();
+        assert!(selected.iter().eq([start, start + 365, end - 366, end - 1]));
+        start = end;
+    }
+}

@@ -393,6 +393,28 @@ theorem prepare_none (r : Selectors) (seed step : Int) (i : Nat)
   change _ ↔ Axes.ticks (table r seed step i) = []
   simp [Axes.ticks]
 
+theorem table_capacity (r : Selectors) (seed step : Int) (i : Nat)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60) :
+    let a := table r seed step i
+    a.p.days ≤ 366 ∧ a.p.hours ≤ 24 ∧ a.p.minutes ≤ 60 ∧ a.p.seconds ≤ 60 ∧
+      Product.size a.p ≤ 31622400 := by
+  let b := bounds r seed step i
+  have span := day_span r seed step i
+  change (b.2 - 1) / 86400 - b.1 / 86400 + 1 ≤ 366 at span
+  have nd : (Clipping.days r seed b.1 b.2).length ≤ 366 := by
+    unfold Clipping.days
+    apply Nat.le_trans (List.length_filter_le _ _)
+    simp only [List.length_map,List.length_range]
+    omega
+  let lo := max b.1 0
+  have nh := clock_capacity r.hours 24 hours (seed / 3600 % 24) (lo / 3600 % 24)
+    (r.freq != .secondly && r.freq != .minutely && r.freq != .hourly) (by decide)
+  have nm := clock_capacity r.minutes 60 minutes (seed / 60 % 60) (lo / 60 % 60)
+    (r.freq != .secondly && r.freq != .minutely) (by decide)
+  have ns := clock_capacity r.seconds 60 seconds (seed % 60) (lo % 60)
+    (r.freq != .secondly) (by decide)
+  exact ⟨nd,nh,nm,ns,(Product.capacity (table r seed step i).p nd nh nm ns).1⟩
+
 theorem prepared_start (search : Nat → (Nat → Int) → Int → Bool)
     (binary : binaryContract search) (r : Selectors) (seed step : Int)
     (hs : 0 ≤ seed) (hp : 0 < step)
@@ -401,11 +423,12 @@ theorem prepared_start (search : Nat → (Nat → Int) → Int → Bool)
     (std : ∀ xs, (normalize xs).Pairwise (· < ·) ∧ ∀ i, i ∈ normalize xs ↔ i ∈ xs) :
     let a := table r seed step 0
     let n := Product.size a.p
-    n ≤ 31622400 → (∀ p ∈ ps, rankContract n p (resolve n p)) →
+    (∀ p ∈ ps, rankContract n p (resolve n p)) →
     ((prepare a ps resolve normalize).any (fun out =>
       contains search out (fun i => Axes.tick a (Product.decode a.p i)) seed) = true ↔
         synchronized seed ps (period r seed step 0)) := by
-  intro a n cap h
+  intro a n h
+  have cap := (table_capacity r seed step 0 hours minutes seconds).2.2.2.2
   have full : Axes.ticks a = period r seed step 0 :=
     Clipping.exact r seed step 0 hs hp hours minutes seconds
   rw [prepare_size]
