@@ -93,4 +93,130 @@ theorem next (r : Rule) (cursor : Int) :
   | nil => exact (exhausted r cursor).mp h
   | cons t ts => exact successor r cursor t ts h
 
+/-- Successful page conversion in Rust removes the largest retained
+    element once if there was lookahead, then reads the new maximum. -/
+def finish (n : Nat) (xs : List Int) : List Int × Option Int :=
+  if n < xs.length then (xs.dropLast, xs.dropLast.getLast?) else (xs, none)
+
+theorem finish_exact (r : Rule) (lo hi : Int) (n : Nat) :
+    finish n (collect r (window lo hi) (n+1)) = query r lo hi n := by
+  unfold query
+  rw [bounded]
+  generalize (evaluate r).filter (window lo hi) = xs
+  have bound : (xs.take (n+1)).length ≤ n+1 := by rw [List.length_take]; omega
+  generalize xs.take (n+1) = ys at *
+  unfold finish Page.page
+  by_cases h : n < ys.length
+  · rw [ite_eq_left h, ite_eq_left h, List.dropLast_eq_take, show ys.length - 1 = n by omega]
+  · rw [ite_eq_right h, ite_eq_right h, List.take_of_length_le (by omega : ys.length ≤ n)]
+
+/-- A client issuing at most fuel successful requests. None means the
+    supplied call budget ran out while a continuation was pending. -/
+def drain (r : Rule) (hi : Int) (n : Nat) (lo : Int) : Nat → Option (List Int)
+  | 0 => none
+  | fuel+1 =>
+    let p := finish n (collect r (window lo hi) (n+1))
+    match p.2 with
+    | none => some p.1
+    | some c => (drain r hi n (c+1) fuel).map (p.1 ++ ·)
+
+theorem drain_exact (r : Rule) (hi : Int) (n fuel : Nat) (lo : Int) (positive : 0 < n)
+    (calls : 0 < fuel)
+    (enough : ((evaluate r).filter (window lo hi)).length ≤ fuel * n) :
+    drain r hi n lo fuel = some ((evaluate r).filter (window lo hi)) := by
+  induction fuel generalizing lo with
+  | zero => omega
+  | succ fuel ih =>
+    rw [drain, finish_exact]
+    simp only [Nat.succ_mul] at enough
+    let xs := (evaluate r).filter (window lo hi)
+    change xs.length ≤ fuel * n + n at enough
+    have items : (query r lo hi n).1 = xs.take n := by rw [page]; rfl
+    cases h : (query r lo hi n).2 with
+    | none =>
+      have short : xs.length ≤ n := by
+        rw [page] at h
+        change (Page.page n xs).2 = none at h
+        by_cases long : n < xs.length
+        case neg => omega
+        simp [Page.page,long] at h
+        grind
+      rw [items,List.take_of_length_le short]
+    | some c =>
+      obtain ⟨suffix,more⟩ := resume r lo hi c n h
+      change (evaluate r).filter (window (c+1) hi) = xs.drop n at suffix
+      have left : n < xs.length := by
+        apply Nat.lt_of_not_ge
+        intro small
+        exact more (List.drop_eq_nil_of_le small)
+      have next := ih (c+1) (by cases fuel <;> simp at * <;> omega)
+        (by rw [suffix,List.length_drop]; omega)
+      simp only [items,next,suffix,Option.map_some,List.take_append_drop]
+      rfl
+
+/-- A completed traversal cannot return more than n ticks per call.
+    A nonempty continuation requires at least one further call. -/
+theorem drain_capacity (r : Rule) (hi : Int) (n fuel : Nat) (lo : Int) (xs : List Int)
+    (done : drain r hi n lo fuel = some xs) :
+    0 < fuel ∧ xs.length ≤ fuel * n := by
+  induction fuel generalizing lo xs with
+  | zero => simp [drain] at done
+  | succ fuel ih =>
+    refine ⟨by omega, ?_⟩
+    rw [drain,finish_exact,page] at done
+    let ys := (evaluate r).filter (window lo hi)
+    have bound : (Page.page n ys).1.length ≤ n := by
+      change (ys.take n).length ≤ n
+      rw [List.length_take]
+      omega
+    rw [Nat.succ_mul]
+    change (match (Page.page n ys).2 with
+      | none => some (Page.page n ys).1
+      | some c => (drain r hi n (c+1) fuel).map ((Page.page n ys).1 ++ ·)) = some xs at done
+    split at done
+    · cases done
+      omega
+    · rename_i c _
+      cases rest : drain r hi n (c+1) fuel with
+      | none => simp [rest] at done
+      | some zs =>
+        have cap := (ih _ _ rest).2
+        simp only [rest,Option.map_some,Option.some.injEq] at done
+        rw [← done,List.length_append]
+        omega
+
+theorem drain_iff (r : Rule) (hi : Int) (n fuel : Nat) (lo : Int) (positive : 0 < n) :
+    drain r hi n lo fuel = some ((evaluate r).filter (window lo hi)) ↔
+      0 < fuel ∧ ((evaluate r).filter (window lo hi)).length ≤ fuel * n :=
+  ⟨drain_capacity r hi n fuel lo _, fun h => drain_exact r hi n fuel lo positive h.1 h.2⟩
+
+theorem drain_stable (r : Rule) (hi : Int) (n fuel extra : Nat) (lo : Int) (xs : List Int)
+    (done : drain r hi n lo fuel = some xs) :
+    drain r hi n lo (fuel + extra) = some xs := by
+  induction fuel generalizing lo xs with
+  | zero => simp [drain] at done
+  | succ fuel ih =>
+    rw [Nat.succ_add,drain]
+    rw [drain] at done
+    split at done
+    · exact done
+    · rename_i c _
+      cases rest : drain r hi n (c+1) fuel with
+      | none => simp [rest] at done
+      | some zs =>
+        rw [rest] at done
+        simp only [ih _ _ rest]
+        exact done
+
+/-- In particular, stopping early never reports a partial page sequence
+    as a completed result. -/
+theorem drain_sound (r : Rule) (hi : Int) (n fuel : Nat) (lo : Int) (xs : List Int)
+    (positive : 0 < n) (done : drain r hi n lo fuel = some xs) :
+    xs = (evaluate r).filter (window lo hi) := by
+  let k := ((evaluate r).filter (window lo hi)).length
+  have big := drain_stable r hi n fuel (k+1) lo xs done
+  have enough : k ≤ (fuel + (k+1)) * n :=
+    Nat.le_trans (by omega : k ≤ fuel + (k+1)) (Nat.le_mul_of_pos_right _ positive)
+  exact Option.some.inj (big.symm.trans (drain_exact r hi n _ lo positive (by omega) enough))
+
 end Occura.Query

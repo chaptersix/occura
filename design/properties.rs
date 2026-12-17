@@ -368,6 +368,7 @@ proptest! {
         full.retain(|t| window.contains(t));
         let limits = Limits {items, work: 10000};
         let mut page = plan.between(window.clone(), limits).unwrap();
+        let mut calls = 1;
         let mut rest = full.as_slice();
         loop {
             let (part, tail) = rest.split_at(items.min(rest.len()));
@@ -377,9 +378,11 @@ proptest! {
                 break;
             }
             prop_assert_eq!(page.more, part.last().copied());
+            calls += 1;
             page = plan.resume(window.clone(), page.more.unwrap(), limits).unwrap();
             rest = tail;
         }
+        prop_assert_eq!(calls, full.len().div_ceil(items).max(1));
     }
 }
 

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-334 named theorems and their dependencies through leanexport to con-ron
+340 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -125,6 +125,21 @@ with duplicates, additions and exclusions. A maximum offset bound also
 suppresses later policy errors. These results assume a correct prefix
 of already materialized hits. Maintaining that prefix in the Rust loop
 and validating offset bounds for each provider remain open.
+
+[Query](../formal/Query.lean) models the final page conversion in
+`finish_exact`. Removing just one largest item on overflow and reading
+the remaining maximum agrees with taking the requested prefix because
+the bounded collector retains at most one lookahead item.
+For a fixed rule and upper bound, `drain_iff` and `drain_sound` show
+that following cursors with a fixed positive page size returns exactly
+the ordered window. A window containing *m* distinct ticks with page
+size *n* requires exactly max(1, ⌈*m* / *n*⌉) successful calls. The
+first call is required even for an empty result. A smaller call budget
+cannot yield a completed traversal. This counts calls, assuming each
+succeeds. It gives no bound on per-call work. The
+[transition property](../design/properties.rs) checks the count and
+contents against independent enumeration for generated gap and overlap
+cases with additions and exclusions.
 
 The [Rust query checks](../src/recurrence/query.rs) can be replayed with
 Kani 0.68.0 on the 64-bit target.
@@ -649,11 +664,12 @@ profile and data versions. Keep the following obligations separate.
   is a visible difference at a fixed budget. Claim full equivalence only
   if budget outcomes also agree. A transparent cache must preserve
   observable outcomes, including errors, regardless of cache warmth.
-* **Implementation.** Bind the algorithm to captured Rust at small
-  function boundaries. Recheck affected MIR proofs when code or compiler
-  changes alter blocks, locals or calls. Keep those details out of the
-  reference definitions. A semantic change to a profile requires a
-  separate review of its mathematical contract.
+* **Implementation.** Track correspondence at observable boundaries such
+  as collector inputs and returned pages. Keep compiler details out of
+  the reference definitions. The archived MIR proofs apply only to their
+  original captures. A current claim would require a fresh targeted replay
+  of the relevant capture and its dependencies. A semantic profile change
+  requires separate review of the mathematical contract.
 
 For an unfiltered fixed grid without a zone, grid_prefix shows that
 the indices strictly below the computed rank are exactly those before
