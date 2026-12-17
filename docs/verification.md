@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles ten core modules with
+The [Rust audit](../design/proof_audit.rs) compiles eleven core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-70 named theorems and their dependencies through leanexport to con-ron
+82 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -105,6 +105,16 @@ same fields from an in-domain tick, which is unique. The other two outcomes
 are characterized exactly. Second 60 takes precedence over other invalid
 fields under this profile. This model does not assign a timezone to local
 fields or prove the Rust string parser.
+
+[BasicUTC.lean](../formal/BasicUTC.lean) connects the numeric model to
+UTC byte sequences. The instantAccepted theorem characterizes every
+accepted spelling by the tick's decoded fields, exact decimal widths
+and allowed letter cases. The other outcomes distinguish an absent UTC
+suffix, invalid syntax or fields, and an unsupported leap second. This
+specification takes natural numbers as byte codes and covers all list
+lengths. The pinned Anneal extractor rejects the iterator and closure
+used to sum preceding months in parse_local. The full correspondence
+between this model and the Rust parser remains open.
 
 ## Rust correspondence for is_leap_year
 
@@ -325,14 +335,21 @@ wrapper with the numeric theorem in Lean remains open.
 
 The same cargo kani command runs unix_epoch_time_fields with an unwind
 bound of 20 and unwinding assertions enabled. It varies all six ASCII
-digits in 19700101THHMMSSZ independently. Each digit is constrained to
-0–9. The Kani-only harness uses the pinned nightly’s ascii_char feature
+digits in 19700101THHMMSSZ independently and both letter cases at each
+separator. Each digit is constrained to 0–9. The Kani-only harness uses
+the pinned nightly’s ascii_char feature
 to form a fixed-size string. The public parser must return the exact Unix
 second for a valid time or the expected Invalid or Unsupported variant.
-All three assertions are reachable. Error message text, non-digit input,
-other dates and alternate separators are outside this check. The same
-Kani trust boundary applies. The [native audit](../design/audit.rs) also
-enumerates all one million tokens in this family.
+All three assertions are reachable. The [native audit](../design/audit.rs)
+enumerates all one million uppercase tokens in this family.
+
+With the same unwind bound, malformed_utc_ascii checks every 16-byte
+ASCII input that violates the digit, separator or suffix grammar. The
+assumptions exclude well-shaped tokens even when their dates are invalid.
+Both rejection assertions are reachable. A missing Z or z takes precedence
+over other syntax errors. Neither check verifies diagnostic text. Other
+lengths, non-ASCII inputs and well-shaped tokens on other dates remain
+outside these checks. The same Kani trust boundary applies.
 
 ```sh
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored

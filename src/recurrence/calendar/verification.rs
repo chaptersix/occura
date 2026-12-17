@@ -18,6 +18,8 @@ fn unix_public() {
 #[kani::unwind(20)]
 fn unix_epoch_time_fields() {
     let mut text = *b"19700101T000000Z";
+    text[8] = if kani::any() { b'T' } else { b't' };
+    text[15] = if kani::any() { b'Z' } else { b'z' };
     for byte in &mut text[9..15] {
         let digit: u8 = kani::any();
         kani::assume(digit < 10);
@@ -35,5 +37,28 @@ fn unix_epoch_time_fields() {
         assert!(matches!(result, Err(Error::Invalid(_))));
     } else {
         assert!(matches!(result, Ok(t) if t.unix_seconds() == (h * 60 + m) * 60 + s));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(20)]
+fn malformed_utc_ascii() {
+    let bytes: [u8; 16] = kani::any();
+    let input = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let suffix = matches!(bytes[15], b'Z' | b'z');
+    let separator = matches!(bytes[8], b'T' | b't');
+    let digits = bytes[..8]
+        .iter()
+        .chain(&bytes[9..15])
+        .all(|b| (48..=57).contains(b));
+    kani::assume(!(suffix && separator && digits));
+    let result = input.as_str().parse::<Instant>();
+    if suffix {
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    } else {
+        assert!(matches!(result, Err(Error::Unsupported(_))));
     }
 }

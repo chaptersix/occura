@@ -58,6 +58,51 @@ fn instants() {
     }
 }
 
+#[test]
+fn utc_lexical_boundaries() {
+    // RFC 5545 §3.3.5 positive leap second. The preview profile rejects it.
+    assert!(matches!(
+        "19970630T235960Z".parse::<Instant>(),
+        Err(Error::Unsupported(_))
+    ));
+    // RFC 5234 §2.3 case folding for the quoted literals in RFC 5545.
+    for separator in ['T', 't'] {
+        for suffix in ['Z', 'z'] {
+            let input = format!("20000229{separator}235959{suffix}");
+            assert_eq!(t(&input).to_string(), "20000229T235959Z");
+        }
+    }
+    // Preserve the byte count, including substitutions across field boundaries.
+    let token = "20000229T235959Z";
+    for replacement in ["é", "３", "🕛"] {
+        let width = replacement.len();
+        for i in 0..=token.len() - width {
+            let mut input = token.to_owned();
+            input.replace_range(i..i + width, replacement);
+            let result = input.parse::<Instant>();
+            if i + width == token.len() {
+                assert!(matches!(result, Err(Error::Unsupported(_))), "{input}");
+            } else {
+                assert!(matches!(result, Err(Error::Invalid(_))), "{input}");
+            }
+        }
+    }
+    for input in [
+        "Z",
+        "20000229T23595Z",
+        "20000229T235959ZZ",
+        "20000229T2359590Z",
+    ] {
+        assert!(matches!(input.parse::<Instant>(), Err(Error::Invalid(_))));
+    }
+    for input in ["", "20000229T235959", "20000229T235959Z\n"] {
+        assert!(matches!(
+            input.parse::<Instant>(),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
 fn rule(start: &str, recur: &str) -> Schedule {
     Schedule::from_rule(t(start), RRule::parse(recur).unwrap()).unwrap()
 }
