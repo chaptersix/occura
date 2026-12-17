@@ -1015,8 +1015,10 @@ mod point_conversion {
 
     static LOWER: AtomicI64 = AtomicI64::new(-1);
     static UPPER: AtomicI64 = AtomicI64::new(-1);
-    static WORK: AtomicUsize = AtomicUsize::new(0);
-    static REPLY: AtomicI64 = AtomicI64::new(0);
+    static WORK: AtomicUsize = AtomicUsize::new(usize::MAX);
+    // Outside the response encoding. A zero-initialized reply static
+    // interferes with empty vector construction under Kani 0.68.0.
+    static REPLY: AtomicI64 = AtomicI64::new(i64::MIN);
 
     impl Plan<'_> {
         fn point_reply(
@@ -1056,11 +1058,9 @@ mod point_conversion {
         kani::assume(0 <= x && x < END);
         kani::assume(-4 <= reply && reply <= END);
         kani::assume(reply <= 0 || if next { reply - 1 > x } else { reply - 1 == x });
-        REPLY.store(reply, Relaxed);
-        // The API borrows this allocation-free fixture. Kani reports
-        // deallocation failures in its destructor, outside the query.
-        // Keep the owner alive for the full harness without testing Drop.
-        let schedule = core::mem::ManuallyDrop::new(if rule {
+        let unset = REPLY.swap(reply, Relaxed);
+        assert!(unset == i64::MIN);
+        let schedule = if rule {
             Schedule {
                 start: Some(0),
                 rule: Some(RRule::plain_grid(Freq::Secondly, 1, 0)),
@@ -1068,7 +1068,9 @@ mod point_conversion {
             }
         } else {
             Schedule::default()
-        });
+        };
+        assert!(schedule.additions.capacity() == 0);
+        assert!(REPLY.load(Relaxed) == reply);
         let mut extra = BTreeSet::new();
         if add {
             extra.insert(0);

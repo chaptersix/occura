@@ -1621,6 +1621,9 @@ fn query_point_outcomes() {
         "stubbing",
         "point_outcomes",
         &[
+            ("unset == i64::MIN", "SUCCESS"),
+            ("schedule.additions.capacity() == 0", "SUCCESS"),
+            ("REPLY.load(Relaxed) == reply", "SUCCESS"),
             ("previous == -1 && cap == 1", "SUCCESS"),
             ("answer == Ok(Next::KnownEmpty)", "SUCCESS"),
             ("LOWER.load(Relaxed) == -1", "SUCCESS"),

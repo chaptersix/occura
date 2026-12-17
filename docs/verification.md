@@ -397,11 +397,32 @@ the known-empty shortcut, exhaustion, successful conversion and error
 propagation. It does not establish which response the collector produces.
 The two-entry set model holds at most one hit here.
 
-Kani 0.68.0 reported allocation layout and deallocation failures when
-dropping the synthetic schedule, which contains only empty vectors and
-strings. The cause remains unresolved. The harness uses `ManuallyDrop`
-for that fixture to isolate the borrowed query operations. This excludes
-owner destruction from the claim. Production ownership is unchanged.
+The point harness uses ordinary Rust destruction. Its reply register
+starts at `i64::MIN`, outside the encoded response range. It checks the
+initial marker, the stored reply and zero capacity of the fixture's
+empty additions vector. These checks guard against a Kani 0.68.0 issue
+observed before the query ran. With a zero-initialized register, the
+counterexample assigned the reply value to empty vector capacities and
+later reported deallocation failures. The following standalone input
+reproduced the capacity failure with `kani repro.rs` on the pinned setup.
+
+```rust
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+static REPLY: AtomicI64 = AtomicI64::new(0);
+#[kani::proof]
+fn probe() {
+    let r = kani::any::<i64>();
+    REPLY.store(r, Relaxed);
+    let v = Vec::<i64>::new();
+    assert!(v.capacity() == 0);
+    assert!(REPLY.load(Relaxed) == r);
+}
+```
+
+Changing only the initializer to `i64::MIN` made this check pass. Native
+debug and optimized runs with the witness value 1 passed with the original
+initializer. The exact cause in the verification toolchain remains open.
+
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
 
