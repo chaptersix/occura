@@ -1480,3 +1480,49 @@ fn calendar_month_partition() {
     assert_eq!(day, 3652059);
     assert_eq!(month_start(119988), day * 86400);
 }
+
+// Expose the month indices supplied to conversion. Reject even a
+// speculative conversion beyond the exclusive end of year 9999.
+#[cfg(all(kani, occura_partition))]
+static MONTH_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(kani, occura_partition))]
+fn month_argument(m: i64) -> i64 {
+    MONTH_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    assert!((0..=119988).contains(&m));
+    m
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(month_start, month_argument)]
+#[kani::unwind(3)]
+fn calendar_period_probe() {
+    let base = i64::from(kani::any::<u32>() & 0x1ffff);
+    let index = i64::from(kani::any::<u32>() & 0x1ffff);
+    let stride = (kani::any::<u64>() & ((1 << 35) - 1)) as i64;
+    let width = if kani::any() { 12 } else { 1 };
+    kani::assume(base < 119988 && index <= 119988);
+    kani::assume((width..=25769803764).contains(&stride));
+    let start = base + index * stride;
+    // CalendarProbe.live_end proves this for aligned yearly and monthly grids.
+    kani::assume(start >= 119988 || start + width <= 119988);
+    let grid = Grid {
+        base,
+        stride,
+        width,
+        months: true,
+    };
+    let result = grid.period(index);
+    let calls = MONTH_CALLS.load(core::sync::atomic::Ordering::Relaxed);
+    assert!(calls == if start < 119988 { 2 } else { 0 });
+    assert!(result.is_some() == (start < 119988));
+    if let Some(p) = result {
+        assert!(p.start == start && p.end == start + width);
+        kani::cover!(p.end == 119988 && width == 12, "last year");
+        kani::cover!(p.end == 119988 && width == 1, "last month");
+    } else {
+        kani::cover!(start == 119988, "exclusive end");
+        kani::cover!(index == 1 && stride == 25769803764, "maximum jump");
+    }
+}

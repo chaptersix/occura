@@ -1527,3 +1527,23 @@ fn calendar_month_key() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn calendar_period_probe() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "calendar_period_probe",
+        &[
+            ("(0..=119988).contains(&m)", "SUCCESS"),
+            ("calls == if start < 119988", "SUCCESS"),
+            ("result.is_some() == (start < 119988)", "SUCCESS"),
+            ("p.start == start && p.end == start + width", "SUCCESS"),
+            ("last year", "SATISFIED"),
+            ("last month", "SATISFIED"),
+            ("exclusive end", "SATISFIED"),
+            ("maximum jump", "SATISFIED"),
+        ],
+    );
+}

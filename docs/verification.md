@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 69 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 70 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-633 core theorems, 909 generated theorems and their dependencies through
+638 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1751,7 +1751,7 @@ passed to month conversion and substitutes arbitrary month keys in
 0–119987. MiniSat checks base, stride, width, a nonnegative seed day,
 clamping on both outer edges, arithmetic safety and a nonnegative index.
 The month keys are independent of the supplied days. Exact conversion,
-interior day equality, quotient equality and subsequent probes remain
+interior day equality and quotient equality remain
 open in Rust. Attempts to check the quotient directly were stopped
 without a verdict. An experimental Bitwuzla encoding with Z3 reported
 subtraction overflow despite the bounded keys. That result conflicts
@@ -1767,6 +1767,36 @@ both budget exhaustion with zero work and a negative result with one.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
 cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
+```
+
+#### Last calendar period
+
+[CalendarProbe](../formal/CalendarProbe.lean) derives the two month
+indices passed to calendar conversion from the civil period definition
+for MONTHLY and YEARLY. Even for INTERVAL=2147483647 the initial seek
+lands on a live period. The first missing period has index at most
+119,988. Every live period ends by month index 119,988, the exclusive
+start of year 10000. Stopping before the missing period preserves the
+budgeted model outcome for any starting index, quota, preloaded dates
+and work limit when the civil stop is within the supported era.
+
+The [Kani harness](../src/recurrence/period.rs) exercises the Rust
+`Grid::period` method under those bounds. It substitutes an identity
+function for month conversion to expose the arguments and reject any
+call outside 0–119988. It verifies exactly two conversions for a live
+period and zero for a missing period. It checks both edges and the
+absence of a period from the exclusive end onward. The harness assumes
+the live-end inequality proved in Lean. The correspondence of these
+preconditions to the running Rust loop remains a manual connection.
+
+The [native test](../tests/audit.rs) checks exact budgets for strict next
+and a full range with COUNT replay and with seeking. It varies the stride
+to land on the final period, the exclusive end, just beyond it and at
+the largest supported interval.
+
+```sh
+cargo test --locked --test audit terminal_calendar_probe_never_costs_a_visit
+cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_period_probe -- --ignored
 ```
 
 #### Month conversion

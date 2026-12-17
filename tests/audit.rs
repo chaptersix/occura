@@ -3492,3 +3492,46 @@ fn first_minute_position_changes_work_without_changing_membership() {
         }
     }
 }
+
+#[test]
+fn terminal_calendar_probe_never_costs_a_visit() {
+    let seed = t("00010101T000000Z");
+    let end = t("99991231T235959Z");
+    for (freq, periods, last) in [
+        ("MONTHLY", 119988, t("99991201T000000Z")),
+        ("YEARLY", 9999, t("99990101T000000Z")),
+    ] {
+        for interval in [periods - 1, periods, periods + 1, i32::MAX] {
+            for counted in [false, true] {
+                // COUNT never binds, but forces the history to be visited.
+                let count = if counted { ";COUNT=3" } else { "" };
+                let text = format!("DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL={interval}{count}");
+                let schedule = Schedule::parse(&text).unwrap();
+                let plan = schedule.compile().unwrap();
+                let reaches_last = interval < periods;
+                let after = if reaches_last { last } else { seed };
+                let cost = if counted && reaches_last { 2 } else { 1 };
+                assert_eq!(
+                    plan.next(after, cost - 1),
+                    Err(Error::BudgetExceeded),
+                    "{text}"
+                );
+                assert_eq!(plan.next(after, cost), Ok(Next::Exhausted), "{text}");
+                let items = if reaches_last {
+                    vec![seed, last]
+                } else {
+                    vec![seed]
+                };
+                let limits = Limits {
+                    items: 2,
+                    work: items.len(),
+                };
+                assert_eq!(
+                    plan.between(seed..end, limits),
+                    Ok(Page { items, more: None }),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
