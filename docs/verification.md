@@ -318,10 +318,20 @@ return, the two argument slots are empty, the destination holds the exact
 Option result and every other local is unchanged. Both success and
 rejection are covered for all byte values.
 
-The proof still needs to connect these call sites along the actual paths
-from entry, including array indexing, early returns on None, the
-four-digit year calculation and field assembly. The outer slice
-conversion, semantic validation and error mapping also remain open.
+[FieldLoad](../formal/anneal/FieldLoad.lean) checks all fourteen byte
+copies from the input array in order, skipping the separator.
+[FieldCentury](../formal/anneal/FieldCentury.lean) connects the entry
+and separator branch to those copies and the first decimal call. For
+either accepted separator, the first result is the decoding of bytes
+zero and one. If either byte is outside ASCII 0–9, badCentury proves
+the unique normal return None for the entire local_fields helper,
+regardless of the other thirteen bytes. This includes the early return
+through Rust's question mark operator.
+
+The remaining paths from a successful first pair through the next six
+calls, the four-digit year calculation and final field assembly still
+need proofs. The outer slice conversion, semantic validation and error
+mapping also remain open.
 
 ### Days preceding a month
 
