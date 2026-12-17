@@ -511,25 +511,26 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--cbmc-args",
             "--slice-formula",
         ])
-        .args(
-            if matches!(
-                harness,
-                "secondly_product"
-                    | "subday_product"
-                    | "collector_filtered"
-                    | "collector_minute"
-                    | "matches_minute"
-                    | "matches_filtered"
-                    | "compile_filtered"
-                    | "compile_minute"
-                    | "civil_product"
-                    | "civil_compile"
-            ) {
-                &["--object-bits", "12"][..]
-            } else {
-                &["--arrays-uf-always", "--object-bits", "9"][..]
-            },
-        )
+        .args(if harness == "page_filtered" {
+            &["--object-bits", "14"][..]
+        } else if matches!(
+            harness,
+            "secondly_product"
+                | "subday_product"
+                | "collector_filtered"
+                | "collector_minute"
+                | "matches_minute"
+                | "page_minute"
+                | "matches_filtered"
+                | "compile_filtered"
+                | "compile_minute"
+                | "civil_product"
+                | "civil_compile"
+        ) {
+            &["--object-bits", "12"][..]
+        } else {
+            &["--arrays-uf-always", "--object-bits", "9"][..]
+        })
         // Equality of singleton i64 date lists can compare eight bytes.
         .args(
             if matches!(harness, "compile_filtered" | "compile_minute") {
@@ -718,6 +719,36 @@ fn check_point(harness: &str) {
             ("removed point", "SATISFIED"),
             ("point short", "SATISFIED"),
             ("past count", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn page_minute() {
+    check_page("page_minute");
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn page_filtered() {
+    check_page("page_filtered");
+}
+
+fn check_page(harness: &str) {
+    check(
+        "occura_small_set",
+        "stubbing",
+        harness,
+        &[
+            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.len()", "SUCCESS"),
+            ("page.items.first()", "SUCCESS"),
+            ("page.more == cursor", "SUCCESS"),
+            ("lookahead cursor", "SATISFIED"),
+            ("resumed addition", "SATISFIED"),
+            ("empty page", "SATISFIED"),
+            ("resume short", "SATISFIED"),
         ],
     );
 }

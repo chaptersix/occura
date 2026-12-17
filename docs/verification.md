@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-435 core theorems, 205 generated theorems and their dependencies through
+439 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -434,6 +434,27 @@ returned cursor for the filtered SECONDLY and MINUTELY fixtures below.
 Each call must succeed at its predicted cost and fail one unit below it,
 including on resume. Full Rust pagination correspondence remains open.
 
+For page size one, the window [1, 4) and resume after second two,
+`Filtered.page_work` derives the two-hit collector from the same
+first-hit table used for strict next. The resume lower bound is three.
+The oracle treats second two as excluded in that case. The actual
+schedule is unchanged and earlier candidates still consume COUNT.
+`page_fields` derives the items and cursor, and `filtered_page` connects
+them to the full denotation, exact budget threshold and cursor suffix.
+Only a surviving second two followed by the addition at three yields a
+cursor. The proof requires one MINUTELY period or three SECONDLY periods,
+enough to exhaust both possible counts.
+
+The two page harnesses exercise `between` and `resume` on the shared plan.
+They compare the budget error, item count, first item and cursor for every
+work budget and require witnesses for lookahead, a resumed addition, an
+empty result and insufficient work on resume. The two-entry set model
+suffices here because the seed precedes the window. Its insertion assertion
+remains active. Native tests also compare the same window with resuming
+after the seed in [0, 4). The SECONDLY harness requires more than 4,096
+addressable objects during symbolic execution. Its runner uses 14 object
+bits and retains the unwinding assertions.
+
 ### Filtered UTC seconds
 
 Run the [integrated Rust harness](../src/recurrence/query.rs)
@@ -446,6 +467,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani compile_minute
 cargo test --locked --manifest-path design/Cargo.toml --test kani collector_minute -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani matches_filtered -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani matches_minute -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
 ```
 
 The checks share a structured schedule and a reference plan.

@@ -367,7 +367,7 @@ mod contracts {
 #[kani::stub(date, first_day)]
 #[kani::unwind(5)]
 fn collector_filtered() {
-    filtered_case::<false, false, false>();
+    filtered_case::<false, false, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -375,7 +375,7 @@ fn collector_filtered() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn compile_filtered() {
-    filtered_case::<true, false, false>();
+    filtered_case::<true, false, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -383,7 +383,7 @@ fn compile_filtered() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn compile_minute() {
-    filtered_case::<true, true, false>();
+    filtered_case::<true, true, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -391,7 +391,7 @@ fn compile_minute() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn collector_minute() {
-    filtered_case::<false, true, false>();
+    filtered_case::<false, true, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -399,7 +399,7 @@ fn collector_minute() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn matches_minute() {
-    filtered_case::<false, true, true>();
+    filtered_case::<false, true, true, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -407,11 +407,27 @@ fn matches_minute() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(5)]
 fn matches_filtered() {
-    filtered_case::<false, false, true>();
+    filtered_case::<false, false, true, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
-fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool>() {
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn page_minute() {
+    filtered_case::<false, true, false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn page_filtered() {
+    filtered_case::<false, false, false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, const PAGE: bool>() {
     use super::{rule::Freq, RRule};
     let count = if kani::any() { 1 } else { 2 };
     let exclude: bool = kani::any();
@@ -479,6 +495,45 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool>() {
         return;
     }
     use super::filtered_oracle::{decision, Decision};
+    if PAGE {
+        let past: bool = kani::any();
+        let limits = Limits { items: 1, work };
+        let window = Instant(1)..Instant(4);
+        let result = if past {
+            plan.resume(window, Instant(2), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let expected = decision(MINUTE, count, exclude || past, add, work.min(4));
+        match expected {
+            Decision::Budget => assert!(matches!(result, Err(Error::BudgetExceeded))),
+            _ => {
+                let page = result.unwrap();
+                let first = match expected {
+                    Decision::Second => Some(Instant(2)),
+                    Decision::Addition => Some(Instant(3)),
+                    Decision::Exhausted => None,
+                    Decision::Budget => unreachable!(),
+                };
+                assert!(page.items.len() == usize::from(first.is_some()));
+                assert!(page.items.first().copied() == first);
+                let cursor = if add && first == Some(Instant(2)) {
+                    first
+                } else {
+                    None
+                };
+                assert!(page.more == cursor);
+                kani::cover!(page.more.is_some(), "lookahead cursor");
+                kani::cover!(past && !exclude && count == 2 && add, "resumed addition");
+                kani::cover!(!past && exclude && count == 2 && !add, "empty page");
+            }
+        }
+        kani::cover!(
+            past && add && count == 2 && work == if MINUTE { 2 } else { 3 },
+            "resume short"
+        );
+        return;
+    }
     if POINT {
         let expected = match decision(MINUTE, count, exclude, false, work.min(4)) {
             Decision::Budget => Err(Error::BudgetExceeded),
