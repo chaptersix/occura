@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 47 core modules and three generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-465 core theorems, 397 generated theorems and their dependencies through
+467 core theorems, 685 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -434,6 +434,20 @@ a correct partition index for the single transition and no RDATEs.
 For any list of in-domain EXDATE labels, x is hidden exactly when the
 list contains x or x+d. Only x+2d can suppress the next result x+d.
 The proof uses list membership, so duplicates have no effect on visibility.
+
+[CollisionReplay](../formal/CollisionReplay.lean) proves the partition
+index for a single transition and connects recorded answers to
+`compiled_collision`. The [Rust audit](../design/proof_audit.rs) records
+288 public API calls on 48 parsed TZID schedules. The four (jump, clock)
+pairs in seconds are (1, 0), (1800, 899), (3600, 3599) and (86399, 86398).
+Each uses COUNT two or three and six exclusion lists, including both
+local labels of the shared instant. The audit queries first and resumed
+pages at one unit short, exact cost and maximum work. Each generated
+theorem requires successful exclusion compilation and agreement on the
+budget outcome or full item list and cursor for any modeled expansion
+containing at least three periods. An unexpected Rust error aborts the
+audit. The source encoding, timestamp conversion, trace generator and
+execution remain trusted. These are finite native observations.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani gap_collision -- --ignored

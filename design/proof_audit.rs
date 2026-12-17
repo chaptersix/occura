@@ -78,6 +78,98 @@ fn civil_certificate() -> String {
 #[path = "../src/recurrence/filtered_oracle.rs"]
 mod filtered_oracle;
 
+// Every coordinate is a civil second from 0001-01-01. Construct local
+// labels separately from the observed UTC results.
+fn collision_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Limits, Schedule, Transition, Zone, PRE_TRANSITION};
+    use std::fmt::Write;
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let seconds = |t: Instant| t.unix_seconds() - origin;
+    let label = |n: i64| {
+        format!(
+            "000101{:02}T{:02}{:02}{:02}",
+            1 + n / 86400,
+            n / 3600 % 24,
+            n / 60 % 60,
+            n % 60
+        )
+    };
+    let mut proof = String::from(
+        "import CollisionReplay\nnamespace Occura.CollisionCertificate\nopen CollisionReplay\n",
+    );
+    let at = 86400;
+    for (d, clock) in [(1, 0), (1800, 899), (3600, 3599), (86399, 86398)] {
+        let changes = [Transition {
+            at: tick(at),
+            offset: d as i32,
+        }];
+        let zone = Zone::new("Test", "fixture", 0, &changes).unwrap();
+        let seed = at + clock;
+        for count in [2, 3] {
+            for (case, labels) in [
+                vec![],
+                vec![seed],
+                vec![seed + d],
+                vec![seed + d + d],
+                vec![seed, seed + d + d],
+                vec![seed + d, seed],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut source = format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={d};COUNT={count}",
+                    label(seed)
+                );
+                if !labels.is_empty() {
+                    let list = labels
+                        .iter()
+                        .copied()
+                        .map(label)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    write!(source, "\nEXDATE;TZID=Test:{list}").unwrap();
+                }
+                let schedule = Schedule::parse(&source).unwrap();
+                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                for resume in [false, true] {
+                    for work in [count - 1, count, usize::MAX] {
+                        let limits = Limits { items: 1, work };
+                        let window = tick(seed)..tick(seed + 3 * d + 1);
+                        let result = if resume {
+                            plan.resume(window, tick(seed), limits)
+                        } else {
+                            plan.between(window, limits)
+                        };
+                        let observed = match result {
+                            Err(Error::BudgetExceeded) => "none".to_owned(),
+                            Err(e) => panic!("{source} resume={resume} work={work}: {e:?}"),
+                            Ok(page) => {
+                                let items: Vec<_> = page.items.into_iter().map(seconds).collect();
+                                let cursor = page.more.map_or_else(
+                                    || "none".to_owned(),
+                                    |t| format!("some ({})", seconds(t)),
+                                );
+                                format!("some ({items:?}, {cursor})")
+                            }
+                        };
+                        writeln!(proof,
+                            "theorem gap_{d}_{count}_{case}_{resume}_{work} :
+    certified {at} {d} {clock} {labels:?} {resume} {} {work} ({observed}) := by
+  exact certify _ _ _ _ _ _ _ _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) rfl",count==3).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem gap_").count(), 288);
+    proof.push_str("end Occura.CollisionCertificate\n");
+    proof
+}
 // Replay the native public API without the Kani date or set models.
 // Emit observations only. Lean computes the expected page independently.
 fn native_pages(proof: &mut String) {
@@ -240,6 +332,8 @@ fn check_proofs() {
         "Filtered",
         "Pagination",
         "ZonedPages",
+        "CollisionReplay",
+        "CollisionCertificate",
         "FilteredCertificate",
         "CivilCertificate",
     ];
@@ -248,6 +342,7 @@ fn check_proofs() {
         let file = format!("{m}.lean");
         let generated = match m {
             "CivilCertificate" => Some(civil_certificate()),
+            "CollisionCertificate" => Some(collision_certificate()),
             "FilteredCertificate" => Some(filtered_certificate()),
             _ => None,
         };
@@ -281,7 +376,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 862);
+    assert!(expected.len() >= 1152);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
