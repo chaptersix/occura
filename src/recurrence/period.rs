@@ -837,3 +837,102 @@ fn rank_search() {
     kani::cover!(cut > 0 && cut < size && !found, "internal gap");
     kani::cover!(size == 0 && !found, "empty product");
 }
+
+// A symbolic transcript of one digit read: input rank, remaining rank,
+// and selected value. Product::at must feed each output into the next read.
+#[cfg(all(kani, occura_small_set))]
+impl Field<'_> {
+    fn recorded_take(self, index: &mut usize) -> i64 {
+        let Self::Many(bytes) = self else {
+            unreachable!()
+        };
+        let input = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let output = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        assert!(*index == input as usize);
+        *index = output as usize;
+        i64::from(bytes[8])
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(Field::take, Field::recorded_take)]
+#[kani::unwind(4)]
+fn product_projection() {
+    fn record(input: u32, output: u32, value: u8) -> [u8; 9] {
+        let [a, b, c, d] = input.to_le_bytes();
+        let [e, f, g, h] = output.to_le_bytes();
+        [a, b, c, d, e, f, g, h, value]
+    }
+    let (rank, j, k, d): (u32, u32, u32, u32) = kani::any();
+    let (s, m, h): (u8, u8, u8) = kani::any();
+    let len = kani::any::<u16>() as usize;
+    kani::assume(rank < 31_622_400 && j <= rank && k <= j && d <= k);
+    kani::assume((d as usize) < len && len <= 366);
+    kani::assume(s < 60 && m < 60 && h < 24);
+    let mut days = kani::vec::exact_vec::<i64, 366>();
+    days.truncate(len);
+    let day = days[d as usize];
+    kani::assume((0..3_652_059).contains(&day));
+    let product = Product {
+        days,
+        seconds: Field::Many(&record(rank, j, s)),
+        minutes: Field::Many(&record(j, k, m)),
+        hours: Field::Many(&record(k, d, h)),
+        positions: Vec::new(),
+        size: rank as usize + 1,
+    };
+    let actual = product.at(rank as usize);
+    // Axes.decoder_trace proves this expansion equals the nested civil formula.
+    let expected = day * 86400 + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+    assert!(actual == expected);
+    assert!(actual >= 0 && actual < END);
+    kani::cover!(
+        actual == END - 1 && d == 365 && rank == 31_622_399,
+        "last projection"
+    );
+    kani::cover!(actual == 0 && len == 1 && rank == 0, "first projection");
+    kani::cover!(
+        rank > j && j > k && k > d && d > 0 && len < 366,
+        "distinct quotients"
+    );
+}
+
+#[test]
+fn clock_width_rollovers() {
+    // Check all clock shapes with real fields. The first tick on the
+    // second selected day must follow the last tick on the first day.
+    let values: [u8; 60] = core::array::from_fn(|i| i as u8);
+    let axis = |n: usize| {
+        if n == 1 {
+            Field::One(0)
+        } else {
+            Field::Many(&values[..n])
+        }
+    };
+    for h in 1..=24 {
+        for m in 1..=60 {
+            for s in 1..=60 {
+                let width = h * m * s;
+                let product = Product {
+                    days: Vec::from([0, 365]),
+                    hours: axis(h),
+                    minutes: axis(m),
+                    seconds: axis(s),
+                    positions: Vec::new(),
+                    size: width * 2,
+                };
+                let last = ((h - 1) * 3600 + (m - 1) * 60 + s - 1) as i64;
+                assert_eq!(product.at(width - 1), last);
+                assert_eq!(product.at(width), 365 * DAY);
+                assert_eq!(product.at(2 * width - 1), 365 * DAY + last);
+                if m > 1 {
+                    assert_eq!(product.at(s), 60);
+                }
+                if h > 1 {
+                    assert_eq!(product.at(m * s), 3600);
+                }
+            }
+        }
+    }
+}

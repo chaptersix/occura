@@ -196,4 +196,33 @@ theorem projection_order (a : Table) (hour minute second : Nat → Int × Nat)
   have pair := List.pairwise_iff_getElem.mp sorted i j (by simpa) (by simpa) lt
   simpa using pair
 
+/-- Preconditions and result of the Rust projection harness, expressed
+    without any division in its inputs. -/
+def projectionTrace (i j k d len : Nat) (day h m s t : Int) :=
+  i < 31622400 ∧ j ≤ i ∧ k ≤ j ∧ d ≤ k ∧ d < len ∧ len ≤ 366 ∧
+  0 ≤ day ∧ day < 3652059 ∧ clock h m s ∧
+  t = ((day * 24 + h) * 60 + m) * 60 + s ∧ 0 ≤ t ∧ t < 315537897600
+
+theorem decoder_trace (a : Table) (bd : bounded a)
+    (days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60)
+    (i : Nat) (hi : i < size a.p) :
+    let x := decode a.p i
+    projectionTrace i (i / a.p.seconds) (i / a.p.seconds / a.p.minutes)
+      x.day a.p.days (a.day x.day) (a.hour x.hour) (a.minute x.minute)
+      (a.second x.second) (tick a x) := by
+  let x := decode a.p i
+  have validSlot : valid a.p x := decode_valid a.p i hi
+  have civil := days x.day validSlot.1
+  have time := bd x validSlot
+  refine ⟨Nat.lt_of_lt_of_le hi (capacity _ nd nh nm ns).1,
+    Nat.div_le_self _ _,Nat.div_le_self _ _,Nat.div_le_self _ _,validSlot.1,nd,
+    civil.1,civil.2,time,?_⟩
+  change tick a x = _ ∧ 0 ≤ tick a x ∧ tick a x < _
+  unfold tick
+  unfold clock at time
+  unfold x at *
+  omega
+
 end Occura.Axes

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-501 core theorems, 785 generated theorems and their dependencies through
+502 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1700,9 +1700,23 @@ The [harnesses](../src/recurrence/period.rs) check different domains.
   rank paired with the maximum timestamp is synthetic because year
   9999 has 365 days. The [public tests](../tests/periods.rs) separately
   exercise dense rules from leap year 9996 through exhaustion in 9999.
+* product_projection checks the Rust `Product::at` caller with a stub
+  for `Field::take`. Each field supplies its expected input index, next
+  index and selected value. The harness checks index handoff, day lookup,
+  timestamp arithmetic and civil bounds for all nonincreasing index
+  sequences starting below 31,622,400 and ending inside a day vector
+  of length 1 through 366. It assumes valid selected civil values.
+  `Axes.decoder_trace` proves these premises for each modeled slot and
+  equates the expanded timestamp with nested civil arithmetic. The
+  trace encoding and translation between Rust and Lean are manual.
+* clock_width_rollovers exercises the real field reads at minute, hour
+  and day boundaries over all 86,400 nonempty clock width combinations
+  with two selected days and consecutive clock values starting at zero.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_interior_decode -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_projection -- --ignored
+cargo test --locked --lib clock_width_rollovers
 cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 ```
 
@@ -1710,7 +1724,7 @@ cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 field reads yield strictly increasing timestamps when each read returns
 the remainder-indexed value and the remaining quotient. It assumes ordered
 axes, bounded clock values and the annual capacity bound. The link to the
-Rust field contract is manual. General Product::at shapes,
+Rust field contract is manual. Composing real field reads for arbitrary shapes,
 the caller's rank bounds, position selection and machine-checked linkage
 of these assertions to Lean remain open.
 

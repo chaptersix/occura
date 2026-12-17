@@ -551,6 +551,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 | "compile_filtered"
                 | "compile_minute"
                 | "rule_bind"
+                | "product_projection"
                 | "civil_product"
                 | "civil_compile"
         ) {
@@ -1009,6 +1010,24 @@ fn product_interior_decode() {
             ("maximum digit", "SATISFIED"),
             ("first digit", "SATISFIED"),
             ("interior digit", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn product_projection() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "product_projection",
+        &[
+            ("*index == input as usize", "SUCCESS"),
+            ("actual == expected", "SUCCESS"),
+            ("actual >= 0 && actual < END", "SUCCESS"),
+            ("first projection", "SATISFIED"),
+            ("last projection", "SATISFIED"),
+            ("distinct quotients", "SATISFIED"),
         ],
     );
 }
