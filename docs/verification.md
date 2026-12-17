@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 45 core modules and two generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-448 core theorems, 205 generated theorems and their dependencies through
+453 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -412,6 +412,41 @@ range and strict successors at the start and each emitted instant.
 Six civil endpoint cases include an invalid exclusion and cancellation
 of an invalid start. The Rust mapping check below covers the partition
 interface separately.
+
+### Zoned pages and error precedence
+
+[ZonedPages.sequence](../formal/ZonedPages.lean) compares every event of a
+finite sequence of page requests with a reference that slices the full
+ordered result. It covers COUNT, UTC UNTIL, civil UNTIL and unbounded rules
+with all modeled selectors and gap/overlap policy pairs. Each request can
+change page size and work. Budget exhaustion keeps the same lower bound.
+The first funded resolution error ends the sequence. Successful pages
+advance only at the returned cursor. An empty window bypasses the scan.
+
+The model assumes a validated API request, a fixed compiled plan, resolved
+explicit dates, an accepted transition table, correct transition lookup
+and a finite expansion. The reference uses the model's charged trace for
+the threshold and the full-history search for error visibility. The
+denotation is consulted for page contents only on success. This theorem
+does not establish that a particular expansion horizon suffices or that
+the Rust implementation satisfies all these assumptions.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani zoned_page_error -- --ignored
+```
+
+`reject_fields` derives a concrete boundary case from three supplied daily
+labels under COUNT three. The third is the first label in a gap or fold.
+Both policies reject. A one-item first page requires two visits and stops
+before the transition. Larger first pages and resumes after the first
+tick require three visits to report the error. With less work the caller
+gets a budget error. The [Kani harness](../design/collector.rs) checks the
+Rust query and zone methods for a single change between zero and a
+positive offset below one day, all valid page sizes and all work budgets.
+It supplies the plan and three singleton periods and models the set and
+output vector with two entries. The correspondence to the Lean assertion
+is manual. [Parsed tests](../tests/audit.rs) also exercise retries inside
+the affected interval for all four rule bounds.
 
 ### Pagination after a ranked seek
 

@@ -157,6 +157,76 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    #[cfg(all(
+        collector_page_model,
+        not(any(collector_ranked_model, collector_explicit_model))
+    ))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn zoned_page_error() {
+        use super::resolution::{Gap, Overlap};
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let fold: bool = kani::any();
+        let resume: bool = kani::any();
+        let items: usize = kani::any();
+        let work: usize = kani::any();
+        kani::assume((1..86400).contains(&width));
+        kani::assume(3 * 86400 <= at && at < END - 86400);
+        kani::assume((1..=65536).contains(&items));
+        let (before, after) = if fold { (width, 0) } else { (0, width) };
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: after,
+        }];
+        let zone = Zone::new("test", "1", before, &changes).unwrap();
+        let seed = at - 2 * 86400;
+        let first = Instant(seed - i64::from(before));
+        let schedule = Schedule {
+            start: Some(seed),
+            rule: Some(super::Rule {
+                count: Some(3),
+                until: None,
+                ticks: [seed, at - 86400, at],
+            }),
+            basis: Basis::Floating,
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &schedule,
+            zone: Some(zone),
+            policy: Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Error,
+            },
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = first..Instant(at + 86400);
+        let limits = Limits { items, work };
+        let result = if resume {
+            plan.resume(window, first, limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let early = !resume && items == 1;
+        if work < if early { 2 } else { 3 } {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && work == 2, "short resume");
+        } else if early {
+            let page = result.unwrap();
+            assert!(page.items.0 == Some(first) && page.items.1.is_none());
+            assert!(page.more == Some(first));
+            kani::cover!(work == 2 && width == 86399, "early cutoff");
+        } else if fold {
+            assert!(matches!(result, Err(Error::RepeatedTime)));
+            kani::cover!(resume && items == 1 && work == 3, "resumed fold");
+        } else {
+            assert!(matches!(result, Err(Error::MissingTime)));
+            kani::cover!(!resume && items == 65536 && work == 3, "wide gap page");
+        }
+    }
     #[cfg(all(collector_ranked_model, collector_page_model))]
     #[kani::proof]
     #[kani::unwind(3)]

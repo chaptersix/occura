@@ -381,7 +381,7 @@ fn collector(harness: &str) -> std::process::Output {
                 "--edition=2021 --cfg collector_explicit_model --cfg collector_page_model"
             } else if matches!(harness, "compile_explicit" | "compile_fold") {
                 "--edition=2021 --cfg collector_explicit_model"
-            } else if harness == "collector_page" {
+            } else if matches!(harness, "collector_page" | "zoned_page_error") {
                 "--edition=2021 --cfg collector_page_model"
             } else {
                 "--edition=2021"
@@ -394,7 +394,11 @@ fn collector(harness: &str) -> std::process::Output {
             "--solver",
             if matches!(
                 harness,
-                "collector_points" | "collector_civil" | "compile_explicit" | "compile_fold"
+                "collector_points"
+                    | "collector_civil"
+                    | "compile_explicit"
+                    | "compile_fold"
+                    | "zoned_page_error"
             ) {
                 "cadical"
             } else {
@@ -793,6 +797,25 @@ fn ranked_suffix_page() {
             ("distant cursor", "SATISFIED"),
             ("explicit only", "SATISFIED"),
             ("both dates", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn zoned_page_error() {
+    verify(
+        collector("zoned_page_error"),
+        &[
+            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.0 == Some(first)", "SUCCESS"),
+            ("page.more == Some(first)", "SUCCESS"),
+            ("matches!(result, Err(Error::RepeatedTime))", "SUCCESS"),
+            ("matches!(result, Err(Error::MissingTime))", "SUCCESS"),
+            ("short resume", "SATISFIED"),
+            ("early cutoff", "SATISFIED"),
+            ("resumed fold", "SATISFIED"),
+            ("wide gap page", "SATISFIED"),
         ],
     );
 }
