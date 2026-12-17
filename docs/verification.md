@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-374 named theorems and their dependencies through leanexport to con-ron
+378 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -331,6 +331,38 @@ longer lists, zones and rule-bearing plans are outside this check.
 The [native audit](../tests/audit.rs) parses all combinations of these
 three dates and cursor drawn from the civil endpoints and Unix epoch at
 three budgets, using the real collections.
+
+### Explicit dates at a repeated time
+
+[Resolution.literal_explicit](../formal/Resolution.lean) connects arbitrary
+finite inclusion and exclusion lists to the strict next specification
+under the literal clock policy for one isolated transition. A UTC tick
+survives exactly when its clock label belongs to the inclusions and
+is absent from the exclusions. This uses mathematical integers. Rust
+requires all projected instants to fit in the civil domain.
+
+This equivalence depends on the policy. A shift across a gap can map
+two different labels to the same UTC instant. In the [native test](../tests/audit.rs)
+the excluded 02:30 cancels 03:30 after a one-hour forward shift.
+The literal policy skips the missing time and keeps 03:30.
+
+`repeated_exact` derives the formula used in the [standalone Kani check](../design/collector.rs).
+The structured input repeats DTSTART in RDATE, with EXDATE anywhere
+inside the same overlap. The offset drops from 1–86,399 seconds to zero.
+Both images fit in the domain by construction. Compilation must remove
+both images for an equal EXDATE. Otherwise the strict cursor can select
+either image or exhaust the set. A visible image costs one work unit.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani compile_fold -- --ignored
+```
+
+The check runs Zone construction, compile_in, resolution, exclusion
+and strict next for arbitrary in-domain cursors and work budgets.
+Kani verified the outcome and reached all five witnesses.
+It shares the UTC check's array and set assumptions. The Lean formula
+is translated manually. Arbitrary transition tables, general inputs
+and parsing remain outside this check.
 
 ### Filtered UTC seconds
 

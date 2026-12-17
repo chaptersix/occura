@@ -1633,3 +1633,48 @@ fn explicit_dates_distinguish_global_cancellation_from_empty_suffix() {
         }
     }
 }
+
+#[test]
+fn explicit_projection_excludes_instants_across_transitions() {
+    let change = [Transition {
+        at: t("20241103T060000Z"),
+        offset: -5 * 3600,
+    }];
+    let zone = Zone::new("Test", "audit", -4 * 3600, &change).unwrap();
+    let early = t("20241103T053000Z");
+    let late = t("20241103T063000Z");
+    let before = t("20241103T052959Z");
+    for (removed, cancelled) in [("013000", true), ("013001", false)] {
+        let s = Schedule::parse(&format!("DTSTART;TZID=Test:20241103T013000\nRDATE;TZID=Test:20241103T013000\nEXDATE;TZID=Test:20241103T{removed}")).unwrap();
+        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        if cancelled {
+            assert_eq!(plan.next(before, 0), Ok(Next::KnownEmpty));
+            assert!(!plan.matches(early, 0).unwrap());
+            assert!(!plan.matches(late, 0).unwrap());
+        } else {
+            assert_eq!(plan.next(before, 1), Ok(Next::At(early)));
+            assert_eq!(plan.next(early, 0), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(early, 1), Ok(Next::At(late)));
+            assert_eq!(plan.next(late, 0), Ok(Next::Exhausted));
+        }
+    }
+
+    // Under pre-transition resolution, 02:30 in the gap and the real
+    // 03:30 have the same UTC image. Removing labels first would miss it.
+    let change = [Transition {
+        at: t("20240310T070000Z"),
+        offset: -4 * 3600,
+    }];
+    let zone = Zone::new("Test", "audit", -5 * 3600, &change).unwrap();
+    let s = Schedule::parse("DTSTART;TZID=Test:20240310T033000\nEXDATE;TZID=Test:20240310T023000")
+        .unwrap();
+    let before = t("20240310T070000Z");
+    assert_eq!(
+        s.compile_in(zone, PRE_TRANSITION).unwrap().next(before, 0),
+        Ok(Next::KnownEmpty)
+    );
+    assert_eq!(
+        s.compile_in(zone, LITERAL_CLOCK).unwrap().next(before, 1),
+        Ok(Next::At(t("20240310T073000Z")))
+    );
+}

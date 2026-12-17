@@ -735,4 +735,70 @@ mod query {
             "duplicate unfunded"
         );
     }
+
+    #[cfg(collector_explicit_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn compile_fold() {
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let label: i64 = kani::any();
+        let excluded: i64 = kani::any();
+        let after: i64 = kani::any();
+        let work: usize = kani::any();
+        kani::assume((1..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume((at..at + delta).contains(&label));
+        kani::assume((at..at + delta).contains(&excluded));
+        kani::assume((0..END).contains(&after));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            start: Some(label),
+            additions: [label],
+            exceptions: [excluded],
+            basis: Basis::Zoned(String::from("test")),
+            rule: None,
+        };
+        let plan = s
+            .compile_in(zone, super::resolution::LITERAL_CLOCK)
+            .unwrap();
+        let expected = if excluded == label {
+            Ok(Next::KnownEmpty)
+        } else if after >= label {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else if after < label - delta {
+            Ok(Next::At(Instant(label - delta)))
+        } else {
+            Ok(Next::At(Instant(label)))
+        };
+        let answer = plan.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(
+            excluded == label && work == 0 && after < label - delta,
+            "both cancelled"
+        );
+        kani::cover!(
+            excluded != label && work == 1 && after < label - delta,
+            "first image"
+        );
+        kani::cover!(
+            excluded != label && work == 1 && after == label - delta,
+            "strict second image"
+        );
+        kani::cover!(
+            excluded != label && work == 0 && after == label,
+            "past both"
+        );
+        kani::cover!(
+            excluded != label && work == 0 && after == label - delta,
+            "later unfunded"
+        );
+    }
 }
