@@ -36,8 +36,8 @@ theorem decode (x : Int) (hx : fits x) : decodeScalar (scalar x) = x := by
       change 18446744073709551616 - (n % 18446744073709551616 + 1) < 18446744073709551616
       omega
 
-/-- Discharge both MIR division fault conditions for all three divisors. -/
-theorem divide (x d : Int) (hx : fits x) (hd : 0 < d) (small : d ≤ 400) :
+/-- Discharge both MIR division fault conditions for a positive signed divisor. -/
+theorem divide (x d : Int) (hx : fits x) (hd : 0 < d) (small : d < 9223372036854775808) :
     evalBinOp .div (val x) (val d) = .ok (val (x.tdiv d)) := by
   unfold val scalar
   delta evalBinOp

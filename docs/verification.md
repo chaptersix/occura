@@ -64,8 +64,14 @@ the query lower bound. grid_remaining checks COUNT exhaustion on an
 unbounded grid. grid_window includes a finite upper bound, and grid_bounds
 checks signed arithmetic for the initial seek within the civil horizon.
 These statements concern rule candidates before exclusions or additions.
-The Rust fast path still needs a proof that each period supplies one such
-candidate, that the call satisfies the bounds and that its MIR agrees.
+The fixed_seek replay checks [first_index](../src/recurrence/period.rs)
+against [these laws](../formal/anneal/GridSeek.lean). For a seed within
+the civil domain, a lower bound through its exclusive end and a positive
+stride up to 2,147,483,647 weeks in seconds, the captured helper terminates
+with the unique rank. Its decoded answer satisfies grid_prefix and the
+finite-window existence test. Proving that the caller meets these bounds,
+that each period supplies exactly one such hit and that the collector
+uses the rank correctly remains open.
 
 For a counted seek, skip_counted proves that a prefix with no observed
 hits can be replaced by its exact count of nonempty resolved groups.

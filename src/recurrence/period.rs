@@ -33,6 +33,15 @@ fn month_start(m: i64) -> i64 {
             .sum::<i64>();
     start * DAY
 }
+
+// Rank of the first fixed-grid occurrence at or after the query lower bound.
+fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
+    if lower <= seed {
+        return 0;
+    }
+    (lower - seed + stride - 1) / stride
+}
+
 impl Grid {
     pub fn new(rule: &RRule, seed: i64) -> Self {
         let (base, width, months) = match rule.freq {
@@ -79,7 +88,7 @@ impl Grid {
         }
     }
     pub fn first_grid_hit(&self, seed: i64, lower: i64) -> i64 {
-        ((lower - seed).max(0) + self.stride - 1) / self.stride
+        first_index(seed, lower, self.stride)
     }
     pub fn fixed(&self) -> bool {
         !self.months

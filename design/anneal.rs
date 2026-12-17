@@ -129,10 +129,9 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum"
-            | "DateTime" | "BasicUTC" | "Positive" | "ClockSelector" | "ClockList" => {
-                formal.join(format!("{name}.lean"))
-            }
+            "Occurrences" | "Optimization" | "Gregorian" | "Series" | "Civil" | "Clock"
+            | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
+            | "ClockSelector" | "ClockList" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -517,5 +516,24 @@ fn positive_slice() {
             "Occura.Positive.Slice.digitStep",
             "Occura.Positive.Slice.rejectDigit",
         ],
+    );
+}
+
+#[test]
+#[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
+fn fixed_seek() {
+    verify(
+        2,
+        &["recurrence::period::first_index"],
+        &[
+            "Captured",
+            "Occurrences",
+            "Series",
+            "Optimization",
+            "Wide",
+            "ParserFrame",
+            "GridSeek",
+        ],
+        &["Occura.GridSeek.rank", "Occura.GridSeek.window"],
     );
 }

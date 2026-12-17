@@ -451,3 +451,22 @@ fn a_future_gap_must_not_hide_an_earlier_hit() {
         Ok(Next::At(t("20240311T063000Z")))
     );
 }
+
+#[test]
+fn counted_grid_seek_respects_exact_edges_and_exclusions() {
+    let start = t("20250201T090000Z");
+    let second = t("20250201T090007Z");
+    let last = t("20250201T090014Z");
+    let s = Schedule::parse(
+        "DTSTART:20250201T090000Z\nRRULE:FREQ=SECONDLY;INTERVAL=7;COUNT=3\nEXDATE:20250201T090007Z",
+    )
+    .unwrap();
+    let p = s.compile().unwrap();
+    assert_eq!(p.next(t("20250131T235959Z"), 1), Ok(Next::At(start)));
+    assert_eq!(p.matches(start, 1), Ok(true));
+    assert_eq!(p.matches(second, 1), Ok(false));
+    assert_eq!(p.next(second, 1), Ok(Next::At(last)));
+    assert_eq!(p.next(t("20250201T090013Z"), 1), Ok(Next::At(last)));
+    assert_eq!(p.next(last, 0), Ok(Next::Exhausted));
+    assert_eq!(p.matches(t("20250201T090021Z"), 0), Ok(false));
+}
