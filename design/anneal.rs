@@ -381,3 +381,26 @@ fn decimal_pair_and_field_entry() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn local_status() {
+    verify(
+        2,
+        &["recurrence::calendar::local_status"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "DateTime",
+            "BasicUTC",
+            "Scalar",
+            "DecimalOps",
+            "StatusOps",
+            "StatusUnit",
+        ],
+        &["Occura.Status.localStatus"],
+    );
+}

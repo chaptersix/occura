@@ -99,6 +99,25 @@ fn local_fields(bytes: [u8; 15]) -> Option<(i32, u8, u8, u8, u8, u8)> {
     ))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LocalStatus {
+    Valid,
+    Invalid,
+    LeapSecond,
+}
+
+// The lexical decoder bounds the year to 0000..=9999. A spelled leap
+// second takes precedence over other range errors in this profile.
+fn local_status(year: i32, date_valid: bool, hour: u8, minute: u8, second: u8) -> LocalStatus {
+    if second == 60 {
+        LocalStatus::LeapSecond
+    } else if year == 0 || !date_valid || hour >= 24 || minute >= 60 || second >= 60 {
+        LocalStatus::Invalid
+    } else {
+        LocalStatus::Valid
+    }
+}
+
 pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
     let (y, m, d, h, min, sec) = s
         .as_bytes()
@@ -106,11 +125,10 @@ pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
         .ok()
         .and_then(local_fields)
         .ok_or(Error::Invalid("expected YYYYMMDDTHHMMSS"))?;
-    if sec == 60 {
-        return Err(Error::Unsupported("leap second"));
-    }
-    if y == 0 || !is_valid_date(y, m, d) || h >= 24 || min >= 60 || sec >= 60 {
-        return Err(Error::Invalid("date or time"));
+    match local_status(y, is_valid_date(y, m, d), h, min, sec) {
+        LocalStatus::LeapSecond => return Err(Error::Unsupported("leap second")),
+        LocalStatus::Invalid => return Err(Error::Invalid("date or time")),
+        LocalStatus::Valid => {}
     }
     let days = jan(y) + days_before_month(y, m) + i64::from(d) - 1;
     Ok(days * DAY + i64::from(h) * 3600 + i64::from(min) * 60 + i64::from(sec))
@@ -166,6 +184,19 @@ mod verification;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numeric_validation_preserves_diagnostic_precedence() {
+        use super::{local_status, LocalStatus::*};
+        assert_eq!(local_status(0, false, 24, 60, 60), LeapSecond);
+        assert_eq!(local_status(0, true, 0, 0, 0), Invalid);
+        assert_eq!(local_status(2023, false, 0, 0, 0), Invalid);
+        assert_eq!(local_status(1, true, 0, 0, 0), Valid);
+        assert_eq!(local_status(9999, true, 23, 59, 59), Valid);
+        for (hour, minute, second) in [(24, 0, 0), (0, 60, 0), (0, 0, 61)] {
+            assert_eq!(local_status(2000, true, hour, minute, second), Invalid);
+        }
+    }
+
     #[test]
     fn decimal_pair_covers_all_byte_values() {
         let mut accepted = 0;

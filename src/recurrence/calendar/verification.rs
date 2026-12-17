@@ -92,3 +92,37 @@ fn local_grammar() {
     assert_eq!(i32::from(min), pair(11));
     assert_eq!(i32::from(sec), pair(13));
 }
+
+// Exercise the public parser, including the actual Gregorian predicate and
+// the mapping from LocalStatus to Error. Check classification only.
+#[kani::proof]
+#[kani::unwind(20)]
+fn utc_numeric_status() {
+    let mut text = *b"00000000T000000Z";
+    for byte in &mut text {
+        if *byte == b'0' {
+            let digit: u8 = kani::any();
+            kani::assume(digit < 10);
+            *byte += digit;
+        }
+    }
+    let pair = |i: usize| 10 * (text[i] - b'0') + (text[i + 1] - b'0');
+    let y = u32::from(pair(0)) * 100 + u32::from(pair(2));
+    let (m, d, h, i, s) = (pair(4), pair(6), pair(9), pair(11), pair(13));
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let limit = match m {
+        2 => 28 + u8::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => 0,
+    };
+    let input = text.map(|b| core::ascii::Char::from_u8(b).unwrap());
+    let result = input.as_str().parse::<Instant>();
+    if s == 60 {
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    } else if y == 0 || d == 0 || d > limit || h >= 24 || i >= 60 || s > 60 {
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    } else {
+        assert!(result.is_ok());
+    }
+}

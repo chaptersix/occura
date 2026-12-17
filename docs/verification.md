@@ -357,8 +357,25 @@ without assigning a time zone. The only behavior is a normal return of
 the six decoded values on syntactic success or None on malformed input.
 
 This theorem covers syntax only. For example, month 99 decodes to 99.
-Outer slice conversion, semantic validation and public error mapping still
-need correspondence proofs.
+The numeric decision is checked separately below.
+
+### Numeric DATE-TIME validation
+
+[StatusOps](../formal/anneal/StatusOps.lean) checks the signed year and
+unsigned time comparisons. [StatusUnit](../formal/anneal/StatusUnit.lean)
+follows the captured local_status branches through the enum return.
+For years 0000–9999, every byte-valued hour, minute and second, and a
+Boolean equal to Gregorian date validity, the unique normal return equals
+the classification in [DateTime.validate](../formal/DateTime.lean).
+The captured variants in declaration order are Valid, Invalid and
+LeapSecond. Second 60 takes precedence even for an invalid date. This
+diagnostic priority is a profile decision.
+
+The [date validator proof](../formal/anneal/ValidUnit.lean) establishes the
+Gregorian predicate independently. The parser now computes it even on
+second 60 and year zero. The captured proofs do not yet establish the
+outer slice conversion, wiring of these helpers, civil tick calculation
+or mapping from enum variants to public errors.
 
 ### Days preceding a month
 
@@ -433,6 +450,13 @@ fields against their decimal weights and rejects malformed syntax.
 The domain includes non-UTF-8 bytes. The check ends before interpreting
 field values as dates or times. The assertions are a manual translation
 of the grammar and share the Kani trust boundary above.
+
+The utc_numeric_status harness uses an unwind bound of 20. It checks the
+public Instant parser on all 14 independent decimal digits with uppercase
+T and Z. An independent month table and Gregorian leap-year predicate
+select the expected outcome. The harness checks success, Invalid or
+Unsupported, including the precedence of second 60. Exact error strings
+and the numeric tick on success are outside this check.
 
 The unix_epoch_time_fields harness runs with an unwind
 bound of 20 and unwinding assertions enabled. It varies all six ASCII
