@@ -614,9 +614,12 @@ MIR return into the next step. It derives the prefix invariant and proves
 totality, exact acceptance and rejection for any byte list. A trace
 inspects at most one byte per input position, with equality on success.
 The work measure counts inspected bytes, excluding MIR instruction costs.
-Iteration and the final nonzero check are modeled. The positive_step_domain
-Kani harness independently checks every byte and in-range prefix against
-a widened i128 expression.
+At end of input [PositiveFinish](../formal/anneal/PositiveFinish.lean)
+proves that the captured finalizer rejects zero and casts every other
+in-range accumulator to u32 without losing any bits. The trace uses its
+decoded return. The positive_step_domain Kani harness independently checks
+every byte and in-range prefix against a widened i128 expression.
+positive_finish_domain checks the finalizer on the entire prefix domain.
 
 Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
 on all ASCII lengths 0–11 with unwind bound 20. This covers both the
@@ -626,8 +629,8 @@ positive_result checks the exact error or, on success, the low 32 bits
 of the decimal value. The Lean theorems wideSafe and lowAccepted justify
 the width and the modular comparison respectively. The translation to
 assertions is manual. Anneal profile v2 rejects the borrowed str in
-the Error payload of positive. General correspondence of the Rust byte loop,
-final cast and error mapping remains open. [Native tests](../tests/periods.rs)
+the Error payload of positive. General correspondence of the Rust byte
+loop and error mapping remains open. [Native tests](../tests/periods.rs)
 also exercise leading zeros at the rule byte limit.
 
 ### Clock selector items

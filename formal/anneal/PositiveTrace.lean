@@ -1,4 +1,5 @@
 import PositiveStep
+import PositiveFinish
 
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Positive.Mir
@@ -12,7 +13,9 @@ abbrev codes (bs : Bytes) := bs.map Fin.val
 /-- The loop model inspects one byte by executing the captured Rust
     step. Only a successful return allows the trace to continue. -/
 inductive Run : Bytes → Nat → Option Nat → Nat → Prop
-  | finish (a : Nat) : Run [] a (if 0 < a then some a else none) 0
+  | finish (a : Nat) {v : Val} :
+      BehaviorV2 Finish.prog (Finish.query a) (.returned ⟨v,⟨[]⟩⟩) →
+      Run [] a (Finish.decode v) 0
   | rejected {b : Fin 256} {bs a} :
       BehaviorV2 Step.prog (Step.query a b) (.returned ⟨.optionVal none,⟨[]⟩⟩) →
       Run (b::bs) a none 1
@@ -24,7 +27,10 @@ inductive Run : Bytes → Nat → Option Nat → Nat → Prop
 theorem traceSound {bs a out steps} (h : Run bs a out steps) (ha : a ≤ upper) :
     scan (codes bs) a = out := by
   induction h with
-  | finish => rfl
+  | finish a run =>
+    have eq := ((Finish.positiveFinish a ha).2 _).mp run
+    cases eq
+    exact (Finish.exactResult a ha).symm
   | @rejected b bs a run =>
     have eq := ((Step.positiveStep a _ ha b.isLt).2 _).mp run
     rw [codes,List.map_cons,scan]
@@ -58,7 +64,10 @@ theorem work {bs a out steps} (h : Run bs a out steps) :
 theorem traceTotal (bs : Bytes) (a : Nat) (ha : a ≤ upper) :
     Trace bs a (scan (codes bs) a) := by
   induction bs generalizing a with
-  | nil => exact ⟨_,.finish a⟩
+  | nil =>
+    change Trace [] a (if 0 < a then some a else none)
+    rw [← Finish.exactResult a ha]
+    exact ⟨0,.finish a (((Finish.positiveFinish a ha).2 _).mpr rfl)⟩
   | cons b bs ih =>
     rw [codes,List.map_cons,scan]
     have ret := (Step.positiveStep a _ ha b.isLt).2

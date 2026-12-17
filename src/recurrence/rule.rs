@@ -73,15 +73,20 @@ fn positive_step(acc: i64, b: u8) -> Option<i64> {
     }
 }
 
+fn positive_finish(acc: i64) -> Option<u32> {
+    if acc == 0 {
+        None
+    } else {
+        Some(acc as u32)
+    }
+}
+
 fn positive(raw: &str) -> Result<u32, Error> {
     let mut acc = 0;
     for b in raw.bytes() {
         acc = positive_step(acc, b).ok_or(Error::Invalid("positive integer"))?;
     }
-    if acc == 0 {
-        return Err(Error::Invalid("positive integer"));
-    }
-    Ok(acc as u32)
+    positive_finish(acc).ok_or(Error::Invalid("positive integer"))
 }
 
 fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
@@ -537,4 +542,15 @@ fn positive_step_domain() {
         None
     };
     assert_eq!(positive_step(acc, b), expected);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn positive_finish_domain() {
+    let acc: i64 = kani::any();
+    kani::assume((0..=2_147_483_647).contains(&acc));
+    assert_eq!(
+        positive_finish(acc).map(i64::from),
+        (acc != 0).then_some(acc)
+    );
 }

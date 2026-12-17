@@ -423,6 +423,7 @@ fn positive_integer() {
         &[
             "recurrence::rule::append_digit",
             "recurrence::rule::positive_step",
+            "recurrence::rule::positive_finish",
         ],
         &[
             "Captured",
@@ -438,11 +439,13 @@ fn positive_integer() {
             "ByteOps",
             "AppendDigit",
             "PositiveStep",
+            "PositiveFinish",
             "PositiveTrace",
         ],
         &[
             "Occura.Positive.Mir.appendDigit",
             "Occura.Positive.Mir.Step.positiveStep",
+            "Occura.Positive.Mir.Finish.positiveFinish",
             "Occura.Positive.Mir.work",
             "Occura.Positive.Mir.traceExact",
             "Occura.Positive.Mir.traceAccepted",
