@@ -3266,3 +3266,63 @@ fn zoned_compilation_orders_errors_and_merges_explicit_images_before_paging() {
         }
     }
 }
+
+#[test]
+fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
+    let seed = t("20000101T000000Z");
+    let target = t("20280101T000000Z");
+    let changes = [Transition {
+        at: target,
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "guard", 0, &changes).unwrap();
+    let threshold = target.unix_seconds() - 3600;
+    let seconds = target.unix_seconds() - seed.unix_seconds();
+    let extra = t("20000101T000010Z");
+    for (freq, interval) in [
+        ("SECONDLY", seconds),
+        ("MINUTELY", seconds / 60),
+        ("HOURLY", seconds / 3600),
+        ("DAILY", seconds / 86400),
+        ("WEEKLY", seconds / 604800),
+        ("MONTHLY", 28 * 12),
+        ("YEARLY", 28),
+    ] {
+        for bound in ["", ";COUNT=2", ";UNTIL=20280101T000000Z"] {
+            let s = Schedule::parse(&format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA{bound}\nRDATE;TZID=Test:20000101T000010")).unwrap();
+            let plan = s
+                .compile_in(
+                    zone,
+                    Policy {
+                        gap: Gap::Error,
+                        overlap: Overlap::Both,
+                    },
+                )
+                .unwrap();
+            for delta in [0, 1] {
+                let window = seed..instant(threshold + delta);
+                // Lookahead tightens the first page's cutoff to the addition.
+                let first = plan
+                    .between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap();
+                assert_eq!(first.items, [seed]);
+                assert_eq!(first.more, Some(seed));
+                let resume = |work| plan.resume(window.clone(), seed, Limits { items: 3, work });
+                assert_eq!(resume(1), Err(Error::BudgetExceeded));
+                if delta == 0 {
+                    assert_eq!(
+                        resume(2),
+                        Ok(Page {
+                            items: vec![extra],
+                            more: None
+                        })
+                    );
+                } else {
+                    // The backward edge of the rejected gap is now relevant.
+                    assert_eq!(resume(2), Err(Error::BudgetExceeded));
+                    assert_eq!(resume(3), Err(Error::MissingTime));
+                }
+            }
+        }
+    }
+}

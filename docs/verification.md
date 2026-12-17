@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 48 core modules and three generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 49 core modules and three generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-473 core theorems, 685 generated theorems and their dependencies through
+476 core theorems, 685 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -561,6 +561,25 @@ A [native test](../tests/audit.rs) swaps a gap and overlap between EXDATE
 and duplicated RDATE across two transitions and all 25 policy pairs. It
 checks compilation error precedence or every item and cursor. General
 correspondence to Rust compilation remains open.
+
+[ZonedHorizon.pages](../formal/ZonedHorizon.lean) gives a sufficient
+expansion length for the whole sequence, including compilation failures.
+Keep periods up to, but excluding, the first clipped period start at or
+after the earlier of the civil domain end and the exclusive UTC window
+end plus the zone's maximum offset. This conservative threshold ignores
+any earlier UNTIL. It is independent of the cursor, page size and budget.
+`sufficient` proves such a stop exists within the civil period count.
+`stable` proves equality of the complete fetch functions for any expansion
+reaching that stop and the full civil expansion. This includes the work
+and error behavior of empty periods after seeking. The theorem assumes
+a civil UNTIL lies before the domain end, when present.
+
+The [native boundary test](../tests/audit.rs) uses a future offset jump,
+a 28-year stride and a single RDATE. After the first page, the client
+changes page size and retries. At cutoff equality the resumed page ends
+with the addition. Moving the endpoint one second later requires one
+more visit and exposes a rejected gap once funded. It covers all seven
+frequencies with COUNT, UTC UNTIL and no bound.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani zoned_page_error -- --ignored
