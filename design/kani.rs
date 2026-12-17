@@ -33,8 +33,8 @@ fn numeric_loop() {
         "{log}"
     );
     for (marker, status) in [
-        ("positive_bytes.loop_invariant_base.", "SUCCESS"),
-        ("positive_bytes.loop_invariant_step.", "SUCCESS"),
+        ("positive_scan.loop_invariant_base.", "SUCCESS"),
+        ("positive_scan.loop_invariant_step.", "SUCCESS"),
         ("assertion failed: raw.len() - i < before", "SUCCESS"),
         ("full input budget", "SATISFIED"),
     ] {

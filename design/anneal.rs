@@ -468,3 +468,22 @@ fn positive_integer() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn positive_slice() {
+    verify(
+        2,
+        &[
+            "recurrence::rule::append_digit",
+            "recurrence::rule::positive_step",
+            "recurrence::rule::positive_finish",
+            "recurrence::rule::positive_scan",
+        ],
+        &["Captured", "ParserFrame", "PositiveSlice"],
+        &[
+            "Occura.Positive.Slice.entry",
+            "Occura.Positive.Slice.firstLength",
+        ],
+    );
+}

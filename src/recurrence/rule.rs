@@ -86,6 +86,10 @@ fn positive(raw: &str) -> Result<u32, Error> {
 }
 
 fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
+    positive_scan(raw).ok_or(Error::Invalid("positive integer"))
+}
+
+fn positive_scan(raw: &[u8]) -> Option<u32> {
     let mut acc = 0;
     let mut i = 0;
     // Only the loop-contract harness tracks a second, widened prefix.
@@ -109,7 +113,7 @@ fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
         let Some(n) = next else {
             #[cfg(all(kani, occura_loop))]
             assert!(expected.is_none());
-            return Err(Error::Invalid("positive integer"));
+            return None;
         };
         acc = n;
         i += 1;
@@ -119,14 +123,11 @@ fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
             assert!(raw.len() - i < before);
         }
     }
-    let answer = positive_finish(acc).ok_or(Error::Invalid("positive integer"));
+    let answer = positive_finish(acc);
     #[cfg(all(kani, occura_loop))]
     {
         assert_eq!(remaining, 0);
-        assert_eq!(
-            answer.as_ref().ok().copied().map(u64::from),
-            (value > 0).then_some(value)
-        );
+        assert_eq!(answer.map(u64::from), (value > 0).then_some(value));
     }
     answer
 }

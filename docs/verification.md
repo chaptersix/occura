@@ -632,6 +632,19 @@ assertions is manual. Anneal profile v2 rejects the borrowed str in
 the Error payload of positive. [Native tests](../tests/periods.rs)
 also exercise leading zeros at the rule byte limit.
 
+The positive_slice capture selects positive_scan, the production
+slice loop returning Option, without the diagnostic wrapper or Kani
+instrumentation. [PositiveSlice](../formal/anneal/PositiveSlice.lean)
+constructs a canonical caller allocation for each list of 0–65,536
+bytes. It proves initialization, bounds, alignment and validity of
+the shared reference, including length zero. Starting from that query,
+firstLength follows the compiled initialization, reborrow and sliceLen
+call to the first comparison. The accumulator and index are zero,
+the measured length equals the input length and memory is unchanged.
+This covers a single live allocation at offset zero. Other layouts,
+the comparison, indexed load, nested calls and loop back edge still
+need a composed MIR proof.
+
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
 
