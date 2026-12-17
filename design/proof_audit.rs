@@ -50,6 +50,7 @@ fn check_proofs() {
         "Resolution",
         "Relevance",
         "Page",
+        "Collector",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
@@ -77,7 +78,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 161);
+    assert!(expected.len() >= 167);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

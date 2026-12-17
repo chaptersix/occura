@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-three core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-four core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-161 named theorems and their dependencies through leanexport to con-ron
+167 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -77,6 +77,16 @@ with duplicates, additions and exclusions. A maximum offset bound also
 suppresses later policy errors. These results assume a correct prefix
 of already materialized hits. Maintaining that prefix in the Rust loop
 and validating offset bounds for each provider remain open.
+
+[Collector](../formal/Collector.lean) proves the bounded insertion
+algorithm yields the same page and continuation as full materialization.
+Every discarded tick has at least the capacity in distinct earlier
+witnesses. Subsequent insertions preserve those witnesses in the full
+set. The proof assumes fixed exclusions, an initial set of additions and
+a stream already restricted to eligible hits. The bounded_fold_collector
+property checks public Rust pages against an independent inverse-clock
+enumeration with random additions and exclusions. Rust correspondence,
+work charging and production of that stream remain open.
 
 ## What we assume from dependencies
 

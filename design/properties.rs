@@ -290,3 +290,59 @@ proptest! {
         prop_assert_eq!(plan.next(lo, 10000), Ok(Next::At(all[skip+1])));
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // RDATEs reach the bounded set first. In a fold, later nominal
+    // rule hits can displace even the first branch of an earlier RDATE.
+    #[test]
+    fn bounded_fold_collector(
+        width in 1i32..7201,
+        step in 1i64..1200,
+        count in 1usize..24,
+        additions in prop::collection::vec(-2i64..32, 1..32),
+        exclusions in prop::collection::vec(-2i64..32, 1..16),
+        lo in -9000i64..5000,
+        span in 1i64..30000,
+        items in 1usize..12,
+    ) {
+        let instant = |n| Instant::from_unix(n).unwrap();
+        let label = |n: i64| instant(n*step).to_string().trim_end_matches('Z').to_owned();
+        let labels = |ns: &[i64]| ns.iter().copied().map(label).collect::<Vec<_>>().join(",");
+        let source = format!(
+            "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={step};COUNT={count}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+            label(-1), labels(&additions), labels(&exclusions));
+        let changes = [Transition { at: instant(0), offset: 0 }];
+        let zone = Zone::new("Test", "1", width, &changes).unwrap();
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        // Enumerate both possible offsets, retaining only valid inverses.
+        let inverse = |n: i64| {
+            let local = n * step;
+            [local-i64::from(width),local].into_iter().filter(move |&u|
+                u + if u < 0 { i64::from(width) } else { 0 } == local)
+        };
+        let removed: Vec<_> = exclusions.into_iter().flat_map(inverse).collect();
+        let mut full: Vec<_> = (-1..).take(count).chain(additions).flat_map(inverse)
+            .filter(|u| (lo..lo+span).contains(u) && !removed.contains(u))
+            .map(instant).collect();
+        full.sort_unstable();
+        full.dedup();
+        let window = instant(lo)..instant(lo+span);
+        let limits = Limits {items, work: 1000};
+        let mut page = plan.between(window.clone(), limits).unwrap();
+        let mut rest = full.as_slice();
+        loop {
+            let (part, tail) = rest.split_at(items.min(rest.len()));
+            prop_assert_eq!(page.items.as_slice(), part);
+            if tail.is_empty() {
+                prop_assert_eq!(page.more, None);
+                break;
+            }
+            prop_assert_eq!(page.more, part.last().copied());
+            page = plan.resume(window.clone(), page.more.unwrap(), limits).unwrap();
+            rest = tail;
+        }
+    }
+}
