@@ -1335,6 +1335,24 @@ fn part_assignment() {
     generated.push_str(&format!(
         "fn assign(mut r: RRule, p: Part) -> RRule {{\n{step}\nr\n}}"
     ));
+    let dispatch = source
+        .split_once("        let p = match name {")
+        .unwrap()
+        .1
+        .split_once("\n        };")
+        .unwrap()
+        .0;
+    generated.push_str(&format!("fn dispatch(name: &str, v: &str, date: bool) -> Result<Part, Error> {{ use Freq::*; let p = match name {{{dispatch} }}; Ok(p) }}"));
+    let lookup = source
+        .split_once("let parts = syntax(text, date)?;")
+        .unwrap()
+        .1
+        .split_once("let mut r = Self {")
+        .unwrap()
+        .0;
+    generated.push_str(&format!(
+        "fn frequency(parts: &[Part]) -> Result<Freq,Error> {{ {lookup} Ok(freq) }}"
+    ));
     std::fs::write(out.join("assign.rs"), generated).unwrap();
     std::fs::copy(
         root.join("part_assignment.rs"),
@@ -1358,6 +1376,13 @@ fn part_assignment() {
         &[
             ("actual == expected", "SUCCESS"),
             ("initial == defaults", "SUCCESS"),
+            ("decoded == requested", "SUCCESS"),
+            ("selected == expected_frequency", "SUCCESS"),
+            ("frequency last", "SATISFIED"),
+            ("missing frequency", "SATISFIED"),
+            ("date seconds", "SATISFIED"),
+            ("two-byte week start", "SATISFIED"),
+            ("valid frequency", "SATISFIED"),
             ("replacement changes state", "SATISFIED"),
             ("frequency already bound", "SATISFIED"),
         ],

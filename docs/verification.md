@@ -550,8 +550,18 @@ postcondition for all 14 variants. It models vectors and source strings
 as opaque 64-bit identities (zero for empty vectors) and Instants as
 signed seconds. Extraction,
 representation and the translation between postconditions are trusted.
-This check does not cover frequency lookup, iteration
-or the compiled parser as a whole.
+The extracted frequency lookup must return the first frequency or the
+missing-FREQ error for every slice of zero to 14 symbolic parts, including
+repeated names. Fourteen covers the entire distinct-name domain before
+semantic validation. The reference scans backwards, overwriting each hit.
+
+The same harness checks the extracted name match on all 14 uppercase
+names plus UNKNOWN, crossed with the seven frequencies, MO, 1 and 1MO
+and both DATE flags. Successful decoder stubs encode numeric limits,
+sign permissions and clock flags as payloads. This checks routing,
+including the WKST length guard on these inputs. It assumes the decoder
+contracts and does not check value forwarding, arbitrary unknown spellings,
+decoder failure propagation, the full assignment loop or parser composition.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
