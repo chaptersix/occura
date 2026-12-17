@@ -180,6 +180,14 @@ mod query {
             offset: width,
         }];
         let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let mut exceptions = std::vec::Vec::with_capacity(2);
+        if omit_first {
+            // Either local label must suppress the shared instant.
+            exceptions.push(if kani::any() { seed } else { seed + d });
+        }
+        if omit_last {
+            exceptions.push(seed + 2 * d);
+        }
         let s = Schedule {
             start: Some(seed),
             basis: Basis::Floating,
@@ -190,22 +198,13 @@ mod query {
                 count: Some(if three { 3 } else { 2 }),
             }),
             additions: std::vec::Vec::new(),
-            exceptions: std::vec::Vec::new(),
+            exceptions,
         };
-        let mut removed = BTreeSet::new();
-        if omit_first {
-            removed.insert(seed);
-        }
-        if omit_last {
-            removed.insert(seed + d);
-        }
-        let plan = Plan {
-            schedule: &s,
-            zone: Some(zone),
-            policy: PRE_TRANSITION,
-            extra: BTreeSet::new(),
-            removed,
-        };
+        let plan = s.compile_in(zone, PRE_TRANSITION).unwrap();
+        assert!(plan.removed.contains(&seed) == omit_first);
+        assert!(plan.removed.contains(&(seed + d)) == omit_last);
+        assert!(plan.removed.len() == usize::from(omit_first) + usize::from(omit_last));
+        assert!(plan.extra.is_empty());
         let window = Instant(seed)..Instant(seed + 3 * d + 1);
         let limits = Limits { items: 1, work };
         let result = if resume {

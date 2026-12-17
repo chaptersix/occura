@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-463 core theorems, 205 generated theorems and their dependencies through
+465 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -428,6 +428,13 @@ requires exactly COUNT visits. The proof derives the three slots from
 the period grid for any representable window [x, x+3d+1) and any
 expansion containing at least three periods.
 
+`compiled_collision` derives the exclusion list from civil labels through
+zone lookup and checks DTSTART before running `gap_collision`. It assumes
+a correct partition index for the single transition and no RDATEs.
+For any list of in-domain EXDATE labels, x is hidden exactly when the
+list contains x or x+d. Only x+2d can suppress the next result x+d.
+The proof uses list membership, so duplicates have no effect on visibility.
+
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani gap_collision -- --ignored
 ```
@@ -436,13 +443,16 @@ The [Kani harness](../design/collector.rs) fixes the transition at civil
 second 86,400 and varies the jump from 1 through 86,399 seconds, the
 missing label, COUNT two or three, exclusions of each of the two possible
 instants, first or resumed page and work budget.
-It uses a prebuilt plan, the Rust grid and collector, and modeled singleton
-products and collections. The removed set is supplied directly.
+It constructs a floating schedule and calls Rust `compile_in` with local
+EXDATE labels. Either label can remove the shared instant. Kani checks
+the exact compiled sets and runs the Rust grid and collector with modeled singleton
+products and collections.
 The expected answers are transcribed manually
 from the model. The [native regression](../tests/audit.rs) also parses
 TZID inputs and checks strict successor and membership at five jump sizes.
 A one-hour jump fixture exercises all four exclusion combinations through
-the parser, zone compiler and both page operations.
+the parser, zone compiler and both page operations, including duplicate
+images and unrelated exclusions.
 
 ### Skipped daily labels and pagination
 

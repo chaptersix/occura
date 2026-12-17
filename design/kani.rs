@@ -870,6 +870,10 @@ fn gap_collision() {
     verify(
         collector("gap_collision"),
         &[
+            ("plan.removed.contains(&seed)", "SUCCESS"),
+            ("plan.removed.contains(&(seed + d))", "SUCCESS"),
+            ("plan.removed.len()", "SUCCESS"),
+            ("plan.extra.is_empty()", "SUCCESS"),
             ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
             ("page.items.0 == hit", "SUCCESS"),
             ("page.more == more", "SUCCESS"),
