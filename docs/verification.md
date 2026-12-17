@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 43 core modules and one generated module with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-419 core theorems, 125 generated theorems and their dependencies through
+422 core theorems, 125 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -484,11 +484,24 @@ plan. These are separate Kani runs. A combined run was stopped during
 symbolic execution without a verdict.
 
 [BudgetQuery.civil_oracle](../formal/BudgetQuery.lean) derives the
-expected outcome from the budgeted loop, relevance observer and isolated
-transition model. It allows arbitrary positive widths satisfying the
-civil bounds and any suffix with guards after the queried label. It
-assumes one preloaded addition, a singleton first period at the query
-lower bound and no exclusions.
+decision table from the budgeted loop and an isolated transition.
+[Ranked.floating_query](../formal/Ranked.lean) supplies its inputs from
+a plain floating SECONDLY rule with unit interval. It proves the zone
+table is accepted, establishes the partition lookup contract, resolves
+the seed and explicit addition, and derives the seek index and period
+stream. The first candidate equals the query lower bound. Each later
+period starts strictly after that label, so neither choice of UNTIL
+allows a second visit. The query starts one second after the cursor.
+
+`Ranked.floating_denotation` connects the same decision table to full
+expansion through the civil horizon, with the exact work threshold and
+first observable error. The Lean results allow either direction between
+zero offset and a positive offset below one day. The seed precedes the
+transition by at least one second and is at least one offset width from
+the start of the era. The query lower bound lies inside the affected
+interval and two widths after the transition must still fit in the era.
+There is one addition and no exclusion. The in-crate Kani checks use
+the narrower day-zero inputs described above.
 
 The [Rust audit](../design/proof_audit.rs) calls the [same oracle](../src/recurrence/civil_oracle.rs)
 as the Kani harness. It writes `design/target/proofs/CivilCertificate.lean`

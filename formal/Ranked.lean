@@ -888,4 +888,168 @@ theorem clock_query (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stri
         exact eq]
   repeat' first | rfl | omega | split
 
+/-- Unit SECONDLY seek starts exactly at the lower bound, and every
+    subsequent visit is guarded by a strictly later label. -/
+theorem secondly_suffix (base : Rule) (wk x : Int) (positions : base.positions = [])
+    (lo : 0 ≤ base.seed) (after : base.seed ≤ x) (high : x < 315537897600) :
+    let s := simple .secondly wk
+    let k := Seek.index s base.seed 1 x
+    let n := horizon base.seed 1
+    ∃ tail, Seek.suffix s base 1 k n = ⟨x,some x⟩ :: tail ∧
+      ∀ v ∈ tail, x < v.guardTick := by
+  intro s k n
+  have hit : base.seed + k = x := by
+    simp [k,Seek.index,s,simple]
+    omega
+  have liveK : k < n := (live _ _ (by decide : (0 : Int) < 1) _).mpr (by simp [tick,hit,high])
+  let rest := List.range' (k+1) (n-k-1)
+  have indices : (List.range n).drop k = k :: rest := by
+    rw [List.range_eq_range',List.drop_range']
+    simp only [Nat.mul_one,Nat.zero_add]
+    rw [show n-k = (n-k-1)+1 by omega,List.range'_succ]
+  have starts (i : Nat) : max 0 (bounds s base.seed 1 i).1 = base.seed + i := by
+    unfold bounds
+    cases Civil.civil (base.seed/86400) with
+    | mk y date =>
+      obtain ⟨m,d⟩ := date
+      simp [s,simple]
+      omega
+  unfold Seek.suffix
+  have eq := slot_visits .secondly wk 1 base (by decide) (by decide) positions lo ((List.range n).drop k)
+    (fun _ h => List.mem_range.mp (List.mem_of_mem_drop h))
+  change visits s base 1 _ = _ at eq
+  rw [eq,indices]
+  simp only [slots,List.map_cons,width,tick,Int.mul_one]
+  simp only [show simple .secondly wk = s from rfl,starts,hit]
+  refine ⟨_,rfl,?_⟩
+  · intro v hv
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hv
+    obtain ⟨j,_,rfl⟩ := List.mem_range'.mp hi
+    simp only
+    omega
+
+open ZoneTable
+
+/-- Compile the explicit local addition, compute the offset extrema and
+    derive the post-seek input of the floating SECONDLY oracle. -/
+theorem floating_query (fold included : Bool) (mode w : Nat) (seed t delta x : Int)
+    (valid : mode ≤ 4) (start : delta ≤ seed) (prior : seed < t)
+    (inside : t ≤ x) (before : x < t+delta) (small : delta < 86400)
+    (high : t+delta+delta < 315537897600) :
+    let p := civilMode mode
+    let a := if fold then delta else 0
+    let b := if fold then 0 else delta
+    let cs : List Change := [⟨t,b⟩]
+    let images := policyImages p.1 p.2 a cs
+    let last := if included then x else x-1
+    let base : Rule := ⟨seed,[],[],.civil last,images,images (t+delta+b),[]⟩
+    let s := simple .secondly 0
+    let idx := fun l => if t ≤ l-86400 then 1 else 0
+    let c := { policyContext p.1 p.2 base a cs idx x 315537897600 1 with
+      civilStop := last+1
+      observe := fun hi l => civilCheck (indexedObserve p.1 p.2 x hi l a cs (idx l)) }
+    let k := Seek.index s seed 1 (x + (extrema a a cs).1)
+    let ss := Seek.suffix s base 1 k (horizon seed 1)
+    accepted true a cs ∧ (∀ l, partition cs l (idx l)) ∧
+      0 ≤ seed-a ∧ seed-a < 315537897600 ∧
+      localScan p.1 p.2 seed a cs = .ok [seed-a] ∧
+      localScan p.1 p.2 (t+delta+b) a cs = .ok [t+delta] ∧
+      preload c ss (machineQuota base) (extras c c.stop base.additions) [] w =
+        civilOracle fold included mode w t delta x := by
+  intro p a b cs images last base s idx c k ss
+  have pos : 0 < delta := by omega
+  have old : 0 ≤ a ∧ a ≤ delta := by unfold a; split <;> omega
+  have new : 0 ≤ b ∧ b ≤ delta := by unfold b; split <;> omega
+  have ext : extrema a a cs = (0,delta) := by
+    cases fold <;> simp [a,b,cs,extrema] <;> omega
+  have begin : localScan p.1 p.2 seed a cs = .ok [seed-a] := by
+    simp [cs,localScan,Resolution.resolve,show ¬ t + max a b ≤ seed by omega,
+      show seed-a < t by omega,show seed-b < t by omega]
+  have add : localScan p.1 p.2 (t+delta+b) a cs = .ok [t+delta] := by
+    simp [cs,localScan,show t + max a b ≤ t+delta+b by omega]
+  have part (l : Int) : partition cs l (idx l) := by
+    constructor
+    · simp [cs,idx]; split <;> omega
+    intro j d h
+    cases j with
+    | zero => simp [cs] at h; subst d; simp [idx]; split <;> omega
+    | succ j => simp [cs] at h
+  refine ⟨by simp [accepted,cs,separated,extrema]; omega,part,by omega,by omega,begin,add,?_⟩
+  have initial : extras c c.stop base.additions = [t+delta] := by
+    have single : base.additions = [t+delta] := by
+      change policyImages p.1 p.2 a cs _ = _
+      rw [policyImages,add]
+    rw [single]
+    change ((materialize [] [t+delta] []).filter (Query.window x 315537897600)).take 1 = _
+    rw [show materialize [] [t+delta] [] = [t+delta] by simp [materialize,distinct]]
+    simp [Query.window,show x ≤ t+delta by omega,show t+delta < 315537897600 by omega]
+  have bound : last+1 = if included then x+1 else x := by unfold last; split <;> omega
+  have key : k = Seek.index s seed 1 x := by simp [k,ext]
+  have low : 0 ≤ base.seed := by change 0 ≤ seed; omega
+  have after : base.seed ≤ x := by change seed ≤ x; omega
+  obtain ⟨tail,head,later⟩ := secondly_suffix base 0 x rfl low after (by omega)
+  have stream : ss = ⟨x,some x⟩ :: tail := by unfold ss; rw [key]; exact head
+  rw [initial,stream]
+  have known := civil_oracle fold included mode w seed t delta x tail later valid start prior
+    inside before (by omega)
+  have obs (hi : Int) : indexedObserve p.1 p.2 x hi x a cs (idx x) =
+      Relevance.observe p.1 p.2 x hi t a b x := by
+    rw [indexed_table _ _ _ _ _ _ _ _ (part x)]
+    simp [table,cs,show ¬ t ≤ x-86400 by omega]
+  dsimp only at known
+  change preload c _ 9223372036854775807 _ _ _ = _
+  rw [← known]
+  unfold c policyContext literalContext
+  rw [bound,ext]
+  cases w with
+  | zero => rfl
+  | succ w =>
+    have stop (d : Context) (n u : Nat) (kept : List Int)
+        (h : d.civilStop = if included then x+1 else x) :
+        loop d tail n kept u = .done kept := by
+      apply civil_tail
+      intro v hv
+      have := later v hv
+      rw [h]; split <;> omega
+    simp only [preload,List.nil_append,loop,obs,stop,active,cutoff]
+    all_goals rfl
+
+/-- Connect the finite decision table to full expansion and first-error
+    search for the same one-transition schedule and strict successor. -/
+theorem floating_denotation (fold included : Bool) (mode w : Nat) (seed t delta x : Int)
+    (valid : mode ≤ 4) (start : delta ≤ seed) (prior : seed < t)
+    (inside : t ≤ x) (before : x < t+delta) (small : delta < 86400)
+    (high : t+delta+delta < 315537897600) :
+    let p := civilMode mode
+    let a := if fold then delta else 0
+    let b := if fold then 0 else delta
+    let cs : List Change := [⟨t,b⟩]
+    let images := policyImages p.1 p.2 a cs
+    let last := if included then x else x-1
+    let base : Rule := ⟨seed,[],[],.civil last,images,images (t+delta+b),[]⟩
+    let s := simple .secondly 0
+    let idx := fun l => if t ≤ l-86400 then 1 else 0
+    let c := { policyContext p.1 p.2 base a cs idx x 315537897600 1 with
+      civilStop := last+1
+      observe := fun hi l => civilCheck (indexedObserve p.1 p.2 x hi l a cs (idx l)) }
+    let k := Seek.index s seed 1 (x + (extrema a a cs).1)
+    let ss := Seek.suffix s base 1 k (horizon seed 1)
+    let r := expand s base 1 (horizon seed 1)
+    let init := extras c 315537897600 r.additions
+    let fault := FirstError.search c (r.additions.filter (Query.window x 315537897600))
+      ss (machineQuota r) [] 0
+    civilOracle fold included mode w t delta x =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter (Query.window x 315537897600)).take 1) := by
+  intro p a b cs images last base s idx c k ss r init fault
+  obtain ⟨built,part,_,_,_,_,eq⟩ :=
+    floating_query fold included mode w seed t delta x valid start prior inside before small high
+  have low : 0 ≤ base.seed := by change 0 ≤ seed; omega
+  have upper : base.seed < 315537897600 := by change seed < 315537897600; omega
+  rw [← eq]
+  exact Seek.civil_policy s base 1 last (horizon seed 1) w low upper (by decide) rfl
+    p.1 p.2 a cs idx built part rfl x 315537897600 1 (by decide)
+
 end Occura.Ranked
