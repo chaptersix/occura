@@ -387,6 +387,21 @@ conversion, lookahead removal and cursor selection for both entry points.
 The window starts at zero and ends after the larger symbolic timestamp.
 These checks assume the Kani translation, stubs and solver. They leave
 collector execution and conversion of larger result sets open.
+
+`query_point_outcomes` checks the Rust `next` and `matches` wrappers with
+a plain SECONDLY rule or no rule, independently varying whether the plan
+has explicit additions. A stub supplies an empty result, any one hit in
+the requested interval, or a budget, range, gap or overlap error. It records
+the range, capacity and work and rejects a second call. The check covers
+the known-empty shortcut, exhaustion, successful conversion and error
+propagation. It does not establish which response the collector produces.
+The two-entry set model holds at most one hit here.
+
+Kani 0.68.0 reported allocation layout and deallocation failures when
+dropping the synthetic schedule, which contains only empty vectors and
+strings. The cause remains unresolved. The harness uses `ManuallyDrop`
+for that fixture to isolate the borrowed query operations. This excludes
+owner destruction from the claim. Production ownership is unchanged.
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
 

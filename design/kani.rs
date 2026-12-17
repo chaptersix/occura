@@ -573,6 +573,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "matches_offset_seed_last"
                     | "page_minute"
                     | "page_conversion_success"
+                    | "point_outcomes"
                     | "matches_filtered"
                     | "compile_filtered"
                     | "compile_minute"
@@ -1608,6 +1609,35 @@ fn query_page_conversion() {
             ("resume trims lookahead", "SATISFIED"),
             ("exact fit", "SATISFIED"),
             ("empty largest page", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_point_outcomes() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "point_outcomes",
+        &[
+            ("previous == -1 && cap == 1", "SUCCESS"),
+            ("answer == Ok(Next::KnownEmpty)", "SUCCESS"),
+            ("LOWER.load(Relaxed) == -1", "SUCCESS"),
+            ("answer == expected", "SUCCESS"),
+            ("found == response.map", "SUCCESS"),
+            ("LOWER.load(Relaxed) == x", "SUCCESS"),
+            ("UPPER.load(Relaxed) == if next", "SUCCESS"),
+            ("WORK.load(Relaxed) == work", "SUCCESS"),
+            ("empty bypasses budget", "SATISFIED"),
+            ("rule exhausted at end", "SATISFIED"),
+            ("explicit exhausted", "SATISFIED"),
+            ("last hit", "SATISFIED"),
+            ("forward overlap", "SATISFIED"),
+            ("match first tick", "SATISFIED"),
+            ("forward gap", "SATISFIED"),
+            ("forward range error", "SATISFIED"),
+            ("forward budget", "SATISFIED"),
         ],
     );
 }

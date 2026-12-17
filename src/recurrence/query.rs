@@ -1004,3 +1004,119 @@ mod page_conversion {
         kani::cover!(len == 0 && items == 65536, "empty largest page");
     }
 }
+
+// The point collector can return only zero or one hit. Supply its
+// response independently of whether a plan has explicit additions.
+#[cfg(all(kani, occura_small_set))]
+mod point_conversion {
+    use super::*;
+    use crate::recurrence::{rule::Freq, RRule};
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    static LOWER: AtomicI64 = AtomicI64::new(-1);
+    static UPPER: AtomicI64 = AtomicI64::new(-1);
+    static WORK: AtomicUsize = AtomicUsize::new(0);
+    static REPLY: AtomicI64 = AtomicI64::new(0);
+
+    impl Plan<'_> {
+        fn point_reply(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            work: usize,
+        ) -> Result<BTreeSet<i64>, Error> {
+            let previous = LOWER.swap(lo, Relaxed);
+            assert!(previous == -1 && cap == 1);
+            UPPER.store(hi, Relaxed);
+            WORK.store(work, Relaxed);
+            let mut hits = BTreeSet::new();
+            match REPLY.load(Relaxed) {
+                -4 => return Err(Error::RepeatedTime),
+                -3 => return Err(Error::MissingTime),
+                -2 => return Err(Error::OutOfRange),
+                -1 => return Err(Error::BudgetExceeded),
+                0 => (),
+                n => {
+                    assert!(lo <= n - 1 && n - 1 < hi);
+                    hits.insert(n - 1);
+                }
+            }
+            Ok(hits)
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(Plan::collect, Plan::point_reply)]
+    #[kani::unwind(5)]
+    fn point_outcomes() {
+        let rule: bool = kani::any();
+        let (x, reply, work): (i64, i64, usize) = kani::any();
+        let (next, add): (bool, bool) = kani::any();
+        kani::assume(0 <= x && x < END);
+        kani::assume(-4 <= reply && reply <= END);
+        kani::assume(reply <= 0 || if next { reply - 1 > x } else { reply - 1 == x });
+        REPLY.store(reply, Relaxed);
+        // The API borrows this allocation-free fixture. Kani reports
+        // deallocation failures in its destructor, outside the query.
+        // Keep the owner alive for the full harness without testing Drop.
+        let schedule = core::mem::ManuallyDrop::new(if rule {
+            Schedule {
+                start: Some(0),
+                rule: Some(RRule::plain_grid(Freq::Secondly, 1, 0)),
+                ..Schedule::default()
+            }
+        } else {
+            Schedule::default()
+        });
+        let mut extra = BTreeSet::new();
+        if add {
+            extra.insert(0);
+        }
+        let p = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let response = match reply {
+            -4 => Err(Error::RepeatedTime),
+            -3 => Err(Error::MissingTime),
+            -2 => Err(Error::OutOfRange),
+            -1 => Err(Error::BudgetExceeded),
+            0 => Ok(None),
+            n => Ok(Some(Instant(n - 1))),
+        };
+        if next {
+            let answer = p.next(Instant(x), work);
+            if !rule && !add {
+                assert!(answer == Ok(Next::KnownEmpty));
+                assert!(LOWER.load(Relaxed) == -1);
+                kani::cover!(reply == -1, "empty bypasses budget");
+            } else {
+                let expected = response.map(|hit| hit.map_or(Next::Exhausted, Next::At));
+                assert!(answer == expected);
+                kani::cover!(
+                    rule && !add && x == END - 1 && reply == 0,
+                    "rule exhausted at end"
+                );
+                kani::cover!(!rule && add && reply == 0, "explicit exhausted");
+                kani::cover!(rule && reply == END, "last hit");
+                kani::cover!(rule && reply == -4, "forward overlap");
+            }
+        } else {
+            let found = p.matches(Instant(x), work);
+            assert!(found == response.map(|hit| hit.is_some()));
+            kani::cover!(rule && reply == 1, "match first tick");
+            kani::cover!(rule && reply == -3, "forward gap");
+            kani::cover!(rule && reply == -2, "forward range error");
+            kani::cover!(rule && reply == -1, "forward budget");
+        }
+        if !next || rule || add {
+            assert!(LOWER.load(Relaxed) == x + i64::from(next));
+            assert!(UPPER.load(Relaxed) == if next { END } else { x + 1 });
+            assert!(WORK.load(Relaxed) == work);
+        }
+    }
+}
