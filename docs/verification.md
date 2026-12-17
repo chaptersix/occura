@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-one core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-143 named theorems and their dependencies through leanexport to con-ron
+150 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -49,6 +49,17 @@ exhaustion. The proof allows nonmonotonic images and collisions. It assumes
 successful resolution and complete period inputs. Establishing a sufficient
 horizon, validating the parser mapping, resolving errors, handling budgets
 and proving the Rust collector agrees remain separate obligations.
+
+[Resolution](../formal/Resolution.lean) defines independent gap and fold
+policies for an isolated transition. It checks literal inverse membership,
+the pre-transition offset choice, both error conditions, strict ordering
+and the two-hit limit. Given a sequence of relevant nominal candidates,
+the first resolution error propagates exactly when the successful prefix
+has consumed fewer counts than the quota. For a successful sequence the
+result equals the flattened counted groups from Denotation. This leaves
+query-specific error relevance, range errors, table lookup and the Rust
+implementation open. The [two-transition test](../tests/audit.rs) checks
+how a skipped gap and an exclusion affect a subsequent fold error.
 
 ## What we assume from dependencies
 

@@ -194,3 +194,42 @@ fn unix_input_matches_widened_arithmetic() {
         }
     }
 }
+
+#[test]
+fn gap_policy_determines_whether_count_reaches_fold_error() {
+    let changes = [
+        Transition {
+            at: t("20250102T020000Z"),
+            offset: 1800,
+        },
+        Transition {
+            at: t("20250104T020000Z"),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let s = Schedule::parse(
+        "DTSTART;TZID=Test:20250101T021500\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;TZID=Test:20250103T021500",
+    )
+    .unwrap();
+    // January 3 consumes quota even though EXDATE hides it. Only a skipped
+    // January 2 leaves room for January 4's repeated local time.
+    for (gap, expected) in [
+        (Gap::Skip, Err(Error::RepeatedTime)),
+        (Gap::ShiftForward, Ok(Next::Exhausted)),
+        (Gap::ShiftBackward, Ok(Next::Exhausted)),
+        (Gap::Transition, Ok(Next::Exhausted)),
+        (Gap::Error, Err(Error::MissingTime)),
+    ] {
+        let p = s
+            .compile_in(
+                zone,
+                Policy {
+                    gap,
+                    overlap: Overlap::Error,
+                },
+            )
+            .unwrap();
+        assert_eq!(p.next(t("20250103T120000Z"), 100), expected, "{gap:?}");
+    }
+}

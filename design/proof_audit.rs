@@ -47,6 +47,7 @@ fn check_proofs() {
         "ClockSelector",
         "ClockList",
         "Transitions",
+        "Resolution",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
@@ -74,7 +75,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 143);
+    assert!(expected.len() >= 150);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
