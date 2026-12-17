@@ -653,3 +653,72 @@ fn recur_part_order_and_cardinality() {
         }
     }
 }
+
+#[test]
+fn recur_selector_combinations_preserve_diagnostic_order() {
+    // Every presence mask for the ten independent parts below. BYDAY
+    // has three states, including a numeric weekday behind a plain one.
+    let fields = [
+        "COUNT=1",
+        "UNTIL=20250101T000000Z",
+        "BYMONTH=1",
+        "BYMONTHDAY=-1",
+        "BYYEARDAY=-1",
+        "BYWEEKNO=-1",
+        "BYHOUR=0",
+        "BYMINUTE=0",
+        "BYSECOND=0",
+        "BYSETPOS=-1",
+    ];
+    for freq in [
+        "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    ] {
+        let frequency = format!("FREQ={freq}");
+        for mask in 0..1usize << fields.len() {
+            for weekday in [None, Some("BYDAY=MO"), Some("BYDAY=MO,-1TU")] {
+                let mut parts = vec![frequency.as_str()];
+                for (i, field) in fields.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        parts.push(*field);
+                    }
+                }
+                parts.extend(weekday);
+                let has = |name: &str| {
+                    parts
+                        .iter()
+                        .any(|part| part.split_once('=').unwrap().0 == name)
+                };
+                let numeric = weekday == Some("BYDAY=MO,-1TU");
+                let another = parts
+                    .iter()
+                    .any(|p| p.starts_with("BY") && !p.starts_with("BYSETPOS="));
+                let reason = if has("COUNT") && has("UNTIL") {
+                    Some("COUNT with UNTIL")
+                } else if has("BYMONTHDAY") && freq == "WEEKLY" {
+                    Some("weekly BYMONTHDAY")
+                } else if numeric && (has("BYWEEKNO") || !matches!(freq, "MONTHLY" | "YEARLY")) {
+                    Some("ordinal BYDAY")
+                } else if has("BYWEEKNO") && freq != "YEARLY" {
+                    Some("BYWEEKNO requires YEARLY")
+                } else if has("BYYEARDAY") && matches!(freq, "DAILY" | "WEEKLY" | "MONTHLY") {
+                    Some("BYYEARDAY frequency")
+                } else if has("BYSETPOS") && !another {
+                    Some("BYSETPOS requires another BY part")
+                } else {
+                    None
+                };
+                for _ in 0..2 {
+                    let source = parts.join(";");
+                    match (reason, RRule::parse(&source)) {
+                        (None, Ok(rule)) => assert_eq!(rule.source(), source),
+                        (Some(expected), Err(Error::Invalid(actual))) => {
+                            assert_eq!(actual, expected, "{source}")
+                        }
+                        (_, actual) => panic!("{source}: expected {reason:?}, got {actual:?}"),
+                    }
+                    parts.reverse();
+                }
+            }
+        }
+    }
+}

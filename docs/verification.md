@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 52 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-488 core theorems, 785 generated theorems and their dependencies through
+491 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -320,6 +320,34 @@ Parsing, compilation, general period generation, longer streams, general zones,
 general page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
+### RRULE part combinations
+
+[RuleShape](../formal/RuleShape.lean) proves that the ordered checks
+accept exactly the frequency and selector combinations permitted by the
+[RFC 5545 §3.3.10 applicability rules](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10).
+It assumes a frequency, unique parts and valid field values. It includes
+COUNT versus UNTIL, the ordinal BYDAY restriction and the BYSETPOS
+dependency. The first diagnostic among simultaneous violations is an
+Occura choice. DATE clock erasure and synchronization occur later.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani rule_shape -- --ignored
+cargo test --locked --test periods recur_selector_combinations
+```
+
+The [Kani runner](../design/kani.rs) extracts the frequency enum, final
+checks from `RRule::parse_for` and `plain` from the current Rust source.
+The [harness](../design/rule_shape.rs) checks acceptance against the
+positive applicability conditions for all frequencies, ten independent
+presence flags and zero through two arbitrary weekday entries. The other
+lists use empty or singleton slices because these checks only inspect
+emptiness. The list representation, presence encoding, extraction and
+translation of the Lean predicate into assertions are trusted. Kani
+checks acceptance and the plain-rule predicate. The [native test](../tests/periods.rs)
+checks exact diagnostics and source retention on 21,504 combinations in
+two part orders. These checks leave general parsing and arbitrary-length
+Rust weekday scans open.
 
 ### Explicit zoned dates without a rule
 

@@ -886,3 +886,54 @@ fn gap_collision() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn rule_shape() {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = root.join("target/rule_shape");
+    std::fs::create_dir_all(&out).unwrap();
+    let source = std::fs::read_to_string(root.join("../src/recurrence/rule.rs")).unwrap();
+    let freq = source
+        .find("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub(super) enum Freq")
+        .unwrap();
+    let end = source.find("use Freq::*;").unwrap();
+    std::fs::write(
+        out.join("frequency.rs"),
+        format!("mod rule {{ {} }}\nuse rule::Freq;", &source[freq..end]),
+    )
+    .unwrap();
+    let start = source.find("        for p in parts {").unwrap();
+    let end = source.find("    // Period alignment").unwrap();
+    let (_, checks) = source[start..end].split_once("\n        }\n").unwrap();
+    let (body, plain) = checks.split_once("    pub(super) fn plain").unwrap();
+    let generated = format!(
+        "fn checks(r: RRule<'_>) -> Result<RRule<'_>,Error> {{ let freq = r.freq; {body} impl RRule<'_> {{ fn plain{plain} }}"
+    );
+    std::fs::write(out.join("checks.rs"), generated).unwrap();
+    std::fs::copy(root.join("rule_shape.rs"), out.join("rule_shape.rs")).unwrap();
+    let run = Command::new("kani")
+        .current_dir(out)
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "rule_shape.rs",
+            "--harness",
+            "rule_shape",
+            "--solver",
+            "cadical",
+        ])
+        .output()
+        .unwrap();
+    verify(
+        run,
+        &[
+            ("r.plain() == !any_by", "SUCCESS"),
+            ("accepted == allowed", "SUCCESS"),
+            ("position in numbered week", "SATISFIED"),
+            ("subdaily year day", "SATISFIED"),
+            ("second weekday ordinal", "SATISFIED"),
+            ("lone position", "SATISFIED"),
+        ],
+    );
+}
