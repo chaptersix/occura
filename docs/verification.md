@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles forty-one core modules with
+The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-287 named theorems and their dependencies through leanexport to con-ron
+296 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -181,7 +181,7 @@ resulting suffix to budgeted evaluation from a valid seed with a positive
 interval and no COUNT. It assumes successful observation, valid projection
 bounds and a silent civil suffix. The theorem uses a finite expansion
 and the remaining budget after additions. Rust iterator correspondence,
-ranked starts and error behavior remain open.
+ranked Rust starts and error behavior remain open.
 
 `Seek.first_probe` and `Seek.next_probe` bound the initial index product,
 base addition, period width and subsequent probe after any live period
@@ -482,9 +482,21 @@ against [these laws](../formal/anneal/GridSeek.lean). For a seed within
 the civil domain, a lower bound through its exclusive end and a positive
 stride up to 2,147,483,647 weeks in seconds, the captured helper terminates
 with the unique rank. Its decoded answer satisfies grid_prefix and the
-finite-window existence test. Proving that the caller meets these bounds,
-that each period supplies exactly one such hit and that the collector
-uses the rank correctly remains open.
+finite-window existence test. Rust caller composition remains open.
+
+[Ranked](../formal/Ranked.lean) derives the singleton candidate of each
+plain SECONDLY through WEEKLY period from the selector model. For a
+finite prefix whose nominal hits all lie in the civil domain,
+`expanded_query` proves that starting at the ceiling index and deducting
+that rank from COUNT yields the same capped result as full evaluation
+when funded. It proves the budget threshold for the suffix after addition
+charges, including when the rank exceeds COUNT or the prefix length.
+The assumptions include UTC identity resolution and the counted observer
+that hides hits at or above the dynamic cutoff. A terminal partial week
+whose nominal hit lies past the supported era, the actual Rust iterator
+and the caller’s machine arithmetic remain outside this theorem.
+[Public query tests](../tests/audit.rs) check all five frequencies with
+a skipped exclusion, a visible removal and an addition duplicating a hit.
 
 For a counted seek, skip_counted proves that a prefix with no observed
 hits can be replaced by its exact count of nonempty resolved groups.

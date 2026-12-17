@@ -731,3 +731,40 @@ fn month_seek_clamps_only_the_search_key() {
         assert_eq!(plan.next(t("99991231T233000Z"), 1), Ok(Next::Exhausted));
     }
 }
+
+#[test]
+fn ranked_count_skips_history_but_charges_exclusions_and_duplicate_additions() {
+    let seed = t("20240229T174253Z");
+    for (freq, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |i: i64| instant(seed.unix_seconds() + i * 3 * width);
+        let source = format!(
+            "DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL=3;COUNT=43;WKST=SU\nEXDATE:{},{}\nRDATE:{},{}",
+            at(10), at(40), at(41), at(44)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        // The skipped 40 groups include an exclusion. The window costs
+        // two additions and three visits, including a duplicate and a removal.
+        for work in 0..=6 {
+            let result = plan.between(at(40)..at(45), Limits { items: 2, work });
+            let expected = if work < 5 {
+                Err(Error::BudgetExceeded)
+            } else {
+                Ok(Page {
+                    items: vec![at(41), at(42)],
+                    more: Some(at(42)),
+                })
+            };
+            assert_eq!(result, expected, "{freq} work={work}");
+        }
+        assert_eq!(plan.matches(at(43), 0), Ok(false), "{freq}");
+        assert_eq!(plan.next(at(42), 1), Ok(Next::At(at(44))), "{freq}");
+        assert_eq!(plan.next(at(44), 0), Ok(Next::Exhausted), "{freq}");
+    }
+}
