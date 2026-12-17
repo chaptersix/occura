@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles seven core modules with
+The [Rust audit](../design/proof_audit.rs) compiles eight core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-60 named theorems and their dependencies through leanexport to con-ron
+63 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -166,6 +166,27 @@ certificate remain outside these claims. The joint replay accepted 5,225
 declarations. Its Captured.lean had SHA-256
 `f92ff2b23a0b7d8f9bc5f489de95c848aab312b0aae1abb343329bab6f48086a`.
 
+### January day index
+
+The pinned extractor rejects the core i64 div_euclid call. For nonpositive
+years the Rust calculation uses truncation on the year and subtracts one
+across the three leap terms. [January.lean](../formal/January.lean) proves
+this expression equals Series.jan for every integer year and bounds the
+intermediate results within i64 for every i32 input.
+[Wide.lean](../formal/anneal/Wide.lean) proves the Anneal signed i64
+division result for positive divisors up to 400. It also proves checked
+addition, subtraction and multiplication return the exact result and a
+clear overflow flag whenever the operands and result fit in i64.
+[JanOps.lean](../formal/anneal/JanOps.lean) composes those results for
+all nine arithmetic operations for every i32 year, assuming the correct
+branch selects the dividend and correction.
+
+[JanRun.lean](../formal/anneal/JanRun.lean) checks the captured Profile v2
+entry by reduction with 110 steps of fuel at i32::MIN, zero, 1970, 10000
+and i32::MAX. It compares the returned scalar and empty memory to the
+reference result. Universal execution and safety of the captured entry
+remain open.
+
 ### Reproduce the optional checks
 
 Use a scratch checkout of [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
@@ -199,9 +220,10 @@ cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored
 ```
 
 The [Rust tests](../design/anneal.rs) capture selected functions from the
-working tree with overflow checks, no feature flags, optimization level zero
+working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
-selection. Each run builds fresh Captured and Gregorian modules,
+selection. Only the January capture enables the recurrence feature. The
+other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
 The Profile v1 Captured.lean had SHA-256

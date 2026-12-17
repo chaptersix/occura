@@ -64,6 +64,22 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         .unwrap()
         .as_nanos();
     let out = dir.join(format!("capture-{stamp}"));
+    let mut flags = Vec::new();
+    let recurrence = selected.iter().any(|s| s.starts_with("recurrence::"));
+    if recurrence {
+        flags.extend(["--cfg", r#"feature="recurrence""#]);
+        for file in [
+            "src/recurrence/calendar.rs",
+            "src/recurrence/mod.rs",
+            "src/recurrence/period.rs",
+            "src/recurrence/query.rs",
+            "src/recurrence/resolution.rs",
+            "src/recurrence/rule.rs",
+            "src/recurrence/zone.rs",
+        ] {
+            flags.extend(["--source-file", file]);
+        }
+    }
     assert!(
         !out.exists(),
         "capture directory already exists: {}",
@@ -95,6 +111,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
                 "2021",
                 "--overflow-checks",
             ])
+            .args(flags)
             .args(selected.iter().flat_map(|name| ["--select", *name])),
     );
     let data: serde_json::Value =
@@ -110,6 +127,14 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     }
     assert!(data["unsupported"].as_array().unwrap().is_empty());
     assert_eq!(data["configuration"]["overflow_checks"], true);
+    assert_eq!(data["configuration"]["target"], "x86_64-unknown-linux-gnu");
+    assert_eq!(data["configuration"]["opt_level"], 0);
+    let cfg = if recurrence {
+        serde_json::json!([r#"feature="recurrence""#])
+    } else {
+        serde_json::json!([])
+    };
+    assert_eq!(data["configuration"]["cfg"], cfg);
     assert_eq!(data["program"]["mir_profile_version"], profile);
 
     let formal = root.join("formal");
@@ -118,12 +143,13 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" => formal.join(format!("{name}.lean")),
+            "Gregorian" | "Series" | "Civil" | "January" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
             .current_dir(&formal)
             .env("LEAN_PATH", &path)
+            .arg("-j1")
             .arg("-DwarningAsError=true")
             .arg("-R")
             .arg(source.parent().unwrap())
@@ -134,10 +160,13 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     }
     for theorem in theorems {
         assert!(
-            reports.lines().any(|line| line
-                == format!(
-                    "'{theorem}' depends on axioms: [propext, Classical.choice, Quot.sound]"
-                )),
+            reports.lines().any(
+                |line| line == format!("'{theorem}' depends on axioms: [propext]")
+                    || line
+                        == format!(
+                        "'{theorem}' depends on axioms: [propext, Classical.choice, Quot.sound]"
+                    )
+            ),
             "{reports}"
         );
     }
@@ -165,4 +194,15 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn january_samples() {
+    verify(
+        2,
+        &["recurrence::calendar::jan"],
+        &["Captured", "Series", "January", "Wide", "JanOps", "JanRun"],
+        &["Occura.Wide.january", "Occura.JanRun.samples"],
+    );
 }

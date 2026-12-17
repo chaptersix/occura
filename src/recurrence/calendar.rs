@@ -5,7 +5,12 @@ use core::{fmt, str::FromStr};
 pub(super) const DAY: i64 = 86400;
 pub(super) const fn jan(y: i32) -> i64 {
     let n = y as i64 - 1;
-    365 * n + n.div_euclid(4) - n.div_euclid(100) + n.div_euclid(400)
+    // For y <= 0 and positive d, trunc(y / d) - 1 = floor((y - 1) / d).
+    // The three leap terms need a net correction of -1. Using ordinary
+    // division keeps this calculation in the supported Anneal MIR subset.
+    let k = if y > 0 { n } else { y as i64 };
+    let adjust = if y > 0 { 0 } else { 1 };
+    365 * n + k / 4 - k / 100 + k / 400 - adjust
 }
 pub(super) const END: i64 = jan(10000) * DAY;
 const EPOCH: i64 = jan(1970) * DAY;
@@ -116,4 +121,16 @@ pub(super) fn parse_date(s: &str) -> Result<i64, Error> {
         return Err(Error::Invalid("expected YYYYMMDD"));
     }
     parse_local(&alloc::format!("{s}T000000"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn january_matches_floor_division() {
+        for year in (-10000..=10000).chain([i32::MIN, i32::MIN + 1, i32::MAX]) {
+            let n = i64::from(year) - 1;
+            let expected = 365 * n + n.div_euclid(4) - n.div_euclid(100) + n.div_euclid(400);
+            assert_eq!(super::jan(year), expected, "year {year}");
+        }
+    }
 }
