@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 55 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 56 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-542 core theorems, 785 generated theorems and their dependencies through
+548 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -205,6 +205,29 @@ inspection. Token extraction, part dispatch and the translation of the
 oracle to Lean remain manual. Public parser tests exercise all six parts,
 including omitted weekday ordinals, signed zero, padding and malformed
 lists. They do not establish arbitrary list parsing correspondence.
+
+### Weekday tokens
+
+[WeekdayToken](../formal/WeekdayToken.lean) proves that splitting off
+the final two uppercase bytes accepts precisely a weekday name with an
+optional signed ordinal under §3.3.10. A stored zero represents only an
+omitted ordinal. Every explicit rank has magnitude 1–53. The proof
+discharges `DateSelection.validKeys` for any weekday table whose entries
+originate in successful decodes, regardless of order or duplication.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani weekday_token -- --ignored
+cargo test --locked --lib weekday_name_dispatch
+```
+
+Kani checks the production weekday decoder on all ASCII strings of length
+zero through six, including the first length beyond the grammar. The
+oracle matches numeric byte pairs and reuses the separately checked
+`number` helper for nonempty prefixes. It compares rejection and returned
+keys. The link to Lean is manual. Native parser tests exercise all 2,704
+ASCII letter pairs, including mixed case, and check ordinal handling for
+BYDAY and rejection for WKST. The uppercase conversion and construction
+of arbitrary lists from submitted text remain outside the proof.
 
 ### Selector normalization
 

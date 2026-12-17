@@ -555,6 +555,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "product_block"
                     | "month_intersection"
                     | "selector_token"
+                    | "weekday_token"
                     | "year_ordinal_scope"
                     | "subday_product"
                     | "collector_filtered"
@@ -1275,6 +1276,23 @@ fn selector_token() {
             ("positive week", "SATISFIED"),
             ("unsigned month", "SATISFIED"),
             ("padded ordinal", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn weekday_token() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "weekday_token",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("plain Monday", "SATISFIED"),
+            ("reverse Sunday", "SATISFIED"),
+            ("signed Thursday", "SATISFIED"),
+            ("explicit zero", "SATISFIED"),
         ],
     );
 }

@@ -1239,3 +1239,88 @@ fn selector_token() {
     );
     kani::cover!(sign && len == 4 && actual == Some(-1), "padded ordinal");
 }
+
+// syntax() has already validated ASCII and uppercased the input. Reuse
+// the separately checked numeric parser only for a nonempty prefix.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(12)]
+fn weekday_token() {
+    let bytes: [u8; 6] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len = usize::from(kani::any::<u8>());
+    kani::assume(len <= 6);
+    let text = chars[..len].as_str();
+    let expected = match &bytes[..len] {
+        [prefix @ .., a, b] => {
+            let code = match (*a, *b) {
+                (77, 79) => Some(0),
+                (84, 85) => Some(1),
+                (87, 69) => Some(2),
+                (84, 72) => Some(3),
+                (70, 82) => Some(4),
+                (83, 65) => Some(5),
+                (83, 85) => Some(6),
+                _ => None,
+            };
+            let rank = if prefix.is_empty() {
+                Some(0)
+            } else {
+                number(chars[..prefix.len()].as_str(), 53, true).ok()
+            };
+            rank.zip(code)
+        }
+        _ => None,
+    };
+    let actual = weekday(text).ok();
+    assert!(actual == expected);
+    kani::cover!(actual == Some((0, 0)), "plain Monday");
+    kani::cover!(actual == Some((-53, 6)), "reverse Sunday");
+    kani::cover!(actual == Some((53, 3)) && len == 5, "signed Thursday");
+    kani::cover!(text == "0MO" && actual.is_none(), "explicit zero");
+}
+
+#[test]
+fn weekday_name_dispatch() {
+    // Include all four ASCII case combinations and every other letter pair.
+    for a in b'A'..=b'Z' {
+        for b in b'A'..=b'Z' {
+            let names = [*b"MO", *b"TU", *b"WE", *b"TH", *b"FR", *b"SA", *b"SU"];
+            let expected = names.iter().position(|&name| name == [a, b]);
+            for first in [a, a.to_ascii_lowercase()] {
+                for second in [b, b.to_ascii_lowercase()] {
+                    let name = alloc::format!("{}{}", char::from(first), char::from(second));
+                    let text = alloc::format!("freq=yearly;byday={name};wkst={name}");
+                    let parsed = RRule::parse(&text);
+                    if let Some(day) = expected {
+                        let rule = parsed.unwrap();
+                        assert_eq!(rule.source(), text);
+                        assert_eq!(rule.wkst, day as i8);
+                        assert_eq!(rule.weekdays, [(0, day as i8)]);
+                        for (prefix, rank) in [("+01", 1), ("-53", -53)] {
+                            let value = alloc::format!("{prefix}{name}");
+                            let rule =
+                                RRule::parse(&alloc::format!("FREQ=YEARLY;BYDAY={value}")).unwrap();
+                            assert_eq!(rule.weekdays, [(rank, day as i8)]);
+                            assert!(matches!(
+                                RRule::parse(&alloc::format!("FREQ=YEARLY;WKST={value}")),
+                                Err(Error::Invalid(_))
+                            ));
+                        }
+                        for prefix in ["0", "+00", "-0", "54", "-54", "001"] {
+                            let text = alloc::format!("FREQ=YEARLY;BYDAY={prefix}{name}");
+                            assert!(matches!(RRule::parse(&text), Err(Error::Invalid(_))));
+                        }
+                    } else {
+                        assert!(matches!(parsed, Err(Error::Invalid(_))));
+                        let text = alloc::format!("FREQ=YEARLY;WKST={name}");
+                        assert!(matches!(RRule::parse(&text), Err(Error::Invalid(_))));
+                    }
+                }
+            }
+        }
+    }
+}

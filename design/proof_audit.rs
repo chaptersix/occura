@@ -405,6 +405,7 @@ fn check_proofs() {
         "BasicUTC",
         "Positive",
         "SelectorToken",
+        "WeekdayToken",
         "ClockSelector",
         "ClockList",
         "Transitions",
@@ -484,7 +485,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1327);
+    assert!(expected.len() >= 1333);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
