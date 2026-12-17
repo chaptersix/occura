@@ -3130,3 +3130,50 @@ fn new_york_gap_exclusion_removes_both_images_without_refilling_count() {
         assert_eq!(page.more, None);
     }
 }
+
+#[test]
+fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
+    let changes = [Transition {
+        at: instant(0),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+    let shared = instant(900);
+    let last = instant(4500);
+    let window = shared..instant(12000);
+    for count in [2, 3] {
+        for (suffix, visible) in [
+            ("", vec![shared, last]),
+            ("\nEXDATE;TZID=Test:19700101T011500", vec![last]),
+            ("\nEXDATE;TZID=Test:19700101T021500", vec![shared]),
+            ("\nEXDATE;TZID=Test:19700101T001500,19700101T021500", vec![]),
+        ] {
+            let schedule = Schedule::parse(&format!(
+                "DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=SECONDLY;INTERVAL=3600;COUNT={count}{suffix}"
+            )).unwrap();
+            let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+            for after in [None, Some(shared)] {
+                let query = |work| {
+                    let limits = Limits { items: 1, work };
+                    match after {
+                        None => plan.between(window.clone(), limits),
+                        Some(cursor) => plan.resume(window.clone(), cursor, limits),
+                    }
+                };
+                let mut expected = visible.iter().copied().filter(|&t| {
+                    (count == 3 || t != last) && after.is_none_or(|cursor| t > cursor)
+                });
+                let first = expected.next();
+                let more = expected.next().and(first);
+                assert_eq!(query(count - 1), Err(Error::BudgetExceeded));
+                assert_eq!(
+                    query(count),
+                    Ok(Page {
+                        items: first.into_iter().collect(),
+                        more
+                    })
+                );
+            }
+        }
+    }
+}

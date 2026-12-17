@@ -877,6 +877,8 @@ fn gap_collision() {
             ("after duplicate", "SATISFIED"),
             ("collision lookahead", "SATISFIED"),
             ("duplicate spent count", "SATISFIED"),
+            ("excluded collision", "SATISFIED"),
+            ("excluded all", "SATISFIED"),
         ],
     );
 }

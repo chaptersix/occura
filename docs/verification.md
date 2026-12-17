@@ -419,8 +419,11 @@ interface separately.
 forward jump from offset zero to d seconds. The secondly rule has
 INTERVAL=d. With the pre-transition interpretation, the first label x
 and its successor x+d both map to instant x. They spend two units of
-COUNT before deduplication. With COUNT two, a one-item page ends at x.
-With COUNT three it has a cursor and resuming yields x+d. Either call
+COUNT before deduplication. With COUNT two and no exclusions, a one-item page ends at x.
+With COUNT three and no exclusions it has a cursor and resuming yields x+d.
+An arbitrary exclusion list can remove either or both instants. The
+cursor appears only when both survive on the first call. Excluding x
+removes both copies without restoring quota. Either call
 requires exactly COUNT visits. The proof derives the three slots from
 the period grid for any representable window [x, x+3d+1) and any
 expansion containing at least three periods.
@@ -431,11 +434,15 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani gap_collision 
 
 The [Kani harness](../design/collector.rs) fixes the transition at civil
 second 86,400 and varies the jump from 1 through 86,399 seconds, the
-missing label, COUNT two or three, first or resumed page and work budget.
+missing label, COUNT two or three, exclusions of each of the two possible
+instants, first or resumed page and work budget.
 It uses a prebuilt plan, the Rust grid and collector, and modeled singleton
-products and collections. The expected answers are transcribed manually
+products and collections. The removed set is supplied directly.
+The expected answers are transcribed manually
 from the model. The [native regression](../tests/audit.rs) also parses
 TZID inputs and checks strict successor and membership at five jump sizes.
+A one-hour jump fixture exercises all four exclusion combinations through
+the parser, zone compiler and both page operations.
 
 ### Skipped daily labels and pagination
 

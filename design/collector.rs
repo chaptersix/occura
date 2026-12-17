@@ -170,6 +170,8 @@ mod query {
         let work: usize = kani::any();
         let resume: bool = kani::any();
         let three: bool = kani::any();
+        let omit_first: bool = kani::any();
+        let omit_last: bool = kani::any();
         let d = i64::from(width);
         kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
         let seed = 86400 + clock;
@@ -190,12 +192,19 @@ mod query {
             additions: std::vec::Vec::new(),
             exceptions: std::vec::Vec::new(),
         };
+        let mut removed = BTreeSet::new();
+        if omit_first {
+            removed.insert(seed);
+        }
+        if omit_last {
+            removed.insert(seed + d);
+        }
         let plan = Plan {
             schedule: &s,
             zone: Some(zone),
             policy: PRE_TRANSITION,
             extra: BTreeSet::new(),
-            removed: BTreeSet::new(),
+            removed,
         };
         let window = Instant(seed)..Instant(seed + 3 * d + 1);
         let limits = Limits { items: 1, work };
@@ -210,23 +219,26 @@ mod query {
             kani::cover!(resume && three && work == 2, "collision shortfall");
         } else {
             let page = result.unwrap();
-            let hit = if resume {
-                three.then_some(Instant(seed + d))
+            let visible = three && !omit_last;
+            let hit = if resume || omit_first {
+                visible.then_some(Instant(seed + d))
             } else {
                 Some(Instant(seed))
             };
-            let more = (!resume && three).then_some(Instant(seed));
+            let more = (!resume && !omit_first && visible).then_some(Instant(seed));
             assert!(page.items.0 == hit && page.items.1.is_none());
             assert!(page.more == more);
             kani::cover!(
-                resume && three && work == 3 && clock == d - 1,
+                resume && visible && work == 3 && clock == d - 1,
                 "after duplicate"
             );
             kani::cover!(
-                !resume && three && work == 3 && clock == 0,
+                !resume && more.is_some() && work == 3 && clock == 0,
                 "collision lookahead"
             );
             kani::cover!(resume && !three && work == 2, "duplicate spent count");
+            kani::cover!(!resume && omit_first && visible, "excluded collision");
+            kani::cover!(!resume && omit_first && three && omit_last, "excluded all");
         }
     }
     #[cfg(collector_daily_clock)]

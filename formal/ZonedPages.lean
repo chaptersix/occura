@@ -533,19 +533,20 @@ theorem daily_gap (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w : 
   refine ⟨_,rfl,?_⟩
   cases resume <;> cases two <;> rfl
 
-def collisionContext (resume : Bool) (t d clock : Int) : Context :=
+def collisionContext (excluded : List Int) (resume : Bool) (t d clock : Int) : Context :=
   let x := t+clock
-  ⟨x,315537897600,d,x+(if resume then 1 else 0),x+3*d+1,2,[],
+  ⟨x,315537897600,d,x+(if resume then 1 else 0),x+3*d+1,2,excluded,
     fun upper l => civilCheck (Relevance.observe .forward .earlier (-2^63) upper t 0 d l)⟩
 
 /-- A shifted gap label and the next valid label spend separate quota
     units even though their images coincide. -/
-theorem collision_work (resume three : Bool) (t d clock : Int) (w : Nat)
+theorem collision_work (excluded : List Int) (resume three : Bool) (t d clock : Int) (w : Nat)
     (low : 0 ≤ t) (start : 0 ≤ clock) (inside : clock < d)
     (high : t+clock+3*d+1 < 315537897600) (tail : List Slot) :
     let x := t+clock
-    let c := collisionContext resume t d clock
-    let hits := (if resume then [] else [x]) ++ (if three then [x+d] else [])
+    let c := collisionContext excluded resume t d clock
+    let hits := (if resume || excluded.contains x then [] else [x]) ++
+      (if three && !excluded.contains (x+d) then [x+d] else [])
     loop c (⟨x,some x⟩ :: ⟨x+d,some (x+d)⟩ ::
       ⟨x+d+d,some (x+d+d)⟩ :: tail) (if three then 3 else 2) [] w =
       if w < (if three then 3 else 2) then .budget else .done hits := by
@@ -554,7 +555,7 @@ theorem collision_work (resume three : Bool) (t d clock : Int) (w : Nat)
   have s : c.seed = x := rfl
   have endAt : c.stop = hi := rfl
   have cap : c.cap = 2 := rfl
-  have exc : c.excluded = [] := rfl
+  have exc : c.excluded = excluded := rfl
   have halt (kept : List Int) (work : Nat) : loop c tail 0 kept work = .done kept := by
     cases tail <;> simp [loop]
   have shifted : c.observe hi x = .ok (true,[x]) := by
@@ -577,29 +578,40 @@ theorem collision_work (resume three : Bool) (t d clock : Int) (w : Nat)
     simp; split <;> omega
   have live (u : Int) (h : u ≤ x+d+d) : active c hi u = true := by
     simp [active,show c.civilStop = 315537897600 from rfl,show c.maxOffset = d from rfl]; omega
-  have single (z : Int) : Collector.insert 2 [] [] z = [z] := by
-    simp [Collector.insert,materialize,distinct]
-  have dup : Collector.insert 2 [] [x] x = [x] := by
-    simp [Collector.insert,materialize,distinct]
-  cases resume <;> cases three <;>
+  have add (z : Int) : Collector.insert 2 excluded [] z =
+      if excluded.contains z then [] else [z] := by
+    cases h : excluded.contains z <;> simp [-List.contains_eq_mem,Collector.insert,materialize,distinct,h]
+  have dup : Collector.insert 2 excluded [x] x =
+      if excluded.contains x then [] else [x] := by
+    cases h : excluded.contains x <;> simp [-List.contains_eq_mem,Collector.insert,materialize,distinct,h]
+  have later (h : excluded.contains x = false) :
+      Collector.insert 2 excluded [x] (x+d) =
+      if excluded.contains (x+d) then [x] else [x,x+d] := by
+    cases k : excluded.contains (x+d)
+    · have p := append_later x (x+d) (by omega)
+      simpa [-List.contains_eq_mem,Collector.insert,materialize,h,k] using p
+    · simp [-List.contains_eq_mem,Collector.insert,materialize,h,k,distinct]
+  cases resume <;> cases three <;> cases a : excluded.contains x <;> cases b : excluded.contains (x+d) <;>
     match w with
     | 0 | 1 | 2 | _+3 =>
-      simp [hits,loop,cutoff,s,endAt,cap,exc,shifted,normal x (by omega) (by omega),
-        normal (x+d) (by omega) (by omega),first,keep,insertBatch,single,dup,
-        append_later x (x+d) (by omega),halt,show ¬ x+d < x by omega,show ¬ x+d+d < x by omega,
+      simp [-List.contains_eq_mem,b,hits,loop,cutoff,s,endAt,cap,exc,shifted,normal x (by omega) (by omega),
+        normal (x+d) (by omega) (by omega),first,keep,insertBatch,add,dup,a,
+        later,halt,show ¬ x+d < x by omega,show ¬ x+d+d < x by omega,
         live x (by omega),live (x+d) (by omega),live (x+d+d) (by omega)] <;> try omega
 
-theorem gap_collision (base : Rule) (wk t d clock : Int) (resume three : Bool) (n w : Nat)
+theorem gap_collision (excluded : List Int) (base : Rule) (wk t d clock : Int) (resume three : Bool) (n w : Nat)
     (enough : 3 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
     (low : 0 ≤ t) (start : 0 ≤ clock) (inside : clock < d)
     (high : t+clock+3*d+1 < 315537897600) :
-    let c := collisionContext resume t d clock
+    let c := collisionContext excluded resume t d clock
     let ss := visits (Ranked.simple .secondly wk) base d (List.range n)
     let result := loop c ss (if three then 3 else 2) [] w
     if w < (if three then 3 else 2) then result = .budget else ∃ hits, result = .done hits ∧
       Query.finish 1 hits =
-        (if resume then (if three then [base.seed+d] else []) else [base.seed],
-         if !resume && three then some base.seed else none) := by
+        (if resume || excluded.contains base.seed then
+           (if three && !excluded.contains (base.seed+d) then [base.seed+d] else []) else [base.seed],
+         if !resume && !excluded.contains base.seed && three && !excluded.contains (base.seed+d) then
+           some base.seed else none) := by
   intro c ss result
   let s := Ranked.simple .secondly wk
   have ticks (i : Nat) : max 0 (bounds s base.seed d i).1 = base.seed + i*d := by
@@ -624,7 +636,7 @@ theorem gap_collision (base : Rule) (wk t d clock : Int) (resume three : Bool) (
   unfold result ss
   rw [← splitAt,visits,List.flatMap_append,← visits,← visits,show List.range 3 = [0,1,2] by decide,
     first,seed]
-  have answer := collision_work resume three t d clock w low start inside high
+  have answer := collision_work excluded resume three t d clock w low start inside high
     (visits s base d ((List.range n).drop 3))
   dsimp only at answer
   unfold c
@@ -634,6 +646,7 @@ theorem gap_collision (base : Rule) (wk t d clock : Int) (resume three : Bool) (
   · rw [ite_eq_left short,ite_eq_left short]
   rw [ite_eq_right short,ite_eq_right short]
   refine ⟨_,rfl,?_⟩
-  cases resume <;> cases three <;> rfl
+  cases resume <;> cases three <;> cases a : excluded.contains (t+clock) <;>
+    cases b : excluded.contains (t+clock+d) <;> rfl
 
 end Occura.ZonedPages
