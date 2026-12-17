@@ -5,6 +5,9 @@ published alpha predates this work. The [engine contract](engine.md) defines
 the input domain. A row can have tests and a proof about its mathematics
 while Rust correspondence remains open.
 
+Entries linking to `formal/anneal` describe the [frozen experiment](verification.md#anneal-snapshot).
+They do not track changes to the current Rust implementation in CI.
+
 | Behavior | Implementation and evidence | Machine-checked scope |
 |---|---|---|
 | Gregorian leap years | [Rust cycle and boundaries](../tests/gregorian.rs) | [Gregorian](../formal/Gregorian.lean) proves the integer and Int32 models for every input. [Anneal](../formal/anneal/LeapUnit.lean) proves safety and the exact result for all i32 inputs to the captured Rust function. |

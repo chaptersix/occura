@@ -1,5 +1,30 @@
 # Verification report
 
+## Anneal snapshot
+
+The Anneal experiment is frozen at `e4a1b27` on `archive/anneal-experiment`.
+All Anneal results in this report and the conformance matrix describe
+individual captures made during the experiment. The snapshot preserves
+the sources and replay instructions. It does not certify that every proof
+was rerun together at that commit. CI checks the core Lean model.
+Anneal and Kani are manual checks.
+
+The most useful examples to revisit are the three public Gregorian
+functions and the Unix conversion helpers. Some captures share dependencies
+with internal helpers, so the archive retains the complete proof tree.
+The proofs concern selected MIR on a pinned nightly with optimization
+disabled. A symbolic interpretation of selected blocks, such as policy
+dispatch, has a narrower scope than a full function execution theorem.
+Neither establishes correctness of a native release binary.
+
+Keep production code independent of extractor limitations. A refactor can
+retire a capture without preserving its old control flow. To claim current
+coverage, rerun the relevant capture and record the source revision,
+toolchain, theorem and assumptions. Reassess broader use when optimized
+call graphs can be checked and replayed routinely.
+
+## Core model checks
+
 With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repository root.
 
 ```sh
