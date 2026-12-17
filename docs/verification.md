@@ -112,9 +112,8 @@ accepted spelling by the tick's decoded fields, exact decimal widths
 and allowed letter cases. The other outcomes distinguish an absent UTC
 suffix, invalid syntax or fields, and an unsupported leap second. This
 specification takes natural numbers as byte codes and covers all list
-lengths. The pinned Anneal extractor rejects the closure passed to
-Iterator::all in parse_local's byte check. Full correspondence between
-this model and the Rust parser remains open.
+lengths. The captured decimal and separator proofs below cover part of
+the parser. Full correspondence with the Rust parser remains open.
 
 [MonthSum.lean](../formal/MonthSum.lean) proves that the forward scan
 starting at January needs exactly one lookup per preceding month. Eleven
@@ -290,6 +289,28 @@ back to that date. The inverse uses the model encoder. Rust parsing,
 formatting, out-of-domain calls and native struct layout remain outside
 this claim.
 
+### Decimal pairs and DATE-TIME syntax
+
+[DecimalUnit.lean](../formal/anneal/DecimalUnit.lean) proves the unique
+normal return of decimal_pair on all 65,536 byte pairs with empty caller
+memory. [DecimalEntry](../formal/anneal/DecimalEntry.lean) follows input
+packing and [DecimalGuard](../formal/anneal/DecimalGuard.lean) checks the
+four ASCII bounds. A non-digit in either position returns None. For two
+digits, [DecimalValue](../formal/anneal/DecimalValue.lean) checks the
+subtractions, multiplication by ten and addition against BasicUTC.pair.
+[DecimalOps](../formal/anneal/DecimalOps.lean) proves the byte decoding
+and overflow facts used by these steps.
+
+The pinned extractor rejected the earlier iterator closure, unsized slice
+dereference and From conversion. The current local_fields helper takes
+a fixed array and uses widening casts. [FieldEntry](../formal/anneal/FieldEntry.lean)
+proves the captured branch for every 15-byte input. Only T and t in the
+ninth position enter the decimal path. Every other separator yields the
+unique normal return None. The Lean proof has yet to follow the seven
+nested decimal calls, the four-digit year calculation and field assembly.
+The outer slice conversion, semantic validation and error mapping also
+remain outside these captured proofs.
+
 ### Days preceding a month
 
 [PrefixUnit.lean](../formal/anneal/PrefixUnit.lean) proves the unique normal
@@ -356,7 +377,15 @@ wrapper with the numeric theorem in Lean remains open.
 
 ### Bounded DATE-TIME parser check
 
-The same cargo kani command runs unix_epoch_time_fields with an unwind
+The same cargo kani command runs local_grammar with an unwind bound of
+16 and unwinding assertions enabled. It checks the actual local_fields
+helper on an arbitrary 15-byte array. The harness checks all six numeric
+fields against their decimal weights and rejects malformed syntax.
+The domain includes non-UTF-8 bytes. The check ends before interpreting
+field values as dates or times. The assertions are a manual translation
+of the grammar and share the Kani trust boundary above.
+
+The unix_epoch_time_fields harness runs with an unwind
 bound of 20 and unwinding assertions enabled. It varies all six ASCII
 digits in 19700101THHMMSSZ independently and both letter cases at each
 separator. Each digit is constrained to 0–9. The Kani-only harness uses
@@ -404,7 +433,7 @@ name = "Trusted"
 name = "Anneal"
 ```
 
-Run `lake build Anneal.MirWp.Execution Anneal.MirWp.V2StepShield` there. Then run this from Occura's root.
+Run `lake build Anneal.MirWp.Execution Anneal.MirWp.V2StepShield Anneal.MirWp.ProofErgonomics` there. Then run this from Occura's root.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored --nocapture
@@ -413,8 +442,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored
 The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
-selection. The date, preceding-month and Unix captures enable the recurrence feature. The
-other captures enable no features. Each run builds fresh Lean modules,
+selection. Captures of recurrence functions enable the recurrence feature.
+The other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
 The Profile v1 Captured.lean had SHA-256

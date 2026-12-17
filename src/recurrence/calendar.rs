@@ -74,21 +74,38 @@ impl fmt::Display for Instant {
         )
     }
 }
-pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
-    if s.len() != 15
-        || !s.bytes().enumerate().all(|(i, c)| {
-            if i == 8 {
-                matches!(c, b'T' | b't')
-            } else {
-                c.is_ascii_digit()
-            }
-        })
-    {
-        return Err(Error::Invalid("expected YYYYMMDDTHHMMSS"));
+
+fn decimal_pair(a: u8, b: u8) -> Option<u8> {
+    match (a, b) {
+        (b'0'..=b'9', b'0'..=b'9') => Some(10 * (a - b'0') + (b - b'0')),
+        _ => None,
     }
-    let num = |a, b| s[a..b].parse::<u8>().unwrap();
-    let (y, m, d) = (s[..4].parse::<i32>().unwrap(), num(4, 6), num(6, 8));
-    let (h, min, sec) = (num(9, 11), num(11, 13), num(13, 15));
+}
+
+// Basic DATE-TIME without a UTC suffix. Recognize all fields before
+// interpreting any of them, including the leap-second diagnostic.
+fn local_fields(bytes: [u8; 15]) -> Option<(i32, u8, u8, u8, u8, u8)> {
+    let [y0, y1, y2, y3, m0, m1, d0, d1, b'T' | b't', h0, h1, i0, i1, s0, s1] = bytes else {
+        return None;
+    };
+    let year = 100 * decimal_pair(y0, y1)? as i32 + decimal_pair(y2, y3)? as i32;
+    Some((
+        year,
+        decimal_pair(m0, m1)?,
+        decimal_pair(d0, d1)?,
+        decimal_pair(h0, h1)?,
+        decimal_pair(i0, i1)?,
+        decimal_pair(s0, s1)?,
+    ))
+}
+
+pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
+    let (y, m, d, h, min, sec) = s
+        .as_bytes()
+        .try_into()
+        .ok()
+        .and_then(local_fields)
+        .ok_or(Error::Invalid("expected YYYYMMDDTHHMMSS"))?;
     if sec == 60 {
         return Err(Error::Unsupported("leap second"));
     }
@@ -149,6 +166,23 @@ mod verification;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decimal_pair_covers_all_byte_values() {
+        let mut accepted = 0;
+        for a in 0..=u8::MAX {
+            for b in 0..=u8::MAX {
+                let expected = (a.is_ascii_digit() && b.is_ascii_digit()).then(|| {
+                    let bytes = [a, b];
+                    core::str::from_utf8(&bytes).unwrap().parse::<u8>().unwrap()
+                });
+                let actual = super::decimal_pair(a, b);
+                assert_eq!(actual, expected, "{a} {b}");
+                accepted += usize::from(actual.is_some());
+            }
+        }
+        assert_eq!(accepted, 100);
+    }
+
     #[test]
     fn preceding_months_match_gregorian_table() {
         let common = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];

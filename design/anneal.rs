@@ -145,9 +145,8 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum" => {
-                formal.join(format!("{name}.lean"))
-            }
+            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum"
+            | "DateTime" | "BasicUTC" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -166,6 +165,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         assert!(
             reports.lines().any(
                 |line| line == format!("'{theorem}' depends on axioms: [propext]")
+                    || line == format!("'{theorem}' depends on axioms: [propext, Quot.sound]")
                     || line
                         == format!(
                         "'{theorem}' depends on axioms: [propext, Classical.choice, Quot.sound]"
@@ -322,5 +322,37 @@ fn preceding_months() {
             "PrefixUnit",
         ],
         &["Occura.Prefix.daysBeforeMonth"],
+    );
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn decimal_pair_and_field_entry() {
+    verify(
+        2,
+        &[
+            "recurrence::calendar::decimal_pair",
+            "recurrence::calendar::local_fields",
+        ],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "DateTime",
+            "BasicUTC",
+            "DecimalOps",
+            "DecimalEntry",
+            "DecimalGuard",
+            "DecimalValue",
+            "DecimalUnit",
+            "FieldEntry",
+        ],
+        &[
+            "Occura.Decimal.decimalPair",
+            "Occura.Field.dispatch",
+            "Occura.Field.badSeparator",
+        ],
     );
 }

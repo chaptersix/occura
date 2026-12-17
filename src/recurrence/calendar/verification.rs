@@ -62,3 +62,33 @@ fn malformed_utc_ascii() {
         assert!(matches!(result, Err(Error::Unsupported(_))));
     }
 }
+
+// Compare the byte parser with the field positions and decimal weights in
+// BasicUTC.lexical. No UTF-8, digit, case or calendar validity assumptions.
+#[kani::proof]
+#[kani::unwind(16)]
+fn local_grammar() {
+    let bytes: [u8; 15] = kani::any();
+    let result = super::local_fields(bytes);
+    for (i, b) in bytes.into_iter().enumerate() {
+        let valid = if i == 8 {
+            b == 84 || b == 116
+        } else {
+            (48..=57).contains(&b)
+        };
+        if !valid {
+            assert!(result.is_none());
+            return;
+        }
+    }
+    let digit = |i: usize| i32::from(bytes[i]) - 48;
+    let year = 1000 * digit(0) + 100 * digit(1) + 10 * digit(2) + digit(3);
+    let pair = |i| 10 * digit(i) + digit(i + 1);
+    let (y, m, d, h, min, sec) = result.unwrap();
+    assert_eq!(y, year);
+    assert_eq!(i32::from(m), pair(4));
+    assert_eq!(i32::from(d), pair(6));
+    assert_eq!(i32::from(h), pair(9));
+    assert_eq!(i32::from(min), pair(11));
+    assert_eq!(i32::from(sec), pair(13));
+}
