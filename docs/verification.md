@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 75 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-679 core theorems, 909 generated theorems and their dependencies through
+682 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -439,8 +439,19 @@ including a cursor between hits, and for invalid sizes and reversed ranges.
 Cursor rejection takes precedence over size errors. A successful request
 for 65,536 items allows 65,537 collector entries. The [native test](../tests/audit.rs)
 `ranked_public_window_guards_precede_work` covers conflicting errors,
-an empty suffix and lookahead near the last civil second. Linking these
-Lean definitions to the compiled Rust guards remains open.
+an empty suffix and lookahead near the last civil second.
+
+`RankedWindow.decoded_sequence` keeps the original range fixed across
+public calls on decoded plain UTC rules from SECONDLY through WEEKLY.
+For an ordered range, an absent or valid initial cursor and page sizes
+from 1 through 65,536, each returned cursor remains in range and advances
+past the previous cursor. Budget failures preserve the cursor. A finite
+sequence completes exactly when the funded requests cover the remaining
+hits, including a funded call for an empty suffix. The concatenated pages
+then equal the reference suffix. The native test
+`ranked_retry_recomputes_quota_after_explicit_cursor` follows the returned
+cursors through repeated failures and size changes for COUNT and UNTIL.
+Linking the model to the compiled Rust guards and collector remains open.
 
 The separate [collector harness](../design/collector.rs) includes the
 production query, timezone and policy sources unchanged in a standalone

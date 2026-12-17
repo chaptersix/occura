@@ -3703,6 +3703,20 @@ fn ranked_retry_recomputes_quota_after_explicit_cursor() {
             // Two additions and three visits, including the excluded hit.
             let retry = |work| plan.resume(window.clone(), cursor, Limits { items: 3, work });
             assert_eq!(retry(4), Err(Error::BudgetExceeded), "{input}");
+            // Retry with a different capacity, then follow only cursors
+            // returned by the engine, always using the original window.
+            let mut page = first;
+            let mut seen = page.items;
+            for items in [1, 1, 65536] {
+                let last = page.more.unwrap();
+                let resume = |work| plan.resume(window.clone(), last, Limits { items, work });
+                assert_eq!(resume(0), Err(Error::BudgetExceeded), "{input}");
+                page = resume(20).unwrap();
+                assert!(page.items[0] > last, "{input}");
+                seen.extend(page.items);
+            }
+            assert_eq!(page.more, None, "{input}");
+            assert_eq!(seen, [at(2), cursor, at(4), at(5), at(7)], "{input}");
             assert_eq!(
                 retry(5),
                 Ok(Page {
