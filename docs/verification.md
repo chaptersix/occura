@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 71 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-648 core theorems, 909 generated theorems and their dependencies through
+650 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1772,8 +1772,10 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_
 #### Calendar traversal from parsed rules
 
 [CalendarTraversal](../formal/CalendarTraversal.lean) combines period
-selection, prepared iteration and the first missing period for MONTHLY
-and YEARLY. COUNT starts at zero. Uncounted rules seek with the minimum
+selection, prepared iteration and the first missing period for all seven
+frequencies on the general traversal path. COUNT starts at zero on this
+path. Plain fixed UTC schedules use [ranked traversal](#pagination-after-a-ranked-seek)
+with separate work accounting. Uncounted general rules seek with the minimum
 zone offset, and a UTC UNTIL earlier than the window suppresses rule
 visits while preserving eligible additions. The dispatch theorem proves
 the prepared visit stream equals the zoned model's stream. A sufficient
@@ -1792,9 +1794,13 @@ The [Rust test](../tests/audit.rs) compares unbounded, UTC UNTIL and
 COUNT rules with the same six rule hits near year 9999. An exclusion
 removes the first hit in the window. An addition lies beyond the last
 rule hit. Each query runs at and one below its predicted cost.
+A second matrix compares plain fixed rules to equivalent filtered rules
+with an excluded fourth hit. It checks the distinct work costs of
+arithmetic rank and prefix replay from SECONDLY through WEEKLY.
 
 ```sh
 cargo test --locked --test audit calendar_history_and_seek_at_exact_page_budgets
+cargo test --locked --test audit fixed_
 ```
 
 #### Last calendar period
@@ -2655,14 +2661,20 @@ width and stride across SECONDLY through WEEKLY, every valid interval,
 every week start and every supported seed. `fixed_period_edges` checks
 the existence and clipped endpoints of a period against widened arithmetic
 for arbitrary fixed grids in the declared ranges. The harness admits ranks
-through 315,537,897,601 whose elapsed seconds are at most the exclusive
-civil end plus two strides. It checks partial weeks at both ends and
-requires a reachable rank beyond the maximum COUNT.
+through 315,537,984,001 whose elapsed seconds are at most the exclusive
+civil end plus one day and two strides. It checks partial weeks at both ends and
+requires witnesses beyond the maximum COUNT and beyond the civil era.
+A positive minimum zone offset can place a SECONDLY seek thousands of
+seconds past the era. The native test `fixed_zone_seek_past_era_costs_no_work`
+checks the last supported hit and exhaustion with zero remaining work.
 
 In [Ranked](../formal/Ranked.lean), `constructor_domain` derives the
 alignment and arithmetic premises from the base formula.
 `probe_domain` proves the rank and elapsed-time bounds include every
 index through the probe following the first unsupported nominal hit.
+`CalendarTraversal.fixed_probes` covers the general path from zero,
+an initial seek with one day of offset slack, and the successor of any
+live period. It includes the potentially negative weekly origin.
 `grid_bounds_exact`, `clipped_slots` and `grid_candidates` relate these
 endpoints to the complete ordered candidate list for arbitrary selectors
 on the five fixed frequencies. The Rust assertions are a manual translation.

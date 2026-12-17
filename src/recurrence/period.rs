@@ -550,7 +550,8 @@ fn fixed_seek_period_edges() {
 }
 
 // Check period construction for any fixed grid meeting the constructor
-// contract. The widened product is bounded by Ranked.probe_domain.
+// contract. Ranked.probe_domain and CalendarTraversal.fixed_probes cover
+// the ranked and general paths, including a positive offset beyond END.
 #[cfg(all(kani, occura_partition))]
 #[kani::proof]
 #[kani::unwind(5)]
@@ -563,9 +564,9 @@ fn fixed_period_edges() {
     kani::assume(base + width > 0);
     kani::assume((width..=604800 * 2147483647).contains(&stride));
     let index: i64 = kani::any();
-    kani::assume((0..=315537897601).contains(&index));
+    kani::assume((0..=315537984001).contains(&index));
     let offset = i128::from(index) * i128::from(stride);
-    kani::assume(offset <= 315537897600 + 2 * i128::from(stride));
+    kani::assume(offset <= 315537984000 + 2 * i128::from(stride));
     let start = i128::from(base) + offset;
     let grid = Grid {
         base,
@@ -582,6 +583,11 @@ fn fixed_period_edges() {
         kani::cover!(start < 0 && p.start == 0, "clipped start");
         kani::cover!(start + i128::from(width) > 315537897600, "clipped end");
         kani::cover!(index > 2147483647, "distant rank");
+    } else {
+        kani::cover!(
+            base == 0 && stride == 1 && index == END + 3600,
+            "offset beyond era"
+        );
     }
 }
 

@@ -3613,3 +3613,62 @@ fn calendar_history_and_seek_at_exact_page_budgets() {
         }
     }
 }
+
+#[test]
+fn fixed_zone_seek_past_era_costs_no_work() {
+    let zone = Zone::new("East", "audit", 3601, &[]).unwrap();
+    let schedule =
+        Schedule::parse("DTSTART;TZID=East:00010101T010001\nRRULE:FREQ=SECONDLY").unwrap();
+    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+    let end = t("99991231T235959Z");
+    let last = instant(end.unix_seconds() - 3601);
+    assert_eq!(plan.matches(last, 0), Err(Error::BudgetExceeded));
+    assert_eq!(plan.matches(last, 1), Ok(true));
+    assert_eq!(plan.next(last, 0), Ok(Next::Exhausted));
+    // The last UTC tick seeks to END + 3600 on the local second grid.
+    assert_eq!(plan.matches(end, 0), Ok(false));
+}
+
+#[test]
+fn fixed_rank_and_replay_same_hits_distinct_work() {
+    let seed = t("19700105T000000Z"); // Monday
+    for (freq, width, selector) in [
+        ("SECONDLY", 1, "BYMONTH=1"),
+        ("MINUTELY", 60, "BYSECOND=0"),
+        ("HOURLY", 3600, "BYMINUTE=0"),
+        ("DAILY", 86400, "BYHOUR=0"),
+        ("WEEKLY", 604800, "BYDAY=MO"),
+    ] {
+        let hit = |i: i64| instant(seed.unix_seconds() + i * width);
+        for (filter, replay) in [(String::new(), false), (format!(";{selector}"), true)] {
+            let schedule = Schedule::parse(&format!(
+                "DTSTART:{seed}\nRRULE:FREQ={freq};COUNT=6{filter}\nEXDATE:{}",
+                hit(3)
+            ))
+            .unwrap();
+            let plan = schedule.compile().unwrap();
+            let early = if replay { 3 } else { 0 };
+            // The excluded fourth hit still consumes COUNT.
+            assert_eq!(plan.next(hit(2), early + 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(hit(2), early + 2), Ok(Next::At(hit(4))));
+            assert_eq!(
+                plan.matches(hit(5), if replay { 5 } else { 0 }),
+                Err(Error::BudgetExceeded)
+            );
+            assert_eq!(plan.matches(hit(5), if replay { 6 } else { 1 }), Ok(true));
+            assert_eq!(
+                plan.next(hit(5), if replay { 6 } else { 0 }),
+                Ok(Next::Exhausted)
+            );
+            let page = |work| plan.between(hit(3)..hit(7), Limits { items: 1, work });
+            assert_eq!(page(early + 2), Err(Error::BudgetExceeded));
+            assert_eq!(
+                page(early + 3),
+                Ok(Page {
+                    items: vec![hit(4)],
+                    more: Some(hit(4))
+                })
+            );
+        }
+    }
+}

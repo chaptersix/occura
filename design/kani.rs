@@ -200,6 +200,7 @@ fn fixed_period_edges() {
             ("clipped start", "SATISFIED"),
             ("clipped end", "SATISFIED"),
             ("distant rank", "SATISFIED"),
+            ("offset beyond era", "SATISFIED"),
         ],
     );
 }
