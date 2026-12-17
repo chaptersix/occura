@@ -17,6 +17,22 @@ Both checkers consume definitions supplied by the same toolchain.
 
 Run `cargo test --locked` separately for the Rust implementation.
 
+## What we assume from dependencies
+
+Use the documented contracts of Rust core, alloc and std and of external
+libraries as assumptions at their call sites. For example, trust slice
+indexing on a valid index and BTreeSet ordering for integer keys. Prove
+that Occura supplies valid indices, selects the right input, uses the
+right ordering and discards only candidates that cannot affect the answer.
+Likewise, assume a timezone provider reports its pinned data correctly.
+Check Occura’s interpretation of offsets, transitions and errors.
+
+Keep these assumptions explicit in correspondence claims. Where extraction
+requires detailed reasoning about compiler internals, prefer a smaller
+Occura function boundary. Record any unverified connection to its callers
+as open. Existing proofs about local slots and memory describe individual
+captured programs and do not certify general library behavior.
+
 ## Proof boundaries for optimization
 
 The reference contract describes observable answers for a fixed input,
@@ -701,9 +717,13 @@ header with the cursor equal to the input length and an accumulator
 in 0–2,147,483,647. It proves that the nested finalizer and the outer
 scan return None for zero and the exact u32 otherwise, with unchanged
 caller memory. For an empty numeric token the proof runs from entry
-to the unique terminal outcome. Other memory layouts, nested digit
-execution and return, and the loop back edge still need a composed
-MIR proof. An empty numeric token differs from an empty schedule.
+to the unique terminal outcome. An empty numeric token differs from an empty schedule.
+
+[SliceDigit](../formal/anneal/SliceDigit.lean) follows one in-bounds
+step through the production digit decision and back to the scanner.
+A non-digit or a prefix exceeding 2,147,483,647 returns None immediately
+regardless of the suffix. The general loop back edge and composition
+from arbitrary nonempty input to the final result remain open.
 
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.

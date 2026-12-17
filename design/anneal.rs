@@ -500,6 +500,7 @@ fn positive_slice() {
             "PositiveFinish",
             "SliceCalls",
             "SliceFinish",
+            "SliceDigit",
         ],
         &[
             "Occura.Positive.Slice.entry",
@@ -513,6 +514,8 @@ fn positive_slice() {
             "Occura.Positive.Slice.enterFinish",
             "Occura.Positive.Slice.finishScan",
             "Occura.Positive.Slice.emptyInput",
+            "Occura.Positive.Slice.digitStep",
+            "Occura.Positive.Slice.rejectDigit",
         ],
     );
 }
