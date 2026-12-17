@@ -1,3 +1,4 @@
+import ParserFrame
 import DecimalOps
 import Scalar
 import DateTime
@@ -5,10 +6,17 @@ import DateTime
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Status
 noncomputable section
-open Decimal (byte slot put ty lit empty dead state standalone advance assign body)
+open Decimal (byte slot ty lit)
+open ParserFrame (put empty dead advance assign)
 set_option maxRecDepth 8192
 set_option maxHeartbeats 500000
 
+abbrev body := Captured.body_7
+abbrev context (caller : Option FrameState) : ParserFrame.Context :=
+  match caller with
+  | none => ⟨7,7,none,none,[]⟩
+  | some f => ⟨8,7,some ⟨13,[]⟩,some 5,[f]⟩
+abbrev prog := entryProgForBody Captured.program 7
 abbrev signed := MirTy.int .i32 true
 abbrev zero := Operand.constant ⟨signed,.scalar (BitVec.ofNat 128 0)⟩
 abbrev tag (v : Nat) := Val.enumVal
@@ -25,20 +33,20 @@ structure Input where
 abbrev args (x : Input) := [Mir.val x.y,Val.bool x.date,byte x.h,byte x.m,byte x.s]
 abbrev query (x : Input) : Query := {args := args x}
 abbrev base (x : Input) := initLocalsLoop body (args x) 0 body.locals
-abbrev atPc := state standalone
+abbrev atPc (c : Option FrameState) := ParserFrame.state (context c)
 
 theorem signedOk (y : Int) : checkValV2 (Mir.val y) signed = true :=
   checkValV2_int_iff.mpr ⟨_,rfl,truncateBits_idem _ _⟩
 
 theorem entry (x : Input) :
-    initStateV2 Captured.program (query x) = .ok (atPc 0 0 (base x)) := by
+    initStateV2 prog (query x) = .ok (atPc none 0 0 (base x)) := by
   have hc : checkArgsMatchV2 (args x) [signed,.bool,ty,ty,ty] = true :=
     checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,signedOk _,
     checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,rfl,
     checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,Decimal.valid _ x.h.isLt,
     checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,Decimal.valid _ x.m.isLt,
     checkArgsMatchV2_cons_iff.mpr ⟨_,_,rfl,Decimal.valid _ x.s.isLt,rfl⟩⟩⟩⟩⟩
-  exact initStateV2_ok_of (p := Captured.program) (q := query x)
+  exact initStateV2_ok_of (p := prog) (q := query x)
     (body := body) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hc rfl rfl
 
 theorem ge (x y : Nat) (hx : x < 256) (hy : y < 256) :
@@ -72,12 +80,12 @@ theorem year (x : Int) (hx : Mir.fits x) :
   apply Bool.eq_iff_iff.mpr
   simp
 
-abbrev To := Decimal.To standalone
+abbrev To (c : Option FrameState) := ParserFrame.To (context c)
 abbrev place (i : Nat) := Operand.copy ⟨i,[]⟩
 
 /-- Each guard copies an argument into a temporary, compares it to a
     constant and branches on the result. The move consumes the temporary. -/
-theorem compareStep {b i src tmp flag : Nat} {ls : List LocalSlot} {out : State}
+theorem compareStep {ctx : Option FrameState} {b i src tmp flag : Nat} {ls : List LocalSlot} {out : State}
     {t : MirTy} {v rhs : Val} {op : BinOp} {literal : Operand} {test : Bool}
     (ok : checkValV2 v t = true)
     (operation : evalBinOp op v rhs = .ok (.bool test))
@@ -103,10 +111,10 @@ theorem compareStep {b i src tmp flag : Nat} {ls : List LocalSlot} {out : State}
     (save2 : setElem? ls flag (put (.bool test)) = some (ls.set flag (put (.bool test))))
     (haz2 : checkAssignCopyHazardV2 body.locals (ls.set tmp (put v)) entryMemory
       (.local flag) .bool (.binaryOp op (.move ⟨tmp,[]⟩) literal) = .ok ())
-    (next : To (atPc b (i+2) (ls.set flag (put (.bool test)))) out) :
-    To (atPc b i ls) out := by
-  refine assign (old := none) _ v ok stmt typeOk read live save haz ?_
-  refine assign (old := none) _ (.bool test) rfl stmt2 target ?_ live2 save2 haz2 next
+    (next : To ctx (atPc ctx b (i+2) (ls.set flag (put (.bool test)))) out) :
+    To ctx (atPc ctx b i ls) out := by
+  refine assign (body := body) (old := none) (by cases ctx <;> rfl) _ v ok stmt typeOk read live save haz ?_
+  refine assign (body := body) (old := none) (by cases ctx <;> rfl) _ (.bool test) rfl stmt2 target ?_ live2 save2 haz2 next
   rcases kind with rfl | rfl <;>
     delta evalRvalueV2 <;> dsimp only <;> rw [move] <;>
     dsimp only <;> rw [lit] <;> dsimp only <;> rw [operation]

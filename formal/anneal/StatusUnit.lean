@@ -3,7 +3,8 @@ import StatusOps
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Status
 noncomputable section
-open Decimal (byte slot put ty lit empty dead state standalone advance assign body)
+open Decimal (slot ty lit)
+open ParserFrame (put empty dead advance assign)
 set_option maxRecDepth 8192
 set_option maxHeartbeats 900000
 
@@ -22,77 +23,78 @@ def classification (x : Input) :=
   else if x.y = 0 ∨ x.date = false ∨ x.h.val ≥ 24 ∨ x.m.val ≥ 60 ∨ x.s.val ≥ 60 then 1
   else 0
 
-theorem run (x : Input) (hy : Mir.fits x.y) :
-    RunsV2 Captured.program (fun o => o = .returned ⟨tag (classification x),⟨[]⟩⟩)
-      (atPc 0 0 (base x)) := by
-  have head : To (atPc 0 0 (base x))
-      (atPc 0 4 (flag (secTest x) 6 (decide (x.s.val = 60)))) := by
-    refine advance 2 (atPc 0 2 (secTest x)) rfl ?_
-    exact compareStep (src := 5) (tmp := 7) (flag := 6) (literal := lit 60)
+abbrev done (x : Input) (n : Nat) := (base x).set 0 (put (tag n))
+
+theorem execute (ctx : Option FrameState) (x : Input) (hy : Mir.fits x.y) :
+    To ctx (atPc ctx 0 0 (base x)) (atPc ctx 14 1 (done x (classification x))) := by
+  have head : To ctx (atPc ctx 0 0 (base x))
+      (atPc ctx 0 4 (flag (secTest x) 6 (decide (x.s.val = 60)))) := by
+    refine advance 2 (atPc ctx 0 2 (secTest x)) (by cases ctx <;> rfl) ?_
+    exact compareStep (ctx := ctx) (src := 5) (tmp := 7) (flag := 6) (literal := lit 60)
       (Decimal.valid _ x.s.isLt) (leap x.s) (.inl rfl)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.refl _)
-  apply runsToV2_runsV2 head
+  apply runsToV2_trans head
   unfold classification
   by_cases hs : x.s.val = 60
   · rw [decide_eq_true hs,ite_eq_left hs]
-    exact ⟨8,rfl⟩
+    exact advance 5 (atPc ctx 14 1 (done x 2)) (by cases ctx <;> rfl) (.refl _)
   rw [decide_eq_false hs,ite_eq_right hs]
-  have y : To (atPc 0 4 (flag (secTest x) 6 false))
-      (atPc 2 5 (flag (yearTest x) 8 (decide (x.y = 0)))) := by
-    refine advance 4 (atPc 2 3 (yearTest x)) rfl ?_
-    exact compareStep (src := 1) (tmp := 9) (flag := 8) (literal := zero)
+  have y : To ctx (atPc ctx 0 4 (flag (secTest x) 6 false))
+      (atPc ctx 2 5 (flag (yearTest x) 8 (decide (x.y = 0)))) := by
+    refine advance 4 (atPc ctx 2 3 (yearTest x)) (by cases ctx <;> rfl) ?_
+    exact compareStep (ctx := ctx) (src := 1) (tmp := 9) (flag := 8) (literal := zero)
       (signedOk _) (year x.y hy) (.inl rfl)
       rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.refl _)
-  apply runsToV2_runsV2 y
+  apply runsToV2_trans y
   by_cases hz : x.y = 0
   · rw [decide_eq_true hz,ite_eq_left (.inl hz)]
-    exact ⟨16,rfl⟩
+    exact advance 12 (atPc ctx 14 1 (done x 1)) (by cases ctx <;> rfl) (.refl _)
   rw [decide_eq_false hz]
-  have date : To (atPc 2 5 (flag (yearTest x) 8 false))
-      (atPc 4 3 (flag (dateTest x) 10 x.date)) := by
-    refine advance 3 (atPc 4 2 (dateTest x)) rfl ?_
-    exact assign (old := none) (ty := .bool) (dst := 10) (mid := dateTest x)
-      (.use (place 2)) (.bool x.date) rfl rfl rfl rfl rfl rfl rfl (.refl _)
-  apply runsToV2_runsV2 date
+  have date : To ctx (atPc ctx 2 5 (flag (yearTest x) 8 false))
+      (atPc ctx 4 3 (flag (dateTest x) 10 x.date)) := by
+    refine advance 3 (atPc ctx 4 2 (dateTest x)) (by cases ctx <;> rfl) ?_
+    exact assign (body := body) (old := none) (ty := .bool) (dst := 10) (mid := dateTest x)
+      (by cases ctx <;> rfl) (.use (place 2)) (.bool x.date) rfl rfl rfl rfl rfl rfl rfl (.refl _)
+  apply runsToV2_trans date
   cases hd : x.date with
   | false =>
     rw [ite_eq_left (.inr (.inl rfl))]
-    exact ⟨16,rfl⟩
+    exact advance 10 (atPc ctx 14 1 (done x 1)) (by cases ctx <;> rfl) (.refl _)
   | true =>
-    have hour : To (atPc 4 3 (flag (dateTest x) 10 true))
-        (atPc 5 4 (flag (hourTest x) 11 (decide (x.h.val ≥ 24)))) := by
-      refine advance 3 (atPc 5 2 (hourTest x)) rfl ?_
-      exact compareStep (src := 3) (tmp := 12) (flag := 11) (literal := lit 24)
+    have hour : To ctx (atPc ctx 4 3 (flag (dateTest x) 10 true))
+        (atPc ctx 5 4 (flag (hourTest x) 11 (decide (x.h.val ≥ 24)))) := by
+      refine advance 3 (atPc ctx 5 2 (hourTest x)) (by cases ctx <;> rfl) ?_
+      exact compareStep (ctx := ctx) (src := 3) (tmp := 12) (flag := 11) (literal := lit 24)
         (Decimal.valid _ x.h.isLt) (ge _ 24 x.h.isLt (by decide)) (.inr rfl)
         rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.refl _)
-    apply runsToV2_runsV2 hour
+    apply runsToV2_trans hour
     by_cases hh : x.h.val ≥ 24
     · rw [decide_eq_true hh,ite_eq_left (by simp [hh])]
-      exact ⟨16,rfl⟩
+      exact advance 12 (atPc ctx 14 1 (done x 1)) (by cases ctx <;> rfl) (.refl _)
     rw [decide_eq_false hh]
-    have minute : To (atPc 5 4 (flag (hourTest x) 11 false))
-        (atPc 7 5 (flag (minTest x) 13 (decide (x.m.val ≥ 60)))) := by
-      refine advance 4 (atPc 7 3 (minTest x)) rfl ?_
-      exact compareStep (src := 4) (tmp := 14) (flag := 13) (literal := lit 60)
+    have minute : To ctx (atPc ctx 5 4 (flag (hourTest x) 11 false))
+        (atPc ctx 7 5 (flag (minTest x) 13 (decide (x.m.val ≥ 60)))) := by
+      refine advance 4 (atPc ctx 7 3 (minTest x)) (by cases ctx <;> rfl) ?_
+      exact compareStep (ctx := ctx) (src := 4) (tmp := 14) (flag := 13) (literal := lit 60)
         (Decimal.valid _ x.m.isLt) (ge _ 60 x.m.isLt (by decide)) (.inr rfl)
         rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.refl _)
-    apply runsToV2_runsV2 minute
+    apply runsToV2_trans minute
     by_cases hm : x.m.val ≥ 60
     · rw [decide_eq_true hm,ite_eq_left (by simp [hm])]
-      exact ⟨16,rfl⟩
+      exact advance 12 (atPc ctx 14 1 (done x 1)) (by cases ctx <;> rfl) (.refl _)
     rw [decide_eq_false hm]
-    have second : To (atPc 7 5 (flag (minTest x) 13 false))
-        (atPc 9 5 (flag (lastTest x) 15 (decide (x.s.val ≥ 60)))) := by
-      refine advance 4 (atPc 9 3 (lastTest x)) rfl ?_
-      exact compareStep (src := 5) (tmp := 16) (flag := 15) (literal := lit 60)
+    have second : To ctx (atPc ctx 7 5 (flag (minTest x) 13 false))
+        (atPc ctx 9 5 (flag (lastTest x) 15 (decide (x.s.val ≥ 60)))) := by
+      refine advance 4 (atPc ctx 9 3 (lastTest x)) (by cases ctx <;> rfl) ?_
+      exact compareStep (ctx := ctx) (src := 5) (tmp := 16) (flag := 15) (literal := lit 60)
         (Decimal.valid _ x.s.isLt) (ge _ 60 x.s.isLt (by decide)) (.inr rfl)
         rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.refl _)
-    apply runsToV2_runsV2 second
+    apply runsToV2_trans second
     by_cases h : x.s.val ≥ 60
     · rw [decide_eq_true h,ite_eq_left (by simp [h])]
-      exact ⟨16,rfl⟩
+      exact advance 12 (atPc ctx 14 1 (done x 1)) (by cases ctx <;> rfl) (.refl _)
     rw [decide_eq_false h,ite_eq_right (by simp [hz,hh,hm,h])]
-    exact ⟨16,rfl⟩
+    exact advance 11 (atPc ctx 14 1 (done x 0)) (by cases ctx <;> rfl) (.refl _)
 
 def outcome : DateTime.Outcome → Nat
   | .accepted _ => 0
@@ -128,10 +130,16 @@ theorem agrees (y : Int) (m d : Nat) (h i s : Fin 256) (lo : 0 ≤ y) (hi : y �
     diagnostic classification, before calculation of a civil tick. -/
 theorem localStatus (y : Int) (m d : Nat) (h i s : Fin 256) (lo : 0 ≤ y) (hi : y ≤ 9999) :
     let q := query (input y m d h i s)
-    WellFormedV2 Captured.program q ∧ ∀ o, BehaviorV2 Captured.program q o ↔
+    WellFormedV2 prog q ∧ ∀ o, BehaviorV2 prog q o ↔
       o = .returned ⟨tag (outcome (DateTime.validate (fields y m d h i s))),⟨[]⟩⟩ := by
   let x := input y m d h i s
-  have steps := run x (by change Mir.fits y; unfold Mir.fits; omega)
+  have steps : RunsV2 prog (fun o => o = .returned ⟨tag (classification x),⟨[]⟩⟩)
+      (atPc none 0 0 (base x)) := by
+    apply runsToV2_runsV2 (execute none x (by change Mir.fits y; unfold Mir.fits; omega))
+    unfold classification
+    split
+    · exact ⟨1,rfl⟩
+    split <;> exact ⟨1,rfl⟩
   rw [← agrees y m d h i s lo hi]
   obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry x) steps
   refine ⟨safe, fun _ => ⟨behaviorV2_eq_of_runsV2 (entry x) steps,?_⟩⟩

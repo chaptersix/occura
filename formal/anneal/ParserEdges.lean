@@ -64,7 +64,7 @@ abbrev tag (n : Nat) := Val.enumVal
   { id := 3900683333, discrWidth := .isize, discrSigned := true,
     tagRepr := .scalar .i8 false, discriminants := [0,1,2] } n
 abbrev classified (f : Fields) (n : Nat) := state 5 0
-  ((locals f).take 12 ++ [empty,put (tag n),empty,empty,dead,dead,dead,empty,empty,empty,
+  ((locals f).take 12 ++ [put .unit,put (tag n),empty,empty,dead,dead,dead,empty,empty,empty,
     empty,empty,empty,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead,dead])
 
 theorem diagnostic (f : Fields) (n : Nat) (h : n = 1 ∨ n = 2) :

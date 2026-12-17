@@ -384,29 +384,6 @@ fn decimal_pair_and_field_entry() {
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn local_status() {
-    verify(
-        2,
-        &["recurrence::calendar::local_status"],
-        &[
-            "Captured",
-            "Gregorian",
-            "Series",
-            "Civil",
-            "Clock",
-            "DateTime",
-            "BasicUTC",
-            "Scalar",
-            "DecimalOps",
-            "StatusOps",
-            "StatusUnit",
-        ],
-        &["Occura.Status.localStatus"],
-    );
-}
-
-#[test]
-#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
 fn civil_tick() {
     verify(
         2,
@@ -434,11 +411,16 @@ fn civil_tick() {
             "DecimalOps",
             "Scalar",
             "ParserFrame",
+            "StatusOps",
+            "StatusUnit",
             "TickOps",
             "TickUnit",
             "ParserTick",
             "ParserReturn",
             "ParserEdges",
+            "ParserStatus",
+            "ParserDecision",
+            "ParserDate",
         ],
         &[
             "Occura.Tick.civilTick",
@@ -448,6 +430,11 @@ fn civil_tick() {
             "Occura.Parser.decoderEntry",
             "Occura.Parser.malformed",
             "Occura.Parser.diagnostic",
+            "Occura.Status.localStatus",
+            "Occura.Parser.statusCall",
+            "Occura.Parser.fromDate",
+            "Occura.Parser.statusDecision",
+            "Occura.Parser.decodedDate",
         ],
     );
 }

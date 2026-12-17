@@ -399,8 +399,19 @@ The civil_tick check captures parse_basic and all nine dependencies in a
 single MIR program. [ParserFrame](../formal/anneal/ParserFrame.lean) keeps
 the active body and suspended caller explicit. [ParserEdges](../formal/anneal/ParserEdges.lean)
 checks that entry passes any 15-byte array unchanged to local_fields.
-Starting separately at the corresponding return blocks, None yields
-Malformed and the two error statuses yield Invalid and LeapSecond.
+At the decoder return, None yields Malformed. For a returned tuple,
+[ParserDate](../formal/anneal/ParserDate.lean) checks all six projections,
+retains the year and passes year, month and day to is_valid_date.
+
+[ParserStatus](../formal/anneal/ParserStatus.lean) starts at the date
+validator return with its Boolean equal to Civil.valid. It checks the
+argument moves and executes local_status with parse_basic suspended.
+[ParserDecision](../formal/anneal/ParserDecision.lean) then proves both
+error returns and the valid continuation up to the call to jan. The
+branch agrees with DateTime.validate for years 0000–9999 and all three
+byte-valued time fields. In particular, second 60 yields LeapSecond even
+when the date is invalid. The civil_tick check also replays the standalone
+localStatus theorem on this same capture.
 
 [ParserReturn](../formal/anneal/ParserReturn.lean) starts at the return
 from days_before_month with supported fields and both correct offsets
@@ -410,8 +421,9 @@ executes civil_tick with parse_basic suspended and checks the return to
 the caller. The remaining instructions construct Accepted with the exact
 model tick and return normally.
 
-Still open are reachability of those return blocks from parser entry,
-including the nested decoder, date validation, status and calendar calls.
+The standalone decoder, Gregorian validator and calendar offset proofs
+still need to run with the parser suspended. These gaps separate the
+checked paths above. The complete parser entry theorem remains open.
 The enclosing parse_local adapter checks the input length and maps the
 four results to public values and errors. Anneal rejected the borrowed
 str field of recurrence::Error under its Profile v2 owned data rules.
