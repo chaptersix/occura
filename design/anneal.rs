@@ -303,6 +303,7 @@ fn civil_tick() {
             "Wide",
             "DateTime",
             "BasicUTC",
+            "ByteOps",
             "DecimalOps",
             "Scalar",
             "ParserFrame",
@@ -419,7 +420,10 @@ fn civil_tick() {
 fn positive_integer() {
     verify(
         2,
-        &["recurrence::rule::append_digit"],
+        &[
+            "recurrence::rule::append_digit",
+            "recurrence::rule::positive_step",
+        ],
         &[
             "Captured",
             "Gregorian",
@@ -431,11 +435,14 @@ fn positive_integer() {
             "Positive",
             "Wide",
             "ParserFrame",
+            "ByteOps",
             "AppendDigit",
+            "PositiveStep",
             "PositiveTrace",
         ],
         &[
             "Occura.Positive.Mir.appendDigit",
+            "Occura.Positive.Mir.Step.positiveStep",
             "Occura.Positive.Mir.work",
             "Occura.Positive.Mir.traceExact",
             "Occura.Positive.Mir.traceAccepted",

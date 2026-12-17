@@ -67,10 +67,10 @@ fn append_digit(acc: i64, digit: i64) -> Option<i64> {
 }
 
 fn positive_step(acc: i64, b: u8) -> Option<i64> {
-    if !b.is_ascii_digit() {
-        return None;
+    match b {
+        b'0'..=b'9' => append_digit(acc, (b - b'0') as i64),
+        _ => None,
     }
-    append_digit(acc, i64::from(b - b'0'))
 }
 
 fn positive(raw: &str) -> Result<u32, Error> {

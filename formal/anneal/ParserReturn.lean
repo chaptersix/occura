@@ -62,18 +62,6 @@ theorem finish (f : Fields) (t : Int) :
     · rfl
   · exact ⟨9,rfl⟩
 
-theorem castByte (n : Nat) (h : n < 256) :
-    BitVec.ofNat 128 (truncateBits .i8 (BitVec.ofNat 128 n)).toNat =
-      bvOfInt 128 n := by
-  rw [truncateBits_of_toNat_lt,BitVec.ofNat_toNat]
-  · apply BitVec.eq_of_toNat_eq
-    simp [bvOfInt,intEmod]
-    change n % 2^128 = (n % 2^128) % 2^128
-    omega
-  rw [BitVec.toNat_ofNat]
-  change n % 2^128 < 256
-  omega
-
 local macro "widen" src:num tmp:num dest:num ls:term:max x:term:max bound:term:max : tactic =>
   `(tactic| (
     refine assign (body := body) (old := none) (ty := Decimal.ty) (dst := $tmp)
@@ -85,7 +73,7 @@ local macro "widen" src:num tmp:num dest:num ls:term:max x:term:max bound:term:m
       (.cast .intToInt (.move ⟨$tmp,[]⟩) Tick.ty) (Wide.val $x) (Tick.valid _)
       rfl rfl ?_ rfl rfl rfl ?_
     · unfold Wide.val Wide.scalar
-      rw [← castByte $x $bound]
+      rw [← Decimal.castByte $x $bound]
       rfl))
 
 theorem prepare (f : Fields) (hd : f.d < 256) (hh : f.h < 256)

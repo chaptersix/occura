@@ -601,15 +601,22 @@ candidate in i64 before checking the limit. Even the largest rejected
 candidate is at most 21,474,836,479. Both overflow assertions are
 discharged under these preconditions.
 
+[PositiveStep](../formal/anneal/PositiveStep.lean) proves the captured
+Rust byte step for every in-range prefix and all 256 byte values. It
+checks both ASCII bounds, subtraction of 48, widening to i64, the
+nested append_digit call and the Option return. The pinned extractor
+rejected is_ascii_digit, so the step matches the ASCII digit range
+directly. [ByteOps](../formal/anneal/ByteOps.lean) supplies the same
+byte arithmetic lemmas as the DATE-TIME proof.
+
 [PositiveTrace](../formal/anneal/PositiveTrace.lean) feeds each decoded
 MIR return into the next step. It derives the prefix invariant and proves
-totality, exact acceptance and rejection for any length. A trace inspects
-at most one byte per input position, with equality on success. The work
-measure counts inspected bytes. It does not count MIR instructions.
-The trace models iteration, ASCII recognition, conversion and the final
-nonzero check. The positive_step_domain Kani harness checks the Rust
-byte step including recognition and conversion for all 256 bytes and
-every in-range prefix against a widened i128 expression.
+totality, exact acceptance and rejection for any byte list. A trace
+inspects at most one byte per input position, with equality on success.
+The work measure counts inspected bytes, excluding MIR instruction costs.
+Iteration and the final nonzero check are modeled. The positive_step_domain
+Kani harness independently checks every byte and in-range prefix against
+a widened i128 expression.
 
 Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
 on all ASCII lengths 0–11 with unwind bound 20. This covers both the
@@ -618,7 +625,8 @@ positive_integer compares acceptance with a widened u64 accumulator.
 positive_result checks the exact error or, on success, the low 32 bits
 of the decimal value. The Lean theorems wideSafe and lowAccepted justify
 the width and the modular comparison respectively. The translation to
-assertions is manual. General correspondence of the Rust byte loop,
+assertions is manual. Anneal profile v2 rejects the borrowed str in
+the Error payload of positive. General correspondence of the Rust byte loop,
 final cast and error mapping remains open. [Native tests](../tests/periods.rs)
 also exercise leading zeros at the rule byte limit.
 
