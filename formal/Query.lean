@@ -219,4 +219,24 @@ theorem drain_sound (r : Rule) (hi : Int) (n fuel : Nat) (lo : Int) (xs : List I
     Nat.le_trans (by omega : k ≤ fuel + (k+1)) (Nat.le_mul_of_pos_right _ positive)
   exact Option.some.inj (big.symm.trans (drain_exact r hi n _ lo positive (by omega) enough))
 
+/-- Changing page size at a returned cursor preserves both contents
+    and the continuation of a single combined request. This compares
+    successful requests only. Their work budgets need not agree. -/
+theorem merge_pages (r : Rule) (lo hi cursor : Int) (n m : Nat)
+    (more : (query r lo hi n).2 = some cursor) (positive : 0 < m) :
+    query r lo hi (n+m) =
+      ((query r lo hi n).1 ++ (query r (cursor+1) hi m).1,
+       (query r (cursor+1) hi m).2) := by
+  obtain ⟨suffix,nonempty⟩ := resume r lo hi cursor n more
+  simp only [page,suffix]
+  generalize (evaluate r).filter (window lo hi) = xs at *
+  have last : ((xs.drop n).take m).getLast? ≠ none := by
+    rw [Ne,List.getLast?_eq_none_iff,List.take_eq_nil_iff]
+    exact not_or.mpr ⟨Nat.ne_of_gt positive,nonempty⟩
+  simp only [Page.page,List.take_add,List.length_drop,List.getLast?_append]
+  simp only [show (n+m < xs.length) = (m < xs.length-n) by apply propext; omega]
+  cases h : ((xs.drop n).take m).getLast? with
+  | none => contradiction
+  | some t => rfl
+
 end Occura.Query

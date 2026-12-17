@@ -160,6 +160,27 @@ fn query_points() {
 
 #[test]
 #[ignore = "requires Kani 0.68.0"]
+fn collector_page() {
+    verify(
+        collector("collector_page"),
+        &[
+            ("result == Err(Error::BudgetExceeded)", "SUCCESS"),
+            ("page.items.0 == first", "SUCCESS"),
+            ("page.items.1 ==", "SUCCESS"),
+            ("page.more ==", "SUCCESS"),
+            ("unfunded pair", "SATISFIED"),
+            ("trim pair", "SATISFIED"),
+            ("resume between images", "SATISFIED"),
+            ("resumed lookahead", "SATISFIED"),
+            ("full final page", "SATISFIED"),
+            ("exclusive late image", "SATISFIED"),
+            ("empty resumed window", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
 fn collector_until() {
     verify(
         collector("collector_until"),
@@ -247,7 +268,14 @@ fn collector(harness: &str) -> std::process::Output {
             "OCCURA_QUERY",
             root.parent().unwrap().join("src/recurrence/query.rs"),
         )
-        .env("RUSTFLAGS", "--edition=2021")
+        .env(
+            "RUSTFLAGS",
+            if harness == "collector_page" {
+                "--edition=2021 --cfg collector_page_model"
+            } else {
+                "--edition=2021"
+            },
+        )
         .args([
             "collector.rs",
             "--harness",

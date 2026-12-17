@@ -2,8 +2,24 @@
 //! verbatim, supplying only the dependencies at the collector boundary.
 #![allow(dead_code, unexpected_cfgs)]
 extern crate self as alloc;
+#[cfg(not(collector_page_model))]
 pub mod vec {
     pub use std::vec::Vec;
+}
+// Only the page result uses this type. Model collection in iteration
+// order and reject a third item instead of truncating the result.
+#[cfg(collector_page_model)]
+pub mod vec {
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Vec<T>(pub Option<T>, pub Option<T>);
+    impl<T> FromIterator<T> for Vec<T> {
+        fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
+            let mut it = values.into_iter();
+            let result = Self(it.next(), it.next());
+            assert!(it.next().is_none());
+            result
+        }
+    }
 }
 pub mod collections {
     use std::ops::Range;
@@ -176,8 +192,8 @@ mod query {
                 count: Some(count),
                 ticks: [a, b, super::calendar::END],
             }),
-            additions: Vec::new(),
-            exceptions: Vec::new(),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
         };
         // A compiled plan has already removed excluded explicit dates.
         let x: i64 = kani::any();
@@ -284,8 +300,8 @@ mod query {
                 count: Some(count),
                 ticks: [a, b, super::calendar::END],
             }),
-            additions: Vec::new(),
-            exceptions: Vec::new(),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
         };
         let p = Plan {
             schedule: &s,
@@ -368,8 +384,8 @@ mod query {
                 count: Some(2),
                 ticks: [a, missing, b],
             }),
-            additions: Vec::new(),
-            exceptions: Vec::new(),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
         };
         let p = Plan {
             schedule: &s,
@@ -484,8 +500,8 @@ mod query {
                 count: None,
                 ticks: [a, END, END],
             }),
-            additions: Vec::new(),
-            exceptions: Vec::new(),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
         };
         let mut dates = BTreeSet::new();
         dates.insert(extra);
@@ -528,5 +544,94 @@ mod query {
         kani::cover!(after == until && work == 1, "only explicit debit");
         kani::cover!(after == extra && work == 0, "past explicit date");
         kani::cover!(after < until && work == 1, "rule debit required");
+    }
+
+    #[cfg(collector_page_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_page() {
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let a: i64 = kani::any();
+        let start: i64 = kani::any();
+        let end: i64 = kani::any();
+        let cursor: i64 = kani::any();
+        kani::assume((1..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume(at <= a && a < at + delta);
+        kani::assume(0 <= start && start <= end && end < END);
+        let resume: bool = kani::any();
+        kani::assume(!resume || (start <= cursor && cursor < end));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            basis: Basis::Zoned(String::from("test")),
+            start: Some(a),
+            rule: Some(super::Rule {
+                until: None,
+                count: Some(1),
+                ticks: [a, END, END],
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let limits = Limits {
+            items: kani::any(),
+            work: kani::any(),
+        };
+        kani::assume((1..=65536).contains(&limits.items));
+        let window = Instant(start)..Instant(end);
+        let result = if resume {
+            p.resume(window, Instant(cursor), limits)
+        } else {
+            p.between(window, limits)
+        };
+        // Filter the full inverse image independently of query bounds
+        // passed to the collector, then project the requested prefix.
+        let visible = |t| start <= t && t < end && (!resume || cursor < t);
+        let early = visible(a - delta).then_some(Instant(a - delta));
+        let late = visible(a).then_some(Instant(a));
+        let first = early.or(late);
+        let second = early.and(late);
+        let empty_window = start == end || (resume && cursor == end - 1);
+        if !empty_window && a - delta < end && limits.work == 0 {
+            assert!(result == Err(Error::BudgetExceeded));
+            kani::cover!(early.is_some() && late.is_some(), "unfunded pair");
+            return;
+        }
+        let page = result.unwrap();
+        assert!(page.items.0 == first);
+        assert!(page.items.1 == if limits.items == 1 { None } else { second });
+        assert!(
+            page.more
+                == if limits.items == 1 && second.is_some() {
+                    first
+                } else {
+                    None
+                }
+        );
+        kani::cover!(!resume && page.more.is_some(), "trim pair");
+        kani::cover!(
+            resume && cursor == a - delta && first == Some(Instant(a)),
+            "resume between images"
+        );
+        kani::cover!(resume && page.more.is_some(), "resumed lookahead");
+        kani::cover!(limits.items == 2 && second.is_some(), "full final page");
+        kani::cover!(end == a && early.is_some(), "exclusive late image");
+        kani::cover!(
+            resume && empty_window && limits.work == 0,
+            "empty resumed window"
+        );
     }
 }

@@ -328,6 +328,36 @@ fn fold_pages_keep_the_earliest_distinct_hits_and_exact_cursor() {
             for items in 1..=hits.len() + 1 {
                 let limits = Limits { work: 100, items };
                 let mut page = plan.between(window.clone(), limits).unwrap();
+                if let Some(cursor) = page.more {
+                    // A change of page size must preserve the combined
+                    // prefix and the continuation after that prefix.
+                    for size in [1, 2, 5, hits.len() + 1] {
+                        let second = plan
+                            .resume(
+                                window.clone(),
+                                cursor,
+                                Limits {
+                                    items: size,
+                                    ..limits
+                                },
+                            )
+                            .unwrap();
+                        let merged = plan
+                            .between(
+                                window.clone(),
+                                Limits {
+                                    items: items + size,
+                                    ..limits
+                                },
+                            )
+                            .unwrap();
+                        assert_eq!(
+                            merged.items,
+                            [page.items.as_slice(), second.items.as_slice()].concat()
+                        );
+                        assert_eq!(merged.more, second.more);
+                    }
+                }
                 let mut rest = hits.as_slice();
                 loop {
                     let (want, tail) = rest.split_at(items.min(rest.len()));

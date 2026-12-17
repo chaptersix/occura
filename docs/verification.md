@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-351 named theorems and their dependencies through leanexport to con-ron
+352 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -236,11 +236,30 @@ exclusions. A civil bound applies to local labels before projection.
 The [midnight test](../tests/audit.rs) checks UTC, floating and DATE
 bounds across the same overlap with an inclusion and an exclusion.
 
-The four checks trust the supplied grid, a two-element
+`collector_page` checks the production `between`, `resume`, page conversion
+and collector for one repeated label under COUNT one. Both UTC images
+are enabled. The offset falls from 1 through 86,399 seconds to zero.
+The query varies over all valid windows, in-window resume cursors,
+permitted page sizes and 64-bit work budgets. The oracle filters the
+two inverse images, then checks items and continuation independently.
+A nonempty window costs one visit if its end exceeds the earlier image,
+even when neither image survives lower clipping. The harness models
+the result vector by two ordered optional entries and asserts that the
+iterator supplies no third item. Seven witnesses include a trimmed
+pair, a full terminal page and resumption between the images.
+
+For arbitrary finite expansions, `Query.merge_pages` proves that taking
+a page of size n and resuming with size m yields the same items and
+continuation as a request for n + m, provided the first page has a
+cursor and all requests succeed. It makes no equality claim for work
+costs. The [fold pagination test](../tests/audit.rs) varies the second
+page size with interleaved images, duplicates and exclusions.
+
+The five checks trust the supplied grid, a two-element
 ordered set model (including transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
 Parsing, compilation, general period generation, longer streams, general zones,
-page conversion and the translation of the mathematical specification
+general page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
 
