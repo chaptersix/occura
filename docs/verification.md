@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 58 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-561 core theorems, 785 generated theorems and their dependencies through
+564 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -536,11 +536,26 @@ rules contain at most 13 parts.
 
 [Rust tests](../design/properties.rs) check error precedence for all 14
 names and compare occurrences and source preservation for shuffled,
-lowercase 13-part rules with either bound. The model assumes dispatch
-and payload assembly. It does not verify Rust error strings.
+lowercase 13-part rules with either bound. Raw token dispatch and Rust
+error strings remain outside the model.
+
+Given prebound FREQ and defaults, PartScan proves that folding distinct
+decoded parts writes each supplied payload, retains all absent fields and
+FREQ, and yields the same fields for every permutation. Option wrapping
+for COUNT and UNTIL is represented by supplying the wrapped payload.
+The [Kani harness](../design/part_assignment.rs) checks the extracted defaults
+for arbitrary source and frequency, then one arbitrary
+iteration of the extracted Rust assignment loop against a field-by-field
+postcondition for all 14 variants. It models vectors and source strings
+as opaque 64-bit identities (zero for empty vectors) and Instants as
+signed seconds. Extraction,
+representation and the translation between postconditions are trusted.
+This check does not cover frequency lookup, iteration
+or the compiled parser as a whole.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
+cargo test --locked --manifest-path design/Cargo.toml --test kani part_assignment -- --ignored
 ```
 
 [RuleShape](../formal/RuleShape.lean) proves that the ordered checks

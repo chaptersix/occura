@@ -136,4 +136,46 @@ theorem capacity (xs : List (Option Tag)) (shape : Shape)
     omega
   exact missing.elim (bound _) (bound _)
 
+/-- The caller has already bound FREQ and supplied the defaults.
+    Payloads may include whole selector lists. -/
+def assign {α : Type} (fields : Tag → α) (part : Tag × α) (key : Tag) : α :=
+  if key = part.1 ∧ key ≠ .freq then part.2 else fields key
+
+theorem unchanged {α : Type} (parts : List (Tag × α)) (fields : Tag → α)
+    (key : Tag) (h : key = .freq ∨ key ∉ parts.map Prod.fst) :
+    parts.foldl assign fields key = fields key := by
+  induction parts generalizing fields with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.map_cons,List.mem_cons] at h
+    rw [List.foldl_cons,ih _ (by grind)]
+    unfold assign
+    grind
+
+theorem assigned {α : Type} (parts : List (Tag × α)) (fields : Tag → α)
+    (nd : (parts.map Prod.fst).Nodup) (key : Tag) (value : α)
+    (mem : (key,value) ∈ parts) (other : key ≠ .freq) :
+    parts.foldl assign fields key = value := by
+  induction parts generalizing fields with
+  | nil => contradiction
+  | cons p ps ih =>
+    simp only [List.map_cons,List.nodup_cons] at nd
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp mem with rfl | tail
+    · rw [unchanged _ _ _ (.inr nd.1)]
+      simp [assign,other]
+    · exact ih _ nd.2 tail
+
+theorem assembly_order {α : Type} {xs ys : List (Tag × α)} (perm : xs.Perm ys)
+    (nd : (xs.map Prod.fst).Nodup) (fields : Tag → α) :
+    xs.foldl assign fields = ys.foldl assign fields := by
+  funext k
+  by_cases h : k = .freq ∨ k ∉ xs.map Prod.fst
+  · rw [unchanged _ _ _ h, unchanged ys fields k (by rwa [← (perm.map Prod.fst).mem_iff])]
+  · simp [List.mem_map] at h
+    obtain ⟨other,v,mem⟩ := h
+    exact (assigned xs fields nd k v mem other).trans
+      (assigned ys fields ((perm.map Prod.fst).nodup_iff.mp nd) k v
+        (perm.mem_iff.mp mem) other).symm
+
 end Occura.PartScan

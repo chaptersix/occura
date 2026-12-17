@@ -1296,3 +1296,70 @@ fn weekday_token() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn part_assignment() {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = root.join("target/part_assignment");
+    std::fs::create_dir_all(&out).unwrap();
+    let source = std::fs::read_to_string(root.join("../src/recurrence/rule.rs")).unwrap();
+    let item = |start: &str| {
+        let tail = &source[source.find(start).unwrap()..];
+        tail.split_once("\n}").unwrap().0.to_owned() + "\n}"
+    };
+    let mut generated = String::new();
+    for name in [
+        "pub(super) enum Freq",
+        "pub(super) enum Until",
+        "enum Part {",
+        "pub struct RRule",
+    ] {
+        generated.push_str("#[derive(Clone, Copy, PartialEq, kani::Arbitrary)]\n");
+        generated.push_str(&item(name));
+        generated.push('\n');
+    }
+    let defaults = source
+        .split_once("        let mut r = Self {")
+        .unwrap()
+        .1
+        .split_once("        };")
+        .unwrap()
+        .0;
+    generated.push_str(&format!(
+        "impl RRule {{ fn initial(text: String, freq: Freq) -> Self {{ Self {{{defaults} }} }} }}"
+    ));
+    let (_, tail) = source.split_once("        for p in parts {\n").unwrap();
+    let (step, _) = tail.split_once("\n        }\n").unwrap();
+    generated.push_str(&format!(
+        "fn assign(mut r: RRule, p: Part) -> RRule {{\n{step}\nr\n}}"
+    ));
+    std::fs::write(out.join("assign.rs"), generated).unwrap();
+    std::fs::copy(
+        root.join("part_assignment.rs"),
+        out.join("part_assignment.rs"),
+    )
+    .unwrap();
+    let run = Command::new("kani")
+        .current_dir(out)
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "part_assignment.rs",
+            "--harness",
+            "part_assignment",
+            "--solver",
+            "cadical",
+        ])
+        .output()
+        .unwrap();
+    verify(
+        run,
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("initial == defaults", "SUCCESS"),
+            ("replacement changes state", "SATISFIED"),
+            ("frequency already bound", "SATISFIED"),
+        ],
+    );
+}
