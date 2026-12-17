@@ -649,4 +649,95 @@ theorem gap_collision (excluded : List Int) (base : Rule) (wk t d clock : Int) (
   cases resume <;> cases three <;> cases a : excluded.contains (t+clock) <;>
     cases b : excluded.contains (t+clock+d) <;> rfl
 
+/-- Resolve EXDATE labels in order, followed by the mandatory start
+    check. A counted rule supplies its own start during expansion. -/
+def compileRemoved (resolve : Int → Resolution.Result) (seed : Int) :
+    List Int → Resolution.Result
+  | [] => match resolve seed with
+    | .error e => .error e
+    | .ok ys => if ys.all (fun u => decide (0 ≤ u ∧ u < 315537897600))
+      then .ok [] else .error .outOfRange
+  | l :: ls => match resolve l with
+    | .error e => .error e
+    | .ok ys => if ys.all (fun u => decide (0 ≤ u ∧ u < 315537897600)) then
+        match compileRemoved resolve seed ls with
+        | .ok rest => .ok (ys ++ rest)
+        | .error e => .error e
+      else .error .outOfRange
+
+theorem removed_map (resolve : Int → Resolution.Result) (image : Int → Int)
+    (seed : Int) (ls : List Int)
+    (ok : ∀ l ∈ seed :: ls, resolve l = .ok [image l] ∧
+      0 ≤ image l ∧ image l < 315537897600) :
+    compileRemoved resolve seed ls = .ok (ls.map image) := by
+  induction ls with
+  | nil =>
+    obtain ⟨eq,lo,hi⟩ := ok seed (by simp)
+    simp [compileRemoved,eq,lo,hi]
+  | cons l ls ih =>
+    obtain ⟨eq,lo,hi⟩ := ok l (by simp)
+    have tail := ih (by intro u h; apply ok; simp at h ⊢; grind)
+    simp [compileRemoved,eq,lo,hi,tail]
+
+/-- The shared instant has two local preimages under the pre-transition
+    policy. The next instant has just one. -/
+theorem compiled_collision (base : Rule) (wk t d clock : Int) (resume three : Bool)
+    (n w : Nat) (ls : List Int) (idx : Int → Nat)
+    (splitAt : ∀ l, partition [⟨t,d⟩] l (idx l))
+    (civil : ∀ l ∈ ls, 0 ≤ l ∧ l < 315537897600)
+    (enough : 3 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : 0 ≤ t) (start : 0 ≤ clock) (inside : clock < d) (small : d < 86400)
+    (high : t+clock+3*d+1 < 315537897600) :
+    let x := base.seed
+    let resolve := fun l => lookup .forward .earlier l 0 [⟨t,d⟩] (idx l)
+    let hidden := ls.contains x || ls.contains (x+d)
+    let visible := three && !ls.contains (x+d+d)
+    ∃ removed, compileRemoved resolve x ls = .ok removed ∧
+      (let c := collisionContext removed resume t d clock
+       let ss := visits (Ranked.simple .secondly wk) base d (List.range n)
+       let result := loop c ss (if three then 3 else 2) [] w
+       if w < (if three then 3 else 2) then result = .budget else ∃ hits, result = .done hits ∧
+         Query.finish 1 hits =
+           (if resume || hidden then (if visible then [x+d] else []) else [x],
+            if !resume && !hidden && visible then some x else none)) := by
+  intro x resolve hidden visible
+  let image := fun l => if l < t+d then l else l-d
+  have eq (l : Int) : resolve l = .ok [image l] := by
+    unfold resolve
+    rw [lookup_project _ _ _ _ _ _ (splitAt l),project]
+    dsimp only
+    split
+    · rw [project]
+      simp [image,show ¬ l < t+d by omega]
+    · rw [Resolution.pre_transition]
+      simp [image,show max 0 d = d by omega]
+  refine ⟨ls.map image,removed_map resolve image x ls ?_,?_⟩
+  · intro l h
+    refine ⟨eq l,?_⟩
+    have bounds : 0 ≤ l ∧ l < 315537897600 := by
+      rcases List.mem_cons.mp h with rfl | mem
+      · omega
+      · exact civil l mem
+    unfold image; split <;> omega
+  have first : (ls.map image).contains x = hidden := by
+    rw [Bool.eq_iff_iff]; simp [hidden,List.mem_map,image]
+    constructor
+    · rintro ⟨l,h,e⟩
+      split at e <;> grind
+    · rintro (h | h)
+      · exact ⟨x,h,by split <;> omega⟩
+      · exact ⟨x+d,h,by split <;> omega⟩
+  have last : (ls.map image).contains (x+d) = ls.contains (x+d+d) := by
+    rw [Bool.eq_iff_iff]; simp [List.mem_map,image]
+    constructor
+    · rintro ⟨l,h,e⟩
+      split at e <;> grind
+    · exact fun h => ⟨x+d+d,h,by split <;> omega⟩
+  have ans := gap_collision (ls.map image) base wk t d clock resume three n w enough
+    seed positions low start inside high
+  dsimp only at ans
+  unfold x at first last
+  rw [first,last,Bool.and_assoc] at ans
+  exact ans
+
 end Occura.ZonedPages

@@ -3145,6 +3145,15 @@ fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
         for (suffix, visible) in [
             ("", vec![shared, last]),
             ("\nEXDATE;TZID=Test:19700101T011500", vec![last]),
+            ("\nEXDATE;TZID=Test:19700101T001500", vec![last]),
+            (
+                "\nEXDATE;TZID=Test:19700101T011500,19700101T001500",
+                vec![last],
+            ),
+            (
+                "\nEXDATE;TZID=Test:19700101T000001,19700101T031500",
+                vec![shared, last],
+            ),
             ("\nEXDATE;TZID=Test:19700101T021500", vec![shared]),
             ("\nEXDATE;TZID=Test:19700101T001500,19700101T021500", vec![]),
         ] {
