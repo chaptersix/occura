@@ -254,8 +254,13 @@ the Kani assertions to Positions.rankContract is manual.
 
 With ANNEAL_ROOT set as below, run `cargo test --locked --manifest-path
 design/Cargo.toml --test anneal signed_position_capture -- --ignored`.
-This compiles the freshly extracted Profile v2 MIR as Lean data.
-The execution proof remains open.
+[PositionRank.decision](../formal/anneal/PositionRank.lean) checks the
+freshly captured Profile v2 execution from block 0 statement 13 after
+the input casts. For sizes 0–31,622,400 and positions −366 through 366,
+it reaches block 7 with the exact Periods.index when the position is
+nonzero and in range, or block 10 on rejection. Both checked arithmetic
+branches avoid overflow. Entry, input conversions, Option construction
+and return remain outside this execution proof.
 
 Run `cargo kani --harness positioned_product_iteration` to check the Rust
 iterator over all subsets of three fixed candidates plus the omitted

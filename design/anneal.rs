@@ -135,7 +135,7 @@ fn capture(
             "Captured" => out.join("Captured.lean"),
             "Occurrences" | "Optimization" | "Gregorian" | "Series" | "Civil" | "Clock"
             | "DateBounds" | "January" | "MonthSum" | "DateTime" | "BasicUTC" | "Positive"
-            | "ClockSelector" | "ClockList" => formal.join(format!("{name}.lean")),
+            | "ClockSelector" | "ClockList" | "Periods" => formal.join(format!("{name}.lean")),
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -552,10 +552,13 @@ fn fixed_seek() {
     );
 }
 
-// Extraction only until the MIR execution proof is available.
 #[test]
 #[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
 fn signed_position_capture() {
-    let (out, _, _) = capture(2, &["recurrence::period::position_rank"], &["Captured"]);
-    eprintln!("Capture only, no proof replayed in {}", out.display());
+    verify(
+        2,
+        &["recurrence::period::position_rank"],
+        &["Captured", "Periods", "Wide", "ParserFrame", "PositionRank"],
+        &["Occura.PositionRank.decision"],
+    );
 }
