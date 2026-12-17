@@ -263,11 +263,26 @@ including errors. Adjacent spacing implies pairwise spacing and makes
 the partition predicate monotone. Given the standard library partition
 contract, Lean checks the predecessor index, initial offset fallback,
 constant tail and representability of the search key and offset images.
-The Rust index selection and constructor are modeled manually. This
+The constructor and index selection are modeled manually in Lean. This
 theorem assumes valid offsets and civil local seconds. It ends before
 filtering by relevance or checking the resulting civil range. The
 [maximum table test](../tests/audit.rs) compares 42 boundary lookups
 with full UTC segment inversion on 65,536 changes at minimum spacing.
+
+Run `cargo test --locked --manifest-path design/Cargo.toml --test kani indexed_mapping -- --ignored`
+with Kani 0.68.0. The harness checks Rust `Zone::mapping` on arbitrary
+transition slices of length 0–65,536 and civil local seconds. Its library
+stub evaluates the actual predicate at an arbitrary element and returns
+any index from zero through the slice length, independent of that probe.
+The harness checks the one-day predicate and compares the returned mapping
+with the last offset in the prefix and first change in the suffix, calling
+the separately checked classifier. It permits even unsorted slices here.
+The constructor, sortedness and library partition contract are needed to
+interpret that index as the right split. The runner requires coverage of
+an empty table and three splits of a maximum-size table. Trust includes
+Kani stubbing, symbolic slice allocation and sequential execution of the
+harness bookkeeping. The unwind bound is three. The manual Lean translation
+and IANA adapter remain outside this check.
 
 Run `cargo kani --harness counted_transition_image` with default features
 for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).

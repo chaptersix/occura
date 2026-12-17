@@ -385,3 +385,71 @@ fn two_transition_inverse() {
     assert!(local - zone.max <= y && y <= local - zone.min);
     assert!(local - zone.max <= z && z <= local - zone.min);
 }
+
+#[cfg(all(kani, occura_partition, not(feature = "iana")))]
+mod partition_check {
+    use super::*;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    // Ghost state for this single-threaded harness.
+    static INDEX: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static PROBE: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static ANSWER: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    // Overapproximate the library: return any in-bounds partition,
+    // and evaluate the actual search predicate at an independent index.
+    #[allow(dead_code)]
+    struct Boundary<T>(core::marker::PhantomData<T>);
+    #[allow(dead_code)]
+    impl<T> Boundary<T> {
+        fn boundary<P: FnMut(&T) -> bool>(xs: &[T], mut before: P) -> usize {
+            let i: usize = kani::any();
+            INDEX.store(i, Relaxed);
+            if !xs.is_empty() {
+                let j: usize = kani::any();
+                kani::assume(j < xs.len());
+                PROBE.store(j, Relaxed);
+                ANSWER.store(before(&xs[j]) as usize, Relaxed);
+            }
+            kani::assume(i <= xs.len());
+            i
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(<[Transition]>::partition_point, Boundary::boundary)]
+    fn indexed_mapping() {
+        let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
+        kani::assume(changes.len() <= 65536);
+        let local: i64 = kani::any();
+        kani::assume((0..END).contains(&local));
+        let initial: i32 = kani::any();
+        let z = Zone {
+            name: "test",
+            version: "1",
+            initial,
+            changes,
+            min: -DAY,
+            max: DAY,
+        };
+        let actual = z.mapping(local);
+        let i = INDEX.load(Relaxed);
+        assert!(i <= changes.len());
+        if !changes.is_empty() {
+            let j = PROBE.load(Relaxed);
+            let key_matches = ANSWER.load(Relaxed) == usize::from(changes[j].at.0 <= local - 86400);
+            assert!(key_matches);
+        }
+        let previous = changes[..i].last().map_or(initial, |c| c.offset);
+        let expected = match changes[i..].first() {
+            Some(c) => resolution::classify(local, c.at.0, previous, c.offset).unwrap(),
+            None => Mapping::Unique(local - i64::from(previous)),
+        };
+        assert!(actual.unwrap() == expected);
+        kani::cover!(changes.is_empty(), "empty table");
+        kani::cover!(changes.len() == 65536 && i == 0, "first transition");
+        kani::cover!(changes.len() == 65536 && i == 32768, "interior");
+        kani::cover!(i == 65536, "past last transition");
+    }
+}
