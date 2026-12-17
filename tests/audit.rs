@@ -768,3 +768,48 @@ fn ranked_count_skips_history_but_charges_exclusions_and_duplicate_additions() {
         assert_eq!(plan.next(at(44), 0), Ok(Next::Exhausted), "{freq}");
     }
 }
+
+#[test]
+fn ranked_weekly_count_charges_the_last_partial_period_only_when_visited() {
+    let seed = t("99991226T090000Z"); // Sunday
+    let end = t("99991231T235959Z"); // Friday
+    for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+        for (count, interval) in [(1, 1), (2, 1), (2, 2)] {
+            let source = format!(
+                "DTSTART:{seed}\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT={count};INTERVAL={interval}"
+            );
+            let schedule = Schedule::parse(&source).unwrap();
+            let plan = schedule.compile().unwrap();
+            // The next Sunday is outside the era. Its week can still begin in December.
+            let visit = count == 2 && interval == 1 && !matches!(wkst, "SA" | "SU");
+            for work in 0..=1 {
+                let short = visit && work == 0;
+                let next = if short {
+                    Err(Error::BudgetExceeded)
+                } else {
+                    Ok(Next::Exhausted)
+                };
+                assert_eq!(plan.next(seed, work), next, "{source} work={work}");
+                let page = if short {
+                    Err(Error::BudgetExceeded)
+                } else {
+                    Ok(Page {
+                        items: vec![seed],
+                        more: None,
+                    })
+                };
+                assert_eq!(
+                    plan.between(
+                        seed..end,
+                        Limits {
+                            items: 1,
+                            work: work + 1
+                        }
+                    ),
+                    page,
+                    "{source} work={work}"
+                );
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-296 named theorems and their dependencies through leanexport to con-ron
+301 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -485,16 +485,15 @@ with the unique rank. Its decoded answer satisfies grid_prefix and the
 finite-window existence test. Rust caller composition remains open.
 
 [Ranked](../formal/Ranked.lean) derives the singleton candidate of each
-plain SECONDLY through WEEKLY period from the selector model. For a
-finite prefix whose nominal hits all lie in the civil domain,
-`expanded_query` proves that starting at the ceiling index and deducting
-that rank from COUNT yields the same capped result as full evaluation
-when funded. It proves the budget threshold for the suffix after addition
-charges, including when the rank exceeds COUNT or the prefix length.
-The assumptions include UTC identity resolution and the counted observer
-that hides hits at or above the dynamic cutoff. A terminal partial week
-whose nominal hit lies past the supported era, the actual Rust iterator
-and the caller’s machine arithmetic remain outside this theorem.
+plain SECONDLY through WEEKLY period whose nominal hit is in the civil
+domain. For UTC COUNT rules, `expanded_query` derives the first index
+outside that domain and proves that seeking and deducting the skipped
+rank yields the same capped result as full evaluation when funded. The
+suffix trace determines the budget threshold after addition charges.
+It includes a possible empty final period when the period begins before
+year 10000 but its nominal hit falls beyond the era. The proof assumes
+identity resolution and a counted observer that hides hits at or above
+the dynamic cutoff. The Rust iterator and machine arithmetic remain open.
 [Public query tests](../tests/audit.rs) check all five frequencies with
 a skipped exclusion, a visible removal and an addition duplicating a hit.
 

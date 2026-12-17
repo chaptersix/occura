@@ -70,6 +70,32 @@ theorem skip (seed stride lower upper : Int) (n count : Nat) (pos : 0 < stride) 
   rw [List.drop_eq_nil_of_le (by simp; omega : (List.range n).length ≤ k)]
   rfl
 
+/-- A final period can still start in the civil domain when its
+    inherited weekday falls beyond year 9999. It costs one visit if
+    reached, with no candidate and no quota consumption. -/
+def terminal (start : Nat → Int) (n : Nat) : List Slot :=
+  if start n < 315537897600 then [⟨start n,none⟩] else []
+
+theorem trailing (ss : List Slot) (start : Nat → Int) (n : Nat) (guard : guards ss) :
+    ticks (ss ++ terminal start n) = ticks ss ∧ guards (ss ++ terminal start n) := by
+  have empty : ticks (terminal start n) = [] := by
+    unfold terminal
+    split <;> rfl
+  have eq (xs : List Slot) : ticks (xs ++ terminal start n) = ticks xs := by
+    unfold ticks at *
+    rw [List.filterMap_append,empty,List.append_nil]
+  refine ⟨eq ss,?_⟩
+  induction ss with
+  | nil =>
+    rw [List.nil_append,terminal]
+    split
+    · simp [guards,ticks]
+    · exact True.intro
+  | cons s ss ih =>
+    rw [guards] at guard
+    rw [List.cons_append,guards]
+    exact ⟨by rw [← List.cons_append,eq]; exact guard.1,ih guard.2⟩
+
 /-- Period starts may precede their candidates. Retaining them as guards
     keeps the last charged visit distinct from a quota stop. -/
 theorem query (r : Rule) (c : Context) (start : Nat → Int) (stride : Int)
@@ -82,7 +108,7 @@ theorem query (r : Rule) (c : Context) (start : Nat → Int) (stride : Int)
     (utc : ∀ x, r.resolve x = [x])
     (observer : ∀ upper x, c.observe upper x = .ok (true,if x < upper then [x] else [])) :
     let k := (firstIndex r.seed c.lo stride).toNat
-    let ss := slots start r.seed stride ((List.range n).drop k)
+    let ss := slots start r.seed stride ((List.range n).drop k) ++ terminal start n
     let keep := Query.window c.lo c.stop
     let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
     loop c ss (count-k) init w =
@@ -92,18 +118,18 @@ theorem query (r : Rule) (c : Context) (start : Nat → Int) (stride : Int)
   have one (i : Nat) : image r (tick r.seed stride i) = [tick r.seed stride i] := by
     have := Int.mul_nonneg (show (0:Int) ≤ i by omega) (Int.le_of_lt pos)
     simp [image,kind,utc,tick,show ¬ r.seed + i*stride < r.seed by omega]
-  have guard : guards ss := aligned _ _ _ _ pos List.pairwise_lt_range.drop
-    (fun i h => begins _ (List.mem_range.mp (List.mem_of_mem_drop h)))
+  have ⟨eqTicks,guard⟩ := trailing (slots start r.seed stride ((List.range n).drop k)) start n (aligned _ _ _ _ pos List.pairwise_lt_range.drop
+    (fun i h => begins _ (List.mem_range.mp (List.mem_of_mem_drop h))))
   apply suffix_query c r ss w (count-k) seed excluded guard
   · intro x hx
     unfold ss at hx
-    rw [candidates] at hx
+    rw [eqTicks,candidates] at hx
     obtain ⟨i,h,rfl⟩ := List.mem_map.mp hx
     have := civil i (List.mem_range.mp (List.mem_of_mem_drop h))
     omega
   · intro x hx _ _ upper
     unfold ss at hx
-    rw [candidates] at hx
+    rw [eqTicks,candidates] at hx
     obtain ⟨i,_,rfl⟩ := List.mem_map.mp hx
     rw [one,observes,observer]
     split
@@ -114,11 +140,11 @@ theorem query (r : Rule) (c : Context) (start : Nat → Int) (stride : Int)
       change (Horizon.nominal r).map _ = _
       simp [plain,List.map_map,Function.comp_def,one]
     unfold ss
-    rw [candidates,eq,limit,kind]
+    rw [eqTicks,candidates,eq,limit,kind]
     simp only [List.map_map,Function.comp_def,one]
     exact skip r.seed stride c.lo c.stop n count pos
   · unfold ss
-    rw [candidates]
+    rw [eqTicks,candidates]
     exact ordered _ _ _ pos List.pairwise_lt_range.drop
   · simp [utc,fixed]
 
@@ -187,34 +213,100 @@ theorem plain_grid (f : Frequency) (wk step : Int) (base : Rule) (n : Nat)
     rw [List.range_succ,List.map_append,List.flatMap_append,prev,List.map_append]
     simp [singleton f wk base.seed step n fixed (inside n (by omega))]
 
-/-- A finite prefix of live plain periods, with no terminal partial
-    period whose sole nominal candidate is outside the civil era. -/
-theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (n count w : Nat)
+def horizon (seed stride : Int) : Nat := (firstIndex seed 315537897600 stride).toNat
+
+theorem live (seed stride : Int) (pos : 0 < stride) (i : Nat) :
+    i < horizon seed stride ↔ tick seed stride i < 315537897600 := by
+  have := grid_prefix seed 315537897600 stride i pos (by omega)
+  unfold horizon tick
+  omega
+
+theorem clipped (f : Frequency) (wk step : Int) (base : Rule)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (lo : 0 ≤ base.seed) (m : Nat) (more : horizon base.seed (width f * step) ≤ m) :
+    let stride := width f * step
+    Horizon.nominal (expand (simple f wk) base step m) =
+      (List.range (horizon base.seed stride)).map (tick base.seed stride) := by
+  intro stride
+  have positive := Int.mul_pos fixed pos
+  induction more with
+  | refl =>
+    apply plain_grid _ _ _ _ _ fixed positions
+    intro i h
+    have := Int.mul_nonneg (show (0:Int) ≤ i by omega) (Int.le_of_lt positive)
+    exact ⟨by unfold tick; omega,(live _ _ positive i).mp h⟩
+  | @step i le ih =>
+    have late := mt (live base.seed _ positive i).mpr (Nat.not_lt_of_le le)
+    have empty : Candidates.period (simple f wk) base.seed step i = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro x hx
+      obtain ⟨rfl,_,h⟩ := (unique _ _ _ _ _ _ fixed).mp hx
+      exact late h
+    simp only [Horizon.nominal,expand,positions] at ih ⊢
+    rw [List.range_succ,List.map_append,List.flatMap_append,ih]
+    simp [empty,select,Periods.enumerate]
+
+theorem final_start (f : Frequency) (wk step seed : Int) (i : Nat)
+    (fixed : 0 < width f) (pos : 0 < step)
+    (late : 315537897600 ≤ tick seed (width f * step) i) :
+    315537897600 ≤ (bounds (simple f wk) seed step (i+1)).1 := by
+  unfold bounds
+  cases Civil.civil (seed/86400) with
+  | mk y date =>
+    obtain ⟨m,d⟩ := date
+    have mul : (i : Int)*step = step*i := Int.mul_comm _ _
+    cases f <;> simp [simple,width,tick,Periods.start,Int.mul_left_comm (i : Int),
+      mul,Int.mul_add] at fixed late ⊢ <;> omega
+
+theorem seek_within (seed stride lower : Int) (pos : 0 < stride)
+    (hi : lower ≤ 315537897600) :
+    (firstIndex seed lower stride).toNat ≤ horizon seed stride := by
+  let n := horizon seed stride
+  have late := mt (live seed stride pos n).mpr (Nat.lt_irrefl n)
+  have prior := grid_prefix seed lower stride n pos (by omega)
+  unfold tick at late
+  change _ ≤ n
+  omega
+
+/-- The complete grid ends at the first unsupported candidate. Include
+    the visit to its period exactly when the period itself starts in range. -/
+theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (count w : Nat)
     (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
     (kind : base.bound = .count count) (utc : ∀ x, base.resolve x = [x])
-    (inside : ∀ i < n, 0 ≤ tick base.seed (width f * step) i ∧
-      tick base.seed (width f * step) i < 315537897600)
+    (lo : 0 ≤ base.seed) (hi : base.seed < 315537897600)
     (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
     (offset : c.maxOffset = 0) (civil : c.civilStop = 315537897600)
+    (lower : c.lo ≤ 315537897600)
     (observer : ∀ upper x, c.observe upper x = .ok (true,if x < upper then [x] else [])) :
-    let r := expand (simple f wk) base step n
-    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
     let stride := width f * step
+    let n := horizon base.seed stride
+    let r := expand (simple f wk) base step (n+1)
+    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
     let k := (firstIndex base.seed c.lo stride).toNat
-    let ss := slots start base.seed stride ((List.range n).drop k)
+    let ss := slots start base.seed stride ((List.range n).drop k) ++ terminal start n
     let keep := Query.window c.lo c.stop
     let init := (materialize [] (base.additions.filter keep) base.exclusions).take c.cap
+    k ≤ n ∧ 0 < n ∧ 315537897600 ≤ start (n+1) ∧
     loop c ss (count-k) init w =
       if w < (trace c ss (count-k) init).length then .budget
       else .done (((evaluate r).filter keep).take c.cap) := by
-  intro r start stride k ss keep init
-  have begins (i : Nat) (hi : i < n) : start i ≤ tick base.seed stride i := by
-    have mem := (unique f wk base.seed step _ i fixed).mpr ⟨rfl,inside i hi⟩
-    have h := (complete_period _ _ _ _ _).mp mem
+  intro stride n r start k ss keep init
+  have positive := Int.mul_pos fixed pos
+  have inside (i : Nat) (h : i < n) : 0 ≤ tick base.seed stride i ∧
+      tick base.seed stride i < 315537897600 := by
+    have := Int.mul_nonneg (show (0:Int) ≤ i by omega) (Int.le_of_lt positive)
+    exact ⟨by unfold tick stride; omega,(live _ _ positive i).mp h⟩
+  have begins (i : Nat) (h : i < n) : start i ≤ tick base.seed stride i := by
+    have mem := (unique f wk base.seed step _ i fixed).mpr ⟨rfl,inside i h⟩
+    have b := (complete_period _ _ _ _ _).mp mem
     unfold start stride
     omega
-  exact query r c start stride n count w (Int.mul_pos fixed pos) kind seed excluded offset
-    (plain_grid f wk step base n fixed positions inside) begins
+  have late := mt (live base.seed _ positive n).mpr (Nat.lt_irrefl n)
+  have final := final_start f wk step base.seed n fixed pos (by omega)
+  refine ⟨seek_within _ _ _ positive lower,(live _ _ positive 0).mpr (by simpa [tick] using hi),
+    by unfold start; omega,?_⟩
+  exact query r c start stride n count w positive kind seed excluded offset
+    (clipped f wk step base fixed pos positions lo (n+1) (Nat.le_succ n)) begins
     (fun i h => civil.symm ▸ (inside i h).2) utc observer
 
 end Occura.Ranked
