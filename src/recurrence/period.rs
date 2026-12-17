@@ -963,7 +963,9 @@ fn clock_reads<const H: bool, const M: bool, const S: bool>() {
     let second = seconds[rank % s];
     let mut index = rank;
     let s_actual = read::<S>(&seconds, s, &mut index);
+    assert!(index == rank / s);
     let m_actual = read::<M>(&minutes, m, &mut index);
+    assert!(rank / s / m == index);
     let h_actual = read::<H>(&hours, h, &mut index);
     assert!(index == d);
     assert!(h_actual == i64::from(hour));

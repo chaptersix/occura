@@ -225,4 +225,61 @@ theorem decoder_trace (a : Table) (bd : bounded a)
   unfold x at *
   omega
 
+/-- The six observations shared by the clock and projection harnesses. -/
+structure Reads where
+  j : Nat
+  k : Nat
+  d : Nat
+  h : Int
+  m : Int
+  s : Int
+
+def clockContract (a : Table) (read : Nat → Reads) :=
+  ∀ i < size a.p, let x := decode a.p i
+    read i = ⟨i / a.p.seconds, i / a.p.seconds / a.p.minutes, x.day,
+      a.hour x.hour, a.minute x.minute, a.second x.second⟩
+
+/-- The caller must handle even traces that could not arise from division.
+    Its guarantee is needed only for civil inputs and in-range day indices. -/
+def callerContract (a : Table) (run : Nat → Reads → Int) :=
+  ∀ i x, i < 31622400 → x.j ≤ i → x.k ≤ x.j → x.d ≤ x.k →
+    x.d < a.p.days → a.p.days ≤ 366 →
+    0 ≤ a.day x.d → a.day x.d < 3652059 → clock x.h x.m x.s →
+    run i x = a.day x.d * 86400 + x.h * 3600 + x.m * 60 + x.s ∧
+    0 ≤ run i x ∧ run i x < 315537897600
+
+theorem compose_reads (a : Table) (read : Nat → Reads) (run : Nat → Reads → Int)
+    (reads : clockContract a read) (caller : callerContract a run)
+    (bd : bounded a) (days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60) (i : Nat) (hi : i < size a.p) :
+    run i (read i) = tick a (decode a.p i) ∧
+      0 ≤ run i (read i) ∧ run i (read i) < 315537897600 := by
+  obtain ⟨cap,j,k,d,len,limit,lo,hiDay,time,_⟩ :=
+    decoder_trace a bd days nd nh nm ns i hi
+  rw [reads i hi]
+  exact caller i _ cap j k d len limit lo hiDay time
+
+theorem composed_period (a : Table) (read : Nat → Reads) (run : Nat → Reads → Int)
+    (reads : clockContract a read) (caller : callerContract a run)
+    (r : Selectors) (seed step : Int) (n : Nat) (ps : List Int)
+    (ord : ordered a) (bd : bounded a)
+    (sel : Selected a r seed (bounds r seed step n).1 (bounds r seed step n).2)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60) :
+    let xs := (List.range (size a.p)).map fun i => run i (read i)
+    xs = period r seed step n ∧
+      Denotation.select ps xs = Denotation.select ps (period r seed step n) := by
+  have days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059 := by
+    intro d hd
+    obtain ⟨_,_,lo,hi,_⟩ := (sel.days _).mp ⟨d,hd,rfl⟩
+    exact ⟨lo,hi⟩
+  have eq : (List.range (size a.p)).map (fun i => run i (read i)) = ticks a := by
+    apply List.map_congr_left
+    intro i hi
+    exact (compose_reads a read run reads caller bd days nd nh nm ns i (List.mem_range.mp hi)).1
+  dsimp only
+  rw [eq,enumeration a r seed _ _ ord bd (aligned_bounds r seed step n) sel]
+  exact ⟨rfl,rfl⟩
+
 end Occura.Axes

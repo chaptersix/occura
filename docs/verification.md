@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-502 core theorems, 785 generated theorems and their dependencies through
+504 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1697,7 +1697,7 @@ retains checked arithmetic and real day storage.
   for all eight combinations of singleton and slice storage. Each slice
   ranges over nonempty prefixes of arbitrary arrays of 24, 60 and 60
   bytes respectively, including one-element slices. The runner compares
-  the three returned values and remaining day index with Product.decode
+  the three returned values and all three successive indices with Product.decode
   and requires witnesses at rank zero and each layout’s maximum rank.
   The day index bound follows from Product.decode_valid.
 * mixed_clock_order exercises real day lookup, timestamp construction,
@@ -1741,10 +1741,22 @@ cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 [Axes.projection_order](../formal/Axes.lean) proves that three successive
 field reads yield strictly increasing timestamps when each read returns
 the remainder-indexed value and the remaining quotient. It assumes ordered
-axes, bounded clock values and the annual capacity bound. The link to the
-Rust field contract is manual. Composition of the clock reads with day lookup,
-the caller's rank bounds, position selection and machine-checked linkage
-of these assertions to Lean remain open.
+axes, bounded clock values and the annual capacity bound.
+
+`Axes.compose_reads` joins the two harness contracts. For an in-range
+rank, `clockContract` supplies the three successive indices and values.
+`decoder_trace` proves that these meet every premise of `callerContract`,
+so the composed timestamp equals `tick` and lies in the civil era.
+`Axes.composed_period` lifts the result to the full ordered civil period
+and arbitrary BYSETPOS lists, assuming the selected axes meet the model’s
+ordering, size and value conditions. The theorem includes empty products.
+
+The proof is conditional. The Kani assertions and their Lean counterparts
+are connected by hand. The projection harness uses synthetic field storage,
+sets size to rank plus one and supplies no positions. Applying its result
+to real products relies on `at` using the fields only through `take` and
+ignoring size and positions. Verification of that substitution, caller
+rank bounds and general Rust selection remains open.
 
 ### Signed position selection
 

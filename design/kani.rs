@@ -1049,6 +1049,8 @@ fn product_clock_indices() {
         "indices", "hms", "hm_only", "hs", "ms", "h_only", "m_only", "s_only",
     ] {
         let mut checks = vec![
+            ("index == rank / s", "SUCCESS"),
+            ("rank / s / m == index", "SUCCESS"),
             ("index == d", "SUCCESS"),
             ("h_actual == i64::from(hour)", "SUCCESS"),
             ("m_actual == i64::from(minute)", "SUCCESS"),
