@@ -691,3 +691,15 @@ fn validated_offsets() {
         }
     }
 }
+
+#[cfg(all(kani, occura_small_set))]
+impl Zone<'_> {
+    pub(super) fn same_snapshot(self, other: Self) -> bool {
+        self.initial == other.initial
+            && self.min == other.min
+            && self.max == other.max
+            && core::ptr::eq(self.changes, other.changes)
+            && core::ptr::eq(self.name, other.name)
+            && core::ptr::eq(self.version, other.version)
+    }
+}

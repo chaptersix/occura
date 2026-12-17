@@ -514,7 +514,11 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         .args(
             if matches!(
                 harness,
-                "secondly_product" | "subday_product" | "collector_filtered"
+                "secondly_product"
+                    | "subday_product"
+                    | "collector_filtered"
+                    | "civil_product"
+                    | "civil_compile"
             ) {
                 &["--object-bits", "12"][..]
             } else {
@@ -593,6 +597,45 @@ fn compile_fold() {
             ("strict second image", "SATISFIED"),
             ("past both", "SATISFIED"),
             ("later unfunded", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn civil_product() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "civil_product",
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("compiled fold", "SATISFIED"),
+            ("compiled boundary", "SATISFIED"),
+            ("compiled fold error", "SATISFIED"),
+            ("compiled gap error", "SATISFIED"),
+            ("compiled addition", "SATISFIED"),
+            ("compiled shortfall", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn civil_compile() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "civil_compile",
+        &[
+            ("plan.schedule", "SUCCESS"),
+            ("same_snapshot(zone)", "SUCCESS"),
+            ("plan.policy == policy", "SUCCESS"),
+            ("plan.extra.len() == 1", "SUCCESS"),
+            ("plan.extra.first()", "SUCCESS"),
+            ("plan.removed.is_empty()", "SUCCESS"),
+            ("fold plan", "SATISFIED"),
+            ("gap plan", "SATISFIED"),
         ],
     );
 }

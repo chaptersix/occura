@@ -432,3 +432,111 @@ fn first_day(day: i64) -> super::calendar::Date {
         day,
     }
 }
+
+// Both checks share the same symbolic schedules and exact plan boundary.
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn civil_product() {
+    civil_case::<false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::unwind(3)]
+fn civil_compile() {
+    civil_case::<true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn civil_case<const COMPILE: bool>() {
+    use super::{rule::Freq, Gap, Overlap, RRule, Transition};
+    let at = 3600;
+    let width = 1800;
+    let seed = 1800;
+    let local: i64 = kani::any();
+    let included: bool = kani::any();
+    let fold: bool = kani::any();
+    let mode: u8 = kani::any();
+    let work: usize = kani::any();
+    kani::assume(at <= local && local < at + width && mode <= 4);
+    let (old, new) = if fold { (width, 0) } else { (0, width) };
+    let changes = [Transition {
+        at: Instant(at),
+        offset: new as i32,
+    }];
+    let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
+    let (gap, overlap) = match mode {
+        0 => (Gap::Skip, Overlap::Skip),
+        1 => (Gap::ShiftBackward, Overlap::Earlier),
+        2 => (Gap::ShiftForward, Overlap::Later),
+        3 => (Gap::Transition, Overlap::Both),
+        _ => (Gap::Error, Overlap::Error),
+    };
+    let mut rule = RRule::plain_grid(Freq::Secondly, 1, 0);
+    rule.until = Some(Until::Floating(if included { local } else { local - 1 }));
+    let extra = at + width;
+    let schedule = Schedule {
+        basis: Basis::Floating,
+        start: Some(seed),
+        rule: Some(rule),
+        additions: alloc::vec![extra + new],
+        ..Schedule::default()
+    };
+    let policy = Policy { gap, overlap };
+    if COMPILE {
+        let plan = schedule.compile_in(zone, policy).unwrap();
+        assert!(core::ptr::eq(plan.schedule, &schedule));
+        assert!(plan.zone.unwrap().same_snapshot(zone));
+        assert!(plan.policy == policy);
+        assert!(plan.extra.len() == 1);
+        assert!(plan.extra.first() == Some(&extra));
+        assert!(plan.removed.is_empty());
+        kani::cover!(fold && mode == 4, "fold plan");
+        kani::cover!(!fold && mode == 4, "gap plan");
+        return;
+    }
+    let mut dates = BTreeSet::new();
+    dates.insert(extra);
+    let plan = Plan {
+        schedule: &schedule,
+        zone: Some(zone),
+        policy,
+        extra: dates,
+        removed: BTreeSet::new(),
+    };
+    // The earlier inverse precedes the window. The transition itself
+    // remains visible only when querying the first missing label.
+    let visible = mode == 2 || (mode == 3 && (fold || local == at));
+    let expected = if work < 1 + usize::from(included) {
+        Err(Error::BudgetExceeded)
+    } else if included && mode == 4 {
+        Err(if fold {
+            Error::RepeatedTime
+        } else {
+            Error::MissingTime
+        })
+    } else if included && visible {
+        Ok(Next::At(Instant(local)))
+    } else {
+        Ok(Next::At(Instant(extra)))
+    };
+    let answer = plan.next(Instant(local - 1), work);
+    assert!(answer == expected);
+    kani::cover!(included && fold && mode == 3 && work == 2, "compiled fold");
+    kani::cover!(
+        included && !fold && mode == 3 && local == at && work == 2,
+        "compiled boundary"
+    );
+    kani::cover!(
+        matches!(answer, Err(Error::RepeatedTime)),
+        "compiled fold error"
+    );
+    kani::cover!(
+        matches!(answer, Err(Error::MissingTime)),
+        "compiled gap error"
+    );
+    kani::cover!(!included && mode == 4 && work == 1, "compiled addition");
+    kani::cover!(included && mode == 4 && work == 1, "compiled shortfall");
+}

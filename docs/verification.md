@@ -447,6 +447,42 @@ expansion with the same candidate set, which saves one visit for COUNT
 two. The Kani assertion is a manual translation of these semantics.
 Parsing, plan construction, general rules and longer scans remain open.
 
+### Floating SECONDLY from compilation to next
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani civil_compile -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product -- --ignored
+```
+
+The [in-crate checks](../src/recurrence/query.rs) share a structured
+floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
+`compile_in`, including resolution of DTSTART and RDATE. It checks the
+schedule reference, explicit zone snapshot, policy, singleton addition
+and empty exclusions. `civil_product` starts with these fields and runs
+production seek, period generation, date selection, candidate iteration,
+timezone resolution, work charging and strict next. The offset changes
+between zero and 1800 seconds at 01:00 UTC on day zero. DTSTART is 00:30
+local. The first queried second ranges over the entire affected half
+hour. Local UNTIL includes that label or ends one second earlier.
+The explicit addition resolves to 01:30 UTC in both directions.
+
+The oracle charges one unit for the addition and one when the final
+label is included. It checks each transition direction, all five choices
+relevant to that direction and every work budget. The earlier inverse
+precedes the window. The later inverse is at the lower bound, and
+shifting to the transition is visible only at the first missing label.
+Six witnesses cover both rejection errors, budget precedence, the
+explicit-only suffix, the transition boundary and a surviving fold image.
+
+The checks use the two-entry set model and a date stub asserting day zero.
+The plan boundary is matched manually. A combined run was stopped during
+symbolic execution without a verdict.
+The formula is a manual specialization of the query semantics. Parsing,
+general transitions and machine-checked correspondence to Lean remain
+open. The [native test](../tests/audit.rs) parses each case, uses the
+real set and calendar, and compares 72,000 queries with an independent
+clock inversion at the exact budget and one unit below it.
+
 ### Collector model
 
 [Collector](../formal/Collector.lean) proves the bounded insertion

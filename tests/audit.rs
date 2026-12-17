@@ -2427,3 +2427,63 @@ fn floating_secondly_seeks_to_last_transition_label() {
         }
     }
 }
+
+#[test]
+fn floating_first_day_checks_every_affected_second() {
+    let midnight = t("00010101T000000Z").unix_seconds();
+    let at = midnight + 3600;
+    let width = 1800;
+    let extra = instant(at + width);
+    for (old, new) in [(0, width), (width, 0)] {
+        let changes = [Transition {
+            at: instant(at),
+            offset: new as i32,
+        }];
+        let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
+        for delta in 0..width {
+            let local = at + delta;
+            for included in [true, false] {
+                let source = format!(
+                    "DTSTART:00010101T003000\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+                    label(local - i64::from(!included)),
+                    label(at + width + new)
+                );
+                let schedule = Schedule::parse(&source).unwrap();
+                for (gap, overlap) in [
+                    (Gap::Skip, Overlap::Skip),
+                    (Gap::ShiftBackward, Overlap::Earlier),
+                    (Gap::ShiftForward, Overlap::Later),
+                    (Gap::Transition, Overlap::Both),
+                    (Gap::Error, Overlap::Error),
+                ] {
+                    let policy = Policy { gap, overlap };
+                    let plan = schedule.compile_in(zone, policy).unwrap();
+                    let expected = if !included {
+                        Ok(Next::At(extra))
+                    } else if gap == Gap::Error {
+                        Err(if old == 0 {
+                            Error::MissingTime
+                        } else {
+                            Error::RepeatedTime
+                        })
+                    } else {
+                        let first = oracle(delta, old, new, policy)
+                            .into_iter()
+                            .filter(|&t| t >= delta)
+                            .min()
+                            .unwrap_or(width);
+                        Ok(Next::At(instant(at + first)))
+                    };
+                    let after = instant(local - 1);
+                    let cost = 1 + usize::from(included);
+                    assert_eq!(plan.next(after, cost - 1), Err(Error::BudgetExceeded));
+                    assert_eq!(
+                        plan.next(after, cost),
+                        expected,
+                        "{source} {policy:?} old={old}"
+                    );
+                }
+            }
+        }
+    }
+}
