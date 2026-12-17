@@ -521,3 +521,93 @@ proptest! {
         prop_assert_eq!(evaluate(&make(true)), expected);
     }
 }
+
+#[test]
+fn date_list_first_error() {
+    for (part, valid, bad, errors) in [
+        (
+            "BYMONTH",
+            "12,01,12",
+            ["", "-1", "13"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYMONTHDAY",
+            "-31,+01,1",
+            ["", "001", "-32"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYWEEKNO",
+            "53,-01,+53",
+            ["", "--1", "54"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYYEARDAY",
+            "-366,+001,1",
+            ["", "0001", "367"],
+            ["ordinal range", "ordinal syntax", "ordinal range"],
+        ),
+        (
+            "BYSETPOS",
+            "366,-1,+366",
+            ["", "++1", "-367"],
+            ["ordinal range", "ordinal syntax", "ordinal range"],
+        ),
+        (
+            "BYDAY",
+            "-53su,+01Mo,MO",
+            ["", "001MO", "0TU"],
+            ["weekday", "selector syntax", "selector range"],
+        ),
+    ] {
+        let parse = |value: &str| RRule::parse(&format!("FREQ=YEARLY;BYHOUR=0;{part}={value}"));
+        parse(valid).unwrap();
+        for (first, message) in bad.into_iter().zip(errors) {
+            for last in bad {
+                for value in [
+                    format!("{first},{valid},{last}"),
+                    format!("{valid},{first},{last}"),
+                    format!("{valid},{first}"),
+                ] {
+                    assert_eq!(
+                        parse(&value).unwrap_err(),
+                        Error::Invalid(message),
+                        "{part}={value}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn signed_list_positions(items in prop::collection::vec((1i32..=366, any::<bool>(), any::<bool>()), 0..64)) {
+        // Every day in leap year 2024 appears once. Count from either
+        // end independently of the parser's signed representation.
+        let mut tokens = vec![String::from("1")];
+        let mut selected = [false; 366];
+        selected[0] = true;
+        for (n, negative, pad) in items {
+            let sign = if negative { "-" } else { "+" };
+            let digits = if pad {format!("{n:03}")} else {n.to_string()};
+            tokens.push(format!("{sign}{digits}"));
+            selected[if negative {366-n} else {n-1} as usize] = true;
+        }
+        let start = Instant::from_unix(1_704_067_200).unwrap();
+        let end = Instant::from_unix(1_735_689_600).unwrap();
+        let expected: Vec<_> = selected.iter().enumerate().filter(|(_,hit)| **hit)
+            .map(|(i,_)| Instant::from_unix(1_704_067_200 + 86400*i as i64).unwrap()).collect();
+        for selector in ["BYYEARDAY", "BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS"] {
+            let text = format!("DTSTART:20240101T000000Z\nRRULE:FREQ=YEARLY;{selector}={}",tokens.join(","));
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            let page = plan.between(start..end, Limits {items:366, work:10000}).unwrap();
+            prop_assert_eq!(&page.items, &expected);
+            prop_assert!(page.more.is_none());
+        }
+    }
+}

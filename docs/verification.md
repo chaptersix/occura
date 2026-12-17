@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 56 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 57 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-548 core theorems, 785 generated theorems and their dependencies through
+555 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -228,6 +228,28 @@ keys. The link to Lean is manual. Native parser tests exercise all 2,704
 ASCII letter pairs, including mixed case, and check ordinal handling for
 BYDAY and rejection for WKST. The uppercase conversion and construction
 of arbitrary lists from submitted text remain outside the proof.
+
+### Date and position lists
+
+[SelectorList](../formal/SelectorList.lean) lifts the numeric and weekday
+token models to comma-separated ASCII values. A rejection has a first
+failed item preceded only by successful items. Success is equivalent to
+a nonempty sequence of valid items separated by commas. No valid token
+can contain a comma. Assuming sorting and deduplication preserve membership,
+the stored values are exactly those spelled in the input. This supplies
+the no-explicit-zero premise for weekday selection.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties -- date_list_first_error signed_list_positions
+```
+
+The public parser tests check error precedence for six list types, including
+empty items and malformed values after valid prefixes. A property compares
+BYYEARDAY and BYSETPOS over all weekdays against an independent leap-year
+day mask for generated signed lists. The model begins after uppercasing,
+uses rejection without diagnostic strings and assumes the standard split,
+collection and normalization contracts. Rust list construction, dispatch
+and diagnostic correspondence remain open.
 
 ### Selector normalization
 
