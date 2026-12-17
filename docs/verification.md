@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles thirty-six core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-236 named theorems and their dependencies through leanexport to con-ron
+239 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -22,10 +22,24 @@ Run `cargo test --locked` separately for the Rust implementation.
 [WeekNumber](../formal/WeekNumber.lean) proves the week-year selection
 for every Gregorian date and week start. The year owning a week contains
 its fourth day. Signed BYWEEKNO values index the 52 or 53 weeks of that
-year. The independent Rust test counts fourth weekdays from both ends of
-the year over 2000–2399. This checks the public engine for five boundary
-positions per week start. The general theorem applies to the mathematics.
-Rust correspondence remains open.
+year. WeekNumber.by_fourth proves equivalence to counting fourth weekdays
+from both ends of the owning year. The week differences are multiples
+of seven, so truncating signed division gives the same result as floor
+division here. Both ranks fit in i8.
+
+The [full-domain comparison](../src/recurrence/rule.rs) checks the Rust
+week_numbers helper on all 3,652,059 dates and seven week starts, using
+a running year boundary and a search for the fourth weekday. It shares
+the verified leap predicate. Run `cargo test --locked --release --lib
+all_signed_week_numbers -- --ignored`. The separate 400-year comparison
+exercises five boundary positions per week start through public queries.
+
+`cargo kani --harness week_start_partition` checks that the Rust week
+start has the requested weekday and contains the input day for all
+seven starts and days −366 through 3,652,428, including adjacent
+January 4 anchors. The pinned Anneal extractor rejects i64::rem_euclid.
+A diagnostic capture succeeded with week_start stubbed. This does not
+establish correspondence of the full Rust computation with Lean.
 
 [Candidates](../formal/Candidates.lean) defines periods for all seven
 frequencies from a valid local seed, positive interval and validated

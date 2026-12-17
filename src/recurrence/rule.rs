@@ -320,18 +320,7 @@ impl RRule {
             }
         }
         if !self.weeks.is_empty() {
-            let first = |year| self.week(jan(year) + 3);
-            // The fourth day of a week determines its week-year.
-            let week = self.week(b.day);
-            let year = if week < first(b.y) {
-                b.y - 1
-            } else if week >= first(b.y + 1) {
-                b.y + 1
-            } else {
-                b.y
-            };
-            let forward = ((week - first(year)) / 7 + 1) as i8;
-            let back = ((week - first(year + 1)) / 7) as i8;
+            let (forward, back) = week_numbers(self.wkst, b.y, b.day);
             if !self.weeks.contains(&forward) && !self.weeks.contains(&back) {
                 return false;
             }
@@ -366,8 +355,31 @@ impl RRule {
             .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
     }
     pub(super) fn week(&self, d: i64) -> i64 {
-        d - (d - i64::from(self.wkst)).rem_euclid(7)
+        week_start(self.wkst, d)
     }
+}
+
+fn week_start(wkst: i8, day: i64) -> i64 {
+    day - (day - wkst as i64).rem_euclid(7)
+}
+
+// The week containing January 4 is the first week of its week-year.
+fn first_week(wkst: i8, year: i32) -> i64 {
+    week_start(wkst, jan(year) + 3)
+}
+
+fn week_numbers(wkst: i8, civil_year: i32, day: i64) -> (i8, i8) {
+    let week = week_start(wkst, day);
+    let year = if week < first_week(wkst, civil_year) {
+        civil_year - 1
+    } else if week >= first_week(wkst, civil_year + 1) {
+        civil_year + 1
+    } else {
+        civil_year
+    };
+    let forward = ((week - first_week(wkst, year)) / 7 + 1) as i8;
+    let back = ((week - first_week(wkst, year + 1)) / 7) as i8;
+    (forward, back)
 }
 
 fn ordinal(s: &str) -> Result<i16, Error> {
@@ -632,4 +644,71 @@ fn reference_digit(value: u64, byte: u8) -> Option<u64> {
 #[cfg(occura_loop)]
 fn reference_fits(value: u64, d: u64) -> bool {
     value < 214_748_364 || (value == 214_748_364 && d <= 7)
+}
+
+#[test]
+fn signed_week_boundaries() {
+    // 2011-01-01 is Saturday of 2010's final (52nd) ISO week.
+    assert_eq!(week_numbers(0, 2011, jan(2011)), (52, -1));
+    assert_eq!(week_numbers(0, 2011, jan(2011) + 2), (1, -52));
+    // Changing WKST to Saturday makes that same January 1 week one.
+    assert_eq!(week_numbers(5, 2011, jan(2011)), (1, -52));
+    assert_eq!(week_numbers(0, 2021, jan(2021)), (53, -1));
+}
+
+#[test]
+#[ignore = "full civil domain, run in release mode"]
+fn all_signed_week_numbers() {
+    // Walk civil days from Monday 0001-01-01. Do not use jan, date or
+    // the engine's week boundaries to compute the expected pair.
+    let length = |year| {
+        if crate::is_leap_year(year) {
+            366i64
+        } else {
+            365
+        }
+    };
+    let mut start = 0;
+    for y in 1..=9999 {
+        let end = start + length(y);
+        for day in start..end {
+            for wkst in 0..7i8 {
+                let mut fourth = day - 3;
+                while (fourth + 7) % 7 != i64::from((wkst + 3) % 7) {
+                    fourth += 1;
+                }
+                let (lo, hi) = if fourth < start {
+                    (start - length(y - 1), start)
+                } else if fourth >= end {
+                    (end, end + length(y + 1))
+                } else {
+                    (start, end)
+                };
+                let forward = 1 + (fourth - lo) / 7;
+                let back = -1 - (hi - 1 - fourth) / 7;
+                assert_eq!(
+                    week_numbers(wkst, y, day),
+                    (forward as i8, back as i8),
+                    "year={y} day={day} wkst={wkst}"
+                );
+            }
+        }
+        start = end;
+    }
+    assert_eq!(start, 3_652_059);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn week_start_partition() {
+    // Includes January 4 of adjacent week-years 0 and 10001.
+    let day = i64::from(kani::any::<i32>());
+    kani::assume((-366..=3_652_428).contains(&day));
+    let wkst: i8 = kani::any();
+    kani::assume((0..=6).contains(&wkst));
+    let start = week_start(wkst, day);
+    assert!(start <= day && day < start + 7);
+    assert_eq!((start - i64::from(wkst)) % 7, 0);
+    kani::cover!(start == -6 && day == 0);
+    kani::cover!(day == 3_652_428);
 }

@@ -89,4 +89,46 @@ theorem exact (wk y p : Int) (m d : Nat) (valid : Civil.valid y m d) :
     rw [unique_year wk z _ day hz h] at e
     exact e
 
+
+/-- Count fourth weekdays from the two ends of their civil year.
+    Independent of the January 4 boundaries and signed week indices. -/
+def counts (y fourth : Int) :=
+  (1 + (fourth - jan y) / 7, -1 - (jan (y+1) - 1 - fourth) / 7)
+
+theorem fourth_unique (wk day f : Int) :
+    f = start wk day + 3 ↔ day - 3 ≤ f ∧ f ≤ day + 3 ∧ (f - (wk+3)) % 7 = 0 := by
+  have := week_partition wk day
+  omega
+
+theorem fourth_counts (wk y day : Int) (h : owns wk y day) :
+    let w := start wk day
+    counts y (w+3) = ((w - first wk y) / 7 + 1, (w - first wk (y+1)) / 7) ∧
+    (w - first wk y) % 7 = 0 ∧ (w - first wk (y+1)) % 7 = 0 ∧
+    1 ≤ (w - first wk y) / 7 + 1 ∧ (w - first wk y) / 7 + 1 ≤ 53 ∧
+    -53 ≤ (w - first wk (y+1)) / 7 ∧ (w - first wk (y+1)) / 7 ≤ -1 := by
+  have a := week_partition wk day
+  have b := week_partition wk (jan y+3)
+  have c := week_partition wk (jan (y+1)+3)
+  have len := year_length y
+  unfold owns at h
+  dsimp only [counts,first]
+  refine ⟨Prod.ext ?_ ?_,?_⟩ <;> (try dsimp only) <;> omega
+
+theorem by_fourth (wk y day p : Int) (lo : jan y ≤ day) (hi : day < jan (y+1)) :
+    matchesNumber wk (owner wk y day) day p ↔
+      ∃ f z, (day - 3 ≤ f ∧ f ≤ day + 3 ∧ (f - (wk+3)) % 7 = 0) ∧
+        (jan z ≤ f ∧ f < jan (z+1)) ∧
+        (p = (counts z f).1 ∨ p = (counts z f).2) := by
+  have h := correct_year wk y day lo hi
+  constructor
+  · intro hp
+    refine ⟨_,_,(fourth_unique wk day _).mp rfl,h,?_⟩
+    rw [(fourth_counts wk _ day h).1]
+    exact hp
+  · rintro ⟨f,z,hf,hz,hp⟩
+    rw [(fourth_unique wk day f).mpr hf] at hz hp
+    rw [unique_year wk _ z day h hz]
+    rw [(fourth_counts wk z day hz).1] at hp
+    exact hp
+
 end Occura.WeekNumber
