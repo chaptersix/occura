@@ -85,4 +85,31 @@ theorem positioned (r : Selectors) (seed step : Int) (i : Nat)
   rw [same_ranks _ _ _ ok, Clipping.exact r seed step i hs hp hours minutes seconds]
   rfl
 
+
+/-- Local contract checked separately on Rust position_rank by Kani. -/
+def rankContract (n : Nat) (p : Int) (out : Option Nat) :=
+  (∀ i, out = some i → i < n) ∧
+  ∀ i : Nat, i < n → (out = some i ↔ Periods.selects p i ((n : Int)-1-i))
+
+/-- A loop appending successful translations establishes the membership
+    required of the input to sorting. It may still contain aliases. -/
+theorem collected (n : Nat) (ps : List Int) (resolve : Int → Option Nat)
+    (contract : ∀ p ∈ ps, rankContract n p (resolve p)) (i : Nat) :
+    i ∈ ps.filterMap resolve ↔ i ∈ requested n ps := by
+  rw [List.mem_filterMap,translated]
+  constructor
+  · rintro ⟨p,hp,r⟩
+    have h := contract p hp
+    have bound := h.1 i r
+    exact ⟨bound,p,hp,(h.2 i bound).mp r⟩
+  · rintro ⟨bound,p,hp,h⟩
+    exact ⟨p,hp,((contract p hp).2 i bound).mpr h⟩
+
+theorem assembled (n : Nat) (ps : List Int) (resolve : Int → Option Nat)
+    (contract : ∀ p ∈ ps, rankContract n p (resolve p))
+    (stored : List Nat) (strict : stored.Pairwise (· < ·))
+    (preserve : ∀ i, i ∈ stored ↔ i ∈ ps.filterMap resolve) :
+    ranks n ps stored = Periods.enumerate n ps 0 n (fun _ => false) :=
+  same_ranks n ps stored ⟨strict,fun i => (preserve i).trans (collected n ps resolve contract i)⟩
+
 end Occura.Positions

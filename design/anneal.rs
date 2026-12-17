@@ -23,7 +23,11 @@ fn leap_unit() {
     );
 }
 
-fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) {
+fn capture(
+    profile: u64,
+    selected: &[&str],
+    modules: &[&str],
+) -> (std::path::PathBuf, std::ffi::OsString, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let anneal = fs::canonicalize(env::var_os("ANNEAL_ROOT").expect("set ANNEAL_ROOT")).unwrap();
     let libs = anneal.join("trusted/lean/.lake/build/lib/lean");
@@ -146,6 +150,16 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
             .arg(&source));
         reports.push_str(&log);
     }
+    (out, path, reports)
+}
+
+fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) {
+    assert!(!theorems.is_empty());
+    let (out, path, reports) = capture(profile, selected, modules);
+    let formal = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("formal");
     for theorem in theorems {
         assert!(
             reports.lines().any(
@@ -536,4 +550,12 @@ fn fixed_seek() {
         ],
         &["Occura.GridSeek.rank", "Occura.GridSeek.window"],
     );
+}
+
+// Extraction only until the MIR execution proof is available.
+#[test]
+#[ignore = "requires a prepared Anneal tree and nightly rustc-dev"]
+fn signed_position_capture() {
+    let (out, _, _) = capture(2, &["recurrence::period::position_rank"], &["Captured"]);
+    eprintln!("Capture only, no proof replayed in {}", out.display());
 }

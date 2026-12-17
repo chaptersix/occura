@@ -127,6 +127,20 @@ impl<'a> Field<'a> {
         })
     }
 }
+
+// BYSETPOS counts from either end of the complete period. The product
+// contains at most 366 * 24 * 60 * 60 slots, so both ends fit in i64.
+fn position_rank(size: usize, position: i16) -> Option<usize> {
+    let n = size as i64;
+    let p = position as i64;
+    let i = if p > 0 { p - 1 } else { n + p };
+    if 0 <= i && i < n {
+        Some(i as usize)
+    } else {
+        None
+    }
+}
+
 pub(super) struct Product<'a> {
     days: Vec<i64>,
     hours: Field<'a>,
@@ -198,14 +212,9 @@ impl RRule {
         }
         let mut positions = Vec::new();
         if !self.positions.is_empty() {
-            for &n in &self.positions {
-                let i = if n > 0 {
-                    n as i64 - 1
-                } else {
-                    size as i64 + i64::from(n)
-                };
-                if (0..size as i64).contains(&i) {
-                    positions.push(i as usize)
+            for &position in &self.positions {
+                if let Some(i) = position_rank(size, position) {
+                    positions.push(i);
                 }
             }
             positions.sort_unstable();
@@ -381,4 +390,52 @@ fn positioned_product_iteration() {
     kani::cover!(specified && mask == 0);
     kani::cover!(!specified);
     kani::cover!(mask == 5);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn signed_position_domain() {
+    let size = kani::any::<u32>() as usize;
+    kani::assume(size <= 31_622_400);
+    let position: i16 = kani::any();
+    kani::assume((-366..=366).contains(&position) && position != 0);
+    let rank = position_rank(size, position);
+    let p = i64::from(position);
+    let n = size as i64;
+    match rank {
+        Some(i) => {
+            assert!(i < size);
+            let before = i as i64;
+            let after = n - 1 - before;
+            assert!(p == before + 1 || p == -(after + 1));
+        }
+        None => assert!(p < -n || p > n),
+    }
+    let candidate = kani::any::<u32>() as usize;
+    if candidate < size {
+        let before = candidate as i64;
+        let after = n - 1 - before;
+        assert_eq!(
+            rank == Some(candidate),
+            p == before + 1 || p == -(after + 1)
+        );
+    }
+    kani::cover!(size == 31_622_400 && rank == Some(31_622_399));
+    kani::cover!(size == 366 && position == 366 && rank == Some(365));
+    kani::cover!(size == 366 && position == -366 && rank == Some(0));
+    kani::cover!(size == 365 && position == -366 && rank.is_none());
+}
+
+#[test]
+fn signed_position_aliases() {
+    for size in 0..=366 {
+        for i in 0..size {
+            assert_eq!(position_rank(size, i as i16 + 1), Some(i));
+            assert_eq!(position_rank(size, i as i16 - size as i16), Some(i));
+        }
+        if size < 366 {
+            assert_eq!(position_rank(size, size as i16 + 1), None);
+            assert_eq!(position_rank(size, -(size as i16) - 1), None);
+        }
+    }
 }

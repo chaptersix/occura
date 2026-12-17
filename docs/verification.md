@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles thirty-six core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-234 named theorems and their dependencies through leanexport to con-ron
+236 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -242,6 +242,20 @@ contract for sorting and deduplication requires strict order and unchanged
 membership. Every resulting rank is in bounds. An omitted selector iterates
 the whole period. A supplied selector with no in-range ranks yields an
 empty list. The proof composes with Clipping for each complete period.
+
+Run `cargo kani --harness signed_position_domain` to check the Rust
+position_rank helper on every size from 0 through 31,622,400 and every
+nonzero position from −366 through 366. For each candidate, the output
+identifies that rank exactly when its preceding or following count
+satisfies the signed selector. The harness also checks rejection and
+index bounds. Positions.assembled lifts that local contract to the
+ordered list given the sort and deduplication contract. The link from
+the Kani assertions to Positions.rankContract is manual.
+
+With ANNEAL_ROOT set as below, run `cargo test --locked --manifest-path
+design/Cargo.toml --test anneal signed_position_capture -- --ignored`.
+This compiles the freshly extracted Profile v2 MIR as Lean data.
+The execution proof remains open.
 
 Run `cargo kani --harness positioned_product_iteration` to check the Rust
 iterator over all subsets of three fixed candidates plus the omitted
