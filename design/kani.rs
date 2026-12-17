@@ -561,6 +561,8 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "collector_filtered"
                     | "collector_minute"
                     | "matches_minute"
+                    | "matches_offset_seed_all"
+                    | "matches_offset_seed_last"
                     | "page_minute"
                     | "matches_filtered"
                     | "compile_filtered"
@@ -1447,4 +1449,37 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
         .output()
         .unwrap();
     verify(run, checks);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn matches_offset_seed_all() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "matches_offset_seed_all",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("late second free", "SATISFIED"),
+            ("preseed debit", "SATISFIED"),
+            ("quota preserved", "SATISFIED"),
+            ("no later hit", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn matches_offset_seed_last() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "matches_offset_seed_last",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("values.len() <= 1", "SUCCESS"),
+            ("late first charged", "SATISFIED"),
+            ("position saves debit", "SATISFIED"),
+        ],
+    );
 }

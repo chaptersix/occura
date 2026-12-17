@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 66 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 67 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-616 core theorems, 901 generated theorems and their dependencies through
+619 core theorems, 901 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1270,6 +1270,33 @@ parser or compiled executable. Attempts to run the entire structured
 validation, compiler and page collector together under Kani were stopped
 without a verdict due to solver cost. The separate Kani checks still
 meet at the shared reference plan.
+
+### DTSTART inside the first minute
+
+[OffsetSeed](../formal/OffsetSeed.lean) proves an exact point-query cost
+for UTC MINUTELY with DTSTART at second two of day zero, BYSECOND=0,2
+and COUNT=1. With or without BYSETPOS=-1, second two is the only member
+for every expansion covering the first minute. Without the position,
+second zero precedes DTSTART and costs one visit without consuming COUNT.
+Testing second two or later costs a second visit. With the position,
+only second two is selected. Even a query before it costs one visit
+because the minute starts before the query's exclusive upper bound.
+
+```sh
+cargo test --locked --features recurrence --test audit first_minute_position
+cargo test --locked --manifest-path design/Cargo.toml --test kani matches_offset_seed -- --ignored
+```
+
+The [native test](../tests/audit.rs) checks parsed schedules with the real
+calendar and sets at and one below the threshold for each second of
+minute zero. The two [Kani harnesses](../src/recurrence/query.rs) start with
+a supplied plan and check the production product, iterator, collector
+and membership query against the same formula for every first-minute
+second and machine work budget. They use the day-zero date stub and
+bounded set model described below. For BYSETPOS=-1 the harness also
+replaces slice sorting with an identity operation after asserting the
+slice contains at most one rank. The translation of the formula to
+Rust and the input plan are manually matched to Lean.
 
 ### Filtered UTC seconds
 

@@ -3473,3 +3473,22 @@ fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
         }
     }
 }
+
+#[test]
+fn first_minute_position_changes_work_without_changing_membership() {
+    for (position, hit_cost) in [("", 2), (";BYSETPOS=-1", 1)] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART:00010101T000002Z\nRRULE:FREQ=MINUTELY;COUNT=1;BYSECOND=0,2{position}"
+        ))
+        .unwrap();
+        let plan = schedule.compile().unwrap();
+        for second in 0..60 {
+            let tick = t(&format!("00010101T0000{second:02}Z"));
+            // The minute visit includes its first candidate. A later
+            // candidate costs work only inside the upper bound.
+            let cost = if second < 2 { 1 } else { hit_cost };
+            assert_eq!(plan.matches(tick, cost - 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.matches(tick, cost), Ok(second == 2));
+        }
+    }
+}

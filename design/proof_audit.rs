@@ -652,6 +652,7 @@ fn check_proofs() {
         "Seek",
         "Ranked",
         "Filtered",
+        "OffsetSeed",
         "Pagination",
         "ZonedPages",
         "ZonedCompile",
@@ -707,7 +708,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1517);
+    assert!(expected.len() >= 1520);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

@@ -698,3 +698,68 @@ fn civil_case<const COMPILE: bool>() {
     kani::cover!(!included && mode == 4 && work == 1, "compiled addition");
     kani::cover!(included && mode == 4 && work == 1, "compiled shortfall");
 }
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn matches_offset_seed_all() {
+    offset_case::<false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+#[kani::stub(<[usize]>::sort_unstable, singleton_sort)]
+fn matches_offset_seed_last() {
+    offset_case::<true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn offset_case<const LAST: bool>() {
+    use super::{rule::Freq, RRule};
+    let t: i64 = kani::any();
+    kani::assume((0..60).contains(&t));
+    let work: usize = kani::any();
+    let mut r = RRule::plain_grid(Freq::Minutely, 1, 0);
+    r.seconds = alloc::vec![0, 2];
+    r.count = Some(1);
+    if LAST {
+        r.positions = alloc::vec![-1];
+    }
+    let s = Schedule {
+        start: Some(2),
+        rule: Some(r),
+        ..Schedule::default()
+    };
+    let plan = Plan {
+        schedule: &s,
+        zone: None,
+        policy: PRE_TRANSITION,
+        extra: BTreeSet::new(),
+        removed: BTreeSet::new(),
+    };
+    let cost = if LAST || t < 2 { 1 } else { 2 };
+    let expected = if work < cost {
+        Err(Error::BudgetExceeded)
+    } else {
+        Ok(t == 2)
+    };
+    let actual = plan.matches(Instant(t), work);
+    assert!(actual == expected);
+    if LAST {
+        kani::cover!(t < 2 && work == 0, "late first charged");
+        kani::cover!(t == 2 && work == 1, "position saves debit");
+    } else {
+        kani::cover!(t < 2 && work == 1, "late second free");
+        kani::cover!(t == 2 && work == 1, "preseed debit");
+        kani::cover!(t == 2 && work == 2, "quota preserved");
+        kani::cover!(t == 59 && work == 2, "no later hit");
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn singleton_sort<T: Ord>(values: &mut [T]) {
+    assert!(values.len() <= 1);
+}
