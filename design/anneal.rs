@@ -19,13 +19,13 @@ fn leap_unit() {
         1,
         &["is_leap_year"],
         &["Captured", "Gregorian", "Scalar", "LeapCapture", "LeapUnit"],
-        "Occura.Mir.leapUnit",
+        &["Occura.Mir.leapUnit"],
     );
 }
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn month_length() {
+fn month_length_and_date_validation() {
     verify(
         2,
         &["is_leap_year", "days_in_month", "is_valid_date"],
@@ -37,12 +37,15 @@ fn month_length() {
             "Scalar",
             "Month",
             "DateUnit",
+            "DayGuard",
+            "MonthCall",
+            "ValidUnit",
         ],
-        "Occura.Date.days_in_month",
+        &["Occura.Date.days_in_month", "Occura.Valid.is_valid_date"],
     );
 }
 
-fn verify(profile: u64, selected: &[&str], modules: &[&str], theorem: &str) {
+fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let anneal = fs::canonicalize(env::var_os("ANNEAL_ROOT").expect("set ANNEAL_ROOT")).unwrap();
     let libs = anneal.join("trusted/lean/.lake/build/lib/lean");
@@ -111,7 +114,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorem: &str) {
 
     let formal = root.join("formal");
     let path = env::join_paths([&out, &libs]).unwrap();
-    let unit = *modules.last().unwrap();
+    let mut reports = String::new();
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
@@ -127,18 +130,20 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorem: &str) {
             .arg("-o")
             .arg(out.join(format!("{name}.olean")))
             .arg(&source));
-        if name == unit {
-            assert!(
-                log.contains(&format!(
+        reports.push_str(&log);
+    }
+    for theorem in theorems {
+        assert!(
+            reports.lines().any(|line| line
+                == format!(
                     "'{theorem}' depends on axioms: [propext, Classical.choice, Quot.sound]"
                 )),
-                "{log}"
-            );
-            eprintln!("{log}Capture and proofs in {}", out.display());
-        }
+            "{reports}"
+        );
     }
+    eprintln!("{reports}Capture and proofs in {}", out.display());
 
-    // Replay just the unit theorem and its dependencies with a second checker.
+    // Replay the requested theorems and their dependencies with a second checker.
     let prefix = run(Command::new("lean")
         .current_dir(&formal)
         .arg("--print-prefix"));
@@ -147,7 +152,9 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorem: &str) {
     let status = Command::new(bin.join("leanexport"))
         .current_dir(&formal)
         .env("LEAN_PATH", &path)
-        .args([unit, "--", theorem])
+        .args(modules)
+        .arg("--")
+        .args(theorems)
         .stdout(fs::File::create(&export).unwrap())
         .status()
         .unwrap();

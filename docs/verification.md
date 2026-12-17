@@ -143,10 +143,27 @@ with empty caller memory.
   checks the return to the correct continuation. Both profiles use
   [Scalar.lean](../formal/anneal/Scalar.lean) for signed arithmetic.
 
-The capture includes is_valid_date. Its own entry and arbitrary caller
-memory are outside this theorem. This is an entry-specific proof, with
-no claim of a whole-program Profile v2 certificate. The Profile v2 run
-accepted 5,161 declarations. Its Captured.lean had SHA-256
+## Rust correspondence for is_valid_date
+
+[ValidUnit.lean](../formal/anneal/ValidUnit.lean) proves fault freedom,
+termination and a unique Boolean result equal to `Civil.valid` for every
+Int32 year and every pair of UInt8 month and day values. This includes
+astronomical year zero and negative years. The recurrence parser's separate
+restriction to years 1–9999 applies when parsing a recurrence fragment.
+
+* [MonthCall.lean](../formal/anneal/MonthCall.lean) checks the return to
+  the validator for each non-February month byte. February reuses the
+  symbolic leap-year proof with both caller frames on the stack.
+* [DayGuard.lean](../formal/anneal/DayGuard.lean) follows the successful
+  Result payload through the shared reference created by the match guard.
+  It checks the memory projection, the lower bound of one and the inclusive
+  upper bound for each possible month length. An invalid month takes the
+  error branch directly to false.
+
+The two Profile v2 theorems cover specific entries with empty initial
+caller memory. Arbitrary caller memory and a whole-program Profile v2
+certificate remain outside these claims. The joint replay accepted 5,225
+declarations. Its Captured.lean had SHA-256
 `f92ff2b23a0b7d8f9bc5f489de95c848aab312b0aae1abb343329bab6f48086a`.
 
 ### Reproduce the optional checks
