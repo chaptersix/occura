@@ -1,0 +1,164 @@
+import Product
+import Candidates
+
+namespace Occura.Axes
+open Product Candidates
+
+/-- Selected values accessed by zero-based indices. Values outside the
+    axis lengths are immaterial, including for an empty product. -/
+structure Table where
+  p : Shape
+  day : Nat → Int
+  hour : Nat → Int
+  minute : Nat → Int
+  second : Nat → Int
+
+def tick (a : Table) (x : Slot) :=
+  a.day x.day * 86400 + a.hour x.hour * 3600 + a.minute x.minute * 60 + a.second x.second
+
+def ticks (a : Table) :=
+  (List.range (size a.p)).map (fun i => tick a (decode a.p i))
+
+def increasing (f : Nat → Int) (n : Nat) :=
+  ∀ i j, i < j → j < n → f i < f j
+
+def ordered (a : Table) :=
+  increasing a.day a.p.days ∧ increasing a.hour a.p.hours ∧
+  increasing a.minute a.p.minutes ∧ increasing a.second a.p.seconds
+
+def clock (h m s : Int) :=
+  0 ≤ h ∧ h < 24 ∧ 0 ≤ m ∧ m < 60 ∧ 0 ≤ s ∧ s < 60
+
+def bounded (a : Table) :=
+  ∀ x, valid a.p x → clock (a.hour x.hour) (a.minute x.minute) (a.second x.second)
+
+theorem member (a : Table) (t : Int) :
+    t ∈ ticks a ↔ ∃ x, valid a.p x ∧ tick a x = t := by
+  simp only [ticks,List.mem_map,List.mem_range]
+  constructor
+  · rintro ⟨i,hi,rfl⟩
+    exact ⟨_,decode_valid _ _ hi,rfl⟩
+  · rintro ⟨x,hx,rfl⟩
+    exact ⟨_,rank_valid _ _ hx,by rw [decode_rank _ _ hx]⟩
+
+theorem strict (a : Table) (ord : ordered a) (bd : bounded a) :
+    (ticks a).Pairwise (· < ·) := by
+  rw [ticks,List.pairwise_map]
+  apply List.pairwise_lt_range.imp_of_mem
+  intro i j hi hj lt
+  have hx := decode_valid _ _ (List.mem_range.mp hi : i < size a.p)
+  have hy := decode_valid _ _ (List.mem_range.mp hj : j < size a.p)
+  have before := (rank_order _ _ _ hx hy).mp (by simp only [rank_decode,lt])
+  have step (x y : Slot) (vx : valid a.p x) (vy : valid a.p y) (e : earlier x y) :
+      tick a x < tick a y := by
+    obtain ⟨d,h,m,s⟩ := ord
+    obtain ⟨yd,yh,ym,ys⟩ := vy
+    have cx := bd x vx
+    have cy := bd y ⟨yd,yh,ym,ys⟩
+    unfold tick
+    unfold clock at cx cy
+    rcases e with l|⟨ed,l|⟨eh,l|⟨em,l⟩⟩⟩
+    · have := d _ _ l yd
+      omega
+    · rw [ed]
+      have := h _ _ l yh
+      omega
+    · rw [ed,eh]
+      have := m _ _ l ym
+      omega
+    · rw [ed,eh,em]
+      have := s _ _ l ys
+      omega
+  exact step _ _ hx hy before
+
+def contains (f : Nat → Int) (n : Nat) (v : Int) := ∃ i < n, f i = v
+
+def includes (a : Table) (t : Int) :=
+  contains a.day a.p.days (t / 86400) ∧
+  contains a.hour a.p.hours (t / 3600 % 24) ∧
+  contains a.minute a.p.minutes (t / 60 % 60) ∧
+  contains a.second a.p.seconds (t % 60)
+
+theorem components (a : Table) (bd : bounded a) (t : Int) :
+    t ∈ ticks a ↔ includes a t := by
+  rw [member]
+  constructor
+  · rintro ⟨x,v,rfl⟩
+    have c := bd x v
+    unfold clock at c
+    obtain ⟨d,h,m,s⟩ := v
+    unfold tick
+    exact ⟨⟨_,d,by omega⟩,⟨_,h,by omega⟩,⟨_,m,by omega⟩,⟨_,s,by omega⟩⟩
+  · rintro ⟨⟨d,hd,ed⟩,⟨h,hh,eh⟩,⟨m,hm,em⟩,⟨s,hs,es⟩⟩
+    refine ⟨⟨d,h,m,s⟩,⟨hd,hh,hm,hs⟩,?_⟩
+    simp only [tick,ed,eh,em,es]
+    omega
+
+/-- Each field has its own selector contract. The window can only
+    restrict the clock when it spans less than a whole day. -/
+structure Selected (a : Table) (r : Selectors) (seed lo hi : Int) : Prop where
+  days : ∀ d, contains a.day a.p.days d ↔
+    lo / 86400 ≤ d ∧ d ≤ (hi-1) / 86400 ∧ 0 ≤ d ∧ d < 3652059 ∧ dates r (seed / 86400) d
+  hours : ∀ h, contains a.hour a.p.hours h ↔
+    field r.hours (r.freq != .secondly && r.freq != .minutely && r.freq != .hourly)
+      (seed / 3600 % 24) h ∧ (hi-lo ≥ 86400 ∨ h = lo / 3600 % 24)
+  minutes : ∀ m, contains a.minute a.p.minutes m ↔
+    field r.minutes (r.freq != .secondly && r.freq != .minutely)
+      (seed / 60 % 60) m ∧ (hi-lo ≥ 3600 ∨ m = lo / 60 % 60)
+  seconds : ∀ s, contains a.second a.p.seconds s ↔
+    field r.seconds (r.freq != .secondly) (seed % 60) s ∧ (hi-lo ≥ 60 ∨ s = lo % 60)
+
+def aligned (lo hi : Int) :=
+  (lo % 86400 = 0 ∧ hi % 86400 = 0) ∨ (lo % 3600 = 0 ∧ hi = lo+3600) ∨
+  (lo % 60 = 0 ∧ hi = lo+60) ∨ hi = lo+1
+
+theorem window (lo hi t : Int) (h : aligned lo hi) :
+    (lo / 86400 ≤ t / 86400 ∧ t / 86400 ≤ (hi-1) / 86400 ∧
+    (hi-lo ≥ 86400 ∨ t / 3600 % 24 = lo / 3600 % 24) ∧
+    (hi-lo ≥ 3600 ∨ t / 60 % 60 = lo / 60 % 60) ∧
+    (hi-lo ≥ 60 ∨ t % 60 = lo % 60)) ↔ (lo ≤ t ∧ t < hi) := by
+  rcases h with h|h|h|h <;> omega
+
+theorem enumeration (a : Table) (r : Selectors) (seed lo hi : Int)
+    (ord : ordered a) (bd : bounded a) (al : aligned lo hi)
+    (sel : Selected a r seed lo hi) :
+    ticks a = slots r seed lo hi := by
+  have left := strict a ord bd
+  have right := Candidates.strict r seed lo hi
+  apply List.Perm.eq_of_pairwise (by intros; omega) left right
+  apply (List.perm_ext_iff_of_nodup (left.imp (by intros; omega))
+    (right.imp (by intros; omega))).mpr
+  intro t
+  rw [components a bd, membership]
+  unfold includes accepts
+  rw [sel.days,sel.hours,sel.minutes,sel.seconds]
+  have w := window lo hi t al
+  constructor
+  · rintro ⟨⟨d,e,l,u,v⟩,⟨f,h⟩,⟨g,m⟩,⟨k,s⟩⟩
+    obtain ⟨i,j⟩ := w.mp ⟨d,e,h,m,s⟩
+    exact ⟨i,j,by omega,by omega,v,f,g,k⟩
+  · rintro ⟨i,j,l,u,v,f,g,k⟩
+    obtain ⟨d,e,h,m,s⟩ := w.mpr ⟨i,j⟩
+    exact ⟨⟨d,e,by omega,by omega,v⟩,⟨f,h⟩,⟨g,m⟩,⟨k,s⟩⟩
+
+theorem aligned_bounds (r : Selectors) (seed step : Int) (i : Nat) :
+    let b := bounds r seed step i
+    aligned b.1 b.2 := by
+  unfold bounds
+  cases Civil.civil (seed/86400) with
+  | mk y date =>
+    obtain ⟨m,d⟩ := date
+    cases r.freq <;> dsimp only [aligned,monthStart]
+    · exact .inr (.inr (.inr rfl))
+    · exact .inr (.inr (.inl ⟨by omega,rfl⟩))
+    · exact .inr (.inl ⟨by omega,rfl⟩)
+    all_goals left; constructor <;> omega
+
+theorem positioned (a : Table) (r : Selectors) (seed step : Int) (i : Nat)
+    (ps : List Int) (ord : ordered a) (bd : bounded a)
+    (sel : Selected a r seed (bounds r seed step i).1 (bounds r seed step i).2) :
+    Denotation.select ps (ticks a) = Denotation.select ps (period r seed step i) := by
+  rw [enumeration a r seed _ _ ord bd (aligned_bounds r seed step i) sel]
+  rfl
+
+end Occura.Axes

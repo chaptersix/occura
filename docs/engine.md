@@ -1,0 +1,121 @@
+# Recurrence preview contract
+
+The development API is under `occura::recurrence`. It uses Rust's alloc
+library and no host clock. The optional IANA adapter is the only part that
+needs third-party runtime dependencies. No remote service is involved.
+
+## Supported input
+
+Accept a recurrence fragment of at most 65,536 UTF-8 bytes. CRLF and LF
+lines are accepted, including a final line without a terminator. Unfold
+CRLF followed by a space or tab. Save the exact fragment with
+`Schedule::source`. Syntax is validated using typed rule parts, then lowered
+to an immutable selector. A bare `RRule::parse` accepts the value without
+the property name. Bind it to a UTC start with `Schedule::from_rule`.
+
+* Empty input denotes the empty set. Otherwise require exactly one DTSTART,
+  at most one RRULE and any number of RDATE and EXDATE lists. A standalone
+  DTSTART is a single occurrence. All dates share a time basis.
+* Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
+  Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
+  Instant conversion uses Unix seconds without leap seconds.
+  After lexical recognition, second 60 yields Unsupported even if another
+  field is out of range. Other out-of-range fields yield Invalid.
+* All seven frequencies, INTERVAL, COUNT or inclusive UNTIL, WKST and the
+  nine BY selectors are supported within the [documented subset](conformance.md).
+  COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
+  Default to Monday week start. Skip invalid Gregorian dates.
+  Only representable dates participate in BYSETPOS, including partial
+  weeks at years 0001 and 9999. Apply DTSTART and UNTIL after positioning.
+* Floating DATE-TIME uses YYYYMMDDTHHMMSS. DATE uses an explicit VALUE=DATE
+  parameter and YYYYMMDD. Inspect Schedule::basis before compiling.
+  For DATE, validate clock selectors and ignore them, including BYSECOND=60.
+  A bare rule or timed schedule still rejects second 60 as unsupported.
+  Pass a projection zone to compile_in for either form. DATE projects to
+  local midnight. Missing or repeated projections use the chosen policy.
+  Floating and DATE bounds are compared locally before resolving instants.
+  A TZID must match the supplied zone exactly.
+
+## Resolution and sets
+
+Use `compile()` for UTC. For local times supply `compile_in(zone, policy)`.
+A Zone borrows a sorted table of UTC transitions, a name, a version and
+an initial offset. The caller guarantees full coverage. Require offsets
+strictly within ±24 hours, no more than 65,536 transitions and at least
+48 hours between changes for this table adapter.
+
+With feature `iana`, load `IanaZone::load("America/New_York")` and pass
+`zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
+(IANA 2026f). The exact name must match the fragment. It never reads
+system zone files. Keep the zone alive while querying the borrowed plan.
+
+PRE_TRANSITION follows the pre-transition offset. LITERAL_CLOCK skips
+missing times and emits both branches of overlaps. A custom Policy controls
+gap and overlap independently. Transition snaps to the first instant
+after a gap. Shifts use the actual offset change. Each nominal candidate
+surviving resolution consumes one count, including when it produces two
+instants. A skipped time consumes zero. Count in nominal order before query
+filtering, even when a shift maps a later candidate to an earlier instant.
+Apply inclusive UTC UNTIL to each branch. For floating and DATE bounds,
+compare the local label to UNTIL before projection. Both images of a
+repeated label at that civil bound remain eligible under LITERAL_CLOCK.
+UNTIL limits the RRULE only. Resolve explicit dates once, union
+inclusions and subtract exclusions by instant.
+Thus a repeated EXDATE in both mode removes both instants. COUNT is never
+refilled by exclusions. Deduplicate collisions and emit in UTC order.
+
+## Costs and outcomes
+
+Queries operate on the finite instant domain above. Exhausted means no later
+representable occurrence in this domain. KnownEmpty is returned when a
+plan without an RRULE has no remaining explicit dates. A matching rule
+whose entire output was excluded can instead yield Exhausted. Invalid
+dates, unsupported features, missing zones, arithmetic range and work limits
+are distinct error paths.
+
+* next is strict. matches tests exact membership. between uses [start,end).
+  Use resume with the same window and Page.more. The cursor is exclusive.
+  Pages hold at most 65,536 results and require a positive cap. A one-item
+  lookahead distinguishes more results from an exactly full final page.
+* Queries charge one unit per visited period, additional candidate in that
+  period, or explicit addition read
+  from the compiled set. Compile cost is bounded separately by input limits.
+  Insufficient work returns BudgetExceeded without a partial answer.
+* Uncounted rules seek to the window using conservative offset bounds.
+  Unfiltered fixed-step UTC rules through weekly compute rank directly.
+  Other counted rules scan from the seed under budget. Monthly, yearly and
+  multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
+  without materializing the full date and clock product. Sparse schedules
+  can exhaust the budget. Plans hold no mutable progress between calls.
+* Error policies can fail compilation on explicit dates or the seed. During
+  evaluation, speculative candidates wholly beyond the requested window or
+  current result cutoff cannot raise a DST error. Counted rules may need to
+  resolve earlier candidates to establish rank.
+
+### When a DST error affects a query
+
+For a generated gap or overlap the preview tests the closed span of the
+two UTC projections against the interval still needed by the query. This
+is conservative. For example, when a repeated local time maps to 01:45
+and 02:15 UTC, an uncounted rule with the overlap error policy can return
+RepeatedTime for a matches query at 02:00. The both policy returns false
+there if no other candidate matches. Counted rules can also report errors
+before the lower bound when computing consumed occurrences.
+
+A page needs one more distinct hit than it returns to determine Page.more.
+If a DST error affects that lookahead, the page fails even when next can
+already return the first hit. Once the lookahead is known, a candidate whose
+earliest projection is at or beyond that cutoff cannot change the page.
+
+### Civil range errors at a transition
+
+After testing relevance, the engine checks every instant selected by the
+policy against years 1 through 9999, before filtering by query bounds.
+For example, suppose a repeated time maps to 23:15 UTC on December 31,
+9999 and 00:15 UTC the following day. A query for the earlier instant
+returns OutOfRange under Both. Earlier selects only the representable
+instant and can succeed. If the requested interval ends at or before
+23:15, the whole pair is hidden and cannot cause a range error. Visiting
+the period still costs work. If that work is unavailable, BudgetExceeded
+takes precedence. Explicit dates and DTSTART are resolved at compilation
+without a query cutoff.

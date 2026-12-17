@@ -20,7 +20,9 @@ fn all_invalid_months_preserve_input() {
             days_in_month(0, month),
             Err(CalendarError::InvalidMonth(month))
         );
-        assert!(!is_valid_date(0, month, 1));
+        for day in 0..=u8::MAX {
+            assert!(!is_valid_date(0, month, day));
+        }
     }
 }
 

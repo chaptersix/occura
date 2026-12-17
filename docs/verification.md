@@ -1,0 +1,1710 @@
+# Verification report
+
+## Anneal snapshot
+
+The Anneal experiment is frozen at `e4a1b27` on `archive/anneal-experiment`.
+All Anneal results in this report and the conformance matrix describe
+individual captures made during the experiment. The snapshot preserves
+the sources and replay instructions. It does not certify that every proof
+was rerun together at that commit. CI checks the core Lean model.
+Anneal and Kani are manual checks.
+
+The most useful examples to revisit are the three public Gregorian
+functions and the Unix conversion helpers. Some captures share dependencies
+with internal helpers, so the archive retains the complete proof tree.
+The proofs concern selected MIR on a pinned nightly with optimization
+disabled. A symbolic interpretation of selected blocks, such as policy
+dispatch, has a narrower scope than a full function execution theorem.
+Neither establishes correctness of a native release binary.
+
+Keep production code independent of extractor limitations. A refactor can
+retire a capture without preserving its old control flow. To claim current
+coverage, rerun the relevant capture and record the source revision,
+toolchain, theorem and assumptions. Reassess broader use when optimized
+call graphs can be checked and replayed routinely.
+
+## Core model checks
+
+With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repository root.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
+```
+
+The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
+Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
+360 named theorems and their dependencies through leanexport to con-ron
+in verified mode. It checks each name occurs as a theorem in the export.
+Only propext, Classical.choice and Quot.sound are permitted as exported
+axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
+for discovery. This check excludes the separate Anneal experiment.
+Both checkers consume definitions supplied by the same toolchain.
+
+Run `cargo test --locked` separately for the Rust implementation.
+
+## From candidate periods to query results
+
+[WeekNumber](../formal/WeekNumber.lean) proves the week-year selection
+for every Gregorian date and week start. The year owning a week contains
+its fourth day. Signed BYWEEKNO values index the 52 or 53 weeks of that
+year. WeekNumber.by_fourth proves equivalence to counting fourth weekdays
+from both ends of the owning year. The week differences are multiples
+of seven, so truncating signed division gives the same result as floor
+division here. Both ranks fit in i8.
+
+The [full-domain comparison](../src/recurrence/rule.rs) checks the Rust
+week_numbers helper on all 3,652,059 dates and seven week starts, using
+a running year boundary and a search for the fourth weekday. It shares
+the verified leap predicate. Run `cargo test --locked --release --lib
+all_signed_week_numbers -- --ignored`. The separate 400-year comparison
+exercises five boundary positions per week start through public queries.
+
+`cargo kani --harness week_start_partition` checks that the Rust week
+start has the requested weekday and contains the input day for all
+seven starts and days −366 through 3,652,428, including adjacent
+January 4 anchors. The pinned Anneal extractor rejects i64::rem_euclid.
+A diagnostic capture succeeded with week_start stubbed. This does not
+establish correspondence of the full Rust computation with Lean.
+
+[Candidates](../formal/Candidates.lean) defines periods for all seven
+frequencies from a valid local seed, positive interval and validated
+selectors. It enumerates civil seconds mathematically. Membership, strict
+order, valid dates and signed positioning are checked for finite period
+prefixes. This model deliberately ignores product indexing and cost.
+The annual_selector_product property independently enumerates dates and
+clock combinations before positioning and compares Rust range and next
+results. It exercises a subset of selector combinations.
+
+[DateSelection](../formal/DateSelection.lean) proves that signed date lookups,
+ordinal weekday probes and inherited DTSTART fields together implement
+`Candidates.dates` in the mathematical model for each civil day. Counting
+equal weekdays in either direction independently justifies division by seven.
+The model assumes explicit zero ordinals have been rejected. The Rust link
+remains open for integer conversions, sorted selector construction and the
+captured control flow of `RRule::selects`. Lookup assumes standard membership
+and binary search contracts on the appropriate tables.
+
+[Denotation](../formal/Denotation.lean) starts with complete periods of
+ordered, distinct local ticks after the other BY selectors. Positions
+use the full period before clipping at DTSTART. The model applies a
+civil UNTIL before resolution or a UTC UNTIL to individual images.
+Membership requires a witness with fewer than COUNT earlier nonempty
+images, or a resolved inclusion. Exclusions take precedence.
+
+The audit checks that a finite scan produces exactly this set in strict
+order and that filtering yields the specified range, least successor or
+exhaustion. The proof allows nonmonotonic images and collisions. It assumes
+successful resolution and complete period inputs. Establishing a tighter query-specific
+horizon, validating the parser mapping, resolving errors, handling budgets
+and proving the Rust collector agrees remain separate obligations.
+
+[Resolution](../formal/Resolution.lean) defines independent gap and fold
+policies for an isolated transition. It checks literal inverse membership,
+the pre-transition offset choice, both error conditions, strict ordering
+and the two-hit limit. Given a sequence of relevant nominal candidates,
+the first resolution error propagates exactly when the successful prefix
+has consumed fewer counts than the quota. For a successful sequence the
+result equals the flattened counted groups from Denotation. This leaves
+range errors, table lookup and the Rust
+implementation open. The [two-transition test](../tests/audit.rs) checks
+how a skipped gap and an exclusion affect a subsequent fold error.
+
+[Relevance](../formal/Relevance.lean) checks the conservative error span
+for an isolated transition. For supplied query bounds the model preserves
+visible hits and COUNT consumption, characterizes when errors propagate
+and proves a sufficient suffix cutoff given a maximum offset. The
+[overlap regression](../tests/audit.rs) covers both endpoints, the
+interior, and page lookahead. Deriving the dynamic cutoff from the Rust
+collector and composing it with earlier errors remain open.
+
+[Page](../formal/Page.lean) proves that one lookahead preserves both
+page contents and cursor, and resuming from that cursor yields exactly
+the nonempty suffix of a strictly ordered result. When the lookahead
+is known, future images at or beyond it cannot change the page, even
+with duplicates, additions and exclusions. A maximum offset bound also
+suppresses later policy errors. These results assume a correct prefix
+of already materialized hits. Maintaining that prefix in the Rust loop
+and validating offset bounds for each provider remain open.
+
+[Query](../formal/Query.lean) models the final page conversion in
+`finish_exact`. Removing just one largest item on overflow and reading
+the remaining maximum agrees with taking the requested prefix because
+the bounded collector retains at most one lookahead item.
+For a fixed rule and upper bound, `drain_iff` and `drain_sound` show
+that following cursors with a fixed positive page size returns exactly
+the ordered window. A window containing *m* distinct ticks with page
+size *n* requires exactly max(1, ⌈*m* / *n*⌉) successful calls. The
+first call is required even for an empty result. A smaller call budget
+cannot yield a completed traversal. This counts calls, assuming each
+succeeds. It gives no bound on per-call work. The
+[transition property](../design/properties.rs) checks the count and
+contents against independent enumeration for generated gap and overlap
+cases with additions and exclusions.
+
+The [Rust query checks](../src/recurrence/query.rs) can be replayed with
+Kani 0.68.0 on the 64-bit target.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani query_ -- --ignored
+```
+
+For arbitrary representable instants and machine-sized limits,
+`query_windows` checks cursor, range and page-size error precedence,
+exclusive resume, the half-open interval and one extra lookahead item.
+`query_points` checks the known-empty shortcut, strict next and single
+tick membership, including the upper sentinel. Both check work forwarding
+and propagation of a forced budget error. The collector stub records
+arguments and rejects a second request. The harnesses use a rule-free
+plan with no zone. For point queries the emptiness of the explicit set
+is supplied by a stub. These checks assume the Kani translation, stubs
+and solver. They leave rule-bearing plans, collector execution and
+successful result conversion (including page trimming) open.
+[Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
+known emptiness from exhaustion after counted exclusions.
+
+The separate [collector harness](../design/collector.rs) includes the
+production query, timezone and policy sources unchanged in a standalone
+Rust 2021 translation unit. Run with the same Kani version.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_ -- --ignored
+```
+
+`collector_points` executes `Plan::collect`, `next` and `matches` for two supplied
+strictly increasing UTC ticks. Each is the sole candidate at the start of
+its period. DTSTART equals the first tick, COUNT is one or two and the
+rank shortcut is disabled. The compiled plan may have one explicit date
+and one exclusion, including coincidences. A value of −1 represents
+absence in the harness only. For every civil cursor and 64-bit work
+budget the oracle takes the minimum eligible set member and computes
+the exact debit threshold from the two period starts and the visible
+explicit date. This checks clipping after COUNT, displacement, duplicates,
+exhaustion, membership and budget errors. The runner requires both
+result assertions and seven reachable witnesses.
+
+`collector_fold` checks strict next and the work threshold when both
+local ticks fall in one overlap. Each starts its own supplied period.
+The initial offset is 2 through 86,399 seconds, the new offset is zero
+and the repeated interval and both images lie inside the civil domain.
+COUNT is one or two, the overlap policy emits both images, and there
+are no explicit additions or exclusions. The first local tick can have
+a later UTC image than the second tick's earliest image. The check
+requires witnesses for that displacement, both images under COUNT one,
+the final image and a budget failure after a hidden group.
+
+[Resolution.fold_successor](../formal/Resolution.lean) proves the
+chronological case split for arbitrary integer offsets from the inverse
+clock relation. The Kani oracle manually specializes it to the zero
+final offset and adds the expected work threshold. The
+[native test](../tests/audit.rs) checks both exact and insufficient
+budgets with parsed SECONDLY rules at four overlap widths.
+
+`collector_gap` checks strict next for three supplied singleton periods
+with COUNT two. The offset increases from zero by 1 to 86,399 seconds.
+A valid seed precedes one nonexistent label and a valid final label.
+The transition is far enough from both civil limits for either shift.
+The check varies all five gap policies, every representable cursor and
+every 64-bit work budget. A skip leaves quota for the last period.
+A shifted duplicate still uses quota. A backward shift may displace
+the retained seed. The error policy can fail even for a gap before the
+cursor, since COUNT requires history. The final civil cursor bypasses
+collection. Seven witnesses exercise these policy and debit decisions.
+
+[Relevance](../formal/Relevance.lean) proves the two counted images
+or error for arbitrary offsets, the rejection cutoff at a retained seed,
+and the strict successor of an unordered pair. The Rust oracle manually
+combines these laws with the budget threshold. The
+[native test](../tests/audit.rs) uses parsed rules with three interval
+lengths and checks both sides of the budget threshold for every policy.
+
+`collector_until` checks strict next with a single repeated label, both
+images enabled, a UTC UNTIL at or after the earlier image, and one
+explicit addition beyond both the bound and the overlap. The offset
+falls from 1 through 86,399 seconds to zero. The oracle compares each
+image independently to the inclusive bound. It charges for the visible
+addition and for one period exactly when the cursor precedes UNTIL.
+This cost assumes the supplied grid seeks to period zero. The check
+does not verify the production seek algorithm. Six witnesses cover both
+inclusive endpoints, an interior split, the explicit-only suffix,
+exhaustion and an insufficient budget.
+
+[Denotation](../formal/Denotation.lean) proves UTC and civil membership
+for arbitrary finite periods, resolved images and exception sets.
+`after_until` proves that the ordered suffix strictly after a cursor
+at or beyond UTC UNTIL equals the suffix of explicit additions after
+exclusions. A civil bound applies to local labels before projection.
+The [midnight test](../tests/audit.rs) checks UTC, floating and DATE
+bounds across the same overlap with an inclusion and an exclusion.
+
+`collector_page` checks the production `between`, `resume`, page conversion
+and collector for one repeated label under COUNT one. Both UTC images
+are enabled. The offset falls from 1 through 86,399 seconds to zero.
+The query varies over all valid windows, in-window resume cursors,
+permitted page sizes and 64-bit work budgets. The oracle filters the
+two inverse images, then checks items and continuation independently.
+A nonempty window costs one visit if its end exceeds the earlier image,
+even when neither image survives lower clipping. The harness models
+the result vector by two ordered optional entries and asserts that the
+iterator supplies no third item. Seven witnesses include a trimmed
+pair, a full terminal page and resumption between the images.
+
+For arbitrary finite expansions, `Query.merge_pages` proves that taking
+a page of size n and resuming with size m yields the same items and
+continuation as a request for n + m, provided the first page has a
+cursor and all requests succeed. It makes no equality claim for work
+costs. The [fold pagination test](../tests/audit.rs) varies the second
+page size with interleaved images, duplicates and exclusions.
+
+`collector_ranked` runs the production Grid constructor, rank calculation,
+period lookup, collector and strict next together for plain UTC SECONDLY
+rules with interval one, valid COUNT and up to one EXDATE. There are no
+additions. The runner extracts the grid definitions directly from
+`period.rs` on each run. Calls to calendar-month or week helpers fail
+the check. The harness supplies a plain rule and one candidate at each
+period start. It bypasses date conversion, parsing and compilation.
+
+The oracle intersects [seed, seed + COUNT) with the civil domain and
+the strict cursor suffix, then removes the excluded second. Each
+attempt costs one unit, including an excluded hit. A second attempt
+is necessary only when the first hit is excluded and another remains.
+Six witnesses include a retry beyond two billion seconds, insufficient
+budget, and exclusions at the COUNT and civil boundaries. A
+[native test](../tests/audit.rs) exercises the distant retry with parsed
+rules and the production candidate generator.
+
+The five supplied-grid checks trust their period streams. All six checks
+trust a two-element
+ordered set model (including transient overflow), the standalone types,
+Kani and its solver. The two-element bound is asserted at insertion.
+Parsing, compilation, general period generation, longer streams, general zones,
+general page conversion and the translation of the mathematical specification
+into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
+exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
+[Collector](../formal/Collector.lean) proves the bounded insertion
+algorithm yields the same page and continuation as full materialization.
+Every discarded tick has at least the capacity in distinct earlier
+witnesses. Subsequent insertions preserve those witnesses in the full
+set. The proof assumes fixed exclusions, an initial set of additions and
+a stream already restricted to eligible hits. The bounded_transition_collector
+property checks public Rust pages against an independent inverse-clock
+enumeration with random additions and exclusions. Rust correspondence,
+work charging and production of that stream remain open.
+
+[Query](../formal/Query.lean) connects the grouped scan to bounded collection.
+For any predicate, observing hits after COUNT and filtering additions
+yields the same sorted result as filtering the complete recurrence set.
+The model checks strict next or exhaustion, exact membership, half-open
+pages and continuation from a returned cursor. The Rust property compares
+all four operations with full inverse-clock enumeration across a single
+gap or overlap under LITERAL_CLOCK. Successful finite resolution is still
+assumed. Query errors, work limits and correspondence remain separate.
+
+[Work](../formal/Work.lean) models a finite trace of charges, including
+empty periods and one charge for each distinct eligible addition read.
+The model proves the threshold for a first policy failure, stability
+under increased budget for a fixed trace, and absence of partial results
+on insufficient work. Given successful batches flattening to the full
+filtered grouped scan, the budgeted result agrees with Query at the exact
+threshold and above. Producing these traces from the Rust loop, including
+its early cutoff, and bounding the cost of each charge remain open.
+
+[Debit](../formal/Debit.lean) constructs the charge trace for the recurrence
+loop from supplied period slots, remaining quota and the retained set after
+additions. It recomputes the cutoff from that set, shares the first candidate
+charge with the period visit and stops at the first observed policy failure.
+`replay` connects this trace to the budgeted loop. `threshold` proves that
+work below its length is exactly the budget error case. `stable` preserves
+both completed answers and policy failures under additional work. The
+observer supplies relevance, hits and COUNT consumption. General failure composition,
+Rust trace extraction and observer correspondence remain open.
+
+For resolved explicit dates, `extras_exact` proves that compiling a distinct
+set with exclusions before restricting its range gives the same capped
+initial values as filtering the submitted dates first. `full_threshold`
+adds one debit per retained date to the dynamic trace length. Given a
+first observed fault, `full_failure` proves exactly when the budget masks
+it. The model assumes ascending range iteration and successful compilation.
+The end of the explicit date range may exceed the rule’s UNTIL.
+
+[FirstError](../formal/FirstError.lean) searches the supplied slots without
+a work limit, retaining all previous hits and recomputing the cutoff by
+rank after exclusions and deduplication. For a positive cap, `query_failure`
+proves that the bounded collector reports a specific observer error if and
+only if this search finds it and work covers the capped additions and
+every slot through that failure. `fault_budget` proves that smaller budgets
+return budget exhaustion without exposing a partial page. The
+[lookahead test](../tests/audit.rs) checks how COUNT and page size affect
+the first visible gap. The proof includes empty visits, skipped
+hits, exhausted quota and a changing cutoff. The reference and collector
+share the observer and the slot stream. Deriving both from Rust remains open.
+
+For a fixed context, `tightening` proves the retained cutoff never
+increases as batches arrive, even when a later local candidate supplies
+an earlier instant. In `prune_trace` and `prune_loop`, if the first omitted
+slot's guard minus the maximum offset reaches the initial cutoff, dropping
+that suffix preserves the entire charged trace and the outcome for every
+budget. The guard belongs to the period for its first candidate. Using
+that candidate's own tick could incorrectly skip a debit.
+`learned_cutoff` also permits the decision after a successful prefix
+tightens the bound, even with no work left. These statements concern
+the model's stopping rule. They assume the supplied offset bound and
+slot construction are appropriate for the query. The
+[gap test](../tests/audit.rs) exercises equality after a displacement,
+then resumes with a larger cutoff that exposes the error on the fifth debit.
+
+[BudgetQuery](../formal/BudgetQuery.lean) connects Debit to Streaming.
+For a finite expansion starting at period zero, `expanded` generates
+visits from the complete positioned periods, proves their guard order
+and gives the exact remaining budget threshold after additions. Below
+that threshold the outcome is a budget error. At or above it the retained
+ticks equal the capped window of full evaluation. This assumes the civil
+domain end as the local stop, a valid projection bound and an observer
+returning successful rule images including any UNTIL filtering. The
+observer can hide entire groups outside the live interval if it preserves
+quota consumption. `counted_table` derives that property for COUNT rules
+using the transition table model and proves equality to capped full
+evaluation when every positioned candidate resolves successfully. This
+assumes integer seconds, valid separated transitions, correct offset
+bounds and an observation lower bound at or before the window start.
+`checked_counted_table` adds the post-relevance civil range check when
+all selected images are representable. `civil_visible` characterizes
+range failure on a successfully resolved isolated transition, and
+`civil_hidden` proves that a hidden group retains COUNT consumption
+without range failure. `range_slot` proves that an active candidate with
+an invalid selected hit fails with a budget error at zero work and a
+range error otherwise. Finding the first such slot in an arbitrary query
+and proving Rust control flow remain open. The
+[March boundary test](../tests/audit.rs) distinguishes
+entering a period from reaching its first eligible candidate.
+
+For floating and DATE bounds, `civil_until` stops at the first local
+second after UNTIL. It requires successful observations only between
+DTSTART and UNTIL inclusive. Later explicit additions remain independent.
+For rules without COUNT, `machineQuota` uses the Rust sentinel i64::MAX.
+Strict ordering and the civil second domain bound every finite expansion
+to 315,537,897,600 positioned groups, so this quota cannot bind when
+starting at zero. A quota equal to the group count would preserve the set
+but could undercharge empty trailing periods, as illustrated by the
+[February regression](../tests/audit.rs).
+
+For uncounted queries, `seek` proves equivalence to full evaluation with
+the budget of the visited suffix, assuming an ordered split, a prefix
+before the lower bound plus minimum offset and sound projection bounds.
+`fixed_seek` proves the skipped-period inequality for integer quotient
+seeking with positive stride at least the period width. The [distant
+zoned test](../tests/audit.rs) exercises an exact boundary and a stride gap.
+[Seek](../formal/Seek.lean) derives that split from the integer grid
+index for all seven frequencies. For monthly and yearly rules it proves
+that clamping the search key to the supported civil domain is safe, even
+when the offset moves the key outside the era. `Seek.query` connects the
+resulting suffix to budgeted evaluation from a valid seed with a positive
+interval and no COUNT. It assumes successful observation, valid projection
+bounds and a silent civil suffix. The theorem uses a finite expansion
+and the remaining budget after additions. Rust iterator correspondence,
+ranked Rust starts and error behavior remain open.
+
+`Seek.first_probe` and `Seek.next_probe` bound the initial index product,
+base addition, period width and subsequent probe after any live period
+for fixed grids. The domain includes weekly starts six days before the
+era, one day of offset slack at both ends and INTERVAL up to 2147483647.
+The direct Anneal capture of `Grid::seek` encounters an unsupported
+`From<u8> for i32` call in the month branch. The optional
+`floor_seek_capture` test marks only the month function external and
+checks its identity. [FloorSeek](../formal/anneal/FloorSeek.lean) checks
+the exact fixed branch blocks and reads their operators from fresh MIR.
+Given loaded scalar inputs, `safe_skip` checks signed subtraction, the
+maximum with zero, division guards and division using Anneal semantics.
+The result is the floor quotient. Every earlier period ends by the search
+key and the following period starts strictly after it for a positive width
+no greater than the stride. The scalar evaluator manually supplies operand
+values and control flow. Branch dispatch, field loads, frame execution,
+return and the monthly branch are outside this result.
+
+Run `cargo kani --harness fixed_seek_safety` to check the fixed branch of
+[Grid::seek](../src/recurrence/period.rs) for arithmetic safety and
+nonnegative indices over those base and lower bounds and every positive
+stride up to the weekly maximum. Width is unused in this method. Both
+cover checks were reached. Separate attempts at symbolic quotient equality
+with CaDiCaL and Z3 were stopped without a verdict. The Rust test
+`fixed_seek_period_edges` checks quotient inequalities in i128 and probes
+neighboring periods on a finite boundary matrix. Full method
+correspondence is still open.
+
+[ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
+table with offsets strictly inside ±24 hours and changes at least 48
+hours apart. It proves that using the first transition strictly after
+local time minus one day gives exactly the inverse of the full piecewise
+clock under literal matching. For every policy pair, `scan_exact` proves
+that this lookup yields the same result or error as advancing through
+local transition intervals. Both models share isolated policy resolution.
+`image_bounds` proves every successful image lies between local time minus
+the maximum offset and local time minus the minimum offset, including
+boundary snaps. This assumes integer time without range
+errors. It does not certify Rust lookup, TZif parsing or IANA data.
+
+With ANNEAL_ROOT set as below, run
+`cargo test --locked --manifest-path design/Cargo.toml --test anneal policy_dispatch_capture -- --ignored --nocapture`.
+[Policy](../formal/anneal/Policy.lean) interprets the captured Rust
+`Policy::resolve` blocks over symbolic field indices. For every policy pair
+and classified inverse, `agreement` proves the decoded result coincides
+with Resolution.resolve within six blocks, including errors and the order
+of both overlap hits. The interpreter reads assignments, discriminants,
+switch targets, copies, moves and aggregate construction from fresh MIR.
+It assumes the Rust variant and field order, initialized well-typed values
+and the supplied classification. It treats moves as reads and omits layout,
+byte validity and frame semantics. Full Anneal execution and caller
+composition remain open.
+
+Anneal rejects `classify` at the core `From<i32> for i64` call. Run
+`cargo kani --harness transition_classification` to check the actual
+[isolated classifier](../src/recurrence/resolution.rs) for all i64 local
+and transition seconds and all i32 offsets. The independent oracle widens
+to i128 and compares against local interval endpoints. It reports overflow
+if either inverse subtraction fails, even for an unused image. All six
+cover conditions were reached. [Transitions](../formal/Transitions.lean)
+proves this range test equivalent to checking both subtractions and the
+interval cases equivalent to the UTC inverse tests. `interval_agreement`
+then proves representability for civil inputs and agreement of the interval
+model followed by captured policy dispatch with `Resolution.resolve`.
+The Rust oracle and its Lean counterpart are manually matched. Neither
+checker certifies that translation or the link between toolchains.
+
+For explicit tables, `accepted_exact` characterizes the two constructor
+passes in [ZoneTable](../formal/ZoneTable.lean). The running extrema fit
+exactly those intervals containing every offset, including the initial
+one. The pair checks enforce at least 48 hours between consecutive
+transitions. [BudgetQuery](../formal/BudgetQuery.lean) uses these facts in
+`constructed_table` to obtain the spacing and offset hypotheses for
+successful COUNT queries from acceptance and the computed maximum.
+Civil transition instants are a precondition supplied by the Instant type.
+The model diagnoses size, identity and offset errors before inspecting
+pairs. `diagnosis_success` proves absence of errors equivalent to acceptance.
+With valid metadata, length and offsets, `diagnosis_pairs` and
+`pair_diagnosis` characterize the first failing pair by a valid prefix
+ending at its left member. A nonpositive delta means an order error. A
+positive delta below 172,800 seconds means a spacing error.
+
+Run `cargo kani --harness zone_constructor` with default features for
+the actual constructor on zero through three changes, all civil instants
+and i32 offsets, and empty or single fixed nonempty metadata strings.
+It checks the first failing error category, the initial offset, table
+length and exact extrema on success. All three cover conditions were
+reached with unwind bound five. [Boundary tests](../tests/audit.rs)
+check error ordering at lengths 65,536 and 65,537.
+
+Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated_offsets -- --ignored`
+for the two inductive safety checks on all supported lengths. The
+[runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
+both entry and preservation checks for each loop. An arbitrary probe
+tracks one offset and one adjacent pair. Before the offset rejection
+check, witnesses identify the initial offset or an actual transition for
+each bound. The bounds contain all offsets, so they are exact. The second
+loop checks that every earlier pair meets the spacing requirement and
+that an order or spacing rejection has a corresponding offending pair.
+On success the bounds lie strictly inside ±24 hours and all adjacent
+pairs are separated by at least 172,800 seconds. The harness uses
+empty or fixed nonempty names and versions, arbitrary slice lengths
+including oversized inputs, and civil Instant values at pair access.
+Single-threaded verification instrumentation records the branch and
+extrema before return. The harness checks all six returned fields,
+including slice and string pointer identity, and all five error values
+including diagnostic strings. The unwind bound of 32 accommodates the
+string comparisons. The two table loops use inductive contracts.
+The loop contracts abstract iteration. Coverage in this abstraction is
+not a concrete witness for a complete traversal. The public boundary
+tests exercise actual traversal.
+
+Kani lacks a model for `slice::Windows`. In this verification configuration
+only, the second loop indexes adjacent slices over 0..len.saturating_sub(1).
+Trust includes this substitution, the Kani iterator models and the loop
+contract transformation. A scratch mutation accepting 172,799 seconds
+failed the second preservation check. Widening the minimum to include
+zero failed the first preservation check. Swapping the returned extrema
+failed the minimum field check. All nine cover conditions were reached.
+General metadata contents, equivalence of the instrumented iterators and
+mechanized translation between Lean and Kani remain open. The public
+[budget test](../tests/audit.rs) exercises both signs of the offset with
+the last entry supplying the new extremum.
+
+For explicit tables, `table_agreement` connects the indexed lookup model
+to captured policy dispatch and the independent local interval scan,
+including errors. Adjacent spacing implies pairwise spacing and makes
+the partition predicate monotone. Given the standard library partition
+contract, Lean checks the predecessor index, initial offset fallback,
+constant tail and representability of the search key and offset images.
+The constructor and index selection are modeled manually in Lean. This
+theorem assumes valid offsets and civil local seconds. It ends before
+filtering by relevance or checking the resulting civil range. The
+[maximum table test](../tests/audit.rs) compares 42 boundary lookups
+with full UTC segment inversion on 65,536 changes at minimum spacing.
+
+Run `cargo test --locked --manifest-path design/Cargo.toml --test kani indexed_mapping -- --ignored`
+with Kani 0.68.0. The harness checks Rust `Zone::mapping` on arbitrary
+transition slices of length 0–65,536 and civil local seconds. Its library
+stub evaluates the actual predicate at an arbitrary element and returns
+any index from zero through the slice length, independent of that probe.
+The harness checks the one-day predicate and compares the returned mapping
+with the last offset in the prefix and first change in the suffix, calling
+the separately checked classifier. It permits even unsorted slices here.
+The constructor, sortedness and library partition contract are needed to
+interpret that index as the right split. The runner requires coverage of
+an empty table and three splits of a maximum-size table. Trust includes
+Kani stubbing, symbolic slice allocation and sequential execution of the
+harness bookkeeping. The unwind bound is three. The manual Lean translation
+and IANA adapter remain outside this check.
+
+Run `cargo kani --harness counted_transition_image` with default features
+for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).
+The harness constructs one transition with arbitrary valid offsets, transition
+and local ticks, all 25 policy pairs and any nonempty i64 relevance range.
+It compares `relevant_hits` with a local interval specification for the exact
+hit pair, COUNT consumption and errors, including civil range overflow.
+A hidden successful group consumes once if nonempty. Hidden policy errors
+consume nothing. The unwind bound is five with unwinding assertions enabled.
+The Rust oracle is a manual translation. General tables, the IANA adapter,
+query cutoff selection and the loop updating COUNT remain outside this check.
+
+Run `cargo kani --harness two_transition_inverse` for the Rust lookup on
+exactly two valid transitions. The oracle inverts all three UTC segments
+independently and compares the complete mapping, including gap boundaries
+and ordered overlap images. It also checks the search bounds computed by
+`Zone::new` against all three offsets. All six cover assertions were reached,
+including the minimum 48-hour spacing and a lookup beyond the last change.
+This uses default features and an unwind bound of five. Policy application
+and query execution are outside this harness.
+
+[Horizon](../formal/Horizon.lean) proves a finite upper bound on the
+number of periods for each frequency given a valid seed and positive
+interval. Every later period starts beyond year 9999, so extending the
+period list cannot change resolved results or invalidate exhaustion.
+These bounds establish mathematical completeness. A practical work
+budget and a smaller test or search horizon need its own justification.
+
+[Window](../formal/Window.lean) proves period starts are monotone for
+positive intervals across all seven frequencies. When the next local
+period start minus the maximum offset reaches the exclusive window end,
+further periods cannot change the page or its continuation. This assumes
+successful resolution and an offset bound covering every image. The proof
+does not require UTC order within or across groups.
+
+[Dynamic](../formal/Dynamic.lean) allows an earlier cutoff when the
+bounded collector is full. If the next period start minus the maximum
+offset reaches the last retained tick, all later period expansions give
+the same retained list. With one extra slot this proves equality to the
+full page and cursor. Equality at the cutoff is safe because duplicates
+cannot change the set. This covers successful resolution at period
+boundaries. The Rust loop and work charges remain open.
+
+[Nominal](../formal/Nominal.lean) proves strict civil ordering across
+all seven frequencies after BYSETPOS. The same cutoff works inside a
+period once the next positioned candidate minus the maximum offset
+reaches the last retained hit. Position selection uses the complete
+period. This result assumes successful bounded projection and says
+nothing about whether the Rust product iterator emits those candidates.
+
+[Streaming](../formal/Streaming.lean) recomputes the stopping condition
+before every positioned candidate using the window end and the current
+full collector’s last tick. `exact_run` proves equality with a complete
+counted scan for any ordered input and prior retained prefix. `zone_page`
+combines nominal order, valid table lookup, offset bounds, bounded insertion
+and lookahead to prove page and cursor equality for finite expansions.
+It assumes successful local resolution for every positioned candidate,
+even those skipped by early exit. The model uses integer seconds and
+starts from the complete positioned list. Rust iterator correspondence,
+work charges, civil range failures and policy errors remain open.
+
+[Product](../formal/Product.lean) proves that indexing the four selected
+axes is a bijection between in-range ranks and valid slots in day, hour,
+minute, second order. With at most 366 days and 24 × 60 × 60 clock
+values, the product and the sum of two search endpoints fit in 32 bits.
+The bounds are hypotheses.
+
+[Axes](../formal/Axes.lean) connects product ranks to the independent
+second-by-second enumeration in Candidates. For all seven frequencies,
+the ordered lists coincide before and after applying the same BYSETPOS
+operation. This includes empty products. The proof assumes strictly
+increasing axes, valid clock ranges and a separate selection contract
+for each axis. That contract fixes coarse clock units to the period
+start and restricts dates to the supported era. Proving that Rust builds
+these axes, decodes the ranks and implements position selection remains
+open.
+
+[Fields](../formal/Fields.lean) derives the three clock contracts from
+the expansion and filter decisions for all seven frequencies. A missing
+expansion inherits the seed value. A failed filter produces an empty
+period. The resulting indexed list equals the reference period given
+a correct sorted day list and sorted, unique, in-range clock selectors.
+This result uses full period bounds.
+
+[Clipping](../formal/Clipping.lean) constructs the day list from a scan
+restricted to years 1–9999. A nonnegative seed and positive interval
+ensure clipping cannot move a sub-day clock filter. For sorted, unique,
+in-range clock selectors, replacing every civil second scan by the
+clipped day scan and indexed clock product preserves the entire rule
+for any finite horizon, including partial weeks before BYSETPOS. Both
+sides use the same mathematical date predicate. The Rust date predicate,
+grid construction, validation and product iteration still require
+implementation correspondence.
+
+### Plain SECONDLY candidate
+
+The Kani 0.68.0 run remains open. Replay this experimental check separately.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
+```
+
+For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
+constructs a plain SECONDLY rule with interval one, Monday week start
+and no limits. It exercises the production product builder, date predicate,
+clock selection and iterator on [t, t + 1). The first item must equal
+
+```text
+(t / 86400) * 86400 + (t / 3600 % 24) * 3600 + (t / 60 % 60) * 60 + t % 60
+```
+
+and the next call must return None. Both civil extremes are required
+witnesses. The date stub asserts the day input is in range and preserves
+it, with arbitrary year and day-of-month and any month from 1 to 12.
+This includes all correct Gregorian conversions. The plain predicate
+still calls days_in_month, so it requires a valid month.
+
+[Ranked.secondly_product](../formal/Ranked.lean) proves this expression
+gives the unique mathematical candidate at every supported rank. All
+division operands are nonnegative and the divisors are positive, so
+Rust truncation and Lean Euclidean division agree. The expression and
+its translation between tools are manually matched. The ranked collector
+still uses a singleton model. Its COUNT and optional EXDATE do not enter
+the product code, a dependency checked by inspection. Neither automatic
+composition nor rules with explicit selectors are covered here.
+
+### Rust clock field selection
+
+Run `cargo kani --harness field_selection` with the
+[pinned Kani setup](#public-unix-conversion-with-kani). The
+[harness](../src/recurrence/period.rs) invokes Field::select on a
+symbolic prefix of a 60-byte array. Seed and current values span all
+bytes and both expansion modes are checked. Sixty covers a deduplicated
+minute or second list because this profile rejects leap seconds.
+
+* Expansion of an empty list returns the seed. A nonempty expansion
+  returns the original slice with its length unchanged.
+* Filtering returns the current value exactly when the list is empty
+  or contains that value. A separate scan supplies the membership check.
+
+The unwind bound is 65 with unwinding assertions enabled. All five
+result assertions passed. Four covers reached empty expansion, nonempty
+expansion and both outcomes of filtering at length 60. This check uses
+one backing array layout. It does not establish the caller's length
+bound, field arguments or downstream use of the returned values.
+
+The pinned Anneal crate-scope capture with recurrence enabled rejects
+the borrowed byte slice in Field::Many under the Profile v2 owned data
+rules. This affects Field::select, Field::take and Product::at. The
+date predicate RRule::selects separately passes a closure to Iterator::any
+that capture cannot lower. The mapping from these Kani assertions to
+Fields.choose is manual. A composed proof remains open.
+
+### Rust period indexing
+
+Use the same Kani setup with `cargo kani --harness product_`.
+The [two harnesses](../src/recurrence/period.rs) check different domains.
+
+* product_field_decode checks Field::take against the quotient and
+  remainder in Product.decode. It covers the first and last 256 ranks
+  of the maximum product, Field::One and every nonempty prefix of a
+  symbolic 60-byte array. The all-ranks symbolic check for variable
+  widths was interrupted before a verdict. The Z3 backend also failed
+  during CBMC translation. Run the separate exhaustive Rust test below
+  to check all 31,622,400 ranks at each width with one distinct-value
+  array against nested iteration. This is test evidence only.
+* product_annual_rank calls Product::at at a symbolic rank in a
+  366 × 24 × 60 × 60 product. It reads the expected entries directly
+  using Product.decode's projections. Only the selected entries need
+  valid civil values. The check compares the resulting timestamp with
+  Axes.tick's arithmetic and checks the supported civil range. Covers
+  exercise both rank endpoints and both civil extremes. The maximum
+  rank paired with the maximum timestamp is synthetic because year
+  9999 has 365 days. The [public tests](../tests/periods.rs) separately
+  exercise dense rules from leap year 9996 through exhaustion in 9999.
+
+```sh
+cargo test --locked --lib --release every_product_rank_and_width -- --ignored
+```
+
+Both checks use particular storage layouts. General Product::at shapes,
+the caller's rank bounds, position selection and machine-checked linkage
+of these assertions to Lean remain open.
+
+### Signed position selection
+
+[Positions](../formal/Positions.lean) proves that converting each signed
+position to an index and dropping invalid indices gives the same ordered
+list as testing every candidate against the reference definition. The
+contract for sorting and deduplication requires strict order and unchanged
+membership. Every resulting rank is in bounds. An omitted selector iterates
+the whole period. A supplied selector with no in-range ranks yields an
+empty list. The proof composes with Clipping for each complete period.
+
+Run `cargo kani --harness signed_position_domain` to check the Rust
+position_rank helper on every size from 0 through 31,622,400 and every
+nonzero position from −366 through 366. For each candidate, the output
+identifies that rank exactly when its preceding or following count
+satisfies the signed selector. The harness also checks rejection and
+index bounds. Positions.assembled lifts that local contract to the
+ordered list given the sort and deduplication contract. The link from
+the Kani assertions to Positions.rankContract is manual.
+
+With ANNEAL_ROOT set as below, run `cargo test --locked --manifest-path
+design/Cargo.toml --test anneal signed_position_capture -- --ignored`.
+[PositionRank.decision](../formal/anneal/PositionRank.lean) checks the
+freshly captured Profile v2 execution from block 0 statement 13 after
+the input casts. For sizes 0–31,622,400 and positions −366 through 366,
+it reaches block 7 with the exact Periods.index when the position is
+nonzero and in range, or block 10 on rejection. Both checked arithmetic
+branches avoid overflow.
+
+[PositionUnit.execution](../formal/anneal/PositionUnit.lean) extends this
+result from entry through both input casts, Option construction and the
+unique return on the pinned 64-bit target. PositionUnit.membership decodes
+the returned index against the count of candidates on either side.
+PositionUnit.assembled uses actual MIR return observations to discharge
+Positions.rankContract and prove agreement with full rank enumeration.
+The caller must still establish the size and position bounds, execute the
+correct calls, and retain exactly their successful ranks in strict order.
+The theorem includes zero as a rejected position. Parser rejection of an
+explicit zero remains a separate obligation.
+
+PositionUnit.collection supplies the unique captured result for each
+input and assumes only strict order and preservation of membership for
+the sort and deduplication step, given the size and selector bounds.
+PositionUnit.civil combines this result with Clipping to prove agreement
+with the complete positioned civil list. These theorems model the
+[collect_positions](../src/recurrence/period.rs) adapter. The pinned
+extractor rejects its FilterMap local because it stores a closure. The
+connection from that adapter to the model is manual. Tests cover all
+732 distinct signed positions together, including the boundary between
+overlapping and disjoint groups, and generated aliases under COUNT.
+
+Run `cargo kani --harness positioned_product_iteration` to check the Rust
+iterator over all subsets of three fixed candidates plus the omitted
+selector case. The harness supplies the normalized ranks and iterator
+length. Rust construction of those inputs and arbitrary-sized iteration
+remain open. [Public tests](../tests/periods.rs) check signed aliases,
+empty February selections and COUNT across periods.
+
+## What we assume from dependencies
+
+Use the documented contracts of Rust core, alloc and std and of external
+libraries as assumptions at their call sites. For example, trust slice
+indexing on a valid index and BTreeSet ordering for integer keys. Prove
+that Occura supplies valid indices, selects the right input, uses the
+right ordering and discards only candidates that cannot affect the answer.
+Likewise, assume a timezone provider reports its pinned data correctly.
+Check Occura’s interpretation of offsets, transitions and errors.
+
+Keep these assumptions explicit in correspondence claims. Where extraction
+requires detailed reasoning about compiler internals, prefer a smaller
+Occura function boundary. Record any unverified connection to its callers
+as open. Existing proofs about local slots and memory describe individual
+captured programs and do not certify general library behavior.
+
+## Proof boundaries for optimization
+
+The reference contract describes observable answers for a fixed input,
+profile and data versions. Keep the following obligations separate.
+
+* **Semantics.** Membership, strict successor, ranges, order and uniqueness
+  do not depend on how Rust stores or visits candidates. Preserve the
+  distinction between known empty, exhausted and errors at the API boundary.
+* **Algorithm.** Prove the search, rank calculation or cache represents
+  the required observations. [Optimization](../formal/Optimization.lean)
+  proves that agreement strictly after the cursor preserves the unique
+  next tick or absence of a later tick. This statement assumes resolved
+  predicates and does not decide the API's known-empty classification.
+* **Resources.** Prove termination and safe arithmetic for each algorithm.
+  Check the [work accounting contract](engine.md) separately. A new seek
+  may visit fewer periods and succeed where a scan ran out of work. That
+  is a visible difference at a fixed budget. Claim full equivalence only
+  if budget outcomes also agree. A transparent cache must preserve
+  observable outcomes, including errors, regardless of cache warmth.
+* **Implementation.** Track correspondence at observable boundaries such
+  as collector inputs and returned pages. Keep compiler details out of
+  the reference definitions. The archived MIR proofs apply only to their
+  original captures. A current claim would require a fresh targeted replay
+  of the relevant capture and its dependencies. A semantic profile change
+  requires separate review of the mathematical contract.
+
+For an unfiltered fixed grid without a zone, grid_prefix shows that
+the indices strictly below the computed rank are exactly those before
+the query lower bound. grid_remaining checks COUNT exhaustion on an
+unbounded grid. grid_window includes a finite upper bound, and grid_bounds
+checks signed arithmetic for the initial seek within the civil horizon.
+These statements concern rule candidates before exclusions or additions.
+The fixed_seek replay checks [first_index](../src/recurrence/period.rs)
+against [these laws](../formal/anneal/GridSeek.lean). For a seed within
+the civil domain, a lower bound through its exclusive end and a positive
+stride up to 2,147,483,647 weeks in seconds, the captured helper terminates
+with the unique rank. Its decoded answer satisfies grid_prefix and the
+finite-window existence test. Rust caller composition remains open.
+
+Two Kani checks exercise the production [fixed grid](../src/recurrence/period.rs)
+without replacing arithmetic or enumerating the intervening periods.
+Replay with Kani 0.68.0 on the 64-bit target.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani -- ranked_period fixed_period_edges --ignored
+```
+
+`ranked_period` constructs a plain rule directly and checks grid base,
+width and stride across SECONDLY through WEEKLY, every valid interval,
+every week start and every supported seed. `fixed_period_edges` checks
+the existence and clipped endpoints of a period against widened arithmetic
+for arbitrary fixed grids in the declared ranges. The harness admits ranks
+through 315,537,897,601 whose elapsed seconds are at most the exclusive
+civil end plus two strides. It checks partial weeks at both ends and
+requires a reachable rank beyond the maximum COUNT.
+
+In [Ranked](../formal/Ranked.lean), `constructor_domain` derives the
+alignment and arithmetic premises from the base formula.
+`probe_domain` proves the rank and elapsed-time bounds include every
+index through the probe following the first unsupported nominal hit.
+`grid_bounds_exact`, `clipped_slots` and `grid_candidates` relate these
+endpoints to the complete ordered candidate list for arbitrary selectors
+on the five fixed frequencies. The Rust assertions are a manual translation.
+The checks leave Rust product generation, parsing and composition with
+the actual seek and collector open. A [native test](../tests/audit.rs)
+queries the final hit of schedules starting on day zero for each frequency,
+week start and three intervals including the maximum.
+
+[Ranked](../formal/Ranked.lean) derives the singleton candidate of each
+plain SECONDLY through WEEKLY period whose nominal hit is in the civil
+domain. For UTC COUNT rules, `expanded_query` derives the first index
+outside that domain and proves that seeking and deducting the skipped
+rank yields the same capped result as full evaluation when funded. The
+budget threshold includes both the capped explicit dates and the suffix trace.
+It includes a possible empty final period when the period begins before
+year 10000 but its nominal hit falls beyond the era. The proof assumes
+identity resolution and a counted observer that hides hits at or above
+the dynamic cutoff. The Rust iterator and machine arithmetic remain open.
+[Public query tests](../tests/audit.rs) check all five frequencies with
+a skipped exclusion, a visible removal and an addition duplicating a hit.
+
+For a counted seek, skip_counted proves that a prefix with no observed
+hits can be replaced by its exact count of nonempty resolved groups.
+An excluded occurrence can still consume COUNT. An overlap can emit two
+instants while consuming one slot. seek_results preserves the entire
+ordered suffix after additions and exclusions, even if the skipped groups
+are out of instant order. The proof assumes successful resolution.
+An implementation must also preserve relevant DST errors, prove its
+rank and cutoff, and show how it obtains those facts without replay.
+The Rust grid shortcut and any future cache still need those proofs.
+
+## What the proofs establish
+
+[Gregorian.lean](../formal/Gregorian.lean) uses integer divisibility as the
+reference definition. The separate Boolean expression uses truncating
+remainder. For example, −1 rem 4 is −1 while the Euclidean remainder is 3.
+Only the zero tests must agree. The proofs cover all mathematical integers,
+including year zero, and show 400-year periodicity and that the three divisors
+cannot trigger zero-divisor or signed remainder overflow checks. Adding 400
+in the proof does not license adding 400 to a machine integer near its maximum.
+The machineLeap_correct theorem additionally proves the Boolean expression
+using Lean Int32 remainder for every signed 32-bit input. This is a model
+of the Rust expression. The compiled program has separate evidence below.
+
+[Occurrences.lean](../formal/Occurrences.lean) assumes an already resolved
+membership predicate on integer ticks. A later witness guarantees a least
+eligible tick by descent on the distance to that witness. Two such minima
+agree. Excluding other ticks preserves a surviving minimum. Empty schedules
+are exhausted and exhaustion precludes a next result. Splitting a half-open
+range at any in-range boundary preserves membership without overlap.
+
+These are logical properties. The existence proof uses classical case analysis
+on whether a smaller witness exists. It supplies neither a practical search
+procedure nor a way to decide exhaustion within a budget. A finite machine
+domain and actual RRULE expansion remain separate obligations.
+
+For finite input lists, materialize_exact and materialize_strict prove
+membership after union and subtraction, strict order and uniqueness.
+first_next connects that list to IsNext. resume_exact proves that filtering
+strictly past a delivered cursor returns the entire suffix of a strictly
+ordered list. These results assume the input occurrences were generated
+correctly. They leave the Rust bounded collector and lookahead to be verified.
+
+[Series.lean](../formal/Series.lean) proves year lengths from the integer
+January index, the exact 400-year day and weekday cycle, bounds on grouped
+COUNT and inclusive UNTIL, skipping empty groups, the least strict successor
+on a regular grid, and isolated gap and overlap identities. The grid lemma
+is over integer indices. The caller must separately enforce a nonnegative
+index and finite schedule bounds. No proof yet links the entire selector,
+timezone provider or pagination implementation to those definitions.
+
+scan_exact proves that observing only selected hits during a counted scan
+agrees with counting nonempty groups first, then filtering. The proof permits
+unordered instants and duplicate hits. clipping_counterexample shows why a
+query cutoff cannot discard groups before they consume COUNT. The generalized
+model can compose UNTIL and COUNT for reasoning. RFC input rejects that pair.
+
+[Transitions.lean](../formal/Transitions.lean) inverts a piecewise clock over
+integer seconds with one offset change. It proves the half-open gap and
+overlap intervals, both shift identities and a safe upper cutoff for each
+possible image, including the transition itself. Two transitions separated by
+at least two days cannot both be inside an open two-day search window.
+Selecting the right transition from a table and reading IANA data are separate
+implementation obligations.
+
+[Periods.lean](../formal/Periods.lean) proves the partition of integer days
+into weeks, week-year lengths, signed rank and product indexing laws, plus
+soundness, completeness and strict ordering for a finite enumeration of
+position-filtered slots. The [matrix](conformance.md) records the premises
+and unverified implementation boundaries.
+
+## Calendar conversion in the model
+
+[Civil.lean](../formal/Civil.lean) uses a month-length table, sums the days
+preceding a month and establishes that the sum through December equals the
+distance between adjacent January boundaries. The inverse searches for
+the year by bisection, then subtracts whole months. Both searches have
+decreasing measures. The proofs establish a bijection between valid dates
+in years 1–9999 and day indices 0–3,652,058.
+
+[DateBounds.lean](../formal/DateBounds.lean) proves a fuel-limited model
+returns exactly Civil.civil on every supported day. It uses at most 14
+midpoint evaluations and 12 month-length lookups, with truncating division
+and a one-based residual. These counts cover the two loops in the model.
+They exclude the final January lookup and do not measure MIR steps.
+
+[Clock.lean](../formal/Clock.lean) extends both round trips to all
+315,537,897,600 whole-second ticks in the UTC domain. Unix seconds range
+from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
+fit signed 64-bit integers. This model excludes leap seconds. The numeric
+Unix conversions have captured proofs below. Correspondence for parsing
+and formatting remains open.
+
+[DateTime.lean](../formal/DateTime.lean) models numeric fields after lexical
+recognition of RFC 5545 §3.3.5. Acceptance is equivalent to decoding the
+same fields from an in-domain tick, which is unique. The other two outcomes
+are characterized exactly. Second 60 takes precedence over other invalid
+fields under this profile. This model does not assign a timezone to local
+fields or prove the Rust string parser.
+
+[BasicUTC.lean](../formal/BasicUTC.lean) connects the numeric model to
+UTC byte sequences. The instantAccepted theorem characterizes every
+accepted spelling by the tick's decoded fields, exact decimal widths
+and allowed letter cases. The other outcomes distinguish an absent UTC
+suffix, invalid syntax or fields, and an unsupported leap second. This
+specification takes natural numbers as byte codes and covers all list
+lengths. The captured decimal and separator proofs below cover part of
+the parser. Full correspondence with the Rust parser remains open.
+
+[MonthSum.lean](../formal/MonthSum.lean) proves that the forward scan
+starting at January needs exactly one lookup per preceding month. Eleven
+lookups suffice for December. [Assembly.lean](../formal/Assembly.lean)
+combines that scan with January.index and time arithmetic. Given validated
+fields, the resulting tick is exactly the one that decodes to those fields.
+Every intermediate in the final day and time expression fits i64. The
+composition is a model proof. The compiler's translation of the caller
+and the validation preconditions still require separate proofs.
+
+## Rust correspondence for is_leap_year
+
+[LeapUnit.lean](../formal/anneal/LeapUnit.lean) proves Anneal's Profile v1
+`UnitTheorem` for a fresh capture of the Rust function in [lib.rs](../src/lib.rs).
+The specification requires the unique normal result for every signed 32-bit
+year to be the Boolean given by 400 dividing the year, or 4 dividing it and
+100 failing to divide it. This includes negative years, zero and both endpoints.
+The safety precondition is true for every input.
+
+* The input proof covers every argument list accepted by the captured
+  signature. The encoding and decoding proofs handle both signs.
+* The execution proof checks the captured MIR statements and terminators
+  against Anneal's step semantics. It proves signed remainder safety and
+  follows each short-circuit path symbolically. The numbers in `advance`
+  count steps to the next checkpoint. A fault, early return or different
+  state fails that obligation.
+* Anneal's `Executes` certificate gives safety, normal return and uniqueness.
+  The [Gregorian theorem](../formal/Gregorian.lean) connects the result to
+  divisibility. The unit theorem lifts this result to the captured program's
+  behavior and checks static admission and body safety.
+
+[LeapCapture.lean](../formal/anneal/LeapCapture.lean) separately replays
+six inputs with 100 steps of fuel. These are useful regression checks.
+For example, reversing the comparison with zero after remainder by 400 in
+a scratch copy made the 1900 and 2000 checks fail. The symbolic proof also
+failed to check at the last checkpoint, reaching Lean's heartbeat limit.
+A proof timeout alone cannot distinguish incorrect code from insufficient
+prover resources. Anneal also describes [differential trace comparisons](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/README.md)
+across execution engines. The Occura check uses symbolic MIR execution and
+does not require collecting native branch traces.
+
+## Rust correspondence for days_in_month
+
+The Result and CalendarError payloads use Anneal's experimental
+[Profile v2](https://github.com/google/anneal/blob/30f745ebcf00f95a8ec8d326aa1d91b1209aca99/docs/semantics/PROFILE_CARD.md).
+[DateUnit.lean](../formal/anneal/DateUnit.lean) proves WellFormedV2 and
+an exact equivalence for BehaviorV2 at the days_in_month entry. For every
+Int32 year and UInt8 month with empty caller memory, execution terminates
+without a fault. Its only observable outcome is the expected return value
+with empty caller memory.
+
+* [Month.lean](../formal/anneal/Month.lean) checks every non-February byte
+  by kernel reduction with a symbolic year. The 244 invalid months return
+  InvalidMonth with the original byte. The model's internal zero length
+  for invalid table indices never appears as a successful result.
+* February requires the actual nested call. The proof follows the captured
+  caller into the leap-year function, preserves the suspended frame and
+  checks the return to the correct continuation. Both profiles use
+  [Scalar.lean](../formal/anneal/Scalar.lean) for signed arithmetic.
+
+## Rust correspondence for is_valid_date
+
+[ValidUnit.lean](../formal/anneal/ValidUnit.lean) proves fault freedom,
+termination and a unique Boolean result equal to `Civil.valid` for every
+Int32 year and every pair of UInt8 month and day values. This includes
+astronomical year zero and negative years. The recurrence parser's separate
+restriction to years 1–9999 applies when parsing a recurrence fragment.
+
+* [MonthCall.lean](../formal/anneal/MonthCall.lean) checks the return to
+  the validator for each non-February month byte. February reuses the
+  symbolic leap-year proof, preserving every suspended frame.
+* [DayGuard.lean](../formal/anneal/DayGuard.lean) checks the by-value
+  projection of the successful Result payload, the lower bound of one and
+  the inclusive upper bound for each possible month length. An invalid
+  month takes the error branch directly to false.
+
+The two Profile v2 theorems cover specific entries with empty initial
+caller memory. Arbitrary caller memory and a whole-program Profile v2
+certificate remain outside these claims. The civil_tick replay checks both
+entry theorems on the same capture as the nested parser proof.
+
+### January day index
+
+The pinned extractor rejects the core i64 div_euclid call. For nonpositive
+years the Rust calculation uses truncation on the year and subtracts one
+across the three leap terms. [January.lean](../formal/January.lean) proves
+this expression equals Series.jan for every integer year and bounds the
+intermediate results within i64 for every i32 input.
+[Wide.lean](../formal/anneal/Wide.lean) proves the Anneal signed i64
+division result for positive divisors up to 400. It also proves checked
+addition, subtraction and multiplication return the exact result and a
+clear overflow flag whenever the operands and result fit in i64.
+[JanOps.lean](../formal/anneal/JanOps.lean) composes those results for
+all nine arithmetic operations for every i32 year, assuming the correct
+branch selects the dividend and correction.
+[JanBranch.lean](../formal/anneal/JanBranch.lean) proves that selection
+from the freshly captured entry for every i32 year. It checks initialization,
+signed widening, subtraction with its overflow assertion and both comparisons.
+At the join in block 7, local 2 holds the widened year minus one, local 6
+holds the dividend and local 10 holds the correction.
+
+[JanUnit.lean](../formal/anneal/JanUnit.lean) follows the remaining
+blocks through multiplication, the division guards, quotient accumulation,
+correction and return. For every i32 year, Occura.Jan.january establishes
+WellFormedV2 and the unique returned scalar with empty caller memory.
+Decoding that signed i64 scalar gives Series.jan exactly. This proof
+covers the standalone entry. The execution proof also preserves the
+suspended date frame when the loop calls jan.
+
+[JanRun.lean](../formal/anneal/JanRun.lean) checks the captured Profile v2
+entry by reduction with 110 steps of fuel at i32::MIN, zero, 1970, 10000
+and i32::MAX. It compares the returned scalar and empty memory to the
+reference result as a separate regression check.
+
+### Civil date conversion
+
+The pinned extractor rejects Range::contains and Result::unwrap in date.
+Explicit comparisons and a match keep both the debug assertion and the
+invalid-month panic in the source. The capture disables debug assertions.
+The date input domain is the supported day indices 0 through 3,652,058.
+
+[CivilEntry.lean](../formal/anneal/CivilEntry.lean) checks the date entry
+through the first midpoint call and return for every encoded day. The
+initial year interval is [1, 10000) and the first midpoint is 5000.
+Occura.Conversion.midpoint also proves the nested call for any i32 midpoint
+in the specified pre-call frame. It checks argument transfer, the suspended
+caller, return to block 16 and the January value in local 31.
+
+[CivilCompare.lean](../formal/anneal/CivilCompare.lean) proves that the
+comparison keeps the midpoint as the lower bound on equality and on later
+days. Earlier days make it the exclusive upper bound. Both paths restore
+the loop-head state. Occura.Conversion.firstIteration composes the entry,
+first midpoint, nested call and comparison for every supported day.
+
+[YearOps.lean](../formal/anneal/YearOps.lean) and
+[YearStep.lean](../formal/anneal/YearStep.lean) verify the signed i32
+width test, checked sum and midpoint division on any interval satisfying
+1 ≤ lo < hi ≤ 10000. [YearSearch.lean](../formal/anneal/YearSearch.lean)
+follows each recursive step of DateBounds.years with a complete captured
+iteration. For every supported day, 14 units of model fuel suffice to
+reach block 20 with adjacent bounds y and y+1 and
+Series.jan y ≤ day < Series.jan (y+1). This counts midpoint evaluations.
+It gives no bound on individual MIR instructions or CPU cycles.
+
+[YearOrigin.lean](../formal/anneal/YearOrigin.lean) verifies the second
+January call site with a different return destination.
+[DayIndex.lean](../formal/anneal/DayIndex.lean) composes the search,
+lookup, checked subtraction and addition through block 24. The first
+month is January and the one-based residual lies between 1 and the
+length of the selected year, at most 366.
+
+[MonthLookup.lean](../formal/anneal/MonthLookup.lean) checks the call to
+days_in_month with the date frame suspended. February reuses the symbolic
+leap-year proof with both callers on the stack. [MonthTest.lean](../formal/anneal/MonthTest.lean)
+checks the Ok discriminant, unsigned length projection, widening and
+inclusive comparison. [MonthAdvance.lean](../formal/anneal/MonthAdvance.lean)
+checks the signed subtraction and the month increment for January through
+November. [MonthLoop.lean](../formal/anneal/MonthLoop.lean) follows the
+successful DateBounds.months run with 12 units of lookup fuel. It proves
+the loop never skips December and selects the month and day in Civil.civil.
+
+[DateFields.lean](../formal/anneal/DateFields.lean) proves the day fits
+the unsigned byte field. [DateReturn.lean](../formal/anneal/DateReturn.lean)
+checks the struct construction and return. [CivilUnit.lean](../formal/anneal/CivilUnit.lean)
+composes the entire captured date entry. For every supported day, it
+proves fault freedom and a unique return with empty caller memory. The
+decoded year, month and day form a valid date whose ordinal equals the
+input. The fourth field preserves that input. Conversely, the captured
+entry decodes the mathematical ordinal of every supported Gregorian date
+back to that date. The inverse uses the model encoder. Rust parsing,
+formatting, out-of-domain calls and native struct layout remain outside
+this claim.
+
+### Decimal pairs and DATE-TIME syntax
+
+[DecimalUnit.lean](../formal/anneal/DecimalUnit.lean) proves the unique
+normal return of decimal_pair on all 65,536 byte pairs with empty caller
+memory. [DecimalEntry](../formal/anneal/DecimalEntry.lean) follows input
+packing and [DecimalGuard](../formal/anneal/DecimalGuard.lean) checks the
+four ASCII bounds. A non-digit in either position returns None. For two
+digits, [DecimalValue](../formal/anneal/DecimalValue.lean) checks the
+subtractions, multiplication by ten and addition against BasicUTC.pair.
+[DecimalOps](../formal/anneal/DecimalOps.lean) proves the byte decoding
+and overflow facts used by these steps.
+
+The pinned extractor rejected the earlier iterator closure, unsized slice
+dereference and From conversion. The current local_fields helper takes
+a fixed array and uses widening casts. [FieldEntry](../formal/anneal/FieldEntry.lean)
+proves the captured branch for every 15-byte input. Only T and t in the
+ninth position enter the decimal path. Every other separator yields the
+unique normal return None.
+
+[FieldCall](../formal/anneal/FieldCall.lean) proves the call and return
+at each of the seven decimal call sites in local_fields. The theorem
+starts at the call terminator with an empty destination and two immediate
+byte arguments in the expected slots. It checks the captured block,
+argument moves, destination and continuation. The same decimal execution
+proof runs with the caller suspended and at the standalone entry. On
+return, the two argument slots are empty, the destination holds the exact
+Option result and every other local is unchanged. Both success and
+rejection are covered for all byte values.
+
+[FieldLoad](../formal/anneal/FieldLoad.lean) checks all fourteen byte
+copies from the input array in order, skipping the separator.
+[FieldCentury](../formal/anneal/FieldCentury.lean) connects the entry
+and separator branch to those copies and the first decimal call. For
+either accepted separator, the first result is the decoding of bytes
+zero and one. If either byte is outside ASCII 0–9, badCentury proves
+the unique normal return None for the entire local_fields helper,
+regardless of the other thirteen bytes. This includes the early return
+through Rust's question mark operator.
+
+[FieldYear](../formal/anneal/FieldYear.lean) and
+[FieldYearLow](../formal/anneal/FieldYearLow.lean) check each possible
+decoded pair value from 0 through 99 separately, keeping the input bytes
+symbolic. [FieldYearCall](../formal/anneal/FieldYearCall.lean) connects
+the two calls and proves a malformed four-byte year always returns None.
+[FieldYearUnit](../formal/anneal/FieldYearUnit.lean) proves that with an
+accepted separator and four ASCII digits the captured Rust code stores
+exactly 100 times the first pair plus the second, without overflow. The
+lexical range is 0000 through 9999. Calendar validation rejects year zero.
+
+[FieldMonth](../formal/anneal/FieldMonth.lean) follows execution from entry
+through the third call and proves that a non-digit anywhere in the first
+six bytes forces the unique normal return None.
+[FieldOption](../formal/anneal/FieldOption.lean) checks the successful
+Try::branch contract at all seven call sites and connects the month result
+to the exact decoded value inside ControlFlow::Continue.
+
+[FieldCarry](../formal/anneal/FieldCarry.lean) proves each decoded byte is
+stored in its designated slot. [FieldChain](../formal/anneal/FieldChain.lean)
+checks transitions between calls and the remaining early returns.
+[FieldReturn](../formal/anneal/FieldReturn.lean) checks the final tuple
+and Some construction, including field order and normal return.
+[FieldUnit](../formal/anneal/FieldUnit.lean) composes these paths for every
+15-byte input. Its reference appends a fixed Z to reuse the lexical grammar
+in [BasicUTC](../formal/BasicUTC.lean). This tests the local date-time prefix
+without assigning a time zone. The only behavior is a normal return of
+the six decoded values on syntactic success or None on malformed input.
+
+This theorem covers syntax only. For example, month 99 decodes to 99.
+The numeric decision is checked separately below.
+
+### Numeric DATE-TIME validation
+
+[StatusOps](../formal/anneal/StatusOps.lean) checks the signed year and
+unsigned time comparisons. [StatusUnit](../formal/anneal/StatusUnit.lean)
+follows the captured local_status branches through the enum return.
+For years 0000–9999, every byte-valued hour, minute and second, and a
+Boolean equal to Gregorian date validity, the unique normal return equals
+the classification in [DateTime.validate](../formal/DateTime.lean).
+The captured variants in declaration order are Valid, Invalid and
+LeapSecond. Second 60 takes precedence even for an invalid date. This
+diagnostic priority is a profile decision.
+
+The [date validator proof](../formal/anneal/ValidUnit.lean) establishes the
+Gregorian predicate independently. The parser now computes it even on
+second 60 and year zero. The nested proof below connects that result to
+the diagnostic decision. An unbounded implementation proof of slice
+conversion and mapping from enum variants to public errors remains open.
+
+### Civil tick arithmetic
+
+[TickOps](../formal/anneal/TickOps.lean) checks the six signed i64 inputs
+and the MIR sequence for a checked operation, its overflow assertion and
+the move of the result. [TickUnit](../formal/anneal/TickUnit.lean) follows
+all nine operations through the normal return of civil_tick. For every
+supported Gregorian date and valid time, civilTick proves the unique
+return is exactly [Clock.tick](../formal/Clock.lean), with no intermediate
+overflow. Decoding the result recovers the original fields. Conversely,
+roundTrip proves that every tick from 0 through 315537897599 has exactly
+representable input components that reproduce it.
+
+The inputs are the mathematical January day index, days preceding the
+month, one-based day of month, hour, minute and second. The proofs for
+January and preceding months check their own captured entries.
+
+### Fixed-width parser composition
+
+The civil_tick check captures parse_basic and all nine dependencies in a
+single MIR program. [ParserFrame](../formal/anneal/ParserFrame.lean) keeps
+the active body and suspended caller explicit. [ParserEdges](../formal/anneal/ParserEdges.lean)
+checks that entry passes any 15-byte array unchanged to local_fields.
+At the decoder return, None yields Malformed. For a returned tuple,
+[ParserDate](../formal/anneal/ParserDate.lean) checks all six projections,
+retains the year and passes year, month and day to is_valid_date.
+
+[ParserValidation](../formal/anneal/ParserValidation.lean) follows the
+validator into days_in_month and, for February, is_leap_year. It proves
+that the parser receives Civil.valid in its destination slot. The composed
+validateTuple theorem starts at a decoded tuple with a four-digit year
+and five byte fields. For accepted inputs it checks that jan receives the
+original year. It assumes no date validity.
+
+[ParserStatus](../formal/anneal/ParserStatus.lean) starts at the date
+validator return with its Boolean equal to Civil.valid. It checks the
+argument moves and executes local_status with parse_basic suspended.
+[ParserDecision](../formal/anneal/ParserDecision.lean) then proves both
+error returns and the valid continuation up to the call to jan. The
+branch agrees with DateTime.validate for years 0000–9999 and all three
+byte-valued time fields. In particular, second 60 yields LeapSecond even
+when the date is invalid. The civil_tick check also replays the standalone
+localStatus theorem on this same capture.
+
+[ParserJanuary](../formal/anneal/ParserJanuary.lean) runs the same January
+proof used by date conversion. It checks the write of Series.jan to the
+parser and the transfer of year and month into days_before_month. The
+tupleReturn theorem connects validation to the final result conditional
+on the month loop reaching the specified return state.
+[ParserMonth](../formal/anneal/ParserMonth.lean) discharges that condition
+for every admissible tuple. Its decodedReturn theorem covers every
+four-digit year and all five byte fields without assuming either offset.
+
+[ParserReturn](../formal/anneal/ParserReturn.lean) starts at the return
+from days_before_month with supported fields and both correct offsets
+already in their slots. It checks all four byte-to-i64 conversions.
+[ParserTick](../formal/anneal/ParserTick.lean) checks the argument moves,
+executes civil_tick with parse_basic suspended and checks the return to
+the caller. The remaining instructions construct Accepted with the exact
+model tick and return normally.
+
+[ParserLexical](../formal/anneal/ParserLexical.lean) proves the complete
+return from the decoder result, including malformed input, using the
+field bounds implied by the grammar. [ParserUnit](../formal/anneal/ParserUnit.lean)
+connects the decoder to the parser. Its decoderCall theorem executes
+local_fields with parse_basic suspended and returns the exact lexical
+result to slot 9. The same decoder proof also runs at its standalone entry.
+
+The parseBasic theorem covers every 15-byte array with empty caller memory
+under Anneal Profile v2. It proves fault freedom and a unique normal return
+matching the model, including malformed bytes, invalid fields, unsupported
+leap seconds and the exact civil tick on success. No time zone is applied.
+
+The enclosing parse_local adapter checks the input length and maps the
+four results to public values and errors. Anneal rejected the borrowed
+str field of recurrence::Error under its Profile v2 owned data rules.
+The adapter remains outside this capture.
+
+[ParserAdapter](../formal/anneal/ParserAdapter.lean) models the public
+Instant adapter as a relation over arbitrary byte lists. Missing Z or z
+yields an unsupported time basis before length checking. With a suffix,
+a prefix of any length other than 15 is invalid. For the remaining inputs
+the relation uses BehaviorV2 of the captured parse_basic and decodes its
+actual signed return value. The adapterExact theorem proves totality and
+exact agreement with BasicUTC.instant. The adapterAccepted theorem gives
+both directions of the spelling and tick correspondence. These theorems
+cover the wrapper model. Correspondence of the Rust string operations
+and diagnostic mapping remains open outside the bounded check below.
+
+### Days preceding a month
+
+[PrefixUnit.lean](../formal/anneal/PrefixUnit.lean) proves the unique normal
+return of the captured days_before_month entry for every i32 year and
+month 1–12 with empty caller memory. The returned i64 decodes to Civil.before.
+At each [loop comparison](../formal/anneal/PrefixGuard.lean) the accumulator
+counts the days preceding the current month. [PrefixLookup.lean](../formal/anneal/PrefixLookup.lean)
+follows the nested days_in_month call and February's is_leap_year call.
+[PrefixAdd.lean](../formal/anneal/PrefixAdd.lean) checks the successful
+Result projection, widening, addition, increment and overflow assertions.
+The difference between target and current month decreases on each taken
+branch. The panic branch is unreachable under the stated month precondition.
+No claim is made about calling this private helper with invalid months.
+
+### Instant to Unix seconds
+
+[UnixSeconds.lean](../formal/anneal/UnixSeconds.lean) verifies the captured
+Instant::unix_seconds entry with empty caller memory for every whole-second
+tick in Clock.domain. It checks the Instant field projection, subtraction
+of the 1970 epoch, the overflow assertion and the return. Both signed i64
+encodings decode exactly. Adding the mathematical epoch to the returned
+seconds recovers the input tick. The proof assumes an in-domain Instant.
+
+### Unix seconds to Instant
+
+[UnixGuard.lean](../formal/anneal/UnixGuard.lean) follows both rejection
+paths of the captured Instant::checked_unix helper. [UnixInput.lean](../formal/anneal/UnixInput.lean)
+proves Occura.Input.convert for all signed 64-bit inputs with empty caller
+memory. The unique behavior returns Some with exactly the mathematical
+tick when the unbounded sum lies in Clock.domain, and None otherwise.
+The guards reject even inputs that would overflow the epoch addition
+before performing it. [Boundary tests](../tests/audit.rs) exercise the
+public API using widened arithmetic.
+
+The pinned extractor rejected the former Option::filter closure. The
+explicit guards now capture, but Profile v2 still rejects the borrowed
+string fields of the public Error enum. The Lean proof therefore stops
+before Instant::from_unix maps None to Error::OutOfRange via Option::ok_or.
+
+### Public Unix conversion with Kani
+
+The [Rust harness](../src/recurrence/calendar/verification.rs) passes an
+unconstrained i64 to Instant::from_unix. It computes the mathematical sum
+in i128, using the numerical constants from Clock.unix_domain independently
+of the engine. It checks the exact stored tick and unix_seconds round trip
+on success, and exactly Error::OutOfRange on rejection. There are no input
+assumptions or data-dependent loops in this check.
+
+Reproduce on Linux x86-64 from the repository root with rustup available.
+
+```sh
+cargo install --locked --version 0.68.0 kani-verifier
+cargo kani setup
+cargo kani
+```
+
+[Kani](https://github.com/model-checking/kani/releases/tag/kani-0.68.0)
+uses bounded model checking. This harness covers the full finite input
+space under Kani's translation and checks. It uses nightly-2026-08-21
+and CBMC 6.11.0. Trust extends to that compiler, Kani, CBMC, its solver
+and the manual translation of the specification into Rust assertions.
+The result is independent of the Anneal capture. Composing the public
+wrapper with the numeric theorem in Lean remains open.
+
+### Bounded DATE-TIME parser check
+
+The same cargo kani command runs local_grammar with an unwind bound of
+16 and unwinding assertions enabled. It checks the actual local_fields
+helper on an arbitrary 15-byte array. The harness checks all six numeric
+fields against their decimal weights and rejects malformed syntax.
+The domain includes non-UTF-8 bytes. The check ends before interpreting
+field values as dates or times. The assertions are a manual translation
+of the grammar and share the Kani trust boundary above.
+
+The utc_adapter harness compares the public Instant parser with the
+byte-level adapter rules for all ASCII strings of length 0 through 17.
+It checks suffix priority, length, all diagnostic strings and the exact
+Instant returned on success. Both sides use parse_basic. This isolates
+the wrapper from the arithmetic checked by Anneal. The unwind bound of
+25 includes the comparison of the longest diagnostic (24 bytes). Native
+[regressions](../tests/recurrence.rs) exercise multibyte replacements and
+longer inputs.
+
+The non_ascii_utc harness covers the remaining valid UTF-8 strings up
+to 17 bytes with the same unwind bound. It takes the first valid prefix
+of an arbitrary 17-byte array and requires at least one non-ASCII byte.
+Every shorter string can be followed by 0xff to terminate that prefix.
+This coverage argument relies on the standard library's utf8_chunks
+contract. [BasicUTC.nonASCII](../formal/BasicUTC.lean) proves at every
+length that such bytes rule out even a leap-second diagnosis. The
+harness checks the exact syntax error for a Z or z suffix and the UTC
+requirement otherwise. Public Rust inputs longer than 17 bytes remain
+outside both bounded checks.
+
+The utc_numeric_status harness uses an unwind bound of 20. It checks the
+public Instant parser on all 14 independent decimal digits with uppercase
+T and Z. An independent month table and Gregorian leap-year predicate
+select the expected outcome. The harness checks success, Invalid or
+Unsupported, including the precedence of second 60. Exact error strings
+and the numeric tick on success are outside this check.
+
+The unix_epoch_time_fields harness runs with an unwind
+bound of 20 and unwinding assertions enabled. It varies all six ASCII
+digits in 19700101THHMMSSZ independently and both letter cases at each
+separator. Each digit is constrained to 0–9. The Kani-only harness uses
+the pinned nightly’s ascii_char feature
+to form a fixed-size string. The public parser must return the exact Unix
+second for a valid time or the expected Invalid or Unsupported variant.
+All three assertions are reachable. The [native audit](../design/audit.rs)
+enumerates all one million uppercase tokens in this family.
+
+With the same unwind bound, malformed_utc_ascii checks every 16-byte
+ASCII input that violates the digit, separator or suffix grammar. The
+assumptions exclude well-shaped tokens even when their dates are invalid.
+Both rejection assertions are reachable. A missing Z or z takes precedence
+over other syntax errors. Neither check verifies diagnostic text. Other
+lengths, non-ASCII inputs and well-shaped tokens on other dates remain
+outside these checks. The same Kani trust boundary applies.
+
+```sh
+cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored
+```
+
+### COUNT and INTERVAL parsing
+
+[Positive](../formal/Positive.lean) defines decimal value by positional
+weights and proves a guarded left-to-right scan equivalent for any
+length. The guard ensures both multiplication and addition stay within
+2,147,483,647. The [profile](rfc5545.md#rule-bounds-and-set-operations)
+requires a nonempty digit string and a positive result.
+
+[AppendDigit](../formal/anneal/AppendDigit.lean) proves normal return
+and the exact result of the captured Rust append_digit function for
+every prefix in 0–2,147,483,647 and digit in 0–9. Rust computes the
+candidate in i64 before checking the limit. Even the largest rejected
+candidate is at most 21,474,836,479. Both overflow assertions are
+discharged under these preconditions.
+
+[PositiveStep](../formal/anneal/PositiveStep.lean) proves the captured
+Rust byte step for every in-range prefix and all 256 byte values. It
+checks both ASCII bounds, subtraction of 48, widening to i64, the
+nested append_digit call and the Option return. The pinned extractor
+rejected is_ascii_digit, so the step matches the ASCII digit range
+directly. [ByteOps](../formal/anneal/ByteOps.lean) supplies the same
+byte arithmetic lemmas as the DATE-TIME proof.
+
+[PositiveTrace](../formal/anneal/PositiveTrace.lean) feeds each decoded
+MIR return into the next step. It derives the prefix invariant and proves
+totality, exact acceptance and rejection for any byte list. A trace
+inspects at most one byte per input position, with equality on success.
+The work measure counts inspected bytes, excluding MIR instruction costs.
+At end of input [PositiveFinish](../formal/anneal/PositiveFinish.lean)
+proves that the captured finalizer rejects zero and casts every other
+in-range accumulator to u32 without losing any bits. The trace uses its
+decoded return. The positive_step_domain Kani harness independently checks
+every byte and in-range prefix against a widened i128 expression.
+positive_finish_domain checks the finalizer on the entire prefix domain.
+
+Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
+on all ASCII lengths 0–11 with unwind bound 20. This covers both the
+profile and u32 overflow thresholds, including a leading zero.
+positive_integer compares acceptance with a widened u64 accumulator.
+positive_result checks the exact error or, on success, the low 32 bits
+of the decimal value. The Lean theorems wideSafe and lowAccepted justify
+the width and the modular comparison respectively. The translation to
+assertions is manual. Anneal profile v2 rejects the borrowed str in
+the Error payload of positive. [Native tests](../tests/periods.rs)
+also exercise leading zeros at the rule byte limit.
+
+The positive_slice capture selects positive_scan, the production
+slice loop returning Option, without the diagnostic wrapper or Kani
+instrumentation. [PositiveSlice](../formal/anneal/PositiveSlice.lean)
+constructs a canonical caller allocation for each list of 0–65,536
+bytes. It proves initialization, bounds, alignment and validity of
+the shared reference, including length zero. Starting from that query,
+firstLength follows the compiled initialization, reborrow and sliceLen
+call to the first comparison. The accumulator and index are zero,
+the measured length equals the input length and memory is unchanged.
+This covers a single live allocation at offset zero.
+
+[SliceGuard](../formal/anneal/SliceGuard.lean) starts at the loop
+header with any cursor from zero through the slice length. At the
+end, including on empty input, execution branches to the finalization
+block. Otherwise the compiler reads the slice metadata again for its
+bounds assertion. Both lengths equal the mathematical list length,
+and execution reaches the indexed load with the original cursor.
+The proof allows a previous metadata value in the temporary slot.
+
+[SliceRead](../formal/anneal/SliceRead.lean) follows the dynamic index
+from the Rust local through slice address calculation and the one-byte
+memory read. For every in-bounds cursor, readStep composes the guard,
+bounds assertion and assignment. At the call site the byte argument
+equals the corresponding list element, with caller memory unchanged.
+[SliceCalls](../formal/anneal/SliceCalls.lean) follows both calls into
+their initial frames. The digit step receives the accumulator and
+selected byte. At the end of input the finalizer receives the accumulator.
+Both preserve the caller allocation at entry.
+
+[SliceFinish](../formal/anneal/SliceFinish.lean) starts at the loop
+header with the cursor equal to the input length and an accumulator
+in 0–2,147,483,647. It proves that the nested finalizer and the outer
+scan return None for zero and the exact u32 otherwise, with unchanged
+caller memory. For an empty numeric token the proof runs from entry
+to the unique terminal outcome. An empty numeric token differs from an empty schedule.
+
+[SliceDigit](../formal/anneal/SliceDigit.lean) follows one in-bounds
+step through the production digit decision and back to the scanner.
+A non-digit or a prefix exceeding 2,147,483,647 returns None immediately
+regardless of the suffix. The general loop back edge and composition
+from arbitrary nonempty input to the final result remain open.
+
+The separate numeric_loop harness checks positive_bytes on arbitrary
+byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored
+```
+
+Only this build enables the experimental loop contract. A second cursor
+counts down from the slice length. A u64 reference accumulator follows
+Positive.scan, checking the decimal bound before multiplication. The
+invariant relates both cursors and accumulators at entry and after each
+successful step. Assertions check rejection, the final value, the exact
+error and strict decrease of the remaining length. The latter is explicit
+because the experimental loop_decreases annotation did not reliably
+produce a check. The unwind bound of 20 covers auxiliary loops such as
+error string comparison. The numeric loop uses induction.
+
+The [runner](../design/kani.rs) requires successful entry, step and
+progress checks and a reachable maximum length. Trust includes Kani's
+loop transformation and CBMC's symbolic array representation. Scratch
+mutations to stall or skip a byte, reject the upper bound, suppress a
+rejection or change the diagnostic all failed verification.
+
+[ReferenceFits](../formal/anneal/ReferenceFits.lean) proves that the
+captured Rust reference guard returns Positive.fits for every pair of
+u64 arguments. For an in-range prefix and a decimal digit, agreement
+relates both MIR returns to the unbounded sum. The reference checks
+before multiplying, while append_digit checks after adding. Only on
+this digit domain does the guard theorem justify the arithmetic test.
+
+[ReferenceByte](../formal/anneal/ReferenceByte.lean) follows the compiled
+reference through the ASCII bounds, subtraction, unsigned widening,
+nested guard call and checked multiplication and addition.
+[ReferenceDigit](../formal/anneal/ReferenceDigit.lean) proves its exact
+Option return. For every prefix in 0–2,147,483,647 and all 256 byte
+values, stepAgreement decodes both captured returns and proves equality
+to the same mathematical decision. Invalid bytes and oversized sums
+yield None. Zero remains a valid prefix until finalization.
+
+The outer loop invariant, cursor updates and final assertions still
+rely on manual translation. The Kani and Anneal compiler builds are
+separate. Equivalence across builds and the end-to-end proof through
+the str adapter remain open.
+
+### Clock selector items
+
+For DATE, `ClockSelector.dateAxisExact` and `dateAxisLeap` in
+[ClockList](../formal/ClockList.lean) prove that a split list produces
+an empty axis exactly when every item is grammatical, including 60 for
+seconds. The remaining list and historical capture claims below describe
+the standalone and timed profile. Binding and rebinding are tested in Rust.
+
+[ClockSelector](../formal/ClockSelector.lean) models a single BYHOUR,
+BYMINUTE or BYSECOND item under RFC 5545 §3.3.10. The proofs characterize
+accepted values, unsupported second 60 and invalid items for every input
+list. One or two digits are allowed, including a leading zero.
+
+The Rust helper pads single digits with ASCII zero and calls the same
+decimal_pair as the DATE-TIME parser. [ClockStatus](../formal/anneal/ClockStatus.lean)
+proves the captured clock_status function returns the exact status for
+every u8 with each field's limit. The range check runs first, so 60 is
+out of range for hours and minutes and unsupported for seconds.
+[ClockAdapter](../formal/anneal/ClockAdapter.lean) composes two separate
+MIR returns. A successful decimal result supplies the same byte to
+clock_status, and the resulting adapter relation agrees with the model
+on every byte list. Anneal rejected the original iterator closure and
+the reference in the error payload. Slice matching, padding, choice of
+limit, handoff between functions and diagnostic mapping remain modeled.
+
+`cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
+for all ASCII inputs of zero through three bytes with each of the three
+limits, both DATE and timed contexts and an unwind bound of 25. The assertions distinguish syntax and
+range errors within the model's invalid outcome. The public parser rejects
+an empty part before calling the helper. [Integration tests](../tests/periods.rs)
+cover this distinction and all decimal spellings. The Kani assertions
+are a manual translation. Wider inputs remain outside this check.
+
+[ClockList](../formal/ClockList.lean) proves that splitting on ASCII
+comma accepts exactly one or more valid items joined by commas.
+It characterizes the first error by a prefix of valid items. On
+success the reference set enumerates the field domain
+in strictly increasing order, including each selected number once.
+[ClockListAdapter](../formal/anneal/ClockListAdapter.lean) proves the
+modeled call trace total and deterministic for every list. It stops at
+the same error and succeeds exactly on the supported list grammar.
+Given any sorted permutation of its raw values, collapsing adjacent
+duplicates yields exactly the reference list, in order. The trace is
+a Lean relation over calls to the item adapter.
+It does not capture Rust's split, collection, sort or deduplication.
+The [property tests](../design/properties.rs) exercise those operations
+through public daily expansion and check diagnostic precedence separately.
+Validation in context and composed parser correspondence remain open.
+
+### Reproduce the optional Anneal checks
+
+Use a scratch checkout of [Anneal at 30f745e](https://github.com/google/anneal/tree/30f745ebcf00f95a8ec8d326aa1d91b1209aca99)
+on Linux x86-64. Set ANNEAL_ROOT to its absolute path. The extractor needs
+the rustc-dev and llvm-tools-preview components from the pinned compiler.
+Use Elan with the Lean version pinned in Occura's formal directory.
+
+```sh
+export ANNEAL_ROOT=/absolute/path/to/anneal
+cd "$ANNEAL_ROOT"
+rustup toolchain install nightly-2026-05-31 --component rustc-dev --component llvm-tools-preview
+cargo +nightly-2026-05-31 build --locked -p anneal-rustc-capture
+cd trusted/lean
+cp -R ../../theory/Anneal .
+```
+
+In that scratch trusted/lean directory use this lakefile.toml.
+
+```toml
+name = "checkCapture"
+[[lean_lib]]
+name = "Trusted"
+[[lean_lib]]
+name = "Anneal"
+```
+
+Run `lake build Anneal.MirWp.Execution Anneal.MirWp.V2StepShield Anneal.MirWp.ProofErgonomics` there. Then run this from Occura's root.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored --nocapture
+```
+
+The [Rust tests](../design/anneal.rs) capture selected functions from the
+working tree with overflow checks, optimization level zero
+and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
+selection. Captures of recurrence functions enable the recurrence feature.
+The positive_integer capture also sets occura_loop to include the
+reference byte step and guard. The loop instrumentation requires kani as well and
+stays disabled during capture.
+The other captures enable no features. Each run builds fresh Lean modules,
+checks the requested theorem’s axioms and replays its dependency closure using
+con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
+The Profile v1 Captured.lean had SHA-256
+`14745c07b33bd3c2b190fcbd35c561e79d0ce8ceaac259caf51cbe76e19f824b`.
+Each run keeps the capture and proof artifacts under design/target/anneal.
+The caller supplies the pinned Anneal build. Its provenance remains a trust
+assumption. This optional test runs separately from the core proof CI job.
+
+## Trust boundary
+
+The mathematical proofs rely on the Lean kernel, standard logical axioms
+and execution environment. Human review connects the definitions to the
+intended calendar and RFC semantics. For the captured functions, the additional trust
+boundary includes the pinned compiler, MIR extraction and Anneal semantics.
+The proofs cover the specified MIR entries. They provide no guarantee about
+backend code generation, other build configurations, timezone data or the
+rest of the recurrence engine. No official Anneal audit receipt was issued.

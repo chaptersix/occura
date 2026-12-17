@@ -1,0 +1,756 @@
+use super::{
+    calendar::{jan, Date},
+    Error, Instant,
+};
+use crate::days_in_month;
+use alloc::{string::String, vec::Vec};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Freq {
+    Secondly,
+    Minutely,
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+use Freq::*;
+
+#[derive(Debug, Clone)]
+enum Part {
+    Frequency(Freq),
+    Interval(u32),
+    Count(u32),
+    Until(Until),
+    Months(Vec<i8>),
+    MonthDays(Vec<i8>),
+    Weekdays(Vec<(i8, i8)>),
+    Hours(Vec<u8>),
+    Minutes(Vec<u8>),
+    Seconds(Vec<u8>),
+    YearDays(Vec<i16>),
+    Weeks(Vec<i8>),
+    Positions(Vec<i16>),
+    WeekStart(i8),
+}
+
+/// A validated RECUR value. Anchor compatibility is checked by Schedule.
+#[derive(Debug, Clone)]
+pub struct RRule {
+    original: String,
+    date_clocks_ignored: bool,
+    pub(super) freq: Freq,
+    pub(super) interval: u32,
+    pub(super) count: Option<u32>,
+    pub(super) until: Option<Until>,
+    months: Vec<i8>,
+    days: Vec<i8>,
+    weekdays: Vec<(i8, i8)>,
+    pub(super) hours: Vec<u8>,
+    pub(super) minutes: Vec<u8>,
+    pub(super) seconds: Vec<u8>,
+    year_days: Vec<i16>,
+    weeks: Vec<i8>,
+    pub(super) positions: Vec<i16>,
+    pub(super) wkst: i8,
+}
+
+// The caller supplies a previously accepted prefix and one decimal digit.
+// Widen before arithmetic so even the first rejected prefix fits.
+fn append_digit(acc: i64, digit: i64) -> Option<i64> {
+    let n = 10 * acc + digit;
+    if n > 2_147_483_647 {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+fn positive_step(acc: i64, b: u8) -> Option<i64> {
+    match b {
+        b'0'..=b'9' => append_digit(acc, (b - b'0') as i64),
+        _ => None,
+    }
+}
+
+fn positive_finish(acc: i64) -> Option<u32> {
+    if acc == 0 {
+        None
+    } else {
+        Some(acc as u32)
+    }
+}
+
+fn positive(raw: &str) -> Result<u32, Error> {
+    positive_bytes(raw.as_bytes())
+}
+
+fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
+    positive_scan(raw).ok_or(Error::Invalid("positive integer"))
+}
+
+fn positive_scan(raw: &[u8]) -> Option<u32> {
+    let mut acc = 0;
+    let mut i = 0;
+    // Only the loop-contract harness tracks a second, widened prefix.
+    #[cfg(all(kani, occura_loop))]
+    let (mut remaining, mut value) = (raw.len(), 0u64);
+    #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+        i <= raw.len() && 0 <= acc && acc <= 2_147_483_647
+        && remaining == raw.len() - i && value == acc as u64
+    ))]
+    while i < raw.len() {
+        let next = positive_step(acc, raw[i]);
+        #[cfg(all(kani, occura_loop))]
+        let (before, expected) = {
+            let expected = reference_digit(value, raw[raw.len() - remaining]);
+            assert_eq!(next.map(|v| v as u64), expected);
+            value = expected.unwrap_or_default();
+            let old = remaining;
+            remaining -= 1;
+            (old, expected)
+        };
+        let Some(n) = next else {
+            #[cfg(all(kani, occura_loop))]
+            assert!(expected.is_none());
+            return None;
+        };
+        acc = n;
+        i += 1;
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert_eq!(expected, Some(acc as u64));
+            assert!(raw.len() - i < before);
+        }
+    }
+    let answer = positive_finish(acc);
+    #[cfg(all(kani, occura_loop))]
+    {
+        assert_eq!(remaining, 0);
+        assert_eq!(answer.map(u64::from), (value > 0).then_some(value));
+    }
+    answer
+}
+
+fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
+    let digits = if signed {
+        raw.strip_prefix(['+', '-']).unwrap_or(raw)
+    } else {
+        raw
+    };
+    if digits.len() > 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Invalid("selector syntax"));
+    }
+    raw.parse::<i8>()
+        .ok()
+        .filter(|&n| n != 0 && n >= -max && n <= max)
+        .ok_or(Error::Invalid("selector range"))
+}
+fn weekday(s: &str) -> Result<(i8, i8), Error> {
+    if s.len() < 2 {
+        return Err(Error::Invalid("weekday"));
+    }
+    let (n, w) = s.split_at(s.len() - 2);
+    let i = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        .iter()
+        .position(|&d| d == w)
+        .ok_or(Error::Invalid("weekday"))?;
+    Ok((
+        if n.is_empty() {
+            0
+        } else {
+            number(n, 53, true)?
+        },
+        i as i8,
+    ))
+}
+fn list<T: Ord>(s: &str, parse: impl Fn(&str) -> Result<T, Error>) -> Result<Vec<T>, Error> {
+    let mut items = s.split(',').map(parse).collect::<Result<Vec<_>, _>>()?;
+    items.sort_unstable();
+    items.dedup();
+    Ok(items)
+}
+fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
+    if text.len() > 65536 {
+        return Err(Error::InputLimit);
+    }
+    if !text.is_ascii() {
+        return Err(Error::Invalid("non-ASCII RECUR"));
+    }
+    let upper = text.to_ascii_uppercase();
+    let mut parts = Vec::new();
+    for token in upper.split(';') {
+        let (name, v) = token.split_once('=').ok_or(Error::Invalid("rule part"))?;
+        if v.is_empty() || name.is_empty() {
+            return Err(Error::Invalid("empty part"));
+        }
+        let p = match name {
+            "FREQ" => Part::Frequency(match v {
+                "DAILY" => Daily,
+                "WEEKLY" => Weekly,
+                "MONTHLY" => Monthly,
+                "YEARLY" => Yearly,
+                "SECONDLY" => Secondly,
+                "MINUTELY" => Minutely,
+                "HOURLY" => Hourly,
+                _ => return Err(Error::Invalid("frequency")),
+            }),
+            "INTERVAL" => Part::Interval(positive(v)?),
+            "COUNT" => Part::Count(positive(v)?),
+            "UNTIL" => Part::Until(Until::parse(v)?),
+            "BYMONTH" => Part::Months(list(v, |x| number(x, 12, false))?),
+            "BYMONTHDAY" => Part::MonthDays(list(v, |x| number(x, 31, true))?),
+            "BYDAY" => Part::Weekdays(list(v, weekday)?),
+            "BYHOUR" => Part::Hours(list(v, |x| clock(x, 23, false))?),
+            "BYMINUTE" => Part::Minutes(list(v, |x| clock(x, 59, false))?),
+            "BYSECOND" => Part::Seconds(list(v, |x| clock(x, 60, date))?),
+            "BYWEEKNO" => Part::Weeks(list(v, |x| number(x, 53, true))?),
+            "BYYEARDAY" => Part::YearDays(list(v, ordinal)?),
+            "BYSETPOS" => Part::Positions(list(v, ordinal)?),
+            "WKST" if v.len() == 2 => Part::WeekStart(weekday(v)?.1),
+            "WKST" => return Err(Error::Invalid("week start")),
+            _ => return Err(Error::Unsupported("rule part")),
+        };
+        if parts
+            .iter()
+            .any(|prev| core::mem::discriminant(prev) == core::mem::discriminant(&p))
+        {
+            return Err(Error::Invalid("duplicate part"));
+        }
+        parts.push(p);
+    }
+    Ok(parts)
+}
+impl RRule {
+    pub fn source(&self) -> &str {
+        &self.original
+    }
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        Self::parse_for(text, false)
+    }
+    pub(super) fn parse_for(text: &str, date: bool) -> Result<Self, Error> {
+        let parts = syntax(text, date)?;
+        let freq = parts
+            .iter()
+            .find_map(|p| {
+                if let Part::Frequency(f) = p {
+                    Some(*f)
+                } else {
+                    None
+                }
+            })
+            .ok_or(Error::Invalid("missing FREQ"))?;
+        let mut r = Self {
+            original: text.into(),
+            date_clocks_ignored: false,
+            freq,
+            interval: 1,
+            count: None,
+            until: None,
+            months: Vec::new(),
+            days: Vec::new(),
+            weekdays: Vec::new(),
+            hours: Vec::new(),
+            minutes: Vec::new(),
+            seconds: Vec::new(),
+            weeks: Vec::new(),
+            year_days: Vec::new(),
+            positions: Vec::new(),
+            wkst: 0,
+        };
+        for p in parts {
+            match p {
+                Part::Frequency(_) => (),
+                Part::Interval(n) => r.interval = n,
+                Part::Count(n) => r.count = Some(n),
+                Part::Until(t) => r.until = Some(t),
+                Part::Months(m) => r.months = m,
+                Part::MonthDays(d) => r.days = d,
+                Part::Weekdays(w) => r.weekdays = w,
+                Part::Hours(v) => r.hours = v,
+                Part::Minutes(v) => r.minutes = v,
+                Part::Seconds(v) => r.seconds = v,
+                Part::YearDays(v) => r.year_days = v,
+                Part::Weeks(v) => r.weeks = v,
+                Part::Positions(v) => r.positions = v,
+                Part::WeekStart(v) => r.wkst = v,
+            }
+        }
+        if r.until.is_some() && r.count.is_some() {
+            return Err(Error::Invalid("COUNT with UNTIL"));
+        }
+        if freq == Weekly && !r.days.is_empty() {
+            return Err(Error::Invalid("weekly BYMONTHDAY"));
+        }
+        if (!matches!(freq, Monthly | Yearly) || !r.weeks.is_empty())
+            && r.weekdays.iter().any(|(n, _)| *n != 0)
+        {
+            return Err(Error::Invalid("ordinal BYDAY"));
+        }
+        if freq != Yearly && !r.weeks.is_empty() {
+            return Err(Error::Invalid("BYWEEKNO requires YEARLY"));
+        }
+        if matches!(freq, Daily | Weekly | Monthly) && !r.year_days.is_empty() {
+            return Err(Error::Invalid("BYYEARDAY frequency"));
+        }
+        if !r.positions.is_empty() && r.plain() {
+            return Err(Error::Invalid("BYSETPOS requires another BY part"));
+        }
+        Ok(r)
+    }
+    pub(super) fn plain(&self) -> bool {
+        self.days.is_empty()
+            && self.weekdays.is_empty()
+            && self.months.is_empty()
+            && self.year_days.is_empty()
+            && self.weeks.is_empty()
+            && self.hours.is_empty()
+            && self.minutes.is_empty()
+            && self.seconds.is_empty()
+    }
+
+    // Period alignment is handled before applying any date selectors.
+    pub(super) fn selects(&self, a: Date, b: Date) -> bool {
+        if !self.months.is_empty() && !self.months.contains(&(b.m as i8)) {
+            return false;
+        }
+        if !self.year_days.is_empty() {
+            let forward = (b.day - jan(b.y) + 1) as i16;
+            let back = (b.day - jan(b.y + 1)) as i16;
+            if self.year_days.binary_search(&forward).is_err()
+                && self.year_days.binary_search(&back).is_err()
+            {
+                return false;
+            }
+        }
+        if !self.weeks.is_empty() {
+            let (forward, back) = week_numbers(self.wkst, b.y, b.day);
+            if !self.weeks.contains(&forward) && !self.weeks.contains(&back) {
+                return false;
+            }
+        }
+        let len = days_in_month(b.y, b.m).unwrap() as i8;
+        let d = b.d as i8;
+        if !self.days.is_empty() && !self.days.contains(&d) && !self.days.contains(&(d - len - 1)) {
+            return false;
+        }
+        if self.weekdays.is_empty() {
+            if self.freq == Weekly
+                || (self.freq == Yearly
+                    && !self.weeks.is_empty()
+                    && self.days.is_empty()
+                    && self.year_days.is_empty())
+            {
+                return a.day % 7 == b.day % 7;
+            }
+            if matches!(self.freq, Monthly | Yearly)
+                && self.days.is_empty()
+                && self.year_days.is_empty()
+                && self.weeks.is_empty()
+            {
+                return a.d == b.d
+                    && (self.freq == Monthly || !self.months.is_empty() || a.m == b.m);
+            }
+            return true;
+        }
+        let (left, right) = if self.freq == Yearly && self.months.is_empty() {
+            (b.day - jan(b.y), jan(b.y + 1) - 1 - b.day)
+        } else {
+            (i64::from(d - 1), i64::from(len - d))
+        };
+        let w = (b.day % 7) as i8;
+        [0, (left / 7 + 1) as i8, -((right / 7 + 1) as i8)]
+            .iter()
+            .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
+    }
+    pub(super) fn week(&self, d: i64) -> i64 {
+        week_start(self.wkst, d)
+    }
+}
+
+fn week_start(wkst: i8, day: i64) -> i64 {
+    day - (day - wkst as i64).rem_euclid(7)
+}
+
+// The week containing January 4 is the first week of its week-year.
+fn first_week(wkst: i8, year: i32) -> i64 {
+    week_start(wkst, jan(year) + 3)
+}
+
+fn week_numbers(wkst: i8, civil_year: i32, day: i64) -> (i8, i8) {
+    let week = week_start(wkst, day);
+    let year = if week < first_week(wkst, civil_year) {
+        civil_year - 1
+    } else if week >= first_week(wkst, civil_year + 1) {
+        civil_year + 1
+    } else {
+        civil_year
+    };
+    let forward = ((week - first_week(wkst, year)) / 7 + 1) as i8;
+    let back = ((week - first_week(wkst, year + 1)) / 7) as i8;
+    (forward, back)
+}
+
+fn ordinal(s: &str) -> Result<i16, Error> {
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    if digits.len() > 3 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Invalid("ordinal syntax"));
+    }
+    s.parse()
+        .ok()
+        .filter(|n| *n != 0 && (-366..=366).contains(n))
+        .ok_or(Error::Invalid("ordinal range"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClockStatus {
+    Valid,
+    OutOfRange,
+    LeapSecond,
+}
+
+fn clock_status(n: u8, max: u8) -> ClockStatus {
+    if n > max {
+        ClockStatus::OutOfRange
+    } else if n == 60 {
+        ClockStatus::LeapSecond
+    } else {
+        ClockStatus::Valid
+    }
+}
+
+fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
+    let (a, b) = match *s.as_bytes() {
+        [] => return Err(Error::Invalid("clock selector range")),
+        [b] => (b'0', b),
+        [a, b] => (a, b),
+        _ => return Err(Error::Invalid("clock selector syntax")),
+    };
+    let n = super::calendar::decimal_pair(a, b).ok_or(Error::Invalid("clock selector syntax"))?;
+    match clock_status(n, max) {
+        ClockStatus::Valid => Ok(n),
+        ClockStatus::OutOfRange => Err(Error::Invalid("clock selector range")),
+        ClockStatus::LeapSecond if date => Ok(n),
+        ClockStatus::LeapSecond => Err(Error::Unsupported("leap second")),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Until {
+    Utc(Instant),
+    Floating(i64),
+    Date(i64),
+}
+impl Until {
+    fn parse(s: &str) -> Result<Self, Error> {
+        if s.ends_with('Z') {
+            Ok(Self::Utc(s.parse()?))
+        } else if s.len() == 8 {
+            Ok(Self::Date(super::calendar::parse_date(s)?))
+        } else {
+            Ok(Self::Floating(super::calendar::parse_local(s)?))
+        }
+    }
+}
+impl RRule {
+    pub(super) fn bind(&mut self, basis: &super::Basis, start: i64) -> Result<(), Error> {
+        use super::Basis;
+        // A rule cloned from a DATE schedule may be rebound to a UTC start.
+        if self.date_clocks_ignored && !matches!(basis, Basis::Date) {
+            *self = Self::parse(self.source())?;
+        }
+        if let Some(bound) = self.until {
+            let end = match (basis, bound) {
+                (Basis::Utc, Until::Utc(t)) => Some(t.0),
+                (Basis::Zoned(_), Until::Utc(_)) => None,
+                (Basis::Floating, Until::Floating(t)) | (Basis::Date, Until::Date(t)) => Some(t),
+                _ => return Err(Error::Invalid("UNTIL type does not match DTSTART")),
+            };
+            if end.is_some_and(|t| t < start) {
+                return Err(Error::Invalid("UNTIL before DTSTART"));
+            }
+        }
+        if matches!(basis, Basis::Date) {
+            if matches!(self.freq, Secondly | Minutely | Hourly) {
+                return Err(Error::Unsupported("subdaily DATE"));
+            }
+            // RFC 5545 section 3.3.10 requires readers to ignore these.
+            self.date_clocks_ignored =
+                !self.hours.is_empty() || !self.minutes.is_empty() || !self.seconds.is_empty();
+            self.hours.clear();
+            self.minutes.clear();
+            self.seconds.clear();
+            if !self.positions.is_empty() && self.plain() {
+                return Err(Error::Invalid("BYSETPOS without date selector"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(25)]
+fn clock_item() {
+    // syntax() rejects non-ASCII before splitting rule parts. Length three
+    // exercises the width guard. The entire one- and two-byte space is symbolic.
+    let bytes: [u8; 3] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= 3);
+    let max: u8 = kani::any();
+    kani::assume(matches!(max, 23 | 59 | 60));
+    let date: bool = kani::any();
+    let result = clock(chars[..len].as_str(), max, date);
+    let digit = |b: u8| (48..=57).contains(&b);
+    if len == 0 {
+        assert_eq!(result, Err(Error::Invalid("clock selector range")));
+    } else if len > 2 || !digit(bytes[0]) || (len == 2 && !digit(bytes[1])) {
+        assert_eq!(result, Err(Error::Invalid("clock selector syntax")));
+    } else {
+        let mut n = bytes[0] - 48;
+        if len == 2 {
+            n = 10 * n + (bytes[1] - 48);
+        }
+        if n > max {
+            assert_eq!(result, Err(Error::Invalid("clock selector range")));
+        } else if n == 60 && !date {
+            assert_eq!(result, Err(Error::Unsupported("leap second")));
+        } else {
+            assert_eq!(result, Ok(n));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clock_status_domain() {
+    for max in [23, 59, 60] {
+        for n in 0..=u8::MAX {
+            let expected = match (max, n) {
+                (23, 0..=23) | (59 | 60, 0..=59) => ClockStatus::Valid,
+                (60, 60) => ClockStatus::LeapSecond,
+                _ => ClockStatus::OutOfRange,
+            };
+            assert_eq!(clock_status(n, max), expected);
+        }
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(20)]
+fn positive_integer() {
+    let bytes: [u8; 11] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= bytes.len());
+    let mut value = 0u64;
+    let mut valid = true;
+    for &b in &bytes[..len] {
+        if (48..=57).contains(&b) {
+            value = 10 * value + u64::from(b - 48);
+        } else {
+            valid = false;
+        }
+    }
+    let expect_ok = valid && (1..=2147483647).contains(&value);
+    let actual = positive(chars[..len].as_str());
+    assert_eq!(actual.is_ok(), expect_ok);
+}
+
+// Check returned values separately from acceptance. Success implies a
+// mathematical value within the profile range, so its low 32 bits suffice.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(20)]
+fn positive_result() {
+    let bytes: [u8; 11] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len: usize = kani::any();
+    kani::assume(len <= bytes.len());
+    match positive(chars[..len].as_str()) {
+        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+        Ok(n) => {
+            let mut acc = 0u32;
+            for &b in &bytes[..len] {
+                acc = acc.wrapping_mul(10).wrapping_add(u32::from(b - 48));
+            }
+            assert_eq!(n, acc);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn append_digit_boundary() {
+    for acc in [0, 1, 214748363, 214748364, 214748365, 2147483647] {
+        for digit in 0..=9 {
+            let n = 10 * acc + digit;
+            assert_eq!(append_digit(acc, digit), (n <= 2147483647).then_some(n));
+        }
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn positive_step_domain() {
+    let acc: i64 = kani::any();
+    let b: u8 = kani::any();
+    kani::assume((0..=2_147_483_647).contains(&acc));
+    let n = i128::from(acc) * 10 + i128::from(b) - 48;
+    let expected = if (48..=57).contains(&b) && n <= 2_147_483_647 {
+        Some(n as i64)
+    } else {
+        None
+    };
+    assert_eq!(positive_step(acc, b), expected);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn positive_finish_domain() {
+    let acc: i64 = kani::any();
+    kani::assume((0..=2_147_483_647).contains(&acc));
+    assert_eq!(
+        positive_finish(acc).map(i64::from),
+        (acc != 0).then_some(acc)
+    );
+}
+
+#[cfg(all(kani, occura_loop))]
+#[kani::proof]
+#[kani::unwind(20)]
+fn numeric_loop() {
+    let raw = kani::arbitrary::any_slice_ref_unbounded::<u8>();
+    kani::assume(raw.len() <= 65536);
+    kani::cover!(raw.len() == 65536, "full input budget");
+    let result = positive_bytes(raw);
+    match result {
+        Ok(n) => assert!((1..=2_147_483_647).contains(&n)),
+        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+    }
+}
+
+// Positive.scan checks the bound before accumulating the digit.
+#[cfg(occura_loop)]
+fn reference_digit(value: u64, byte: u8) -> Option<u64> {
+    match byte {
+        48..=57 => {
+            let d = (byte - 48) as u64;
+            if reference_fits(value, d) {
+                Some(10 * value + d)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+// Shared by the Kani reference and the Anneal capture.
+#[cfg(occura_loop)]
+fn reference_fits(value: u64, d: u64) -> bool {
+    value < 214_748_364 || (value == 214_748_364 && d <= 7)
+}
+
+#[test]
+fn signed_week_boundaries() {
+    // 2011-01-01 is Saturday of 2010's final (52nd) ISO week.
+    assert_eq!(week_numbers(0, 2011, jan(2011)), (52, -1));
+    assert_eq!(week_numbers(0, 2011, jan(2011) + 2), (1, -52));
+    // Changing WKST to Saturday makes that same January 1 week one.
+    assert_eq!(week_numbers(5, 2011, jan(2011)), (1, -52));
+    assert_eq!(week_numbers(0, 2021, jan(2021)), (53, -1));
+}
+
+#[test]
+#[ignore = "full civil domain, run in release mode"]
+fn all_signed_week_numbers() {
+    // Walk civil days from Monday 0001-01-01. Do not use jan, date or
+    // the engine's week boundaries to compute the expected pair.
+    let length = |year| {
+        if crate::is_leap_year(year) {
+            366i64
+        } else {
+            365
+        }
+    };
+    let mut start = 0;
+    for y in 1..=9999 {
+        let end = start + length(y);
+        for day in start..end {
+            for wkst in 0..7i8 {
+                let mut fourth = day - 3;
+                while (fourth + 7) % 7 != i64::from((wkst + 3) % 7) {
+                    fourth += 1;
+                }
+                let (lo, hi) = if fourth < start {
+                    (start - length(y - 1), start)
+                } else if fourth >= end {
+                    (end, end + length(y + 1))
+                } else {
+                    (start, end)
+                };
+                let forward = 1 + (fourth - lo) / 7;
+                let back = -1 - (hi - 1 - fourth) / 7;
+                assert_eq!(
+                    week_numbers(wkst, y, day),
+                    (forward as i8, back as i8),
+                    "year={y} day={day} wkst={wkst}"
+                );
+            }
+        }
+        start = end;
+    }
+    assert_eq!(start, 3_652_059);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn week_start_partition() {
+    // Includes January 4 of adjacent week-years 0 and 10001.
+    let day = i64::from(kani::any::<i32>());
+    kani::assume((-366..=3_652_428).contains(&day));
+    let wkst: i8 = kani::any();
+    kani::assume((0..=6).contains(&wkst));
+    let start = week_start(wkst, day);
+    assert!(start <= day && day < start + 7);
+    assert_eq!((start - i64::from(wkst)) % 7, 0);
+    kani::cover!(start == -6 && day == 0);
+    kani::cover!(day == 3_652_428);
+}
+
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    pub(super) fn plain_grid(freq: Freq, interval: u32, wkst: i8) -> Self {
+        Self {
+            original: String::new(),
+            date_clocks_ignored: false,
+            freq,
+            interval,
+            count: None,
+            until: None,
+            months: Vec::new(),
+            days: Vec::new(),
+            weekdays: Vec::new(),
+            hours: Vec::new(),
+            minutes: Vec::new(),
+            seconds: Vec::new(),
+            weeks: Vec::new(),
+            year_days: Vec::new(),
+            positions: Vec::new(),
+            wkst,
+        }
+    }
+}

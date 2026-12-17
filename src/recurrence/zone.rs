@@ -1,0 +1,693 @@
+use super::{
+    calendar::{DAY, END},
+    resolution::{self, Hits, Mapping},
+    Error, Instant, Policy,
+};
+
+/// At this UTC instant the offset changes to the new number of seconds east of UTC.
+#[derive(Debug, Clone, Copy)]
+pub struct Transition {
+    pub at: Instant,
+    pub offset: i32,
+}
+
+/// A caller-supplied immutable zone snapshot. The caller asserts that all
+/// changes in the evaluation domain are supplied, including future changes.
+#[derive(Debug, Clone, Copy)]
+pub struct Zone<'a> {
+    pub(super) name: &'a str,
+    version: &'a str,
+    initial: i32,
+    #[cfg(feature = "iana")]
+    iana: Option<&'a IanaZone>,
+    changes: &'a [Transition],
+    pub(super) min: i64,
+    pub(super) max: i64,
+}
+impl<'a> Zone<'a> {
+    pub fn new(
+        name: &'a str,
+        version: &'a str,
+        initial: i32,
+        changes: &'a [Transition],
+    ) -> Result<Self, Error> {
+        if changes.len() > 65536 {
+            return Err(Error::InputLimit);
+        }
+        if name.is_empty() || version.is_empty() {
+            return Err(Error::Invalid("zone identity"));
+        }
+        let mut min = i64::from(initial);
+        let mut max = min;
+        // Kani tracks an arbitrary entry and pair through both passes.
+        // The arbitrary probe does not affect validation.
+        #[cfg(all(kani, occura_loop))]
+        let probe: usize = kani::any();
+        // Zero denotes the initial offset. Each other witness is one
+        // past the transition index where that bound was attained.
+        #[cfg(all(kani, occura_loop))]
+        let (mut seen, mut low, mut high) = (0usize, 0usize, 0usize);
+        #[cfg(all(kani, occura_loop))]
+        let sample = changes.get(probe).map_or(0, |c| i64::from(c.offset));
+        #[cfg(all(kani, occura_loop))]
+        let spaced = probe >= changes.len().saturating_sub(1)
+            || changes[probe].at.0 as i128 + 172800 <= changes[probe + 1].at.0 as i128;
+        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+            seen == kani::index && low <= seen && high <= seen &&
+            min == (if low == 0 { initial } else { changes[low - 1].offset }) as i64 &&
+            max == (if high == 0 { initial } else { changes[high - 1].offset }) as i64 &&
+            min <= initial as i64 && initial as i64 <= max &&
+            (probe >= kani::index || (min <= sample && sample <= max))
+        ))]
+        for t in changes {
+            #[cfg(all(kani, occura_loop))]
+            {
+                seen += 1;
+                if i64::from(t.offset) < min {
+                    low = seen;
+                }
+                if i64::from(t.offset) > max {
+                    high = seen;
+                }
+            }
+            min = min.min(t.offset.into());
+            max = max.max(t.offset.into());
+        }
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert!(seen == changes.len());
+            let attained = |i: usize| {
+                if i == 0 {
+                    i64::from(initial)
+                } else {
+                    i64::from(changes[i - 1].offset)
+                }
+            };
+            assert!(min == attained(low));
+            assert!(max == attained(high));
+            if probe < seen {
+                assert!(min <= sample && sample <= max);
+            }
+            kani::cover!(low == 65536, "last entry is minimum");
+            kani::cover!(high == 65536, "last entry is maximum");
+        }
+        if min <= -DAY || max >= DAY {
+            #[cfg(all(kani, occura_loop))]
+            {
+                let bad_offset = min <= -86400 || max >= 86400;
+                assert!(bad_offset);
+                validation::record(validation::OFFSET);
+                kani::cover!(
+                    seen == 65536 && low == seen && min <= -86400,
+                    "invalid final offset"
+                );
+            }
+            return Err(Error::Unsupported("zone offset"));
+        }
+        // Kani 0.68 lacks a Windows model. Its indexed range supplies
+        // the same adjacent slices and assumes valid Instant values.
+        #[cfg(not(all(kani, occura_loop)))]
+        let pairs = changes.windows(2);
+        #[cfg(all(kani, occura_loop))]
+        let pairs = 0..changes.len().saturating_sub(1);
+        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+            probe >= kani::index || spaced
+        ))]
+        for w in pairs {
+            #[cfg(all(kani, occura_loop))]
+            let w = {
+                let pair = &changes[w..w + 2];
+                assert!(probe >= w || spaced);
+                kani::assume((0..END).contains(&pair[0].at.0) && (0..END).contains(&pair[1].at.0));
+                pair
+            };
+            if w[1].at <= w[0].at {
+                #[cfg(all(kani, occura_loop))]
+                {
+                    let unordered = w[1].at.0 <= w[0].at.0;
+                    assert!(unordered);
+                    validation::record(validation::ORDER);
+                    kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
+                }
+                return Err(Error::Invalid("transition order"));
+            }
+            if w[1].at.0 - w[0].at.0 < 2 * DAY {
+                #[cfg(all(kani, occura_loop))]
+                {
+                    let delta = i128::from(w[1].at.0) - i128::from(w[0].at.0);
+                    assert!(0 < delta && delta < 172800);
+                    validation::record(validation::SPACING);
+                    kani::cover!(delta == 172799, "one second short");
+                }
+                return Err(Error::Unsupported("closely spaced transitions"));
+            }
+        }
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert!(-86400 < min && max < 86400);
+            validation::success(min, max);
+            assert!(min <= initial as i64 && initial as i64 <= max);
+            kani::cover!(changes.is_empty(), "accepted empty table");
+            kani::cover!(
+                changes.len() == 65536 && probe == 65534,
+                "accepted last pair"
+            );
+            if probe < changes.len() {
+                let offset = sample;
+                assert!(min <= offset && offset <= max);
+            }
+            if probe < changes.len().saturating_sub(1) {
+                assert!(spaced);
+            }
+        }
+        Ok(Self {
+            name,
+            version,
+            initial,
+            #[cfg(feature = "iana")]
+            iana: None,
+            changes,
+            min,
+            max,
+        })
+    }
+    pub fn version(&self) -> &str {
+        self.version
+    }
+    pub fn name(&self) -> &str {
+        self.name
+    }
+    fn mapping(self, local: i64) -> Result<Mapping, Error> {
+        #[cfg(feature = "iana")]
+        if let Some(zone) = self.iana {
+            return zone.mapping(local);
+        }
+        // Every possible UTC image lies within one day of the nominal coordinate.
+        let i = self.changes.partition_point(|t| t.at.0 <= local - DAY);
+        let old = if i == 0 {
+            self.initial
+        } else {
+            self.changes[i - 1].offset
+        };
+        let mapping = if let Some(t) = self.changes.get(i) {
+            resolution::classify(local, t.at.0, old, t.offset).map_err(|_| Error::OutOfRange)?
+        } else {
+            Mapping::Unique(local - i64::from(old))
+        };
+        Ok(mapping)
+    }
+}
+fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
+    policy.resolve(mapping).map_err(|err| match err {
+        resolution::Error::MissingTime => Error::MissingTime,
+        resolution::Error::RepeatedTime => Error::RepeatedTime,
+        resolution::Error::OutOfRange => Error::OutOfRange,
+    })
+}
+
+pub(super) fn hits(
+    zone: Option<Zone<'_>>,
+    policy: Policy,
+    local: i64,
+) -> Result<[Option<i64>; 2], Error> {
+    relevant_hits(zone, policy, local, i64::MIN..i64::MAX).map(|r| r.hits)
+}
+
+pub(super) struct Candidate {
+    pub hits: [Option<i64>; 2],
+    pub consumes: bool,
+}
+
+pub(super) fn relevant_hits(
+    zone: Option<Zone<'_>>,
+    policy: Policy,
+    local: i64,
+    needed: core::ops::Range<i64>,
+) -> Result<Candidate, Error> {
+    let mapping = match zone {
+        Some(z) => z.mapping(local)?,
+        None => Mapping::Unique(local),
+    };
+    // Conservative seek bounds can bring unrelated gaps and folds into view.
+    // A nonempty group consumes COUNT even when the query cannot see it.
+    let (first, last) = match mapping {
+        Mapping::Unique(t) => (t, t),
+        Mapping::Gap {
+            backward, forward, ..
+        } => (backward, forward),
+        Mapping::Overlap { earlier, later } => (earlier, later),
+    };
+    if last < needed.start || first >= needed.end {
+        return Ok(Candidate {
+            hits: [None, None],
+            consumes: matches!(policy.resolve(mapping), Ok(Hits::One(_) | Hits::Two(_, _))),
+        });
+    }
+    let h = apply(policy, mapping)?;
+    let pair = match h {
+        Hits::One(a) => [Some(a), None],
+        Hits::Two(a, b) => [Some(a), Some(b)],
+        Hits::Skipped => [None, None],
+    };
+    if pair.iter().flatten().any(|v| !(0..END).contains(v)) {
+        return Err(Error::OutOfRange);
+    }
+    Ok(Candidate {
+        hits: pair,
+        consumes: pair[0].is_some(),
+    })
+}
+
+/// Optional bundled IANA adapter. No filesystem, host clock or implicit zone.
+#[cfg(feature = "iana")]
+#[derive(Debug)]
+pub struct IanaZone {
+    name: &'static str,
+    zone: jiff::tz::TimeZone,
+}
+
+#[cfg(feature = "iana")]
+impl IanaZone {
+    pub fn load(name: &str) -> Result<Self, Error> {
+        let (canonical, data) = jiff_tzdb::get(name)
+            .filter(|(id, _)| *id == name)
+            .ok_or(Error::MissingZone)?;
+        let zone = jiff::tz::TimeZone::tzif(canonical, data).map_err(|_| Error::Invalid("TZif"))?;
+        Ok(Self {
+            name: canonical,
+            zone,
+        })
+    }
+    pub fn as_zone(&self) -> Zone<'_> {
+        Zone {
+            name: self.name,
+            version: jiff_tzdb::VERSION,
+            initial: 0,
+            changes: &[],
+            iana: Some(self),
+            min: -DAY,
+            max: DAY,
+        }
+    }
+    fn mapping(&self, local: i64) -> Result<Mapping, Error> {
+        use jiff::{
+            tz::{AmbiguousOffset, TimeZone},
+            Timestamp,
+        };
+        let stamp =
+            |n| Timestamp::from_second(Instant(n).unix_seconds()).map_err(|_| Error::OutOfRange);
+        let wall = TimeZone::UTC.to_datetime(stamp(local)?);
+        let utc = |off: jiff::tz::Offset| local - i64::from(off.seconds());
+        Ok(match self.zone.to_ambiguous_timestamp(wall).offset() {
+            AmbiguousOffset::Unambiguous { offset } => Mapping::Unique(utc(offset)),
+            AmbiguousOffset::Fold { before, after } => Mapping::Overlap {
+                earlier: utc(before),
+                later: utc(after),
+            },
+            AmbiguousOffset::Gap { before, after } => {
+                let backward = utc(after);
+                let transition = self
+                    .zone
+                    .following(stamp(backward)?)
+                    .next()
+                    .ok_or(Error::OutOfRange)?;
+                Mapping::Gap {
+                    backward,
+                    forward: utc(before),
+                    transition: Instant::from_unix(transition.timestamp().as_second())?.0,
+                }
+            }
+        })
+    }
+}
+
+// Compare the full candidate path with local interval membership around
+// one transition. The oracle never calls classify, resolve or mapping.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn counted_transition_image() {
+    use resolution::{Gap, Overlap};
+    let local: i64 = kani::any();
+    let at: i64 = kani::any();
+    let old: i32 = kani::any();
+    let new: i32 = kani::any();
+    kani::assume((0..END).contains(&local) && (0..END).contains(&at));
+    kani::assume((-86399..=86399).contains(&old) && (-86399..=86399).contains(&new));
+    let changes = [Transition {
+        at: Instant(at),
+        offset: new,
+    }];
+    let zone = Zone::new("test", "v", old, &changes).unwrap();
+    let gap = match kani::any::<u8>() {
+        0 => Gap::Skip,
+        1 => Gap::ShiftForward,
+        2 => Gap::ShiftBackward,
+        3 => Gap::Transition,
+        _ => Gap::Error,
+    };
+    let overlap = match kani::any::<u8>() {
+        0 => Overlap::Earlier,
+        1 => Overlap::Later,
+        2 => Overlap::Both,
+        3 => Overlap::Skip,
+        _ => Overlap::Error,
+    };
+    let lo: i64 = kani::any();
+    let hi: i64 = kani::any();
+    kani::assume(lo < hi);
+    let actual = relevant_hits(Some(zone), Policy { gap, overlap }, local, lo..hi);
+    let a = i64::from(old);
+    let b = i64::from(new);
+    let start = at + a.min(b);
+    let end = at + a.max(b);
+    let early = local - a.max(b);
+    let late = local - a.min(b);
+    let empty = [None, None];
+    let one = |t| [Some(t), None];
+    let (first, last, expected) = if local < start {
+        let t = local - a;
+        (t, t, Ok(one(t)))
+    } else if local >= end {
+        let t = local - b;
+        (t, t, Ok(one(t)))
+    } else if a < b {
+        (
+            early,
+            late,
+            match gap {
+                Gap::Skip => Ok(empty),
+                Gap::ShiftForward => Ok(one(late)),
+                Gap::ShiftBackward => Ok(one(early)),
+                Gap::Transition => Ok(one(at)),
+                Gap::Error => Err(Error::MissingTime),
+            },
+        )
+    } else {
+        (
+            early,
+            late,
+            match overlap {
+                Overlap::Earlier => Ok(one(early)),
+                Overlap::Later => Ok(one(late)),
+                Overlap::Both => Ok([Some(early), Some(late)]),
+                Overlap::Skip => Ok(empty),
+                Overlap::Error => Err(Error::RepeatedTime),
+            },
+        )
+    };
+    let visible = lo <= last && first < hi;
+    kani::cover!(!visible && expected.is_err(), "hidden policy error");
+    kani::cover!(
+        !visible && matches!(expected, Ok([Some(_), Some(_)])),
+        "hidden double image"
+    );
+    kani::cover!(
+        visible && matches!(expected, Ok([Some(t), Some(u)]) if t >= 0 && u < END),
+        "visible double image"
+    );
+    kani::cover!(visible && expected == Ok(empty), "skipped local time");
+    kani::cover!(
+        visible && matches!(expected, Ok([Some(t), _]) if t < 0),
+        "underflowing image"
+    );
+    let result = match expected {
+        _ if !visible => Ok((empty, expected.is_ok_and(|hits| hits != empty))),
+        Ok([Some(t), u]) if t < 0 || u.unwrap_or(t) >= END => Err(Error::OutOfRange),
+        other => other.map(|hits| (hits, hits != empty)),
+    };
+    assert!(actual.map(|c| (c.hits, c.consumes)) == result);
+}
+
+// Invert each UTC segment separately. This exercises both partition
+// boundaries without using the engine's one-day search window as an oracle.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn two_transition_inverse() {
+    let local: i64 = kani::any();
+    let t: i64 = kani::any();
+    let u: i64 = kani::any();
+    kani::assume((0..END).contains(&local));
+    kani::assume((0..END).contains(&t) && (0..END).contains(&u));
+    kani::assume(u - t >= 172800);
+    let offsets: [i32; 3] = kani::any();
+    let [a, b, c] = offsets;
+    kani::assume((-86399..=86399).contains(&a));
+    kani::assume((-86399..=86399).contains(&b));
+    kani::assume((-86399..=86399).contains(&c));
+    let changes = [
+        Transition {
+            at: Instant(t),
+            offset: b,
+        },
+        Transition {
+            at: Instant(u),
+            offset: c,
+        },
+    ];
+    let zone = Zone::new("test", "v", a, &changes).unwrap();
+    let x = local - i64::from(a);
+    let y = local - i64::from(b);
+    let z = local - i64::from(c);
+    let first = x < t;
+    let middle = t <= y && y < u;
+    let last = u <= z;
+    let expected = match (first, middle, last) {
+        (true, false, false) => Mapping::Unique(x),
+        (false, true, false) => Mapping::Unique(y),
+        (false, false, true) => Mapping::Unique(z),
+        (true, true, false) => Mapping::Overlap {
+            earlier: x,
+            later: y,
+        },
+        (false, true, true) => Mapping::Overlap {
+            earlier: y,
+            later: z,
+        },
+        (false, false, false) if y < t => Mapping::Gap {
+            backward: y,
+            transition: t,
+            forward: x,
+        },
+        (false, false, false) => Mapping::Gap {
+            backward: z,
+            transition: u,
+            forward: y,
+        },
+        (true, _, true) => unreachable!("nonadjacent segments cannot share an image"),
+    };
+    kani::cover!(first && middle, "first fold");
+    kani::cover!(middle && last, "second fold");
+    kani::cover!(!first && !middle && !last && y < t, "first gap");
+    kani::cover!(!first && !middle && !last && y >= u, "second gap");
+    kani::cover!(
+        u - t == 172800 && local == t + 86400 && middle,
+        "tight spacing"
+    );
+    kani::cover!(local == u + 86400 && last, "search past table");
+    assert!(zone.mapping(local) == Ok(expected));
+    assert!(local - zone.max <= x && x <= local - zone.min);
+    assert!(local - zone.max <= y && y <= local - zone.min);
+    assert!(local - zone.max <= z && z <= local - zone.min);
+}
+
+#[cfg(all(kani, occura_partition, not(feature = "iana")))]
+mod partition_check {
+    use super::*;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    // Ghost state for this single-threaded harness.
+    static INDEX: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static PROBE: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static ANSWER: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    // Overapproximate the library: return any in-bounds partition,
+    // and evaluate the actual search predicate at an independent index.
+    #[allow(dead_code)]
+    struct Boundary<T>(core::marker::PhantomData<T>);
+    #[allow(dead_code)]
+    impl<T> Boundary<T> {
+        fn boundary<P: FnMut(&T) -> bool>(xs: &[T], mut before: P) -> usize {
+            let i: usize = kani::any();
+            INDEX.store(i, Relaxed);
+            if !xs.is_empty() {
+                let j: usize = kani::any();
+                kani::assume(j < xs.len());
+                PROBE.store(j, Relaxed);
+                ANSWER.store(before(&xs[j]) as usize, Relaxed);
+            }
+            kani::assume(i <= xs.len());
+            i
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    #[kani::stub(<[Transition]>::partition_point, Boundary::boundary)]
+    fn indexed_mapping() {
+        let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
+        kani::assume(changes.len() <= 65536);
+        let local: i64 = kani::any();
+        kani::assume((0..END).contains(&local));
+        let initial: i32 = kani::any();
+        let z = Zone {
+            name: "test",
+            version: "1",
+            initial,
+            changes,
+            min: -DAY,
+            max: DAY,
+        };
+        let actual = z.mapping(local);
+        let i = INDEX.load(Relaxed);
+        assert!(i <= changes.len());
+        if !changes.is_empty() {
+            let j = PROBE.load(Relaxed);
+            let key_matches = ANSWER.load(Relaxed) == usize::from(changes[j].at.0 <= local - 86400);
+            assert!(key_matches);
+        }
+        let previous = changes[..i].last().map_or(initial, |c| c.offset);
+        let expected = match changes[i..].first() {
+            Some(c) => resolution::classify(local, c.at.0, previous, c.offset).unwrap(),
+            None => Mapping::Unique(local - i64::from(previous)),
+        };
+        assert!(actual.unwrap() == expected);
+        kani::cover!(changes.is_empty(), "empty table");
+        kani::cover!(changes.len() == 65536 && i == 0, "first transition");
+        kani::cover!(changes.len() == 65536 && i == 32768, "interior");
+        kani::cover!(i == 65536, "past last transition");
+    }
+}
+
+// Three changes allow conflicting diagnoses in the two adjacent pairs.
+// Use widened endpoint comparisons and inspect the extrema independently.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn zone_constructor() {
+    let times: [i64; 3] = kani::any();
+    let offsets: [i32; 4] = kani::any();
+    let mut table = [Transition {
+        at: Instant(0),
+        offset: 0,
+    }; 3];
+    for j in 0..3 {
+        kani::assume((0..END).contains(&times[j]));
+        table[j] = Transition {
+            at: Instant(times[j]),
+            offset: offsets[j + 1],
+        };
+    }
+    let n: usize = kani::any();
+    kani::assume(n <= 3);
+    let name = if kani::any() { "Test" } else { "" };
+    let version = if kani::any() { "1" } else { "" };
+    let result = Zone::new(name, version, offsets[0], &table[..n]);
+    let mut invalid = false;
+    for j in 0..=n {
+        invalid |= !(-86399..=86399).contains(&offsets[j]);
+    }
+    let bad_pair = |j: usize| i128::from(times[j + 1]) < i128::from(times[j]) + 172800;
+    let bad = if n >= 2 && bad_pair(0) {
+        Some(0)
+    } else if n == 3 && bad_pair(1) {
+        Some(1)
+    } else {
+        None
+    };
+    if name.is_empty() || version.is_empty() {
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    } else if invalid {
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    } else if let Some(j) = bad {
+        kani::cover!(j == 1, "late rejection");
+        if times[j] >= times[j + 1] {
+            assert!(matches!(result, Err(Error::Invalid(_))));
+        } else {
+            assert!(matches!(result, Err(Error::Unsupported(_))));
+        }
+    } else {
+        let z = result.unwrap();
+        assert!(z.changes.len() == n && z.initial == offsets[0]);
+        let mut minimum = false;
+        let mut maximum = false;
+        for j in 0..=n {
+            let value = i64::from(offsets[j]);
+            assert!(z.min <= value && value <= z.max);
+            minimum |= z.min == value;
+            maximum |= z.max == value;
+        }
+        assert!(minimum && maximum);
+        kani::cover!(n == 0, "constant offset");
+        kani::cover!(
+            n == 3 && z.min == -86399 && z.max == 86399,
+            "offset extremes"
+        );
+    }
+}
+
+#[cfg(all(kani, occura_loop))]
+mod validation {
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    // Observe the reached branch and running extrema independently of
+    // the public return expression, in this single-threaded harness.
+    pub const OFFSET: usize = 1;
+    pub const ORDER: usize = 2;
+    pub const SPACING: usize = 3;
+    pub const SUCCESS: usize = 4;
+    pub static BRANCH: AtomicUsize = AtomicUsize::new(0);
+    pub static LOW: AtomicI64 = AtomicI64::new(0);
+    pub static HIGH: AtomicI64 = AtomicI64::new(0);
+
+    pub fn record(code: usize) {
+        BRANCH.store(code, Relaxed);
+    }
+
+    pub fn success(low: i64, high: i64) {
+        LOW.store(low, Relaxed);
+        HIGH.store(high, Relaxed);
+        record(SUCCESS);
+    }
+}
+
+#[cfg(all(kani, occura_loop))]
+#[kani::proof]
+#[kani::unwind(32)]
+fn validated_offsets() {
+    use core::sync::atomic::Ordering::Relaxed;
+    use validation::*;
+
+    let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
+    let initial: i32 = kani::any();
+    let name = if kani::any() { "test" } else { "" };
+    let version = if kani::any() { "1" } else { "" };
+    kani::cover!(changes.len() == 65536, "full constructor input");
+    let result = Zone::new(name, version, initial, changes);
+    let branch = BRANCH.load(Relaxed);
+    if changes.len() > 65536 {
+        kani::cover!(name.is_empty(), "size precedes identity");
+        assert!(result.unwrap_err() == Error::InputLimit);
+    } else if name.is_empty() || version.is_empty() {
+        assert!(result.unwrap_err() == Error::Invalid("zone identity"));
+    } else {
+        match branch {
+            OFFSET => assert!(result.unwrap_err() == Error::Unsupported("zone offset")),
+            ORDER => assert!(result.unwrap_err() == Error::Invalid("transition order")),
+            SPACING => {
+                assert!(result.unwrap_err() == Error::Unsupported("closely spaced transitions"))
+            }
+            SUCCESS => {
+                let zone = result.unwrap();
+                assert!(core::ptr::eq(zone.changes, changes));
+                assert!(core::ptr::eq(zone.name(), name));
+                assert!(core::ptr::eq(zone.version(), version));
+                assert!(zone.initial == initial);
+                assert!(zone.min == LOW.load(Relaxed));
+                assert!(zone.max == HIGH.load(Relaxed));
+            }
+            _ => unreachable!(),
+        }
+    }
+}

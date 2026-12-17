@@ -1,0 +1,356 @@
+use super::{
+    calendar::{date, DAY, END},
+    period::Grid,
+    zone::hits,
+    Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
+};
+use super::{rule::Until, Basis};
+use alloc::{collections::BTreeSet, vec::Vec};
+use core::ops::Range;
+
+#[derive(Debug, Copy, Clone)]
+pub struct Limits {
+    pub work: usize,
+    pub items: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            work: 100_000,
+            items: 100,
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    At(Instant),
+    KnownEmpty,
+    Exhausted,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Page {
+    pub items: Vec<Instant>,
+    /// When present, resume strictly after this item with the same window.
+    pub more: Option<Instant>,
+}
+
+/// Immutable validated query state. Explicit additions and exceptions are
+/// resolved once. Rule candidates are generated on demand.
+#[derive(Debug)]
+pub struct Plan<'a> {
+    schedule: &'a Schedule,
+    zone: Option<Zone<'a>>,
+    policy: Policy,
+    extra: BTreeSet<i64>,
+    removed: BTreeSet<i64>,
+}
+
+impl Schedule {
+    /// Compile a UTC fragment. Use compile_in for a TZID fragment.
+    pub fn compile(&self) -> Result<Plan<'_>, Error> {
+        if self.basis != Basis::Utc {
+            return Err(Error::MissingZone);
+        }
+        Plan::new(self, None, PRE_TRANSITION)
+    }
+    pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
+        if matches!(self.basis, Basis::Utc)
+            || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
+        {
+            return Err(Error::MissingZone);
+        }
+        Plan::new(self, Some(zone), policy)
+    }
+}
+
+impl<'a> Plan<'a> {
+    fn new(s: &'a Schedule, zone: Option<Zone<'a>>, policy: Policy) -> Result<Self, Error> {
+        let mut extra = BTreeSet::new();
+        let mut removed = BTreeSet::new();
+        for &t in &s.exceptions {
+            removed.extend(hits(zone, policy, t)?.into_iter().flatten())
+        }
+        for &t in &s.additions {
+            extra.extend(hits(zone, policy, t)?.into_iter().flatten())
+        }
+        if let Some(start) = s.start {
+            let first = hits(zone, policy, start)?;
+            if let Some(r) = &s.rule {
+                if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
+                    if end.0 < t {
+                        return Err(Error::Invalid("UNTIL before DTSTART"));
+                    }
+                }
+            } else {
+                extra.extend(first.into_iter().flatten())
+            }
+        }
+        extra.retain(|t| !removed.contains(t));
+        Ok(Self {
+            schedule: s,
+            zone,
+            policy,
+            extra,
+            removed,
+        })
+    }
+    pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        if self.schedule.rule.is_none() && self.extra.is_empty() {
+            return Ok(Next::KnownEmpty);
+        }
+        let items = self.collect(after.0 + 1, END, 1, work)?;
+        Ok(items
+            .first()
+            .map_or(Next::Exhausted, |t| Next::At(Instant(*t))))
+    }
+    pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        Ok(!self.collect(t.0, t.0 + 1, 1, work)?.is_empty())
+    }
+    pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
+        self.page(window.start.0, window.end.0, limits)
+    }
+    pub fn resume(
+        &self,
+        window: Range<Instant>,
+        last: Instant,
+        limits: Limits,
+    ) -> Result<Page, Error> {
+        if !window.contains(&last) {
+            return Err(Error::Invalid("cursor"));
+        }
+        self.page(last.0 + 1, window.end.0, limits)
+    }
+    fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
+        if lo > hi || l.items == 0 {
+            return Err(Error::Invalid("range or page size"));
+        }
+        if l.items > 65536 {
+            return Err(Error::InputLimit);
+        }
+        let mut ts = self.collect(lo, hi, l.items + 1, l.work)?;
+        let more = if ts.len() > l.items {
+            ts.pop_last();
+            ts.last().copied().map(Instant)
+        } else {
+            None
+        };
+        Ok(Page {
+            items: ts.into_iter().map(Instant).collect(),
+            more,
+        })
+    }
+    fn collect(
+        &self,
+        lo: i64,
+        hi: i64,
+        cap: usize,
+        mut work: usize,
+    ) -> Result<BTreeSet<i64>, Error> {
+        let mut out = BTreeSet::new();
+        if lo >= hi {
+            return Ok(out);
+        }
+        let mut charge = || {
+            work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+            Ok::<(), Error>(())
+        };
+        for &t in self.extra.range(lo..hi).take(cap) {
+            charge()?;
+            out.insert(t);
+        }
+        let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
+            return Ok(out);
+        };
+        let (stop, local_stop) = match rule.until {
+            Some(Until::Utc(t)) => (hi.min(t.0 + 1), END),
+            Some(Until::Date(t) | Until::Floating(t)) => (hi, t + 1),
+            None => (hi, END),
+        };
+        if lo >= stop {
+            return Ok(out);
+        }
+        let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
+        let anchor = date(seed / DAY);
+        let grid = Grid::new(rule, seed);
+        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        let mut index = if ranked {
+            grid.first_grid_hit(seed, lo)
+        } else if rule.count.is_some() {
+            0
+        } else {
+            grid.seek(lo + min)
+        };
+        let mut used = if ranked { index } else { 0 };
+        let limit = rule.count.map_or(i64::MAX, i64::from);
+        let cutoff = |out: &BTreeSet<i64>| {
+            if out.len() == cap {
+                stop.min(*out.last().unwrap())
+            } else {
+                stop
+            }
+        };
+        'periods: while let Some(period) = grid.period(index) {
+            if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
+                break;
+            }
+            index += 1;
+            charge()?;
+            let Some(product) = rule.product(seed, anchor, period) else {
+                continue;
+            };
+            for (i, local) in product.iter().enumerate() {
+                let upper = cutoff(&out);
+                if local >= local_stop || used >= limit || local - max >= upper {
+                    break 'periods;
+                }
+                if i > 0 {
+                    charge()?
+                }
+                if local < seed {
+                    continue;
+                }
+                let from = if rule.count.is_some() { i64::MIN } else { lo };
+                let candidate =
+                    super::zone::relevant_hits(self.zone, self.policy, local, from..upper)?;
+                if candidate.consumes {
+                    used += 1
+                }
+                for t in candidate.hits.into_iter().flatten() {
+                    if t >= lo && t < stop && !self.removed.contains(&t) {
+                        out.insert(t);
+                        if out.len() > cap {
+                            out.pop_last();
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(all(kani, occura_partition, not(feature = "iana")))]
+mod contracts {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    // Record the request at the collector boundary. Always fail to keep
+    // allocation and tree iteration outside this contract.
+    static LO: AtomicI64 = AtomicI64::new(-1);
+    static HI: AtomicI64 = AtomicI64::new(-1);
+    static CAP: AtomicUsize = AtomicUsize::new(0);
+    static WORK: AtomicUsize = AtomicUsize::new(0);
+    static NONEMPTY: AtomicUsize = AtomicUsize::new(0);
+    #[allow(dead_code)]
+    struct Empty<T, A>(core::marker::PhantomData<(T, A)>);
+    #[allow(dead_code)]
+    impl<T, A: alloc::alloc::Allocator + Clone> Empty<T, A> {
+        fn is_empty(_: &BTreeSet<T, A>) -> bool {
+            NONEMPTY.load(Relaxed) == 0
+        }
+    }
+
+    impl<'a> Plan<'a> {
+        fn record(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            work: usize,
+        ) -> Result<BTreeSet<i64>, Error> {
+            let previous = LO.load(Relaxed);
+            assert!(previous == -1);
+            LO.store(lo, Relaxed);
+            HI.store(hi, Relaxed);
+            CAP.store(cap, Relaxed);
+            WORK.store(work, Relaxed);
+            Err(Error::BudgetExceeded)
+        }
+    }
+
+    fn tick() -> Instant {
+        let t: i64 = kani::any();
+        kani::assume((0..315537897600).contains(&t));
+        Instant(t)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    #[kani::stub(Plan::collect, Plan::record)]
+    fn query_windows() {
+        let s = Schedule::default();
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let start = tick();
+        let end = tick();
+        let last = tick();
+        let limits = Limits {
+            work: kani::any(),
+            items: kani::any(),
+        };
+        let resume: bool = kani::any();
+        let result = if resume {
+            p.resume(start..end, last, limits)
+        } else {
+            p.between(start..end, limits)
+        };
+        let error = result.unwrap_err();
+        if resume && (last < start || last >= end) {
+            assert!(error == Error::Invalid("cursor"));
+        } else if start > end || limits.items == 0 {
+            assert!(error == Error::Invalid("range or page size"));
+        } else if limits.items >= 65537 {
+            assert!(error == Error::InputLimit);
+        } else {
+            assert!(error == Error::BudgetExceeded);
+            let lower = if resume { last.0 + 1 } else { start.0 };
+            assert!(LO.load(Relaxed) == lower);
+            assert!(HI.load(Relaxed) == end.0);
+            assert!(CAP.load(Relaxed) == limits.items + 1);
+            assert!(WORK.load(Relaxed) == limits.work);
+            kani::cover!(resume && lower == end.0, "resume at final tick");
+            kani::cover!(!resume && limits.items == 65536, "largest page");
+            return;
+        }
+        assert!(LO.load(Relaxed) == -1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    #[kani::stub(Plan::collect, Plan::record)]
+    #[kani::stub(BTreeSet::is_empty, Empty::is_empty)]
+    fn query_points() {
+        let s = Schedule::default();
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let t = tick();
+        let work = kani::any();
+        let next: bool = kani::any();
+        if next {
+            assert!(p.next(t, work) == Ok(Next::KnownEmpty));
+            assert!(LO.load(Relaxed) == -1);
+            NONEMPTY.store(1, Relaxed);
+            assert!(p.next(t, work) == Err(Error::BudgetExceeded));
+            assert!(LO.load(Relaxed) == t.0 + 1);
+            assert!(HI.load(Relaxed) == 315537897600);
+            kani::cover!(t.0 == 315537897599, "strict next at upper edge");
+        } else {
+            assert!(p.matches(t, work) == Err(Error::BudgetExceeded));
+            assert!(LO.load(Relaxed) == t.0);
+            assert!(HI.load(Relaxed) == t.0 + 1);
+            kani::cover!(t.0 == 0, "match at lower edge");
+        }
+        assert!(CAP.load(Relaxed) == 1);
+        assert!(WORK.load(Relaxed) == work);
+    }
+}

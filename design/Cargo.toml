@@ -1,0 +1,51 @@
+[package]
+name = "occura-design"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autotests = false
+
+[[test]]
+name = "prototype"
+path = "prototype.rs"
+
+[[test]]
+name = "wire"
+path = "wire.rs"
+
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+jsonschema = { version = "0.33", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+occura = { path = "..", features = ["iana"] }
+
+[[test]]
+name = "differential"
+path = "differential.rs"
+
+[[test]]
+name = "properties"
+path = "properties.rs"
+
+[[test]]
+name = "audit"
+path = "audit.rs"
+
+[[test]]
+name = "proof_audit"
+path = "proof_audit.rs"
+
+[[test]]
+name = "anneal"
+path = "anneal.rs"
+
+[[test]]
+name = "kani"
+path = "kani.rs"
+
+[[test]]
+name = "reference"
+path = "reference.rs"

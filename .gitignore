@@ -1,1 +1,5 @@
 /target/
+/design/target/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/

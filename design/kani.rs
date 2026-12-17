@@ -1,0 +1,464 @@
+//! Require successful assertions and reachable witnesses in experimental Kani runs.
+use std::{path::Path, process::Command};
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with loop contracts"]
+fn numeric_loop() {
+    check(
+        "occura_loop",
+        "loop-contracts",
+        "numeric_loop",
+        &[
+            ("positive_scan.loop_invariant_base.", "SUCCESS"),
+            ("positive_scan.loop_invariant_step.", "SUCCESS"),
+            ("assertion failed: raw.len() - i < before", "SUCCESS"),
+            ("full input budget", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn indexed_mapping() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "indexed_mapping",
+        &[
+            ("assertion failed: key_matches", "SUCCESS"),
+            ("assertion failed: actual.unwrap() == expected", "SUCCESS"),
+            ("empty table", "SATISFIED"),
+            ("first transition", "SATISFIED"),
+            ("interior", "SATISFIED"),
+            ("past last transition", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with loop contracts"]
+fn validated_offsets() {
+    check(
+        "occura_loop",
+        "loop-contracts",
+        "validated_offsets",
+        &[
+            ("new.loop_invariant_base.1", "SUCCESS"),
+            ("new.loop_invariant_step.1", "SUCCESS"),
+            ("new.loop_invariant_base.2", "SUCCESS"),
+            ("new.loop_invariant_step.2", "SUCCESS"),
+            ("assertion failed: seen == changes.len()", "SUCCESS"),
+            ("assertion failed: min == attained(low)", "SUCCESS"),
+            ("assertion failed: max == attained(high)", "SUCCESS"),
+            (
+                "assertion failed: min <= sample && sample <= max",
+                "SUCCESS",
+            ),
+            ("assertion failed: bad_offset", "SUCCESS"),
+            ("assertion failed: probe >= w || spaced", "SUCCESS"),
+            ("assertion failed: unordered", "SUCCESS"),
+            ("assertion failed: 0 < delta && delta < 172800", "SUCCESS"),
+            ("last entry is minimum", "SATISFIED"),
+            ("last entry is maximum", "SATISFIED"),
+            ("invalid final offset", "SATISFIED"),
+            ("duplicate transition", "SATISFIED"),
+            ("one second short", "SATISFIED"),
+            (
+                "assertion failed: min <= offset && offset <= max",
+                "SUCCESS",
+            ),
+            (
+                "assertion failed: min <= initial as i64 && initial as i64 <= max",
+                "SUCCESS",
+            ),
+            ("assertion failed: -86400 < min && max < 86400", "SUCCESS"),
+            ("assertion failed: spaced", "SUCCESS"),
+            ("accepted empty table", "SATISFIED"),
+            ("accepted last pair", "SATISFIED"),
+            ("full constructor input", "SATISFIED"),
+            ("size precedes identity", "SATISFIED"),
+            ("result.unwrap_err() == Error::InputLimit", "SUCCESS"),
+            (
+                r#"result.unwrap_err() == Error::Invalid("zone identity")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Unsupported("zone offset")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Invalid("transition order")"#,
+                "SUCCESS",
+            ),
+            (
+                r#"result.unwrap_err() == Error::Unsupported("closely spaced transitions")"#,
+                "SUCCESS",
+            ),
+            ("core::ptr::eq(zone.changes, changes)", "SUCCESS"),
+            ("core::ptr::eq(zone.name(), name)", "SUCCESS"),
+            ("core::ptr::eq(zone.version(), version)", "SUCCESS"),
+            ("zone.initial == initial", "SUCCESS"),
+            ("zone.min == LOW.load(Relaxed)", "SUCCESS"),
+            ("zone.max == HIGH.load(Relaxed)", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_windows() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "query_windows",
+        &[
+            ("previous == -1", "SUCCESS"),
+            (r#"error == Error::Invalid("cursor")"#, "SUCCESS"),
+            (
+                r#"error == Error::Invalid("range or page size")"#,
+                "SUCCESS",
+            ),
+            ("error == Error::InputLimit", "SUCCESS"),
+            ("error == Error::BudgetExceeded", "SUCCESS"),
+            ("LO.load(Relaxed) == -1", "SUCCESS"),
+            ("LO.load(Relaxed) == lower", "SUCCESS"),
+            ("HI.load(Relaxed) == end.0", "SUCCESS"),
+            ("CAP.load(Relaxed) == limits.items + 1", "SUCCESS"),
+            ("WORK.load(Relaxed) == limits.work", "SUCCESS"),
+            ("resume at final tick", "SATISFIED"),
+            ("largest page", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_points() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "query_points",
+        &[
+            ("previous == -1", "SUCCESS"),
+            ("p.next(t, work) == Ok(Next::KnownEmpty)", "SUCCESS"),
+            ("p.next(t, work) == Err(Error::BudgetExceeded)", "SUCCESS"),
+            (
+                "p.matches(t, work) == Err(Error::BudgetExceeded)",
+                "SUCCESS",
+            ),
+            ("LO.load(Relaxed) == t.0 + 1", "SUCCESS"),
+            ("HI.load(Relaxed) == 315537897600", "SUCCESS"),
+            ("LO.load(Relaxed) == t.0\"", "SUCCESS"),
+            ("HI.load(Relaxed) == t.0 + 1", "SUCCESS"),
+            ("CAP.load(Relaxed) == 1", "SUCCESS"),
+            ("WORK.load(Relaxed) == work", "SUCCESS"),
+            ("strict next at upper edge", "SATISFIED"),
+            ("match at lower edge", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn ranked_period() {
+    for harness in [
+        "grid_secondly",
+        "grid_minutely",
+        "grid_hourly",
+        "grid_daily",
+        "grid_weekly",
+    ] {
+        eprintln!("checking {harness}");
+        check(
+            "occura_partition",
+            "stubbing",
+            harness,
+            &[
+                ("grid.fixed() && rule.plain()", "SUCCESS"),
+                ("grid.width == width", "SUCCESS"),
+                ("grid.stride == stride", "SUCCESS"),
+                ("grid.base == expected", "SUCCESS"),
+                ("maximum inputs", "SATISFIED"),
+                ("first day Tuesday start", "SATISFIED"),
+            ],
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn fixed_period_edges() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "fixed_period_edges",
+        &[
+            ("result.is_some() ==", "SUCCESS"),
+            ("i128::from(p.start) ==", "SUCCESS"),
+            ("i128::from(p.end) ==", "SUCCESS"),
+            ("p.start < p.end", "SUCCESS"),
+            ("clipped start", "SATISFIED"),
+            ("clipped end", "SATISFIED"),
+            ("distant rank", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_page() {
+    verify(
+        collector("collector_page"),
+        &[
+            ("result == Err(Error::BudgetExceeded)", "SUCCESS"),
+            ("page.items.0 == first", "SUCCESS"),
+            ("page.items.1 ==", "SUCCESS"),
+            ("page.more ==", "SUCCESS"),
+            ("unfunded pair", "SATISFIED"),
+            ("trim pair", "SATISFIED"),
+            ("resume between images", "SATISFIED"),
+            ("resumed lookahead", "SATISFIED"),
+            ("full final page", "SATISFIED"),
+            ("exclusive late image", "SATISFIED"),
+            ("empty resumed window", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_until() {
+    verify(
+        collector("collector_until"),
+        &[
+            ("next == expected", "SUCCESS"),
+            ("first image inclusive", "SATISFIED"),
+            ("second image inclusive", "SATISFIED"),
+            ("split pair retains addition", "SATISFIED"),
+            ("only explicit debit", "SATISFIED"),
+            ("past explicit date", "SATISFIED"),
+            ("rule debit required", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_gap() {
+    verify(
+        collector("collector_gap"),
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("skip preserves quota", "SATISFIED"),
+            ("gap hidden at equality", "SATISFIED"),
+            ("budget before missing time", "SATISFIED"),
+            ("funded missing time", "SATISFIED"),
+            ("backward displacement", "SATISFIED"),
+            ("shift to later instant", "SATISFIED"),
+            ("snap to transition", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_points() {
+    verify(
+        collector("collector_points"),
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("membership == expected.map", "SUCCESS"),
+            ("match after exclusion", "SATISFIED"),
+            ("match underfunded", "SATISFIED"),
+            ("second tick", "SATISFIED"),
+            ("duplicate cutoff", "SATISFIED"),
+            ("excluded then displaced", "SATISFIED"),
+            ("count before clipping", "SATISFIED"),
+            ("one debit short", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_fold() {
+    verify(
+        collector("collector_fold"),
+        &[
+            ("successor == expected", "SUCCESS"),
+            ("interleaved replacement", "SATISFIED"),
+            ("one group both hits", "SATISFIED"),
+            ("later fold image", "SATISFIED"),
+            ("hidden groups debit", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_ranked() {
+    verify(
+        collector("collector_ranked"),
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("before seed", "SATISFIED"),
+            ("distant retry", "SATISFIED"),
+            ("retry underfunded", "SATISFIED"),
+            ("last counted excluded", "SATISFIED"),
+            ("last civil excluded", "SATISFIED"),
+            ("past count", "SATISFIED"),
+        ],
+    );
+}
+
+fn collector(harness: &str) -> std::process::Output {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Standalone Kani places artifacts beside its input.
+    let out = root.join("target/collector");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
+    if harness == "collector_ranked" {
+        // Copy the complete Period, Grid, first_index and Grid impl verbatim.
+        let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
+        let types = source
+            .find("#[derive(Clone, Copy)]\npub(super) struct Period")
+            .unwrap();
+        let months = source.find("fn month(day:").unwrap();
+        let rank = source.find("fn first_index(").unwrap();
+        let fields = source.find("#[derive(Clone, Copy)]\nenum Field").unwrap();
+        std::fs::write(
+            out.join("grid.rs"),
+            format!("{}{}", &source[types..months], &source[rank..fields]),
+        )
+        .unwrap();
+    }
+    for file in ["zone.rs", "resolution.rs"] {
+        std::fs::copy(
+            root.parent().unwrap().join("src/recurrence").join(file),
+            out.join(file),
+        )
+        .unwrap();
+    }
+    Command::new("kani")
+        .current_dir(out)
+        .env(
+            "OCCURA_QUERY",
+            root.parent().unwrap().join("src/recurrence/query.rs"),
+        )
+        .env(
+            "RUSTFLAGS",
+            if harness == "collector_ranked" {
+                "--edition=2021 --cfg collector_ranked_model"
+            } else if harness == "collector_page" {
+                "--edition=2021 --cfg collector_page_model"
+            } else {
+                "--edition=2021"
+            },
+        )
+        .args([
+            "collector.rs",
+            "--harness",
+            harness,
+            "--solver",
+            if harness == "collector_points" {
+                "cadical"
+            } else {
+                "minisat"
+            },
+            "-Z",
+            "unstable-options",
+            "--cbmc-args",
+            "--slice-formula",
+            "--object-bits",
+            "12",
+        ])
+        .output()
+        .expect("run standalone Kani")
+}
+
+fn artifact_lock() -> std::fs::File {
+    // Kani rewrites intermediate GOTO files in place. Serialize even
+    // separate test processes sharing this workspace.
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lock = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(directory.join("kani.lock"))
+        .unwrap();
+    lock.lock().expect("lock Kani artifacts");
+    lock
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn secondly_product() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "secondly_product",
+        &[
+            ("hits.next() == Some(expected)", "SUCCESS"),
+            ("hits.next().is_none()", "SUCCESS"),
+            ("earliest tick", "SATISFIED"),
+            ("latest tick", "SATISFIED"),
+        ],
+    );
+}
+
+fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
+    let _lock = artifact_lock();
+    let run = Command::new("cargo")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env("RUSTFLAGS", format!("--cfg {cfg}"))
+        .args([
+            "kani",
+            "-Z",
+            feature,
+            "--harness",
+            harness,
+            "--solver",
+            if matches!(
+                harness,
+                "validated_offsets" | "query_points" | "query_windows"
+            ) {
+                "minisat"
+            } else {
+                "cadical"
+            },
+            "-Z",
+            "unstable-options",
+            "--cbmc-args",
+            "--slice-formula",
+        ])
+        .args(if harness == "secondly_product" {
+            &["--object-bits", "12"][..]
+        } else {
+            &["--arrays-uf-always", "--object-bits", "9"][..]
+        })
+        .output()
+        .expect("run cargo kani");
+    verify(run, checks);
+}
+
+fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
+    let log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "{log}");
+    assert!(
+        log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total."),
+        "{log}"
+    );
+    for &(marker, status) in checks {
+        let expected = format!("Status: {status}");
+        assert!(
+            log.split("\nCheck ")
+                .any(|block| block.contains(marker) && block.contains(&expected)),
+            "missing {status} for {marker}\n{log}"
+        );
+    }
+}
