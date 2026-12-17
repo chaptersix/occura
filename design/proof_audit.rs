@@ -365,6 +365,72 @@ fn filtered_certificate() -> String {
     proof
 }
 
+// Compare public parsing against the concrete Lean decoder. The surrounding
+// fields satisfy applicability independently of the tested token.
+fn decoder_certificate() -> String {
+    use occura::recurrence::{Error, RRule};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import RuleDecoder
+namespace Occura.DecoderCertificate
+open RawRule RuleDecoder
+def classify (text : String) : Nat :=
+  match parseRaw (decode false) (ascii text) with
+  | .ok _ => 0
+  | .error (_, .decoder .leap) => 1
+  | .error (_, .decoder .unknown) => 2
+  | .error _ => 3
+",
+    );
+    let mut index = 0;
+    for (key, samples) in [
+        (
+            "freq",
+            "secondly minutely hourly daily weekly monthly yearly bad",
+        ),
+        ("count", "0 1 2147483647 2147483648 +1"),
+        ("interval", "01 0 -1"),
+        (
+            "until",
+            "20240229 20230229 20240101t010203 20240101t010203z 20240101t010260z",
+        ),
+        ("bymonth", "1,12 0 +1 13"),
+        ("bymonthday", "-31,+31 0 32"),
+        ("byweekno", "-53,53 0 54"),
+        ("byyearday", "-366,366 0 367"),
+        ("bysetpos", "-366,366 0 367"),
+        ("byday", "mo,-53su +1fr 0mo 54tu xx"),
+        ("wkst", "mo su 1mo xx"),
+        ("byhour", "0,23 24 60"),
+        ("byminute", "0,59 60 1,,2"),
+        ("bysecond", "0,59 60 61 60,x x,60"),
+        ("unknown", "1"),
+    ] {
+        for sample in samples.split_whitespace() {
+            let prefix = match key {
+                "freq" => "",
+                "bysetpos" => "freq=yearly;bymonth=1;",
+                _ => "freq=yearly;",
+            };
+            let text = format!("{prefix}{key}={sample}");
+            let category = match RRule::parse(&text) {
+                Ok(_) => 0,
+                Err(Error::Unsupported("leap second")) => 1,
+                Err(Error::Unsupported("rule part")) => 2,
+                Err(Error::Invalid(_)) => 3,
+                other => panic!("{text} {other:?}"),
+            };
+            writeln!(
+                proof,
+                "theorem sample{index} : classify {text:?} = {category} := by decide"
+            )
+            .unwrap();
+            index += 1;
+        }
+    }
+    proof.push_str("end Occura.DecoderCertificate\n");
+    proof
+}
 #[test]
 #[ignore = "requires the Lean toolchain pinned in formal/"]
 fn check_proofs() {
@@ -411,6 +477,8 @@ fn check_proofs() {
         "SelectorList",
         "ClockSelector",
         "ClockList",
+        "RuleDecoder",
+        "DecoderCertificate",
         "Transitions",
         "Resolution",
         "ZoneTable",
@@ -452,6 +520,7 @@ fn check_proofs() {
     for m in modules {
         let file = format!("{m}.lean");
         let generated = match m {
+            "DecoderCertificate" => Some(decoder_certificate()),
             "CivilCertificate" => Some(civil_certificate()),
             "ExplicitCertificate" => Some(explicit_certificate()),
             "CollisionCertificate" => Some(collision_certificate()),
@@ -488,7 +557,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1357);
+    assert!(expected.len() >= 1422);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

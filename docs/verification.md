@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 59 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 60 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-572 core theorems, 785 generated theorems and their dependencies through
+579 core theorems, 843 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -538,6 +538,24 @@ messages remain separate obligations. The native rule_part_raw_scan test
 compares RRule::parse with expected results constructed before rendering
 all 65,536 four-token sequences from 16 valid and malformed spellings.
 
+[RuleDecoder](../formal/RuleDecoder.lean) supplies a concrete decoder
+for all 14 names. It uses the selector, weekday, positive integer and
+clock grammars. UNTIL retains its basis and uses BasicUTC on the UTC
+form, appending a synthetic Z for floating time or midnight and Z for
+a date. This permits civil validation without assigning a real zone.
+The model retains list order and duplicates until normalization.
+Lean checks name lookup in both directions, successful field membership,
+numeric list decoding, COUNT and INTERVAL acceptance and the DATE
+exception for second 60. It does not establish that Rust dispatch
+implements this decoder on arbitrary input.
+
+The audit generates 58 DecoderCertificate theorems from RRule::parse.
+They compare success, invalid input, unsupported leap seconds and unknown
+parts against the concrete RawRule model. The examples avoid independent
+applicability failures and cover every name, all seven frequencies and
+each UNTIL basis. These are finite category checks. They trust the
+generator and native observations and do not compare returned payloads.
+
 [PartScan](../formal/PartScan.lean) models each decoded part as one of
 14 tags or a token failure. It proves the first failing index after any
 valid prefix. A malformed repeat fails during decoding, while a valid
@@ -563,7 +581,7 @@ compose token decoding, appending to the prefix and early return.
 
 [Rust tests](../design/properties.rs) check error precedence for all 14
 names and compare occurrences and source preservation for shuffled,
-lowercase 13-part rules with either bound. Raw token dispatch and Rust
+lowercase 13-part rules with either bound. Concrete Rust dispatch and Rust
 error strings remain outside the model.
 
 Given prebound FREQ and defaults, PartScan proves that folding distinct
