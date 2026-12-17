@@ -533,4 +533,107 @@ theorem daily_gap (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w : 
   refine ⟨_,rfl,?_⟩
   cases resume <;> cases two <;> rfl
 
+def collisionContext (resume : Bool) (t d clock : Int) : Context :=
+  let x := t+clock
+  ⟨x,315537897600,d,x+(if resume then 1 else 0),x+3*d+1,2,[],
+    fun upper l => civilCheck (Relevance.observe .forward .earlier (-2^63) upper t 0 d l)⟩
+
+/-- A shifted gap label and the next valid label spend separate quota
+    units even though their images coincide. -/
+theorem collision_work (resume three : Bool) (t d clock : Int) (w : Nat)
+    (low : 0 ≤ t) (start : 0 ≤ clock) (inside : clock < d)
+    (high : t+clock+3*d+1 < 315537897600) (tail : List Slot) :
+    let x := t+clock
+    let c := collisionContext resume t d clock
+    let hits := (if resume then [] else [x]) ++ (if three then [x+d] else [])
+    loop c (⟨x,some x⟩ :: ⟨x+d,some (x+d)⟩ ::
+      ⟨x+d+d,some (x+d+d)⟩ :: tail) (if three then 3 else 2) [] w =
+      if w < (if three then 3 else 2) then .budget else .done hits := by
+  intro x c hits
+  let hi := x+3*d+1
+  have s : c.seed = x := rfl
+  have endAt : c.stop = hi := rfl
+  have cap : c.cap = 2 := rfl
+  have exc : c.excluded = [] := rfl
+  have halt (kept : List Int) (work : Nat) : loop c tail 0 kept work = .done kept := by
+    cases tail <;> simp [loop]
+  have shifted : c.observe hi x = .ok (true,[x]) := by
+    change civilCheck (Relevance.observe .forward .earlier (-2^63) hi t 0 d x) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,
+      show ¬ x < t by omega,show x-d < t by omega,
+      show (-9223372036854775808:Int) ≤ x by omega,show x-d < hi by omega,
+      show 0 ≤ x by omega,show x < 315537897600 by omega]
+  have normal (u : Int) (a : x ≤ u) (b : u ≤ x+d) : c.observe hi (u+d) = .ok (true,[u]) := by
+    change civilCheck (Relevance.observe .forward .earlier (-2^63) hi t 0 d (u+d)) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,
+      show ¬ u+d < t by omega,show ¬ u < t by omega,
+      show (-9223372036854775808:Int) ≤ u by omega,show u < hi by omega,
+      show 0 ≤ u by omega,show u < 315537897600 by omega]
+  have first : Query.window c.lo hi x = !resume := by
+    change decide (x+(if resume then 1 else 0) ≤ x ∧ x < hi) = _
+    cases resume <;> simp <;> omega
+  have keep : Query.window c.lo hi (x+d) = true := by
+    change decide (x+(if resume then 1 else 0) ≤ x+d ∧ x+d < hi) = _
+    simp; split <;> omega
+  have live (u : Int) (h : u ≤ x+d+d) : active c hi u = true := by
+    simp [active,show c.civilStop = 315537897600 from rfl,show c.maxOffset = d from rfl]; omega
+  have single (z : Int) : Collector.insert 2 [] [] z = [z] := by
+    simp [Collector.insert,materialize,distinct]
+  have dup : Collector.insert 2 [] [x] x = [x] := by
+    simp [Collector.insert,materialize,distinct]
+  cases resume <;> cases three <;>
+    match w with
+    | 0 | 1 | 2 | _+3 =>
+      simp [hits,loop,cutoff,s,endAt,cap,exc,shifted,normal x (by omega) (by omega),
+        normal (x+d) (by omega) (by omega),first,keep,insertBatch,single,dup,
+        append_later x (x+d) (by omega),halt,show ¬ x+d < x by omega,show ¬ x+d+d < x by omega,
+        live x (by omega),live (x+d) (by omega),live (x+d+d) (by omega)] <;> try omega
+
+theorem gap_collision (base : Rule) (wk t d clock : Int) (resume three : Bool) (n w : Nat)
+    (enough : 3 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : 0 ≤ t) (start : 0 ≤ clock) (inside : clock < d)
+    (high : t+clock+3*d+1 < 315537897600) :
+    let c := collisionContext resume t d clock
+    let ss := visits (Ranked.simple .secondly wk) base d (List.range n)
+    let result := loop c ss (if three then 3 else 2) [] w
+    if w < (if three then 3 else 2) then result = .budget else ∃ hits, result = .done hits ∧
+      Query.finish 1 hits =
+        (if resume then (if three then [base.seed+d] else []) else [base.seed],
+         if !resume && three then some base.seed else none) := by
+  intro c ss result
+  let s := Ranked.simple .secondly wk
+  have ticks (i : Nat) : max 0 (bounds s base.seed d i).1 = base.seed + i*d := by
+    unfold bounds
+    cases Civil.civil (base.seed / 86400) with
+    | mk y date =>
+      obtain ⟨m,day⟩ := date
+      simp [s,Ranked.simple,Int.mul_comm d (i:Int)]
+      have := Int.mul_nonneg (show (0:Int) ≤ i by omega) (show 0 ≤ d by omega)
+      omega
+  have first := Ranked.slot_visits .secondly wk d base (by decide) (by omega) positions
+    (by omega) (List.range 3) (by
+      intro i h
+      apply (Ranked.live _ _ (show 0 < Ranked.width .secondly * d by simp [Ranked.width]; omega) i).mpr
+      simp [show List.range 3 = [0,1,2] by decide] at h
+      rcases h with rfl | rfl | rfl <;> simp [Ranked.tick,Ranked.width] <;> omega)
+  change visits s base d _ = Ranked.slots (fun i => max 0 (bounds s base.seed d i).1) _ _ _ at first
+  simp [Ranked.slots,ticks,Ranked.width,Ranked.tick,show List.range 3 = [0,1,2] by decide,
+    show base.seed+2*d = base.seed+d+d by omega] at first
+  have splitAt := List.take_append_drop 3 (List.range n)
+  rw [List.take_range,Nat.min_eq_left enough] at splitAt
+  unfold result ss
+  rw [← splitAt,visits,List.flatMap_append,← visits,← visits,show List.range 3 = [0,1,2] by decide,
+    first,seed]
+  have answer := collision_work resume three t d clock w low start inside high
+    (visits s base d ((List.range n).drop 3))
+  dsimp only at answer
+  unfold c
+  simp only [List.cons_append,List.nil_append]
+  rw [answer]
+  by_cases short : w < (if three then 3 else 2)
+  · rw [ite_eq_left short,ite_eq_left short]
+  rw [ite_eq_right short,ite_eq_right short]
+  refine ⟨_,rfl,?_⟩
+  cases resume <;> cases three <;> rfl
+
 end Occura.ZonedPages

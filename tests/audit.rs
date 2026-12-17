@@ -3041,3 +3041,92 @@ fn daily_gap_costs_a_visit_but_preserves_the_remaining_count() {
         }
     }
 }
+
+#[test]
+fn shifted_start_and_successor_share_a_hit_but_spend_two_counts() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: width,
+        }];
+        let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+        for clock in [0, i64::from(width) / 2, i64::from(width) - 1] {
+            let seed = instant(clock);
+            let next = instant(clock + i64::from(width));
+            let window = seed..instant(clock + 3 * i64::from(width) + 1);
+            for count in [2, 3] {
+                let schedule = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={width};COUNT={count}",
+                    label(clock)
+                ))
+                .unwrap();
+                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                let cost = count;
+                for work in [0, 1, 2, 3, usize::MAX] {
+                    let limits = Limits { items: 1, work };
+                    let first = plan.between(window.clone(), limits);
+                    let rest = plan.resume(window.clone(), seed, limits);
+                    if work < cost {
+                        assert_eq!(first, Err(Error::BudgetExceeded));
+                        assert_eq!(rest, Err(Error::BudgetExceeded));
+                    } else {
+                        assert_eq!(
+                            first.unwrap(),
+                            Page {
+                                items: vec![seed],
+                                more: (count == 3).then_some(seed)
+                            }
+                        );
+                        assert_eq!(
+                            rest.unwrap(),
+                            Page {
+                                items: if count == 3 { vec![next] } else { vec![] },
+                                more: None
+                            }
+                        );
+                    }
+                }
+                assert_eq!(
+                    plan.next(seed, cost),
+                    Ok(if count == 3 {
+                        Next::At(next)
+                    } else {
+                        Next::Exhausted
+                    })
+                );
+                assert_eq!(plan.matches(next, cost), Ok(count == 3));
+            }
+        }
+    }
+}
+
+#[test]
+fn new_york_gap_exclusion_removes_both_images_without_refilling_count() {
+    let changes = [Transition {
+        at: t("20070311T070000Z"),
+        offset: -4 * 3600,
+    }];
+    let zone = Zone::new("America/New_York", "RFC5545", -5 * 3600, &changes).unwrap();
+    let rule = "DTSTART;TZID=America/New_York:20070311T023000\nRRULE:FREQ=HOURLY;COUNT=3";
+    let shared = t("20070311T073000Z");
+    let last = t("20070311T083000Z");
+    for (suffix, expected) in [
+        ("", vec![shared, last]),
+        ("\nEXDATE;TZID=America/New_York:20070311T033000", vec![last]),
+        (
+            "\nRDATE;TZID=America/New_York:20070311T033000\nEXDATE;TZID=America/New_York:20070311T023000",
+            vec![last],
+        ),
+    ] {
+        let schedule = Schedule::parse(&format!("{rule}{suffix}")).unwrap();
+        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let page = plan
+            .between(
+                t("20070311T070000Z")..t("20070311T110000Z"),
+                Limits::default(),
+            )
+            .unwrap();
+        assert_eq!(page.items, expected);
+        assert_eq!(page.more, None);
+    }
+}
