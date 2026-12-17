@@ -611,3 +611,75 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn rule_part_failure_order() {
+    use Error::{Invalid, Unsupported};
+    let fields = [
+        ("FREQ", "YEARLY", "WEEKLY", "BAD", Invalid("frequency")),
+        ("INTERVAL", "1", "2", "0", Invalid("positive integer")),
+        ("COUNT", "3", "4", "-1", Invalid("positive integer")),
+        (
+            "UNTIL",
+            "20250101",
+            "20260101",
+            "X",
+            Invalid("expected YYYYMMDDTHHMMSS"),
+        ),
+        ("BYMONTH", "1", "3", "13", Invalid("selector range")),
+        ("BYMONTHDAY", "2", "-5", "0", Invalid("selector range")),
+        ("BYDAY", "MO", "SU", "XY", Invalid("weekday")),
+        ("BYHOUR", "2", "23", "24", Invalid("clock selector range")),
+        ("BYMINUTE", "0", "59", "60", Invalid("clock selector range")),
+        ("BYSECOND", "1", "2", "60", Unsupported("leap second")),
+        ("BYYEARDAY", "-1", "366", "367", Invalid("ordinal range")),
+        ("BYWEEKNO", "2", "52", "54", Invalid("selector range")),
+        ("BYSETPOS", "3", "10", "0", Invalid("ordinal range")),
+        ("WKST", "TU", "FR", "1MO", Invalid("week start")),
+    ];
+    let all = fields
+        .iter()
+        .map(|(k, v, ..)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    // Even when a semantic conflict is waiting, syntax must complete first.
+    assert_eq!(RRule::parse(&all).unwrap_err(), Invalid("COUNT with UNTIL"));
+    for (name, _, second, bad, expected) in fields {
+        let key = name.to_ascii_lowercase();
+        for (value, error) in [
+            (second, Invalid("duplicate part")),
+            (bad, expected),
+            ("", Invalid("empty part")),
+        ] {
+            let text = format!("{all};{key}={value};UNKNOWN=x");
+            assert_eq!(RRule::parse(&text).unwrap_err(), error, "{text}");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn rule_part_permutation(order in any::<[u16;13]>(), count in any::<bool>()) {
+        // Use different clock values to detect accidental field swaps.
+        let bound = if count { "COUNT=3" } else { "UNTIL=20260101T040506Z" };
+        let mut fields = [
+            "FREQ=YEARLY", "INTERVAL=1", bound, "WKST=MO", "BYMONTH=1",
+            "BYMONTHDAY=1,2,3,4,5,6,7", "BYWEEKNO=1,2", "BYYEARDAY=1,2,3,4,5,6,7",
+            "BYDAY=MO,TU,WE,TH,FR,SA,SU", "BYHOUR=4", "BYMINUTE=5", "BYSECOND=6", "BYSETPOS=1",
+        ];
+        let evaluate = |text: &str| {
+            let s = Schedule::parse(&format!("DTSTART:20240101T040506Z\nRRULE:{text}")).unwrap();
+            assert_eq!(s.rule().unwrap().source(), text);
+            let plan = s.compile().unwrap();
+            plan.between("20240101T000000Z".parse().unwrap().."20300101T000000Z".parse().unwrap(), Limits::default()).unwrap().items
+        };
+        let expected = evaluate(&fields.join(";"));
+        prop_assert_eq!(expected.len(),3);
+        for i in (1..fields.len()).rev() {
+            fields.swap(i,usize::from(order[i])%(i+1));
+        }
+        let text = fields.join(";").to_ascii_lowercase();
+        prop_assert_eq!(evaluate(&text),expected);
+    }
+}

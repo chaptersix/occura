@@ -396,6 +396,7 @@ fn check_proofs() {
         "Candidates",
         "Normalization",
         "RuleShape",
+        "PartScan",
         "DateSelection",
         "MonthSum",
         "DateBounds",
@@ -486,7 +487,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1340);
+    assert!(expected.len() >= 1346);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
