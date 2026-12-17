@@ -276,35 +276,6 @@ fn unix_input() {
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn preceding_months() {
-    verify(
-        2,
-        &[
-            "is_leap_year",
-            "days_in_month",
-            "recurrence::calendar::days_before_month",
-        ],
-        &[
-            "Captured",
-            "Gregorian",
-            "Series",
-            "Civil",
-            "MonthSum",
-            "Scalar",
-            "Wide",
-            "Month",
-            "DateUnit",
-            "PrefixGuard",
-            "PrefixLookup",
-            "PrefixAdd",
-            "PrefixUnit",
-        ],
-        &["Occura.Prefix.daysBeforeMonth"],
-    );
-}
-
-#[test]
-#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
 fn decimal_pair_and_field_entry() {
     verify(
         2,
@@ -405,6 +376,18 @@ fn civil_tick() {
             "ParserDecision",
             "ParserDate",
             "ParserValidation",
+            "January",
+            "JanOps",
+            "JanBranch",
+            "JanUnit",
+            "ParserJanuary",
+            "MonthSum",
+            "PrefixGuard",
+            "PrefixLookup",
+            "PrefixAdd",
+            "PrefixUnit",
+            "ParserMonth",
+            "ParserLexical",
         ],
         &[
             "Occura.Tick.civilTick",
@@ -423,6 +406,14 @@ fn civil_tick() {
             "Occura.Valid.is_valid_date",
             "Occura.Parser.validatorCall",
             "Occura.Parser.validateTuple",
+            "Occura.Parser.januaryCall",
+            "Occura.Parser.toMonth",
+            "Occura.Parser.tupleReturn",
+            "Occura.Prefix.daysBeforeMonth",
+            "Occura.Parser.monthCall",
+            "Occura.Parser.decodedReturn",
+            "Occura.Parser.lexicalReturn",
+            "Occura.Parser.parserOfDecoder",
         ],
     );
 }

@@ -9,22 +9,26 @@ noncomputable section
 set_option maxHeartbeats 180000
 set_option maxRecDepth 16384
 
-abbrev body := Captured.body_2
+/-- The four-body date conversion and ten-body parser captures place jan
+    at different indices. The Rust replay checks every selected path and index. -/
+abbrev parserCapture := Captured.program.bodies.length = 10
+abbrev index := if parserCapture then 3 else 2
+abbrev body := if parserCapture then Captured.body_3 else Captured.body_2
 
-/-- The same captured body runs alone or with the date loop suspended. -/
+/-- The captured body runs alone or with date conversion or parsing suspended. -/
 inductive Context where
   | standalone
   | nested (caller : FrameState) (destination : Place) (resume : BasicBlockId)
 
 abbrev prog (ctx : Context) := entryProgForBody Captured.program
-  (match ctx with | .standalone => 2 | .nested .. => 3)
+  (match ctx with | .standalone => index | .nested .. => if parserCapture then 8 else 3)
 
 abbrev callers : Context → List FrameState
   | .standalone => []
   | .nested f _ _ => [f]
 
 abbrev frame (ctx : Context) (b i : Nat) (ls : List LocalSlot) : FrameState :=
-  ⟨2,b,i,ls,none,match ctx with | .standalone => none | .nested _ p _ => some p,
+  ⟨index,b,i,ls,none,match ctx with | .standalone => none | .nested _ p _ => some p,
     match ctx with | .standalone => none | .nested _ _ t => some t⟩
 abbrev empty := LocalSlot.immediate none
 abbrev dead := LocalSlot.dead

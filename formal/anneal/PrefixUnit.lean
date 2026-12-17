@@ -7,17 +7,20 @@ open Date (empty dead advance)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 600000
 
-theorem finish (y : Int) (m a : Nat) :
-    RunsV2 prog (fun o => o = .returned ⟨Wide.val a,⟨[]⟩⟩)
-      (state 1 6 (guard (slots y m m a) false)) := by
+abbrev done (c : Option FrameState) (y : Int) (m a : Nat) :=
+  state c 10 8 (((slots y m m a).set 5 dead).set 0 (wide a))
+
+theorem finish (c : Option FrameState) (y : Int) (m a : Nat) :
+    To c
+      (state c 1 6 (guard (slots y m m a) false)) (done c y m a) := by
   let ls := (slots y m m a).set 5 dead
-  have steps : To (state 1 6 (guard (slots y m m a) false))
-      (state 10 8 (ls.set 0 (wide a))) := by
-    refine advance 8 (state 10 7 ls) rfl ?_
-    exact assign (old := none) (ty := i64) (dst := 0) (mid := ls)
+  have steps : To c (state c 1 6 (guard (slots y m m a) false))
+      (state c 10 8 (ls.set 0 (wide a))) := by
+    refine advance 8 (state c 10 7 ls) (by cases c <;> rfl) ?_
+    exact assign c (old := none) (ty := i64) (dst := 0) (mid := ls)
       (final := ls.set 0 (wide a)) (.use (.copy ⟨3,[]⟩)) (Wide.val a)
       (valid _) rfl rfl rfl rfl rfl rfl (.refl _)
-  exact runsToV2_runsV2 steps ⟨3,rfl⟩
+  exact steps
 
 theorem possible (y : Int) (i : Nat) (hi : 1 ≤ i ∧ i < 12) :
     let n := Civil.length y i
@@ -30,26 +33,26 @@ theorem possible (y : Int) (i : Nat) (hi : 1 ≤ i ∧ i < 12) :
 
 /-- At comparison i the accumulator is the number of days before i.
     Each taken branch uses one month lookup and decreases m - i. -/
-theorem loop (y : Int) (m i : Nat) (hy : Mir.fits y) (hm : m ≤ 12)
+theorem loop (c : Option FrameState) (y : Int) (m i : Nat) (hy : Mir.fits y) (hm : m ≤ 12)
     (hi : 1 ≤ i) (le : i ≤ m) :
-    RunsV2 prog (fun o => o = .returned ⟨Wide.val (Civil.before y m),⟨[]⟩⟩)
-      (state 1 0 (slots y m i (Civil.before y i))) := by
-  have test := compare y m i (Civil.before y i) (by omega) hm
-  apply runsToV2_runsV2 test
+    To c
+      (state c 1 0 (slots y m i (Civil.before y i))) (done c y m (Civil.before y m)) := by
+  have test := compare c y m i (Civil.before y i) (by omega) hm
+  apply runsToV2_trans test
   by_cases h : i < m
   · rw [decide_eq_true h]
     have range : 1 ≤ i ∧ i < 12 := by omega
     have hn := possible y i range
-    apply runsToV2_runsV2 (call y m i _ range.2)
-    apply runsToV2_runsV2 (lookup y m i _ hy range)
-    apply runsToV2_runsV2 (project y m i _ _ hn)
-    apply runsToV2_runsV2 (accumulate y m i _ _ (MonthSum.bounded y i (by omega)) (by omega))
-    apply runsToV2_runsV2 (increment y m i _ _ range)
-    exact loop y m (i+1) hy hm (by omega) h
+    apply runsToV2_trans (call c y m i _ range.2)
+    apply runsToV2_trans (lookup c y m i _ hy range)
+    apply runsToV2_trans (project c y m i _ _ hn)
+    apply runsToV2_trans (accumulate c y m i _ _ (MonthSum.bounded y i (by omega)) (by omega))
+    apply runsToV2_trans (increment c y m i _ _ range)
+    exact loop c y m (i+1) hy hm (by omega) h
   · rw [decide_eq_false h]
     have eq : i = m := by omega
     subst i
-    exact finish y m _
+    exact finish c y m _
 termination_by m - i
 decreasing_by omega
 
@@ -63,7 +66,8 @@ theorem daysBeforeMonth (year : Int32) (m : Nat) (hm : 1 ≤ m ∧ m ≤ 12) :
   let y := year.toInt
   have hy : Mir.fits y := ⟨year.le_toInt,year.toInt_lt⟩
   obtain ⟨init,steps⟩ := entry y m hm.2
-  have run := runsToV2_runsV2 steps (loop y m 1 hy hm.2 (by decide) hm.1)
+  have path := runsToV2_trans steps (loop none y m 1 hy hm.2 (by decide) hm.1)
+  have run := runsToV2_runsV2 (post := fun o => o = .returned ⟨Wide.val (Civil.before y m),⟨[]⟩⟩) path ⟨3,rfl⟩
   obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 init run
   refine ⟨safe,Mir.decode y hy,?_,Wide.decode _ ?_,fun _ => ⟨behaviorV2_eq_of_runsV2 init run,?_⟩⟩
   · rw [decodeScalar_unsigned, BitVec.toNat_ofNat]

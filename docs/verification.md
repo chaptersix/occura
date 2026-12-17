@@ -418,6 +418,15 @@ byte-valued time fields. In particular, second 60 yields LeapSecond even
 when the date is invalid. The civil_tick check also replays the standalone
 localStatus theorem on this same capture.
 
+[ParserJanuary](../formal/anneal/ParserJanuary.lean) runs the same January
+proof used by date conversion. It checks the write of Series.jan to the
+parser and the transfer of year and month into days_before_month. The
+tupleReturn theorem connects validation to the final result conditional
+on the month loop reaching the specified return state.
+[ParserMonth](../formal/anneal/ParserMonth.lean) discharges that condition
+for every admissible tuple. Its decodedReturn theorem covers every
+four-digit year and all five byte fields without assuming either offset.
+
 [ParserReturn](../formal/anneal/ParserReturn.lean) starts at the return
 from days_before_month with supported fields and both correct offsets
 already in their slots. It checks all four byte-to-i64 conversions.
@@ -426,9 +435,12 @@ executes civil_tick with parse_basic suspended and checks the return to
 the caller. The remaining instructions construct Accepted with the exact
 model tick and return normally.
 
-The standalone decoder and calendar offset proofs
-still need to run with the parser suspended. These gaps separate the
-checked paths above. The complete parser entry theorem remains open.
+[ParserLexical](../formal/anneal/ParserLexical.lean) proves the complete
+return from the decoder result, including malformed input, using the
+field bounds implied by the grammar. Its parserOfDecoder theorem depends
+on one open premise, decoderPath. This requires executing local_fields
+with the parser suspended and returning the exact lexical result to slot 9.
+The standalone decoder proof does not establish that premise.
 The enclosing parse_local adapter checks the input length and maps the
 four results to public values and errors. Anneal rejected the borrowed
 str field of recurrence::Error under its Profile v2 owned data rules.
