@@ -20,11 +20,17 @@ const EPOCH: i64 = jan(1970) * DAY;
 pub struct Instant(pub(super) i64);
 impl Instant {
     pub fn from_unix(seconds: i64) -> Result<Self, Error> {
-        seconds
-            .checked_add(EPOCH)
-            .filter(|s| (0..END).contains(s))
-            .map(Self)
-            .ok_or(Error::OutOfRange)
+        Self::checked_unix(seconds).ok_or(Error::OutOfRange)
+    }
+
+    // Check the mathematical domain before adding the epoch so even i64::MAX
+    // can be rejected without overflow. Keep the conversion independent of
+    // the public error payload, which Anneal cannot currently represent.
+    const fn checked_unix(seconds: i64) -> Option<Self> {
+        if seconds < -EPOCH || seconds >= END - EPOCH {
+            return None;
+        }
+        Some(Self(seconds + EPOCH))
     }
     pub fn unix_seconds(self) -> i64 {
         self.0 - EPOCH

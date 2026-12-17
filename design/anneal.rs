@@ -275,3 +275,23 @@ fn unix_seconds() {
         &["Occura.Unix.unixSeconds"],
     );
 }
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn unix_input() {
+    verify(
+        2,
+        &["recurrence::calendar::Instant::checked_unix"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "Wide",
+            "UnixGuard",
+            "UnixInput",
+        ],
+        &["Occura.Input.convert"],
+    );
+}

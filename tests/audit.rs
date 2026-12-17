@@ -167,3 +167,30 @@ fn unix_bounds_from_clock_model() {
         assert_eq!(Instant::from_unix(seconds), Err(Error::OutOfRange));
     }
 }
+
+#[test]
+fn unix_input_matches_widened_arithmetic() {
+    // Cover both calendar limits and the point at which i64 addition would overflow.
+    const EPOCH: i64 = 62_135_596_800;
+    for center in [
+        i64::MIN,
+        -EPOCH,
+        0,
+        253_402_300_800,
+        i64::MAX - EPOCH,
+        i64::MAX,
+    ] {
+        for delta in -128..=128 {
+            let Some(s) = center.checked_add(delta) else {
+                continue;
+            };
+            let tick = i128::from(s) + i128::from(EPOCH);
+            let result = Instant::from_unix(s);
+            if (0..315_537_897_600).contains(&tick) {
+                assert_eq!(result.unwrap().unix_seconds(), s);
+            } else {
+                assert_eq!(result, Err(Error::OutOfRange), "seconds {s}");
+            }
+        }
+    }
+}

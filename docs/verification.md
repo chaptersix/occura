@@ -95,9 +95,9 @@ They exclude the final January lookup and do not measure MIR steps.
 [Clock.lean](../formal/Clock.lean) extends both round trips to all
 315,537,897,600 whole-second ticks in the UTC domain. Unix seconds range
 from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
-fit signed 64-bit integers. The engine still needs checked arithmetic for
-arbitrary external inputs. This model excludes leap seconds. Linking the
-Rust Unix input conversion, parsing and formatting to these proofs remains open.
+fit signed 64-bit integers. This model excludes leap seconds. The numeric
+Unix conversions have captured proofs below. Correspondence for parsing
+and formatting remains open.
 
 ## Rust correspondence for is_leap_year
 
@@ -272,12 +272,22 @@ tick in Clock.domain. It checks the Instant field projection, subtraction
 of the 1970 epoch, the overflow assertion and the return. Both signed i64
 encodings decode exactly. Adding the mathematical epoch to the returned
 seconds recovers the input tick. The proof assumes an in-domain Instant.
-The inverse constructor still needs a proof for all i64 inputs.
-The pinned extractor rejects the closure passed to Option::filter in
-Instant::from_unix. An experiment with explicit bounds checks exposed a
-second limitation. Profile v2 rejects the borrowed string fields in the
-public Error enum, even when only OutOfRange is returned. A proof of a
-private numeric helper would still leave the public error mapping open.
+
+### Unix seconds to Instant
+
+[UnixGuard.lean](../formal/anneal/UnixGuard.lean) follows both rejection
+paths of the captured Instant::checked_unix helper. [UnixInput.lean](../formal/anneal/UnixInput.lean)
+proves Occura.Input.convert for all signed 64-bit inputs with empty caller
+memory. The unique behavior returns Some with exactly the mathematical
+tick when the unbounded sum lies in Clock.domain, and None otherwise.
+The guards reject even inputs that would overflow the epoch addition
+before performing it. [Boundary tests](../tests/audit.rs) exercise the
+public API using widened arithmetic.
+
+The pinned extractor rejected the former Option::filter closure. The
+explicit guards now capture, but Profile v2 still rejects the borrowed
+string fields of the public Error enum. The Lean proof therefore stops
+before Instant::from_unix maps None to Error::OutOfRange via Option::ok_or.
 
 ### Reproduce the optional checks
 

@@ -45,7 +45,7 @@ theorem unix_domain (seconds : Int) :
   omega
 
 /-- Every accepted sum and its inverse fit i64. Arbitrary external inputs
-    still require checked addition before testing the calendar bounds. -/
+    require a range check before addition or overflow detection. -/
 theorem unix_safe (t : Int) (ht : domain t) :
     -2^63 ≤ t - epoch ∧ t - epoch < 2^63 ∧
     -2^63 ≤ t ∧ t < 2^63 ∧ t - epoch + epoch = t := by
