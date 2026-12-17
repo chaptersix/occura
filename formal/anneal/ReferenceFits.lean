@@ -7,8 +7,8 @@ open ParserFrame (put dead empty advance assign)
 set_option maxRecDepth 8192
 set_option maxHeartbeats 800000
 
-abbrev body := Captured.body_3
-abbrev ctx : ParserFrame.Context := ⟨3,3,none,none,[]⟩
+abbrev body := Captured.body_4
+abbrev ctx : ParserFrame.Context := ⟨4,4,none,none,[]⟩
 abbrev prog := ParserFrame.prog ctx
 abbrev pc := ParserFrame.state ctx
 abbrev To := ParserFrame.To ctx
@@ -62,43 +62,49 @@ abbrev second (a d : Nat) := [empty,put (num a),put (num d),empty,dead,empty,emp
 abbrev third (a d : Nat) := [empty,put (num a),put (num d),empty,dead,empty,dead,empty]
 abbrev flag (ls : List LocalSlot) (i : Nat) (b : Bool) := ls.set i (put (.bool b))
 
-theorem below (a d : Nat) (ha : a < 2^64) :
-    To (pc 0 0 (base a d)) (pc 0 4 (flag (first a d) 3 (decide (a < 214748364)))) := by
+abbrev context (f : Option FrameState) : ParserFrame.Context :=
+  match f with
+  | none => ctx
+  | some caller => ⟨3,4,some ⟨9,[]⟩,some 5,[caller]⟩
+abbrev atGuard (f : Option FrameState) := ParserFrame.state (context f)
+
+theorem below (f : Option FrameState) (a d : Nat) (ha : a < 2^64) :
+    ParserFrame.To (context f) (atGuard f 0 0 (base a d)) (atGuard f 0 4 (flag (first a d) 3 (decide (a < 214748364)))) := by
   let ls := first a d
-  refine advance 2 (pc 0 2 ls) rfl ?_
+  refine advance 2 (atGuard f 0 2 ls) (by cases f <;> rfl) ?_
   refine assign (body := body) (old := none) (ty := word) (dst := 4) (mid := ls)
-    (final := ls.set 4 (put (num a))) rfl (.use (copy 1)) (num a) (validNum _ ha)
+    (final := ls.set 4 (put (num a))) (by cases f <;> rfl) (.use (copy 1)) (num a) (validNum _ ha)
     rfl rfl rfl rfl rfl rfl ?_
   exact assign (body := body) (old := none) (ty := .bool) (dst := 3) (mid := ls)
-    (final := flag ls 3 (decide (a < 214748364))) rfl
+    (final := flag ls 3 (decide (a < 214748364))) (by cases f <;> rfl)
     (.binaryOp .lt (.move ⟨4,[]⟩) (constant 214748364)) (.bool (decide (a < 214748364)))
     rfl rfl rfl (compare (y := 214748364) ha (by decide) (.inl ⟨rfl,rfl⟩) rfl rfl)
     rfl rfl rfl (.refl _)
 
-theorem equal (a d : Nat) (ha : a < 2^64) :
-    To (pc 0 4 (flag (first a d) 3 false))
-      (pc 2 5 (flag (second a d) 5 (decide (a = 214748364)))) := by
+theorem equal (f : Option FrameState) (a d : Nat) (ha : a < 2^64) :
+    ParserFrame.To (context f) (atGuard f 0 4 (flag (first a d) 3 false))
+      (atGuard f 2 5 (flag (second a d) 5 (decide (a = 214748364)))) := by
   let ls := second a d
-  refine advance 4 (pc 2 3 ls) rfl ?_
+  refine advance 4 (atGuard f 2 3 ls) (by cases f <;> rfl) ?_
   refine assign (body := body) (old := none) (ty := word) (dst := 6) (mid := ls)
-    (final := ls.set 6 (put (num a))) rfl (.use (copy 1)) (num a) (validNum _ ha)
+    (final := ls.set 6 (put (num a))) (by cases f <;> rfl) (.use (copy 1)) (num a) (validNum _ ha)
     rfl rfl rfl rfl rfl rfl ?_
   exact assign (body := body) (old := none) (ty := .bool) (dst := 5) (mid := ls)
-    (final := flag ls 5 (decide (a = 214748364))) rfl
+    (final := flag ls 5 (decide (a = 214748364))) (by cases f <;> rfl)
     (.binaryOp .eq (.move ⟨6,[]⟩) (constant 214748364)) (.bool (decide (a = 214748364)))
     rfl rfl rfl (compare (y := 214748364) ha (by decide) (.inr (.inl ⟨rfl,rfl⟩)) rfl rfl)
     rfl rfl rfl (.refl _)
 
-theorem lastDigit (a d : Nat) (hd : d < 2^64) :
-    To (pc 2 5 (flag (second a d) 5 true))
-      (pc 3 4 (flag (third a d) 0 (decide (d ≤ 7)))) := by
+theorem lastDigit (f : Option FrameState) (a d : Nat) (hd : d < 2^64) :
+    ParserFrame.To (context f) (atGuard f 2 5 (flag (second a d) 5 true))
+      (atGuard f 3 4 (flag (third a d) 0 (decide (d ≤ 7)))) := by
   let ls := third a d
-  refine advance 3 (pc 3 2 ls) rfl ?_
+  refine advance 3 (atGuard f 3 2 ls) (by cases f <;> rfl) ?_
   refine assign (body := body) (old := none) (ty := word) (dst := 7) (mid := ls)
-    (final := ls.set 7 (put (num d))) rfl (.use (copy 2)) (num d) (validNum _ hd)
+    (final := ls.set 7 (put (num d))) (by cases f <;> rfl) (.use (copy 2)) (num d) (validNum _ hd)
     rfl rfl rfl rfl rfl rfl ?_
   exact assign (body := body) (old := none) (ty := .bool) (dst := 0) (mid := ls)
-    (final := flag ls 0 (decide (d ≤ 7))) rfl
+    (final := flag ls 0 (decide (d ≤ 7))) (by cases f <;> rfl)
     (.binaryOp .le (.move ⟨7,[]⟩) (constant 7)) (.bool (decide (d ≤ 7)))
     rfl rfl rfl (compare (y := 7) hd (by decide) (.inr (.inr ⟨rfl,rfl⟩)) rfl rfl)
     rfl rfl rfl (.refl _)
@@ -108,16 +114,16 @@ theorem referenceFits (a d : Nat) (ha : a < 2^64) (hd : d < 2^64) :
       o = .returned ⟨.bool (decide (Positive.fits a d)),⟨[]⟩⟩ := by
   have run : RunsV2 prog (fun o => o = .returned ⟨.bool (decide (Positive.fits a d)),⟨[]⟩⟩)
       (pc 0 0 (base a d)) := by
-    apply runsToV2_runsV2 (below a d ha)
+    apply runsToV2_runsV2 (below none a d ha)
     by_cases lo : a < 214748364
     · rw [decide_eq_true lo,decide_eq_true (show Positive.fits a d from Or.inl lo)]
       exact ⟨6,rfl⟩
     rw [decide_eq_false lo]
-    apply runsToV2_runsV2 (equal a d ha)
+    apply runsToV2_runsV2 (equal none a d ha)
     by_cases eq : a = 214748364
     · rw [decide_eq_true eq,show decide (Positive.fits a d) = decide (d ≤ 7) by
         apply Bool.eq_iff_iff.mpr; simp [Positive.fits,eq]]
-      apply runsToV2_runsV2 (lastDigit a d hd)
+      apply runsToV2_runsV2 (lastDigit none a d hd)
       exact ⟨6,rfl⟩
     rw [decide_eq_false eq,decide_eq_false (show ¬ Positive.fits a d by
       unfold Positive.fits; omega)]

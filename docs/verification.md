@@ -661,10 +661,20 @@ u64 arguments. For an in-range prefix and a decimal digit, agreement
 relates both MIR returns to the unbounded sum. The reference checks
 before multiplying, while append_digit checks after adding. Only on
 this digit domain does the guard theorem justify the arithmetic test.
-The reference byte classification, accumulation and loop assertions
-still rely on manual translation. The Kani and Anneal compiler builds
-are separate. Equivalence across builds and the end-to-end proof
-through the str adapter remain open.
+
+[ReferenceByte](../formal/anneal/ReferenceByte.lean) follows the compiled
+reference through the ASCII bounds, subtraction, unsigned widening,
+nested guard call and checked multiplication and addition.
+[ReferenceDigit](../formal/anneal/ReferenceDigit.lean) proves its exact
+Option return. For every prefix in 0–2,147,483,647 and all 256 byte
+values, stepAgreement decodes both captured returns and proves equality
+to the same mathematical decision. Invalid bytes and oversized sums
+yield None. Zero remains a valid prefix until finalization.
+
+The outer loop invariant, cursor updates and final assertions still
+rely on manual translation. The Kani and Anneal compiler builds are
+separate. Equivalence across builds and the end-to-end proof through
+the str adapter remain open.
 
 ### Clock selector items
 
@@ -746,7 +756,7 @@ working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
 selection. Captures of recurrence functions enable the recurrence feature.
 The positive_integer capture also sets occura_loop to include the
-reference guard. The loop instrumentation requires kani as well and
+reference byte step and guard. The loop instrumentation requires kani as well and
 stays disabled during capture.
 The other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using

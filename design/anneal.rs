@@ -430,6 +430,7 @@ fn positive_integer() {
             "recurrence::rule::append_digit",
             "recurrence::rule::positive_step",
             "recurrence::rule::positive_finish",
+            "recurrence::rule::reference_digit",
             "recurrence::rule::reference_fits",
         ],
         &[
@@ -449,6 +450,8 @@ fn positive_integer() {
             "PositiveFinish",
             "PositiveTrace",
             "ReferenceFits",
+            "ReferenceByte",
+            "ReferenceDigit",
         ],
         &[
             "Occura.Positive.Mir.appendDigit",
@@ -460,6 +463,8 @@ fn positive_integer() {
             "Occura.Positive.Mir.traceRejected",
             "Occura.Positive.Mir.Reference.referenceFits",
             "Occura.Positive.Mir.Reference.agreement",
+            "Occura.Positive.Mir.RefDigit.referenceDigit",
+            "Occura.Positive.Mir.RefDigit.stepAgreement",
         ],
     );
 }

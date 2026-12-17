@@ -612,16 +612,18 @@ fn numeric_loop() {
 }
 
 // Positive.scan checks the bound before accumulating the digit.
-#[cfg(all(kani, occura_loop))]
+#[cfg(occura_loop)]
 fn reference_digit(value: u64, byte: u8) -> Option<u64> {
-    if !(48..=57).contains(&byte) {
-        return None;
-    }
-    let d = u64::from(byte - 48);
-    if reference_fits(value, d) {
-        Some(10 * value + d)
-    } else {
-        None
+    match byte {
+        48..=57 => {
+            let d = (byte - 48) as u64;
+            if reference_fits(value, d) {
+                Some(10 * value + d)
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
