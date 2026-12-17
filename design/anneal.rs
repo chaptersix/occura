@@ -124,7 +124,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         let source = match name {
             "Captured" => out.join("Captured.lean"),
             "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum"
-            | "DateTime" | "BasicUTC" | "ClockSelector" | "ClockList" => {
+            | "DateTime" | "BasicUTC" | "Positive" | "ClockSelector" | "ClockList" => {
                 formal.join(format!("{name}.lean"))
             }
             _ => formal.join("anneal").join(format!("{name}.lean")),
@@ -410,6 +410,36 @@ fn civil_tick() {
             "Occura.Parser.parseBasic",
             "Occura.Parser.adapterExact",
             "Occura.Parser.adapterAccepted",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn positive_integer() {
+    verify(
+        2,
+        &["recurrence::rule::append_digit"],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "DateTime",
+            "BasicUTC",
+            "Positive",
+            "Wide",
+            "ParserFrame",
+            "AppendDigit",
+            "PositiveTrace",
+        ],
+        &[
+            "Occura.Positive.Mir.appendDigit",
+            "Occura.Positive.Mir.work",
+            "Occura.Positive.Mir.traceExact",
+            "Occura.Positive.Mir.traceAccepted",
+            "Occura.Positive.Mir.traceRejected",
         ],
     );
 }

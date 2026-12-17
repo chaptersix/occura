@@ -594,6 +594,23 @@ length. The guard ensures both multiplication and addition stay within
 2,147,483,647. The [profile](rfc5545.md#rule-bounds-and-set-operations)
 requires a nonempty digit string and a positive result.
 
+[AppendDigit](../formal/anneal/AppendDigit.lean) proves normal return
+and the exact result of the captured Rust append_digit function for
+every prefix in 0–2,147,483,647 and digit in 0–9. Rust computes the
+candidate in i64 before checking the limit. Even the largest rejected
+candidate is at most 21,474,836,479. Both overflow assertions are
+discharged under these preconditions.
+
+[PositiveTrace](../formal/anneal/PositiveTrace.lean) feeds each decoded
+MIR return into the next step. It derives the prefix invariant and proves
+totality, exact acceptance and rejection for any length. A trace inspects
+at most one byte per input position, with equality on success. The work
+measure counts inspected bytes. It does not count MIR instructions.
+The trace models iteration, ASCII recognition, conversion and the final
+nonzero check. The positive_step_domain Kani harness checks the Rust
+byte step including recognition and conversion for all 256 bytes and
+every in-range prefix against a widened i128 expression.
+
 Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
 on all ASCII lengths 0–11 with unwind bound 20. This covers both the
 profile and u32 overflow thresholds, including a leading zero.
@@ -601,8 +618,8 @@ positive_integer compares acceptance with a widened u64 accumulator.
 positive_result checks the exact error or, on success, the low 32 bits
 of the decimal value. The Lean theorems wideSafe and lowAccepted justify
 the width and the modular comparison respectively. The translation to
-assertions is manual. Rust uses the standard integer parser. Its general
-correspondence and the enclosing rule parser are open. [Native tests](../tests/periods.rs)
+assertions is manual. General correspondence of the Rust byte loop,
+final cast and error mapping remains open. [Native tests](../tests/periods.rs)
 also exercise leading zeros at the rule byte limit.
 
 ### Clock selector items

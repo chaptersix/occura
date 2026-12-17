@@ -55,15 +55,35 @@ pub struct RRule {
     pub(super) wkst: i8,
 }
 
+// The caller supplies a previously accepted prefix and one decimal digit.
+// Widen before arithmetic so even the first rejected prefix fits.
+fn append_digit(acc: i64, digit: i64) -> Option<i64> {
+    let n = 10 * acc + digit;
+    if n > 2_147_483_647 {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+fn positive_step(acc: i64, b: u8) -> Option<i64> {
+    if !b.is_ascii_digit() {
+        return None;
+    }
+    append_digit(acc, i64::from(b - b'0'))
+}
+
 fn positive(raw: &str) -> Result<u32, Error> {
-    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+    let mut acc = 0;
+    for b in raw.bytes() {
+        acc = positive_step(acc, b).ok_or(Error::Invalid("positive integer"))?;
+    }
+    if acc == 0 {
         return Err(Error::Invalid("positive integer"));
     }
-    raw.parse()
-        .ok()
-        .filter(|n| (1..=i32::MAX as u32).contains(n))
-        .ok_or(Error::Invalid("positive integer"))
+    Ok(acc as u32)
 }
+
 fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
     let digits = if signed {
         raw.strip_prefix(['+', '-']).unwrap_or(raw)
@@ -491,4 +511,30 @@ fn positive_result() {
             assert_eq!(n, acc);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn append_digit_boundary() {
+    for acc in [0, 1, 214748363, 214748364, 214748365, 2147483647] {
+        for digit in 0..=9 {
+            let n = 10 * acc + digit;
+            assert_eq!(append_digit(acc, digit), (n <= 2147483647).then_some(n));
+        }
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn positive_step_domain() {
+    let acc: i64 = kani::any();
+    let b: u8 = kani::any();
+    kani::assume((0..=2_147_483_647).contains(&acc));
+    let n = i128::from(acc) * 10 + i128::from(b) - 48;
+    let expected = if (48..=57).contains(&b) && n <= 2_147_483_647 {
+        Some(n as i64)
+    } else {
+        None
+    };
+    assert_eq!(positive_step(acc, b), expected);
 }
