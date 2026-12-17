@@ -2832,3 +2832,71 @@ fn ranked_pages_cross_the_inclusive_bound_with_an_explicit_suffix() {
         }
     }
 }
+
+#[test]
+fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
+    let window = t("20250102T000000Z")..t("20250105T000000Z");
+    for fold in [false, true] {
+        let (before, after, error) = if fold {
+            (1800, 0, Error::RepeatedTime)
+        } else {
+            (0, 1800, Error::MissingTime)
+        };
+        let changes = [Transition {
+            at: t("20250104T020000Z"),
+            offset: after,
+        }];
+        let zone = Zone::new("Test", "retry", before, &changes).unwrap();
+        let first = if fold {
+            t("20250102T014500Z")
+        } else {
+            t("20250102T021500Z")
+        };
+        let policy = Policy {
+            gap: Gap::Error,
+            overlap: Overlap::Error,
+        };
+        for (start, end) in [
+            (";TZID=Test:20250102T021500", ";COUNT=3"),
+            (";TZID=Test:20250102T021500", ";UNTIL=20250104T030000Z"),
+            (":20250102T021500", ";UNTIL=20250104T021500"),
+            (":20250102T021500", ""),
+        ] {
+            let source = format!("DTSTART{start}\nRRULE:FREQ=DAILY{end}");
+            let schedule = Schedule::parse(&source).unwrap();
+            let p = schedule.compile_in(zone, policy).unwrap();
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 2, work: 2 }),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            let page = p
+                .between(window.clone(), Limits { items: 1, work: 2 })
+                .unwrap();
+            assert_eq!(page.items, [first]);
+            assert_eq!(page.more, Some(first));
+            let cursor = page.more.unwrap();
+            for items in [1, 2, 65536] {
+                assert_eq!(
+                    p.resume(window.clone(), cursor, Limits { items, work: 2 }),
+                    Err(Error::BudgetExceeded),
+                    "{source}"
+                );
+                assert_eq!(
+                    p.resume(window.clone(), cursor, Limits { items, work: 3 }),
+                    Err(error.clone()),
+                    "{source}"
+                );
+            }
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 2, work: 3 }),
+                Err(error.clone())
+            );
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap(),
+                page
+            );
+        }
+    }
+}

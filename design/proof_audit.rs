@@ -178,6 +178,7 @@ fn check_proofs() {
         "Ranked",
         "Filtered",
         "Pagination",
+        "ZonedPages",
         "FilteredCertificate",
         "CivilCertificate",
     ];
@@ -219,7 +220,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 653);
+    assert!(expected.len() >= 658);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
