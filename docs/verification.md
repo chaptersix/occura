@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-508 core theorems, 785 generated theorems and their dependencies through
+511 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1834,8 +1834,23 @@ a slice for the vector. Empty selections have no valid index. A cover
 checks that this case is reachable. The native test exercises the real
 iterator and decoder at both maximum sizes. Source extraction, slice
 equivalence, the range and map contracts and the translation to Lean
-are trusted. Rust construction of the normalized vector and iteration
-length remains open.
+are trusted.
+
+`Positions.collection` proves the result of a manual transcription of
+`collect_positions` given the rank and standard library contracts.
+`collection_reads` connects its returned length and vector to the full
+selection. `lookup_bounds` supplies storage and index bounds for the
+lookup harness given distinct, legal selector values. The ordinary
+`position_collection_source` test flags changes to the transcribed
+Rust body for review. It cannot establish semantic equivalence. The
+compiled adapter remains open for general selector lists.
+
+Run `cargo kani -Z stubbing --harness position_collection_pair` for
+the Rust collector on zero, one or two legal signed positions at any
+supported product size. A compare-and-swap replaces the standard sort
+and asserts its input has at most two entries. The checks cover length,
+strict ordering, bounds and membership against the counts on either side
+of an arbitrary candidate. This bound allows aliases and empty selections.
 
 `Positions.sync_indexed` proves that membership in the indexed first
 period is equivalent to finding DTSTART in the complete civil period

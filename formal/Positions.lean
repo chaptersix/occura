@@ -259,4 +259,49 @@ theorem signed_capacity (ps : List Int) (unique : ps.Nodup)
     · exact Or.inr ⟨(p-1).toNat,by omega,by omega⟩
   simpa [choices] using unique.length_le_of_subset sub
 
+/-- Source-level model of collect_positions. The audit pins the Rust body
+    alongside this transcription. normalize models sort_unstable + dedup. -/
+def collectPositions (n : Nat) (ps : List Int) (resolve : Nat → Int → Option Nat)
+    (normalize : List Nat → List Nat) : List Nat × Nat :=
+  if ps = [] then ([], n) else
+    let rs := normalize (ps.filterMap (fun p => resolve n p))
+    (rs, rs.length)
+
+def collectionOK (n : Nat) (ps : List Int) (out : List Nat × Nat) :=
+  normalized n ps out.1 ∧ out.2 = if ps = [] then n else out.1.length
+
+theorem collection (n : Nat) (ps : List Int) (resolve : Nat → Int → Option Nat)
+    (normalize : List Nat → List Nat)
+    (h : ∀ p ∈ ps, rankContract n p (resolve n p))
+    (std : ∀ xs, (normalize xs).Pairwise (· < ·) ∧ ∀ i, i ∈ normalize xs ↔ i ∈ xs) :
+    collectionOK n ps (collectPositions n ps resolve normalize) := by
+  by_cases empty : ps = []
+  · subst ps
+    simp [collectionOK,collectPositions,normalized,requested]
+  · have sorted := std (ps.filterMap (resolve n))
+    simp only [collectionOK,collectPositions,ite_eq_right empty]
+    exact ⟨⟨sorted.1,fun i => (sorted.2 i).trans (collected n ps (resolve n) h i)⟩,True.intro⟩
+
+theorem collection_reads (n : Nat) (ps : List Int) (out : List Nat × Nat)
+    (ok : collectionOK n ps out) (f : Nat → Int) :
+    (List.range out.2).map (fun i => f (out.1[i]?.getD i)) =
+      Denotation.select ps ((List.range n).map f) := by
+  rw [ok.2, ← read_indices n ps out.1 ok.1 f]
+  simp [ranks,List.map_map,Function.comp_def]
+
+/-- Discharge storage and probe preconditions of positioned_lookup. -/
+theorem lookup_bounds (n : Nat) (ps : List Int) (out : List Nat × Nat)
+    (ok : collectionOK n ps out) (unique : ps.Nodup)
+    (domain : ∀ p ∈ ps, -366 ≤ p ∧ p ≤ 366 ∧ p ≠ 0) :
+    out.1.length ≤ 732 ∧ out.1.length ≤ n ∧ (ps = [] → out.1.length = 0) ∧
+    ∀ i, i < out.2 → (ps ≠ [] → i < out.1.length) ∧ out.1[i]?.getD i < n := by
+  obtain ⟨full,short⟩ := storage_bounds n ps out.1 ok.1
+  refine ⟨Nat.le_trans short (signed_capacity ps unique domain),full,?_,?_⟩
+  · intro h
+    simpa [h] using short
+  · intro i hi
+    rw [ok.2] at hi
+    refine ⟨fun h => by simpa [h] using hi, safe n ps out.1 ok.1 _ ?_⟩
+    exact List.mem_map.mpr ⟨i,List.mem_range.mpr hi,rfl⟩
+
 end Occura.Positions

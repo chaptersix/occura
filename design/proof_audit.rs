@@ -482,7 +482,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1293);
+    assert!(expected.len() >= 1296);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
@@ -538,4 +538,31 @@ fn check_proofs() {
         .status()
         .unwrap()
         .success());
+}
+
+// A change detector for the manual transcription in Positions.lean.
+// Recheck the abstraction against the updated function before refreshing.
+#[test]
+fn position_collection_source() {
+    let source = include_str!("../src/recurrence/period.rs");
+    let expected = r#"fn collect_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    // Only omission falls back to the whole period. An explicit selector
+    // whose ranks are all out of range has iteration length zero.
+    if requested.is_empty() {
+        return (Vec::new(), size);
+    }
+    let mut ranks: Vec<_> = requested
+        .iter()
+        .filter_map(|&p| position_rank(size, p))
+        .collect();
+    ranks.sort_unstable();
+    ranks.dedup();
+    let count = ranks.len();
+    (ranks, count)
+}"#;
+    assert_eq!(source.matches("fn collect_positions(").count(), 1);
+    assert!(
+        source.contains(expected),
+        "review Positions.collectPositions"
+    );
 }

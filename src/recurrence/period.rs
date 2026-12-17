@@ -1091,3 +1091,46 @@ fn positioned_iteration_at_capacity() {
     assert!(!product.contains(366));
     assert!(product.contains(31_622_399));
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::stub(<[usize]>::sort_unstable, sort_pair)]
+fn position_collection_pair() {
+    let size = kani::any::<u32>() as usize;
+    kani::assume(size <= 31_622_400);
+    let ps: [i16; 2] = kani::any();
+    let len = kani::any::<u8>() as usize;
+    kani::assume(len <= 2);
+    for p in ps {
+        kani::assume((-366..=366).contains(&p) && p != 0);
+    }
+    let (ranks, count) = collect_positions(size, &ps[..len]);
+    assert!(ranks.len() <= len);
+    assert_eq!(count, if len == 0 { size } else { ranks.len() });
+    if ranks.len() == 2 {
+        assert!(ranks[0] < ranks[1]);
+    }
+    for &rank in &ranks {
+        assert!(rank < size);
+    }
+    let i = kani::any::<u32>() as usize;
+    if i < size {
+        let selects =
+            |p: i16| i64::from(p) == i as i64 + 1 || i64::from(p) == i as i64 - size as i64;
+        let a = len >= 1 && selects(ps[0]);
+        let b = len == 2 && selects(ps[1]);
+        assert_eq!(ranks.contains(&i), a || b);
+        kani::cover!(a && b && ps[0] != ps[1], "signed alias");
+        kani::cover!(len == 2 && count == 0, "empty pair");
+        kani::cover!(count == 2 && len == 2 && ps[0] > ps[1], "sorted pair");
+    }
+}
+
+#[cfg(kani)]
+fn sort_pair<T: Ord>(xs: &mut [T]) {
+    assert!(xs.len() <= 2);
+    if xs.len() == 2 && xs[0] > xs[1] {
+        xs.swap(0, 1);
+    }
+}
