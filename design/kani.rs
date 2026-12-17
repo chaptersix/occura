@@ -407,6 +407,23 @@ fn secondly_product() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn singleton_iteration() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "singleton_iteration",
+        &[
+            ("hits.next() == Some(expected)", "SUCCESS"),
+            ("hits.next().is_none()", "SUCCESS"),
+            ("(0..END).contains", "SUCCESS"),
+            ("first civil second", "SATISFIED"),
+            ("last civil second", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let run = Command::new("cargo")

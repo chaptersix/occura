@@ -649,3 +649,29 @@ fn secondly_product() {
     kani::cover!(tick == 0 && seed == END - 1, "earliest tick");
     kani::cover!(tick == END - 1 && seed == 0, "latest tick");
 }
+
+// Contract at the product/collector boundary, independent of how the
+// builder obtained the four singleton axes.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(4)]
+fn singleton_iteration() {
+    let day: u32 = kani::any();
+    let (h, m, s): (u8, u8, u8) = kani::any();
+    kani::assume(day < 3652059 && h < 24 && m < 60 && s < 60);
+    let product = Product {
+        days: Vec::from([i64::from(day)]),
+        hours: Field::One(h),
+        minutes: Field::One(m),
+        seconds: Field::One(s),
+        positions: Vec::new(),
+        size: 1,
+    };
+    let expected = i64::from(day) * 86400 + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+    let mut hits = product.iter();
+    assert!(hits.next() == Some(expected));
+    assert!(hits.next().is_none());
+    assert!((0..END).contains(&expected));
+    kani::cover!(expected == 0, "first civil second");
+    kani::cover!(expected == END - 1, "last civil second");
+}

@@ -649,7 +649,22 @@ implementation correspondence.
 
 ### Plain SECONDLY candidate
 
-The Kani 0.68.0 run remains open. Replay this experimental check separately.
+The independent iterator check runs with
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani singleton_iteration -- --ignored
+```
+
+Kani 0.68.0 checked the production iterator for a supplied one-day
+vector, three singleton clock fields, no positions and size one.
+Every valid combination of day index, hour, minute and second must
+emit the civil tick in the formula of [Clock.tick](../formal/Clock.lean)
+exactly once and stay within the civil domain. Both extreme ticks were
+reachable. This checks the assumptions on the output side of the
+product builder. It does not establish that the builder creates these
+axes or connect the Rust expression to Lean automatically.
+
+The combined builder and iterator check remains open. Replay this experimental check separately.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
