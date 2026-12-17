@@ -233,3 +233,58 @@ fn gap_policy_determines_whether_count_reaches_fold_error() {
         assert_eq!(p.next(t("20250103T120000Z"), 100), expected, "{gap:?}");
     }
 }
+
+#[test]
+fn overlap_error_uses_the_envelope_and_page_lookahead() {
+    let changes = [Transition {
+        at: t("20250104T020000Z"),
+        offset: 0,
+    }];
+    let z = Zone::new("Test", "audit", 1800, &changes).unwrap();
+    let s = Schedule::parse("DTSTART;TZID=Test:20250102T021500\nRRULE:FREQ=DAILY").unwrap();
+    let p = s
+        .compile_in(
+            z,
+            Policy {
+                gap: Gap::Skip,
+                overlap: Overlap::Error,
+            },
+        )
+        .unwrap();
+    let inside = t("20250104T020000Z");
+    // The two inverses are 01:45 and 02:15. The error policy tests
+    // intersection with their closed span, including both endpoints.
+    for (stamp, expected) in [
+        ("20250104T014459Z", Ok(false)),
+        ("20250104T014500Z", Err(Error::RepeatedTime)),
+        ("20250104T020000Z", Err(Error::RepeatedTime)),
+        ("20250104T021500Z", Err(Error::RepeatedTime)),
+        ("20250104T021501Z", Ok(false)),
+    ] {
+        assert_eq!(p.matches(t(stamp), 100), expected, "{stamp}");
+    }
+    let both = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    assert_eq!(both.matches(inside, 100), Ok(false));
+
+    let window = t("20250101T000000Z")..t("20250105T000000Z");
+    let one = Limits {
+        work: 100,
+        items: 1,
+    };
+    let first = t("20250102T014500Z");
+    let second = t("20250103T014500Z");
+    let page = p.between(window.clone(), one).unwrap();
+    assert_eq!(page.items, [first]);
+    assert_eq!(page.more, Some(first));
+    assert_eq!(p.next(first, 100), Ok(Next::At(second)));
+    // The second occurrence is known, but determining whether a third
+    // exists requires inspecting the fold.
+    assert_eq!(
+        p.resume(window.clone(), first, one),
+        Err(Error::RepeatedTime)
+    );
+    assert_eq!(
+        p.between(window, Limits { items: 2, ..one }),
+        Err(Error::RepeatedTime)
+    );
+}

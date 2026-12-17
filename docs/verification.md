@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-one core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-150 named theorems and their dependencies through leanexport to con-ron
+156 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -57,9 +57,17 @@ and the two-hit limit. Given a sequence of relevant nominal candidates,
 the first resolution error propagates exactly when the successful prefix
 has consumed fewer counts than the quota. For a successful sequence the
 result equals the flattened counted groups from Denotation. This leaves
-query-specific error relevance, range errors, table lookup and the Rust
+range errors, table lookup and the Rust
 implementation open. The [two-transition test](../tests/audit.rs) checks
 how a skipped gap and an exclusion affect a subsequent fold error.
+
+[Relevance](../formal/Relevance.lean) checks the conservative error span
+for an isolated transition. For supplied query bounds the model preserves
+visible hits and COUNT consumption, characterizes when errors propagate
+and proves a sufficient suffix cutoff given a maximum offset. The
+[overlap regression](../tests/audit.rs) covers both endpoints, the
+interior, and page lookahead. Deriving the dynamic cutoff from the Rust
+collector and composing it with earlier errors remain open.
 
 ## What we assume from dependencies
 

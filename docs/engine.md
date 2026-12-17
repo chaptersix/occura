@@ -84,3 +84,18 @@ are distinct error paths.
   evaluation, speculative candidates wholly beyond the requested window or
   current result cutoff cannot raise a DST error. Counted rules may need to
   resolve earlier candidates to establish rank.
+
+### When a DST error affects a query
+
+For a generated gap or overlap the preview tests the closed span of the
+two UTC projections against the interval still needed by the query. This
+is conservative. For example, when a repeated local time maps to 01:45
+and 02:15 UTC, an uncounted rule with the overlap error policy can return
+RepeatedTime for a matches query at 02:00. The both policy returns false
+there if no other candidate matches. Counted rules can also report errors
+before the lower bound when computing consumed occurrences.
+
+A page needs one more distinct hit than it returns to determine Page.more.
+If a DST error affects that lookahead, the page fails even when next can
+already return the first hit. Once the lookahead is known, a candidate whose
+earliest projection is at or beyond that cutoff cannot change the page.
