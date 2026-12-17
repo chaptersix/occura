@@ -643,6 +643,7 @@ fn check_proofs() {
         "Fields",
         "Clipping",
         "Positions",
+        "StartRule",
         "Work",
         "Debit",
         "FirstError",
@@ -704,7 +705,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1492);
+    assert!(expected.len() >= 1500);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

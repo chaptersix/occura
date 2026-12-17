@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 63 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 64 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-591 core theorems, 901 generated theorems and their dependencies through
+599 core theorems, 901 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -721,6 +721,29 @@ assertions is manual. The native matrix checks diagnostic precedence for
 504 inputs and compares compilation under opposite offsets in 84 cases.
 Rebinding a previously erased rule, arbitrary lists, synchronization
 and general Rust correspondence through zone resolution remain open.
+
+#### From bound RRULEs to first-period membership
+
+[StartRule](../formal/StartRule.lean) maps the effective parts to
+selectors, interval, signed positions and the count or time bound.
+Every successful binding determines one input. Supplied values come
+from the decoder, the interval is in 1 through 2,147,483,647 and DATE
+inputs have empty clock lists. For any nonempty finite horizon the model
+accepts the start exactly when binding produces that input and DTSTART
+is selected in the first complete local period. This check precedes
+resolution, COUNT, UNTIL clipping and explicit additions or exclusions.
+
+The equivalence also holds for the indexed period given a nonnegative
+seed, membership-preserving selector and position normalization and
+sorted, unique, in-range clock lists. These contracts and general Rust
+correspondence remain open. The model assumes a decoded start. The
+[native matrix](../design/properties.rs) checks 4,410 weekly inputs over
+all WKST and start weekdays, DATE and two UTC hours, duplicated selectors
+and positions ±1 through ±15, including out-of-range positions.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties weekly_start_positions
+```
 
 ### Explicit zoned dates without a rule
 

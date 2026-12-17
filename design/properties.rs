@@ -796,3 +796,37 @@ fn rule_part_raw_scan() {
         assert_eq!(actual, expected, "{text}");
     }
 }
+
+#[test]
+fn weekly_start_positions() {
+    // 2024-01-01 is Monday. Count from WKST, even when the first
+    // week contains dates in December. DATE ignores the hour list.
+    let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    for (wkst, name) in names.iter().enumerate() {
+        for day in 0..7 {
+            let offset = (day + 7 - wkst) % 7;
+            for (anchor, width, hour) in [
+                (format!("DTSTART;VALUE=DATE:202401{:02}", day + 1), 1, 0),
+                (format!("DTSTART:202401{:02}T090000Z", day + 1), 2, 0),
+                (format!("DTSTART:202401{:02}T170000Z", day + 1), 2, 1),
+            ] {
+                let rank = (offset * width + hour) as i32;
+                for pos in (-15..0).chain(1..=15) {
+                    let rule = format!("FREQ=WEEKLY;INTERVAL=2;WKST={name};BYDAY=SU,WE,MO,FR,TH,SA,TU,MO;BYHOUR=17,9,17;BYSETPOS={pos}");
+                    let text = format!("RRULE:{rule}\n{anchor}");
+                    let expected = pos == rank + 1 || pos == rank - (7 * width) as i32;
+                    match Schedule::parse(&text) {
+                        Ok(s) => {
+                            assert!(expected, "{text}");
+                            assert_eq!(s.rule().unwrap().source(), rule);
+                        }
+                        Err(Error::Invalid("DTSTART does not match rule")) => {
+                            assert!(!expected, "{text}")
+                        }
+                        other => panic!("{text} {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
