@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirteen core modules with
+The [Rust audit](../design/proof_audit.rs) compiles seventeen core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-87 named theorems and their dependencies through leanexport to con-ron
+118 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -16,6 +16,41 @@ for discovery. This check excludes the separate Anneal experiment.
 Both checkers consume definitions supplied by the same toolchain.
 
 Run `cargo test --locked` separately for the Rust implementation.
+
+## Proof boundaries for optimization
+
+The reference contract describes observable answers for a fixed input,
+profile and data versions. Keep the following obligations separate.
+
+* **Semantics.** Membership, strict successor, ranges, order and uniqueness
+  do not depend on how Rust stores or visits candidates. Preserve the
+  distinction between known empty, exhausted and errors at the API boundary.
+* **Algorithm.** Prove the search, rank calculation or cache represents
+  the required observations. [Optimization](../formal/Optimization.lean)
+  proves that agreement strictly after the cursor preserves the unique
+  next tick or absence of a later tick. This statement assumes resolved
+  predicates and does not decide the API's known-empty classification.
+* **Resources.** Prove termination and safe arithmetic for each algorithm.
+  Check the [work accounting contract](engine.md) separately. A new seek
+  may visit fewer periods and succeed where a scan ran out of work. That
+  is a visible difference at a fixed budget. Claim full equivalence only
+  if budget outcomes also agree. A transparent cache must preserve
+  observable outcomes, including errors, regardless of cache warmth.
+* **Implementation.** Bind the algorithm to captured Rust at small
+  function boundaries. Recheck affected MIR proofs when code or compiler
+  changes alter blocks, locals or calls. Keep those details out of the
+  reference definitions. A semantic change to a profile requires a
+  separate review of its mathematical contract.
+
+For a counted seek, skip_counted proves that a prefix with no observed
+hits can be replaced by its exact count of nonempty resolved groups.
+An excluded occurrence can still consume COUNT. An overlap can emit two
+instants while consuming one slot. seek_results preserves the entire
+ordered suffix after additions and exclusions, even if the skipped groups
+are out of instant order. The proof assumes successful resolution.
+An implementation must also preserve relevant DST errors, prove its
+rank and cutoff, and show how it obtains those facts without replay.
+The Rust grid shortcut and any future cache still need those proofs.
 
 ## What the proofs establish
 
