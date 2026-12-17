@@ -2900,3 +2900,86 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
         }
     }
 }
+
+#[test]
+fn repeated_label_consumes_one_count_across_page_boundaries() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: 0,
+        }];
+        let zone = Zone::new("Test", "repeat", width, &changes).unwrap();
+        let d = i64::from(width);
+        for local in [0, d - 1, 86399 - d, 86400 - d, 86401 - d] {
+            if local >= d {
+                continue;
+            }
+            let early = instant(local - i64::from(width));
+            let late = instant(local);
+            let tomorrow = instant(local + 86400);
+            let window = early..instant(local + 86401);
+            for count in [1, 2] {
+                let s = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT={count}",
+                    label(local)
+                ))
+                .unwrap();
+                let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+                // A wide backward shift can put the next midnight before the
+                // cutoff even though its selected time is too late.
+                let guard = 86400 - i64::from(width);
+                let work = 1 + usize::from(count == 2 && guard < local);
+                let one = Limits { items: 1, work };
+                assert_eq!(
+                    plan.between(
+                        window.clone(),
+                        Limits {
+                            items: 1,
+                            work: work - 1
+                        }
+                    ),
+                    Err(Error::BudgetExceeded)
+                );
+                let first = plan.between(window.clone(), one).unwrap();
+                assert_eq!(first.items, [early]);
+                assert_eq!(first.more, Some(early));
+                let cursor = first.more.unwrap();
+                assert_eq!(
+                    plan.resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items: 1,
+                            work: count - 1
+                        }
+                    ),
+                    Err(Error::BudgetExceeded)
+                );
+                let second = plan
+                    .resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items: 1,
+                            work: count,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(second.items, [late]);
+                assert_eq!(second.more, (count == 2).then_some(late));
+                let rest = plan
+                    .resume(
+                        window.clone(),
+                        late,
+                        Limits {
+                            items: 1,
+                            work: count,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(rest.items, if count == 2 { vec![tomorrow] } else { vec![] });
+                assert_eq!(rest.more, None);
+            }
+        }
+    }
+}

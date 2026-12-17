@@ -98,7 +98,11 @@ impl Rule {
     fn plain(&self) -> bool {
         cfg!(collector_ranked_model)
     }
-    fn product(&self, _: i64, _: (), p: period::Period) -> Option<Product> {
+    fn product(&self, _seed: i64, _: (), p: period::Period) -> Option<Product> {
+        #[cfg(collector_daily_fold)]
+        if matches!(self.freq, rule::Freq::Daily) {
+            return Some(Product(p.start + _seed % calendar::DAY));
+        }
         Some(Product(p.start))
     }
 }
@@ -157,6 +161,69 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    #[cfg(collector_daily_fold)]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn daily_fold_pair() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let two: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let at = 86400;
+        let seed = at + clock;
+        let first = Instant(seed - d);
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Daily,
+                interval: 1,
+                until: None,
+                count: Some(if two { 2 } else { 1 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = first..Instant(seed + 86401);
+        let limits = Limits { items: 1, work };
+        let answer = if resume {
+            plan.resume(window, first, limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = 1 + usize::from(two && (resume || clock + d > 86400));
+        if work < cost {
+            assert!(matches!(answer, Err(Error::BudgetExceeded)));
+            kani::cover!(two && !resume && work == 1, "extra midnight debit");
+        } else {
+            let page = answer.unwrap();
+            let hit = if resume { Instant(seed) } else { first };
+            let more = (!resume || two).then_some(hit);
+            assert!(page.items.0 == Some(hit) && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                two && !resume && clock + d == 86400 && work == 1,
+                "exact midnight cutoff"
+            );
+            kani::cover!(resume && two && work == 2, "second group lookahead");
+            kani::cover!(resume && !two && work == 1, "last image");
+        }
+    }
     #[cfg(all(
         collector_page_model,
         not(any(collector_ranked_model, collector_explicit_model))

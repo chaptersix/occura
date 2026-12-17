@@ -342,7 +342,7 @@ fn collector(harness: &str) -> std::process::Output {
     .unwrap();
     if matches!(
         harness,
-        "collector_ranked" | "collector_civil" | "ranked_suffix_page"
+        "collector_ranked" | "collector_civil" | "ranked_suffix_page" | "daily_fold_pair"
     ) {
         // Copy the complete Period, Grid, first_index and Grid impl verbatim.
         let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
@@ -373,7 +373,9 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .env(
             "RUSTFLAGS",
-            if harness == "ranked_suffix_page" {
+            if harness == "daily_fold_pair" {
+                "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model --cfg collector_daily_fold"
+            } else if harness == "ranked_suffix_page" {
                 "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model"
             } else if matches!(harness, "collector_ranked" | "collector_civil") {
                 "--edition=2021 --cfg collector_ranked_model"
@@ -399,6 +401,7 @@ fn collector(harness: &str) -> std::process::Output {
                     | "compile_explicit"
                     | "compile_fold"
                     | "zoned_page_error"
+                    | "daily_fold_pair"
             ) {
                 "cadical"
             } else {
@@ -816,6 +819,23 @@ fn zoned_page_error() {
             ("early cutoff", "SATISFIED"),
             ("resumed fold", "SATISFIED"),
             ("wide gap page", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn daily_fold_pair() {
+    verify(
+        collector("daily_fold_pair"),
+        &[
+            ("matches!(answer, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.0 == Some(hit)", "SUCCESS"),
+            ("page.more == more", "SUCCESS"),
+            ("extra midnight debit", "SATISFIED"),
+            ("exact midnight cutoff", "SATISFIED"),
+            ("second group lookahead", "SATISFIED"),
+            ("last image", "SATISFIED"),
         ],
     );
 }

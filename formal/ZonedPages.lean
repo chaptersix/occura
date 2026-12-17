@@ -293,4 +293,147 @@ theorem reject_fields (fold resume : Bool) (t d : Int) (pos : 0 < d) (small : d 
     rfl
   rw [ite_eq_right ready,ite_eq_right ready]
 
+/-- Midnight at t moves back from offset d to zero. The selected clock
+    is inside the fold. A single group produces both inverses. -/
+def pairContext (resume : Bool) (t d clock : Int) : Context :=
+  let x := t+clock
+  ⟨x,315537897600,d,x-d+(if resume then 1 else 0),x+86401,2,[],
+    fun upper l => civilCheck (Relevance.observe .skip .both (-2^63) upper t d 0 l)⟩
+
+theorem append_later (a b : Int) (lt : a < b) :
+    Collector.insert 2 [] [a] b = [a,b] := by
+  have pair : materialize [b] [a] [] = [a,b] := by
+    have l := materialize_strict [b] [a] []
+    have r : [a,b].Pairwise (· < ·) := by simp [lt]
+    apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) l r
+    apply (List.perm_ext_iff_of_nodup (l.imp (fun h => Int.ne_of_lt h))
+      (r.imp (fun h => Int.ne_of_lt h))).mpr
+    simp [materialize_exact]; grind
+  rw [Collector.insert,pair]
+  rfl
+
+theorem pair_work (resume two : Bool) (t d clock : Int) (w : Nat)
+    (low : d ≤ t) (small : d < 86400) (start : 0 ≤ clock) (inside : clock < d)
+    (high : t+clock+86401 < 315537897600) (tail : List Slot) :
+    let x := t+clock
+    let c := pairContext resume t d clock
+    let hits := if resume then (if two then [x,x+86400] else [x]) else [x-d,x]
+    let cost := if two ∧ (resume ∨ clock+d > 86400) then 2 else 1
+    loop c (⟨t,some x⟩ :: ⟨t+86400,some (x+86400)⟩ :: tail) (if two then 2 else 1) [] w =
+      if w < cost then .budget else .done hits := by
+  intro x c hits cost
+  have s : c.seed = x := rfl
+  have endAt : c.stop = x+86401 := rfl
+  have cap : c.cap = 2 := rfl
+  have exc : c.excluded = [] := rfl
+  have halt (kept : List Int) (work : Nat) : loop c tail 0 kept work = .done kept := by
+    cases tail <;> simp [loop]
+  have lt : x-d < x := by omega
+  have fold : c.observe (x+86401) x = .ok (true,[x-d,x]) := by
+    change civilCheck (Relevance.observe .skip .both (-2^63) (x+86401) t d 0 x) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,
+      show x-d < t by omega,show ¬ x < t by omega,show (-9223372036854775808:Int) ≤ x by omega,
+      show x-d < x+86401 by omega,show d ≤ x by omega,show 0 ≤ x by omega,
+      show x-d < 315537897600 by omega,show x < 315537897600 by omega]
+  have next : c.observe (x+86401) (x+86400) = .ok (true,[x+86400]) := by
+    change civilCheck (Relevance.observe .skip .both (-2^63) (x+86401) t d 0 (x+86400)) = _
+    simp [Relevance.observe,Relevance.needed,Relevance.envelope,Resolution.resolve,civilCheck,
+      show ¬ x+86400-d < t by omega,show ¬ x+86400 < t by omega,
+      show (-9223372036854775808:Int) ≤ x+86400 by omega,show 0 ≤ x+86400 by omega,
+      show x+86400 < x+86401 by omega,show x+86400 < 315537897600 by omega]
+  have first : Query.window c.lo (x+86401) (x-d) = !resume := by
+    change decide (x-d+(if resume then 1 else 0) ≤ x-d ∧ x-d < x+86401) = _
+    cases resume <;> simp <;> omega
+  have keep (u : Int) (h : x ≤ u) (k : u ≤ x+86400) : Query.window c.lo (x+86401) u = true := by
+    change decide (x-d+(if resume then 1 else 0) ≤ u ∧ u < x+86401) = _
+    simp; split <;> omega
+  have live (u : Int) (h : u ≤ x+86400) : active c (x+86401) u = true := by
+    simp [active,show c.civilStop = 315537897600 from rfl,show c.maxOffset = d from rfl]; omega
+  have guard : active c x (t+86400) = decide (clock+d > 86400) := by
+    apply Bool.eq_iff_iff.mpr
+    simp [active,show c.civilStop = 315537897600 from rfl,show c.maxOffset = d from rfl]; omega
+  have stop : active c x (x+86400) = false := by
+    simp [active,show c.maxOffset = d from rfl]; omega
+  have single (z : Int) : Collector.insert 2 [] [] z = [z] := by
+    simp [Collector.insert,materialize,distinct]
+  cases resume <;> cases two <;> by_cases wide : clock+d > 86400 <;>
+    match w with
+    | 0 | 1 | _+2 =>
+      simp [hits,cost,wide,loop,cutoff,s,endAt,cap,exc,fold,next,first,insertBatch,single,
+        append_later _ _ lt,append_later x (x+86400) (by omega),halt,stop,guard,
+        show min (x+86401) x = x by omega,show ¬ x+86400 < x by omega,
+        keep x (by omega) (by omega),keep (x+86400) (by omega) (by omega),
+        live t (by omega),live x (by omega),live (t+86400) (by omega),
+        live (x+86400) (by omega)] <;> try omega
+
+theorem pair_page (resume two : Bool) (t d clock : Int) (w : Nat)
+    (low : d ≤ t) (small : d < 86400) (start : 0 ≤ clock) (inside : clock < d)
+    (high : t+clock+86401 < 315537897600) (tail : List Slot) :
+    let x := t+clock
+    let c := pairContext resume t d clock
+    let cost := if two ∧ (resume ∨ clock+d > 86400) then 2 else 1
+    let hit := if resume then x else x-d
+    let result := loop c (⟨t,some x⟩ :: ⟨t+86400,some (x+86400)⟩ :: tail)
+      (if two then 2 else 1) [] w
+    if w < cost then result = .budget else ∃ hits, result = .done hits ∧
+      Query.finish 1 hits = ([hit], if !resume || two then some hit else none) := by
+  intro x c cost hit result
+  have eq : result = _ := pair_work resume two t d clock w low small start inside high tail
+  rw [eq]
+  by_cases short : w < cost
+  · rw [ite_eq_left short,ite_eq_left short]
+  rw [ite_eq_right short,ite_eq_right short]
+  refine ⟨_,rfl,?_⟩
+  cases resume <;> cases two <;> rfl
+
+/-- Derive the two guards and clock readings from full daily periods
+    rather than assuming a supplied prefix. -/
+theorem daily_prefix (base : Rule) (wk t clock : Int) (n : Nat) (enough : 2 ≤ n)
+    (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : 0 ≤ t) (midnight : t % 86400 = 0) (start : 0 ≤ clock) (small : clock < 86400)
+    (high : t+clock+86401 < 315537897600) :
+    ∃ tail, visits (Ranked.simple .daily wk) base 1 (List.range n) =
+      ⟨t,some base.seed⟩ :: ⟨t+86400,some (base.seed+86400)⟩ :: tail := by
+  have splitAt := List.take_append_drop 2 (List.range n)
+  rw [List.take_range,Nat.min_eq_left enough] at splitAt
+  let s := Ranked.simple .daily wk
+  have days (i : Nat) : max 0 (bounds s base.seed 1 i).1 = t + i * 86400 := by
+    unfold bounds
+    cases Civil.civil (base.seed / 86400) with
+    | mk y date =>
+      obtain ⟨m,d⟩ := date
+      simp [s,Ranked.simple]
+      omega
+  have first := Ranked.slot_visits .daily wk 1 base (by decide) (by decide) positions
+    (by omega) (List.range 2) (by
+      intro i h
+      apply (Ranked.live _ _ (by decide : (0:Int) < Ranked.width .daily * 1) i).mpr
+      simp [Ranked.tick,Ranked.width]
+      have := List.mem_range.mp h
+      omega)
+  change visits s base 1 _ = Ranked.slots (fun i => max 0 (bounds s base.seed 1 i).1) _ _ _ at first
+  rw [← splitAt]
+  refine ⟨visits s base 1 ((List.range n).drop 2),?_⟩
+  change visits s base 1 (_ ++ _) = _
+  rw [visits,List.flatMap_append,← visits,first]
+  simp [Ranked.slots,days,Ranked.tick,Ranked.width,show List.range 2 = [0,1] by decide,visits]
+
+theorem daily_fold (base : Rule) (wk t d clock : Int) (resume two : Bool) (n w : Nat)
+    (enough : 2 ≤ n) (seed : base.seed = t+clock) (positions : base.positions = [])
+    (low : d ≤ t) (midnight : t % 86400 = 0) (small : d < 86400)
+    (start : 0 ≤ clock) (inside : clock < d) (high : t+clock+86401 < 315537897600) :
+    let c := pairContext resume t d clock
+    let cost := if two ∧ (resume ∨ clock+d > 86400) then 2 else 1
+    let hit := if resume then base.seed else base.seed-d
+    let ss := visits (Ranked.simple .daily wk) base 1 (List.range n)
+    let result := loop c ss (if two then 2 else 1) [] w
+    if w < cost then result = .budget else ∃ hits, result = .done hits ∧
+      Query.finish 1 hits = ([hit], if !resume || two then some hit else none) := by
+  intro c cost hit ss result
+  obtain ⟨tail,eq⟩ := daily_prefix base wk t clock n enough seed positions
+    (by omega) midnight start (by omega) high
+  unfold result ss hit
+  rw [eq,seed]
+  exact pair_page resume two t d clock w low small start inside high tail
+
 end Occura.ZonedPages

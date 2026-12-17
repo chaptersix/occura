@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 46 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-453 core theorems, 205 generated theorems and their dependencies through
+458 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -412,6 +412,37 @@ range and strict successors at the start and each emitted instant.
 Six civil endpoint cases include an invalid exclusion and cancellation
 of an invalid start. The Rust mapping check below covers the partition
 interface separately.
+
+### Repeated labels and daily page costs
+
+[ZonedPages.pair_page](../formal/ZonedPages.lean) derives a one-item page
+and cursor for a midnight offset change from d seconds to zero. The selected
+clock reading k satisfies 0 ≤ k < d < 86,400. Both inverses are emitted.
+The earlier instant has a cursor even with COUNT one. Resuming after that
+instant returns the later one. It has a cursor exactly when COUNT is two,
+because only one nominal label has consumed quota.
+
+The first page costs one visit except when COUNT is two and k + d > 86,400.
+In that case the next midnight passes the period guard and costs one more
+visit before its selected clock reading fails the cutoff. Equality stops
+before the extra debit. Resuming after the earlier instant costs one visit
+for COUNT one and two visits for COUNT two. The proof admits any suffix
+after the first two daily periods. `daily_prefix` derives the period starts
+and candidate ticks from the selector model. `daily_fold` composes this
+with the page result for any expansion of at least two days.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani daily_fold_pair -- --ignored
+```
+
+The [standalone harness](../design/collector.rs) uses the production grid,
+zone and query methods with a prebuilt floating plan and a transition at
+the start of civil day two. It varies the offset, clock, count, query
+mode and work budget. It supplies a singleton product at the inherited
+time of day and models the ordered set and output vector with two entries.
+The mapping to the proof is manual. [Native tests](../tests/audit.rs)
+start from parsed TZID schedules, use real collections and check the
+following day as well as the exact midnight guard boundary.
 
 ### Zoned pages and error precedence
 
