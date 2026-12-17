@@ -358,6 +358,10 @@ fn decimal_pair_and_field_entry() {
             "FieldYearUnit",
             "FieldMonth",
             "FieldOption",
+            "FieldCarry",
+            "FieldChain",
+            "FieldReturn",
+            "FieldUnit",
         ],
         &[
             "Occura.Decimal.decimalPair",
@@ -373,6 +377,7 @@ fn decimal_pair_and_field_entry() {
             "Occura.Field.badMonth",
             "Occura.Field.takeSome",
             "Occura.Field.monthSuccess",
+            "Occura.Field.localFields",
         ],
     );
 }

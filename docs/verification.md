@@ -343,9 +343,23 @@ through the third call and proves that a non-digit anywhere in the first
 six bytes forces the unique normal return None.
 [FieldOption](../formal/anneal/FieldOption.lean) checks the successful
 Try::branch contract at all seven call sites and connects the month result
-to the exact decoded value inside ControlFlow::Continue. This covers
-syntax only. The path from that branch through final field assembly, outer
-slice conversion, semantic validation and error mapping still need proofs.
+to the exact decoded value inside ControlFlow::Continue.
+
+[FieldCarry](../formal/anneal/FieldCarry.lean) proves each decoded byte is
+stored in its designated slot. [FieldChain](../formal/anneal/FieldChain.lean)
+checks transitions between calls and the remaining early returns.
+[FieldReturn](../formal/anneal/FieldReturn.lean) checks the final tuple
+and Some construction, including field order and normal return.
+[FieldUnit](../formal/anneal/FieldUnit.lean) composes these paths for every
+15-byte input. Its reference appends a fixed Z to reuse the lexical grammar
+in [BasicUTC](../formal/BasicUTC.lean). This tests the local date-time prefix
+without assigning a time zone. The only behavior is a normal return of
+the six decoded values on syntactic success or None on malformed input.
+
+This theorem covers syntax only. For example, month 99 decodes to 99.
+Outer slice conversion, semantic validation and public error mapping still
+need correspondence proofs.
+
 ### Days preceding a month
 
 [PrefixUnit.lean](../formal/anneal/PrefixUnit.lean) proves the unique normal
