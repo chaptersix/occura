@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-seven core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-eight core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-182 named theorems and their dependencies through leanexport to con-ron
+187 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -46,7 +46,7 @@ images, or a resolved inclusion. Exclusions take precedence.
 The audit checks that a finite scan produces exactly this set in strict
 order and that filtering yields the specified range, least successor or
 exhaustion. The proof allows nonmonotonic images and collisions. It assumes
-successful resolution and complete period inputs. Establishing a sufficient
+successful resolution and complete period inputs. Establishing a tighter query-specific
 horizon, validating the parser mapping, resolving errors, handling budgets
 and proving the Rust collector agrees remain separate obligations.
 
@@ -112,6 +112,13 @@ hours apart. It proves that using the first transition strictly after
 local time minus one day gives exactly the inverse of the full piecewise
 clock under literal matching. This assumes integer time without range
 errors. It does not certify Rust lookup, TZif parsing or IANA data.
+
+[Horizon](../formal/Horizon.lean) proves a finite upper bound on the
+number of periods for each frequency given a valid seed and positive
+interval. Every later period starts beyond year 9999, so extending the
+period list cannot change resolved results or invalidate exhaustion.
+These bounds establish mathematical completeness. A practical work
+budget and a smaller test or search horizon need its own justification.
 
 ## What we assume from dependencies
 

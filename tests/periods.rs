@@ -324,3 +324,48 @@ fn position_uses_complete_first_week_and_week_number_uses_week_year() {
         &["20110101T090000Z", "20111231T090000Z"],
     );
 }
+
+#[test]
+fn terminal_periods_exhaust_instead_of_crossing_the_civil_domain() {
+    let last = t("99991231T235959Z");
+    let before = t("99991231T235958Z");
+    for freq in [
+        "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    ] {
+        for interval in [1, 2147483647] {
+            let source = format!("DTSTART:{last}\nRRULE:FREQ={freq};INTERVAL={interval}");
+            let s = Schedule::parse(&source).unwrap();
+            let plan = s.compile().unwrap();
+            assert_eq!(plan.next(before, 1), Ok(Next::At(last)), "{source}");
+            assert_eq!(plan.matches(last, 1), Ok(true), "{source}");
+            assert_eq!(plan.next(last, 0), Ok(Next::Exhausted), "{source}");
+
+            let source = format!("DTSTART:{before}\nRRULE:FREQ={freq};INTERVAL={interval}");
+            let s = Schedule::parse(&source).unwrap();
+            let plan = s.compile().unwrap();
+            let expected = if freq == "SECONDLY" && interval == 1 {
+                Next::At(last)
+            } else {
+                Next::Exhausted
+            };
+            assert_eq!(plan.next(before, 2), Ok(expected), "{source}");
+        }
+    }
+}
+
+#[test]
+fn weekly_periods_clip_to_representable_dates_before_positioning() {
+    // Year one begins on Monday. The preceding Sunday cannot occupy a
+    // position in the first representable week.
+    check(
+        "00010101T090000Z",
+        "FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO;BYSETPOS=1;COUNT=3",
+        &["00010101T090000Z", "00010107T090000Z", "00010114T090000Z"],
+    );
+    // Year 9999 ends on Friday, so a later Sunday is also unavailable.
+    check(
+        "99991226T090000Z",
+        "FREQ=WEEKLY;WKST=MO;BYDAY=FR,SU;BYSETPOS=-1",
+        &["99991226T090000Z", "99991231T090000Z"],
+    );
+}

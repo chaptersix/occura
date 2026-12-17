@@ -25,6 +25,8 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   nine BY selectors are supported within the [documented subset](conformance.md).
   COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
   Default to Monday week start. Skip invalid Gregorian dates.
+  Only representable dates participate in BYSETPOS, including partial
+  weeks at years 0001 and 9999. Apply DTSTART and UNTIL after positioning.
 * Floating DATE-TIME uses YYYYMMDDTHHMMSS. DATE uses an explicit VALUE=DATE
   parameter and YYYYMMDD. Inspect Schedule::basis before compiling.
   Pass a projection zone to compile_in for either form. DATE projects to
