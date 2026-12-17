@@ -160,6 +160,24 @@ fn query_points() {
 
 #[test]
 #[ignore = "requires Kani 0.68.0"]
+fn collector_gap() {
+    verify(
+        collector("collector_gap"),
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("skip preserves quota", "SATISFIED"),
+            ("gap hidden at equality", "SATISFIED"),
+            ("budget before missing time", "SATISFIED"),
+            ("funded missing time", "SATISFIED"),
+            ("backward displacement", "SATISFIED"),
+            ("shift to later instant", "SATISFIED"),
+            ("snap to transition", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
 fn collector_points() {
     verify(
         collector("collector_points"),

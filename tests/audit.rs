@@ -1272,3 +1272,70 @@ fn interleaved_fold_successors_charge_per_local_group() {
         }
     }
 }
+
+#[test]
+fn gap_count_two_distinguishes_skips_duplicates_and_reordering() {
+    // At 00:00 UTC, local time jumps to 01:00. The second nominal
+    // tick is 00:15, with backward image -2700 and forward image 900.
+    let changes = [Transition {
+        at: instant(0),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "1", 0, &changes).unwrap();
+    for step in [2700, 3600, 4500] {
+        let seed = 900 - step;
+        let source = format!(
+            "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={step};COUNT=2",
+            label(seed)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        for (gap, second) in [
+            (Gap::Skip, Some(step - 2700)),
+            (Gap::ShiftBackward, Some(-2700)),
+            (Gap::ShiftForward, Some(900)),
+            (Gap::Transition, Some(0)),
+            (Gap::Error, None),
+        ] {
+            let plan = schedule
+                .compile_in(
+                    zone,
+                    Policy {
+                        gap,
+                        overlap: Overlap::Both,
+                    },
+                )
+                .unwrap();
+            for cursor in [-3601, -2701, -2700, seed, 0, 900, 1800] {
+                let (work, expected) = if cursor < seed && step >= 3600 {
+                    // The entire image envelope starts at or after the retained seed.
+                    (1, Ok(Next::At(instant(seed))))
+                } else if let Some(t) = second {
+                    let cost = if gap == Gap::Skip && cursor >= seed {
+                        3
+                    } else {
+                        2
+                    };
+                    let next = [seed, t]
+                        .into_iter()
+                        .filter(|x| *x > cursor)
+                        .min()
+                        .map_or(Next::Exhausted, |x| Next::At(instant(x)));
+                    (cost, Ok(next))
+                } else {
+                    (2, Err(Error::MissingTime))
+                };
+                assert_eq!(
+                    plan.next(instant(cursor), work - 1),
+                    Err(Error::BudgetExceeded),
+                    "{gap:?} {step} {cursor}"
+                );
+                assert_eq!(
+                    plan.next(instant(cursor), work),
+                    expected,
+                    "{gap:?} {step} {cursor}"
+                );
+            }
+            assert_eq!(plan.next(t("99991231T235959Z"), 0), Ok(Next::Exhausted));
+        }
+    }
+}

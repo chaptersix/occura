@@ -88,4 +88,48 @@ theorem interior :
   refine ⟨rfl,rfl,?_⟩
   simp
 
+/-- A valid seed, one nonexistent label and the first supplied label
+    after a forward jump. COUNT two is applied before deduplication. -/
+def gapPair (g : Gap) (t old new a x b : Int) : Result :=
+  match g with
+  | .skip => .ok [a-old,b-new]
+  | .forward => .ok [a-old,x-old]
+  | .backward => .ok [a-old,x-new]
+  | .boundary => .ok [a-old,t]
+  | .reject => .error .missing
+
+theorem gap_count (g : Gap) (t old new a x b : Int)
+    (seed : a < t+old) (left : t+old ≤ x) (right : x < t+new)
+    (later : t+new ≤ b) :
+    collect (resolve g .both t old new) [a,x,b] 2 = gapPair g t old new a x b := by
+  have first : resolve g .both t old new a = .ok [a-old] := by
+    simp [resolve, show a-old < t by omega, show a-new < t by omega]
+  rw [collect,first]
+  cases g <;> simp [collect,gapPair,resolve,show ¬ x-old < t by omega,
+    show x-new < t by omega,show ¬ b-old < t by omega,show ¬ b-new < t by omega]
+
+/-- The counted observer sees history. A retained seed hides a missing
+    time precisely when even the backward shift cannot improve it. -/
+theorem gap_cutoff (t old new a x cursor lower upper : Int)
+    (left : t+old ≤ x) (right : x < t+new)
+    (low : lower ≤ x-old) (high : x-new < upper) :
+    observe .reject .both lower (if cursor < a-old then a-old else upper) t old new x =
+      .error .missing ↔ ¬ (cursor < a-old ∧ a-old ≤ x-new) := by
+  rw [error_iff]
+  simp [resolve,needed,envelope,show ¬ x-old < t by omega,show x-new < t by omega,low]
+  split <;> omega
+
+/-- A backward adjustment can precede or duplicate the first hit. -/
+def pairNext (a b cursor : Int) : Option Int :=
+  if cursor < a ∧ (b ≤ cursor ∨ a ≤ b) then some a
+  else if cursor < b then some b else none
+
+theorem pair_successor (a b cursor : Int) :
+    Optimization.answers (fun u => u ∈ [a,b]) cursor (pairNext a b cursor) := by
+  unfold pairNext
+  split
+  · simp [Optimization.answers,IsNext]
+    grind
+  split <;> simp [Optimization.answers, IsNext, Exhausted] <;> grind
+
 end Occura.Relevance

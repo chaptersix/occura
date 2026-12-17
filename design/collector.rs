@@ -116,7 +116,7 @@ mod rule {
 struct Rule {
     until: Option<rule::Until>,
     count: Option<u32>,
-    ticks: [i64; 2],
+    ticks: [i64; 3],
 }
 impl Rule {
     fn plain(&self) -> bool {
@@ -136,7 +136,7 @@ mod period {
     pub struct Period {
         pub start: i64,
     }
-    pub struct Grid([i64; 2]);
+    pub struct Grid([i64; 3]);
     impl Grid {
         pub fn new(rule: &super::Rule, _: i64) -> Self {
             Self(rule.ticks)
@@ -151,7 +151,10 @@ mod period {
             0
         }
         pub fn period(&self, i: i64) -> Option<Period> {
-            self.0.get(i as usize).map(|&start| Period { start })
+            self.0
+                .get(i as usize)
+                .filter(|&&t| t < super::calendar::END)
+                .map(|&start| Period { start })
         }
     }
 }
@@ -171,7 +174,7 @@ mod query {
             rule: Some(super::Rule {
                 until: None,
                 count: Some(count),
-                ticks: [a, b],
+                ticks: [a, b, super::calendar::END],
             }),
             additions: Vec::new(),
             exceptions: Vec::new(),
@@ -279,7 +282,7 @@ mod query {
             rule: Some(super::Rule {
                 until: None,
                 count: Some(count),
-                ticks: [a, b],
+                ticks: [a, b, super::calendar::END],
             }),
             additions: Vec::new(),
             exceptions: Vec::new(),
@@ -326,5 +329,127 @@ mod query {
         );
         kani::cover!(count == 2 && after == a && work == 2, "later fold image");
         kani::cover!(count == 2 && after == b && work == 1, "hidden groups debit");
+    }
+
+    // One valid start, one nonexistent label, one valid successor.
+    // COUNT=2. Only Skip should reach the third period.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_gap() {
+        use super::resolution::{Gap, Overlap};
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let a: i64 = kani::any();
+        let missing: i64 = kani::any();
+        let b: i64 = kani::any();
+        let after: i64 = kani::any();
+        kani::assume((1..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume(0 <= a && a < at && at <= missing && missing < at + delta);
+        kani::assume(at + delta <= b && b < END && (0..END).contains(&after));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: width,
+        }];
+        let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let gap = match kani::any::<u8>() {
+            0 => Gap::Skip,
+            1 => Gap::ShiftForward,
+            2 => Gap::ShiftBackward,
+            3 => Gap::Transition,
+            _ => Gap::Error,
+        };
+        let s = Schedule {
+            basis: Basis::Zoned(String::from("test")),
+            start: Some(a),
+            rule: Some(super::Rule {
+                until: None,
+                count: Some(2),
+                ticks: [a, missing, b],
+            }),
+            additions: Vec::new(),
+            exceptions: Vec::new(),
+        };
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: Policy {
+                gap,
+                overlap: Overlap::Both,
+            },
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let work: usize = kani::any();
+        let empty = after == END - 1;
+        let hidden = after < a && a <= missing - delta;
+        let cost = if empty {
+            0
+        } else if hidden {
+            1
+        } else if gap == Gap::Skip && after >= a {
+            3
+        } else {
+            2
+        };
+        let expected = if work < cost {
+            Err(Error::BudgetExceeded)
+        } else if empty {
+            Ok(Next::Exhausted)
+        } else if hidden {
+            Ok(Next::At(Instant(a)))
+        } else if gap == Gap::Error {
+            Err(Error::MissingTime)
+        } else {
+            let second = match gap {
+                Gap::Skip => b - delta,
+                Gap::ShiftForward => missing,
+                Gap::ShiftBackward => missing - delta,
+                Gap::Transition => at,
+                Gap::Error => unreachable!(),
+            };
+            let best = if after < a && (second <= after || a <= second) {
+                Some(a)
+            } else if after < second {
+                Some(second)
+            } else {
+                None
+            };
+            Ok(best.map_or(Next::Exhausted, |t| Next::At(Instant(t))))
+        };
+        let actual = p.next(Instant(after), work);
+        assert!(actual == expected);
+        kani::cover!(
+            gap == Gap::Skip && after == a && work == 3,
+            "skip preserves quota"
+        );
+        kani::cover!(
+            gap == Gap::Error && after < a && a == missing - delta && work == 1,
+            "gap hidden at equality"
+        );
+        kani::cover!(
+            gap == Gap::Error && after == a && work == 1,
+            "budget before missing time"
+        );
+        kani::cover!(
+            gap == Gap::Error && after == a && work == 2,
+            "funded missing time"
+        );
+        kani::cover!(
+            gap == Gap::ShiftBackward
+                && after < missing - delta
+                && missing - delta < a
+                && work == 2,
+            "backward displacement"
+        );
+        kani::cover!(
+            gap == Gap::ShiftForward && after == a && work == 2,
+            "shift to later instant"
+        );
+        kani::cover!(
+            gap == Gap::Transition && after == a && work == 2,
+            "snap to transition"
+        );
     }
 }

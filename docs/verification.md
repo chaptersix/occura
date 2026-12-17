@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-345 named theorems and their dependencies through leanexport to con-ron
+348 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -199,7 +199,25 @@ final offset and adds the expected work threshold. The
 [native test](../tests/audit.rs) checks both exact and insufficient
 budgets with parsed SECONDLY rules at four overlap widths.
 
-Both checks trust the supplied grid, a two-element
+`collector_gap` checks strict next for three supplied singleton periods
+with COUNT two. The offset increases from zero by 1 to 86,399 seconds.
+A valid seed precedes one nonexistent label and a valid final label.
+The transition is far enough from both civil limits for either shift.
+The check varies all five gap policies, every representable cursor and
+every 64-bit work budget. A skip leaves quota for the last period.
+A shifted duplicate still uses quota. A backward shift may displace
+the retained seed. The error policy can fail even for a gap before the
+cursor, since COUNT requires history. The final civil cursor bypasses
+collection. Seven witnesses exercise these policy and debit decisions.
+
+[Relevance](../formal/Relevance.lean) proves the two counted images
+or error for arbitrary offsets, the rejection cutoff at a retained seed,
+and the strict successor of an unordered pair. The Rust oracle manually
+combines these laws with the budget threshold. The
+[native test](../tests/audit.rs) uses parsed rules with three interval
+lengths and checks both sides of the budget threshold for every policy.
+
+The three checks trust the supplied grid, a two-element
 ordered set model (including transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
 Parsing, compilation, general period generation, longer streams, general zones,
