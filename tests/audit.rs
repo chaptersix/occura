@@ -4001,3 +4001,40 @@ fn maximum_count_and_work_on_filtered_candidates() {
         }
     }
 }
+
+#[test]
+fn ranked_seek_beyond_maximum_count_charges_only_surviving_additions() {
+    let seed = t("00010101T000000Z");
+    let count = i64::from(i32::MAX);
+    for (freq, width) in [("SECONDLY", 1), ("MINUTELY", 60)] {
+        let at = |rank: i64| instant(seed.unix_seconds() + width * rank);
+        let last = at(count - 1);
+        let far = at(1_i64 << 32);
+        let end = at((1_i64 << 32) + 1);
+        let source = format!(
+            "DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count}\nRDATE:{far},{far},{}\nEXDATE:{}",
+            at(count),
+            at(count)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |lo, work| plan.between(lo..end, Limits { items: 1, work });
+        assert_eq!(page(last, 1), Err(Error::BudgetExceeded));
+        let first = page(last, 2).unwrap();
+        assert_eq!(first.items, [last]);
+        let suffix = Page {
+            items: vec![far],
+            more: None,
+        };
+        for lo in [at(count), far] {
+            assert_eq!(page(lo, 0), Err(Error::BudgetExceeded));
+            assert_eq!(page(lo, 1).unwrap(), suffix);
+        }
+        assert_eq!(
+            plan.resume(last..end, first.more.unwrap(), Limits { items: 1, work: 1 })
+                .unwrap(),
+            suffix
+        );
+        assert_eq!(plan.next(far, 0), Ok(Next::Exhausted));
+    }
+}

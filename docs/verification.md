@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 78 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 79 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-699 core theorems, 921 generated theorems and their dependencies through
+704 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1747,6 +1747,22 @@ The [Rust regression](../tests/audit.rs)
 COUNT and an unbounded rule with an exclusion and addition. These results
 leave compiled arithmetic correspondence, period and product indices,
 and the separate ranked initialization outside this counter proof.
+
+[RankedCounters](../formal/RankedCounters.lean) handles plain fixed UTC
+rules. For an inclusive lower bound from zero through the civil horizon,
+the initial consumed count is the seek rank, at most 315,537,897,600.
+It can exceed COUNT. The checked nested loops compare the rank directly
+with the limit and agree with the model that subtracts rank from quota
+with saturation at zero. Each ranked slot supplies a singleton or empty
+period. The proof assumes this slot construction and the modeled grid.
+
+`parsed` connects the checked result to the parsed reference and its
+work threshold. `past_count` proves that at or beyond COUNT only the
+preloaded dates consume work. The [native test](../tests/audit.rs)
+`ranked_seek_beyond_maximum_count_charges_only_surviving_additions`
+checks SECONDLY and MINUTELY at the final counted hit, rank 2,147,483,647
+and rank 2³² with duplicate and excluded additions. Correspondence to
+the compiled collector and its product iteration remains open.
 
 For resolved explicit dates, `extras_exact` proves that compiling a distinct
 set with exclusions before restricting its range gives the same capped

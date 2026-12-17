@@ -781,6 +781,7 @@ fn check_proofs() {
         "ZonedWindow",
         "CollectorLoop",
         "CollectorCounters",
+        "RankedCounters",
         "RankedCertificate",
         "CollisionReplay",
         "CollisionCertificate",
@@ -829,7 +830,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1620);
+    assert!(expected.len() >= 1625);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
