@@ -51,12 +51,21 @@ fn check(r: Rule, seed: NaiveDateTime, end: NaiveDateTime, text: &str) {
     let schedule = Schedule::parse(&source).unwrap();
     let plan = schedule.compile().unwrap();
     let window = instant(seed)..instant(end + chrono::TimeDelta::seconds(1));
+    compare(&plan, window, &expected, &source);
+}
+
+fn compare(
+    plan: &occura::recurrence::Plan<'_>,
+    window: std::ops::Range<Instant>,
+    expected: &[Instant],
+    source: &str,
+) {
     let limits = Limits {
         items: 3,
         work: 10000,
     };
     let mut page = plan.between(window.clone(), limits).unwrap();
-    let mut remaining = expected.as_slice();
+    let mut remaining = expected;
     loop {
         let (items, tail) = remaining.split_at(remaining.len().min(limits.items));
         assert_eq!(page.items, items, "{source}");
@@ -160,4 +169,176 @@ fn complete_periods_all_frequencies() {
         at(2035, 1, 1),
         "FREQ=YEARLY;BYMONTH=1,12;BYYEARDAY=1,-1;BYWEEKNO=1,-1",
     );
+}
+
+mod projection;
+use projection::{Bound, Clock, Fold, Gap, Problem};
+
+#[test]
+fn oracle_counts_nominal_groups_and_clips_utc_branches() {
+    let clock = Clock {
+        initial: 0,
+        changes: vec![(0, 1800), (200000, 0)],
+        gap: Gap::Skip,
+        fold: Fold::Both,
+    };
+    let times = [-1, 900, 200900, 202000];
+    assert_eq!(
+        clock.expand(&times, Bound::Count(2), &[202000], &[200900]),
+        Ok(vec![-1, 202000])
+    );
+    assert_eq!(
+        clock.expand(&times, Bound::Utc(199100), &[], &[]),
+        Ok(vec![-1, 199100])
+    );
+    assert_eq!(
+        clock.expand(&times, Bound::Civil(200900), &[], &[]),
+        Ok(vec![-1, 199100, 200900])
+    );
+    assert_eq!(
+        clock.expand(&times, Bound::Count(4), &[], &[]),
+        Err(Problem::Incomplete)
+    );
+    let strict = Clock {
+        gap: Gap::Reject,
+        fold: Fold::Reject,
+        ..clock
+    };
+    assert_eq!(
+        strict.expand(&times, Bound::Count(1), &[], &[]),
+        Ok(vec![-1])
+    );
+    assert_eq!(strict.resolve(900), Err(Problem::Missing));
+    assert_eq!(strict.resolve(200900), Err(Problem::Repeated));
+}
+
+#[test]
+fn daily_transitions_all_local_bases() {
+    use occura::recurrence::{Gap as G, Overlap as F, Policy, Transition, Zone};
+    const DAY: i64 = 86400;
+    let instant = |s| Instant::from_unix(s).unwrap();
+    let civil = |s| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
+    let locals: Vec<_> = Rule::new(Daily)
+        .enumerate(civil(-DAY), civil(8 * DAY), 10)
+        .unwrap()
+        .into_iter()
+        .map(|x| x.and_utc().timestamp())
+        .collect();
+    for width in [1800, 3600, 7200] {
+        let changes = [
+            Transition {
+                at: instant(0),
+                offset: width,
+            },
+            Transition {
+                at: instant(3 * DAY),
+                offset: 0,
+            },
+        ];
+        let zone = Zone::new("Test", "1", 0, &changes).unwrap();
+        for (gap, g) in [
+            (Gap::Skip, G::Skip),
+            (Gap::Forward, G::ShiftForward),
+            (Gap::Backward, G::ShiftBackward),
+            (Gap::Boundary, G::Transition),
+        ] {
+            for (fold, f) in [
+                (Fold::Earlier, F::Earlier),
+                (Fold::Later, F::Later),
+                (Fold::Both, F::Both),
+                (Fold::Skip, F::Skip),
+            ] {
+                let clock = Clock {
+                    initial: 0,
+                    changes: vec![(0, width.into()), (3 * DAY, 0)],
+                    gap,
+                    fold,
+                };
+                for basis in [";TZID=Test", "", ";VALUE=DATE"] {
+                    let stamp = |s| {
+                        civil(s)
+                            .format(if basis == ";VALUE=DATE" {
+                                "%Y%m%d"
+                            } else {
+                                "%Y%m%dT%H%M%S"
+                            })
+                            .to_string()
+                    };
+                    let until = if basis == ";TZID=Test" {
+                        (
+                            Bound::Utc(3 * DAY - 1),
+                            "UNTIL=19700103T235959Z".to_string(),
+                        )
+                    } else {
+                        (Bound::Civil(3 * DAY), format!("UNTIL={}", stamp(3 * DAY)))
+                    };
+                    for (bound, text) in [(Bound::Count(5), "COUNT=5".to_string()), until] {
+                        let source=format!(
+                            "DTSTART{basis}:{}\nRRULE:FREQ=DAILY;{text}\nRDATE{basis}:{},{}\nEXDATE{basis}:{}",
+                            stamp(-DAY),stamp(7*DAY),stamp(7*DAY),stamp(DAY));
+                        let expected: Vec<_> = clock
+                            .expand(&locals, bound, &[7 * DAY, 7 * DAY], &[DAY])
+                            .unwrap()
+                            .into_iter()
+                            .map(instant)
+                            .collect();
+                        let schedule = Schedule::parse(&source).unwrap();
+                        let plan = schedule
+                            .compile_in(zone, Policy { gap: g, overlap: f })
+                            .unwrap();
+                        compare(
+                            &plan,
+                            instant(-2 * DAY)..instant(9 * DAY),
+                            &expected,
+                            &source,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_dates_reject_missing_and_repeated_times() {
+    use occura::recurrence::{Error, Gap as G, Overlap, Policy, Transition, Zone};
+    let instant = |s| Instant::from_unix(s).unwrap();
+    let clock = Clock {
+        initial: 0,
+        changes: vec![(0, 1800), (259200, 0)],
+        gap: Gap::Reject,
+        fold: Fold::Reject,
+    };
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(259200),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "1", 0, &changes).unwrap();
+    for (local, stamp) in [(900, "19700101T001500"), (260100, "19700104T001500")] {
+        let expected = match clock.resolve(local).unwrap_err() {
+            Problem::Missing => Error::MissingTime,
+            Problem::Repeated => Error::RepeatedTime,
+            Problem::Incomplete => unreachable!(),
+        };
+        for key in ["RDATE", "EXDATE"] {
+            let source = format!("DTSTART;TZID=Test:19691231T000000\n{key};TZID=Test:{stamp}");
+            let schedule = Schedule::parse(&source).unwrap();
+            let err = schedule
+                .compile_in(
+                    zone,
+                    Policy {
+                        gap: G::Error,
+                        overlap: Overlap::Error,
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(err, expected, "{source}");
+        }
+    }
 }

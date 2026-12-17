@@ -37,8 +37,17 @@ the inclusive civil horizon only after positioning. A period limit error
 means the reference result is incomplete. [reference.rs](../design/reference.rs)
 compares synchronized UTC fixtures across all seven frequencies with
 public range, continuation, membership and successor queries. These tests
-use bounded dates and small products. They do not validate parsing,
-timezone resolution, error precedence or all legal selector combinations.
+use bounded dates and small products.
+
+[projection.rs](../design/projection.rs) inverts synthetic clocks by
+checking every UTC segment. It counts surviving nominal groups, applies
+UTC bounds per branch or local bounds before projection, resolves RDATE
+and EXDATE independently and sorts the resulting instants. Daily tests
+exercise 288 combinations of local time basis, transition width, successful
+policy pair and bound. Explicit dates also test rejection at compilation.
+These checks assume validated inputs, isolated transitions and a sufficient
+civil horizon. They do not cover arbitrary TZif data, query-specific error
+precedence or every combination of selectors.
 
 [model.rs](../design/model.rs) generates complete UTC result sets from a
 12-byte input using Chrono dates. It advances weeks, months and years,
