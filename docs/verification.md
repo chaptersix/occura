@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-531 core theorems, 785 generated theorems and their dependencies through
+533 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -180,6 +180,36 @@ assumes 365 or 366 days and in-range January and candidate indices.
 The native range test enumerates the
 first Saturday, last Friday, 53rd Sunday and 53rd Monday from the end
 over 400 years, both annually and within January, February and December.
+
+### Date selector lookups
+
+For one civil date, `DateSelection.observed` proves that five emptiness
+flags and ten membership answers suffice for any validated list lengths.
+There is one month lookup, two signed lookups each for year day, week
+and month day, and three weekday probes (plain, forward and backward).
+`interchangeable` proves that equal answers at a fixed frequency preserve
+the decision for that candidate and seed. Emptiness matters even on a
+miss because an omitted list can enable inheritance. The answers must
+be recomputed for each date.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani date_probes -- --ignored
+cargo test --locked --lib date_probe_equivalence
+```
+
+The [Kani harness](../design/date_probes.rs) compiles the extracted
+`RRule::selects` body against symbolic membership tables. It checks all
+seven frequencies, independent flags and answers, and rejects unexpected
+lookup keys. Synthetic labels encode the January weekday, year and month
+lengths, year offset and positive and negative week ranks for 52- or
+53-week years. The anchor preserves only weekday and month/day equality.
+This checks control flow and probe selection under those substitutions.
+Source extraction, the calendar encoding and translation of the expected
+predicate to Lean are trusted. It assumes sorted lists and standard
+membership contracts. Equivalence to the compiled function with real
+dates and vectors is open. The native test compares six parsed rules
+with reduced lists on every date in years 1–28, keeping one nonmatching
+entry when a nonempty list misses every probe.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions

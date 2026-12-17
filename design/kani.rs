@@ -1215,3 +1215,48 @@ fn year_ordinal_scope() {
         ],
     );
 }
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn date_probes() {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = root.join("target/date_probes");
+    std::fs::create_dir_all(&out).unwrap();
+    let source = include_str!("../src/recurrence/rule.rs");
+    let signature = "fn selects(&self, a: Date, b: Date) -> bool {";
+    let body = source
+        .split_once(signature)
+        .unwrap()
+        .1
+        .split_once("\n    }")
+        .unwrap()
+        .0;
+    std::fs::write(
+        out.join("selects.rs"),
+        format!("impl Rule {{ {signature}{body} }} }}"),
+    )
+    .unwrap();
+    std::fs::copy(root.join("date_probes.rs"), out.join("date_probes.rs")).unwrap();
+    let run = Command::new("kani")
+        .current_dir(out)
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "date_probes.rs",
+            "--harness",
+            "date_probes",
+            "--solver",
+            "cadical",
+        ])
+        .output()
+        .unwrap();
+    verify(
+        run,
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("last annual probe", "SATISFIED"),
+            ("inherited weekday veto", "SATISFIED"),
+            ("negative day intersection", "SATISFIED"),
+        ],
+    );
+}

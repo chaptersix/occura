@@ -1087,3 +1087,56 @@ fn numbered_week_selection_over_representatives() {
         }
     }
 }
+
+#[test]
+fn date_probe_equivalence() {
+    use super::calendar::date;
+
+    // Preserve one nonmatching entry on a miss. Clearing the list would
+    // change an explicit restriction into an omitted selector.
+    fn reduce<T: Copy + PartialEq>(list: &mut Vec<T>, keys: &[T]) {
+        if let Some(&first) = list.first() {
+            list.retain(|item| keys.contains(item));
+            if list.is_empty() {
+                list.push(first);
+            }
+        }
+    }
+
+    let anchor = date(jan(1999) + 31);
+    for source in [
+        "FREQ=YEARLY;BYDAY=MO,1SA,-1SU,53MO,-53FR;BYYEARDAY=1,2,3,60,365,-1,-2,-3,-366",
+        "FREQ=YEARLY;BYMONTH=1,2,3,12;BYDAY=2TH,-5SU,5MO,FR,-1SA;BYMONTHDAY=-31,-3,-2,-1,1,2,3,29,30,31",
+        "FREQ=YEARLY;BYWEEKNO=1,2,52,53,-1,-2,-52,-53;WKST=WE",
+        "FREQ=YEARLY;BYWEEKNO=1,2,52,53,-1,-2,-52,-53;BYDAY=TU,TH,SU",
+        "FREQ=MONTHLY;BYMONTH=1,2,3;BYDAY=1FR,5SA,-1SU",
+        "FREQ=WEEKLY;BYDAY=MO,FR,SA",
+    ] {
+        let rule = RRule::parse(source).unwrap();
+        let mut seen = [false; 2];
+        for day in jan(1)..jan(29) {
+            let b = date(day);
+            let mut reduced = rule.clone();
+            let d = b.d as i8;
+            let len = days_in_month(b.y, b.m).unwrap() as i8;
+            let first = day - jan(b.y);
+            let last = jan(b.y + 1) - 1 - day;
+            let (week, back) = week_numbers(rule.wkst, b.y, day);
+            let (l, u) = if rule.freq == Yearly && rule.months.is_empty() {
+                (first, last)
+            } else {
+                (i64::from(d - 1), i64::from(len - d))
+            };
+            let w = (day % 7) as i8;
+            reduce(&mut reduced.months, &[b.m as i8]);
+            reduce(&mut reduced.days, &[d, d - len - 1]);
+            reduce(&mut reduced.year_days, &[(first + 1) as i16, -(last as i16 + 1)]);
+            reduce(&mut reduced.weeks, &[week, back]);
+            reduce(&mut reduced.weekdays, &[(0, w), ((l / 7 + 1) as i8, w), (-((u / 7 + 1) as i8), w)]);
+            let hit = rule.selects(anchor, b);
+            seen[usize::from(hit)] = true;
+            assert_eq!(hit, reduced.selects(anchor, b), "{source} day {day}");
+        }
+        assert_eq!(seen, [true, true], "{source}");
+    }
+}

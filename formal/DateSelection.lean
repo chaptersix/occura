@@ -313,4 +313,71 @@ theorem numbered_reduction (r : Selectors) (freq : r.freq = .yearly)
       obtain ⟨om,od⟩ := od
       simp [freq,weeks,transfer,left,back,wd,len,seedDay]
 
+/-- Emptiness is observed separately from membership. Missing all keys
+    in a nonempty table must never enable an inherited default. -/
+structure Answers where
+  noMonth : Prop
+  noYearDay : Prop
+  noWeek : Prop
+  noMonthDay : Prop
+  noWeekday : Prop
+  month : Prop
+  yearFront : Prop
+  yearBack : Prop
+  weekFront : Prop
+  weekBack : Prop
+  monthFront : Prop
+  monthBack : Prop
+  plain : Prop
+  ordinalFront : Prop
+  ordinalBack : Prop
+
+def observe (r : Selectors) (day : Int) : Answers :=
+  let (y,m,d) := civil day
+  let z := WeekNumber.owner r.wkst y day
+  let w := Periods.start r.wkst day
+  let annual := r.freq = Frequency.yearly ∧ r.months = []
+  let left := if annual then day - jan y else (d : Int) - 1
+  let right := if annual then jan (y+1)-1-day else (length y m : Int) - d
+  ⟨r.months = [], r.yearDays = [], r.weeks = [], r.monthDays = [], r.weekdays = [],
+    m ∈ r.months, day - jan y + 1 ∈ r.yearDays, day - jan (y+1) ∈ r.yearDays,
+    (w - WeekNumber.first r.wkst z) / 7 + 1 ∈ r.weeks,
+    (w - WeekNumber.first r.wkst (z+1)) / 7 ∈ r.weeks,
+    (d : Int) ∈ r.monthDays, (d : Int) - length y m - 1 ∈ r.monthDays,
+    (0,weekday day) ∈ keys r, (left/7+1,weekday day) ∈ keys r,
+    (-(right/7+1),weekday day) ∈ keys r⟩
+
+open Classical in
+def accepts (q : Answers) (freq : Frequency) (seed day : Int) :=
+  let (_,m,d) := civil day
+  let (_,sm,sd) := civil seed
+  let inherited :=
+    if freq = Frequency.weekly ∨ (freq = Frequency.yearly ∧ ¬q.noWeek ∧ q.noMonthDay ∧ q.noYearDay)
+    then weekday seed = weekday day
+    else if (freq = Frequency.monthly ∨ freq = Frequency.yearly) ∧ q.noMonthDay ∧ q.noYearDay ∧ q.noWeek
+    then sd = d ∧ (freq = Frequency.monthly ∨ ¬q.noMonth ∨ sm = m)
+    else True
+  (q.noMonth ∨ q.month) ∧ (q.noYearDay ∨ q.yearFront ∨ q.yearBack) ∧
+    (q.noWeek ∨ q.weekFront ∨ q.weekBack) ∧ (q.noMonthDay ∨ q.monthFront ∨ q.monthBack) ∧
+    (if q.noWeekday then inherited else q.plain ∨ q.ordinalFront ∨ q.ordinalBack)
+
+theorem observed (r : Selectors) (ok : validKeys r) (seed day : Int)
+    (lo : 0 ≤ day) (hi : day < 3652059) :
+    accepts (observe r day) r.freq seed day ↔ dates r seed day := by
+  rw [← composition r ok seed day lo hi]
+  unfold accepts observe test
+  cases civil day with
+  | mk y date =>
+    obtain ⟨m,d⟩ := date
+    by_cases h : r.freq = Frequency.yearly ∧ r.months = [] <;>
+      simp only [dayTest,defaults,probes,pair,ne_eq,h,ite_true,ite_false,true_and]
+    all_goals cases civil seed with
+    | mk sy sd => obtain ⟨sm,sd⟩ := sd; rfl
+
+theorem interchangeable (r s : Selectors) (hr : validKeys r) (hs : validKeys s)
+    (seed day : Int) (lo : 0 ≤ day) (hi : day < 3652059)
+    (freq : r.freq = s.freq) (answers : observe r day = observe s day) :
+    dates r seed day ↔ dates s seed day := by
+  rw [← observed r hr seed day lo hi, ← observed s hs seed day lo hi, freq, answers]
+
 end Occura.DateSelection
