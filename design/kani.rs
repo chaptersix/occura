@@ -47,6 +47,22 @@ fn validated_offsets() {
             ("new.loop_invariant_step.1", "SUCCESS"),
             ("new.loop_invariant_base.2", "SUCCESS"),
             ("new.loop_invariant_step.2", "SUCCESS"),
+            ("assertion failed: seen == changes.len()", "SUCCESS"),
+            ("assertion failed: min == attained(low)", "SUCCESS"),
+            ("assertion failed: max == attained(high)", "SUCCESS"),
+            (
+                "assertion failed: min <= sample && sample <= max",
+                "SUCCESS",
+            ),
+            ("assertion failed: bad_offset", "SUCCESS"),
+            ("assertion failed: probe >= w || spaced", "SUCCESS"),
+            ("assertion failed: unordered", "SUCCESS"),
+            ("assertion failed: 0 < delta && delta < 172800", "SUCCESS"),
+            ("last entry is minimum", "SATISFIED"),
+            ("last entry is maximum", "SATISFIED"),
+            ("invalid final offset", "SATISFIED"),
+            ("duplicate transition", "SATISFIED"),
+            ("one second short", "SATISFIED"),
             (
                 "assertion failed: min <= offset && offset <= max",
                 "SUCCESS",
@@ -65,6 +81,16 @@ fn validated_offsets() {
 }
 
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
+    // Kani rewrites intermediate GOTO files in place. Serialize even
+    // separate test processes sharing this workspace.
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&directory).unwrap();
+    let lock = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(directory.join("kani.lock"))
+        .unwrap();
+    lock.lock().expect("lock Kani artifacts");
     let run = Command::new("cargo")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))

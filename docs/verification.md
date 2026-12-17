@@ -278,10 +278,13 @@ Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated
 for the two inductive safety checks on all supported lengths. The
 [runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
 both entry and preservation checks for each loop. An arbitrary probe
-tracks one offset and one adjacent pair. At the success path, the
-assertions check that the running bounds contain the initial offset and
-every transition offset, lie strictly inside ±24 hours, and that every
-adjacent pair is separated by at least 172,800 seconds. The harness uses
+tracks one offset and one adjacent pair. Before the offset rejection
+check, witnesses identify the initial offset or an actual transition for
+each bound. The bounds contain all offsets, so they are exact. The second
+loop checks that every earlier pair meets the spacing requirement and
+that an order or spacing rejection has a corresponding offending pair.
+On success the bounds lie strictly inside ±24 hours and all adjacent
+pairs are separated by at least 172,800 seconds. The harness uses
 nonempty identity strings and assumes civil Instant values at pair access.
 The loop contracts abstract iteration. Coverage in this abstraction is
 not a concrete witness for a complete traversal. The public boundary
@@ -291,9 +294,13 @@ Kani lacks a model for `slice::Windows`. In this verification configuration
 only, the second loop indexes adjacent slices over 0..len.saturating_sub(1).
 Trust includes this substitution, the Kani iterator models and the loop
 contract transformation. A scratch mutation accepting 172,799 seconds
-failed the second preservation check. Exact extrema, acceptance of all
-valid tables, diagnostic precedence and equivalence to the compiled
-production iterator remain open for arbitrary lengths.
+failed the second preservation check. Widening the minimum to include
+zero failed the first preservation check. All eight cover conditions
+were reached. These checks concern the running variables and branch
+conditions. Returned fields, exact error values and equivalence to the
+production iterator remain open for arbitrary lengths. The public
+[budget test](../tests/audit.rs) exercises both signs of the offset with
+the last entry supplying the new extremum.
 
 For explicit tables, `table_agreement` connects the indexed lookup model
 to captured policy dispatch and the independent local interval scan,

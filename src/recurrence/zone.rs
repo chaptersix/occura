@@ -40,23 +40,67 @@ impl<'a> Zone<'a> {
         let mut min = i64::from(initial);
         let mut max = min;
         // Kani tracks an arbitrary entry and pair through both passes.
-        // Independent of the probe, the constructor visits the entire slice.
+        // The arbitrary probe does not affect validation.
         #[cfg(all(kani, occura_loop))]
         let probe: usize = kani::any();
+        // Zero denotes the initial offset. Each other witness is one
+        // past the transition index where that bound was attained.
+        #[cfg(all(kani, occura_loop))]
+        let (mut seen, mut low, mut high) = (0usize, 0usize, 0usize);
         #[cfg(all(kani, occura_loop))]
         let sample = changes.get(probe).map_or(0, |c| i64::from(c.offset));
         #[cfg(all(kani, occura_loop))]
         let spaced = probe >= changes.len().saturating_sub(1)
             || changes[probe].at.0 as i128 + 172800 <= changes[probe + 1].at.0 as i128;
         #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
+            seen == kani::index && low <= seen && high <= seen &&
+            min == (if low == 0 { initial } else { changes[low - 1].offset }) as i64 &&
+            max == (if high == 0 { initial } else { changes[high - 1].offset }) as i64 &&
             min <= initial as i64 && initial as i64 <= max &&
             (probe >= kani::index || (min <= sample && sample <= max))
         ))]
         for t in changes {
+            #[cfg(all(kani, occura_loop))]
+            {
+                seen += 1;
+                if i64::from(t.offset) < min {
+                    low = seen;
+                }
+                if i64::from(t.offset) > max {
+                    high = seen;
+                }
+            }
             min = min.min(t.offset.into());
             max = max.max(t.offset.into());
         }
+        #[cfg(all(kani, occura_loop))]
+        {
+            assert!(seen == changes.len());
+            let attained = |i: usize| {
+                if i == 0 {
+                    i64::from(initial)
+                } else {
+                    i64::from(changes[i - 1].offset)
+                }
+            };
+            assert!(min == attained(low));
+            assert!(max == attained(high));
+            if probe < seen {
+                assert!(min <= sample && sample <= max);
+            }
+            kani::cover!(low == 65536, "last entry is minimum");
+            kani::cover!(high == 65536, "last entry is maximum");
+        }
         if min <= -DAY || max >= DAY {
+            #[cfg(all(kani, occura_loop))]
+            {
+                let bad_offset = min <= -86400 || max >= 86400;
+                assert!(bad_offset);
+                kani::cover!(
+                    seen == 65536 && low == seen && min <= -86400,
+                    "invalid final offset"
+                );
+            }
             return Err(Error::Unsupported("zone offset"));
         }
         // Kani 0.68 lacks a Windows model. Its indexed range supplies
@@ -72,13 +116,26 @@ impl<'a> Zone<'a> {
             #[cfg(all(kani, occura_loop))]
             let w = {
                 let pair = &changes[w..w + 2];
+                assert!(probe >= w || spaced);
                 kani::assume((0..END).contains(&pair[0].at.0) && (0..END).contains(&pair[1].at.0));
                 pair
             };
             if w[1].at <= w[0].at {
+                #[cfg(all(kani, occura_loop))]
+                {
+                    let unordered = w[1].at.0 <= w[0].at.0;
+                    assert!(unordered);
+                    kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
+                }
                 return Err(Error::Invalid("transition order"));
             }
             if w[1].at.0 - w[0].at.0 < 2 * DAY {
+                #[cfg(all(kani, occura_loop))]
+                {
+                    let delta = i128::from(w[1].at.0) - i128::from(w[0].at.0);
+                    assert!(0 < delta && delta < 172800);
+                    kani::cover!(delta == 172799, "one second short");
+                }
                 return Err(Error::Unsupported("closely spaced transitions"));
             }
         }

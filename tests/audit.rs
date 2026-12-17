@@ -935,3 +935,40 @@ fn zone_constructor_checks_the_last_pair_and_preserves_error_order() {
         Error::InputLimit
     );
 }
+
+#[test]
+fn final_offset_extremum_controls_the_exact_query_budget() {
+    let at = instant(65535 * 172800);
+    let target = instant(at.unix_seconds() + 86400);
+    for (old, new) in [(3601, 3600), (-3601, -3600)] {
+        let mut changes: Vec<_> = (0..65536)
+            .map(|i| Transition {
+                at: instant(i * 172800),
+                offset: old,
+            })
+            .collect();
+        changes.last_mut().unwrap().offset = new;
+        let zone = Zone::new("Test", "max", old, &changes).unwrap();
+        let schedule =
+            Schedule::parse("DTSTART;TZID=Test:19700105T120000\nRRULE:FREQ=SECONDLY").unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        // The candidate envelope spans two seconds. A spurious zero
+        // offset would widen either the seek or the stopping bound.
+        // Request lookahead so a first hit cannot tighten the cutoff.
+        let query = |work| {
+            plan.between(
+                target..instant(target.unix_seconds() + 1),
+                Limits { items: 1, work },
+            )
+        };
+        assert_eq!(query(1), Err(Error::BudgetExceeded));
+        assert_eq!(query(2).unwrap().items, vec![target]);
+        // matches can stop early when the first candidate is the hit.
+        let first = if new < old {
+            Ok(true)
+        } else {
+            Err(Error::BudgetExceeded)
+        };
+        assert_eq!(plan.matches(target, 1), first);
+    }
+}
