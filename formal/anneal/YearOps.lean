@@ -21,28 +21,6 @@ theorem divide (x d : Int) (hx : fits x) (hd : 0 < d) (small : d ≤ 400) :
   simp only [nz, nn, Bool.and_false, Bool.true_and, Bool.false_eq_true,
     ↓reduceIte, h, truncateScalar_signed_eq, BinOp.isUnchecked, BinOp.isOverflowing]
 
-
-theorem checked (x y z : Int) (hx : fits x) (hy : fits y) (hz : fits z)
-    (op : BinOp) (h : (op = .addWithOverflow ∧ z = x + y) ∨
-      (op = .subWithOverflow ∧ z = x - y)) :
-    evalBinOp op (val x) (val y) = .ok (.tuple [val z, .bool false]) := by
-  have flag := signed_overflow_flag_eq .i32 z
-  have bound : ¬ (z < -Int.ofNat (intWidthHalfModulus .i32) ∨ z ≥ Int.ofNat (intWidthHalfModulus .i32)) := by
-    change ¬ (z < -2147483648 ∨ z ≥ 2147483648)
-    unfold fits at hz
-    omega
-  rw [decide_eq_false bound] at flag
-  have h1 := decode x hx
-  have h2 := decode y hy
-  unfold val scalar
-  unfold scalar at h1 h2
-  rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;>
-    delta evalBinOp <;> dsimp only <;>
-    rw [ite_bool_false (by rfl), ite_bool_false (by rfl), h1, h2] <;>
-    delta evalArithOp <;> dsimp only <;>
-    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, truncateScalar_signed_eq,
-      BinOp.isUnchecked, BinOp.isOverflowing, Bool.and_false, flag]
-
 end
 end Occura.Mir
 

@@ -328,11 +328,24 @@ the unique normal return None for the entire local_fields helper,
 regardless of the other thirteen bytes. This includes the early return
 through Rust's question mark operator.
 
-The remaining paths from a successful first pair through the next six
-calls, the four-digit year calculation and final field assembly still
-need proofs. The outer slice conversion, semantic validation and error
-mapping also remain open.
+[FieldYear](../formal/anneal/FieldYear.lean) and
+[FieldYearLow](../formal/anneal/FieldYearLow.lean) check each possible
+decoded pair value from 0 through 99 separately, keeping the input bytes
+symbolic. [FieldYearCall](../formal/anneal/FieldYearCall.lean) connects
+the two calls and proves a malformed four-byte year always returns None.
+[FieldYearUnit](../formal/anneal/FieldYearUnit.lean) proves that with an
+accepted separator and four ASCII digits the captured Rust code stores
+exactly 100 times the first pair plus the second, without overflow. The
+lexical range is 0000 through 9999. Calendar validation rejects year zero.
 
+[FieldMonth](../formal/anneal/FieldMonth.lean) follows execution from entry
+through the third call and proves that a non-digit anywhere in the first
+six bytes forces the unique normal return None.
+[FieldOption](../formal/anneal/FieldOption.lean) checks the successful
+Try::branch contract at all seven call sites and connects the month result
+to the exact decoded value inside ControlFlow::Continue. This covers
+syntax only. The path from that branch through final field assembly, outer
+slice conversion, semantic validation and error mapping still need proofs.
 ### Days preceding a month
 
 [PrefixUnit.lean](../formal/anneal/PrefixUnit.lean) proves the unique normal

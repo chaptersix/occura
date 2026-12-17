@@ -351,6 +351,13 @@ fn decimal_pair_and_field_entry() {
             "FieldCall",
             "FieldLoad",
             "FieldCentury",
+            "Scalar",
+            "FieldYear",
+            "FieldYearCall",
+            "FieldYearLow",
+            "FieldYearUnit",
+            "FieldMonth",
+            "FieldOption",
         ],
         &[
             "Occura.Decimal.decimalPair",
@@ -359,6 +366,13 @@ fn decimal_pair_and_field_entry() {
             "Occura.Field.pairCall",
             "Occura.Field.firstPair",
             "Occura.Field.badCentury",
+            "Occura.Field.secondPair",
+            "Occura.Field.badYear",
+            "Occura.Field.yearValue",
+            "Occura.Field.thirdPair",
+            "Occura.Field.badMonth",
+            "Occura.Field.takeSome",
+            "Occura.Field.monthSuccess",
         ],
     );
 }
