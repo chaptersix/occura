@@ -367,11 +367,11 @@ fn filtered_certificate() -> String {
 
 // Compare public parsing against the concrete Lean decoder. The surrounding
 // fields satisfy applicability independently of the tested token.
-fn decoder_certificate() -> String {
+fn decoder_certificate(out: &Path) -> String {
     use occura::recurrence::{Error, RRule};
     use std::fmt::Write;
     let mut proof = String::from(
-        "import RuleDecoder
+        "import DecoderReplay
 namespace Occura.DecoderCertificate
 open RawRule RuleDecoder
 def classify (text : String) : Nat :=
@@ -383,6 +383,7 @@ def classify (text : String) : Nat :=
 ",
     );
     let mut index = 0;
+    let mut successes = Vec::new();
     for (key, samples) in [
         (
             "freq",
@@ -414,7 +415,10 @@ def classify (text : String) : Nat :=
             };
             let text = format!("{prefix}{key}={sample}");
             let category = match RRule::parse(&text) {
-                Ok(_) => 0,
+                Ok(_) => {
+                    successes.push(text.clone());
+                    0
+                }
                 Err(Error::Unsupported("leap second")) => 1,
                 Err(Error::Unsupported("rule part")) => 2,
                 Err(Error::Invalid(_)) => 3,
@@ -427,6 +431,44 @@ def classify (text : String) : Nat :=
             .unwrap();
             index += 1;
         }
+    }
+    // Probe private fields with the same parser source in a standalone crate.
+    let binary = out.join("decoder_trace");
+    assert!(Command::new("rustc")
+        .args(["--edition=2021", "-Dwarnings", "decoder_trace.rs", "-o"])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    successes.extend(
+        [
+            "byhour=23,01,1;byminute=59,0,59;bysecond=7,6,07;freq=daily",
+            "byday=su,-2mo,1fr,mo,+1fr;freq=monthly;wkst=we;interval=03",
+            "count=4;byweekno=53,-1,53;bymonth=12,1,12;byday=tu,mo;freq=yearly",
+            "bysetpos=2,-1,+2;freq=yearly;byyearday=366,-3,366;bymonthday=31,-2,31",
+            "freq=yearly;until=19700101t000000z;bysecond=0;wkst=su",
+        ]
+        .map(String::from),
+    );
+    for text in &successes {
+        assert_eq!(RRule::parse(text).unwrap().source(), text);
+    }
+    let output = Command::new(binary).args(&successes).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let traces = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(traces.lines().count(), successes.len());
+    for (i, (text, fields)) in successes.iter().zip(traces.lines()).enumerate() {
+        let slots: Vec<Vec<i64>> = serde_json::from_str(fields).unwrap();
+        assert_eq!(slots.len(), 14);
+        writeln!(
+            proof,
+            "theorem fields{i} : DecoderReplay.snapshot {text:?} = some {slots:?} := by decide"
+        )
+        .unwrap();
     }
     proof.push_str("end Occura.DecoderCertificate\n");
     proof
@@ -478,6 +520,7 @@ fn check_proofs() {
         "ClockSelector",
         "ClockList",
         "RuleDecoder",
+        "DecoderReplay",
         "DecoderCertificate",
         "Transitions",
         "Resolution",
@@ -520,7 +563,7 @@ fn check_proofs() {
     for m in modules {
         let file = format!("{m}.lean");
         let generated = match m {
-            "DecoderCertificate" => Some(decoder_certificate()),
+            "DecoderCertificate" => Some(decoder_certificate(&out)),
             "CivilCertificate" => Some(civil_certificate()),
             "ExplicitCertificate" => Some(explicit_certificate()),
             "CollisionCertificate" => Some(collision_certificate()),
@@ -557,7 +600,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1422);
+    assert!(expected.len() >= 1455);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 60 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 61 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-579 core theorems, 843 generated theorems and their dependencies through
+582 core theorems, 873 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -549,12 +549,23 @@ numeric list decoding, COUNT and INTERVAL acceptance and the DATE
 exception for second 60. It does not establish that Rust dispatch
 implements this decoder on arbitrary input.
 
-The audit generates 58 DecoderCertificate theorems from RRule::parse.
+The audit generates 58 category comparisons from RRule::parse.
 They compare success, invalid input, unsupported leap seconds and unknown
 parts against the concrete RawRule model. The examples avoid independent
 applicability failures and cover every name, all seven frequencies and
-each UNTIL basis. These are finite category checks. They trust the
-generator and native observations and do not compare returned payloads.
+each UNTIL basis.
+
+Another 30 DecoderCertificate theorems compare all 14 fields for the 25
+successful samples and five combined rules. A standalone [Rust observer](../design/decoder_trace.rs)
+includes the production parser and calendar sources, with local error and
+basis types, to inspect private fields without changing the public API.
+The generator also checks source preservation via the public crate.
+[DecoderReplay](../formal/DecoderReplay.lean) uses a slot per tag and
+canonicalizes lists independently. An omitted weekday ordinal maps to
+zero. UNTIL stores the basis and seconds since the start of year 1.
+Lean proves lookup for distinct tags and numeric membership preservation.
+These finite comparisons trust the observer build, encoding, generator
+and native observations. They do not prove general parser equivalence.
 
 [PartScan](../formal/PartScan.lean) models each decoded part as one of
 14 tags or a token failure. It proves the first failing index after any
