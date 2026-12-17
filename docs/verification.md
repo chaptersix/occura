@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 68 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 69 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-627 core theorems, 909 generated theorems and their dependencies through
+631 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1730,6 +1730,45 @@ MINUTELY rules at five window ends with UTC and both directions of a
 one-hour transition, all 25 policy pairs and work budgets zero through
 fourteen. Both variants use the same Rust collector, so this checks the
 relation between queries and leaves implementation correspondence open.
+
+### Monthly and yearly seek
+
+[CalendarSeek](../formal/CalendarSeek.lean) proves the day passed to month
+conversion after clamping the local lower bound, the ranges of the two
+month keys and the initial probe's arithmetic safety. The first probed
+period fits in the civil era even for a maximum interval. Its end may
+equal January 1 of year 10000. The calendar quotient gives the index
+in [Seek](../formal/Seek.lean). For parsed rules, the prepared iterator
+starting there yields a guarded suffix of the local candidate sequence.
+Every skipped candidate lies strictly before the supplied local lower
+bound. This result does not permit dropping COUNT history.
+
+The [Kani check](../src/recurrence/period.rs) calls the production grid
+constructor and seek for both frequencies, valid seeds and intervals
+and a lower bound with one day of offset slack. It records the day
+passed to month conversion and substitutes arbitrary month keys in
+0–119987. MiniSat checks base, stride, width, a nonnegative seed day,
+clamping on both outer edges, arithmetic safety and a nonnegative index.
+The month keys are independent of the supplied days. Exact conversion,
+interior day equality, quotient equality and subsequent probes remain
+open in Rust. Attempts to check the quotient directly were stopped
+without a verdict. An experimental Bitwuzla encoding with Z3 reported
+subtraction overflow despite the bounded keys. That result conflicts
+with the checked MiniSat run and the mathematical bounds and is excluded.
+See the [encoding limitation](#rust-period-indexing).
+
+The [native test](../design/properties.rs) uses Chrono to derive query
+ticks at all 119,988 month starts and 9,999 year starts. For unit-stride
+UTC rules seeded at the start of year one it checks membership there
+with one unit of work. At each preceding representable second it checks
+both budget exhaustion with zero work and a negative result with one.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
+cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
+```
+
+### Seek contracts and fixed grids
 
 For uncounted queries, `seek` proves equivalence to full evaluation with
 the budget of the visited suffix, assuming an ordered split, a prefix

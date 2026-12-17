@@ -526,7 +526,11 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--solver",
             if matches!(
                 harness,
-                "validated_offsets" | "query_points" | "query_windows"
+                "validated_offsets"
+                    | "query_points"
+                    | "query_windows"
+                    | "calendar_grid_seek_month"
+                    | "calendar_grid_seek_year"
             ) {
                 "minisat"
             } else {
@@ -1482,4 +1486,27 @@ fn matches_offset_seed_last() {
             ("position saves debit", "SATISFIED"),
         ],
     );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn calendar_grid_seek() {
+    for harness in ["calendar_grid_seek_month", "calendar_grid_seek_year"] {
+        check(
+            "occura_partition",
+            "stubbing",
+            harness,
+            &[
+                ("seed_day >= 0", "SUCCESS"),
+                ("index >= 0", "SUCCESS"),
+                ("!grid.fixed() && grid.base == base", "SUCCESS"),
+                ("grid.width == width && grid.stride == stride", "SUCCESS"),
+                ("lower >= 0 || day == 0", "SUCCESS"),
+                ("lower < END || day == 3652058", "SUCCESS"),
+                ("negative local key", "SATISFIED"),
+                ("last period", "SATISFIED"),
+                ("maximum stride", "SATISFIED"),
+            ],
+        );
+    }
 }

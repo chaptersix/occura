@@ -1353,3 +1353,68 @@ fn annual_product_size_over_gregorian_cycle() {
         start = end;
     }
 }
+
+// The month converter is a separate boundary. Record each day passed
+// to it and allow every civil month as its answer.
+#[cfg(all(kani, occura_partition))]
+mod calendar_seek {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+    static DAY_ARG: AtomicI64 = AtomicI64::new(-1);
+    static KEY: AtomicI64 = AtomicI64::new(0);
+
+    fn observe_month(day: i64) -> i64 {
+        DAY_ARG.store(day, Relaxed);
+        KEY.load(Relaxed)
+    }
+
+    #[kani::proof]
+    #[kani::stub(month, observe_month)]
+    #[kani::unwind(3)]
+    fn calendar_grid_seek_month() {
+        check::<false>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(month, observe_month)]
+    #[kani::unwind(3)]
+    fn calendar_grid_seek_year() {
+        check::<true>();
+    }
+
+    fn check<const ANNUAL: bool>() {
+        let seed: i64 = kani::any();
+        kani::assume((0..END).contains(&seed));
+        let lower: i64 = kani::any();
+        kani::assume((-DAY..=END + DAY).contains(&lower));
+        let origin = i64::from(kani::any::<u32>() & 0x1ffff);
+        let key = i64::from(kani::any::<u32>() & 0x1ffff);
+        let interval = kani::any::<u32>() & 0x7fff_ffff;
+        kani::assume(interval > 0);
+        kani::assume((0..119988).contains(&origin) && (0..119988).contains(&key));
+        let annual = ANNUAL;
+        let rule = RRule::plain_grid(if annual { Yearly } else { Monthly }, interval, 0);
+        KEY.store(origin, Relaxed);
+        let grid = Grid::new(&rule, seed);
+        let seed_day = DAY_ARG.swap(-1, Relaxed);
+        assert!(seed_day >= 0);
+        let base = if annual { origin / 12 * 12 } else { origin };
+        let width = if annual { 12 } else { 1 };
+        let stride = i64::from(interval) * width;
+        assert!(!grid.fixed() && grid.base == base);
+        assert!(grid.width == width && grid.stride == stride);
+        KEY.store(key, Relaxed);
+        let index = grid.seek(lower);
+        assert!(index >= 0);
+        let day = DAY_ARG.load(Relaxed);
+        assert!(lower >= 0 || day == 0);
+        assert!(lower < END || day == 3652058);
+        kani::cover!(lower < 0 && key == 0, "negative local key");
+        kani::cover!(
+            lower >= END && origin == 0 && interval == 1 && key == 119987,
+            "last period"
+        );
+        kani::cover!(interval == 2147483647, "maximum stride");
+    }
+}

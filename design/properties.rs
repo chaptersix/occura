@@ -989,3 +989,36 @@ proptest! {
         prop_assert_eq!(result.more, None);
     }
 }
+
+// Every month boundary in the supported era, with an independent ordinal
+// for the query tick. A stale seek into the previous period costs a second
+// visit and fails the one-unit budget, even if membership would agree.
+#[test]
+fn calendar_seek_every_month() {
+    use chrono::NaiveDate;
+    let monthly = Schedule::parse("DTSTART:00010101T000000Z\nRRULE:FREQ=MONTHLY").unwrap();
+    let yearly = Schedule::parse("DTSTART:00010101T000000Z\nRRULE:FREQ=YEARLY").unwrap();
+    let m = monthly.compile().unwrap();
+    let y = yearly.compile().unwrap();
+    let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+    for year in 1..=9999 {
+        for month in 1..=12 {
+            let start = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+            let tick = (start - epoch).num_seconds();
+            let at = Instant::from_unix(tick).unwrap();
+            assert_eq!(m.matches(at, 1), Ok(true), "{start}");
+            if month == 1 {
+                assert_eq!(y.matches(at, 1), Ok(true), "{start}");
+            }
+            if year > 1 || month > 1 {
+                let before = Instant::from_unix(tick - 1).unwrap();
+                assert_eq!(m.matches(before, 1), Ok(false), "before {start}");
+                assert_eq!(m.matches(before, 0), Err(Error::BudgetExceeded));
+                if month == 1 {
+                    assert_eq!(y.matches(before, 1), Ok(false), "before {start}");
+                    assert_eq!(y.matches(before, 0), Err(Error::BudgetExceeded));
+                }
+            }
+        }
+    }
+}
