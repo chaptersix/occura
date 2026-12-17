@@ -33,3 +33,31 @@ fn fixed_size_utc_sample() {
         model::check(row);
     }
 }
+
+#[test]
+#[ignore = "one million UTC time tokens, run in release mode"]
+fn every_epoch_time_token() {
+    use occura::recurrence::Error;
+
+    let mut counts = [0; 3];
+    for n in 0..1_000_000 {
+        let text = format!("19700101T{n:06}Z");
+        let (h, m, s) = (n / 10000, n / 100 % 100, n % 100);
+        let result = text.parse::<Instant>();
+        if s == 60 {
+            assert!(matches!(result, Err(Error::Unsupported(_))), "{text}");
+            counts[0] += 1;
+        } else if h < 24 && m < 60 && s < 60 {
+            assert_eq!(
+                result.unwrap().unix_seconds(),
+                h * 3600 + m * 60 + s,
+                "{text}"
+            );
+            counts[1] += 1;
+        } else {
+            assert!(matches!(result, Err(Error::Invalid(_))), "{text}");
+            counts[2] += 1;
+        }
+    }
+    assert_eq!(counts, [10_000, 86_400, 903_600]);
+}

@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles nine core modules with
+The [Rust audit](../design/proof_audit.rs) compiles ten core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-66 named theorems and their dependencies through leanexport to con-ron
+70 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -98,6 +98,13 @@ from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
 fit signed 64-bit integers. This model excludes leap seconds. The numeric
 Unix conversions have captured proofs below. Correspondence for parsing
 and formatting remains open.
+
+[DateTime.lean](../formal/DateTime.lean) models numeric fields after lexical
+recognition of RFC 5545 §3.3.5. Acceptance is equivalent to decoding the
+same fields from an in-domain tick, which is unique. The other two outcomes
+are characterized exactly. Second 60 takes precedence over other invalid
+fields under this profile. This model does not assign a timezone to local
+fields or prove the Rust string parser.
 
 ## Rust correspondence for is_leap_year
 

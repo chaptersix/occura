@@ -19,6 +19,8 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   Instant conversion uses Unix seconds without leap seconds.
+  After lexical recognition, second 60 yields Unsupported even if another
+  field is out of range. Other out-of-range fields yield Invalid.
 * All seven frequencies, INTERVAL, COUNT or inclusive UNTIL, WKST and the
   nine BY selectors are supported within the [documented subset](conformance.md).
   COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
