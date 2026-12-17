@@ -313,14 +313,16 @@ fn ordinal(s: &str) -> Result<i16, Error> {
         .ok_or(Error::Invalid("ordinal range"))
 }
 fn clock(s: &str, max: u8) -> Result<u8, Error> {
-    if s.len() > 2 || !s.bytes().all(|c| c.is_ascii_digit()) {
-        return Err(Error::Invalid("clock selector syntax"));
+    let (a, b) = match *s.as_bytes() {
+        [] => return Err(Error::Invalid("clock selector range")),
+        [b] => (b'0', b),
+        [a, b] => (a, b),
+        _ => return Err(Error::Invalid("clock selector syntax")),
+    };
+    let n = super::calendar::decimal_pair(a, b).ok_or(Error::Invalid("clock selector syntax"))?;
+    if n > max {
+        return Err(Error::Invalid("clock selector range"));
     }
-    let n = s
-        .parse::<u8>()
-        .ok()
-        .filter(|&n| n <= max)
-        .ok_or(Error::Invalid("clock selector range"))?;
     if n == 60 {
         return Err(Error::Unsupported("leap second"));
     }

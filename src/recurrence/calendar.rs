@@ -75,7 +75,7 @@ impl fmt::Display for Instant {
     }
 }
 
-fn decimal_pair(a: u8, b: u8) -> Option<u8> {
+pub(super) fn decimal_pair(a: u8, b: u8) -> Option<u8> {
     match (a, b) {
         (b'0'..=b'9', b'0'..=b'9') => Some(10 * (a - b'0') + (b - b'0')),
         _ => None,

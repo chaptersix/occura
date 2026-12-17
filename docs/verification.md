@@ -593,14 +593,37 @@ BYMINUTE or BYSECOND item under RFC 5545 §3.3.10. The proofs characterize
 accepted values, unsupported second 60 and invalid items for every input
 list. One or two digits are allowed, including a leading zero.
 
+The Rust helper pads single digits with ASCII zero and calls the same
+decimal_pair as the DATE-TIME parser. [ClockAdapter](../formal/anneal/ClockAdapter.lean)
+proves the resulting adapter relation exact for every byte list. Only
+decimal_pair runs under captured MIR semantics. Anneal rejected the
+original iterator closure and still rejects the reference in the error
+payload. Slice matching, padding, choice of limit, range checks and
+diagnostic mapping remain modeled operations.
+
 `cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
 for all ASCII inputs of zero through three bytes with each of the three
 limits and an unwind bound of 25. The assertions distinguish syntax and
 range errors within the model's invalid outcome. The public parser rejects
 an empty part before calling the helper. [Integration tests](../tests/periods.rs)
 cover this distinction and all decimal spellings. The Kani assertions
-are a manual translation. Arbitrary widths, list parsing, validation in
-context and a composed MIR proof remain open for the implementation.
+are a manual translation. Wider inputs remain outside this check.
+
+[ClockList](../formal/ClockList.lean) proves that splitting on ASCII
+comma accepts exactly one or more valid items joined by commas.
+It characterizes the first error by a prefix of valid items. On
+success the reference set enumerates the field domain
+in strictly increasing order, including each selected number once.
+[ClockListAdapter](../formal/anneal/ClockListAdapter.lean) proves the
+modeled call trace total and deterministic for every list. It stops at
+the same error and succeeds exactly on the supported list grammar.
+Given any sorted permutation of its raw values, collapsing adjacent
+duplicates yields exactly the reference list, in order. The trace is
+a Lean relation over calls to the item adapter.
+It does not capture Rust's split, collection, sort or deduplication.
+The [property tests](../design/properties.rs) exercise those operations
+through public daily expansion and check diagnostic precedence separately.
+Validation in context and composed parser correspondence remain open.
 
 ### Reproduce the optional Anneal checks
 

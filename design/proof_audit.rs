@@ -40,6 +40,7 @@ fn check_proofs() {
         "DateTime",
         "BasicUTC",
         "ClockSelector",
+        "ClockList",
         "Transitions",
     ];
     let mut expected = BTreeSet::new();

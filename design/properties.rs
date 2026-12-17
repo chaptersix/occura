@@ -144,3 +144,49 @@ fn iso_week_cycle() {
         assert_eq!(got.items, expected, "week {wk}");
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Enumerate the domain as in ClockList.values. A synchronized DTSTART
+    // makes the first day observable through public expansion.
+    #[test]
+    fn clock_list(part in 0usize..3, items in prop::collection::vec((0u8..60, any::<bool>()), 0..64)) {
+        let (name, width, scale) = [("BYHOUR", 24, 3600), ("BYMINUTE", 60, 60), ("BYSECOND", 60, 1)][part];
+        let mut tokens = vec![String::from("0")];
+        for &(n, pad) in &items {
+            let n = n % width;
+            tokens.push(if pad { format!("{n:02}") } else { n.to_string() });
+        }
+        let rule = format!("FREQ=DAILY;{name}={}", tokens.join(","));
+        let parsed = RRule::parse(&rule).unwrap();
+        prop_assert_eq!(parsed.source(), rule.as_str());
+        let schedule = Schedule::parse(&format!("DTSTART:19700101T000000Z\nRRULE:{rule}")).unwrap();
+        let plan = schedule.compile().unwrap();
+        let day = Instant::from_unix(0).unwrap()..Instant::from_unix(86_400).unwrap();
+        let page = plan.between(day, Limits::default()).unwrap();
+        let expected: Vec<_> = (0..width)
+            .filter(|&n| n == 0 || items.iter().any(|&(x, _)| x % width == n))
+            .map(|n| Instant::from_unix(i64::from(n) * scale).unwrap()).collect();
+        prop_assert_eq!(page.items, expected);
+    }
+}
+
+#[test]
+fn clock_list_first_error() {
+    for (items, expected) in [
+        ("00,60,61", Error::Unsupported("leap second")),
+        ("00,61,60", Error::Invalid("clock selector range")),
+        ("00,,60", Error::Invalid("clock selector range")),
+        ("00,x,60", Error::Invalid("clock selector syntax")),
+        ("00,60,", Error::Unsupported("leap second")),
+        (",00", Error::Invalid("clock selector range")),
+        ("00,", Error::Invalid("clock selector range")),
+    ] {
+        assert_eq!(
+            RRule::parse(&format!("FREQ=DAILY;BYSECOND={items}")).unwrap_err(),
+            expected,
+            "{items}"
+        );
+    }
+}

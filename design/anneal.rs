@@ -124,7 +124,9 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         let source = match name {
             "Captured" => out.join("Captured.lean"),
             "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum"
-            | "DateTime" | "BasicUTC" => formal.join(format!("{name}.lean")),
+            | "DateTime" | "BasicUTC" | "ClockSelector" | "ClockList" => {
+                formal.join(format!("{name}.lean"))
+            }
             _ => formal.join("anneal").join(format!("{name}.lean")),
         };
         let log = run(Command::new("lean")
@@ -335,6 +337,10 @@ fn civil_tick() {
             "DecimalGuard",
             "DecimalValue",
             "DecimalUnit",
+            "ClockSelector",
+            "ClockAdapter",
+            "ClockList",
+            "ClockListAdapter",
             "FieldEntry",
             "FieldCall",
             "FieldLoad",
@@ -378,6 +384,12 @@ fn civil_tick() {
             "Occura.Parser.lexicalReturn",
             "Occura.Parser.parserOfDecoder",
             "Occura.Decimal.decimalPair",
+            "Occura.ClockSelector.adapterExact",
+            "Occura.ClockSelector.traceExact",
+            "Occura.ClockSelector.traceError",
+            "Occura.ClockSelector.traceValues",
+            "Occura.ClockSelector.traceNormalized",
+            "Occura.ClockSelector.traceSpelling",
             "Occura.Field.dispatch",
             "Occura.Field.badSeparator",
             "Occura.Field.pairCall",

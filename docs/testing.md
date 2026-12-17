@@ -38,7 +38,12 @@ of a generated range. Its seven pattern families are a sample of the
 supported grammar. It never calls Occura for the reference expansion.
 A separate property inverts a synthetic clock by checking candidate offsets
 against their UTC intervals. It covers literal matching for isolated gaps
-and folds. Additional properties exercise Unicode parsing, source retention and signed monthly positions. A separate test compares ISO week numbers over a full Gregorian cycle.
+and folds. The clock_list property builds daily rules with a synchronized
+midnight start and one BYHOUR, BYMINUTE or BYSECOND list. It checks the
+first UTC day against domain enumeration, including duplicates, padded
+digits and preservation of the original text. Additional properties
+exercise Unicode parsing and signed monthly positions. A separate test
+compares ISO week numbers over a full Gregorian cycle.
 
 ## Fuzzing
 
