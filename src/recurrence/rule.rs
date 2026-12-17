@@ -731,7 +731,7 @@ fn week_start_partition() {
     kani::cover!(day == 3_652_428);
 }
 
-#[cfg(all(kani, occura_partition))]
+#[cfg(all(kani, any(occura_partition, occura_small_set)))]
 impl RRule {
     pub(super) fn plain_grid(freq: Freq, interval: u32, wkst: i8) -> Self {
         Self {

@@ -5,8 +5,15 @@ use super::{
     Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
-use alloc::{collections::BTreeSet, vec::Vec};
+#[cfg(not(all(kani, occura_small_set)))]
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+#[cfg(all(kani, occura_small_set))]
+#[path = "query_set.rs"]
+mod query_set;
 use core::ops::Range;
+#[cfg(all(kani, occura_small_set))]
+use query_set::BTreeSet;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
@@ -352,5 +359,76 @@ mod contracts {
         }
         assert!(CAP.load(Relaxed) == 1);
         assert!(WORK.load(Relaxed) == work);
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn collector_filtered() {
+    use super::{rule::Freq, RRule};
+    let count = if kani::any() { 1 } else { 2 };
+    let exclude: bool = kani::any();
+    let add: bool = kani::any();
+    let work: usize = kani::any();
+    let mut r = RRule::plain_grid(Freq::Secondly, 1, 0);
+    r.seconds = alloc::vec![0, 2];
+    r.count = Some(count);
+    let s = Schedule {
+        start: Some(0),
+        rule: Some(r),
+        ..Schedule::default()
+    };
+    let mut removed = BTreeSet::new();
+    let mut extra = BTreeSet::new();
+    if exclude {
+        removed.insert(2);
+    }
+    if add {
+        extra.insert(3);
+    }
+    let plan = Plan {
+        schedule: &s,
+        zone: None,
+        policy: PRE_TRANSITION,
+        extra,
+        removed,
+    };
+    // The seed consumes a count before the lower bound. Second one
+    // costs a visit but fails BYSECOND. Second two completes COUNT.
+    let cost = usize::from(add) + if count == 1 { 1 } else { 3 };
+    let expected = if work < cost {
+        Err(Error::BudgetExceeded)
+    } else if count == 2 && !exclude {
+        Ok(Next::At(Instant(2)))
+    } else if add {
+        Ok(Next::At(Instant(3)))
+    } else {
+        Ok(Next::Exhausted)
+    };
+    let answer = plan.next(Instant(0), work);
+    assert!(answer == expected);
+    kani::cover!(count == 2 && !exclude && !add && work == 3, "filtered hit");
+    kani::cover!(
+        count == 2 && exclude && add && work == 4,
+        "excluded fallback"
+    );
+    kani::cover!(
+        count == 2 && exclude && !add && work == 3,
+        "excluded exhaustion"
+    );
+    kani::cover!(count == 2 && !exclude && add && work == 3, "one short");
+    kani::cover!(count == 1 && !add && work == 1, "seed exhausts");
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn first_day(day: i64) -> super::calendar::Date {
+    assert!(day == 0);
+    super::calendar::Date {
+        y: 1,
+        m: 1,
+        d: 1,
+        day,
     }
 }

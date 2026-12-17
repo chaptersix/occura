@@ -1556,3 +1556,42 @@ fn clock_periods_charge_filtered_days_before_count_exhaustion() {
         }
     }
 }
+
+#[test]
+fn filtered_and_expanded_seconds_agree_with_different_visit_costs() {
+    let start = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    for count in [1, 2] {
+        for exclude in [false, true] {
+            for add in [false, true] {
+                let expected = if count == 2 && !exclude {
+                    Next::At(second)
+                } else if add {
+                    Next::At(extra)
+                } else {
+                    Next::Exhausted
+                };
+                for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+                    let mut source =
+                        format!("DTSTART:{start}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0");
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{second}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{extra}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    assert_eq!(
+                        plan.next(start, cost - 1),
+                        Err(Error::BudgetExceeded),
+                        "{source}"
+                    );
+                    assert_eq!(plan.next(start, cost).as_ref(), Ok(&expected), "{source}");
+                }
+            }
+        }
+    }
+}

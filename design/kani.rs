@@ -318,6 +318,11 @@ fn collector(harness: &str) -> std::process::Output {
     let out = root.join("target/collector");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
+    std::fs::copy(
+        root.join("../src/recurrence/query_set.rs"),
+        out.join("collections.rs"),
+    )
+    .unwrap();
     if harness == "collector_ranked" {
         // Copy the complete Period, Grid, first_index and Grid impl verbatim.
         let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
@@ -485,7 +490,10 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--slice-formula",
         ])
         .args(
-            if matches!(harness, "secondly_product" | "subday_product") {
+            if matches!(
+                harness,
+                "secondly_product" | "subday_product" | "collector_filtered"
+            ) {
                 &["--object-bits", "12"][..]
             } else {
                 &["--arrays-uf-always", "--object-bits", "9"][..]
@@ -515,4 +523,22 @@ fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
             "missing {status} for {marker}\n{log}"
         );
     }
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_filtered() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "collector_filtered",
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("filtered hit", "SATISFIED"),
+            ("excluded fallback", "SATISFIED"),
+            ("excluded exhaustion", "SATISFIED"),
+            ("one short", "SATISFIED"),
+            ("seed exhausts", "SATISFIED"),
+        ],
+    );
 }

@@ -290,14 +290,51 @@ budget, and exclusions at the COUNT and civil boundaries. A
 [native test](../tests/audit.rs) exercises the distant retry with parsed
 rules and the production candidate generator.
 
-The five supplied-grid checks trust their period streams. All six checks
-trust a two-element
-ordered set model (including transient overflow), the standalone types,
+The five supplied-grid checks trust their period streams. All six
+standalone checks trust a two-element ordered set model (including
+transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
 Parsing, compilation, general period generation, longer streams, general zones,
 general page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
+### Filtered UTC seconds
+
+Run the [integrated Rust harness](../src/recurrence/query.rs)
+with Kani 0.68.0.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_filtered -- --ignored
+```
+
+The check starts with an already compiled UTC plan and runs strict next in
+the library crate. Period generation, date filtering, candidate iteration
+and work charging use production code. The Kani configuration replaces
+BTreeSet with the [two-entry set model](../src/recurrence/query_set.rs)
+used by the standalone checks. Insertion asserts capacity. The harness
+supplies the explicit sets. The date stub asserts every lookup
+is day zero and returns January 1 of year 1. The set model, that date
+identity, Kani translation and solver are trusted.
+
+The input is a structured SECONDLY rule at the first civil second,
+interval one, BYSECOND 0 and 2, COUNT one or two. EXDATE at second two
+and RDATE at second three vary independently. For every work budget,
+strict next after the seed must match a closed formula. COUNT one
+requires just the seed visit. COUNT two requires three visits, including
+the rejected middle second. An addition costs one more unit regardless
+of whether it wins. The excluded second still consumes COUNT. Kani
+verified the equality and reached all five witnesses. Including real
+BTreeSet operations or plan construction proved expensive. Those
+runs were stopped without a verdict.
+
+The [native matrix](../tests/audit.rs) parses unsorted selectors and
+checks the exact budget and one unit less. It also compares a MINUTELY
+expansion with the same candidate set, which saves one visit for COUNT
+two. The Kani assertion is a manual translation of these semantics.
+Parsing, plan construction, general rules and longer scans remain open.
+
+### Collector model
 
 [Collector](../formal/Collector.lean) proves the bounded insertion
 algorithm yields the same page and continuation as full materialization.
