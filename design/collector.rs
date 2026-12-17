@@ -828,6 +828,44 @@ mod query {
             "duplicate unfunded"
         );
     }
+    /// Exercise retry and continuation through the public API over arbitrary
+    /// distinct explicit UTC ticks. The two-entry model fits the entire input.
+    #[cfg(all(collector_page_model, collector_explicit_model))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn explicit_retry_pages() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        kani::assume(0 <= a && a < b && b < END - 1);
+        let schedule = Schedule {
+            start: Some(a),
+            additions: [b],
+            exceptions: [b + 1],
+            basis: Basis::Utc,
+            rule: None,
+        };
+        let plan = schedule.compile().unwrap();
+        let window = Instant(a)..Instant(b + 1);
+        let items: usize = kani::any();
+        kani::assume((1..=65536).contains(&items));
+        let short = plan.between(window.clone(), Limits { items, work: 1 });
+        assert!(matches!(short, Err(Error::BudgetExceeded)));
+        let first = plan
+            .between(window.clone(), Limits { items: 1, work: 2 })
+            .unwrap();
+        assert!(first.items.0 == Some(Instant(a)) && first.items.1.is_none());
+        let cursor = first.more.unwrap();
+        assert!(cursor == Instant(a));
+        let retry = plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 });
+        assert!(matches!(retry, Err(Error::BudgetExceeded)));
+        let last = plan
+            .resume(window, cursor, Limits { items, work: 1 })
+            .unwrap();
+        assert!(last.items.0 == Some(Instant(b)) && last.items.1.is_none());
+        assert!(last.more.is_none());
+        kani::cover!(items == 65536 && a == 0 && b == END - 2, "wide retry");
+        kani::cover!(items == 1 && b == a + 1, "adjacent retry");
+    }
 
     #[cfg(collector_explicit_model)]
     #[kani::proof]

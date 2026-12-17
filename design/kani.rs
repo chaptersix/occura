@@ -372,6 +372,8 @@ fn collector(harness: &str) -> std::process::Output {
             "RUSTFLAGS",
             if matches!(harness, "collector_ranked" | "collector_civil") {
                 "--edition=2021 --cfg collector_ranked_model"
+            } else if harness == "explicit_retry_pages" {
+                "--edition=2021 --cfg collector_explicit_model --cfg collector_page_model"
             } else if matches!(harness, "compile_explicit" | "compile_fold") {
                 "--edition=2021 --cfg collector_explicit_model"
             } else if harness == "collector_page" {
@@ -749,6 +751,24 @@ fn check_page(harness: &str) {
             ("resumed addition", "SATISFIED"),
             ("empty page", "SATISFIED"),
             ("resume short", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn explicit_retry_pages() {
+    verify(
+        collector("explicit_retry_pages"),
+        &[
+            ("matches!(short, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("first.items.0", "SUCCESS"),
+            ("cursor == Instant(a)", "SUCCESS"),
+            ("matches!(retry, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("last.items.0", "SUCCESS"),
+            ("last.more.is_none()", "SUCCESS"),
+            ("wide retry", "SATISFIED"),
+            ("adjacent retry", "SATISFIED"),
         ],
     );
 }

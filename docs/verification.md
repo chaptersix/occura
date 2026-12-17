@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 45 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-439 core theorems, 205 generated theorems and their dependencies through
+444 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -428,6 +428,50 @@ exactly the nonempty suffix after the requested page, even with exclusions
 and duplicate additions. These results assume the query parameters have
 already passed validation. They concern a finite expansion and make no
 claim that a particular horizon is sufficient for an arbitrary rule.
+
+[Pagination.counted_utc](../formal/Pagination.lean) composes the counted
+UTC traversal with the page conversion used by the Rust algorithm. For a
+finite sequence of requests with positive page sizes, it proves completion
+exactly when the funded calls cover the remaining hits. The model computes
+each threshold from explicit-date preloading and the current visit trace.
+A failed call consumes a request and keeps the same lower bound. A retry
+can change both size and work. A completed sequence reconstructs the exact
+ordered result. Even an empty result requires a successful call. The
+empty-window fast path charges zero. When every call has enough work at
+every cursor, `funded` reduces the criterion to a nonempty request list
+with sufficient total page capacity.
+
+The client in this proof retries only budget errors. It assumes valid API
+arguments, a fixed upper bound and an unchanged schedule. The proof covers
+finite counted UTC expansions from the first period. The [native retry
+test](../tests/audit.rs) checks two frequencies with duplicate additions,
+an exclusion, changing page sizes up to 65,536 and repeated failures
+just below the predicted threshold. The general Rust collector and
+arbitrary client code remain outside this proof.
+
+`Pagination.explicit_pages` extends reconstruction to arbitrary resolved
+inclusions and exclusions without an RRULE. It charges for distinct
+surviving dates in the window up to the lookahead cap. The
+`explicit_retry` theorem specializes to two dates a < b, window [a, b+1)
+and four requests with work budgets 1, 2, 0, 1. The first and third
+requests exhaust their budgets. The second returns a and its cursor.
+The last returns b with no continuation.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani explicit_retry_pages -- --ignored
+```
+
+The [standalone Kani harness](../design/collector.rs) includes the
+production query methods. It starts with a structured UTC DTSTART, one
+later RDATE and an EXDATE at the exclusive upper bound. It runs compilation
+and all four calls with arbitrary ordered civil ticks admitting that bound.
+The first and last calls share an arbitrary valid size from 1 to 65,536.
+The middle calls request one item. The harness uses fixed input arrays,
+a two-entry set and a two-item output vector model with capacity assertions.
+An integrated build with the standard vector was stopped without a verdict.
+Native tests use the parser and standard collections at civil and Unix
+boundaries, with and without the EXDATE. The mapping between Lean and
+the Rust assertions for this sequence is manual.
 
 The [native page test](../tests/audit.rs) checks one-item pages and every
 returned cursor for the filtered SECONDLY and MINUTELY fixtures below.

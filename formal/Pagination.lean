@@ -166,16 +166,17 @@ theorem explicit_pages (inc exc : List Int) (hi lo : Int) (calls : List Request)
 
 /-- Four calls matching the Rust compile-and-retry check, including a
     short first attempt at each lower bound. -/
-theorem explicit_retry (a b : Int) (lt : a < b) (size : Nat) (pos : 0 < size) :
-    run (explicitFetch [a,b] [] (b+1)) a [⟨size,1⟩,⟨1,2⟩,⟨1,0⟩,⟨size,1⟩] =
+theorem explicit_retry (a b : Int) (lt : a < b) (size : Nat) (pos : 0 < size)
+    (exc : List Int) (keepA : a ∉ exc) (keepB : b ∉ exc) :
+    run (explicitFetch [a,b] exc (b+1)) a [⟨size,1⟩,⟨1,2⟩,⟨1,0⟩,⟨size,1⟩] =
       some [a,b] := by
-  have sorted : materialize [] [a,b] [] = [a,b] := by
-    have x := materialize_strict [] [a,b] []
+  have sorted : materialize [] [a,b] exc = [a,b] := by
+    have x := materialize_strict [] [a,b] exc
     have y : [a,b].Pairwise (· < ·) := by simp [lt]
     apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) x y
     apply (List.perm_ext_iff_of_nodup (x.imp (fun h => Int.ne_of_lt h))
       (y.imp (fun h => Int.ne_of_lt h))).mpr
-    simp [materialize_exact]
+    simp [materialize_exact]; grind
   have keep : [a,b].filter (Query.window a (b+1)) = [a,b] := by
     simp [Query.window,show b < b+1 by omega,show a < b+1 by omega,show a ≤ b by omega]
   have rest : [a,b].filter (Query.window (a+1) (b+1)) = [b] := by

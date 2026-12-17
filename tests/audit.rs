@@ -2742,30 +2742,33 @@ fn explicit_pages_retry_at_both_cursor_boundaries() {
         ("19691231T235959Z", "19700101T000000Z"),
         ("99991231T235957Z", "99991231T235958Z"),
     ] {
-        let s = Schedule::parse(&format!("DTSTART:{a}\nRDATE:{b}")).unwrap();
-        let plan = s.compile().unwrap();
-        let (a, b) = (t(a), t(b));
-        let window = a..Instant::from_unix(b.unix_seconds() + 1).unwrap();
-        for items in [1, 2, 65536] {
-            assert_eq!(
-                plan.between(window.clone(), Limits { items, work: 1 }),
-                Err(Error::BudgetExceeded)
-            );
-            let first = plan
-                .between(window.clone(), Limits { items: 1, work: 2 })
-                .unwrap();
-            assert_eq!(first.items, [a]);
-            assert_eq!(first.more, Some(a));
-            let cursor = first.more.unwrap();
-            assert_eq!(
-                plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 }),
-                Err(Error::BudgetExceeded)
-            );
-            let last = plan
-                .resume(window.clone(), cursor, Limits { items, work: 1 })
-                .unwrap();
-            assert_eq!(last.items, [b]);
-            assert_eq!(last.more, None);
+        let end = Instant::from_unix(t(b).unix_seconds() + 1).unwrap();
+        for exception in [String::new(), format!("\nEXDATE:{end}")] {
+            let s = Schedule::parse(&format!("DTSTART:{a}\nRDATE:{b}{exception}")).unwrap();
+            let plan = s.compile().unwrap();
+            let (a, b) = (t(a), t(b));
+            let window = a..end;
+            for items in [1, 2, 65536] {
+                assert_eq!(
+                    plan.between(window.clone(), Limits { items, work: 1 }),
+                    Err(Error::BudgetExceeded)
+                );
+                let first = plan
+                    .between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap();
+                assert_eq!(first.items, [a]);
+                assert_eq!(first.more, Some(a));
+                let cursor = first.more.unwrap();
+                assert_eq!(
+                    plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 }),
+                    Err(Error::BudgetExceeded)
+                );
+                let last = plan
+                    .resume(window.clone(), cursor, Limits { items, work: 1 })
+                    .unwrap();
+                assert_eq!(last.items, [b]);
+                assert_eq!(last.more, None);
+            }
         }
     }
 }
