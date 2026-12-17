@@ -35,6 +35,7 @@ fn check_proofs() {
         "Optimization",
         "January",
         "Civil",
+        "WeekNumber",
         "MonthSum",
         "DateBounds",
         "Clock",
@@ -72,7 +73,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 132);
+    assert!(expected.len() >= 138);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

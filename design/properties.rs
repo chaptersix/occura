@@ -190,3 +190,51 @@ fn clock_list_first_error() {
         );
     }
 }
+
+/// A week belongs to the year containing its fourth day. Count those
+/// weekdays from each end of the year without computing week-one starts.
+#[test]
+fn week_year_cycle_all_starts() {
+    use chrono::{Datelike, Days, NaiveDate};
+    let start = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap();
+    let end = NaiveDate::from_ymd_opt(2400, 1, 1).unwrap();
+    for (wk, name) in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        .iter()
+        .enumerate()
+    {
+        let mut expected = [const { Vec::new() }; 5];
+        let positions = [1, 52, 53, -1, -53];
+        for date in start.iter_days().take_while(|d| *d < end) {
+            let offset = (date.weekday().num_days_from_monday() + 7 - wk as u32) % 7;
+            let fourth = date - Days::new(offset.into()) + Days::new(3);
+            let last = NaiveDate::from_ymd_opt(fourth.year(), 12, 31).unwrap();
+            let forward = 1 + fourth.ordinal0() as i32 / 7;
+            let backward = -1 - (last.ordinal() - fourth.ordinal()) as i32 / 7;
+            for (n, values) in positions.into_iter().zip(&mut expected) {
+                if n == forward || n == backward {
+                    values.push(tstamp(date));
+                }
+            }
+        }
+        for (n, values) in positions.into_iter().zip(expected) {
+            let schedule = Schedule::parse(&format!(
+                "DTSTART:{}\nRRULE:FREQ=YEARLY;WKST={name};BYWEEKNO={n}",
+                values[0]
+            ))
+            .unwrap();
+            let got = schedule
+                .compile()
+                .unwrap()
+                .between(
+                    tstamp(start)..tstamp(end),
+                    Limits {
+                        work: 10000,
+                        items: 5000,
+                    },
+                )
+                .unwrap();
+            assert_eq!(got.more, None);
+            assert_eq!(got.items, values, "WKST={name}, BYWEEKNO={n}");
+        }
+    }
+}

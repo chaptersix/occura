@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles eighteen core modules with
+The [Rust audit](../design/proof_audit.rs) compiles nineteen core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-132 named theorems and their dependencies through leanexport to con-ron
+138 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -18,6 +18,14 @@ Both checkers consume definitions supplied by the same toolchain.
 Run `cargo test --locked` separately for the Rust implementation.
 
 ## From candidate periods to query results
+
+[WeekNumber](../formal/WeekNumber.lean) proves the week-year selection
+for every Gregorian date and week start. The year owning a week contains
+its fourth day. Signed BYWEEKNO values index the 52 or 53 weeks of that
+year. The independent Rust test counts fourth weekdays from both ends of
+the year over 2000–2399. This checks the public engine for five boundary
+positions per week start. The general theorem applies to the mathematics.
+Rust correspondence and composition with the other selectors remain open.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions
