@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-344 named theorems and their dependencies through leanexport to con-ron
+345 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -163,14 +163,14 @@ successful result conversion (including page trimming) open.
 known emptiness from exhaustion after counted exclusions.
 
 The separate [collector harness](../design/collector.rs) includes the
-production query source unchanged in a standalone Rust 2021 translation
-unit. Run with the same Kani version.
+production query, timezone and policy sources unchanged in a standalone
+Rust 2021 translation unit. Run with the same Kani version.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani collector_points -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_ -- --ignored
 ```
 
-This check executes `Plan::collect`, `next` and `matches` for two supplied
+`collector_points` executes `Plan::collect`, `next` and `matches` for two supplied
 strictly increasing UTC ticks. Each is the sole candidate at the start of
 its period. DTSTART equals the first tick, COUNT is one or two and the
 rank shortcut is disabled. The compiled plan may have one explicit date
@@ -182,10 +182,27 @@ explicit date. This checks clipping after COUNT, displacement, duplicates,
 exhaustion, membership and budget errors. The runner requires both
 result assertions and seven reachable witnesses.
 
-The check trusts the supplied grid, identity resolution, a two-element
+`collector_fold` checks strict next and the work threshold when both
+local ticks fall in one overlap. Each starts its own supplied period.
+The initial offset is 2 through 86,399 seconds, the new offset is zero
+and the repeated interval and both images lie inside the civil domain.
+COUNT is one or two, the overlap policy emits both images, and there
+are no explicit additions or exclusions. The first local tick can have
+a later UTC image than the second tick's earliest image. The check
+requires witnesses for that displacement, both images under COUNT one,
+the final image and a budget failure after a hidden group.
+
+[Resolution.fold_successor](../formal/Resolution.lean) proves the
+chronological case split for arbitrary integer offsets from the inverse
+clock relation. The Kani oracle manually specializes it to the zero
+final offset and adds the expected work threshold. The
+[native test](../tests/audit.rs) checks both exact and insufficient
+budgets with parsed SECONDLY rules at four overlap widths.
+
+Both checks trust the supplied grid, a two-element
 ordered set model (including transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
-Parsing, compilation, general period generation, longer streams, zones,
+Parsing, compilation, general period generation, longer streams, general zones,
 page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.

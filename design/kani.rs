@@ -161,36 +161,8 @@ fn query_points() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn collector_points() {
-    let _lock = artifact_lock();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // Standalone Kani places artifacts beside its input.
-    let out = root.join("target/collector");
-    std::fs::create_dir_all(&out).unwrap();
-    std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
-    let run = Command::new("kani")
-        .current_dir(out)
-        .env(
-            "OCCURA_QUERY",
-            root.parent().unwrap().join("src/recurrence/query.rs"),
-        )
-        .env("RUSTFLAGS", "--edition=2021")
-        .args([
-            "collector.rs",
-            "--harness",
-            "collector_points",
-            "--solver",
-            "minisat",
-            "-Z",
-            "unstable-options",
-            "--cbmc-args",
-            "--slice-formula",
-            "--object-bits",
-            "12",
-        ])
-        .output()
-        .expect("run standalone Kani");
     verify(
-        run,
+        collector("collector_points"),
         &[
             ("answer == expected", "SUCCESS"),
             ("membership == expected.map", "SUCCESS"),
@@ -203,6 +175,63 @@ fn collector_points() {
             ("one debit short", "SATISFIED"),
         ],
     );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn collector_fold() {
+    verify(
+        collector("collector_fold"),
+        &[
+            ("successor == expected", "SUCCESS"),
+            ("interleaved replacement", "SATISFIED"),
+            ("one group both hits", "SATISFIED"),
+            ("later fold image", "SATISFIED"),
+            ("hidden groups debit", "SATISFIED"),
+        ],
+    );
+}
+
+fn collector(harness: &str) -> std::process::Output {
+    let _lock = artifact_lock();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Standalone Kani places artifacts beside its input.
+    let out = root.join("target/collector");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::copy(root.join("collector.rs"), out.join("collector.rs")).unwrap();
+    for file in ["zone.rs", "resolution.rs"] {
+        std::fs::copy(
+            root.parent().unwrap().join("src/recurrence").join(file),
+            out.join(file),
+        )
+        .unwrap();
+    }
+    Command::new("kani")
+        .current_dir(out)
+        .env(
+            "OCCURA_QUERY",
+            root.parent().unwrap().join("src/recurrence/query.rs"),
+        )
+        .env("RUSTFLAGS", "--edition=2021")
+        .args([
+            "collector.rs",
+            "--harness",
+            harness,
+            "--solver",
+            if harness == "collector_points" {
+                "cadical"
+            } else {
+                "minisat"
+            },
+            "-Z",
+            "unstable-options",
+            "--cbmc-args",
+            "--slice-formula",
+            "--object-bits",
+            "12",
+        ])
+        .output()
+        .expect("run standalone Kani")
 }
 
 fn artifact_lock() -> std::fs::File {

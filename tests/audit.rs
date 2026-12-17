@@ -1231,3 +1231,44 @@ fn counted_point_queries_charge_through_the_first_eligible_hit() {
         }
     }
 }
+
+#[test]
+fn interleaved_fold_successors_charge_per_local_group() {
+    // Two local starts in the repeated interval give four UTC instants.
+    // A page containing the later image of the first start still needs
+    // the second local group to rule out an earlier successor.
+    for width in [2, 1800, 3600, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: 0,
+        }];
+        let zone = Zone::new("Test", "1", width, &changes).unwrap();
+        let gap = i64::from(width);
+        let step = gap - 1;
+        for count in [1, 2] {
+            let source = format!(
+                "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={step};COUNT={count}",
+                label(0)
+            );
+            let schedule = Schedule::parse(&source).unwrap();
+            let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+            let ordered: &[i64] = if count == 1 {
+                &[-gap, 0]
+            } else {
+                &[-gap, -1, 0, step]
+            };
+            for cursor in [-gap - 1, -gap, -1, 0, step] {
+                let cost = if cursor < -gap { 1 } else { count };
+                let expected = ordered
+                    .iter()
+                    .find(|&&x| x > cursor)
+                    .map_or(Next::Exhausted, |&x| Next::At(instant(x)));
+                assert_eq!(
+                    plan.next(instant(cursor), cost - 1),
+                    Err(Error::BudgetExceeded)
+                );
+                assert_eq!(plan.next(instant(cursor), cost), Ok(expected));
+            }
+        }
+    }
+}

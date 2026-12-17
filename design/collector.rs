@@ -76,6 +76,9 @@ enum Error {
     InputLimit,
     BudgetExceeded,
     MissingTime,
+    RepeatedTime,
+    OutOfRange,
+    Unsupported(&'static str),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Instant(i64);
@@ -84,19 +87,10 @@ enum Basis {
     Utc,
     Zoned(String),
 }
-type Policy = ();
-const PRE_TRANSITION: Policy = ();
-#[derive(Debug, Clone, Copy)]
-struct Zone<'a> {
-    min: i64,
-    max: i64,
-    id: &'a str,
-}
-impl Zone<'_> {
-    fn name(&self) -> &str {
-        self.id
-    }
-}
+mod resolution;
+mod zone;
+use resolution::{Policy, PRE_TRANSITION};
+use zone::Zone;
 #[derive(Debug)]
 struct Schedule {
     basis: Basis,
@@ -161,27 +155,6 @@ mod period {
         }
     }
 }
-mod zone {
-    use super::*;
-    pub struct Candidate {
-        pub hits: [Option<i64>; 2],
-        pub consumes: bool,
-    }
-    pub fn hits(_: Option<Zone>, _: Policy, t: i64) -> Result<[Option<i64>; 2], Error> {
-        Ok([Some(t), None])
-    }
-    pub fn relevant_hits(
-        _: Option<Zone>,
-        _: Policy,
-        t: i64,
-        needed: std::ops::Range<i64>,
-    ) -> Result<Candidate, Error> {
-        Ok(Candidate {
-            hits: [needed.contains(&t).then_some(t), None],
-            consumes: true,
-        })
-    }
-}
 mod query {
     include!(env!("OCCURA_QUERY"));
     #[kani::proof]
@@ -218,7 +191,7 @@ mod query {
         let p = Plan {
             schedule: &s,
             zone: None,
-            policy: (),
+            policy: PRE_TRANSITION,
             extra,
             removed,
         };
@@ -276,5 +249,82 @@ mod query {
             "count before clipping"
         );
         kani::cover!(work == 2 && cost == 3, "one debit short");
+    }
+
+    // Two local candidates inside a backward transition. Their UTC
+    // images interleave, so emitting both before considering the second
+    // group can return the wrong successor.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_fold() {
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        let after: i64 = kani::any();
+        kani::assume((2..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume(at <= a && a < b && b < at + delta);
+        kani::assume((0..END).contains(&after));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let count = if kani::any() { 1 } else { 2 };
+        let s = Schedule {
+            basis: Basis::Zoned(String::from("test")),
+            start: Some(a),
+            rule: Some(super::Rule {
+                until: None,
+                count: Some(count),
+                ticks: [a, b],
+            }),
+            additions: Vec::new(),
+            exceptions: Vec::new(),
+        };
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let work: usize = kani::any();
+        // Enumerate UTC segments in chronological order. Each local
+        // group consumes exactly one slot, even with both images hidden.
+        let cost = if after == END - 1 {
+            0
+        } else if count == 1 || after < a - delta {
+            1
+        } else {
+            2
+        };
+        let expected = if work < cost {
+            Err(Error::BudgetExceeded)
+        } else if after < a - delta {
+            Ok(Next::At(Instant(a - delta)))
+        } else if count == 2 && after < b - delta {
+            Ok(Next::At(Instant(b - delta)))
+        } else if after < a {
+            Ok(Next::At(Instant(a)))
+        } else if count == 2 && after < b {
+            Ok(Next::At(Instant(b)))
+        } else {
+            Ok(Next::Exhausted)
+        };
+        let successor = p.next(Instant(after), work);
+        assert!(successor == expected);
+        kani::cover!(
+            count == 2 && after == a - delta && work == 2,
+            "interleaved replacement"
+        );
+        kani::cover!(
+            count == 1 && after == a - delta && work == 1,
+            "one group both hits"
+        );
+        kani::cover!(count == 2 && after == a && work == 2, "later fold image");
+        kani::cover!(count == 2 && after == b && work == 1, "hidden groups debit");
     }
 }

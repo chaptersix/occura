@@ -1,5 +1,6 @@
 import Transitions
 import Denotation
+import Optimization
 
 namespace Occura.Resolution
 open Transitions
@@ -124,5 +125,27 @@ theorem first_error (project : Int → Result) (images : Int → List Int)
         have p := ih n hr
         cases c : collect project (ys ++ x :: rest) n <;>
           simp [c,eq,Denotation.survivors] at p ⊢ <;> exact p
+
+/-- A COUNT of one or two selects local labels before clock inversion.
+    The two earlier images precede both later images. The oracle used
+    by collector_fold specializes the new offset to zero. -/
+def foldNext (old new a b cursor : Int) (two : Bool) : Option Int :=
+  if cursor < a-old then some (a-old)
+  else if two ∧ cursor < b-old then some (b-old)
+  else if cursor < a-new then some (a-new)
+  else if two ∧ cursor < b-new then some (b-new)
+  else none
+
+theorem fold_successor (atTick old new a b cursor : Int) (two : Bool)
+    (start : atTick + new ≤ a) (ordered : a < b) (finish : b < atTick + old) :
+    Optimization.answers
+      (fun u => clock atTick old new u = a ∨ (two ∧ clock atTick old new u = b))
+      cursor (foldNext old new a b cursor two) := by
+  unfold foldNext
+  cases two <;> simp only [Bool.false_eq_true, false_and, ↓reduceIte, true_and] <;>
+    repeat' split
+  all_goals
+    simp only [Optimization.answers, IsNext, Exhausted, inverse, or_false]
+    grind
 
 end Occura.Resolution
