@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-271 named theorems and their dependencies through leanexport to con-ron
+273 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -153,9 +153,20 @@ using the transition table model and proves equality to capped full
 evaluation when every positioned candidate resolves successfully. This
 assumes integer seconds, valid separated transitions, correct offset
 bounds and an observation lower bound at or before the window start.
-Earlier civil stops, seeking, range and policy errors and Rust control
+Seeking, range and policy errors and Rust control
 flow remain open. The [March boundary test](../tests/audit.rs) distinguishes
 entering a period from reaching its first eligible candidate.
+
+For floating and DATE bounds, `civil_until` stops at the first local
+second after UNTIL. It requires successful observations only between
+DTSTART and UNTIL inclusive. Later explicit additions remain independent.
+The quota must strictly exceed the number of positioned groups. Using
+the group count as a quota preserves the set but can undercharge empty
+periods after the final candidate. The `expanded` theorem uses that
+set-level quota, so its budget threshold describes its own trace.
+The [February regression](../tests/audit.rs) checks the additional charge
+in Rust. Deriving the nonbinding machine quota and seek index for actual
+queries remains open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48

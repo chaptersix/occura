@@ -128,10 +128,28 @@ theorem observed_batch (c : Context) (kept xs : List Int) (x : Int)
   · rfl
   exact (hidden c kept xs inv late).symm
 
+theorem empty_suffix (c : Context) (r : Rule) (xs : List Int) (n : Nat) (kept : List Int)
+    (empty : ∀ x ∈ xs, image r x = []) : stream c r xs n kept = kept := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp empty
+    cases n with
+    | zero => rfl
+    | succ n =>
+      rw [stream,Streaming.run]
+      split
+      · rfl
+      split
+      · rfl
+      simp [head]
+      exact ih tail
+
 theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : List Int)
     (seed : c.seed = r.seed) (excluded : c.excluded = r.exclusions)
-    (guard : guards ss) (civil : ∀ x ∈ ticks ss, x < c.civilStop)
-    (obs : ∀ x ∈ ticks ss, c.seed ≤ x → ∀ upper,
+    (guard : guards ss) (order : (ticks ss).Pairwise (· < ·))
+    (civil : ∀ x ∈ ticks ss, c.civilStop ≤ x → image r x = [])
+    (obs : ∀ x ∈ ticks ss, c.seed ≤ x → x < c.civilStop → ∀ upper,
       observes c upper x (image r x))
     (inv : retained c kept)
     (paid : loop c ss n kept w ≠ .budget) :
@@ -144,7 +162,9 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
       intro x hx
       simp only [ticks,List.filterMap_cons]
       cases s.candidate <;> simp [ticks] at hx ⊢ <;> simp [hx]
-    have recEq := fun k v ys => ih k v ys tail (fun x h => civil x (sub x h))
+    have recEq := fun k v ys => ih k v ys tail (by
+      simp only [ticks,List.filterMap_cons] at order ⊢
+      cases h : s.candidate <;> simp [h] at order <;> grind) (fun x h => civil x (sub x h))
       (fun x h => obs x (sub x h))
     rw [loop.eq_def] at paid ⊢
     dsimp only at paid ⊢
@@ -154,10 +174,13 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
       rcases halt with zero | late
       · subst n
         cases ticks (s::ss) <;> rfl
+      by_cases past : c.civilStop ≤ s.guardTick
+      · rw [empty_suffix]
+        intro x h
+        exact civil x h (Int.le_trans past (lower x h))
       rw [stop]
       intro x h
       have := lower x h
-      have := civil x h
       simp [active] at late
       omega
     rename_i cont
@@ -182,13 +205,21 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
             · have empty : image r x = [] := by simp [image,← seed,early]
               simp [live,early,empty] at paid ⊢
               exact recEq _ _ _ inv paid
-            obtain ⟨ys,hit,batch⟩ := observed_batch c kept _ x inv (obs x mem (by omega) (cutoff c kept))
+            obtain ⟨ys,hit,batch⟩ := observed_batch c kept _ x inv (obs x mem (by omega) (by simp [active] at live; omega) (cutoff c kept))
             simp [live,early,hit,batch] at paid ⊢
             have next := preserve c kept ((image r x).filter (Query.window c.lo c.stop)) inv
             have recStep := recEq _ _ _ next paid
             simpa [insertBatch,excluded] using recStep
         · simp [live]
-          have := civil x mem
+          by_cases past : c.civilStop ≤ x
+          · rw [empty_suffix]
+            intro y hy
+            apply civil y (by rw [eq]; exact hy)
+            rw [eq] at order
+            rcases List.mem_cons.mp hy with rfl|h
+            · omega
+            have := (List.pairwise_cons.mp order).1 y h
+            omega
           simp [active] at live
           rw [stream,Streaming.run.eq_def]
           cases n <;> simp [cutoff] at live ⊢
@@ -196,28 +227,34 @@ theorem complete (c : Context) (r : Rule) (ss : List Slot) (n w : Nat) (kept : L
 
 /-- After the addition debits, either the remaining work runs out or
     the loop returns the earliest cap ticks of full set evaluation. -/
-theorem budget_query (c : Context) (r : Rule) (ss : List Slot) (w : Nat)
+theorem budget_query (c : Context) (r : Rule) (ss : List Slot) (w quota : Nat) (rank : quota = limit r ∨ (groups r).length ≤ quota ∧ (groups r).length = limit r)
     (seed : c.seed = r.seed) (excluded : c.excluded = r.exclusions)
-    (guard : guards ss) (civil : ∀ x ∈ ticks ss, x < c.civilStop)
-    (obs : ∀ x ∈ ticks ss, c.seed ≤ x → ∀ upper,
+    (guard : guards ss) (civil : ∀ x ∈ ticks ss, c.civilStop ≤ x → image r x = [])
+    (obs : ∀ x ∈ ticks ss, c.seed ≤ x → x < c.civilStop → ∀ upper,
       observes c upper x (image r x))
     (eq : ticks ss = Horizon.nominal r)
     (order : (ticks ss).Pairwise (· < ·))
     (bound : ∀ l ∈ ticks ss, ∀ t ∈ r.resolve l, l-c.maxOffset ≤ t) :
     let keep := Query.window c.lo c.stop
     let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
-    loop c ss (limit r) init w =
-      if w < (trace c ss (limit r) init).length then .budget
+    loop c ss quota init w =
+      if w < (trace c ss quota init).length then .budget
       else .done (((evaluate r).filter keep).take c.cap) := by
   intro keep init
   split
   · exact (threshold _ _ _ _ _).mpr (by assumption)
   rename_i enough
-  have paid := mt (threshold c ss (limit r) init w).mp enough
-  rw [complete c r _ _ _ _ seed excluded guard civil obs ⟨[],r.additions.filter keep,by simp [init,excluded]⟩ paid]
+  have paid := mt (threshold c ss quota init w).mp enough
+  rw [complete c r _ _ _ _ seed excluded guard order civil obs ⟨[],r.additions.filter keep,by simp [init,excluded]⟩ paid]
   unfold stream init keep
   rw [Streaming.exact_run _ _ _ _ _ _ bound order,List.nil_append,eq]
-  change Outcome.done ((materialize (Series.scan _ (groups r) _) _ _).take _) = _
+  change Outcome.done ((materialize (Series.scan (Query.window c.lo c.stop) (groups r) quota) _ _).take _) = _
+  have same : Series.scan (Query.window c.lo c.stop) (groups r) quota =
+      Series.scan (Query.window c.lo c.stop) (groups r) (limit r) := by
+    rcases rank with rfl|⟨large,eqLen⟩
+    · rfl
+    rw [Window.unlimited _ _ _ large,eqLen]
+  rw [same]
   rw [Query.filtered]
 
 theorem prepend (start : Int) (ls : List Int) (ss : List Slot)
@@ -279,7 +316,7 @@ theorem visit_guards (s : Selectors) (r : Rule) (stride : Int) (pos : 0 < stride
 theorem expanded (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
     (periods w : Nat) (c : Context) (seed : c.seed = base.seed)
     (excluded : c.excluded = base.exclusions) (civil : c.civilStop = 315537897600)
-    (obs : ∀ x ∈ Horizon.nominal (expand s base stride periods), c.seed ≤ x → ∀ upper,
+    (obs : ∀ x ∈ Horizon.nominal (expand s base stride periods), c.seed ≤ x → x < c.civilStop → ∀ upper,
       observes c upper x (image base x))
     (bound : ∀ l ∈ Horizon.nominal (expand s base stride periods),
       ∀ t ∈ base.resolve l, l-c.maxOffset ≤ t) :
@@ -295,13 +332,14 @@ theorem expanded (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
   have order := Nominal.ordered s base stride periods pos
   change (Horizon.nominal r).Pairwise (· < ·) at order
   rw [← eq] at order
-  apply budget_query c r ss w seed excluded
+  apply budget_query c r ss w (limit r) (.inl rfl) seed excluded
     (visit_guards s base stride pos _ List.pairwise_lt_range order) _ _ eq order
   · rw [eq]; exact bound
   · rw [eq,civil]
     intro x hx
     obtain ⟨i,_,j,h,_⟩ := (positioned s base stride periods x).mp hx
-    exact ((complete_period s base.seed stride i x).mp (List.mem_of_getElem? h)).2.2.2.1
+    have := ((complete_period s base.seed stride i x).mp (List.mem_of_getElem? h)).2.2.2.1
+    intro late; omega
   · rw [eq]; exact obs
 
 open ZoneTable
@@ -363,10 +401,45 @@ theorem counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < st
   intro r ss keep init
   rw [← eq]
   apply expanded s base stride pos periods w c seed excluded civil
-  · intro x hx after upper
+  · intro x hx after _ upper
     rw [image,ite_eq_right (by omega),count]
     exact table_hidden c g f lower upper x a cs _ low (impl upper x) (correct x hx)
   · intro x hx t ht
     exact (image_bounds g f x a minOffset c.maxOffset t cs _ initial offsets (correct x hx) ht).1
+
+/-- A civil UNTIL is inclusive. The loop uses a nonbinding quota so
+    even empty trailing periods have their actual charge. -/
+theorem civil_until (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (last : Int) (ending : base.bound = .civil last)
+    (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
+    (civil : c.civilStop = last+1)
+    (large : (groups (expand s base stride periods)).length < quota)
+    (obs : ∀ x ∈ Horizon.nominal (expand s base stride periods), c.seed ≤ x → x ≤ last →
+      ∀ upper, observes c upper x (base.resolve x))
+    (bound : ∀ l ∈ Horizon.nominal (expand s base stride periods),
+      ∀ t ∈ base.resolve l, l-c.maxOffset ≤ t) :
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window c.lo c.stop
+    let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
+    loop c ss quota init w =
+      if w < (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap) := by
+  intro r ss keep init
+  have eq : ticks ss = Horizon.nominal r := visits_exact _ _ _ _
+  have order : (Horizon.nominal r).Pairwise (· < ·) := Nominal.ordered s base stride periods pos
+  rw [← eq] at order
+  have kind : r.bound = .civil last := ending
+  have unlimited : limit r = (groups r).length := by simp [limit,kind]
+  apply budget_query c r ss w quota (.inr ⟨Nat.le_of_lt large,unlimited.symm⟩) seed excluded
+    (visit_guards s base stride pos _ List.pairwise_lt_range order) _ _ eq order
+  · rw [eq]; exact bound
+  · intro x _ late
+    simp [image,kind,show ¬ x ≤ last by omega]
+  · rw [eq]
+    intro x hx after before upper
+    have le : x ≤ last := by omega
+    rw [image,ite_eq_right (show ¬ x < r.seed by change ¬ x < base.seed; omega),kind]
+    simpa [le,r,expand] using obs x hx after le upper
 
 end Occura.BudgetQuery

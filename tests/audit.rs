@@ -636,3 +636,60 @@ fn hidden_first_group_counts_before_visible_backward_shift() {
     }
     assert_eq!(plan.matches(t("20240310T011500Z"), 2), Ok(false));
 }
+
+#[test]
+fn civil_until_charges_empty_february_before_stopping() {
+    let zone = Zone::new("Test", "audit", 0, &[]).unwrap();
+    let schedule = Schedule::parse(
+        "DTSTART:20250131T090000\nRRULE:FREQ=MONTHLY;BYMONTHDAY=31;UNTIL=20250228T090000",
+    )
+    .unwrap();
+    let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+    let window = t("20250101T000000Z")..t("20250401T000000Z");
+    // The only positioned candidate before March is January 31. February
+    // still costs a visit, and March starts beyond the inclusive bound.
+    assert_eq!(
+        plan.between(window.clone(), Limits { items: 1, work: 1 }),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(
+        plan.between(window, Limits { items: 1, work: 2 }),
+        Ok(Page {
+            items: vec![t("20250131T090000Z")],
+            more: None
+        })
+    );
+}
+
+#[test]
+fn civil_until_excludes_gap_before_policy_and_keeps_later_addition() {
+    let changes = [Transition {
+        at: t("20250309T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let schedule = Schedule::parse(
+        "DTSTART:20250309T011500\nRRULE:FREQ=DAILY;BYHOUR=1,2;UNTIL=20250309T011500\nRDATE:20250309T041500",
+    ).unwrap();
+    let plan = schedule
+        .compile_in(
+            zone,
+            Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Error,
+            },
+        )
+        .unwrap();
+    let window = t("20250309T000000Z")..t("20250310T000000Z");
+    assert_eq!(
+        plan.between(window.clone(), Limits { items: 2, work: 1 }),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(
+        plan.between(window, Limits { items: 2, work: 2 }),
+        Ok(Page {
+            items: vec![t("20250309T011500Z"), t("20250309T031500Z")],
+            more: None
+        })
+    );
+}
