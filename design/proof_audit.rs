@@ -33,8 +33,10 @@ fn check_proofs() {
         "Series",
         "January",
         "Civil",
+        "MonthSum",
         "DateBounds",
         "Clock",
+        "Assembly",
         "DateTime",
         "BasicUTC",
         "Transitions",
@@ -65,7 +67,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 82);
+    assert!(expected.len() >= 87);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

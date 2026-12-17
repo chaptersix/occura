@@ -145,7 +145,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     for &name in modules {
         let source = match name {
             "Captured" => out.join("Captured.lean"),
-            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" => {
+            "Gregorian" | "Series" | "Civil" | "Clock" | "DateBounds" | "January" | "MonthSum" => {
                 formal.join(format!("{name}.lean"))
             }
             _ => formal.join("anneal").join(format!("{name}.lean")),
@@ -293,5 +293,34 @@ fn unix_input() {
             "UnixInput",
         ],
         &["Occura.Input.convert"],
+    );
+}
+
+#[test]
+#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
+fn preceding_months() {
+    verify(
+        2,
+        &[
+            "is_leap_year",
+            "days_in_month",
+            "recurrence::calendar::days_before_month",
+        ],
+        &[
+            "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "MonthSum",
+            "Scalar",
+            "Wide",
+            "Month",
+            "DateUnit",
+            "PrefixGuard",
+            "PrefixLookup",
+            "PrefixAdd",
+            "PrefixUnit",
+        ],
+        &["Occura.Prefix.daysBeforeMonth"],
     );
 }

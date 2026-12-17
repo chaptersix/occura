@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles eleven core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirteen core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-82 named theorems and their dependencies through leanexport to con-ron
+87 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -112,9 +112,18 @@ accepted spelling by the tick's decoded fields, exact decimal widths
 and allowed letter cases. The other outcomes distinguish an absent UTC
 suffix, invalid syntax or fields, and an unsupported leap second. This
 specification takes natural numbers as byte codes and covers all list
-lengths. The pinned Anneal extractor rejects the iterator and closure
-used to sum preceding months in parse_local. The full correspondence
-between this model and the Rust parser remains open.
+lengths. The pinned Anneal extractor rejects the closure passed to
+Iterator::all in parse_local's byte check. Full correspondence between
+this model and the Rust parser remains open.
+
+[MonthSum.lean](../formal/MonthSum.lean) proves that the forward scan
+starting at January needs exactly one lookup per preceding month. Eleven
+lookups suffice for December. [Assembly.lean](../formal/Assembly.lean)
+combines that scan with January.index and time arithmetic. Given validated
+fields, the resulting tick is exactly the one that decodes to those fields.
+Every intermediate in the final day and time expression fits i64. The
+composition is a model proof. The compiler's translation of the caller
+and the validation preconditions still require separate proofs.
 
 ## Rust correspondence for is_leap_year
 
@@ -281,6 +290,20 @@ back to that date. The inverse uses the model encoder. Rust parsing,
 formatting, out-of-domain calls and native struct layout remain outside
 this claim.
 
+### Days preceding a month
+
+[PrefixUnit.lean](../formal/anneal/PrefixUnit.lean) proves the unique normal
+return of the captured days_before_month entry for every i32 year and
+month 1–12 with empty caller memory. The returned i64 decodes to Civil.before.
+At each [loop comparison](../formal/anneal/PrefixGuard.lean) the accumulator
+counts the days preceding the current month. [PrefixLookup.lean](../formal/anneal/PrefixLookup.lean)
+follows the nested days_in_month call and February's is_leap_year call.
+[PrefixAdd.lean](../formal/anneal/PrefixAdd.lean) checks the successful
+Result projection, widening, addition, increment and overflow assertions.
+The difference between target and current month decreases on each taken
+branch. The panic branch is unreachable under the stated month precondition.
+No claim is made about calling this private helper with invalid months.
+
 ### Instant to Unix seconds
 
 [UnixSeconds.lean](../formal/anneal/UnixSeconds.lean) verifies the captured
@@ -390,7 +413,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test anneal -- --ignored
 The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
-selection. The date and Unix captures enable the recurrence feature. The
+selection. The date, preceding-month and Unix captures enable the recurrence feature. The
 other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.

@@ -15,6 +15,22 @@ pub(super) const fn jan(y: i32) -> i64 {
 pub(super) const END: i64 = jan(10000) * DAY;
 const EPOCH: i64 = jan(1970) * DAY;
 
+// Called after validating the month. Each iteration adds exactly one
+// preceding month, with at most eleven lookups for December.
+fn days_before_month(y: i32, m: u8) -> i64 {
+    let mut sum = 0;
+    let mut i = 1;
+    while i < m {
+        let len = match days_in_month(y, i) {
+            Ok(n) => n as i64,
+            Err(_) => panic!("invalid calendar month"),
+        };
+        sum += len;
+        i += 1;
+    }
+    sum
+}
+
 /// Whole UTC seconds within Gregorian years 0001 through 9999.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct Instant(pub(super) i64);
@@ -79,12 +95,7 @@ pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
     if y == 0 || !is_valid_date(y, m, d) || h >= 24 || min >= 60 || sec >= 60 {
         return Err(Error::Invalid("date or time"));
     }
-    let days = jan(y)
-        + (1..m)
-            .map(|i| i64::from(days_in_month(y, i).unwrap()))
-            .sum::<i64>()
-        + i64::from(d)
-        - 1;
+    let days = jan(y) + days_before_month(y, m) + i64::from(d) - 1;
     Ok(days * DAY + i64::from(h) * 3600 + i64::from(min) * 60 + i64::from(sec))
 }
 #[derive(Clone, Copy)]
@@ -138,6 +149,28 @@ mod verification;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preceding_months_match_gregorian_table() {
+        let common = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        for (year, leap) in [
+            (i32::MIN, true),
+            (-100, false),
+            (0, true),
+            (1900, false),
+            (2000, true),
+            (i32::MAX, false),
+        ] {
+            for (index, days) in common.into_iter().enumerate() {
+                let month = index as u8 + 1;
+                assert_eq!(
+                    super::days_before_month(year, month),
+                    days + i64::from(leap && month > 2),
+                    "{year}-{month}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn january_matches_floor_division() {
         for year in (-10000..=10000).chain([i32::MIN, i32::MIN + 1, i32::MAX]) {
