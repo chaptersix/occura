@@ -136,6 +136,17 @@ local time minus one day gives exactly the inverse of the full piecewise
 clock under literal matching. This assumes integer time without range
 errors. It does not certify Rust lookup, TZif parsing or IANA data.
 
+Run `cargo kani --harness counted_transition_image` with default features
+for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).
+The harness constructs one transition with arbitrary valid offsets, transition
+and local ticks, all 25 policy pairs and any nonempty i64 relevance range.
+It compares `relevant_hits` with a local interval specification for the exact
+hit pair, COUNT consumption and errors, including civil range overflow.
+A hidden successful group consumes once if nonempty. Hidden policy errors
+consume nothing. The unwind bound is five with unwinding assertions enabled.
+The Rust oracle is a manual translation. General tables, the IANA adapter,
+query cutoff selection and the loop updating COUNT remain outside this check.
+
 [Horizon](../formal/Horizon.lean) proves a finite upper bound on the
 number of periods for each frequency given a valid seed and positive
 interval. Every later period starts beyond year 9999, so extending the

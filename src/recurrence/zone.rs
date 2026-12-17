@@ -214,3 +214,101 @@ impl IanaZone {
         })
     }
 }
+
+// Compare the full candidate path with local interval membership around
+// one transition. The oracle never calls classify, resolve or mapping.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn counted_transition_image() {
+    use resolution::{Gap, Overlap};
+    let local: i64 = kani::any();
+    let at: i64 = kani::any();
+    let old: i32 = kani::any();
+    let new: i32 = kani::any();
+    kani::assume((0..END).contains(&local) && (0..END).contains(&at));
+    kani::assume((-86399..=86399).contains(&old) && (-86399..=86399).contains(&new));
+    let changes = [Transition {
+        at: Instant(at),
+        offset: new,
+    }];
+    let zone = Zone::new("test", "v", old, &changes).unwrap();
+    let gap = match kani::any::<u8>() {
+        0 => Gap::Skip,
+        1 => Gap::ShiftForward,
+        2 => Gap::ShiftBackward,
+        3 => Gap::Transition,
+        _ => Gap::Error,
+    };
+    let overlap = match kani::any::<u8>() {
+        0 => Overlap::Earlier,
+        1 => Overlap::Later,
+        2 => Overlap::Both,
+        3 => Overlap::Skip,
+        _ => Overlap::Error,
+    };
+    let lo: i64 = kani::any();
+    let hi: i64 = kani::any();
+    kani::assume(lo < hi);
+    let actual = relevant_hits(Some(zone), Policy { gap, overlap }, local, lo..hi);
+    let a = i64::from(old);
+    let b = i64::from(new);
+    let start = at + a.min(b);
+    let end = at + a.max(b);
+    let early = local - a.max(b);
+    let late = local - a.min(b);
+    let empty = [None, None];
+    let one = |t| [Some(t), None];
+    let (first, last, expected) = if local < start {
+        let t = local - a;
+        (t, t, Ok(one(t)))
+    } else if local >= end {
+        let t = local - b;
+        (t, t, Ok(one(t)))
+    } else if a < b {
+        (
+            early,
+            late,
+            match gap {
+                Gap::Skip => Ok(empty),
+                Gap::ShiftForward => Ok(one(late)),
+                Gap::ShiftBackward => Ok(one(early)),
+                Gap::Transition => Ok(one(at)),
+                Gap::Error => Err(Error::MissingTime),
+            },
+        )
+    } else {
+        (
+            early,
+            late,
+            match overlap {
+                Overlap::Earlier => Ok(one(early)),
+                Overlap::Later => Ok(one(late)),
+                Overlap::Both => Ok([Some(early), Some(late)]),
+                Overlap::Skip => Ok(empty),
+                Overlap::Error => Err(Error::RepeatedTime),
+            },
+        )
+    };
+    let visible = lo <= last && first < hi;
+    kani::cover!(!visible && expected.is_err(), "hidden policy error");
+    kani::cover!(
+        !visible && matches!(expected, Ok([Some(_), Some(_)])),
+        "hidden double image"
+    );
+    kani::cover!(
+        visible && matches!(expected, Ok([Some(t), Some(u)]) if t >= 0 && u < END),
+        "visible double image"
+    );
+    kani::cover!(visible && expected == Ok(empty), "skipped local time");
+    kani::cover!(
+        visible && matches!(expected, Ok([Some(t), _]) if t < 0),
+        "underflowing image"
+    );
+    let result = match expected {
+        _ if !visible => Ok((empty, expected.is_ok_and(|hits| hits != empty))),
+        Ok([Some(t), u]) if t < 0 || u.unwrap_or(t) >= END => Err(Error::OutOfRange),
+        other => other.map(|hits| (hits, hits != empty)),
+    };
+    assert!(actual.map(|c| (c.hits, c.consumes)) == result);
+}
