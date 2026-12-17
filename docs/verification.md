@@ -691,8 +691,12 @@ from the Rust local through slice address calculation and the one-byte
 memory read. For every in-bounds cursor, readStep composes the guard,
 bounds assertion and assignment. At the call site the byte argument
 equals the corresponding list element, with caller memory unchanged.
-Other memory layouts, nested calls and the loop back edge still need
-a composed MIR proof.
+[SliceCalls](../formal/anneal/SliceCalls.lean) follows both calls into
+their initial frames. The digit step receives the accumulator and
+selected byte. At the end of input the finalizer receives the accumulator.
+Both preserve the caller allocation at entry. Other memory layouts,
+nested execution and return, and the loop back edge still need a composed
+MIR proof.
 
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.

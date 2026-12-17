@@ -482,10 +482,23 @@ fn positive_slice() {
         ],
         &[
             "Captured",
+            "Gregorian",
+            "Series",
+            "Civil",
+            "Clock",
+            "DateTime",
+            "BasicUTC",
+            "Positive",
+            "Wide",
             "ParserFrame",
             "PositiveSlice",
             "SliceGuard",
             "SliceRead",
+            "ByteOps",
+            "AppendDigit",
+            "PositiveStep",
+            "PositiveFinish",
+            "SliceCalls",
         ],
         &[
             "Occura.Positive.Slice.entry",
@@ -495,6 +508,8 @@ fn positive_slice() {
             "Occura.Positive.Slice.exhausted",
             "Occura.Positive.Slice.loadAt",
             "Occura.Positive.Slice.readStep",
+            "Occura.Positive.Slice.enterDigit",
+            "Occura.Positive.Slice.enterFinish",
         ],
     );
 }
