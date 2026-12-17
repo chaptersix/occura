@@ -2772,3 +2772,63 @@ fn explicit_pages_retry_at_both_cursor_boundaries() {
         }
     }
 }
+
+#[test]
+fn ranked_pages_cross_the_inclusive_bound_with_an_explicit_suffix() {
+    let start = t("00010101T000000Z");
+    for (freq, width) in [
+        ("SECONDLY", 1_i64),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |index: i64| instant(start.unix_seconds() + 3 * index * width);
+        let last = at(100000);
+        let extra = at(100002);
+        let end = at(100003);
+        // These bounds denote the same grid, including the last generated tick.
+        for bound in [format!("UNTIL={last}"), "COUNT=100001".to_string()] {
+            let input =
+                format!("DTSTART:{start}\nRRULE:FREQ={freq};INTERVAL=3;{bound}\nRDATE:{extra}");
+            let schedule = Schedule::parse(&input).unwrap();
+            let plan = schedule.compile().unwrap();
+            for items in [1, 2, 65536] {
+                for work in [0, 1, 2, usize::MAX] {
+                    let limits = Limits { items, work };
+                    let expected = if work < 2 {
+                        Err(Error::BudgetExceeded)
+                    } else if items == 1 {
+                        Ok(Page {
+                            items: vec![last],
+                            more: Some(last),
+                        })
+                    } else {
+                        Ok(Page {
+                            items: vec![last, extra],
+                            more: None,
+                        })
+                    };
+                    assert_eq!(plan.between(last..end, limits), expected, "{input}");
+                    let tail = if work == 0 {
+                        Err(Error::BudgetExceeded)
+                    } else {
+                        Ok(Page {
+                            items: vec![extra],
+                            more: None,
+                        })
+                    };
+                    assert_eq!(plan.resume(last..end, last, limits), tail, "{input}");
+                    assert_eq!(
+                        plan.resume(last..end, extra, limits),
+                        Ok(Page {
+                            items: vec![],
+                            more: None
+                        }),
+                        "{input}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -157,6 +157,69 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    #[cfg(all(collector_ranked_model, collector_page_model))]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn ranked_suffix_page() {
+        let seed: i64 = kani::any();
+        let last: i64 = kani::any();
+        let add: i64 = kani::any();
+        let hi: i64 = kani::any();
+        let items: usize = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        kani::assume(0 <= seed && seed <= last && last < add && add < hi && hi < END);
+        kani::assume((1..=65536).contains(&items));
+        let s = Schedule {
+            basis: Basis::Utc,
+            start: Some(seed),
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: 1,
+                until: Some(super::rule::Until::Utc(Instant(last))),
+                count: None,
+            }),
+            additions: std::vec![add],
+            exceptions: std::vec::Vec::new(),
+        };
+        let mut extra = BTreeSet::new();
+        extra.insert(add);
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let limits = Limits { items, work };
+        let window = Instant(last)..Instant(hi);
+        let result = if resume {
+            p.resume(window, Instant(last), limits)
+        } else {
+            p.between(window, limits)
+        };
+        let cost = if resume { 1 } else { 2 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && work == 0, "unfunded suffix");
+            kani::cover!(!resume && work == 1, "unfunded last");
+            return;
+        }
+        let page = result.unwrap();
+        let first = if resume { add } else { last };
+        let second = (!resume && items > 1).then_some(Instant(add));
+        let cursor = (!resume && items == 1).then_some(Instant(last));
+        assert!(page.items.0 == Some(Instant(first)));
+        assert!(page.items.1 == second);
+        assert!(page.more == cursor);
+        kani::cover!(
+            last - seed > 2000000000 && page.more.is_some(),
+            "distant cursor"
+        );
+        kani::cover!(resume && items == 65536 && work == 1, "explicit only");
+        kani::cover!(last == seed && second.is_some(), "both dates");
+    }
+
     // The cursor puts the first searched second inside the affected
     // interval. With minimum offset zero the exact seek key is local.
     #[cfg(collector_ranked_model)]

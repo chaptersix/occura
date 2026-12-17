@@ -340,7 +340,10 @@ fn collector(harness: &str) -> std::process::Output {
         out.join("collections.rs"),
     )
     .unwrap();
-    if matches!(harness, "collector_ranked" | "collector_civil") {
+    if matches!(
+        harness,
+        "collector_ranked" | "collector_civil" | "ranked_suffix_page"
+    ) {
         // Copy the complete Period, Grid, first_index and Grid impl verbatim.
         let source = std::fs::read_to_string(root.join("../src/recurrence/period.rs")).unwrap();
         let types = source
@@ -370,7 +373,9 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .env(
             "RUSTFLAGS",
-            if matches!(harness, "collector_ranked" | "collector_civil") {
+            if harness == "ranked_suffix_page" {
+                "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model"
+            } else if matches!(harness, "collector_ranked" | "collector_civil") {
                 "--edition=2021 --cfg collector_ranked_model"
             } else if harness == "explicit_retry_pages" {
                 "--edition=2021 --cfg collector_explicit_model --cfg collector_page_model"
@@ -769,6 +774,25 @@ fn explicit_retry_pages() {
             ("last.more.is_none()", "SUCCESS"),
             ("wide retry", "SATISFIED"),
             ("adjacent retry", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn ranked_suffix_page() {
+    verify(
+        collector("ranked_suffix_page"),
+        &[
+            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.0 == Some(Instant(first))", "SUCCESS"),
+            ("page.items.1 == second", "SUCCESS"),
+            ("page.more == cursor", "SUCCESS"),
+            ("unfunded suffix", "SATISFIED"),
+            ("unfunded last", "SATISFIED"),
+            ("distant cursor", "SATISFIED"),
+            ("explicit only", "SATISFIED"),
+            ("both dates", "SATISFIED"),
         ],
     );
 }

@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 45 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-444 core theorems, 205 generated theorems and their dependencies through
+448 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -412,6 +412,38 @@ range and strict successors at the start and each emitted instant.
 Six civil endpoint cases include an invalid exclusion and cancellation
 of an invalid start. The Rust mapping check below covers the partition
 interface separately.
+
+### Pagination after a ranked seek
+
+[Pagination.grid_pages](../formal/Pagination.lean) applies the retry and
+reconstruction theorem to plain UTC SECONDLY through WEEKLY with a positive
+interval. Each call seeks to the current lower bound and deducts the
+skipped rank from COUNT or the machine quota. The proof covers COUNT,
+inclusive UTC UNTIL and open-ended rules through the civil horizon.
+It uses the rule stop only for generated hits. Preloading uses the query
+end, so RDATE values past UNTIL can still supply the next page. Empty
+windows cost zero. The result assumes valid API parameters and identity
+resolution. It does not apply to filtered rules or zoned schedules.
+
+`suffix_result` and `suffix_page` derive the exact budget threshold,
+items and cursor for a unit SECONDLY window beginning at the inclusive
+last rule hit with one later addition inside the window. The first page
+costs two units. A size-one page has a cursor at the last rule hit.
+Resuming after that tick costs one unit and returns just the addition.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_suffix_page -- --ignored
+```
+
+The [standalone harness](../design/collector.rs) checks those assertions
+with symbolic ordered ticks, every valid page size and every work budget.
+It includes the production grid and query methods, starts with an
+assembled plan and supplies a singleton product for each full second.
+The two-entry set and output vector are modeled. The mapping to the Lean
+formula is manual. [Native tests](../tests/audit.rs) exercise the parser,
+actual product, collections and compilation for all five frequencies,
+an interval of three, a distant start and equivalent COUNT and UNTIL
+rules. Correspondence for arbitrary Rust grids remains open.
 
 ### Counted UTC membership and pagination
 
