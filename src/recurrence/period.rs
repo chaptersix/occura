@@ -141,6 +141,22 @@ fn position_rank(size: usize, position: i16) -> Option<usize> {
     }
 }
 
+fn collect_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    // Only omission falls back to the whole period. An explicit selector
+    // whose ranks are all out of range has iteration length zero.
+    if requested.is_empty() {
+        return (Vec::new(), size);
+    }
+    let mut ranks: Vec<_> = requested
+        .iter()
+        .filter_map(|&p| position_rank(size, p))
+        .collect();
+    ranks.sort_unstable();
+    ranks.dedup();
+    let count = ranks.len();
+    (ranks, count)
+}
+
 pub(super) struct Product<'a> {
     days: Vec<i64>,
     hours: Field<'a>,
@@ -206,21 +222,11 @@ impl RRule {
         let days: Vec<_> = (p.start / DAY..=(p.end - 1) / DAY)
             .filter(|&d| self.selects(anchor, date(d)))
             .collect();
-        let mut size = days.len() * hours.len() * minutes.len() * seconds.len();
+        let size = days.len() * hours.len() * minutes.len() * seconds.len();
         if size == 0 {
             return None;
         }
-        let mut positions = Vec::new();
-        if !self.positions.is_empty() {
-            for &position in &self.positions {
-                if let Some(i) = position_rank(size, position) {
-                    positions.push(i);
-                }
-            }
-            positions.sort_unstable();
-            positions.dedup();
-            size = positions.len();
-        }
+        let (positions, size) = collect_positions(size, &self.positions);
         Some(Product {
             days,
             hours,
@@ -438,4 +444,23 @@ fn signed_position_aliases() {
             assert_eq!(position_rank(size, -(size as i16) - 1), None);
         }
     }
+}
+
+#[test]
+fn position_collection_boundaries() {
+    assert_eq!(collect_positions(31_622_400, &[]), (Vec::new(), 31_622_400));
+    assert_eq!(collect_positions(3, &[-366, 4]), (Vec::new(), 0));
+    let all: Vec<i16> = (-366..=-1).chain(1..=366).collect();
+    // At size 732 the two ends meet. Smaller products have aliases,
+    // larger ones have a gap between the two groups of selected ranks.
+    for n in 1..=733 {
+        let expected: Vec<_> = (0..n).filter(|&i| i < 366 || n - i <= 366).collect();
+        let (ranks, count) = collect_positions(n, &all);
+        assert_eq!(count, expected.len());
+        assert_eq!(ranks, expected);
+    }
+    let (ranks, count) = collect_positions(31_622_400, &all);
+    let expected: Vec<_> = (0..366).chain(31_622_034..31_622_400).collect();
+    assert_eq!(count, 732);
+    assert_eq!(ranks, expected);
 }

@@ -359,3 +359,36 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Enumerate the ordered period, testing positions by the counts on
+    // either side. Force signed aliases of DTSTART so COUNT must advance
+    // only once for the first slot, even when both signs name it.
+    #[test]
+    fn signed_position_collection(
+        width in 1i16..=60,
+        mut positions in prop::collection::vec(prop_oneof![-366i16..=-1, 1i16..=366], 0..90),
+        count in 1usize..=32,
+    ) {
+        positions.extend([1, -width, 1]);
+        let selected: Vec<_> = (0..width)
+            .filter(|&i| positions.contains(&(i + 1)) || positions.contains(&(i - width)))
+            .collect();
+        let expected: Vec<_> = (0..count).map(|i| {
+            let minute = (i / selected.len()) as i64;
+            let second = i64::from(selected[i % selected.len()]);
+            Instant::from_unix(60 * minute + second).unwrap()
+        }).collect();
+        let seconds = (0..width).rev().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        let ps = positions.iter().map(i16::to_string).collect::<Vec<_>>().join(",");
+        let source = format!("DTSTART:19700101T000000Z\nRRULE:FREQ=MINUTELY;BYSECOND={seconds};BYSETPOS={ps};COUNT={count}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = plan.between(expected[0]..Instant::from_unix(3600).unwrap(), Limits::default()).unwrap();
+        prop_assert_eq!(page.items.as_slice(), expected.as_slice());
+        prop_assert_eq!(page.more, None);
+        prop_assert_eq!(plan.next(expected[count - 1], 10_000), Ok(Next::Exhausted));
+    }
+}

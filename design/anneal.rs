@@ -586,6 +586,8 @@ fn signed_position_capture() {
             "Occura.PositionUnit.execution",
             "Occura.PositionUnit.membership",
             "Occura.PositionUnit.assembled",
+            "Occura.PositionUnit.collection",
+            "Occura.PositionUnit.civil",
         ],
     );
 }

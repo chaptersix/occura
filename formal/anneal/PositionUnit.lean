@@ -200,9 +200,55 @@ theorem assembled (n : Nat) (hn : n ≤ 31622400) (ps : List Int)
   exact ⟨fun i h => ((membership n p hn i).mp h).1,
     fun i hi => (membership n p hn i).trans (and_iff_right hi)⟩
 
+/-- Abstract only the standard library's sort and deduplication contracts.
+    Each filterMap result is the unique outcome of the captured helper. -/
+theorem collection (n : Nat) (hn : n ≤ 31622400) (ps : List Int)
+    (domain : ∀ p ∈ ps, -366 ≤ p ∧ p ≤ 366)
+    (normalize : List Nat → List Nat)
+    (strict : ∀ xs, (normalize xs).Pairwise (· < ·))
+    (preserve : ∀ xs i, i ∈ normalize xs ↔ i ∈ xs) :
+    let stored := if ps = [] then [] else
+      normalize (ps.filterMap (fun p => decode (result n p)))
+    Positions.ranks n ps stored = Periods.enumerate n ps 0 n (fun _ => false) := by
+  dsimp only
+  apply assembled n hn ps domain (result n)
+  · intro p hp
+    exact ((execution n p (by omega) (domain p hp)).2 _).mpr rfl
+  · split
+    · exact List.Pairwise.nil
+    · exact strict _
+  · intro i
+    split
+    · rename_i h
+      simp [h]
+    · exact preserve _ _
+
+/-- The complete positioned civil list, before resolution or clipping to
+    the query. The day predicate and sort contract are supplied separately. -/
+theorem civil (r : Candidates.Selectors) (seed step : Int) (k : Nat)
+    (hs : 0 ≤ seed) (hp : 0 < step)
+    (hours : Fields.clean r.hours 24) (minutes : Fields.clean r.minutes 60)
+    (seconds : Fields.clean r.seconds 60)
+    (hn : (Clipping.indexed r seed step k).length ≤ 31622400)
+    (ps : List Int) (domain : ∀ p ∈ ps, -366 ≤ p ∧ p ≤ 366)
+    (normalize : List Nat → List Nat)
+    (strict : ∀ xs, (normalize xs).Pairwise (· < ·))
+    (preserve : ∀ xs i, i ∈ normalize xs ↔ i ∈ xs) :
+    let xs := Clipping.indexed r seed step k
+    let stored := if ps = [] then [] else
+      normalize (ps.filterMap (fun p => decode (result xs.length p)))
+    (Positions.ranks xs.length ps stored).filterMap (fun j => xs[j]?) =
+      Denotation.select ps (Candidates.period r seed step k) := by
+  dsimp only
+  rw [collection _ hn ps domain normalize strict preserve,
+      Clipping.exact r seed step k hs hp hours minutes seconds]
+  rfl
+
 end
 end Occura.PositionUnit
 
 #print axioms Occura.PositionUnit.execution
 #print axioms Occura.PositionUnit.membership
 #print axioms Occura.PositionUnit.assembled
+#print axioms Occura.PositionUnit.collection
+#print axioms Occura.PositionUnit.civil

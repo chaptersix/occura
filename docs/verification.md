@@ -272,6 +272,17 @@ correct calls, and retain exactly their successful ranks in strict order.
 The theorem includes zero as a rejected position. Parser rejection of an
 explicit zero remains a separate obligation.
 
+PositionUnit.collection supplies the unique captured result for each
+input and assumes only strict order and preservation of membership for
+the sort and deduplication step, given the size and selector bounds.
+PositionUnit.civil combines this result with Clipping to prove agreement
+with the complete positioned civil list. These theorems model the
+[collect_positions](../src/recurrence/period.rs) adapter. The pinned
+extractor rejects its FilterMap local because it stores a closure. The
+connection from that adapter to the model is manual. Tests cover all
+732 distinct signed positions together, including the boundary between
+overlapping and disjoint groups, and generated aliases under COUNT.
+
 Run `cargo kani --harness positioned_product_iteration` to check the Rust
 iterator over all subsets of three fixed candidates plus the omitted
 selector case. The harness supplies the normalized ranks and iterator
