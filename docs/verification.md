@@ -175,6 +175,33 @@ sides use the same mathematical date predicate. The Rust date predicate,
 grid construction, validation and product iteration still require
 implementation correspondence.
 
+### Rust clock field selection
+
+Run `cargo kani --harness field_selection` with the
+[pinned Kani setup](#public-unix-conversion-with-kani). The
+[harness](../src/recurrence/period.rs) invokes Field::select on a
+symbolic prefix of a 60-byte array. Seed and current values span all
+bytes and both expansion modes are checked. Sixty covers a deduplicated
+minute or second list because this profile rejects leap seconds.
+
+* Expansion of an empty list returns the seed. A nonempty expansion
+  returns the original slice with its length unchanged.
+* Filtering returns the current value exactly when the list is empty
+  or contains that value. A separate scan supplies the membership check.
+
+The unwind bound is 65 with unwinding assertions enabled. All five
+result assertions passed. Four covers reached empty expansion, nonempty
+expansion and both outcomes of filtering at length 60. This check uses
+one backing array layout. It does not establish the caller's length
+bound, field arguments or downstream use of the returned values.
+
+The pinned Anneal crate-scope capture with recurrence enabled rejects
+the borrowed byte slice in Field::Many under the Profile v2 owned data
+rules. This affects Field::select, Field::take and Product::at. The
+date predicate RRule::selects separately passes a closure to Iterator::any
+that capture cannot lower. The mapping from these Kani assertions to
+Fields.choose is manual. A composed proof remains open.
+
 ## What we assume from dependencies
 
 Use the documented contracts of Rust core, alloc and std and of external

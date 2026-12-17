@@ -222,3 +222,43 @@ impl RRule {
         })
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(65)]
+fn field_selection() {
+    // A validated clock axis has at most 60 distinct values. No assumptions
+    // about their order or contents are needed for the selection contract.
+    let data: [u8; 60] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= data.len());
+    let input = &data[..len];
+    let seed: u8 = kani::any();
+    let current: u8 = kani::any();
+    let expand: bool = kani::any();
+    let output = Field::select(input, seed, current, expand);
+
+    // Independent membership scan for the filter case.
+    let mut present = false;
+    for &v in input {
+        present |= v == current;
+    }
+    match output {
+        None => assert!(!expand && len != 0 && !present),
+        Some(Field::One(v)) => {
+            if expand {
+                assert!(len == 0 && v == seed);
+            } else {
+                assert!(v == current && (len == 0 || present));
+            }
+        }
+        Some(Field::Many(values)) => {
+            assert!(expand && len > 0);
+            assert!(core::ptr::eq(values, input));
+        }
+    }
+    kani::cover!(len == 60 && !expand && output.is_none());
+    kani::cover!(len == 60 && !expand && output.is_some());
+    kani::cover!(matches!(output, Some(Field::Many(_))));
+    kani::cover!(len == 0 && expand);
+}
