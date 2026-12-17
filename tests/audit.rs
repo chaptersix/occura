@@ -3757,3 +3757,50 @@ fn ranked_next_after_two_hits() {
         }
     }
 }
+
+#[test]
+fn ranked_utc_preload_debits_only_surviving_prefix() {
+    let start = t("20240101T000000Z");
+    let at = |i: i64| instant(start.unix_seconds() + i);
+    let window = start..at(6);
+    // The same surviving dates with different spellings and grouping.
+    // Second 2 overlaps the rule. The second input cancels second 3.
+    for dates in [
+        "RDATE:20240101T000002Z,20240101T000004Z,20240101T000005Z\nEXDATE:20240101T000001Z",
+        concat!(
+            "EXDATE:20240101T000003Z,20240101T000001Z\n",
+            "RDATE:20240101T000005Z,20240101t000003z,20240101T000004Z\n",
+            "RDATE:20240101T000002Z,20240101t000002z,20240101T000005Z\n",
+            "EXDATE:20240101t000001z",
+        ),
+    ] {
+        let source = format!(
+            "DTSTART:{start}\nRRULE:FREQ=SECONDLY;UNTIL={}\n{dates}",
+            at(2)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        // Page one preloads 2 and 4, then visits 0 and 1. On page two
+        // the same preload leaves 4 as the largest hit, so 1 and 2
+        // both cost work even though 1 is removed and 2 is a duplicate.
+        let mut cursor = None;
+        for (hit, cost, more) in [(0, 4, true), (2, 4, true), (4, 2, true), (5, 1, false)] {
+            let request = |work| {
+                let limits = Limits { items: 1, work };
+                match cursor {
+                    None => plan.between(window.clone(), limits),
+                    Some(last) => plan.resume(window.clone(), last, limits),
+                }
+            };
+            assert_eq!(
+                request(cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source} at {hit}"
+            );
+            let page = request(cost).unwrap();
+            assert_eq!(page.items, [at(hit)], "{source}");
+            assert_eq!(page.more, more.then_some(at(hit)));
+            cursor = page.more;
+        }
+    }
+}

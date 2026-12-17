@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 72 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 73 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-661 core theorems, 909 generated theorems and their dependencies through
+669 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1232,6 +1232,20 @@ The Rust dispatch predicate and projection of explicit dates into those
 inputs remain separate implementation obligations. The native test
 `ranked_retry_recomputes_quota_after_explicit_cursor` retries from an
 off-grid RDATE with a changed page size across all five frequencies.
+
+[RankedDates](../formal/RankedDates.lean) starts with unfolded UTC property
+values after parameter and basis checks. It splits repeated RDATE and
+EXDATE values on commas and relates successful decoding to each original
+UTC spelling. For a ranked rule, the reference retains the decoded lists
+with duplicates. The traversal uses distinct ordered additions after
+removing exclusions. The proof covers equality of results, the preload
+prefix, the work threshold and reconstruction across retries. It leaves
+property framing, failure diagnostics and compiled Rust correspondence
+open. The [native test](../tests/audit.rs)
+`ranked_utc_preload_debits_only_surviving_prefix` uses repeated lines,
+case variants and a cancelled addition. Its four single-item pages cost
+4, 4, 2 and 1 units. The second page pays for both a preloaded date and
+a generated visit to the same instant.
 
 [Pagination.grid_pages](../formal/Pagination.lean) applies the retry and
 reconstruction theorem to plain UTC SECONDLY through WEEKLY with a positive
