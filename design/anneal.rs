@@ -410,7 +410,18 @@ fn local_status() {
 fn civil_tick() {
     verify(
         2,
-        &["recurrence::calendar::civil_tick"],
+        &[
+            "is_leap_year",
+            "days_in_month",
+            "is_valid_date",
+            "recurrence::calendar::jan",
+            "recurrence::calendar::days_before_month",
+            "recurrence::calendar::decimal_pair",
+            "recurrence::calendar::local_fields",
+            "recurrence::calendar::local_status",
+            "recurrence::calendar::parse_basic",
+            "recurrence::calendar::civil_tick",
+        ],
         &[
             "Captured",
             "Gregorian",
@@ -421,9 +432,22 @@ fn civil_tick() {
             "DateTime",
             "BasicUTC",
             "DecimalOps",
+            "Scalar",
+            "ParserFrame",
             "TickOps",
             "TickUnit",
+            "ParserTick",
+            "ParserReturn",
+            "ParserEdges",
         ],
-        &["Occura.Tick.civilTick", "Occura.Tick.roundTrip"],
+        &[
+            "Occura.Tick.civilTick",
+            "Occura.Tick.roundTrip",
+            "Occura.Parser.tickCall",
+            "Occura.Parser.acceptedTail",
+            "Occura.Parser.decoderEntry",
+            "Occura.Parser.malformed",
+            "Occura.Parser.diagnostic",
+        ],
     );
 }

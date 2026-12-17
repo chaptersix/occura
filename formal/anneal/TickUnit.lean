@@ -3,7 +3,7 @@ import TickOps
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 namespace Occura.Tick
 noncomputable section
-open Decimal (put empty dead assign advance)
+open ParserFrame (put empty dead assign advance)
 open Wide (val fits)
 set_option maxRecDepth 16384
 set_option maxHeartbeats 1400000
@@ -24,36 +24,36 @@ abbrev dateSlots (x : Input) := inputs x ++
 abbrev daySlots (x : Input) := dateSlots x ++
   [empty,empty,empty,empty,empty,dead,dead,empty,empty,dead,dead,empty,empty,dead,empty]
 
-local macro "copyArg" source:num "toSlot" dest:num "inSlots" ls:term:max "valueOf" x:term:max : tactic =>
-  `(tactic| refine assign (old := none) (ty := ty) (dst := $dest) (mid := $ls)
-    (final := List.set $ls $dest (slot $x)) (.use (copy $source)) (val $x) (valid _)
+local macro "copyArg" c:ident source:num "toSlot" dest:num "inSlots" ls:term:max "valueOf" x:term:max : tactic =>
+  `(tactic| refine assign (body := body) (old := none) (ty := ty) (dst := $dest) (mid := $ls)
+    (final := List.set $ls $dest (slot $x)) (by cases ($c:ident) <;> rfl) (.use (copy $source)) (val $x) (valid _)
     rfl rfl rfl rfl rfl rfl ?_)
 
-local macro "checkedOp" op:term:max a:term:max b:term:max "on" x:term:max y:term:max
+local macro "checkedOp" c:ident op:term:max a:term:max b:term:max "on" x:term:max y:term:max
     "giving" z:term:max "viaSlot" tmp:num "toSlot" dst:num "inSlots" ls:term:max : tactic =>
-  `(tactic| refine operation (temp := $tmp) (dst := $dst) (x := $x) (y := $y) (z := $z)
+  `(tactic| refine operation (ctx := $c) (temp := $tmp) (dst := $dst) (x := $x) (y := $y) (z := $z)
     (final := List.set $ls $dst (slot $z)) $a $b $op (by simp)
     (by unfold fits; omega) (by unfold fits; omega) (by unfold fits; omega)
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl ?_)
+    rfl rfl rfl rfl rfl rfl rfl (by cases ($c:ident) <;> rfl) rfl rfl rfl rfl rfl rfl ?_)
 
-theorem ordinal (x : Input) (ok : bounds x) :
-    To (state 0 0 (initial x)) (state 3 6 (daySlots x)) := by
+theorem ordinal (ctx : Option FrameState) (x : Input) (ok : bounds x) :
+    To ctx (state ctx 0 0 (initial x)) (state ctx 3 6 (daySlots x)) := by
   unfold bounds days at ok
-  refine advance 4 (state 0 4 ((first x).set 11 dead)) rfl ?_
-  copyArg 1 toSlot 10 inSlots ((first x).set 11 dead) valueOf x.jan
-  refine advance 1 (state 0 6 ((first x).set 10 (slot x.jan))) rfl ?_
-  copyArg 2 toSlot 11 inSlots ((first x).set 10 (slot x.jan)) valueOf x.prior
+  refine advance 4 (state ctx 0 4 ((first x).set 11 dead)) (by cases ctx <;> rfl) ?_
+  copyArg ctx 1 toSlot 10 inSlots ((first x).set 11 dead) valueOf x.jan
+  refine advance 1 (state ctx 0 6 ((first x).set 10 (slot x.jan))) (by cases ctx <;> rfl) ?_
+  copyArg ctx 2 toSlot 11 inSlots ((first x).set 10 (slot x.jan)) valueOf x.prior
   let a := ((first x).set 10 (slot x.jan)).set 11 (slot x.prior)
-  checkedOp .addWithOverflow (copy 10) (copy 11) on x.jan x.prior
+  checkedOp ctx .addWithOverflow (copy 10) (copy 11) on x.jan x.prior
     giving (x.jan+x.prior) viaSlot 12 toSlot 9 inSlots a
-  refine advance 3 (state 1 4 (second x)) rfl ?_
-  copyArg 3 toSlot 13 inSlots (second x) valueOf x.day
-  checkedOp .addWithOverflow (copy 9) (copy 13) on (x.jan+x.prior) x.day
+  refine advance 3 (state ctx 1 4 (second x)) (by cases ctx <;> rfl) ?_
+  copyArg ctx 3 toSlot 13 inSlots (second x) valueOf x.day
+  checkedOp ctx .addWithOverflow (copy 9) (copy 13) on (x.jan+x.prior) x.day
     giving (x.jan+x.prior+x.day) viaSlot 14 toSlot 8 inSlots ((second x).set 13 (slot x.day))
-  refine advance 2 (state 2 3 (third x)) rfl ?_
-  checkedOp .subWithOverflow (copy 8) (lit 1) on (x.jan+x.prior+x.day) 1
+  refine advance 2 (state ctx 2 3 (third x)) (by cases ctx <;> rfl) ?_
+  checkedOp ctx .subWithOverflow (copy 8) (lit 1) on (x.jan+x.prior+x.day) 1
     giving (x.jan+x.prior+x.day-1) viaSlot 15 toSlot 7 inSlots (third x)
-  exact advance 5 (state 3 6 (daySlots x)) rfl (.refl _)
+  exact advance 5 (state ctx 3 6 (daySlots x)) (by cases ctx <;> rfl) (.refl _)
 
 abbrev midnight (x : Input) := days x * 86400
 abbrev hours (x : Input) := midnight x + x.h * 3600
@@ -70,30 +70,30 @@ abbrev secSlots (x : Input) := dateSlots x ++
   [slot (minutes x),dead,dead,dead,empty,dead,dead,empty,empty,dead,dead,empty,empty,empty,empty]
 abbrev done (x : Input) := ((secSlots x).set 29 (slot x.s)).set 0 (slot (tick x))
 
-theorem seconds (x : Input) (ok : bounds x) :
-    To (state 3 6 (daySlots x)) (state 9 1 (done x)) := by
+theorem seconds (ctx : Option FrameState) (x : Input) (ok : bounds x) :
+    To ctx (state ctx 3 6 (daySlots x)) (state ctx 9 1 (done x)) := by
   have low : 0 ≤ days x := by unfold bounds days at *; omega
   unfold bounds Clock.validTime at ok
-  copyArg 7 toSlot 19 inSlots (daySlots x) valueOf (days x)
-  checkedOp .mulWithOverflow (copy 19) (lit 86400) on (days x) 86400
+  copyArg ctx 7 toSlot 19 inSlots (daySlots x) valueOf (days x)
+  checkedOp ctx .mulWithOverflow (copy 19) (lit 86400) on (days x) 86400
     giving (days x * 86400) viaSlot 20 toSlot 18 inSlots ((daySlots x).set 19 (slot (days x)))
-  refine advance 3 (state 4 4 (hourSlots x)) rfl ?_
-  copyArg 4 toSlot 22 inSlots (hourSlots x) valueOf x.h
-  checkedOp .mulWithOverflow (copy 22) (lit 3600) on x.h 3600
+  refine advance 3 (state ctx 4 4 (hourSlots x)) (by cases ctx <;> rfl) ?_
+  copyArg ctx 4 toSlot 22 inSlots (hourSlots x) valueOf x.h
+  checkedOp ctx .mulWithOverflow (copy 22) (lit 3600) on x.h 3600
     giving (x.h * 3600) viaSlot 23 toSlot 21 inSlots ((hourSlots x).set 22 (slot x.h))
-  refine advance 1 (state 5 2 (plusHour x)) rfl ?_
-  checkedOp .addWithOverflow (copy 18) (copy 21) on (days x * 86400) (x.h * 3600)
+  refine advance 1 (state ctx 5 2 (plusHour x)) (by cases ctx <;> rfl) ?_
+  checkedOp ctx .addWithOverflow (copy 18) (copy 21) on (days x * 86400) (x.h * 3600)
     giving (days x * 86400 + x.h * 3600) viaSlot 24 toSlot 17 inSlots (plusHour x)
-  refine advance 4 (state 6 5 (minSlots x)) rfl ?_
-  copyArg 5 toSlot 26 inSlots (minSlots x) valueOf x.m
-  checkedOp .mulWithOverflow (copy 26) (lit 60) on x.m 60
+  refine advance 4 (state ctx 6 5 (minSlots x)) (by cases ctx <;> rfl) ?_
+  copyArg ctx 5 toSlot 26 inSlots (minSlots x) valueOf x.m
+  checkedOp ctx .mulWithOverflow (copy 26) (lit 60) on x.m 60
     giving (x.m * 60) viaSlot 27 toSlot 25 inSlots ((minSlots x).set 26 (slot x.m))
-  refine advance 1 (state 7 2 (plusMin x)) rfl ?_
-  checkedOp .addWithOverflow (copy 17) (copy 25) on (days x * 86400 + x.h * 3600) (x.m * 60)
+  refine advance 1 (state ctx 7 2 (plusMin x)) (by cases ctx <;> rfl) ?_
+  checkedOp ctx .addWithOverflow (copy 17) (copy 25) on (days x * 86400 + x.h * 3600) (x.m * 60)
     giving (days x * 86400 + x.h * 3600 + x.m * 60) viaSlot 28 toSlot 16 inSlots (plusMin x)
-  refine advance 3 (state 8 4 (secSlots x)) rfl ?_
-  copyArg 6 toSlot 29 inSlots (secSlots x) valueOf x.s
-  checkedOp .addWithOverflow (copy 16) (copy 29) on (days x * 86400 + x.h * 3600 + x.m * 60) x.s
+  refine advance 3 (state ctx 8 4 (secSlots x)) (by cases ctx <;> rfl) ?_
+  copyArg ctx 6 toSlot 29 inSlots (secSlots x) valueOf x.s
+  checkedOp ctx .addWithOverflow (copy 16) (copy 29) on (days x * 86400 + x.h * 3600 + x.m * 60) x.s
     giving (days x * 86400 + x.h * 3600 + x.m * 60 + x.s) viaSlot 30 toSlot 0
     inSlots ((secSlots x).set 29 (slot x.s))
   exact .refl _
@@ -107,15 +107,15 @@ theorem civilTick (y : Int) (month d : Nat) (h m s : Int)
     (date : Civil.supported y month d) (time : Clock.validTime h m s) :
     let q := query (calendar y month d h m s)
     let t := Clock.tick (Civil.ordinal y month d) h m s
-    WellFormedV2 Captured.program q ∧ Clock.domain t ∧
+    WellFormedV2 prog q ∧ Clock.domain t ∧
       Clock.parts t = ((y,month,d),h,m,s) ∧ decodeScalar (Wide.scalar t) = t ∧
-      ∀ o, BehaviorV2 Captured.program q o ↔ o = .returned ⟨val t,⟨[]⟩⟩ := by
+      ∀ o, BehaviorV2 prog q o ↔ o = .returned ⟨val t,⟨[]⟩⟩ := by
   let x := calendar y month d h m s
   have ok : bounds x := ⟨Civil.jan_mono 1 y date.1,Int.natCast_nonneg _,
     by change 1 ≤ (d : Int); exact_mod_cast date.2.2.2.2.1,(Civil.encode_date date).2.1,time⟩
-  have run : RunsV2 Captured.program (fun o => o = .returned ⟨val (tick x),⟨[]⟩⟩)
-      (state 0 0 (initial x)) :=
-    runsToV2_runsV2 (ordinal x ok) (runsToV2_runsV2 (seconds x ok) ⟨4,rfl⟩)
+  have run : RunsV2 prog (fun o => o = .returned ⟨val (tick x),⟨[]⟩⟩)
+      (state none 0 0 (initial x)) :=
+    runsToV2_runsV2 (ordinal none x ok) (runsToV2_runsV2 (seconds none x ok) ⟨4,rfl⟩)
   have model := Clock.encode date time
   have limit := Clock.unix_safe _ model.1
   obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry x) run
@@ -130,8 +130,8 @@ theorem roundTrip (t : Int) (ht : Clock.domain t) :
     let ((y,month,d),h,m,s) := Clock.parts t
     let x := calendar y month d h m s
     (∀ a ∈ [x.jan,x.prior,x.day,x.h,x.m,x.s], decodeScalar (Wide.scalar a) = a) ∧
-    WellFormedV2 Captured.program (query x) ∧
-    ∀ o, BehaviorV2 Captured.program (query x) o ↔ o = .returned ⟨val t,⟨[]⟩⟩ := by
+    WellFormedV2 prog (query x) ∧
+    ∀ o, BehaviorV2 prog (query x) o ↔ o = .returned ⟨val t,⟨[]⟩⟩ := by
   have dec := Clock.decode t ht
   cases e : Clock.parts t with
   | mk date time =>

@@ -119,24 +119,43 @@ fn local_status(year: i32, date_valid: bool, hour: u8, minute: u8, second: u8) -
 }
 
 pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
-    let (y, m, d, h, min, sec) = s
-        .as_bytes()
-        .try_into()
-        .ok()
-        .and_then(local_fields)
-        .ok_or(Error::Invalid("expected YYYYMMDDTHHMMSS"))?;
+    let syntax = Error::Invalid("expected YYYYMMDDTHHMMSS");
+    let Ok(bytes) = s.as_bytes().try_into() else {
+        return Err(syntax);
+    };
+    match parse_basic(bytes) {
+        LocalResult::Malformed => Err(syntax),
+        LocalResult::Invalid => Err(Error::Invalid("date or time")),
+        LocalResult::LeapSecond => Err(Error::Unsupported("leap second")),
+        LocalResult::Accepted(tick) => Ok(tick),
+    }
+}
+
+// Keep the fixed-width parser independent of borrowed error strings.
+#[derive(Debug, PartialEq, Eq)]
+enum LocalResult {
+    Malformed,
+    Invalid,
+    LeapSecond,
+    Accepted(i64),
+}
+
+fn parse_basic(bytes: [u8; 15]) -> LocalResult {
+    let Some((y, m, d, h, min, sec)) = local_fields(bytes) else {
+        return LocalResult::Malformed;
+    };
     match local_status(y, is_valid_date(y, m, d), h, min, sec) {
-        LocalStatus::LeapSecond => return Err(Error::Unsupported("leap second")),
-        LocalStatus::Invalid => return Err(Error::Invalid("date or time")),
+        LocalStatus::LeapSecond => return LocalResult::LeapSecond,
+        LocalStatus::Invalid => return LocalResult::Invalid,
         LocalStatus::Valid => {}
     }
-    Ok(civil_tick(
+    LocalResult::Accepted(civil_tick(
         jan(y),
         days_before_month(y, m),
-        i64::from(d),
-        i64::from(h),
-        i64::from(min),
-        i64::from(sec),
+        d as i64,
+        h as i64,
+        min as i64,
+        sec as i64,
     ))
 }
 
@@ -196,6 +215,28 @@ mod verification;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_parser_preserves_diagnostics() {
+        use super::{parse_local, Error};
+        let syntax = Err(Error::Invalid("expected YYYYMMDDTHHMMSS"));
+        assert_eq!(parse_local("00010101T00000"), syntax);
+        assert_eq!(parse_local("00010101T0000000"), syntax);
+        assert_eq!(parse_local("00010101X000060"), syntax);
+        assert_eq!(
+            parse_local("19000229T000000"),
+            Err(Error::Invalid("date or time"))
+        );
+        assert_eq!(
+            parse_local("19000229T000060"),
+            Err(Error::Unsupported("leap second"))
+        );
+        assert_eq!(parse_local("20000229t123456"), Ok(63_087_424_496));
+        assert_eq!(
+            super::parse_basic(*b"00010101T00000\xff"),
+            super::LocalResult::Malformed
+        );
+    }
+
     #[test]
     fn civil_tick_boundaries() {
         assert_eq!(super::civil_tick(0, 0, 1, 0, 0, 0), 0);

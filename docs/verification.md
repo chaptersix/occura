@@ -391,9 +391,32 @@ representable input components that reproduce it.
 
 The inputs are the mathematical January day index, days preceding the
 month, one-based day of month, hour, minute and second. The proofs for
-January and preceding months check their own captured entries. The call
-from parse_local, including the widening conversions and passing those
-results to civil_tick, remains a separate correspondence obligation.
+January and preceding months check their own captured entries.
+
+### Fixed-width parser composition
+
+The civil_tick check captures parse_basic and all nine dependencies in a
+single MIR program. [ParserFrame](../formal/anneal/ParserFrame.lean) keeps
+the active body and suspended caller explicit. [ParserEdges](../formal/anneal/ParserEdges.lean)
+checks that entry passes any 15-byte array unchanged to local_fields.
+Starting separately at the corresponding return blocks, None yields
+Malformed and the two error statuses yield Invalid and LeapSecond.
+
+[ParserReturn](../formal/anneal/ParserReturn.lean) starts at the return
+from days_before_month with supported fields and both correct offsets
+already in their slots. It checks all four byte-to-i64 conversions.
+[ParserTick](../formal/anneal/ParserTick.lean) checks the argument moves,
+executes civil_tick with parse_basic suspended and checks the return to
+the caller. The remaining instructions construct Accepted with the exact
+model tick and return normally.
+
+Still open are reachability of those return blocks from parser entry,
+including the nested decoder, date validation, status and calendar calls.
+The enclosing parse_local adapter checks the input length and maps the
+four results to public values and errors. Anneal rejected the borrowed
+str field of recurrence::Error under its Profile v2 owned data rules.
+The adapter remains outside this capture. The Rust regressions check its
+messages and diagnostic precedence.
 
 ### Days preceding a month
 
