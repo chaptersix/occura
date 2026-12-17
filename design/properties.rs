@@ -717,3 +717,27 @@ fn rule_part_decoder_failures_reach_public_parser() {
         Invalid("clock selector syntax")
     );
 }
+
+#[test]
+fn rule_part_scan_horizon() {
+    use Error::{InputLimit, Invalid, Unsupported};
+    let prefix = "FREQ=YEARLY;COUNT=1;UNTIL=20270101;INTERVAL=2;WKST=SU;BYMONTH=1;BYMONTHDAY=1;BYDAY=MO;BYHOUR=1;BYMINUTE=2;BYSECOND=3;BYWEEKNO=1;BYYEARDAY=1;BYSETPOS=1";
+    assert_eq!(prefix.split(';').count(), 14);
+    for (token, expected) in [
+        ("freq=daily", Invalid("duplicate part")),
+        ("bysecond=60", Unsupported("leap second")),
+        ("new=x", Unsupported("rule part")),
+        ("", Invalid("rule part")),
+    ] {
+        let mut text = format!("{prefix};{token};");
+        // Maximal ASCII suffix with empty tokens cannot mask the first failure.
+        text.push_str(&";".repeat(65536 - text.len()));
+        assert_eq!(RRule::parse(&text).unwrap_err(), expected);
+        // The global checks precede every decoded-token decision.
+        text.truncate(65534);
+        text.push('é');
+        assert_eq!(RRule::parse(&text).unwrap_err(), Invalid("non-ASCII RECUR"));
+        text.push(';');
+        assert_eq!(RRule::parse(&text).unwrap_err(), InputLimit);
+    }
+}

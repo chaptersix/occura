@@ -1346,6 +1346,20 @@ fn part_assembly() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn part_duplicate() {
+    check_parts(
+        "part_duplicate",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("empty prefix", "SATISFIED"),
+            ("last slot", "SATISFIED"),
+            ("different payload", "SATISFIED"),
+        ],
+    );
+}
+
 fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1367,7 +1381,19 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
         generated.push_str(&item(name));
         generated.push('\n');
     }
-    if harness == "part_assembly" {
+    if harness == "part_duplicate" {
+        let syntax = source.split_once("fn syntax(").unwrap().1;
+        let guard = syntax
+            .split_once("        if parts\n")
+            .unwrap()
+            .1
+            .split_once("        parts.push(p);")
+            .unwrap()
+            .0;
+        generated.push_str(&format!(
+            "fn guard(parts: &[Part], p: Part) -> Result<(), Error> {{ if parts\n{guard} Ok(()) }}"
+        ));
+    } else if harness == "part_assembly" {
         let assembly = source
             .split_once("let parts = syntax(text, date)?;")
             .unwrap()

@@ -178,4 +178,41 @@ theorem assembly_order {α : Type} {xs ys : List (Tag × α)} (perm : xs.Perm ys
       (assigned ys fields ((perm.map Prod.fst).nodup_iff.mp nd) k v
         (perm.mem_iff.mp mem) other).symm
 
+/-- Syntax scanning is bounded before any applicability checks. -/
+theorem syntax_bound (xs : List (Option Tag)) (ok : scan [] 0 xs = none) :
+    xs.length ≤ 14 := by
+  obtain ⟨tags,rfl,h⟩ := (success [] (by simp) 0 xs).mp ok
+  have all (t : Tag) : t ∈ allTags := by cases t <;> decide
+  simp only [List.nil_append] at h
+  rw [List.length_map]
+  exact h.length_le_of_subset (show tags ⊆ allTags from fun x _ => all x)
+
+theorem failure_prefix (seen : List Tag) (i : Nat) (xs ys : List (Option Tag))
+    (failed : scan seen i xs ≠ none) :
+    scan seen i (xs ++ ys) = scan seen i xs := by
+  induction xs generalizing seen i with
+  | nil => exact (failed rfl).elim
+  | cons x xs ih =>
+    cases x with
+    | none => rfl
+    | some t =>
+      simp only [List.cons_append,scan] at failed ⊢
+      split
+      · rfl
+      · rename_i fresh
+        exact ih _ _ (by simpa [fresh] using failed)
+
+/-- The fifteenth token can still determine which error is returned.
+    No later token can change the result on the decoded stream. -/
+theorem scan_horizon (xs : List (Option Tag)) :
+    scan [] 0 xs = scan [] 0 (xs.take 15) := by
+  by_cases h : xs.length ≤ 15
+  · rw [List.take_of_length_le h]
+  have failed : scan [] 0 (xs.take 15) ≠ none := by
+    intro ok
+    have bound := syntax_bound _ ok
+    rw [List.length_take] at bound
+    omega
+  simpa using failure_prefix [] 0 (xs.take 15) (xs.drop 15) failed
+
 end Occura.PartScan

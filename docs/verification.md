@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 58 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-564 core theorems, 785 generated theorems and their dependencies through
+567 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -534,6 +534,21 @@ FREQ and an applicable shape. Permutations preserve acceptance for a fixed
 decoded shape. If the COUNT and UNTIL flags reflect the tags, accepted
 rules contain at most 13 parts.
 
+Before applicability checks, at most 14 decoded parts can pass the
+duplicate scan. PartScan proves that truncating any decoded stream after
+15 parts preserves its exact scan result. Token 15 may still determine
+the error category. This bound does not permit truncating raw text.
+Length and ASCII checks inspect the whole input first. The native
+rule_part_scan_horizon test exercises both checks at 65,536 and 65,537
+bytes, including a non-ASCII suffix after an earlier duplicate.
+
+The [duplicate guard](../design/part_duplicate.rs) check compares the
+extracted Rust discriminant search with an explicit tag membership mask
+for any incoming part and zero through 14 prior parts. It assumes the
+same payload abstraction as assembly and a faithful decoded prefix.
+The tag mapping and source extraction are trusted. This check does not
+compose token decoding, appending to the prefix and early return.
+
 [Rust tests](../design/properties.rs) check error precedence for all 14
 names and compare occurrences and source preservation for shuffled,
 lowercase 13-part rules with either bound. Raw token dispatch and Rust
@@ -590,6 +605,7 @@ with actual decoders remain outside these Kani checks.
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_assignment -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_assembly -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani part_duplicate -- --ignored
 cargo test --locked --lib yearly_field_assembly
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_failure -- --ignored
 ```
