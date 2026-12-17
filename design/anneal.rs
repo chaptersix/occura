@@ -198,7 +198,7 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
 
 #[test]
 #[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn january_branches_and_samples() {
+fn january_unit_and_samples() {
     verify(
         2,
         &["recurrence::calendar::jan"],
@@ -211,11 +211,13 @@ fn january_branches_and_samples() {
             "Gregorian",
             "Scalar",
             "JanBranch",
+            "JanUnit",
             "JanRun",
         ],
         &[
             "Occura.Wide.january",
             "Occura.Jan.branches",
+            "Occura.Jan.january",
             "Occura.JanRun.samples",
         ],
     );

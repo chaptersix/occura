@@ -48,7 +48,8 @@ for an optional embedded timezone database. See [the engine contract](docs/engin
 for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
-The captured Rust MIR for `is_leap_year`, `days_in_month` and `is_valid_date`
+The captured Rust MIR for `is_leap_year`, `days_in_month`, `is_valid_date`
+and the January day index helper `jan`
 has proofs covering every input value of their integer parameters.
 Correspondence for the full recurrence engine remains open.
 

@@ -184,14 +184,20 @@ branch selects the dividend and correction.
 from the freshly captured entry for every i32 year. It checks initialization,
 signed widening, subtraction with its overflow assertion and both comparisons.
 At the join in block 7, local 2 holds the widened year minus one, local 6
-holds the dividend and local 10 holds the correction. The remaining MIR
-steps from multiplication through return still need a universal proof.
+holds the dividend and local 10 holds the correction.
+
+[JanUnit.lean](../formal/anneal/JanUnit.lean) follows the remaining
+blocks through multiplication, the division guards, quotient accumulation,
+correction and return. For every i32 year, Occura.Jan.january establishes
+WellFormedV2 and the unique returned scalar with empty caller memory.
+Decoding that signed i64 scalar gives Series.jan exactly. This proof
+covers the standalone entry. Calls from the date conversion loop still
+require a proof with the calling frame present.
 
 [JanRun.lean](../formal/anneal/JanRun.lean) checks the captured Profile v2
 entry by reduction with 110 steps of fuel at i32::MIN, zero, 1970, 10000
 and i32::MAX. It compares the returned scalar and empty memory to the
-reference result. Universal execution and safety of the captured entry
-remain open.
+reference result as a separate regression check.
 
 ### Reproduce the optional checks
 
