@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-two core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-156 named theorems and their dependencies through leanexport to con-ron
+161 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -68,6 +68,15 @@ and proves a sufficient suffix cutoff given a maximum offset. The
 [overlap regression](../tests/audit.rs) covers both endpoints, the
 interior, and page lookahead. Deriving the dynamic cutoff from the Rust
 collector and composing it with earlier errors remain open.
+
+[Page](../formal/Page.lean) proves that one lookahead preserves both
+page contents and cursor, and resuming from that cursor yields exactly
+the nonempty suffix of a strictly ordered result. When the lookahead
+is known, future images at or beyond it cannot change the page, even
+with duplicates, additions and exclusions. A maximum offset bound also
+suppresses later policy errors. These results assume a correct prefix
+of already materialized hits. Maintaining that prefix in the Rust loop
+and validating offset bounds for each provider remain open.
 
 ## What we assume from dependencies
 

@@ -288,3 +288,61 @@ fn overlap_error_uses_the_envelope_and_page_lookahead() {
         Err(Error::RepeatedTime)
     );
 }
+
+#[test]
+fn fold_pages_keep_the_earliest_distinct_hits_and_exact_cursor() {
+    let changes = [Transition {
+        at: instant(0),
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "1", 3600, &changes).unwrap();
+    // Preload duplicates and late hits. Each repeated local candidate
+    // contributes two instants an hour apart, interleaved in UTC order.
+    let src = format!(
+        "DTSTART;TZID=Test:{}\nRRULE:FREQ=MINUTELY;INTERVAL=15;COUNT=6\n\
+         RDATE;TZID=Test:{},{},{},{}\nEXDATE;TZID=Test:{}",
+        label(-900),
+        label(0),
+        label(0),
+        label(1350),
+        label(5400),
+        label(900)
+    );
+    let schedule = Schedule::parse(&src).unwrap();
+    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+    let expected = [
+        -4500, -3600, -2250, -1800, -900, 0, 1350, 1800, 2700, 3600, 5400,
+    ]
+    .map(instant);
+    for lo in [-5000, -3600, -899, 0, 1351, 5401] {
+        for hi in [2700, 5400, 6000] {
+            if lo >= hi {
+                continue;
+            }
+            let window = instant(lo)..instant(hi);
+            let hits: Vec<_> = expected
+                .iter()
+                .copied()
+                .filter(|v| window.contains(v))
+                .collect();
+            for items in 1..=hits.len() + 1 {
+                let limits = Limits { work: 100, items };
+                let mut page = plan.between(window.clone(), limits).unwrap();
+                let mut rest = hits.as_slice();
+                loop {
+                    let (want, tail) = rest.split_at(items.min(rest.len()));
+                    assert_eq!(page.items, want);
+                    if tail.is_empty() {
+                        assert_eq!(page.more, None);
+                        break;
+                    }
+                    assert_eq!(page.more, want.last().copied());
+                    page = plan
+                        .resume(window.clone(), page.more.unwrap(), limits)
+                        .unwrap();
+                    rest = tail;
+                }
+            }
+        }
+    }
+}
