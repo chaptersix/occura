@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-358 named theorems and their dependencies through leanexport to con-ron
+360 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -1604,6 +1604,12 @@ the str adapter remain open.
 
 ### Clock selector items
 
+For DATE, `ClockSelector.dateAxisExact` and `dateAxisLeap` in
+[ClockList](../formal/ClockList.lean) prove that a split list produces
+an empty axis exactly when every item is grammatical, including 60 for
+seconds. The remaining list and historical capture claims below describe
+the standalone and timed profile. Binding and rebinding are tested in Rust.
+
 [ClockSelector](../formal/ClockSelector.lean) models a single BYHOUR,
 BYMINUTE or BYSECOND item under RFC 5545 §3.3.10. The proofs characterize
 accepted values, unsupported second 60 and invalid items for every input
@@ -1623,7 +1629,7 @@ limit, handoff between functions and diagnostic mapping remain modeled.
 
 `cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
 for all ASCII inputs of zero through three bytes with each of the three
-limits and an unwind bound of 25. The assertions distinguish syntax and
+limits, both DATE and timed contexts and an unwind bound of 25. The assertions distinguish syntax and
 range errors within the model's invalid outcome. The public parser rejects
 an empty part before calling the helper. [Integration tests](../tests/periods.rs)
 cover this distinction and all decimal spellings. The Kani assertions

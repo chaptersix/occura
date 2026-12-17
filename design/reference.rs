@@ -515,3 +515,37 @@ fn implicit_weekday_precedes_position_and_ignores_month_as_a_day_selector() {
         "FREQ=YEARLY;WKST=SU;BYWEEKNO=-1;BYSETPOS=1",
     );
 }
+
+#[test]
+fn date_projects_only_calendar_fields() {
+    use occura::recurrence::{Zone, PRE_TRANSITION};
+    // RFC 5545 §3.3.10. For DATE the independent rule has no clock axes,
+    // even when the sender includes a syntactically valid second 60.
+    let zone = Zone::new("fixed", "1", 0, &[]).unwrap();
+    let start = NaiveDate::from_ymd_opt(2024, 2, 26)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let end = start + chrono::Duration::days(7);
+    let utc = |d: NaiveDateTime| Instant::from_unix(d.and_utc().timestamp()).unwrap();
+    let expected = Rule::new(Daily)
+        .enumerate(start, end - chrono::Duration::seconds(1), 10)
+        .unwrap()
+        .into_iter()
+        .map(utc)
+        .collect::<Vec<_>>();
+    for clocks in [
+        "BYSECOND=60",
+        "BYHOUR=23;BYMINUTE=55;BYSECOND=59,60,0",
+        "BYSECOND=60,60",
+    ] {
+        let fragment = format!("RRULE:{clocks};COUNT=7;FREQ=DAILY\nDTSTART;VALUE=DATE:20240226");
+        let s = Schedule::parse(&fragment).unwrap();
+        compare(
+            &s.compile_in(zone, PRE_TRANSITION).unwrap(),
+            utc(start)..utc(end),
+            &expected,
+            &fragment,
+        );
+    }
+}

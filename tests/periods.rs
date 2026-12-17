@@ -528,3 +528,128 @@ fn week_number_defaults_only_when_the_day_is_missing() {
         &["20240101T090000Z", "20240102T090000Z"],
     );
 }
+
+#[test]
+fn date_ignores_second_sixty_in_either_property_order() {
+    let start = "DTSTART;VALUE=DATE:20240228";
+    let rule = "FREQ=DAILY;BYSECOND=60;COUNT=2";
+    let zone = Zone::new("fixed", "1", 0, &[]).unwrap();
+    for source in [
+        format!("{start}\nRRULE:{rule}"),
+        format!("RRULE:{rule}\n{start}"),
+    ] {
+        let schedule = Schedule::parse(&source).unwrap();
+        assert_eq!(schedule.rule().unwrap().source(), rule);
+        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        assert_eq!(
+            plan.next(t("20240228T000000Z"), 2),
+            Ok(Next::At(t("20240229T000000Z")))
+        );
+        assert_eq!(plan.next(t("20240229T000000Z"), 2), Ok(Next::Exhausted));
+        // Rebinding the preserved rule to a timed seed makes seconds relevant.
+        assert!(matches!(
+            Schedule::from_rule(t("20240228T000000Z"), schedule.rule().unwrap().clone()),
+            Err(Error::Unsupported("leap second"))
+        ));
+    }
+    for suffix in ["61", "60,61", "60,", "060", "60;BYSECOND=1"] {
+        assert!(
+            matches!(
+                Schedule::parse(&format!("{start}\nRRULE:FREQ=DAILY;BYSECOND={suffix}")),
+                Err(Error::Invalid(_))
+            ),
+            "{suffix}"
+        );
+    }
+    for timed in ["20240228T000000Z", "20240228T000000"] {
+        assert!(matches!(
+            Schedule::parse(&format!("RRULE:{rule}\nDTSTART:{timed}")),
+            Err(Error::Unsupported("leap second"))
+        ));
+    }
+}
+
+#[test]
+fn date_rule_rebound_to_utc_recovers_original_selectors() {
+    let s = Schedule::parse("DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;BYHOUR=12").unwrap();
+    let rule = s.rule().unwrap().clone();
+    assert!(matches!(
+        Schedule::from_rule(t("20240101T000000Z"), rule.clone()),
+        Err(Error::Invalid(_))
+    ));
+    let timed = Schedule::from_rule(t("20240101T120000Z"), rule).unwrap();
+    assert!(Schedule::parse(timed.source()).is_ok());
+}
+
+#[test]
+fn recur_frequency_selector_matrix() {
+    // RFC 5545 §3.3.10 page 44. Test applicability separately from
+    // expansion. BYSETPOS needs a second, universally legal selector.
+    let frequencies = [
+        "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    ];
+    for (part, allowed) in [
+        ("BYMONTH=1", "YYYYYYY"),
+        ("BYWEEKNO=1", "NNNNNNY"),
+        ("BYYEARDAY=1", "YYYNNNY"),
+        ("BYMONTHDAY=1", "YYYYNYY"),
+        ("BYDAY=MO", "YYYYYYY"),
+        ("BYHOUR=0", "YYYYYYY"),
+        ("BYMINUTE=0", "YYYYYYY"),
+        ("BYSECOND=0", "YYYYYYY"),
+        ("BYSETPOS=1;BYMONTH=1", "YYYYYYY"),
+        ("BYDAY=-1MO", "NNNNNYY"),
+        ("BYDAY=1MO;BYWEEKNO=1", "NNNNNNN"),
+        ("BYSETPOS=1", "NNNNNNN"),
+    ] {
+        assert_eq!(allowed.len(), frequencies.len());
+        for (freq, ok) in frequencies.iter().zip(allowed.bytes()) {
+            let text = format!("{part};FREQ={freq}");
+            let rule = RRule::parse(&text);
+            if ok == b'Y' {
+                assert!(rule.is_ok(), "{text}: {rule:?}");
+            } else {
+                assert!(matches!(rule, Err(Error::Invalid(_))), "{text}: {rule:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn recur_part_order_and_cardinality() {
+    // A synchronized Monday in week one. COUNT and UNTIL cannot coexist.
+    let parts = [
+        "FREQ=YEARLY",
+        "INTERVAL=1",
+        "COUNT=2",
+        "WKST=MO",
+        "BYMONTH=1",
+        "BYWEEKNO=1",
+        "BYYEARDAY=1",
+        "BYMONTHDAY=1",
+        "BYDAY=MO",
+        "BYHOUR=0",
+        "BYMINUTE=0",
+        "BYSECOND=0",
+        "BYSETPOS=1",
+    ];
+    for bound in ["COUNT=2", "UNTIL=20250101T000000Z"] {
+        let mut fields = parts;
+        fields[2] = bound;
+        for _ in 0..fields.len() {
+            let rule = fields.join(";");
+            let source = format!("DTSTART:20240101T000000Z\nRRULE:{rule}");
+            let schedule = Schedule::parse(&source).unwrap();
+            assert_eq!(schedule.rule().unwrap().source(), rule);
+            let duplicate = format!("{rule};{}", fields[0].to_ascii_lowercase());
+            assert!(
+                matches!(
+                    RRule::parse(&duplicate),
+                    Err(Error::Invalid("duplicate part"))
+                ),
+                "{duplicate}"
+            );
+            fields.rotate_left(1);
+        }
+    }
+}

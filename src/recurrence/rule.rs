@@ -39,6 +39,7 @@ enum Part {
 #[derive(Debug, Clone)]
 pub struct RRule {
     original: String,
+    date_clocks_ignored: bool,
     pub(super) freq: Freq,
     pub(super) interval: u32,
     pub(super) count: Option<u32>,
@@ -170,7 +171,7 @@ fn list<T: Ord>(s: &str, parse: impl Fn(&str) -> Result<T, Error>) -> Result<Vec
     items.dedup();
     Ok(items)
 }
-fn syntax(text: &str) -> Result<Vec<Part>, Error> {
+fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
     if text.len() > 65536 {
         return Err(Error::InputLimit);
     }
@@ -201,9 +202,9 @@ fn syntax(text: &str) -> Result<Vec<Part>, Error> {
             "BYMONTH" => Part::Months(list(v, |x| number(x, 12, false))?),
             "BYMONTHDAY" => Part::MonthDays(list(v, |x| number(x, 31, true))?),
             "BYDAY" => Part::Weekdays(list(v, weekday)?),
-            "BYHOUR" => Part::Hours(list(v, |x| clock(x, 23))?),
-            "BYMINUTE" => Part::Minutes(list(v, |x| clock(x, 59))?),
-            "BYSECOND" => Part::Seconds(list(v, |x| clock(x, 60))?),
+            "BYHOUR" => Part::Hours(list(v, |x| clock(x, 23, false))?),
+            "BYMINUTE" => Part::Minutes(list(v, |x| clock(x, 59, false))?),
+            "BYSECOND" => Part::Seconds(list(v, |x| clock(x, 60, date))?),
             "BYWEEKNO" => Part::Weeks(list(v, |x| number(x, 53, true))?),
             "BYYEARDAY" => Part::YearDays(list(v, ordinal)?),
             "BYSETPOS" => Part::Positions(list(v, ordinal)?),
@@ -226,7 +227,10 @@ impl RRule {
         &self.original
     }
     pub fn parse(text: &str) -> Result<Self, Error> {
-        let parts = syntax(text)?;
+        Self::parse_for(text, false)
+    }
+    pub(super) fn parse_for(text: &str, date: bool) -> Result<Self, Error> {
+        let parts = syntax(text, date)?;
         let freq = parts
             .iter()
             .find_map(|p| {
@@ -239,6 +243,7 @@ impl RRule {
             .ok_or(Error::Invalid("missing FREQ"))?;
         let mut r = Self {
             original: text.into(),
+            date_clocks_ignored: false,
             freq,
             interval: 1,
             count: None,
@@ -415,7 +420,7 @@ fn clock_status(n: u8, max: u8) -> ClockStatus {
     }
 }
 
-fn clock(s: &str, max: u8) -> Result<u8, Error> {
+fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
     let (a, b) = match *s.as_bytes() {
         [] => return Err(Error::Invalid("clock selector range")),
         [b] => (b'0', b),
@@ -426,6 +431,7 @@ fn clock(s: &str, max: u8) -> Result<u8, Error> {
     match clock_status(n, max) {
         ClockStatus::Valid => Ok(n),
         ClockStatus::OutOfRange => Err(Error::Invalid("clock selector range")),
+        ClockStatus::LeapSecond if date => Ok(n),
         ClockStatus::LeapSecond => Err(Error::Unsupported("leap second")),
     }
 }
@@ -450,6 +456,10 @@ impl Until {
 impl RRule {
     pub(super) fn bind(&mut self, basis: &super::Basis, start: i64) -> Result<(), Error> {
         use super::Basis;
+        // A rule cloned from a DATE schedule may be rebound to a UTC start.
+        if self.date_clocks_ignored && !matches!(basis, Basis::Date) {
+            *self = Self::parse(self.source())?;
+        }
         if let Some(bound) = self.until {
             let end = match (basis, bound) {
                 (Basis::Utc, Until::Utc(t)) => Some(t.0),
@@ -466,6 +476,8 @@ impl RRule {
                 return Err(Error::Unsupported("subdaily DATE"));
             }
             // RFC 5545 section 3.3.10 requires readers to ignore these.
+            self.date_clocks_ignored =
+                !self.hours.is_empty() || !self.minutes.is_empty() || !self.seconds.is_empty();
             self.hours.clear();
             self.minutes.clear();
             self.seconds.clear();
@@ -492,7 +504,8 @@ fn clock_item() {
     kani::assume(len <= 3);
     let max: u8 = kani::any();
     kani::assume(matches!(max, 23 | 59 | 60));
-    let result = clock(chars[..len].as_str(), max);
+    let date: bool = kani::any();
+    let result = clock(chars[..len].as_str(), max, date);
     let digit = |b: u8| (48..=57).contains(&b);
     if len == 0 {
         assert_eq!(result, Err(Error::Invalid("clock selector range")));
@@ -505,7 +518,7 @@ fn clock_item() {
         }
         if n > max {
             assert_eq!(result, Err(Error::Invalid("clock selector range")));
-        } else if n == 60 {
+        } else if n == 60 && !date {
             assert_eq!(result, Err(Error::Unsupported("leap second")));
         } else {
             assert_eq!(result, Ok(n));
@@ -723,6 +736,7 @@ impl RRule {
     pub(super) fn plain_grid(freq: Freq, interval: u32, wkst: i8) -> Self {
         Self {
             original: String::new(),
+            date_clocks_ignored: false,
             freq,
             interval,
             count: None,

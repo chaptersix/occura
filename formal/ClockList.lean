@@ -137,4 +137,29 @@ theorem spellingExact (p : Part) (text : List Nat) :
     rw [List.splitOn_intercalate 44 (fun x hx => noComma p x (good x hx)) ne]
     exact good
 
+/-- RFC 5545 §3.3.10. A DATE reader checks the clock grammar but
+    discards the resulting axis. A valid second 60 needs no projection.
+    Invalid items anywhere in the list still invalidate the input. -/
+def dateAxis (p : Part) (xs : List (List Nat)) : Option (List Nat) :=
+  if xs.any (fun x => decide (parse p x = .invalid)) then none else some []
+
+theorem dateAxisExact (p : Part) (xs : List (List Nat)) :
+    dateAxis p xs = some [] ↔ ∀ x ∈ xs, ∃ n, spells x n ∧ n ≤ limit p := by
+  simp [dateAxis, List.any_eq_true, invalidExact]
+
+theorem dateAxisLeap (p : Part) (xs : List (List Nat)) :
+    dateAxis p xs = some [] ↔
+      ∀ x ∈ xs, validItem p x ∨ (p = .second ∧ x = [54,48]) := by
+  rw [dateAxisExact]
+  apply forall_congr'
+  intro x
+  apply forall_congr'
+  intro _
+  have ok := not_congr (invalidExact p x)
+  rw [Classical.not_not] at ok
+  rw [← leapExact, ← ok]
+  unfold validItem
+  simp only [← valueExact]
+  cases parse p x <;> simp
+
 end Occura.ClockSelector

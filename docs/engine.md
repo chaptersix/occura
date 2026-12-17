@@ -29,6 +29,8 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   weeks at years 0001 and 9999. Apply DTSTART and UNTIL after positioning.
 * Floating DATE-TIME uses YYYYMMDDTHHMMSS. DATE uses an explicit VALUE=DATE
   parameter and YYYYMMDD. Inspect Schedule::basis before compiling.
+  For DATE, validate clock selectors and ignore them, including BYSECOND=60.
+  A bare rule or timed schedule still rejects second 60 as unsupported.
   Pass a projection zone to compile_in for either form. DATE projects to
   local midnight. Missing or repeated projections use the chosen policy.
   Floating and DATE bounds are compared locally before resolving instants.

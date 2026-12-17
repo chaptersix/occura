@@ -79,14 +79,15 @@ impl Schedule {
             ..Self::default()
         };
         let mut basis = None;
+        let mut rule_text = None;
         let unfolded = text.replace("\r\n ", "").replace("\r\n\t", "");
         for line in unfolded.lines() {
             let (name, value) = line.split_once(':').ok_or(Error::Invalid("content line"))?;
             if name.eq_ignore_ascii_case("RRULE") {
-                if s.rule.is_some() {
+                if rule_text.is_some() {
                     return Err(Error::Unsupported("multiple RRULEs"));
                 }
-                s.rule = Some(RRule::parse(value)?);
+                rule_text = Some(value);
                 continue;
             }
             let mut fields = name.split(';');
@@ -143,6 +144,10 @@ impl Schedule {
             }
         }
         s.basis = basis.unwrap_or_default();
+        // The DATE reader rule applies even if RRULE precedes DTSTART.
+        if let Some(value) = rule_text {
+            s.rule = Some(RRule::parse_for(value, s.basis == Basis::Date)?);
+        }
         s.validate()?;
         Ok(s)
     }
