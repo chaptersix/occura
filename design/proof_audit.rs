@@ -365,8 +365,6 @@ fn filtered_certificate() -> String {
     proof
 }
 
-// Compare public parsing against the concrete Lean decoder. The surrounding
-// fields satisfy applicability independently of the tested token.
 fn decoder_certificate(out: &Path) -> String {
     use occura::recurrence::{Error, RRule};
     use std::fmt::Write;
@@ -375,10 +373,18 @@ fn decoder_certificate(out: &Path) -> String {
 namespace Occura.DecoderCertificate
 open RawRule RuleDecoder
 def classify (text : String) : Nat :=
-  match parseRaw (decode false) (ascii text) with
+  match ValidatedRule.parse false (ascii text) with
   | .ok _ => 0
-  | .error (_, .decoder .leap) => 1
-  | .error (_, .decoder .unknown) => 2
+  | .error (.token _ (.decoder .leap)) => 1
+  | .error (.token _ (.decoder .unknown)) => 2
+  | .error .missingFrequency => 4
+  | .error (.incompatible .bounds) => 5
+  | .error (.incompatible .weeklyDay) => 6
+  | .error (.incompatible .ordinalDay) => 7
+  | .error (.incompatible .weekNumber) => 8
+  | .error (.incompatible .yearDay) => 9
+  | .error (.incompatible .lonePosition) => 10
+  | .error (.token _ (.duplicate _)) => 11
   | .error _ => 3
 ",
     );
@@ -431,6 +437,42 @@ def classify (text : String) : Nat :=
             .unwrap();
             index += 1;
         }
+    }
+    for (i, text) in [
+        "count=1",
+        "count=1;until=20250101",
+        "freq=daily;count=1;until=20250101",
+        "freq=weekly;bymonthday=-1;byday=1mo",
+        "freq=yearly;byweekno=3;byday=mo,-1fr",
+        "freq=daily;byweekno=3;byday=mo,2fr",
+        "freq=monthly;byweekno=2;byyearday=1",
+        "freq=weekly;byyearday=1",
+        "freq=hourly;bysetpos=-1",
+        "freq=daily;count=1;until=20250101;bysecond=60",
+        "freq=monthly;byweekno=2;freq=daily",
+        "freq=weekly;bymonthday=2;unknown=x",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let category = match RRule::parse(text).unwrap_err() {
+            Error::Invalid("duplicate part") => 11,
+            Error::Invalid("missing FREQ") => 4,
+            Error::Invalid("COUNT with UNTIL") => 5,
+            Error::Invalid("weekly BYMONTHDAY") => 6,
+            Error::Invalid("ordinal BYDAY") => 7,
+            Error::Invalid("BYWEEKNO requires YEARLY") => 8,
+            Error::Invalid("BYYEARDAY frequency") => 9,
+            Error::Invalid("BYSETPOS requires another BY part") => 10,
+            Error::Unsupported("leap second") => 1,
+            Error::Unsupported("rule part") => 2,
+            e => panic!("{text} {e:?}"),
+        };
+        writeln!(
+            proof,
+            "theorem conflict{i} : classify {text:?} = {category} := by decide"
+        )
+        .unwrap();
     }
     // Probe private fields with the same parser source in a standalone crate.
     let binary = out.join("decoder_trace");
@@ -520,6 +562,7 @@ fn check_proofs() {
         "ClockSelector",
         "ClockList",
         "RuleDecoder",
+        "ValidatedRule",
         "DecoderReplay",
         "DecoderCertificate",
         "Transitions",
@@ -600,7 +643,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1455);
+    assert!(expected.len() >= 1470);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

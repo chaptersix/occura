@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 61 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 62 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-582 core theorems, 873 generated theorems and their dependencies through
+585 core theorems, 885 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -549,11 +549,18 @@ numeric list decoding, COUNT and INTERVAL acceptance and the DATE
 exception for second 60. It does not establish that Rust dispatch
 implements this decoder on arbitrary input.
 
-The audit generates 58 category comparisons from RRule::parse.
-They compare success, invalid input, unsupported leap seconds and unknown
-parts against the concrete RawRule model. The examples avoid independent
-applicability failures and cover every name, all seven frequencies and
-each UNTIL basis.
+[ValidatedRule](../formal/ValidatedRule.lean) derives frequency, presence
+flags and numbered weekdays from the decoded parts. It checks syntax
+before requiring FREQ and applying RuleShape. Lean proves that success
+is equivalent to successful decoding with a frequency and an allowed
+shape. The resulting tags are distinct and there are at most 13. This
+model ends before DTSTART binding and DATE clock erasure.
+
+The audit generates 70 category comparisons from RRule::parse. The first
+58 cover every name, all seven frequencies and each UNTIL basis. Twelve
+more distinguish missing FREQ, every applicability diagnostic and syntax
+errors that take precedence over an incompatible combination. The order
+of competing diagnostics is an Occura choice.
 
 Another 30 DecoderCertificate theorems compare all 14 fields for the 25
 successful samples and five combined rules. A standalone [Rust observer](../design/decoder_trace.rs)

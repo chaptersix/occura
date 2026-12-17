@@ -1,4 +1,4 @@
-import RuleDecoder
+import ValidatedRule
 
 namespace Occura.DecoderReplay
 open RuleDecoder PartScan RawRule Candidates
@@ -56,7 +56,7 @@ def slot (ps : List (Tag × Payload)) (t : Tag) :=
   | none => defaults t
 
 def snapshot (text : String) :=
-  ((parseRaw (decode false) (ascii text)).toOption).map fun ps => allTags.map (slot ps)
+  ((ValidatedRule.parse false (ascii text)).toOption).map fun ps => allTags.map (slot ps)
 
 theorem membership (xs : List Int) (x : Int) :
     x ∈ ordered xs ↔ x ∈ xs := by
