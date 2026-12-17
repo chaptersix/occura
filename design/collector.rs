@@ -161,6 +161,74 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    #[cfg(all(collector_ranked_model, collector_page_model))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn gap_collision() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let three: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let seed = 86400 + clock;
+        let changes = [super::zone::Transition {
+            at: Instant(86400),
+            offset: width,
+        }];
+        let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: width as u32,
+                until: None,
+                count: Some(if three { 3 } else { 2 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = Instant(seed)..Instant(seed + 3 * d + 1);
+        let limits = Limits { items: 1, work };
+        let result = if resume {
+            plan.resume(window, Instant(seed), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = if three { 3 } else { 2 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && three && work == 2, "collision shortfall");
+        } else {
+            let page = result.unwrap();
+            let hit = if resume {
+                three.then_some(Instant(seed + d))
+            } else {
+                Some(Instant(seed))
+            };
+            let more = (!resume && three).then_some(Instant(seed));
+            assert!(page.items.0 == hit && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                resume && three && work == 3 && clock == d - 1,
+                "after duplicate"
+            );
+            kani::cover!(
+                !resume && three && work == 3 && clock == 0,
+                "collision lookahead"
+            );
+            kani::cover!(resume && !three && work == 2, "duplicate spent count");
+        }
+    }
     #[cfg(collector_daily_clock)]
     #[kani::proof]
     #[kani::unwind(4)]

@@ -345,6 +345,7 @@ fn collector(harness: &str) -> std::process::Output {
         "collector_ranked"
             | "collector_civil"
             | "ranked_suffix_page"
+            | "gap_collision"
             | "daily_fold_pair"
             | "daily_gap_skip"
     ) {
@@ -379,7 +380,7 @@ fn collector(harness: &str) -> std::process::Output {
             "RUSTFLAGS",
             if matches!(harness, "daily_fold_pair" | "daily_gap_skip") {
                 "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model --cfg collector_daily_clock"
-            } else if harness == "ranked_suffix_page" {
+            } else if matches!(harness, "ranked_suffix_page" | "gap_collision") {
                 "--edition=2021 --cfg collector_ranked_model --cfg collector_page_model"
             } else if matches!(harness, "collector_ranked" | "collector_civil") {
                 "--edition=2021 --cfg collector_ranked_model"
@@ -407,6 +408,7 @@ fn collector(harness: &str) -> std::process::Output {
                     | "zoned_page_error"
                     | "daily_fold_pair"
                     | "daily_gap_skip"
+                    | "gap_collision"
             ) {
                 "cadical"
             } else {
@@ -858,6 +860,23 @@ fn daily_gap_skip() {
             ("after skipped day", "SATISFIED"),
             ("gap lookahead", "SATISFIED"),
             ("count already spent", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn gap_collision() {
+    verify(
+        collector("gap_collision"),
+        &[
+            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+            ("page.items.0 == hit", "SUCCESS"),
+            ("page.more == more", "SUCCESS"),
+            ("collision shortfall", "SATISFIED"),
+            ("after duplicate", "SATISFIED"),
+            ("collision lookahead", "SATISFIED"),
+            ("duplicate spent count", "SATISFIED"),
         ],
     );
 }
