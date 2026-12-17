@@ -1140,3 +1140,55 @@ fn date_probe_equivalence() {
         assert_eq!(seen, [true, true], "{source}");
     }
 }
+
+#[test]
+fn selector_tables_at_capacity() {
+    use alloc::string::ToString;
+
+    // Submit every value twice, in descending order, and check both
+    // the evaluator's tables and the untouched input.
+    let signed = |n: i16| (-n..=-1).chain(1..=n);
+    let list = |values: Vec<i16>| {
+        let descending = values
+            .iter()
+            .rev()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        alloc::format!("{descending},{descending}")
+    };
+    let text = alloc::format!(
+        "bysetpos={};bysecond={};byminute={};byhour={};bymonthday={};bymonth={};byyearday={};byweekno={};byday=su,sa,fr,th,we,tu,mo,su;freq=yearly",
+        list(signed(366).collect()), list((0..60).collect()), list((0..60).collect()),
+        list((0..24).collect()), list(signed(31).collect()), list((1..=12).collect()),
+        list(signed(366).collect()), list(signed(53).collect())
+    );
+    let r = RRule::parse(&text).unwrap();
+    assert_eq!(r.source(), text);
+    assert!(r.months.into_iter().eq(1..=12));
+    assert!(r.days.into_iter().map(i16::from).eq(signed(31)));
+    assert!(r.year_days.into_iter().eq(signed(366)));
+    assert!(r.weeks.into_iter().map(i16::from).eq(signed(53)));
+    assert!(r.weekdays.into_iter().eq((0..7).map(|w| (0, w))));
+    assert!(r.hours.into_iter().eq(0..24));
+    assert!(r.minutes.into_iter().eq(0..60));
+    assert!(r.seconds.into_iter().eq(0..60));
+    assert!(r.positions.into_iter().eq(signed(366)));
+
+    // Ordinal weekdays cannot accompany BYWEEKNO.
+    let mut weekdays = Vec::new();
+    for n in (-53..=53).rev() {
+        for name in ["SU", "SA", "FR", "TH", "WE", "TU", "MO"] {
+            let prefix = if n == 0 { String::new() } else { n.to_string() };
+            weekdays.push(alloc::format!("{prefix}{name}"));
+        }
+    }
+    let values = weekdays.join(",");
+    let text = alloc::format!("FREQ=YEARLY;BYDAY={values},{values},+01MO,-01SU");
+    let r = RRule::parse(&text).unwrap();
+    assert_eq!(r.source(), text);
+    assert!(r
+        .weekdays
+        .into_iter()
+        .eq((-53..=53).flat_map(|n| (0..7).map(move |w| (n, w)))));
+}

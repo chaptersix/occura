@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 54 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-533 core theorems, 785 generated theorems and their dependencies through
+538 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -180,6 +180,31 @@ assumes 365 or 366 days and in-range January and candidate indices.
 The native range test enumerates the
 first Saturday, last Friday, 53rd Sunday and 53rd Monday from the end
 over 400 years, both annually and within January, February and December.
+
+### Selector normalization
+
+[Normalization](../formal/Normalization.lean) proves that replacing the
+eight date and clock lists and BYSETPOS with lists having the same
+members preserves the ordered occurrence list for every finite horizon
+in the successful-resolution model. The proof keeps frequency, week
+start, interval, seed, bound, resolver and explicit dates fixed. It
+preserves omission, defaults and complete periods before applying signed
+positions, so duplicates cannot consume COUNT or move a position.
+
+```sh
+cargo test --locked --lib selector_tables_at_capacity
+cargo test --locked --manifest-path design/Cargo.toml --test properties selector_normalization
+```
+
+The Rust parser test submits all supported values twice in reverse order,
+using a separate rule for ordinal weekdays because they conflict with
+BYWEEKNO. The property test shuffles and duplicates all nine lists of a
+yearly rule and compares range and next queries with COUNT, RDATE and
+EXDATE. Both check source preservation. These checks concern accepted
+inputs. Reordering malformed text can change error precedence, and
+duplicates can push text over the input limit. The proof assumes correct
+token decoding and the standard sort and deduplication contracts. It
+does not prove Rust parser correspondence or equal processing costs.
 
 ### Date selector lookups
 

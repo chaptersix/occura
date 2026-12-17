@@ -473,3 +473,51 @@ proptest! {
         prop_assert_eq!(query(&original, date), expected, "day {} rule {}", day, original);
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn selector_normalization(order in any::<[u16; 12]>(), count in 2..=12u32) {
+        // January 1, 2024 was a Monday of week 1. Keep DTSTART at the
+        // first rank so changes to list order cannot desynchronize it.
+        let fields = [
+            ("BYMONTH", "1,2,12"),
+            ("BYMONTHDAY", "-1,1,2,29,31"),
+            ("BYYEARDAY", "-1,1,2,60,365,366"),
+            ("BYWEEKNO", "-1,1,9,52,53"),
+            ("BYDAY", "MO,TU,WE,TH,FR,SA,SU"),
+            ("BYHOUR", "0,1,23"),
+            ("BYMINUTE", "0,30,59"),
+            ("BYSECOND", "0,1,59"),
+            ("BYSETPOS", "-2,-1,1,2,30"),
+        ];
+        let make = |shuffle: bool| {
+            let mut text = format!("DTSTART:20240101T000000Z\nRRULE:FREQ=YEARLY;COUNT={count}");
+            for (i, (name, values)) in fields.iter().enumerate() {
+                let mut list: Vec<_> = values.split(',').collect();
+                if shuffle {
+                    list.extend_from_within(..);
+                    for j in (1..list.len()).rev() {
+                        list.swap(j, usize::from(order[(i+j)%order.len()]) % (j+1));
+                    }
+                }
+                text.push_str(&format!(";{name}={}", list.join(",")));
+            }
+            text.push_str("\nEXDATE:20240101T000000Z\nRDATE:20240101T000002Z");
+            text
+        };
+        let start = Instant::from_unix(1_704_067_200).unwrap();
+        let end = Instant::from_unix(1_893_456_000).unwrap();
+        let evaluate = |text: &str| {
+            let schedule = Schedule::parse(text).unwrap();
+            assert_eq!(schedule.source(), text);
+            let plan = schedule.compile().unwrap();
+            let page = plan.between(start..end, Limits { items: 32, work: 100_000 }).unwrap();
+            assert!(page.more.is_none());
+            (page.items, plan.next(start, 100_000).unwrap())
+        };
+        let expected = evaluate(&make(false));
+        prop_assert!(expected.0.len() >= 2);
+        prop_assert_eq!(evaluate(&make(true)), expected);
+    }
+}
