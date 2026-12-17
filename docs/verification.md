@@ -1676,21 +1676,31 @@ Fields.choose is manual. A composed proof remains open.
 
 ### Rust period indexing
 
-Use the same Kani setup with `cargo kani --harness product_`.
-The [harnesses](../src/recurrence/period.rs) check different domains.
+Use the commands below with Kani 0.68.0. The variable-width checks also
+require Z3 (tested with 4.15.4) as `z3` on PATH. CBMC 6.11 fails to
+translate Rust formatting types in its default Z3 mode. The runner uses
+the Bitwuzla SMT-LIB encoding with Z3 as the external solver for the
+two division and indexing checks only. Both the encoding and solver
+are trust assumptions. Do not generalize this result to checked arithmetic.
+In a standalone test of the timestamp expression, CBMC 6.11 concatenated
+the multiplication result with its overflow flag in the low bit and then
+read the low 64 bits as the result. That encoding produced a spurious
+range failure. The Vec export also included a zero-width allocation symbol.
+The combined SMT run is excluded. The separate CaDiCaL projection check
+retains checked arithmetic and real day storage.
 
-* product_field_decode checks Field::take against the quotient and
-  remainder in Product.decode. It covers the first and last 256 ranks
-  of the maximum product, Field::One and every nonempty prefix of a
-  symbolic 60-byte array. The all-ranks symbolic check for variable
-  widths was interrupted before a verdict. The Z3 backend also failed
-  during CBMC translation. Run the separate exhaustive Rust test below
-  to check all 31,622,400 ranks at each width with one distinct-value
-  array against nested iteration. This is test evidence only.
-* product_interior_decode checks every rank with a 37-element slice
-  of symbolic values and the singleton representation. Width 37 exercises
-  a non-power-of-two divisor. This adds coverage between the endpoints
-  without claiming symbolic coverage of all widths together.
+* product_field_decode checks the real `Field::take` for every rank below
+  31,622,400 and widths 1 through 60 with arbitrary byte values. Both
+  singleton and slice representations are covered. The reference uses
+  Rust division and remainder as the integer operations in Product.decode.
+* product_clock_indices chains the three production `Field::take` calls
+  on arbitrary nonempty slices of up to 24, 60 and 60 values. It compares
+  all three returned values and the remaining day index with Product.decode.
+  The premise that the decoded day fits the day vector follows from
+  Product.decode_valid. This check uses slice storage even at width one.
+* product_interior_decode retains the independent CaDiCaL run at width
+  37 and with singleton storage. The exhaustive native test separately
+  compares nested iteration with one distinct-value array at each width.
 * product_annual_rank calls Product::at at a symbolic rank in a
   366 × 24 × 60 × 60 product. It reads the expected entries directly
   using Product.decode's projections. Only the selected entries need
@@ -1714,6 +1724,8 @@ The [harnesses](../src/recurrence/period.rs) check different domains.
   with two selected days and consecutive clock values starting at zero.
 
 ```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_field_decode -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani product_clock_indices -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_interior_decode -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani product_projection -- --ignored
 cargo test --locked --lib clock_width_rollovers
@@ -1724,7 +1736,7 @@ cargo test --locked --lib --release every_product_rank_and_width -- --ignored
 field reads yield strictly increasing timestamps when each read returns
 the remainder-indexed value and the remaining quotient. It assumes ordered
 axes, bounded clock values and the annual capacity bound. The link to the
-Rust field contract is manual. Composing real field reads for arbitrary shapes,
+Rust field contract is manual. Composition with mixed field storage and day lookup,
 the caller's rank bounds, position selection and machine-checked linkage
 of these assertions to Lean remain open.
 

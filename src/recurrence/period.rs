@@ -295,21 +295,19 @@ fn product_field_decode() {
     let data: [u8; 60] = kani::any();
     let n = usize::from(kani::any::<u8>());
     kani::assume((1..=60).contains(&n));
-    let delta = usize::from(kani::any::<u8>());
-    let rank = if kani::any() {
-        delta
-    } else {
-        31_622_399 - delta
-    };
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let offset = rank % n;
     let mut remaining = rank;
     let actual = Field::Many(&data[..n]).take(&mut remaining);
-    assert_eq!(remaining, rank / n);
-    assert_eq!(actual, i64::from(data[rank % n]));
+    assert!(remaining == rank / n);
+    assert!(actual == i64::from(data[offset]));
     let mut single = rank;
-    assert_eq!(Field::One(data[0]).take(&mut single), i64::from(data[0]));
-    assert_eq!(single, rank);
-    kani::cover!(rank == 31_622_399 && n == 60);
-    kani::cover!(rank == 0 && n == 1);
+    assert!(Field::One(data[0]).take(&mut single) == i64::from(data[0]));
+    assert!(single == rank);
+    kani::cover!(rank == 31_622_399 && n == 60, "maximum digit");
+    kani::cover!(rank == 0 && n == 1, "first digit");
+    kani::cover!(rank == 12345678 && n == 37, "interior digit");
 }
 
 #[cfg(kani)]
@@ -935,4 +933,43 @@ fn clock_width_rollovers() {
             }
         }
     }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(4)]
+fn product_clock_indices() {
+    let h = kani::any::<u8>() as usize;
+    let m = kani::any::<u8>() as usize;
+    let s = kani::any::<u8>() as usize;
+    let len = kani::any::<u16>() as usize;
+    kani::assume(h > 0 && h <= 24 && m > 0 && m <= 60 && s > 0 && s <= 60);
+    kani::assume(len > 0 && len <= 366);
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let d = rank / s / m / h;
+    kani::assume(d < len);
+    let hours: [u8; 24] = kani::any();
+    let minutes: [u8; 60] = kani::any();
+    let seconds: [u8; 60] = kani::any();
+    let hour = hours[rank / s / m % h];
+    let minute = minutes[rank / s % m];
+    let second = seconds[rank % s];
+    let mut index = rank;
+    let s_actual = Field::Many(&seconds[..s]).take(&mut index);
+    let m_actual = Field::Many(&minutes[..m]).take(&mut index);
+    let h_actual = Field::Many(&hours[..h]).take(&mut index);
+    assert!(index == d);
+    assert!(h_actual == i64::from(hour));
+    assert!(m_actual == i64::from(minute));
+    assert!(s_actual == i64::from(second));
+    kani::cover!(
+        len == 366 && h == 24 && m == 60 && s == 60 && rank == 31_622_399,
+        "annual endpoint"
+    );
+    kani::cover!(len == 1 && h == 1 && m == 1 && s == 1, "singleton origin");
+    kani::cover!(
+        rank == 11234 && h == 7 && m == 13 && s == 37,
+        "unequal widths"
+    );
 }

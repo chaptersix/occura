@@ -537,28 +537,38 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--cbmc-args",
             "--slice-formula",
         ])
-        .args(if harness == "page_filtered" {
-            &["--object-bits", "14"][..]
-        } else if matches!(
-            harness,
-            "secondly_product"
-                | "subday_product"
-                | "collector_filtered"
-                | "collector_minute"
-                | "matches_minute"
-                | "page_minute"
-                | "matches_filtered"
-                | "compile_filtered"
-                | "compile_minute"
-                | "rule_bind"
-                | "product_projection"
-                | "civil_product"
-                | "civil_compile"
-        ) {
-            &["--object-bits", "12"][..]
-        } else {
-            &["--arrays-uf-always", "--object-bits", "9"][..]
-        })
+        .args(
+            if matches!(harness, "product_field_decode" | "product_clock_indices") {
+                &[
+                    "--bitwuzla",
+                    "--external-smt2-solver",
+                    "z3",
+                    "--object-bits",
+                    "12",
+                ][..]
+            } else if harness == "page_filtered" {
+                &["--object-bits", "14"][..]
+            } else if matches!(
+                harness,
+                "secondly_product"
+                    | "subday_product"
+                    | "collector_filtered"
+                    | "collector_minute"
+                    | "matches_minute"
+                    | "page_minute"
+                    | "matches_filtered"
+                    | "compile_filtered"
+                    | "compile_minute"
+                    | "rule_bind"
+                    | "product_projection"
+                    | "civil_product"
+                    | "civil_compile"
+            ) {
+                &["--object-bits", "12"][..]
+            } else {
+                &["--arrays-uf-always", "--object-bits", "9"][..]
+            },
+        )
         // Equality of singleton i64 date lists can compare eight bytes.
         .args(
             if matches!(harness, "compile_filtered" | "compile_minute") {
@@ -998,15 +1008,15 @@ fn rank_search() {
 }
 
 #[test]
-#[ignore = "requires Kani 0.68.0"]
-fn product_interior_decode() {
+#[ignore = "requires Kani 0.68.0 and Z3"]
+fn product_field_decode() {
     check(
         "occura_small_set",
         "stubbing",
-        "product_interior_decode",
+        "product_field_decode",
         &[
             ("remaining == rank / n", "SUCCESS"),
-            ("actual == i64::from(data[rank % n])", "SUCCESS"),
+            ("actual == i64::from(data[offset])", "SUCCESS"),
             ("maximum digit", "SATISFIED"),
             ("first digit", "SATISFIED"),
             ("interior digit", "SATISFIED"),
@@ -1028,6 +1038,42 @@ fn product_projection() {
             ("first projection", "SATISFIED"),
             ("last projection", "SATISFIED"),
             ("distinct quotients", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 and Z3"]
+fn product_clock_indices() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "product_clock_indices",
+        &[
+            ("index == d", "SUCCESS"),
+            ("h_actual == i64::from(hour)", "SUCCESS"),
+            ("m_actual == i64::from(minute)", "SUCCESS"),
+            ("s_actual == i64::from(second)", "SUCCESS"),
+            ("annual endpoint", "SATISFIED"),
+            ("singleton origin", "SATISFIED"),
+            ("unequal widths", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn product_interior_decode() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "product_interior_decode",
+        &[
+            ("remaining == rank / n", "SUCCESS"),
+            ("actual == i64::from(data[rank % n])", "SUCCESS"),
+            ("maximum digit", "SATISFIED"),
+            ("first digit", "SATISFIED"),
+            ("interior digit", "SATISFIED"),
         ],
     );
 }
