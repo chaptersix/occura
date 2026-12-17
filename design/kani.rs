@@ -104,6 +104,60 @@ fn validated_offsets() {
     );
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_windows() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "query_windows",
+        &[
+            ("previous == -1", "SUCCESS"),
+            (r#"error == Error::Invalid("cursor")"#, "SUCCESS"),
+            (
+                r#"error == Error::Invalid("range or page size")"#,
+                "SUCCESS",
+            ),
+            ("error == Error::InputLimit", "SUCCESS"),
+            ("error == Error::BudgetExceeded", "SUCCESS"),
+            ("LO.load(Relaxed) == -1", "SUCCESS"),
+            ("LO.load(Relaxed) == lower", "SUCCESS"),
+            ("HI.load(Relaxed) == end.0", "SUCCESS"),
+            ("CAP.load(Relaxed) == limits.items + 1", "SUCCESS"),
+            ("WORK.load(Relaxed) == limits.work", "SUCCESS"),
+            ("resume at final tick", "SATISFIED"),
+            ("largest page", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn query_points() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "query_points",
+        &[
+            ("previous == -1", "SUCCESS"),
+            ("p.next(t, work) == Ok(Next::KnownEmpty)", "SUCCESS"),
+            ("p.next(t, work) == Err(Error::BudgetExceeded)", "SUCCESS"),
+            (
+                "p.matches(t, work) == Err(Error::BudgetExceeded)",
+                "SUCCESS",
+            ),
+            ("LO.load(Relaxed) == t.0 + 1", "SUCCESS"),
+            ("HI.load(Relaxed) == 315537897600", "SUCCESS"),
+            ("LO.load(Relaxed) == t.0\"", "SUCCESS"),
+            ("HI.load(Relaxed) == t.0 + 1", "SUCCESS"),
+            ("CAP.load(Relaxed) == 1", "SUCCESS"),
+            ("WORK.load(Relaxed) == work", "SUCCESS"),
+            ("strict next at upper edge", "SATISFIED"),
+            ("match at lower edge", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     // Kani rewrites intermediate GOTO files in place. Serialize even
     // separate test processes sharing this workspace.
@@ -125,7 +179,10 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "--harness",
             harness,
             "--solver",
-            if harness == "validated_offsets" {
+            if matches!(
+                harness,
+                "validated_offsets" | "query_points" | "query_windows"
+            ) {
                 "minisat"
             } else {
                 "cadical"

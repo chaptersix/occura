@@ -1068,3 +1068,53 @@ fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
         }
     }
 }
+
+#[test]
+fn known_empty_and_exhausted_have_distinct_work_requirements() {
+    let before = t("20241231T235959Z");
+    let seed = "DTSTART:20250101T000000Z\nEXDATE:20250101T000000Z";
+    let explicit = Schedule::parse(seed).unwrap();
+    assert_eq!(
+        explicit.compile().unwrap().next(before, 0),
+        Ok(Next::KnownEmpty)
+    );
+
+    let counted = Schedule::parse(&format!("{seed}\nRRULE:FREQ=DAILY;COUNT=1")).unwrap();
+    let plan = counted.compile().unwrap();
+    assert_eq!(plan.next(before, 0), Err(Error::BudgetExceeded));
+    assert_eq!(plan.next(before, 100), Ok(Next::Exhausted));
+}
+
+#[test]
+fn final_tick_and_cursor_validation_precede_collection() {
+    let schedule = Schedule::parse("DTSTART:99991231T235959Z").unwrap();
+    let plan = schedule.compile().unwrap();
+    let prev = t("99991231T235958Z");
+    let last = t("99991231T235959Z");
+    assert_eq!(plan.next(prev, 1), Ok(Next::At(last)));
+    assert_eq!(plan.matches(last, 1), Ok(true));
+    assert_eq!(plan.next(last, 0), Ok(Next::Exhausted));
+    let limits = Limits {
+        work: 0,
+        items: 65536,
+    };
+    assert_eq!(
+        plan.resume(prev..last, prev, limits),
+        Ok(Page {
+            items: vec![],
+            more: None
+        })
+    );
+    let oversized = Limits {
+        items: usize::MAX,
+        ..limits
+    };
+    assert_eq!(
+        plan.resume(prev..last, last, oversized),
+        Err(Error::Invalid("cursor"))
+    );
+    assert_eq!(
+        plan.resume(prev..last, prev, oversized),
+        Err(Error::InputLimit)
+    );
+}

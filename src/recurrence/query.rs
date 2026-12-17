@@ -228,3 +228,129 @@ impl<'a> Plan<'a> {
         Ok(out)
     }
 }
+
+#[cfg(all(kani, occura_partition, not(feature = "iana")))]
+mod contracts {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    // Record the request at the collector boundary. Always fail to keep
+    // allocation and tree iteration outside this contract.
+    static LO: AtomicI64 = AtomicI64::new(-1);
+    static HI: AtomicI64 = AtomicI64::new(-1);
+    static CAP: AtomicUsize = AtomicUsize::new(0);
+    static WORK: AtomicUsize = AtomicUsize::new(0);
+    static NONEMPTY: AtomicUsize = AtomicUsize::new(0);
+    #[allow(dead_code)]
+    struct Empty<T, A>(core::marker::PhantomData<(T, A)>);
+    #[allow(dead_code)]
+    impl<T, A: alloc::alloc::Allocator + Clone> Empty<T, A> {
+        fn is_empty(_: &BTreeSet<T, A>) -> bool {
+            NONEMPTY.load(Relaxed) == 0
+        }
+    }
+
+    impl<'a> Plan<'a> {
+        fn record(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            work: usize,
+        ) -> Result<BTreeSet<i64>, Error> {
+            let previous = LO.load(Relaxed);
+            assert!(previous == -1);
+            LO.store(lo, Relaxed);
+            HI.store(hi, Relaxed);
+            CAP.store(cap, Relaxed);
+            WORK.store(work, Relaxed);
+            Err(Error::BudgetExceeded)
+        }
+    }
+
+    fn tick() -> Instant {
+        let t: i64 = kani::any();
+        kani::assume((0..315537897600).contains(&t));
+        Instant(t)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    #[kani::stub(Plan::collect, Plan::record)]
+    fn query_windows() {
+        let s = Schedule::default();
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let start = tick();
+        let end = tick();
+        let last = tick();
+        let limits = Limits {
+            work: kani::any(),
+            items: kani::any(),
+        };
+        let resume: bool = kani::any();
+        let result = if resume {
+            p.resume(start..end, last, limits)
+        } else {
+            p.between(start..end, limits)
+        };
+        let error = result.unwrap_err();
+        if resume && (last < start || last >= end) {
+            assert!(error == Error::Invalid("cursor"));
+        } else if start > end || limits.items == 0 {
+            assert!(error == Error::Invalid("range or page size"));
+        } else if limits.items >= 65537 {
+            assert!(error == Error::InputLimit);
+        } else {
+            assert!(error == Error::BudgetExceeded);
+            let lower = if resume { last.0 + 1 } else { start.0 };
+            assert!(LO.load(Relaxed) == lower);
+            assert!(HI.load(Relaxed) == end.0);
+            assert!(CAP.load(Relaxed) == limits.items + 1);
+            assert!(WORK.load(Relaxed) == limits.work);
+            kani::cover!(resume && lower == end.0, "resume at final tick");
+            kani::cover!(!resume && limits.items == 65536, "largest page");
+            return;
+        }
+        assert!(LO.load(Relaxed) == -1);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    #[kani::stub(Plan::collect, Plan::record)]
+    #[kani::stub(BTreeSet::is_empty, Empty::is_empty)]
+    fn query_points() {
+        let s = Schedule::default();
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let t = tick();
+        let work = kani::any();
+        let next: bool = kani::any();
+        if next {
+            assert!(p.next(t, work) == Ok(Next::KnownEmpty));
+            assert!(LO.load(Relaxed) == -1);
+            NONEMPTY.store(1, Relaxed);
+            assert!(p.next(t, work) == Err(Error::BudgetExceeded));
+            assert!(LO.load(Relaxed) == t.0 + 1);
+            assert!(HI.load(Relaxed) == 315537897600);
+            kani::cover!(t.0 == 315537897599, "strict next at upper edge");
+        } else {
+            assert!(p.matches(t, work) == Err(Error::BudgetExceeded));
+            assert!(LO.load(Relaxed) == t.0);
+            assert!(HI.load(Relaxed) == t.0 + 1);
+            kani::cover!(t.0 == 0, "match at lower edge");
+        }
+        assert!(CAP.load(Relaxed) == 1);
+        assert!(WORK.load(Relaxed) == work);
+    }
+}

@@ -126,6 +126,27 @@ suppresses later policy errors. These results assume a correct prefix
 of already materialized hits. Maintaining that prefix in the Rust loop
 and validating offset bounds for each provider remain open.
 
+The [Rust query checks](../src/recurrence/query.rs) can be replayed with
+Kani 0.68.0 on the 64-bit target.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani query_ -- --ignored
+```
+
+For arbitrary representable instants and machine-sized limits,
+`query_windows` checks cursor, range and page-size error precedence,
+exclusive resume, the half-open interval and one extra lookahead item.
+`query_points` checks the known-empty shortcut, strict next and single
+tick membership, including the upper sentinel. Both check work forwarding
+and propagation of a forced budget error. The collector stub records
+arguments and rejects a second request. The harnesses use a rule-free
+plan with no zone. For point queries the emptiness of the explicit set
+is supplied by a stub. These checks assume the Kani translation, stubs
+and solver. They leave rule-bearing plans, collector execution and
+successful result conversion (including page trimming) open.
+[Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
+known emptiness from exhaustion after counted exclusions.
+
 [Collector](../formal/Collector.lean) proves the bounded insertion
 algorithm yields the same page and continuation as full materialization.
 Every discarded tick has at least the capacity in distinct earlier
