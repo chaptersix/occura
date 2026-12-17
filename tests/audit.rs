@@ -474,3 +474,48 @@ fn dynamic_cutoff_stops_before_the_duplicate_lookahead() {
     assert_eq!(resumed.items, [second]);
     assert_eq!(resumed.more, Some(second));
 }
+
+#[test]
+fn shifted_gap_displaces_both_retained_hits_inside_one_period() {
+    let changes = [Transition {
+        at: t("20240310T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let schedule = Schedule::parse(
+        "DTSTART;TZID=Test:20240310T013000\nRRULE:FREQ=DAILY;BYHOUR=1,2;BYMINUTE=0,15,30,45;COUNT=6",
+    )
+    .unwrap();
+    let plan = schedule
+        .compile_in(
+            zone,
+            Policy {
+                gap: Gap::ShiftBackward,
+                overlap: Overlap::Both,
+            },
+        )
+        .unwrap();
+    // The first retained pair is 01:30, 01:45. The next two local slots
+    // project to 01:00, 01:15. The remaining slots duplicate the first pair.
+    let window = t("20240310T000000Z")..t("20240311T000000Z");
+    let first = t("20240310T010000Z");
+    let limits = Limits { items: 1, work: 6 };
+    assert_eq!(
+        plan.between(window.clone(), Limits { work: 5, ..limits }),
+        Err(Error::BudgetExceeded)
+    );
+    let page = plan.between(window.clone(), limits).unwrap();
+    assert_eq!(page.items, [first]);
+    assert_eq!(page.more, Some(first));
+    let full = plan.between(window, Limits::default()).unwrap();
+    assert_eq!(
+        full.items,
+        [
+            first,
+            t("20240310T011500Z"),
+            t("20240310T013000Z"),
+            t("20240310T014500Z")
+        ]
+    );
+    assert_eq!(full.more, None);
+}

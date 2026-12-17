@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles thirty-seven core modules with
+The [Rust audit](../design/proof_audit.rs) compiles thirty-eight core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-250 named theorems and their dependencies through leanexport to con-ron
+252 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -189,6 +189,17 @@ period once the next positioned candidate minus the maximum offset
 reaches the last retained hit. Position selection uses the complete
 period. This result assumes successful bounded projection and says
 nothing about whether the Rust product iterator emits those candidates.
+
+[Streaming](../formal/Streaming.lean) recomputes the stopping condition
+before every positioned candidate using the window end and the current
+full collector’s last tick. `exact_run` proves equality with a complete
+counted scan for any ordered input and prior retained prefix. `zone_page`
+combines nominal order, valid table lookup, offset bounds, bounded insertion
+and lookahead to prove page and cursor equality for finite expansions.
+It assumes successful local resolution for every positioned candidate,
+even those skipped by early exit. The model uses integer seconds and
+starts from the complete positioned list. Rust iterator correspondence,
+work charges, civil range failures and policy errors remain open.
 
 [Product](../formal/Product.lean) proves that indexing the four selected
 axes is a bijection between in-range ranks and valid slots in day, hour,

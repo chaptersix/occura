@@ -58,6 +58,7 @@ fn check_proofs() {
         "Window",
         "Dynamic",
         "Nominal",
+        "Streaming",
         "Product",
         "Axes",
         "Fields",
@@ -91,7 +92,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 250);
+    assert!(expected.len() >= 252);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
