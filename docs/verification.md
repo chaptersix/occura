@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-431 core theorems, 205 generated theorems and their dependencies through
+435 core theorems, 205 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -413,6 +413,27 @@ Six civil endpoint cases include an invalid exclusion and cancellation
 of an invalid start. The Rust mapping check below covers the partition
 interface separately.
 
+### Counted UTC membership and pagination
+
+[Filtered.utc_counted](../formal/Filtered.lean) composes explicit-date
+preloading, quota, work accounting and collection for any modeled selectors,
+positive stride, finite expansion length, COUNT and identity resolution.
+It starts from the first period. Its cost applies to that traversal.
+Optimized seeking needs its own argument for the skipped prefix.
+
+`utc_point` proves membership against the denotation at any tick on success
+and gives the exact threshold for budget failure. `utc_page` proves the
+same threshold law for a page with one lookahead. A returned cursor leaves
+exactly the nonempty suffix after the requested page, even with exclusions
+and duplicate additions. These results assume the query parameters have
+already passed validation. They concern a finite expansion and make no
+claim that a particular horizon is sufficient for an arbitrary rule.
+
+The [native page test](../tests/audit.rs) checks one-item pages and every
+returned cursor for the filtered SECONDLY and MINUTELY fixtures below.
+Each call must succeed at its predicted cost and fail one unit below it,
+including on resume. Full Rust pagination correspondence remains open.
+
 ### Filtered UTC seconds
 
 Run the [integrated Rust harness](../src/recurrence/query.rs)
@@ -423,6 +444,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani compile_filter
 cargo test --locked --manifest-path design/Cargo.toml --test kani collector_filtered -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani compile_minute -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani collector_minute -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani matches_filtered -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani matches_minute -- --ignored
 ```
 
 The checks share a structured schedule and a reference plan.
@@ -477,6 +500,15 @@ capped at four. Lean checks the last class for every budget of four or
 more. The Rust generator, interpretation of result variants and consistent
 oracle execution between the host and Kani remain trusted.
 Parsing and general selector combinations remain open.
+
+For membership at second two, `Filtered.matches_second` relates the
+same oracle to `Denotation.denotes` and the exact work threshold. The
+window is [2, 3), so RDATE at second three costs nothing even when present
+in the plan. The seed still consumes COUNT. `matches_filtered` and
+`matches_minute` check the public Rust call against the oracle with the
+addition flag cleared only in the expected result. They cover a hit with
+an outside addition, an excluded hit, a budget one unit short and a point
+past COUNT. Native checks use both addition choices in the parsed source.
 
 `Filtered.synchronized` and `Filtered.minute_synchronized` prove that only starts at seconds zero and two
 match this rule in the first minute. Occura rejects unsynchronized starts

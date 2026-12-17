@@ -2548,6 +2548,64 @@ fn parsed_seconds_match_every_certified_budget_class() {
                             Decision::Exhausted => Ok(Next::Exhausted),
                         };
                         assert_eq!(plan.next(seed, work), expected, "{source}, work={work}");
+                        let membership = match decision(minute, count, exclude, false, work.min(4))
+                        {
+                            Decision::Budget => Err(Error::BudgetExceeded),
+                            Decision::Second => Ok(true),
+                            Decision::Exhausted => Ok(false),
+                            Decision::Addition => unreachable!("addition outside point window"),
+                        };
+                        assert_eq!(
+                            plan.matches(second, work),
+                            membership,
+                            "{source}, work={work}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_pages_recharge_the_prefix_on_resume() {
+    let seed = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    let window = seed..t("00010101T000004Z");
+    for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0");
+                    let mut expected = vec![seed];
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{second}"));
+                    } else if count == 2 {
+                        expected.push(second);
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{extra}"));
+                        expected.push(extra);
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    let mut cursor = None;
+                    for (i, &item) in expected.iter().enumerate() {
+                        let page = |work| {
+                            let limits = Limits { items: 1, work };
+                            match cursor {
+                                None => plan.between(window.clone(), limits),
+                                Some(last) => plan.resume(window.clone(), last, limits),
+                            }
+                        };
+                        assert_eq!(page(cost - 1), Err(Error::BudgetExceeded), "{source}, {i}");
+                        let result = page(cost).unwrap();
+                        assert_eq!(result.items, [item], "{source}, {i}");
+                        assert_eq!(result.more, (i + 1 < expected.len()).then_some(item));
+                        cursor = result.more;
                     }
                 }
             }

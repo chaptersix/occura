@@ -518,6 +518,8 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "subday_product"
                     | "collector_filtered"
                     | "collector_minute"
+                    | "matches_minute"
+                    | "matches_filtered"
                     | "compile_filtered"
                     | "compile_minute"
                     | "civil_product"
@@ -689,6 +691,33 @@ fn check_compile_filtered(harness: &str) {
             ("removed == plan.removed", "SUCCESS"),
             ("filtered both sets", "SATISFIED"),
             ("filtered empty sets", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn matches_minute() {
+    check_point("matches_minute");
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn matches_filtered() {
+    check_point("matches_filtered");
+}
+
+fn check_point(harness: &str) {
+    check(
+        "occura_small_set",
+        "stubbing",
+        harness,
+        &[
+            ("answer == expected", "SUCCESS"),
+            ("outside addition", "SATISFIED"),
+            ("removed point", "SATISFIED"),
+            ("point short", "SATISFIED"),
+            ("past count", "SATISFIED"),
         ],
     );
 }

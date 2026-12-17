@@ -8,9 +8,96 @@ def selectors : Selectors := { Ranked.simple .secondly 0 with seconds := [0,2] }
 def rule (count : Nat) (exclude add : Bool) : Rule :=
   ⟨0,[],[],.count count,fun x => [x],if add then [3] else [],if exclude then [2] else []⟩
 
-def context (r : Rule) : Context :=
-  ⟨0,315537897600,0,1,315537897600,1,r.exclusions,
+/-- Counted UTC traversal from the first period. The observer preserves
+    quota for every pre-window hit, including an excluded one. -/
+def utc (base : Rule) (lo hi : Int) (cap : Nat) : Context :=
+  ⟨base.seed,315537897600,0,lo,hi,cap,base.exclusions,
     fun upper x => .ok (true, if x < upper then [x] else [])⟩
+
+theorem utc_counted (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (count n w cap : Nat) (lo hi : Int) (quota : base.bound = .count count)
+    (identity : ∀ x, base.resolve x = [x]) :
+    let c := utc base lo hi cap
+    let r := expand s base stride n
+    let ss := visits s base stride (List.range n)
+    let init := extras c hi base.additions
+    preload c ss count init [] w =
+      if w < init.length + (trace c ss count init).length then .budget
+      else .done (Query.collect r (Query.window lo hi) cap) := by
+  intro c r ss init
+  rw [Query.bounded,preload_cost,List.nil_append]
+  split
+  · rw [ite_eq_left (by omega)]
+  have obs (x : Int) (_ : x ∈ Horizon.nominal r) (after : c.seed ≤ x)
+      (_ : x < c.civilStop) (upper : Int) : observes c upper x (image base x) := by
+    change base.seed ≤ x at after
+    rw [image,ite_eq_right (Int.not_lt.mpr after),quota,identity,observes]
+    by_cases h : x < upper
+    · exact ⟨[x],by simp [utc,c,h],.inl rfl⟩
+    exact ⟨[],by simp [utc,c,h],.inr ⟨rfl,by simp; omega⟩⟩
+  have full := expanded s base stride pos n (w-init.length) c rfl rfl rfl obs
+    (by simp [identity,c,utc])
+  have q : machineQuota r = count := by simp [machineQuota,r,expand,quota]
+  have initial : init =
+      (materialize [] (r.additions.filter (Query.window c.lo c.stop)) r.exclusions).take c.cap :=
+    extras_exact _ _ _
+  rw [show loop c ss count init (w-init.length) =
+      (if w-init.length < (trace c ss count init).length then .budget
+       else .done (((evaluate r).filter (Query.window lo hi)).take cap)) from by
+        generalize w-init.length = remaining at full ⊢
+        rw [initial,← q]
+        exact full]
+  repeat' first | rfl | omega | split
+
+theorem utc_point (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (count n w : Nat) (t : Int) (quota : base.bound = .count count)
+    (identity : ∀ x, base.resolve x = [x]) :
+    let c := utc base t (t+1) 1
+    let r := expand s base stride n
+    let ss := visits s base stride (List.range n)
+    let init := extras c (t+1) base.additions
+    let answer := preload c ss count init [] w
+    (answer = .budget ↔ w < init.length + (trace c ss count init).length) ∧
+      (∀ hits, answer = .done hits → (hits ≠ [] ↔ denotes r t)) := by
+  intro c r ss init answer
+  refine ⟨full_threshold _ _ _ _ _,?_⟩
+  unfold answer
+  rw [utc_counted s base stride pos count n w 1 t (t+1) quota identity]
+  split
+  · simp
+  intro hits eq
+  cases eq
+  exact Query.matches_tick r t
+
+/-- A successful capped traversal includes one lookahead. The cursor
+    cuts the denotation exactly where a subsequent traversal starts. -/
+theorem utc_page (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (count n w size : Nat) (lo hi : Int) (quota : base.bound = .count count)
+    (identity : ∀ x, base.resolve x = [x]) :
+    let c := utc base lo hi (size+1)
+    let r := expand s base stride n
+    let ss := visits s base stride (List.range n)
+    let init := extras c hi base.additions
+    let answer := preload c ss count init [] w
+    let xs := (evaluate r).filter (Query.window lo hi)
+    (answer = .budget ↔ w < init.length + (trace c ss count init).length) ∧
+      (∀ hits, answer = .done hits →
+        Page.page size hits = Page.page size xs ∧
+        ∀ cursor, (Page.page size hits).2 = some cursor →
+          (evaluate r).filter (Query.window (cursor+1) hi) = xs.drop size ∧
+          xs.drop size ≠ []) := by
+  intro c r ss init answer xs
+  refine ⟨full_threshold _ _ _ _ _,?_⟩
+  unfold answer
+  rw [utc_counted s base stride pos count n w (size+1) lo hi quota identity]
+  split
+  · simp
+  intro hits eq
+  cases eq
+  exact ⟨Query.page r lo hi size,fun cursor => Query.resume r lo hi cursor size⟩
+
+def context (point : Bool) (r : Rule) : Context :=
+  utc r (if point then 2 else 1) (if point then 3 else 315537897600) 1
 
 def oracle (minuteMode : Bool) (count : Nat) (exclude add : Bool) (w : Nat) : Outcome :=
   if w < (if add then 1 else 0) + (if count = 1 then 1 else if minuteMode then 2 else 3) then .budget
@@ -133,13 +220,13 @@ theorem work_difference (exclude add : Bool) (w : Nat) :
     oracle true 2 exclude add w = oracle false 2 exclude add (w+1) := by
   cases add <;> simp [oracle] <;> grind
 
-theorem exact_work (minuteMode : Bool) (count n w : Nat) (exclude add : Bool) (more : (if minuteMode then 1 else 3) ≤ n)
+theorem exact_work (minuteMode point : Bool) (count n w : Nat) (exclude add : Bool) (more : (if minuteMode then 1 else 3) ≤ n)
     (quota : count = 1 ∨ count = 2) :
     let r := rule count exclude add
-    let c := context r
+    let c := context point r
     let ss := visits (choice minuteMode) r 1 (List.range n)
     preload c ss count (extras c c.stop r.additions) [] w =
-      oracle minuteMode count exclude add w := by
+      oracle minuteMode count exclude (add && !point) w := by
   intro r c ss
   have prefixEq : ∃ tail, ss = ⟨0,some 0⟩ :: ((if minuteMode then [] else [⟨1,none⟩]) ++ (⟨2,some 2⟩ :: tail)) := by
     cases minuteMode
@@ -148,60 +235,55 @@ theorem exact_work (minuteMode : Bool) (count n w : Nat) (exclude add : Bool) (m
   obtain ⟨tail,eq⟩ := prefixEq
   have exhausted (d : Context) (kept : List Int) (work : Nat) : loop d tail 0 kept work = .done kept := by
     cases tail <;> simp [loop]
-  have init : extras c c.stop r.additions = if add then [3] else [] := by
-    cases add <;> cases exclude <;> simp [extras,c,context,r,rule,materialize,distinct,Query.window]
+  have init : extras c c.stop r.additions = if add && !point then [3] else [] := by
+    cases point <;> cases add <;> cases exclude <;> simp [extras,c,context,utc,r,rule,materialize,distinct,Query.window]
   rw [eq,init]
   have keep : Collector.insert 1 [] [3] 2 = [2] := civil_insert 2 3 (by decide)
-  rcases quota with rfl | rfl <;> cases minuteMode <;> cases add <;> cases exclude <;>
+  rcases quota with rfl | rfl <;> cases minuteMode <;> cases point <;> cases add <;> cases exclude <;>
     match w with
     | 0 | 1 | 2 | 3 | _+4 =>
       simp [exhausted,keep,show min (315537897600:Int) 3 = 3 by decide,
-        oracle,preload,loop,active,cutoff,context,r,c,rule,insertBatch,Query.window] <;>
-        simp [Collector.insert,materialize,distinct] <;> split <;> first | rfl | omega
+        oracle,preload,loop,active,cutoff,context,utc,r,c,rule,insertBatch,Query.window] <;>
+        (try simp [Collector.insert,materialize,distinct]) <;> split <;> first | rfl | omega
 
 /-- For any expansion covering the first two hits, the finite
     decision table returns the first eligible instant or the exact error. -/
-theorem denotation (minuteMode : Bool) (count n w : Nat) (exclude add : Bool) (more : (if minuteMode then 1 else 3) ≤ n)
+theorem denotation (minuteMode point : Bool) (count n w : Nat) (exclude add : Bool) (more : (if minuteMode then 1 else 3) ≤ n)
     (quota : count = 1 ∨ count = 2) :
     let base := rule count exclude add
-    let c := context base
+    let c := context point base
     let r := expand (choice minuteMode) base 1 n
     let ss := visits (choice minuteMode) base 1 (List.range n)
     let init := extras c c.stop base.additions
-    oracle minuteMode count exclude add w =
+    oracle minuteMode count exclude (add && !point) w =
       if w < init.length + (trace c ss count init).length then .budget
-      else .done (((evaluate r).filter (Query.window 1 315537897600)).take 1) := by
+      else .done (((evaluate r).filter (Query.window c.lo c.stop)).take 1) := by
   intro base c r ss init
-  have result : preload c ss count init [] w = oracle minuteMode count exclude add w :=
-    exact_work minuteMode count n w exclude add more quota
-  rw [← result]
-  split
-  · exact (full_threshold _ _ _ _ _).mpr (by assumption)
-  rename_i enough
-  have paid := (not_congr (full_threshold c ss count init w)).mpr enough
-  rw [preload_cost,List.nil_append] at paid ⊢
-  split at paid
-  · contradiction
-  rename_i funded
-  rw [ite_eq_right funded]
-  have obs (x : Int) (_ : x ∈ Horizon.nominal r) (after : c.seed ≤ x)
-      (_ : x < c.civilStop) (upper : Int) : observes c upper x (image base x) := by
-    change 0 ≤ x at after
-    have one : image base x = [x] := by simp [base,rule,image,Int.not_lt.mpr after]
-    rw [one,observes]
-    by_cases h : x < upper
-    · exact ⟨[x],by simp [context,c,h],.inl rfl⟩
-    exact ⟨[],by simp [context,c,h],.inr ⟨rfl,by simp; omega⟩⟩
-  have full := expanded (choice minuteMode) base 1 (by decide) n (w-init.length) c rfl rfl rfl obs
-    (by simp [base,c,context,rule])
-  generalize w-init.length = remaining at full paid ⊢
-  have initial : init =
-      (materialize [] (r.additions.filter (Query.window c.lo c.stop)) r.exclusions).take c.cap :=
-    extras_exact _ _ _
-  rw [initial] at paid ⊢
-  dsimp only at full
-  split at full
-  · exact False.elim (paid full)
-  exact full
+  rw [← exact_work minuteMode point count n w exclude add more quota,← Query.bounded]
+  exact utc_counted (choice minuteMode) base 1 (by decide) count n w 1 c.lo c.stop rfl (fun _ => rfl)
+
+/-- The addition at second three lies exactly on the exclusive upper
+    bound of the point query. It affects neither membership nor work. -/
+theorem matches_second (minuteMode : Bool) (count n w : Nat) (exclude add : Bool)
+    (more : (if minuteMode then 1 else 3) ≤ n) (quota : count = 1 ∨ count = 2) :
+    let base := rule count exclude add
+    let c := context true base
+    let r := expand (choice minuteMode) base 1 n
+    let ss := visits (choice minuteMode) base 1 (List.range n)
+    let answer := oracle minuteMode count exclude false w
+    (answer = .budget ↔ w < (trace c ss count []).length) ∧
+      (∀ hits, answer = .done hits → (hits ≠ [] ↔ denotes r 2)) := by
+  intro base c r ss answer
+  have empty : extras c c.stop base.additions = [] := by
+    cases add <;> cases exclude <;> simp [extras,c,context,utc,base,rule,materialize,distinct,Query.window]
+  have result := utc_point (choice minuteMode) base 1 (by decide) count n w 2 rfl (fun _ => rfl)
+  have work := exact_work minuteMode true count n w exclude add more quota
+  simp only [Bool.not_true,Bool.and_false] at work
+  change (preload c ss count (extras c c.stop base.additions) [] w = .budget ↔
+    (extras c c.stop base.additions).length + (trace c ss count (extras c c.stop base.additions)).length > w) ∧
+    (∀ hits, preload c ss count (extras c c.stop base.additions) [] w = .done hits →
+      (hits ≠ [] ↔ denotes r 2)) at result
+  rw [work,empty,List.length_nil,Nat.zero_add] at result
+  exact result
 
 end Occura.Filtered

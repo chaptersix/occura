@@ -367,7 +367,7 @@ mod contracts {
 #[kani::stub(date, first_day)]
 #[kani::unwind(5)]
 fn collector_filtered() {
-    filtered_case::<false, false>();
+    filtered_case::<false, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -375,7 +375,7 @@ fn collector_filtered() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn compile_filtered() {
-    filtered_case::<true, false>();
+    filtered_case::<true, false, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -383,7 +383,7 @@ fn compile_filtered() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn compile_minute() {
-    filtered_case::<true, true>();
+    filtered_case::<true, true, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
@@ -391,11 +391,27 @@ fn compile_minute() {
 #[kani::stub(date, first_day)]
 #[kani::unwind(3)]
 fn collector_minute() {
-    filtered_case::<false, true>();
+    filtered_case::<false, true, false>();
 }
 
 #[cfg(all(kani, occura_small_set))]
-fn filtered_case<const COMPILE: bool, const MINUTE: bool>() {
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn matches_minute() {
+    filtered_case::<false, true, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn matches_filtered() {
+    filtered_case::<false, false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool>() {
     use super::{rule::Freq, RRule};
     let count = if kani::any() { 1 } else { 2 };
     let exclude: bool = kani::any();
@@ -463,6 +479,31 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool>() {
         return;
     }
     use super::filtered_oracle::{decision, Decision};
+    if POINT {
+        let expected = match decision(MINUTE, count, exclude, false, work.min(4)) {
+            Decision::Budget => Err(Error::BudgetExceeded),
+            Decision::Second => Ok(true),
+            Decision::Exhausted => Ok(false),
+            Decision::Addition => unreachable!(),
+        };
+        let answer = plan.matches(Instant(2), work);
+        assert!(answer == expected);
+        let cost = if MINUTE { 2 } else { 3 };
+        kani::cover!(
+            count == 2 && !exclude && add && work == cost,
+            "outside addition"
+        );
+        kani::cover!(
+            count == 2 && exclude && add && work == cost,
+            "removed point"
+        );
+        kani::cover!(
+            count == 2 && !exclude && !add && work == cost - 1,
+            "point short"
+        );
+        kani::cover!(count == 1 && !exclude && !add && work == 1, "past count");
+        return;
+    }
     let expected = match decision(MINUTE, count, exclude, add, work.min(4)) {
         Decision::Budget => Err(Error::BudgetExceeded),
         Decision::Second => Ok(Next::At(Instant(2))),
