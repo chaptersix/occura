@@ -373,4 +373,119 @@ theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
         rw [empty]
         exact congrArg Outcome.done (extras_exact c hi r.additions)
 
+/-- An omitted period whose start fails the civil or UTC guard can
+    never add a debit, regardless of prior insertions or policy faults. -/
+theorem inactive_trace (c : Context) (pre : List Slot) (s : Slot) (tail : List Slot)
+    (quota : Nat) (kept : List Int)
+    (late : c.civilStop ≤ s.guardTick ∨ c.stop ≤ s.guardTick - c.maxOffset) :
+    trace c (pre ++ s :: tail) quota kept = trace c pre quota kept := by
+  induction pre generalizing quota kept with
+  | nil =>
+    have bound : cutoff c kept ≤ c.stop := by unfold cutoff; split <;> omega
+    have off : active c (cutoff c kept) s.guardTick = false := by simp [active]; omega
+    simp [trace,step,off]
+  | cons x xs ih =>
+    rw [List.cons_append,trace.eq_def,trace.eq_def c (x :: xs)]
+    dsimp only
+    cases step c x quota kept with
+    | advance k batch => simp only [ih]
+    | _ => rfl
+
+def horizonKey (c : Context) := min c.civilStop (c.stop + c.maxOffset)
+
+noncomputable def suffix (s : Selectors) (base : Rule) (stride : Int) (k n : Nat) :=
+  visits s base stride ((List.range n).drop k)
+
+theorem suffix_trace (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (c : Context) (quota : Nat) (kept : List Int) (k n m : Nat) (more : n ≤ m)
+    (stop : horizonKey c ≤ max 0 (bounds s base.seed stride n).1) :
+    trace c (suffix s base stride k m) quota kept =
+      trace c (suffix s base stride k n) quota kept := by
+  induction more with
+  | refl => rfl
+  | @step j le ih =>
+    rw [← ih]
+    have start := Window.starts s base.seed stride n j pos le
+    unfold suffix visits
+    rw [List.range_succ]
+    by_cases past : k ≤ j
+    · rw [List.drop_append_of_le_length (by simpa using past : k ≤ (List.range j).length),
+        List.flatMap_append,List.flatMap_cons,List.flatMap_nil,List.append_nil]
+      unfold horizonKey at stop
+      cases select base.positions (Candidates.period s base.seed stride j) <;>
+        rw [Debit.period] <;> apply inactive_trace <;> simp only <;> omega
+    · rw [List.drop_eq_nil_of_le (by simp; omega),List.drop_eq_nil_of_le (by simp; omega)]
+
+theorem suffix_preload (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (c : Context) (quota w : Nat) (init : List Int) (k n m : Nat) (more : n ≤ m)
+    (stop : horizonKey c ≤ max 0 (bounds s base.seed stride n).1) :
+    preload c (suffix s base stride k m) quota init [] w =
+      preload c (suffix s base stride k n) quota init [] w := by
+  rw [preload_cost,preload_cost]
+  split
+  · rfl
+  rw [replay,replay,suffix_trace s base stride pos c quota _ k n m more stop]
+
+/-- Existence of a least omitted index follows from an explicit bound.
+    This is a specification of a stopping point, not a linear search. -/
+theorem least_stop (p : Nat → Prop) (bound : Nat) (last : p bound) :
+    ∃ n ≤ bound, p n ∧ ∀ i < n, ¬ p i := by
+  cases bound with
+  | zero => exact ⟨0,by omega,last,by intros; omega⟩
+  | succ b =>
+    by_cases smaller : ∃ i ≤ b, p i
+    · obtain ⟨i,le,ok⟩ := smaller
+      obtain ⟨n,hn,hit,minimal⟩ := least_stop p i ok
+      exact ⟨n,by omega,hit,minimal⟩
+    · exact ⟨b+1,by omega,last,fun i lt h => smaller ⟨i,by omega,h⟩⟩
+termination_by bound
+decreasing_by omega
+
+theorem sufficient_horizon (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (seed : 0 ≤ base.seed ∧ base.seed < 315537897600)
+    (c : Context) (civil : c.civilStop ≤ 315537897600) :
+    ∃ n ≤ Horizon.count s.freq,
+      (∀ i, i < n ↔ max 0 (bounds s base.seed stride i).1 < horizonKey c) ∧
+      ∀ k m, n ≤ m → ∀ quota init w,
+        preload c (suffix s base stride k n) quota init [] w =
+          preload c (suffix s base stride k m) quota init [] w := by
+  have last := Horizon.after s base.seed stride (Horizon.count s.freq) seed pos (Nat.le_refl _)
+  obtain ⟨n,size,stop,least⟩ := least_stop
+    (fun i => horizonKey c ≤ max 0 (bounds s base.seed stride i).1) (Horizon.count s.freq)
+    (by unfold horizonKey; omega)
+  refine ⟨n,size,?_,fun k m more quota init w =>
+    (suffix_preload s base stride pos c quota w init k n m more stop).symm⟩
+  intro i
+  constructor
+  · exact fun lt => Int.lt_of_not_ge (least i lt)
+  · intro before
+    apply Nat.lt_of_not_ge
+    intro ge
+    have := Window.starts s base.seed stride n i pos (by omega)
+    omega
+
+/-- A table offset may put the UTC stopping point before local year
+    one. Rust clamps a partial first week to zero. When the key is
+    nonpositive, even this clipped first visit is inactive. -/
+theorem clipped_stop (c : Context) (start : Int) :
+    (c.civilStop ≤ max 0 start ∨ c.stop ≤ max 0 start - c.maxOffset) ↔
+      horizonKey c ≤ 0 ∨ horizonKey c ≤ start := by
+  unfold horizonKey
+  omega
+
+/-- If a smaller horizon meets the guard, the entire unbounded outcome
+    equals evaluation to the proven civil bound. This applies after
+    seeking, and also to COUNT rules starting at index zero. -/
+theorem full_horizon (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (seed : 0 ≤ base.seed ∧ base.seed < 315537897600)
+    (c : Context) (civil : c.civilStop ≤ 315537897600)
+    (k n quota w : Nat) (init : List Int)
+    (stop : horizonKey c ≤ max 0 (bounds s base.seed stride n).1) :
+    preload c (suffix s base stride k n) quota init [] w =
+      preload c (suffix s base stride k (Horizon.count s.freq)) quota init [] w := by
+  rcases Nat.le_total n (Horizon.count s.freq) with le|le
+  · exact (suffix_preload s base stride pos c quota w init k _ _ le stop).symm
+  have last := Horizon.after s base.seed stride (Horizon.count s.freq) seed pos (Nat.le_refl _)
+  exact suffix_preload s base stride pos c quota w init k _ _ le (by unfold horizonKey; omega)
+
 end Occura.Seek

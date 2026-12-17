@@ -609,7 +609,10 @@ theorem clockVisits_exact (s : Selectors) (base : Rule) (step : Int) (is : List 
     (sub : 0 < width s.freq ∧ width s.freq ≤ 86400)
     (hs : 0 ≤ base.seed) (pos : 0 < step) :
     clockVisits s base step is = visits s base step is := by
-  simp only [clockVisits,visits,clockPeriod_exact s base.seed step _ base.positions sub hs pos]
+  have clipped (i : Nat) : max 0 (bounds s base.seed step i).1 = (bounds s base.seed step i).1 := by
+    have := (one_day s base.seed step i sub hs pos).1
+    omega
+  simp only [clockVisits,visits,clipped,clockPeriod_exact s base.seed step _ base.positions sub hs pos]
 
 /-- Equality before resolution preserves the entire budgeted outcome,
     including failures, even when the index list starts after a seek. -/

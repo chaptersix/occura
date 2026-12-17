@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-399 named theorems and their dependencies through leanexport to con-ron
+406 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -563,7 +563,7 @@ and the DTSTART lower bound. A skipped label has no rank contribution.
 Both images of a repeated label share a rank. Explicit inclusion and
 exclusion operate after counting. This result assumes the literal
 resolver for the rule and both explicit lists. It concerns the finite
-sequence supplied to the model. Sufficient horizon, compilation,
+sequence supplied to the model. Compilation,
 cross-language translation and general Rust correspondence remain open.
 
 The [native audit](../tests/audit.rs) scans UTC seconds across four
@@ -591,7 +591,7 @@ assigns an empty image to a rejected label. A hidden rejection consumes
 no quota. A visible rejection stops evaluation before this comparison.
 `total_observation` and `success_transfer` prove that the substitution
 preserves successful observations and their traversal. The proof leaves
-Rust control flow, parsing, compilation and horizon selection open.
+Rust control flow, parsing and compilation open. See the [query horizon](#query-horizon-and-work) for model bounds.
 
 The [native matrix](../tests/audit.rs) exercises 350 queries across all
 policy pairs. A gap precedes an excluded label and a repeated time
@@ -620,7 +620,7 @@ cannot affect the quota of a later candidate.
 The [native matrix](../tests/audit.rs) runs 640 queries seeking from
 year 1 to a repeated time in 2025. It varies the lower bound, UTC
 UNTIL, overlap policy, exclusion of a later RDATE and work budget.
-General Rust correspondence and horizon selection remain open.
+General Rust correspondence remains open. See the [query horizon](#query-horizon-and-work) for model bounds.
 
 For floating and DATE bounds, `civil_until` stops at the first local
 second after UNTIL. It requires successful observations only between
@@ -822,8 +822,33 @@ and query execution are outside this harness.
 number of periods for each frequency given a valid seed and positive
 interval. Every later period starts beyond year 9999, so extending the
 period list cannot change resolved results or invalidate exhaustion.
-These bounds establish mathematical completeness. A practical work
-budget and a smaller test or search horizon need its own justification.
+These bounds establish mathematical completeness for the resolved set.
+
+### Query horizon and work
+
+[Seek.sufficient_horizon](../formal/Seek.lean) proves existence of the
+first period that fails a static stopping test for all seven frequencies.
+The threshold is the earlier of the civil stop and the exclusive UTC
+stop plus the maximum offset. A period whose clipped start reaches that
+threshold cannot add a debit. Later starts are monotone. This bound is
+conservative because COUNT or a full collector may stop the query earlier.
+
+For any starting index, quota, preloaded additions and work budget,
+`suffix_trace` and `suffix_preload` prove that extending past this
+horizon preserves the visited trace and the entire outcome, including
+errors. `full_horizon` connects any such cutoff to the civil bound.
+The assumptions are a valid seed, positive stride, civil stop no later
+than year 10000 and the modeled traversal. Identifying the Rust iterator
+with those visits remains open.
+
+The first week can start before year 1. The model now clips its visit
+guard to zero as Rust does, keeping week alignment unchanged. Previously
+the model could debit a period that Rust omitted. With a fixed offset of
+−3600 seconds and a query ending at 01:00 UTC on January 1 of year 1,
+a raw negative start passed the guard even though no instant could be
+visible. The [native audit](../tests/audit.rs) checks all week starts
+and tests a separate 28-year stride at cutoff equality and one second
+later across all seven frequencies.
 
 [Window](../formal/Window.lean) proves period starts are monotone for
 positive intervals across all seven frequencies. When the next local

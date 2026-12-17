@@ -2064,3 +2064,50 @@ fn utc_until_seeks_into_overlap_before_charging_rule_work() {
         }
     }
 }
+
+#[test]
+fn clipped_first_week_stops_before_debit_at_negative_offset_boundary() {
+    let zone = Zone::new("Test", "first-week", -3600, &[]).unwrap();
+    let first = t("00010101T010000Z");
+    for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:00010101T000000\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT=1"
+        ))
+        .unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        // The guard is max(0, start) - maxOffset. Equality with the
+        // exclusive upper bound stops before even the first period debit.
+        assert_eq!(plan.matches(t("00010101T005959Z"), 0), Ok(false), "{wkst}");
+        assert_eq!(plan.matches(first, 0), Err(Error::BudgetExceeded), "{wkst}");
+        assert_eq!(plan.matches(first, 1), Ok(true), "{wkst}");
+    }
+}
+
+#[test]
+fn distant_period_guard_stops_at_equality_across_frequencies() {
+    let zone = Zone::new("Test", "fixed", 3600, &[]).unwrap();
+    let seed = t("19991231T230000Z");
+    // Local 2000-01-01 is Saturday. A 28-year span ends on another
+    // Saturday and fits the signed RFC interval even in seconds.
+    let target = t("20271231T230000Z");
+    let seconds = target.unix_seconds() - seed.unix_seconds();
+    for (freq, interval) in [
+        ("SECONDLY", seconds),
+        ("MINUTELY", seconds / 60),
+        ("HOURLY", seconds / 3600),
+        ("DAILY", seconds / 86400),
+        ("WEEKLY", seconds / 604800),
+        ("MONTHLY", 28 * 12),
+        ("YEARLY", 28),
+    ] {
+        let source = format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA;COUNT=2\nEXDATE;TZID=Test:20000101T000000");
+        let s = Schedule::parse(&source).unwrap();
+        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let query = |end, work| plan.between(seed..end, Limits { items: 1, work });
+        assert_eq!(query(target, 0), Err(Error::BudgetExceeded), "{freq}");
+        assert!(query(target, 1).unwrap().items.is_empty(), "{freq}");
+        let later = instant(target.unix_seconds() + 1);
+        assert_eq!(query(later, 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(query(later, 2).unwrap().items, [target], "{freq}");
+    }
+}

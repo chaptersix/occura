@@ -342,7 +342,7 @@ theorem prepend (start : Int) (ls : List Int) (ss : List Slot)
 
 open Candidates
 noncomputable def visits (s : Selectors) (r : Rule) (stride : Int) (is : List Nat) :=
-  is.flatMap fun i => Debit.period (bounds s r.seed stride i).1
+  is.flatMap fun i => Debit.period (max 0 (bounds s r.seed stride i).1)
     (select r.positions (Candidates.period s r.seed stride i))
 
 theorem visits_exact (s : Selectors) (r : Rule) (stride : Int) (is : List Nat) :
@@ -368,13 +368,15 @@ theorem visit_guards (s : Selectors) (r : Rule) (stride : Int) (pos : 0 < stride
     intro x hx
     have low (j : Nat) (mem : x ∈ select r.positions (Candidates.period s r.seed stride j)) :=
       ((complete_period s r.seed stride j x).mp
-        (List.mem_of_getElem? (selected _ _ _ |>.mp mem).choose_spec.1)).1
+        (List.mem_of_getElem? (selected _ _ _ |>.mp mem).choose_spec.1))
     rcases List.mem_append.mp hx with h|h
-    · exact low i h
+    · have := low i h; omega
     rw [visits_exact] at h
     obtain ⟨xs,hxs,hx⟩ := List.mem_flatMap.mp h
     obtain ⟨j,hj,rfl⟩ := List.mem_map.mp hxs
-    exact Int.le_trans (Window.starts s r.seed stride i j pos (Nat.le_of_lt (lt j hj))) (low j hx)
+    have := Window.starts s r.seed stride i j pos (Nat.le_of_lt (lt j hj))
+    have := low j hx
+    omega
 
 /-- A strict sequence of integer ticks cannot be longer than its span. -/
 theorem span (xs : List Int) (lo hi : Int) (range : lo ≤ hi)
