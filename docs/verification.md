@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-497 core theorems, 785 generated theorems and their dependencies through
+499 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1781,6 +1781,31 @@ parser test checks 105,791 weekly cases with all seven week starts,
 all nonempty weekday masks, every start weekday and either no position
 or a single signed position of magnitude 1 through 8. General Rust
 product construction and membership correspondence remain open.
+
+#### DTSTART search without BYSETPOS
+
+`Positions.first_trace` proves that the ordered first period admits an
+insertion rank and a membership bit. All comparisons below that rank
+are less, equality occurs only at that rank with the bit set, and all
+remaining comparisons are greater. The bit is true exactly for a
+synchronized DTSTART. This also covers a missing start between slots.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani rank_search -- --ignored
+cargo test --locked --test periods dense_annual_start_membership
+```
+
+The Kani loop contract checks the binary branch of `Product::contains`
+for every size from zero through 31,622,400 and every such rank and bit.
+The harness encodes them in the day vector and replaces `at` with a
+bounds check and the corresponding comparison against zero. The search
+retains the insertion point, keeps a present slot strictly below the
+upper bound and at least halves the remaining width on each continuing
+iteration. This gives at most 25 probes since 31,622,400 is below 2²⁵.
+The translation of the comparison contract is manual. Actual Rust
+slot decoding and ordering are separate obligations. The native test
+uses the real decoder with descending clock lists at both ends of a
+leap year and on February 29, then removes each seed's second.
 
 ## What we assume from dependencies
 

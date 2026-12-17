@@ -2,7 +2,7 @@
 #![cfg_attr(kani, feature(ascii_char))]
 #![cfg_attr(all(kani, occura_partition), feature(allocator_api))]
 #![cfg_attr(
-    all(kani, occura_loop),
+    all(kani, any(occura_loop, occura_rank)),
     feature(stmt_expr_attributes, proc_macro_hygiene)
 )]
 #![forbid(unsafe_code)]

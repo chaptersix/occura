@@ -512,8 +512,13 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let run = Command::new("cargo")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
+        .args(["kani"])
+        .args(if harness == "rank_search" {
+            &["-Z", "loop-contracts"][..]
+        } else {
+            &[][..]
+        })
         .args([
-            "kani",
             "-Z",
             feature,
             "--harness",
@@ -967,6 +972,26 @@ fn position_membership() {
             ("synchronized == expected", "SUCCESS"),
             ("middle rank accepted", "SATISFIED"),
             ("middle rank excluded", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn rank_search() {
+    check(
+        "occura_rank",
+        "stubbing",
+        "rank_search",
+        &[
+            ("found == present", "SUCCESS"),
+            ("contains.loop_invariant_base.", "SUCCESS"),
+            ("contains.loop_invariant_step.", "SUCCESS"),
+            ("hi - lo <= before / 2", "SUCCESS"),
+            ("i < self.size", "SUCCESS"),
+            ("last annual slot", "SATISFIED"),
+            ("internal gap", "SATISFIED"),
+            ("empty product", "SATISFIED"),
         ],
     );
 }

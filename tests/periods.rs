@@ -826,3 +826,29 @@ fn weekly_start_rank_in_full_period() {
         }
     }
 }
+
+#[test]
+fn dense_annual_start_membership() {
+    let axis = |n, omit| {
+        (0..n)
+            .rev()
+            .filter(|&v| Some(v) != omit)
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    for seed in ["20240101T000000Z", "20240229T121730Z", "20241231T235959Z"] {
+        let second = seed[13..15].parse::<i32>().unwrap();
+        for omit in [None, Some(second)] {
+            let source = format!(
+                "DTSTART:{seed}\nRRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={}",
+                axis(24,None),axis(60,None),axis(60,omit)
+            );
+            assert_eq!(
+                Schedule::parse(&source).err(),
+                omit.map(|_| Error::Invalid("DTSTART does not match rule")),
+                "{seed}"
+            );
+        }
+    }
+}

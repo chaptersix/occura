@@ -155,4 +155,49 @@ theorem sync_indexed (r : Selectors) (seed step : Int)
   dsimp only
   rw [positioned r seed step 0 hs hp hours minutes seconds ps stored ok, sync_iff]
 
+/-- Every possible comparison trace for a sorted product is represented
+    by the insertion rank and a single membership bit. -/
+def trace (xs : List Int) (seed : Int) (cut : Nat) (hit : Bool) :=
+  cut ≤ xs.length ∧ (hit → cut < xs.length) ∧ (hit = true ↔ seed ∈ xs) ∧
+  ∀ i (hi : i < xs.length), compare xs[i] seed =
+    if i < cut then .lt else if i = cut ∧ hit then .eq else .gt
+
+theorem trace_exists (xs : List Int) (seed : Int) (sorted : xs.Pairwise (· < ·)) :
+    ∃ cut hit, trace xs seed cut hit := by
+  induction xs with
+  | nil => exact ⟨0,false,by simp [trace]⟩
+  | cons x xs ih =>
+    obtain ⟨first,rest⟩ := List.pairwise_cons.mp sorted
+    by_cases h : x < seed
+    · obtain ⟨cut,hit,le,lt,mem,cmp⟩ := ih rest
+      refine ⟨cut+1,hit,by simp [le],by simpa using lt,?_,?_⟩
+      · simp [mem,show seed ≠ x by omega]
+      intro i hi
+      cases i with
+      | zero => simp [h,Int.compare_eq_lt]
+      | succ j => simpa using cmp j (by simpa using hi)
+    · have absent : seed ∉ xs := fun m => by have := first seed m; omega
+      refine ⟨0,decide (seed = x),by simp,by simp,by simp [absent],?_⟩
+      intro i hi
+      cases i with
+      | zero =>
+        by_cases eq : seed = x
+        · simp [eq]
+        · simp [eq,Int.compare_eq_gt,show seed < x by omega]
+      | succ j =>
+        have hj : j < xs.length := by simpa using hi
+        have := first xs[j] (List.getElem_mem hj)
+        simp [Int.compare_eq_gt,show seed < xs[j] by omega]
+
+theorem first_trace (r : Selectors) (seed step : Int)
+    (hs : 0 ≤ seed) (hp : 0 < step)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60) :
+    ∃ cut hit, trace (Clipping.indexed r seed step 0) seed cut hit ∧
+      (hit = true ↔ synchronized seed [] (period r seed step 0)) := by
+  rw [Clipping.exact r seed step 0 hs hp hours minutes seconds]
+  obtain ⟨cut,hit,h⟩ := trace_exists (period r seed step 0) seed (Candidates.strict _ _ _ _)
+  refine ⟨cut,hit,h,?_⟩
+  rw [h.2.2.1,← sync_iff,Denotation.selected]
+  simp [List.mem_iff_getElem?,eq_comm]
+
 end Occura.Positions
