@@ -167,4 +167,60 @@ theorem yearly_contract (r : Selectors) (seed day y : Int) (m d : Nat)
     simp [yearlyHit,test,dayTest,probes,pair,label,offset,right,freq,months,years,weeks,
       monthDays,weekdays,key,hp,eq_comm] <;> grind
 
+/-- The same fourteen years as the Rust ordinal harness, ordered by
+    January weekday within common and leap years. -/
+def samples : List Int := [1,2,3,9,10,11,6,24,8,20,4,16,28,12]
+
+def sameCalendar (y z : Int) :=
+  Gregorian.leapTest y = Gregorian.leapTest z ∧ weekday (jan y) = weekday (jan z)
+
+theorem representatives (y : Int) : ∃ z ∈ samples, sameCalendar y z := by
+  have cover : ∀ leap : Bool, ∀ w : Fin 7, ∃ z ∈ samples,
+      Gregorian.leapTest z = leap ∧ weekday (jan z) = (w.val : Int) := by decide
+  let w : Fin 7 := ⟨(weekday (jan y)).toNat,by unfold weekday; omega⟩
+  obtain ⟨z,hz,leap,day⟩ := cover (Gregorian.leapTest y) w
+  have hw : (w.val : Int) = weekday (jan y) := Int.toNat_of_nonneg (by unfold weekday; omega)
+  exact ⟨z,hz,leap.symm,(day.trans hw).symm⟩
+
+theorem same_lengths (y z : Int) (same : sameCalendar y z) (m : Nat) :
+    length y m = length z m ∧ before y m = before z m := by
+  have len (k : Nat) : length y k = length z k := by simp only [length,same.1]
+  refine ⟨len m,?_⟩
+  induction m with
+  | zero => rfl
+  | succ m ih => rw [before,before,ih,len]
+
+theorem same_offsets (y z : Int) (same : sameCalendar y z) (m d : Nat) :
+    let a := Civil.ordinal y m d
+    let b := Civil.ordinal z m d
+    a - jan y = b - jan z ∧ jan (y+1) - a = jan (z+1) - b ∧ weekday a = weekday b := by
+  have h := same.2
+  have endY := total y
+  have endZ := total z
+  have := (same_lengths y z same 13).2
+  have := (same_lengths y z same m).2
+  unfold Civil.ordinal weekday at *
+  dsimp only
+  omega
+
+/-- Yearly date filters with explicit BYDAY have no anchor defaults.
+    Exclude BYWEEKNO because its week-year may depend on adjacent years. -/
+theorem yearly_reduction (r : Selectors) (freq : r.freq = .yearly)
+    (weeks : r.weeks = []) (explicit : r.weekdays ≠ [])
+    (y : Int) (m d : Nat) (validY : supported y m d) :
+    ∃ z ∈ samples, supported z m d ∧ ∀ seed other,
+      (dates r seed (Civil.ordinal y m d) ↔ dates r other (Civil.ordinal z m d)) := by
+  obtain ⟨z,hz,same⟩ := representatives y
+  have range : ∀ t ∈ samples, 1 ≤ t ∧ t ≤ 9999 := by decide
+  have len := (same_lengths y z same m).1
+  have validZ : supported z m d := by
+    refine ⟨(range _ hz).1,(range _ hz).2,?_⟩
+    simpa only [valid,len] using validY.2.2
+  refine ⟨z,hz,validZ,?_⟩
+  intro seed other
+  obtain ⟨left,right,wd⟩ := same_offsets y z same m d
+  have back : jan (y+1)-1-Civil.ordinal y m d = jan (z+1)-1-Civil.ordinal z m d := by omega
+  simp only [dates,(encode_date validY).2.2,(encode_date validZ).2.2,weeks,true_or,true_and,
+    byDay,explicit,ite_false,freq,left,back,wd,len]
+
 end Occura.DateSelection

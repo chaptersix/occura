@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 53 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-523 core theorems, 785 generated theorems and their dependencies through
+527 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -132,12 +132,26 @@ the original month with it, before intersection with BYYEARDAY.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani year_ordinal_scope -- --ignored
+cargo test --locked --lib yearly_representative_dates
 cargo test --locked --manifest-path design/Cargo.toml --test reference yearly_weekday_scope_over_gregorian_cycle
 ```
 
 The yearly Kani check covers 14 representative years, one per January 1
-weekday and leap status. It does not prove a reduction from arbitrary
-year numbers to those representatives.
+weekday and leap status. `DateSelection.yearly_reduction` proves that
+every supported civil date has a representative with the same date
+selection result for YEARLY with explicit BYDAY and no BYWEEKNO. This
+includes multi-value selectors. Matching calendars preserve month lengths,
+weekday, and counts to both year boundaries. The theorem permits different
+anchors because explicit BYDAY suppresses day inheritance in this case.
+It concerns the date predicate only. Period alignment, query boundaries
+and timezone transitions can still distinguish years.
+
+The Rust test checks day labels, month lengths, weekday and year offsets
+against the representative for all 3,652,059 dates and compares two
+multi-value rules at each date. This finite comparison cannot establish
+that the compiled predicate respects the reduction for all selector lists.
+The representative lists in Lean and Rust are matched manually.
+
 The Rust harness allows a valid month and day label independently of
 the offset inside its year. It uses the same date for anchor and candidate
 and assumes the January and month-length helpers agree with Lean. The

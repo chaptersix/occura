@@ -938,6 +938,10 @@ fn month_intersection() {
     );
 }
 
+// Monday through Sunday for common years, then for leap years.
+#[cfg(any(test, all(kani, occura_partition)))]
+const YEAR_SAMPLES: [i32; 14] = [1, 2, 3, 9, 10, 11, 6, 24, 8, 20, 4, 16, 28, 12];
+
 // Allow any valid month label independently of the day within the year.
 // The ordinal scope must depend only on whether BYMONTH was supplied.
 #[cfg(all(kani, occura_partition))]
@@ -947,7 +951,7 @@ fn year_ordinal_scope() {
     // One common and one leap year per January weekday, Monday first.
     let index = usize::from(kani::any::<u8>() & 15);
     kani::assume(index < 14);
-    let y = [1, 2, 3, 9, 10, 11, 6, 24, 8, 20, 4, 16, 28, 12][index];
+    let y = YEAR_SAMPLES[index];
     let m: u8 = kani::any();
     kani::assume((1..=9999).contains(&y) && (1..=12).contains(&m));
     let len = days_in_month(y, m).unwrap();
@@ -995,4 +999,45 @@ fn year_ordinal_scope() {
         !expected && local && n == 53 && offset == 365 && matches_day && i64::from(w) == day % 7,
         "month excludes annual rank"
     );
+}
+
+#[test]
+fn yearly_representative_dates() {
+    use super::calendar::date;
+
+    // Compare the labels and counts used by selects, then exercise two
+    // multi-value predicates with different anchors and ordinal scopes.
+    let rules = [
+        RRule::parse("FREQ=YEARLY;BYDAY=1MO,-1FR,53SU,-53TU,WE").unwrap(),
+        RRule::parse("FREQ=YEARLY;BYMONTH=1,2,6,12;BYMONTHDAY=1,29,-1,-2;BYDAY=1MO,-1FR,5SU,TU;BYYEARDAY=1,60,-1,-2").unwrap(),
+    ];
+    let anchor = date(0);
+    let mut count = 0;
+    for y in 1..=9999 {
+        let first = jan(y);
+        let end = jan(y + 1);
+        let index = (first % 7) as usize + 7 * usize::from(end - first == 366);
+        let z = YEAR_SAMPLES[index];
+        let start = jan(z);
+        assert_eq!(first % 7, start % 7);
+        assert_eq!(end - first, jan(z + 1) - start);
+        for day in first..end {
+            let b = date(day);
+            let sample = date(start + (day - first));
+            assert_eq!((b.y, sample.y), (y, z));
+            assert_eq!((b.m, b.d), (sample.m, sample.d));
+            assert_eq!(days_in_month(y, b.m), days_in_month(z, sample.m));
+            assert_eq!(day % 7, sample.day % 7);
+            assert_eq!(end - day, jan(z + 1) - sample.day);
+            for rule in &rules {
+                assert_eq!(
+                    rule.selects(anchor, b),
+                    rule.selects(sample, sample),
+                    "day {day}"
+                );
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 3_652_059);
 }
