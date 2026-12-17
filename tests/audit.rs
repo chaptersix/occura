@@ -901,3 +901,37 @@ fn maximum_table_matches_utc_segments_at_partition_boundaries() {
         }
     }
 }
+
+#[test]
+fn zone_constructor_checks_the_last_pair_and_preserves_error_order() {
+    let mut table: Vec<_> = (0..65536)
+        .map(|i| Transition {
+            at: instant(i * 172800),
+            offset: 0,
+        })
+        .collect();
+    let check = |xs: &[Transition]| Zone::new("Test", "v", 0, xs).map(|_| ());
+    let last = table.len() - 1;
+    let boundary = table[last].at.unix_seconds();
+    assert_eq!(check(&table), Ok(()));
+    table[last].at = instant(boundary - 1);
+    assert_eq!(
+        check(&table),
+        Err(Error::Unsupported("closely spaced transitions"))
+    );
+    table[last].at = table[last - 1].at;
+    assert_eq!(check(&table), Err(Error::Invalid("transition order")));
+    for invalid in [-86400, 86400] {
+        table[last].offset = invalid;
+        assert_eq!(check(&table), Err(Error::Unsupported("zone offset")));
+    }
+    assert_eq!(
+        Zone::new("", "v", 0, &table).unwrap_err(),
+        Error::Invalid("zone identity")
+    );
+    table.push(table[last]);
+    assert_eq!(
+        Zone::new("", "v", 0, &table).unwrap_err(),
+        Error::InputLimit
+    );
+}

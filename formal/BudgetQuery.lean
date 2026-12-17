@@ -512,6 +512,26 @@ theorem counted_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < st
   · intro x hx t ht
     exact (image_bounds g f x a minOffset c.maxOffset t cs _ initial offsets (correct x hx) ht).1
 
+theorem constructed_table (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (c : Context) (seed : c.seed = base.seed) (excluded : c.excluded = base.exclusions)
+    (civil : c.civilStop = 315537897600) (g : Resolution.Gap) (f : Resolution.Fold)
+    (a lower : Int) (cs : List Change) (low : lower ≤ c.lo)
+    (built : accepted true a cs) (maximum : c.maxOffset = (extrema a a cs).2)
+    (impl : ∀ upper x, c.observe upper x = table g f lower upper x a cs)
+    (ok : ∀ x ∈ Horizon.nominal (expand s base stride periods),
+      localScan g f x a cs = .ok (base.resolve x)) :
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window c.lo c.stop
+    let init := (materialize [] (r.additions.filter keep) r.exclusions).take c.cap
+    loop c ss quota init w =
+      if w < (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap) := by
+  obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+  exact counted_table s base stride pos periods w quota count c seed excluded civil g f a lower
+    (extrema a a cs).1 cs low va vc sep (maximum.symm ▸ initial) (maximum.symm ▸ offsets) impl ok
+
 /-- A civil UNTIL is inclusive. The loop uses a nonbinding quota so
     even empty trailing periods have their actual charge. -/
 theorem civil_until (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)

@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-two core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-313 named theorems and their dependencies through leanexport to con-ron
+318 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -256,6 +256,24 @@ then proves representability for civil inputs and agreement of the interval
 model followed by captured policy dispatch with `Resolution.resolve`.
 The Rust oracle and its Lean counterpart are manually matched. Neither
 checker certifies that translation or the link between toolchains.
+
+For explicit tables, `accepted_exact` characterizes the two constructor
+passes in [ZoneTable](../formal/ZoneTable.lean). The running extrema fit
+exactly those intervals containing every offset, including the initial
+one. The pair checks enforce at least 48 hours between consecutive
+transitions. [BudgetQuery](../formal/BudgetQuery.lean) uses these facts in
+`constructed_table` to obtain the spacing and offset hypotheses for
+successful COUNT queries from acceptance and the computed maximum.
+Civil transition instants are a precondition supplied by the Instant type.
+
+Run `cargo kani --harness zone_constructor` with default features for
+the actual constructor on zero through three changes, all civil instants
+and i32 offsets, and empty or single fixed nonempty metadata strings.
+It checks the first failing error category, the initial offset, table
+length and exact extrema on success. All three cover conditions were
+reached with unwind bound five. [Boundary tests](../tests/audit.rs)
+check error ordering at lengths 65,536 and 65,537. General Rust loop
+correspondence and diagnostic strings remain outside the proof.
 
 For explicit tables, `table_agreement` connects the indexed lookup model
 to captured policy dispatch and the independent local interval scan,

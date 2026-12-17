@@ -189,4 +189,69 @@ theorem previous_valid (a l : Int) (cs : List Change) (i : Nat)
     rw [previous,hd]
     exact hc d (List.mem_of_getElem? hd)
 
+/-- Running extrema of the constructor's first pass. -/
+def extrema (low high : Int) : List Change → Int × Int
+  | [] => (low,high)
+  | c :: cs => extrema (min low c.offset) (max high c.offset) cs
+
+/-- The computed pair fits precisely the closed intervals that contain
+    every input. In particular the bounds are tight, even for an empty table. -/
+theorem extrema_exact (low high lo hi : Int) (cs : List Change) :
+    (lo ≤ (extrema low high cs).1 ∧ (extrema low high cs).2 ≤ hi) ↔
+    lo ≤ low ∧ high ≤ hi ∧ ∀ c ∈ cs, lo ≤ c.offset ∧ c.offset ≤ hi := by
+  induction cs generalizing low high with
+  | nil => simp [extrema]
+  | cons c cs ih =>
+    rw [extrema,ih,List.forall_mem_cons]
+    constructor
+    · rintro ⟨x,y,z⟩; exact ⟨by omega,by omega,⟨by omega,by omega⟩,z⟩
+    · rintro ⟨x,y,⟨w,v⟩,z⟩; exact ⟨by omega,by omega,z⟩
+
+def separated : List Change → Bool
+  | [] | [_] => true
+  | c :: d :: cs =>
+    if d.atUtc ≤ c.atUtc then false
+    else if d.atUtc - c.atUtc < 172800 then false
+    else separated (d :: cs)
+
+theorem separated_exact (cs : List Change) : separated cs = true ↔ adjacent cs := by
+  induction cs with
+  | nil => simp [separated,adjacent]
+  | cons c cs ih =>
+    cases cs with
+    | nil => simp [separated,adjacent]
+    | cons d ds =>
+      rw [separated,adjacent,← ih]
+      split <;> simp_all only [Bool.false_eq_true,false_iff]
+      · omega
+      split
+      · simp only [Bool.false_eq_true,false_iff]; omega
+      · rw [and_iff_right (by omega)]; exact ih
+
+/-- The metadata predicate represents nonempty name and version. -/
+def accepted (identity : Bool) (a : Int) (cs : List Change) : Prop :=
+  cs.length ≤ 65536 ∧ identity = true ∧
+  -86400 < (extrema a a cs).1 ∧ (extrema a a cs).2 < 86400 ∧ separated cs = true
+
+theorem accepted_exact (identity : Bool) (a : Int) (cs : List Change) :
+    accepted identity a cs ↔ cs.length ≤ 65536 ∧ identity = true ∧ valid a ∧
+      (∀ c ∈ cs, valid c.offset) ∧ adjacent cs := by
+  have eq := extrema_exact a a (-86399) 86399 cs
+  simp only [accepted,valid,separated_exact]
+  have off : (∀ c ∈ cs, -86399 ≤ c.offset ∧ c.offset ≤ 86399) ↔
+      ∀ c ∈ cs, -86400 < c.offset ∧ c.offset < 86400 := by
+    constructor <;> intro h c mem <;> have := h c mem <;> omega
+  rw [off] at eq
+  grind
+
+theorem accepted_bounds (identity : Bool) (a : Int) (cs : List Change)
+    (h : accepted identity a cs) :
+    let b := extrema a a cs
+    valid a ∧ (∀ c ∈ cs, valid c.offset) ∧ spaced cs ∧
+    (b.1 ≤ a ∧ a ≤ b.2) ∧ (∀ c ∈ cs, b.1 ≤ c.offset ∧ c.offset ≤ b.2) := by
+  intro b
+  obtain ⟨_,_,va,vc,adj⟩ := (accepted_exact _ _ _).mp h
+  obtain ⟨lo,hi,all⟩ := (extrema_exact a a b.1 b.2 cs).mp ⟨Int.le_refl _,Int.le_refl _⟩
+  exact ⟨va,vc,from_adjacent cs adj,⟨lo,hi⟩,all⟩
+
 end Occura.ZoneTable

@@ -453,3 +453,70 @@ mod partition_check {
         kani::cover!(i == 65536, "past last transition");
     }
 }
+
+// Three changes allow conflicting diagnoses in the two adjacent pairs.
+// Use widened endpoint comparisons and inspect the extrema independently.
+#[cfg(all(kani, not(feature = "iana")))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn zone_constructor() {
+    let times: [i64; 3] = kani::any();
+    let offsets: [i32; 4] = kani::any();
+    let mut table = [Transition {
+        at: Instant(0),
+        offset: 0,
+    }; 3];
+    for j in 0..3 {
+        kani::assume((0..END).contains(&times[j]));
+        table[j] = Transition {
+            at: Instant(times[j]),
+            offset: offsets[j + 1],
+        };
+    }
+    let n: usize = kani::any();
+    kani::assume(n <= 3);
+    let name = if kani::any() { "Test" } else { "" };
+    let version = if kani::any() { "1" } else { "" };
+    let result = Zone::new(name, version, offsets[0], &table[..n]);
+    let mut invalid = false;
+    for j in 0..=n {
+        invalid |= !(-86399..=86399).contains(&offsets[j]);
+    }
+    let bad_pair = |j: usize| i128::from(times[j + 1]) < i128::from(times[j]) + 172800;
+    let bad = if n >= 2 && bad_pair(0) {
+        Some(0)
+    } else if n == 3 && bad_pair(1) {
+        Some(1)
+    } else {
+        None
+    };
+    if name.is_empty() || version.is_empty() {
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    } else if invalid {
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    } else if let Some(j) = bad {
+        kani::cover!(j == 1, "late rejection");
+        if times[j] >= times[j + 1] {
+            assert!(matches!(result, Err(Error::Invalid(_))));
+        } else {
+            assert!(matches!(result, Err(Error::Unsupported(_))));
+        }
+    } else {
+        let z = result.unwrap();
+        assert!(z.changes.len() == n && z.initial == offsets[0]);
+        let mut minimum = false;
+        let mut maximum = false;
+        for j in 0..=n {
+            let value = i64::from(offsets[j]);
+            assert!(z.min <= value && value <= z.max);
+            minimum |= z.min == value;
+            maximum |= z.max == value;
+        }
+        assert!(minimum && maximum);
+        kani::cover!(n == 0, "constant offset");
+        kani::cover!(
+            n == 3 && z.min == -86399 && z.max == 86399,
+            "offset extremes"
+        );
+    }
+}
