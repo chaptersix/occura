@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 54 core modules and four generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 55 core modules and four generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-538 core theorems, 785 generated theorems and their dependencies through
+542 core theorems, 785 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -180,6 +180,31 @@ assumes 365 or 366 days and in-range January and candidate indices.
 The native range test enumerates the
 first Saturday, last Friday, 53rd Sunday and 53rd Monday from the end
 over 400 years, both annually and within January, February and December.
+
+### Numeric selector tokens
+
+[SelectorToken](../formal/SelectorToken.lean) defines the decimal grammar
+of BYMONTH, BYMONTHDAY, BYWEEKNO, the numeric prefix of BYDAY, BYYEARDAY
+and BYSETPOS under RFC 5545 §3.3.10. The model accepts a nonzero magnitude
+in range, optionally signed except for BYMONTH. Width applies after the
+sign. The first four productions allow one or two digits and the last two
+allow one to three digits. A missing BYDAY prefix is handled separately.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani selector_token -- --ignored
+cargo test --locked --test periods selector_numeric_grammar
+```
+
+Lean proves successful decoding, rejection and the four-byte bound on
+accepted tokens. Kani compares the production Rust `number` and `ordinal`
+results with an independent decimal fold for ASCII lengths zero through
+five, covering all supported limits. It compares values and rejection,
+ignoring diagnostic text. Longer tokens necessarily exceed the width
+after removing at most one sign. This last observation about Rust is by
+inspection. Token extraction, part dispatch and the translation of the
+oracle to Lean remain manual. Public parser tests exercise all six parts,
+including omitted weekday ordinals, signed zero, padding and malformed
+lists. They do not establish arbitrary list parsing correspondence.
 
 ### Selector normalization
 

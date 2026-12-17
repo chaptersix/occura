@@ -1192,3 +1192,50 @@ fn selector_tables_at_capacity() {
         .into_iter()
         .eq((-53..=53).flat_map(|n| (0..7).map(move |w| (n, w)))));
 }
+
+// Independent positional oracle for the numeric part of an ASCII selector.
+// Five bytes include the first over-width token for every grammar here.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(12)]
+fn selector_token() {
+    let raw: [u8; 5] = kani::any();
+    let chars = raw.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len = usize::from(kani::any::<u8>());
+    kani::assume(len <= 5);
+    let text = chars[..len].as_str();
+    let cap = [12i16, 31, 53, 366][usize::from(kani::any::<u8>() & 3)];
+    let sign = len > 0 && cap != 12 && matches!(raw[0], b'+' | b'-');
+    let digits = &raw[usize::from(sign)..len];
+    let width = if cap == 366 { 3 } else { 2 };
+    let syntax = digits.len() <= width && digits.iter().all(|&b| (48..=57).contains(&b));
+    let expected = if syntax {
+        let mut value = 0i16;
+        for &b in digits {
+            value = 10 * value + i16::from(b - 48);
+        }
+        (value > 0 && value <= cap).then_some(if sign && raw[0] == b'-' {
+            -value
+        } else {
+            value
+        })
+    } else {
+        None
+    };
+    let actual = if cap == 366 {
+        ordinal(text).ok()
+    } else {
+        number(text, cap as i8, cap != 12).ok().map(i16::from)
+    };
+    assert!(actual == expected);
+    kani::cover!(actual == Some(-366), "negative limit");
+    kani::cover!(actual == Some(53) && sign, "positive week");
+    kani::cover!(
+        cap == 12 && len == 2 && raw[0] == 43 && raw[1] == 49 && actual.is_none(),
+        "unsigned month"
+    );
+    kani::cover!(sign && len == 4 && actual == Some(-1), "padded ordinal");
+}

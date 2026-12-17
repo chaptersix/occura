@@ -852,3 +852,41 @@ fn dense_annual_start_membership() {
         }
     }
 }
+
+#[test]
+fn selector_numeric_grammar() {
+    for (part, max, width) in [
+        ("BYMONTH", 12, 2),
+        ("BYMONTHDAY", 31, 2),
+        ("BYDAY", 53, 2),
+        ("BYWEEKNO", 53, 2),
+        ("BYYEARDAY", 366, 3),
+        ("BYSETPOS", 366, 3),
+    ] {
+        let check_token = |token: &str, valid: bool| {
+            let suffix = if part == "BYDAY" { "mo" } else { "" };
+            let source = format!("FREQ=YEARLY;BYHOUR=0;{part}={token}{suffix}");
+            let parsed = RRule::parse(&source);
+            if valid {
+                assert_eq!(parsed.unwrap().source(), source);
+            } else {
+                assert!(matches!(parsed, Err(Error::Invalid(_))), "{source}");
+            }
+        };
+        for sign in ["", "+", "-"] {
+            for magnitude in 0..=max + 1 {
+                let valid =
+                    magnitude > 0 && magnitude <= max && (part != "BYMONTH" || sign.is_empty());
+                check_token(&format!("{sign}{magnitude}"), valid);
+                check_token(&format!("{sign}{magnitude:0width$}"), valid);
+            }
+            check_token(&format!("{sign}{}", "0".repeat(width) + "1"), false);
+        }
+        check_token("", part == "BYDAY");
+        for malformed in [
+            "+", "-", "--1", "+-1", "++1", " 1", "1 ", "1.0", "1,", ",1", "1,,2",
+        ] {
+            check_token(malformed, false);
+        }
+    }
+}

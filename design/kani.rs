@@ -554,6 +554,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "product_presence"
                     | "product_block"
                     | "month_intersection"
+                    | "selector_token"
                     | "year_ordinal_scope"
                     | "subday_product"
                     | "collector_filtered"
@@ -1257,6 +1258,23 @@ fn date_probes() {
             ("last annual probe", "SATISFIED"),
             ("inherited weekday veto", "SATISFIED"),
             ("negative day intersection", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn selector_token() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "selector_token",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("negative limit", "SATISFIED"),
+            ("positive week", "SATISFIED"),
+            ("unsigned month", "SATISFIED"),
+            ("padded ordinal", "SATISFIED"),
         ],
     );
 }
