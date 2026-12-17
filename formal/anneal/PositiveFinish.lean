@@ -39,8 +39,15 @@ theorem cast (a : Nat) (ha : a ≤ upper) :
 abbrev first (a : Nat) := [empty,slot a,empty,empty,dead,dead]
 abbrev flag (a : Nat) (b : Bool) := (first a).set 2 (put (.bool b))
 
-theorem checkZero (a : Nat) (ha : a ≤ upper) :
-    To (pc 0 0 (base a)) (pc 0 4 (flag a (decide (a = 0)))) := by
+abbrev location : Option FrameState → ParserFrame.Context
+  | none => ctx
+  | some f => ⟨3,2,some ⟨24,[]⟩,some 10,[f]⟩
+
+abbrev atFrame (c : ParserFrame.Context) (cm : CallerMemory) (m : MemoryState) :=
+  ParserFrame.stateWith cm m c
+
+theorem checkZero (f : Option FrameState) (cm : CallerMemory) (m : MemoryState) (a : Nat) (ha : a ≤ upper) :
+    ParserFrame.To (location f) (atFrame (location f) cm m 0 0 (base a)) (atFrame (location f) cm m 0 4 (flag a (decide (a = 0)))) := by
   unfold upper at ha
   have eq : evalBinOp .eq (val a) (val 0) = .ok (.bool (decide (a = 0))) := by
     unfold val
@@ -51,27 +58,27 @@ theorem checkZero (a : Nat) (ha : a ≤ upper) :
     simp
     apply Bool.eq_iff_iff.mpr
     simp
-  refine advance 2 (pc 0 2 (first a)) rfl ?_
-  refine assign (body := body) (old := none) (ty := ty) (dst := 3) (mid := first a)
-    (final := (first a).set 3 (slot a)) rfl (.use (copy 1)) (val a)
+  refine advance 2 (atFrame (location f) cm m 0 2 (first a)) (by cases f <;> rfl) ?_
+  refine ParserFrame.assignWith (body := body) (old := none) (ty := ty) (dst := 3) (mid := first a)
+    (final := (first a).set 3 (slot a)) (by cases f <;> rfl) (.use (copy 1)) (val a)
     (valid _) rfl rfl rfl rfl rfl rfl ?_
-  refine assign (body := body) (old := none) (ty := .bool) (dst := 2) (mid := first a)
-    (final := flag a (decide (a = 0))) rfl (.binaryOp .eq (.move ⟨3,[]⟩) (lit 0))
+  refine ParserFrame.assignWith (body := body) (old := none) (ty := .bool) (dst := 2) (mid := first a)
+    (final := flag a (decide (a = 0))) (by cases f <;> rfl) (.binaryOp .eq (.move ⟨3,[]⟩) (lit 0))
     (.bool (decide (a = 0))) rfl rfl rfl ?_ rfl rfl rfl (.refl _)
   delta evalRvalueV2
   dsimp only
-  rw [show evalPrimitiveOperandV2 body.locals _ entryMemory (.move ⟨3,[]⟩) =
-    .ok (val a,first a,entryMemory) from rfl]
+  rw [show evalPrimitiveOperandV2 body.locals _ m (.move ⟨3,[]⟩) =
+    .ok (val a,first a,m) from rfl]
   dsimp only
-  rw [show evalPrimitiveOperandV2 body.locals (first a) entryMemory (lit 0) =
-    .ok (val 0,first a,entryMemory) from rfl]
+  rw [show evalPrimitiveOperandV2 body.locals (first a) m (lit 0) =
+    .ok (val 0,first a,m) from rfl]
   dsimp only
   rw [eq]
 
 abbrev someWord (a : Nat) := Val.optionVal (some (word a))
 
-theorem emit (a : Nat) (ha : a ≤ upper) :
-    To (pc 0 4 (flag a false)) (pc 3 1 ((base a).set 0 (put (someWord a)))) := by
+theorem emit (f : Option FrameState) (cm : CallerMemory) (m : MemoryState) (a : Nat) (ha : a ≤ upper) :
+    ParserFrame.To (location f) (atFrame (location f) cm m 0 4 (flag a false)) (atFrame (location f) cm m 3 1 ((base a).set 0 (put (someWord a)))) := by
   let ls := [empty,slot a,empty,dead,empty,empty]
   let mid := ls.set 5 dead
   have ok : checkValV2 (word a) unsigned = true := by
@@ -80,25 +87,25 @@ theorem emit (a : Nat) (ha : a ≤ upper) :
     change a % 2^128 < 4294967296
     unfold upper at ha
     omega
-  refine advance 4 (pc 2 3 ls) rfl ?_
-  refine assign (body := body) (old := none) (ty := ty) (dst := 5) (mid := ls)
-    (final := ls.set 5 (slot a)) rfl (.use (copy 1)) (val a) (valid _) rfl rfl rfl rfl rfl rfl ?_
-  refine assign (body := body) (old := none) (ty := unsigned) (dst := 4) (mid := ls)
-    (final := ls.set 4 (put (word a))) rfl (.cast .intToInt (.move ⟨5,[]⟩) unsigned)
+  refine advance 4 (atFrame (location f) cm m 2 3 ls) (by cases f <;> rfl) ?_
+  refine ParserFrame.assignWith (body := body) (old := none) (ty := ty) (dst := 5) (mid := ls)
+    (final := ls.set 5 (slot a)) (by cases f <;> rfl) (.use (copy 1)) (val a) (valid _) rfl rfl rfl rfl rfl rfl ?_
+  refine ParserFrame.assignWith (body := body) (old := none) (ty := unsigned) (dst := 4) (mid := ls)
+    (final := ls.set 4 (put (word a))) (by cases f <;> rfl) (.cast .intToInt (.move ⟨5,[]⟩) unsigned)
     (word a) ok rfl rfl ?_ rfl rfl rfl ?_
   · unfold word
     rw [← cast a ha]
     rfl
-  refine advance 1 (pc 2 6 (mid.set 4 (put (word a)))) rfl ?_
-  refine assign (body := body) (old := none) (ty := .option unsigned) (dst := 0) (mid := mid)
-    (final := mid.set 0 (put (someWord a))) rfl
+  refine advance 1 (atFrame (location f) cm m 2 6 (mid.set 4 (put (word a)))) (by cases f <;> rfl) ?_
+  refine ParserFrame.assignWith (body := body) (old := none) (ty := .option unsigned) (dst := 0) (mid := mid)
+    (final := mid.set 0 (put (someWord a))) (by cases f <;> rfl)
     (.aggregateOption 1 unsigned (some (.move ⟨4,[]⟩))) (someWord a) ok
     rfl rfl ?_ rfl rfl rfl ?_
   · change (if false || !checkValV2 (word a) unsigned then
-      Except.error FaultKind.unsupported else .ok (someWord a,mid,entryMemory)) = _
+      Except.error FaultKind.unsupported else .ok (someWord a,mid,m)) = _
     rw [ok]
     rfl
-  exact advance 3 _ rfl (.refl _)
+  exact advance 3 _ (by cases f <;> rfl) (.refl _)
 
 def result (a : Nat) := if a = 0 then Val.optionVal none else someWord a
 
@@ -107,13 +114,13 @@ theorem positiveFinish (a : Nat) (ha : a ≤ upper) :
       o = .returned ⟨result a,⟨[]⟩⟩ := by
   have run : RunsV2 prog (fun o => o = .returned ⟨result a,⟨[]⟩⟩)
       (pc 0 0 (base a)) := by
-    apply runsToV2_runsV2 (checkZero a ha)
+    apply runsToV2_runsV2 (checkZero none ⟨[]⟩ entryMemory a ha)
     unfold result
     by_cases zero : a = 0
     · rw [decide_eq_true zero,ite_eq_left zero]
       exact ⟨6,rfl⟩
     rw [decide_eq_false zero,ite_eq_right zero]
-    exact runsToV2_runsV2 (emit a ha) ⟨1,rfl⟩
+    exact runsToV2_runsV2 (emit none ⟨[]⟩ entryMemory a ha) ⟨1,rfl⟩
   obtain ⟨safe,ret⟩ := wellFormed_and_behaviorV2_of_runsV2 (entry a) run
   refine ⟨safe,fun _ => ⟨behaviorV2_eq_of_runsV2 (entry a) run,?_⟩⟩
   rintro rfl

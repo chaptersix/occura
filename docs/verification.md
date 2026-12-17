@@ -694,9 +694,16 @@ equals the corresponding list element, with caller memory unchanged.
 [SliceCalls](../formal/anneal/SliceCalls.lean) follows both calls into
 their initial frames. The digit step receives the accumulator and
 selected byte. At the end of input the finalizer receives the accumulator.
-Both preserve the caller allocation at entry. Other memory layouts,
-nested execution and return, and the loop back edge still need a composed
-MIR proof.
+Both preserve the caller allocation at entry.
+
+[SliceFinish](../formal/anneal/SliceFinish.lean) starts at the loop
+header with the cursor equal to the input length and an accumulator
+in 0–2,147,483,647. It proves that the nested finalizer and the outer
+scan return None for zero and the exact u32 otherwise, with unchanged
+caller memory. For an empty numeric token the proof runs from entry
+to the unique terminal outcome. Other memory layouts, nested digit
+execution and return, and the loop back edge still need a composed
+MIR proof. An empty numeric token differs from an empty schedule.
 
 The separate numeric_loop harness checks positive_bytes on arbitrary
 byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
