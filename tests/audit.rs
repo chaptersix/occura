@@ -1499,3 +1499,60 @@ fn distant_exclusion_debits_retry_only_while_count_remains() {
         assert_eq!(plan.next(instant(2000000002), 0), Ok(Next::Exhausted));
     }
 }
+
+#[test]
+fn clock_periods_charge_filtered_days_before_count_exhaustion() {
+    let monday = t("20240101T000000Z");
+    let wednesday = t("20240103T000000Z");
+    let friday = t("20240105T000000Z");
+    // Visit one complete period per day. In the SECONDLY case BYSECOND
+    // filters the current second. In the other cases it expands the period.
+    // Position 1 leaves one hit in either case. The excluded Monday still
+    // consumes COUNT and the empty Tuesday still costs a period visit.
+    for (freq, interval) in [
+        ("SECONDLY", 86400),
+        ("MINUTELY", 1440),
+        ("HOURLY", 24),
+        ("DAILY", 1),
+    ] {
+        let source = format!(
+            "DTSTART:{monday}\nRRULE:FREQ={freq};INTERVAL={interval};COUNT=2;BYDAY=MO,WE,FR;BYSECOND=10,0;BYSETPOS=1\nEXDATE:{monday}"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let p = schedule.compile().unwrap();
+        assert_eq!(p.next(monday, 2), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(p.next(monday, 3), Ok(Next::At(wednesday)), "{freq}");
+        assert_eq!(p.next(wednesday, 3), Ok(Next::Exhausted), "{freq}");
+        assert_eq!(p.matches(friday, 3), Ok(false), "{freq}");
+        // Two identical late additions cost one preload. The earlier
+        // Wednesday result displaces that addition for a strict next.
+        let added = Schedule::parse(&format!("{source}\nRDATE:{friday},{friday}")).unwrap();
+        let plan = added.compile().unwrap();
+        assert_eq!(plan.next(monday, 3), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(monday, 4), Ok(Next::At(wednesday)), "{freq}");
+        assert_eq!(plan.next(wednesday, 4), Ok(Next::At(friday)), "{freq}");
+        let limits = Limits { items: 1, work: 4 };
+        let range = monday..t("20240106T000000Z");
+        let page = plan.between(range.clone(), limits).unwrap();
+        assert_eq!(page.items, [wednesday]);
+        assert_eq!(page.more, Some(wednesday));
+        let last = plan.resume(range, wednesday, limits).unwrap();
+        assert_eq!(last.items, [friday]);
+        assert_eq!(last.more, None);
+        for work in [2, 3] {
+            let page = p.between(monday..friday, Limits { items: 1, work });
+            if work == 2 {
+                assert_eq!(page, Err(Error::BudgetExceeded), "{freq}");
+            } else {
+                assert_eq!(
+                    page,
+                    Ok(Page {
+                        items: vec![wednesday],
+                        more: None
+                    }),
+                    "{freq}"
+                );
+            }
+        }
+    }
+}

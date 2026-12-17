@@ -547,4 +547,112 @@ theorem relocate (r : Selectors) (seed day lo hi : Int) (ps : List Int)
     apply ((clock_template r seed day (t - day * 86400) sub (by omega)).mp _).1
     simpa only [show day * 86400 + (t - day * 86400) = t by omega] using accept
 
+/-- Fixed periods through DAILY never cross a midnight internally. -/
+theorem one_day (r : Selectors) (seed step : Int) (i : Nat)
+    (sub : 0 < width r.freq ∧ width r.freq ≤ 86400)
+    (hs : 0 ≤ seed) (pos : 0 < step) :
+    let b := bounds r seed step i
+    0 ≤ b.1 ∧ b.2 = b.1 + width r.freq ∧
+      b.1 % 86400 + width r.freq ≤ 86400 := by
+  have progress := Int.mul_nonneg (Int.le_of_lt pos) (Int.natCast_nonneg i)
+  unfold bounds
+  cases Civil.civil (seed / 86400) with
+  | mk y md =>
+    obtain ⟨m,d⟩ := md
+    cases e : r.freq <;> simp [e,width] at sub ⊢ <;> omega
+
+/-- Reuse one positioned clock list for any period with the same
+    time of day. Reject unsupported days before inspecting their dates. -/
+noncomputable def clockPeriod (r : Selectors) (seed start : Int) (ps : List Int) :=
+  let day := start / 86400
+  let lo := start % 86400
+  if start < 315537897600 then
+    if dates r (seed / 86400) day then
+      (select ps (Candidates.slots (clockOnly r) (seed % 86400) lo
+        (lo + width r.freq))).map (day * 86400 + ·)
+    else []
+  else []
+
+theorem clockPeriod_exact (r : Selectors) (seed step : Int) (i : Nat) (ps : List Int)
+    (sub : 0 < width r.freq ∧ width r.freq ≤ 86400)
+    (hs : 0 ≤ seed) (pos : 0 < step) :
+    clockPeriod r seed (bounds r seed step i).1 ps =
+      select ps (Candidates.period r seed step i) := by
+  obtain ⟨lo,hi,span⟩ := one_day r seed step i sub hs pos
+  let start := (bounds r seed step i).1
+  unfold clockPeriod Candidates.period
+  dsimp only
+  split
+  · have eq := relocate r seed (start / 86400) (start % 86400)
+      (start % 86400 + width r.freq) ps sub (by unfold start; omega)
+      ⟨by omega,span⟩
+    dsimp only at eq
+    rw [show start / 86400 * 86400 + start % 86400 = start by omega,
+        show start / 86400 * 86400 + (start % 86400 + width r.freq) =
+          (bounds r seed step i).2 by unfold start; omega] at eq
+    exact eq.symm
+  · symm
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro t h
+    obtain ⟨j,hj,_⟩ := (selected _ _ _).mp h
+    have := (membership _ _ _ _ _).mp (List.mem_of_getElem? hj)
+    omega
+
+/-- Retain a period visit even when a date filter removes every slot.
+    This preserves the work charge and the guard used for early exit. -/
+noncomputable def clockVisits (s : Selectors) (base : Rule) (step : Int) (is : List Nat) :=
+  is.flatMap fun i =>
+    let start := (bounds s base.seed step i).1
+    Debit.period start (clockPeriod s base.seed start base.positions)
+
+theorem clockVisits_exact (s : Selectors) (base : Rule) (step : Int) (is : List Nat)
+    (sub : 0 < width s.freq ∧ width s.freq ≤ 86400)
+    (hs : 0 ≤ base.seed) (pos : 0 < step) :
+    clockVisits s base step is = visits s base step is := by
+  simp only [clockVisits,visits,clockPeriod_exact s base.seed step _ base.positions sub hs pos]
+
+/-- Equality before resolution preserves the entire budgeted outcome,
+    including failures, even when the index list starts after a seek. -/
+theorem clock_loop (s : Selectors) (base : Rule) (step : Int) (is : List Nat)
+    (sub : 0 < width s.freq ∧ width s.freq ≤ 86400)
+    (hs : 0 ≤ base.seed) (pos : 0 < step)
+    (c : Context) (quota w : Nat) (init : List Int) :
+    loop c (clockVisits s base step is) quota init w =
+      loop c (visits s base step is) quota init w := by
+  rw [clockVisits_exact s base step is sub hs pos]
+
+theorem clock_query (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (sub : 0 < width s.freq ∧ width s.freq ≤ 86400) (hs : 0 ≤ base.seed)
+    (periods w : Nat) (c : Context) (seed : c.seed = base.seed)
+    (excluded : c.excluded = base.exclusions) (civil : c.civilStop = 315537897600)
+    (obs : ∀ x ∈ Horizon.nominal (expand s base stride periods), c.seed ≤ x → x < c.civilStop → ∀ upper,
+      observes c upper x (image base x))
+    (bound : ∀ l ∈ Horizon.nominal (expand s base stride periods),
+      ∀ t ∈ base.resolve l, l-c.maxOffset ≤ t) :
+    let r := expand s base stride periods
+    let ss := clockVisits s base stride (List.range periods)
+    let keep := Query.window c.lo c.stop
+    let init := extras c c.stop r.additions
+    preload c ss (machineQuota r) init [] w =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap) := by
+  intro r ss keep init
+  rw [preload_cost,List.nil_append]
+  split
+  · rw [ite_eq_left (by omega)]
+  have eq := expanded s base stride pos periods (w-init.length) c seed excluded civil obs bound
+  have initial : init = (materialize [] (r.additions.filter keep) r.exclusions).take c.cap := by
+    unfold init
+    rw [extras_exact,excluded]
+    rfl
+  rw [show loop c ss (machineQuota r) init (w-init.length) =
+    (if w-init.length < (trace c ss (machineQuota r) init).length then .budget
+      else .done (((evaluate r).filter keep).take c.cap)) from by
+        generalize w - init.length = u at eq ⊢
+        rw [initial]
+        unfold ss
+        rw [clockVisits_exact s base stride _ sub hs pos]
+        exact eq]
+  repeat' first | rfl | omega | split
+
 end Occura.Ranked

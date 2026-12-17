@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-366 named theorems and their dependencies through leanexport to con-ron
+371 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -677,6 +677,26 @@ equality preserves order even with duplicate requests and
 positions counted from either end. Use the complete frequency period
 as the window when applying BYSETPOS to a rule. Moving a query cutoff
 before position selection would change the result.
+
+`one_day` shows that complete SECONDLY through DAILY periods fit within
+one civil day for a nonnegative seed and any positive interval.
+`clockPeriod_exact` then applies the separation to each period, returning
+no candidates beyond year 9999. `clockVisits_exact` proves equality of
+the full visit lists, including the guard and debit for a rejected date.
+`clock_loop` preserves every modeled outcome for any list of period
+indices, remaining count, initial collector and work budget. This includes
+resolution failures and a suffix after seeking, given the same indices
+and starting state. It does not prove the seek itself.
+
+`clock_query` composes these results with [BudgetQuery.expanded](../formal/BudgetQuery.lean).
+For a finite expansion with correct successful observations and a sound
+offset bound, the collector either reports budget exhaustion at the trace
+threshold or returns the capped reference window. The threshold includes
+one debit per distinct eligible addition loaded up to the result cap,
+plus the rule visit trace. The [native example](../tests/audit.rs) uses
+four frequency and interval combinations to check three period visits
+across an exclusion and a rejected day. Duplicate late additions require
+one further debit and remain visible on the resumed page.
 
 The [Rust property](../design/properties.rs) compares public UTC queries
 for corresponding periods with interval one. It varies the clock lists,
