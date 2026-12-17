@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-414 named theorems and their dependencies through leanexport to con-ron
+416 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -625,6 +625,18 @@ General Rust correspondence remains open. See the [query horizon](#query-horizon
 For floating and DATE bounds, `civil_until` stops at the first local
 second after UNTIL. It requires successful observations only between
 DTSTART and UNTIL inclusive. Later explicit additions remain independent.
+
+`Seek.civil_policy` covers the suffix after seeking with the inclusive
+local cutoff, all gap and overlap policies and all seven frequencies. It
+assumes a compiled plan, a nonempty query window, a valid seed, positive
+stride and capacity, an accepted zone table with correct partition lookup
+and a finite expansion. `Seek.policy_result` connects successful traversal
+to the budget threshold and first observable error for both UNTIL bases.
+The [midnight regression](../tests/audit.rs) checks a gap and a fold with
+rejection enabled, varying the local end date and the budget for a later
+explicit addition. It also checks the out-of-range first civil midnight
+under a positive initial offset.
+
 For rules without COUNT, `machineQuota` uses the Rust sentinel i64::MAX.
 Strict ordering and the civil second domain bound every finite expansion
 to 315,537,897,600 positioned groups, so this quota cannot bind when

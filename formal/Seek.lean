@@ -305,26 +305,21 @@ def utcContext (base : Rule) (g : Resolution.Gap) (f : Resolution.Fold)
     stop := min hi (last+1)
     observe := fun upper x => civilCheck (indexedObserve g f lo upper x a cs (idx x)) }
 
-theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
-    (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
-    (pos : 0 < stride) (ending : base.bound = .utc last)
-    (g : Resolution.Gap) (f : Resolution.Fold)
-    (a : Int) (cs : List Change) (idx : Int → Nat)
-    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
-    (resolver : base.resolve = policyImages g f a cs)
-    (lo hi : Int) (cap : Nat) (positive : 0 < cap) :
-    let c := utcContext base g f a cs idx lo hi last cap
-    let r := expand s base stride n
-    let k := index s base.seed stride (lo + (extrema a a cs).1)
-    let ss := if lo < c.stop then visits s base stride ((List.range n).drop k) else []
+/-- Once successful traversal is connected to the denotation, the same
+    first-error and budget argument applies to either UNTIL basis. -/
+theorem policy_result (c : Context) (hi : Int) (r : Rule) (ss : List Slot)
+    (w : Nat) (positive : 0 < c.cap)
+    (success : ∀ out, loop c ss (machineQuota r) (extras c hi r.additions)
+      (w - (extras c hi r.additions).length) = .done out →
+      Outcome.done out = .done (((evaluate r).filter (Query.window c.lo hi)).take c.cap)) :
     let init := extras c hi r.additions
-    let fault := FirstError.search c (r.additions.filter (Query.window lo hi)) ss (machineQuota r) [] 0
+    let fault := FirstError.search c (r.additions.filter (Query.window c.lo hi)) ss (machineQuota r) [] 0
     preload c ss (machineQuota r) init [] w =
       if w < init.length + (trace c ss (machineQuota r) init).length then .budget
       else match fault with
         | some (_,e) => .failure e
-        | none => .done (((evaluate r).filter (Query.window lo hi)).take cap) := by
-  intro c r k ss init fault
+        | none => .done (((evaluate r).filter (Query.window c.lo hi)).take c.cap) := by
+  intro init fault
   split
   · exact (full_threshold _ _ _ _ _).mpr (by assumption)
   rename_i enough
@@ -350,31 +345,118 @@ theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
       rw [preload_cost,List.nil_append] at answer
       split at answer
       · contradiction
-      unfold ss at answer
-      split at answer
-      · let obs := fun upper x => table (totalGap g) (totalFold f) lo upper x a cs
-        let raw := {c with observe := obs}
-        have agree (upper x : Int) (p : Bool × List Int) (ok : c.observe upper x = .ok p) :
-            obs upper x = .ok p := by
-          apply total_observation g f _ _ _ _ _ _
-          change civilCheck (indexedObserve g f lo upper x a cs (idx x)) = .ok p at ok
-          rw [indexed_table _ _ _ _ _ _ _ _ (part x)] at ok
-          exact ok
-        have same := success_transfer c obs agree _ _ _ _ _ answer
-        obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
-        have correct (x : Int) :
-            project (totalGap g) (totalFold f) x a cs = .ok (base.resolve x) := by
-          rw [scan_exact _ _ _ _ _ va vc sep,resolver,total_scan]
-        have full := utc_success s base stride (extrema a a cs).1 last hi n (w-init.length)
-          loSeed hiSeed pos ending raw rfl rfl rfl rfl
-          (fun x _ _ _ upper => table_hidden raw _ _ lo upper x a cs _ (Int.le_refl lo) rfl (correct x))
-          (fun x _ t ht => image_bounds _ _ x a _ _ t cs _ initial offsets (correct x) ht)
-        exact same.symm.trans (full (fun budget => by have := same.symm.trans budget; contradiction))
-      · rename_i late
-        rw [loop] at answer
-        rw [← answer]
-        rw [after_until r lo hi last ending late]
-        exact congrArg Outcome.done (extras_exact c hi r.additions)
+      exact success out answer
+
+theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
+    (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
+    (pos : 0 < stride) (ending : base.bound = .utc last)
+    (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = policyImages g f a cs)
+    (lo hi : Int) (cap : Nat) (positive : 0 < cap) :
+    let c := utcContext base g f a cs idx lo hi last cap
+    let r := expand s base stride n
+    let k := index s base.seed stride (lo + (extrema a a cs).1)
+    let ss := if lo < c.stop then visits s base stride ((List.range n).drop k) else []
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter (Query.window lo hi)) ss (machineQuota r) [] 0
+    preload c ss (machineQuota r) init [] w =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter (Query.window lo hi)).take cap) := by
+  intro c r k ss init fault
+  apply policy_result c hi r ss w positive
+  intro out answer
+  unfold ss at answer
+  split at answer
+  · let obs := fun upper x => table (totalGap g) (totalFold f) lo upper x a cs
+    let raw := {c with observe := obs}
+    have agree (upper x : Int) (p : Bool × List Int) (ok : c.observe upper x = .ok p) :
+        obs upper x = .ok p := by
+      apply total_observation g f _ _ _ _ _ _
+      change civilCheck (indexedObserve g f lo upper x a cs (idx x)) = .ok p at ok
+      rw [indexed_table _ _ _ _ _ _ _ _ (part x)] at ok
+      exact ok
+    have same := success_transfer c obs agree _ _ _ _ _ answer
+    obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+    have correct (x : Int) :
+        project (totalGap g) (totalFold f) x a cs = .ok (base.resolve x) := by
+      rw [scan_exact _ _ _ _ _ va vc sep,resolver,total_scan]
+    have full := utc_success s base stride (extrema a a cs).1 last hi n (w-init.length)
+      loSeed hiSeed pos ending raw rfl rfl rfl rfl
+      (fun x _ _ _ upper => table_hidden raw _ _ lo upper x a cs _ (Int.le_refl lo) rfl (correct x))
+      (fun x _ t ht => image_bounds _ _ x a _ _ t cs _ initial offsets (correct x) ht)
+    exact same.symm.trans (full (fun budget => by have := same.symm.trans budget; contradiction))
+  · rename_i late
+    rw [loop] at answer
+    rw [← answer]
+    rw [after_until r c.lo hi last ending late]
+    exact congrArg Outcome.done (extras_exact c hi r.additions)
+
+/-- Civil UNTIL guards the local label before either image is observed.
+    This models traversal after the empty-window check. -/
+theorem civil_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
+    (loSeed : 0 ≤ base.seed) (hiSeed : base.seed < 315537897600)
+    (pos : 0 < stride) (ending : base.bound = .civil last)
+    (g : Resolution.Gap) (f : Resolution.Fold)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = policyImages g f a cs)
+    (lo hi : Int) (cap : Nat) (positive : 0 < cap) :
+    let c := { policyContext g f base a cs idx lo hi cap with
+      civilStop := last+1
+      observe := fun upper x => civilCheck (indexedObserve g f lo upper x a cs (idx x)) }
+    let r := expand s base stride n
+    let k := index s base.seed stride (lo + (extrema a a cs).1)
+    let ss := visits s base stride ((List.range n).drop k)
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter (Query.window lo hi)) ss (machineQuota r) [] 0
+    preload c ss (machineQuota r) init [] w =
+      if w < init.length + (trace c ss (machineQuota r) init).length then .budget
+      else match fault with
+        | some (_,e) => .failure e
+        | none => .done (((evaluate r).filter (Query.window lo hi)).take cap) := by
+  intro c r k ss init fault
+  apply policy_result c hi r ss w positive
+  intro out answer
+  let obs := fun upper x => table (totalGap g) (totalFold f) lo upper x a cs
+  let raw := {c with observe := obs}
+  have agree (upper x : Int) (p : Bool × List Int) (ok : c.observe upper x = .ok p) :
+      obs upper x = .ok p := by
+    apply total_observation g f _ _ _ _ _ _
+    change civilCheck (indexedObserve g f lo upper x a cs (idx x)) = .ok p at ok
+    rw [indexed_table _ _ _ _ _ _ _ _ (part x)] at ok
+    exact ok
+  have same := success_transfer c obs agree _ _ _ _ _ answer
+  obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+  have correct (x : Int) :
+      project (totalGap g) (totalFold f) x a cs = .ok (base.resolve x) := by
+    rw [scan_exact _ _ _ _ _ va vc sep,resolver,total_scan]
+  have full := query s base stride (extrema a a cs).1 n (w-init.length)
+    loSeed hiSeed pos raw rfl rfl (by simp [ending])
+    (fun x _ late => by
+      change last+1 ≤ x at late
+      simp [image,ending,show ¬ x ≤ last by omega])
+    (fun x _ after before upper => by
+      change base.seed ≤ x at after
+      change x < last+1 at before
+      rw [image,ite_eq_right (Int.not_lt.mpr after),ending]
+      simp only [show x ≤ last by omega,ite_true]
+      exact table_hidden raw _ _ lo upper x a cs _ (Int.le_refl lo) rfl (correct x))
+    (fun x _ t ht => image_bounds _ _ x a _ _ t cs _ initial offsets (correct x) ht)
+  change loop raw ss (machineQuota r) init (w-init.length) = .done out at same
+  have initial_eq : init =
+      (materialize [] (r.additions.filter (Query.window raw.lo raw.stop)) r.exclusions).take raw.cap :=
+    extras_exact c hi r.additions
+  generalize w - init.length = remaining at same full
+  rw [initial_eq] at same
+  dsimp only at full
+  split at full
+  · have bad := same.symm.trans full
+    contradiction
+  exact same.symm.trans full
 
 /-- Restricting generated instants to the last tick in a half-open window
     cannot change the window, even when resolution reorders local labels. -/

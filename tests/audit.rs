@@ -2308,3 +2308,55 @@ fn open_ended_window_matches_inclusive_last_second() {
         }
     }
 }
+
+#[test]
+fn civil_until_guards_midnight_before_policy_errors() {
+    let reject = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+    };
+    for (old, new, fault) in [
+        (0, 3600, Error::MissingTime),
+        (3600, 0, Error::RepeatedTime),
+    ] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: new,
+        }];
+        let zone = Zone::new("Test", "1", old, &changes).unwrap();
+        for (param, time) in [("", "T000000"), (";VALUE=DATE", "")] {
+            for (until, included) in [("19691231", false), ("19700101", true)] {
+                let source = format!("DTSTART{param}:00010102{time}\nRRULE:FREQ=DAILY;UNTIL={until}{time}\nRDATE{param}:19700103{time}");
+                let schedule = Schedule::parse(&source).unwrap();
+                // At +01:00 the first civil midnight projects into year zero.
+                if old > 0 {
+                    let first_day =
+                        Schedule::parse(&source.replace("00010102", "00010101")).unwrap();
+                    assert_eq!(
+                        first_day.compile_in(zone, reject).unwrap_err(),
+                        Error::OutOfRange
+                    );
+                }
+                let plan = schedule.compile_in(zone, reject).unwrap();
+                // The addition is preloaded even after UNTIL. Only an inclusive
+                // bound permits charging and resolving the transition label.
+                let extra = instant(2 * 86400 - i64::from(new));
+                for work in 0..=3 {
+                    let expected = if work == 0 || (included && work == 1) {
+                        Err(Error::BudgetExceeded)
+                    } else if included {
+                        Err(fault.clone())
+                    } else {
+                        Ok(Next::At(extra))
+                    };
+                    assert_eq!(
+                        plan.next(instant(-1), work),
+                        expected,
+                        "{source} work={work} old={old}"
+                    );
+                }
+                assert_eq!(plan.matches(extra, 1), Ok(true));
+            }
+        }
+    }
+}
