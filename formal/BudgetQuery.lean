@@ -1,3 +1,4 @@
+import FirstError
 import Debit
 import Streaming
 
@@ -855,5 +856,144 @@ theorem literal_membership (r : Rule) (quota : Nat) (count : r.bound = .count qu
         localRank a cs r.seed past < quota) ∨ x ∈ inc) ∧ x ∉ exc := by
   rw [exact_set,denotes,literal_generated r quota count a cs idx built part resolver,
     added,removed,images_exact _ _ _ _ built part,images_exact _ _ _ _ built part]
+
+/-- Ignore only the final range check. Cutoffs, quota and relevance
+    still use the live collector state. -/
+def unchecked (base : Rule) (a : Int) (cs : List Change) (idx : Int → Nat)
+    (lo hi : Int) (cap : Nat) : Context :=
+  { literalContext base a cs idx lo hi cap with
+    observe := fun upper x => table .skip .both (-2^63) upper x a cs }
+
+def checked (c : Context) : Context :=
+  { c with observe := fun upper x => civilCheck (c.observe upper x) }
+
+theorem clock_checked (base : Rule) (a : Int) (cs : List Change) (idx : Int → Nat)
+    (part : ∀ x, partition cs x (idx x)) (lo hi : Int) (cap : Nat) :
+    literalContext base a cs idx lo hi cap = checked (unchecked base a cs idx lo hi cap) := by
+  have obs : (fun upper x => civilCheck (indexedObserve .skip .both (-2^63) upper x a cs (idx x))) =
+      (fun upper x => civilCheck (table .skip .both (-2^63) upper x a cs)) := by
+    funext upper x
+    rw [indexed_table _ _ _ _ _ _ _ _ (part x)]
+  simp only [literalContext,checked,unchecked,obs]
+
+/-- A new range failure is the only possible change when adding
+    representability checks to an otherwise identical traversal. -/
+theorem checked_loop (c : Context) (ss : List Slot) (quota w : Nat) (kept : List Int)
+    (noFault : loop (checked c) ss quota kept w ≠ .failure .outOfRange) :
+    loop (checked c) ss quota kept w = loop c ss quota kept w := by
+  induction ss generalizing quota kept w with
+  | nil => rfl
+  | cons s ss ih =>
+    rw [loop.eq_def] at noFault
+    rw [loop.eq_def, loop.eq_def c]
+    have cut : cutoff (checked c) kept = cutoff c kept := rfl
+    simp only [cut] at noFault ⊢
+    have act (x : Int) : active (checked c) (cutoff c kept) x = active c (cutoff c kept) x := rfl
+    simp only [act] at noFault ⊢
+    split at noFault <;> rename_i h <;> simp only [h,↓reduceIte] at noFault ⊢
+    cases w with
+    | zero => rfl
+    | succ w =>
+      cases cand : s.candidate with
+      | none =>
+        simp only [cand] at noFault
+        exact ih _ _ _ noFault
+      | some x =>
+        simp only [cand] at noFault
+        dsimp only at noFault ⊢
+        split at noFault <;> rename_i h <;> simp only [h,Bool.false_eq_true,↓reduceIte] at noFault ⊢
+        have seed : (checked c).seed = c.seed := rfl
+        simp only [seed] at noFault ⊢
+        split at noFault <;> rename_i h <;> simp only [h,↓reduceIte] at noFault ⊢
+        · exact ih _ _ _ noFault
+        simp only [checked] at noFault ⊢
+        generalize c.observe _ x = obs at noFault ⊢
+        cases obs with
+        | error e => rfl
+        | ok pair =>
+          obtain ⟨used,ys⟩ := pair
+          rw [civilCheck] at noFault ⊢
+          by_cases h : ys.all (fun t => decide (0 ≤ t ∧ t < 315537897600)) = true <;>
+            simp only [h,↓reduceIte,Bool.false_eq_true] at noFault ⊢
+          · exact ih _ _ _ noFault
+          · contradiction
+
+/-- Every finite COUNT expansion under literal resolution, including the
+    civil endpoints. The error search retains the entire prior history.
+    No representability assumption is made on the rule's UTC images. -/
+theorem literal_boundary (s : Selectors) (base : Rule) (stride : Int) (pos : 0 < stride)
+    (periods w quota : Nat) (count : base.bound = .count quota)
+    (a : Int) (cs : List Change) (idx : Int → Nat)
+    (built : accepted true a cs) (part : ∀ x, partition cs x (idx x))
+    (resolver : base.resolve = images a cs idx)
+    (lo hi : Int) (cap : Nat) (start : 0 ≤ lo) (positive : 0 < cap) :
+    let c := literalContext base a cs idx lo hi cap
+    let r := expand s base stride periods
+    let ss := visits s base stride (List.range periods)
+    let keep := Query.window lo hi
+    let init := extras c hi r.additions
+    let fault := FirstError.search c (r.additions.filter keep) ss quota [] 0
+    preload c ss quota init [] w =
+      if w < init.length + (trace c ss quota init).length then .budget
+      else if fault.isSome then .failure .outOfRange
+      else .done (((evaluate r).filter keep).take cap) := by
+  rw [clock_checked base a cs idx part]
+  intro c r ss keep init fault
+  let raw := unchecked base a cs idx lo hi cap
+  have correct (x : Int) : project .skip .both x a cs = .ok (base.resolve x) := by
+    rw [resolver, ← lookup_project _ _ _ _ _ _ (part x),lookup_literal]
+  obtain ⟨va,vc,sep,initial,offsets⟩ := accepted_bounds true a cs built
+  have eq := counted_table s base stride pos periods (w-init.length) quota count
+    raw rfl rfl rfl .skip .both a (-2^63) _ cs (show -2^63 ≤ lo by omega)
+    va vc sep initial offsets (fun _ _ => rfl)
+    (fun x _ => (scan_exact _ _ _ _ _ va vc sep).symm.trans (correct x))
+  have initialEq : init = (materialize [] (r.additions.filter keep) r.exclusions).take cap := by
+    unfold init
+    rw [extras_exact]
+    rfl
+  have result (notBudget : preload c ss quota init [] w ≠ .budget)
+      (notRange : preload c ss quota init [] w ≠ .failure .outOfRange) :
+      preload c ss quota init [] w = .done (((evaluate r).filter keep).take cap) := by
+    rw [preload_cost,List.nil_append] at notBudget notRange ⊢
+    split at notBudget
+    · contradiction
+    rename_i funded
+    rw [ite_eq_right funded] at notRange ⊢
+    rw [checked_loop raw _ _ _ _ notRange] at notBudget ⊢
+    have full : loop raw ss quota init (w-init.length) =
+        (if w-init.length < (trace raw ss quota init).length then .budget
+        else .done (((evaluate r).filter keep).take cap)) := by
+      generalize w - init.length = u at eq ⊢
+      rw [initialEq]
+      exact eq
+    rw [full] at notBudget ⊢
+    split
+    · rename_i short; rw [ite_eq_left short] at notBudget; contradiction
+    · rfl
+  split
+  · exact (full_threshold _ _ _ _ _).mpr (by assumption)
+  rename_i enough
+  have funded := (not_congr (full_threshold c ss quota init w)).mpr enough
+  cases h : fault with
+  | none =>
+    simp only [Option.isSome_none,Bool.false_eq_true,↓reduceIte]
+    apply result funded
+    intro bad
+    obtain ⟨i,hit,_⟩ := (FirstError.query_failure c hi r.additions ss quota w _ positive).mp bad
+    change fault = some (i,_) at hit
+    rw [h] at hit
+    contradiction
+  | some p =>
+    obtain ⟨i,e⟩ := p
+    simp only [Option.isSome_some,↓reduceIte]
+    have bad := FirstError.fault_budget c hi r.additions ss quota w i e positive h
+    change preload c ss quota init [] w = (if w ≤ init.length+i then .budget else .failure e) at bad
+    split at bad
+    · contradiction
+    by_cases isRange : e = .outOfRange
+    · exact isRange ▸ bad
+    have success := result funded (by rw [bad]; simp [isRange])
+    rw [bad] at success
+    contradiction
 
 end Occura.BudgetQuery

@@ -1833,3 +1833,62 @@ fn daily_count_uses_local_rank_across_multiple_transitions() {
         }
     }
 }
+
+#[test]
+fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
+    let changes = [Transition {
+        at: t("99991231T233000Z"),
+        offset: -3600,
+    }];
+    let zone = Zone::new("Test", "edge", 0, &changes).unwrap();
+    let first = t("99991229T231500Z");
+    let second = t("99991230T231500Z");
+    let window = first..t("99991231T235959Z");
+    // The third label maps to both 23:15 on the last day and 00:15
+    // outside the civil era. It fails only if the whole pair is visited.
+    for count in [2, 3] {
+        for items in [1, 2] {
+            for exclude in [false, true] {
+                for duplicate in [false, true] {
+                    let mut source = format!(
+                        "DTSTART;TZID=Test:99991229T231500\nRRULE:FREQ=DAILY;COUNT={count}"
+                    );
+                    if exclude {
+                        source.push_str("\nEXDATE;TZID=Test:99991229T231500");
+                    }
+                    if duplicate {
+                        source.push_str("\nRDATE;TZID=Test:99991230T231500,99991230T231500");
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    let filled = items == 1 && !exclude;
+                    let fault = count == 3 && !filled;
+                    // A preloaded second hit can fill lookahead as soon as
+                    // the first is inserted. Its own period starts at 00:00,
+                    // so entering that period still costs a visit.
+                    let cost = usize::from(duplicate) + 2 + usize::from(fault);
+                    for work in 0..=5 {
+                        let result = plan.between(window.clone(), Limits { items, work });
+                        let expected = if work < cost {
+                            Err(Error::BudgetExceeded)
+                        } else if fault {
+                            Err(Error::OutOfRange)
+                        } else {
+                            Ok(Page {
+                                items: if exclude {
+                                    vec![second]
+                                } else if filled {
+                                    vec![first]
+                                } else {
+                                    vec![first, second]
+                                },
+                                more: filled.then_some(first),
+                            })
+                        };
+                        assert_eq!(result, expected, "{source} items={items} work={work}");
+                    }
+                }
+            }
+        }
+    }
+}

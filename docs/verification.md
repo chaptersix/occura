@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-389 named theorems and their dependencies through leanexport to con-ron
+392 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -520,8 +520,7 @@ range failure on a successfully resolved isolated transition, and
 `civil_hidden` proves that a hidden group retains COUNT consumption
 without range failure. `range_slot` proves that an active candidate with
 an invalid selected hit fails with a budget error at zero work and a
-range error otherwise. Finding the first such slot in an arbitrary query
-and proving Rust control flow remain open. The
+range error otherwise. The
 [March boundary test](../tests/audit.rs) distinguishes
 entering a period from reaching its first eligible candidate.
 
@@ -537,6 +536,24 @@ never visits the offending label. The proof uses the indexed observer,
 including relevance filtering, and charges explicit additions before
 the period loop. The result is either budget exhaustion below the trace
 cost or the capped window of the full mathematical evaluation.
+
+`literal_boundary` removes the offset-envelope restriction for the
+same finite COUNT expansion with positive collector capacity. It
+combines three results. The checked indexed observer agrees with
+the recursive table observer. Adding range checks preserves the
+unchecked traversal unless it reports an out-of-range image. The
+[full-history search](../formal/FirstError.lean) identifies the first
+fault by recomputing the cutoff from all previous hits. It shares
+the slot order and observer with the collector model.
+
+Work below the actual trace cost, including the preload, yields
+budget exhaustion. With sufficient work, a fault found by the search
+yields OutOfRange. Otherwise the result is exactly the capped window
+of full evaluation. This allows invalid images in an unvisited suffix.
+It assumes a compiled plan and covers the traversal after the public
+empty-window shortcut. The [year 9999 matrix](../tests/audit.rs)
+checks 96 parsed range queries varying quota, lookahead, cancellation,
+duplicate additions and work. General Rust control flow remains open.
 
 `literal_membership` characterizes membership in that evaluation using
 the forward clock alone. A UTC tick is generated if its local label is
