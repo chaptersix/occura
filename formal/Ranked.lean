@@ -400,6 +400,125 @@ theorem expanded_query (f : Frequency) (wk step : Int) (base : Rule) (count w : 
         exact eq]
   repeat' first | rfl | omega | split
 
+open Series
+
+/-- A ranked UTC query deducts the skipped rank even with the machine
+    sentinel for no COUNT. UNTIL clips only generated hits. -/
+theorem ranked_until (f : Frequency) (wk step last hi : Int) (base : Rule) (w : Nat)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (kind : base.bound = .utc last) (utc : ∀ x, base.resolve x = [x])
+    (lo : 0 ≤ base.seed) (c : Context) (seed : c.seed = base.seed)
+    (excluded : c.excluded = base.exclusions) (offset : c.maxOffset = 0)
+    (civil : c.civilStop = 315537897600) (stop : c.stop = min hi (last+1))
+    (lower : c.lo ≤ 315537897600)
+    (observer : ∀ upper x, c.lo ≤ x → c.observe upper x = .ok (true,if x < upper then [x] else [])) :
+    let stride := width f * step
+    let n := horizon base.seed stride
+    let r := expand (simple f wk) base step (n+1)
+    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
+    let k := (firstIndex base.seed c.lo stride).toNat
+    let ss := if c.lo < c.stop then
+      slots start base.seed stride ((List.range n).drop k) ++ terminal start n else []
+    let quota := machineQuota r - k
+    let init := extras c hi r.additions
+    preload c ss quota init [] w =
+      if w < init.length + (trace c ss quota init).length then .budget
+      else .done (((evaluate r).filter (Query.window c.lo hi)).take c.cap) := by
+  intro stride n r start k ss quota init
+  split
+  · exact (full_threshold _ _ _ _ _).mpr (by assumption)
+  rename_i enough
+  have paid := (not_congr (full_threshold c ss quota init w)).mpr enough
+  rw [preload_cost,List.nil_append] at paid ⊢
+  split at paid
+  · contradiction
+  rename_i funded
+  rw [ite_eq_right funded]
+  have ending : r.bound = .utc last := kind
+  have initial : init = (materialize [] (r.additions.filter (Query.window c.lo hi))
+      r.exclusions).take c.cap := by
+    unfold init
+    rw [extras_exact,excluded]
+    rfl
+  unfold ss at paid ⊢
+  split at paid
+  case isFalse late =>
+    rw [ite_eq_right late,loop,initial]
+    rw [stop] at late
+    rw [Seek.after_until r c.lo hi last ending late]
+  rename_i active
+  rw [ite_eq_left active]
+  have positive : 0 < stride := Int.mul_pos fixed pos
+  have le : k ≤ n := seek_within _ _ _ positive lower
+  let is := (List.range n).drop k
+  let suffix := slots start base.seed stride is ++ terminal start n
+  let past := ((List.range n).take k).map (tick base.seed stride)
+  let raw := {r with bound := Bound.unbounded}
+  have begins (i : Nat) (h : i ∈ is) : start i ≤ tick base.seed stride i := by
+    have inside := (live _ _ positive i).mp (List.mem_range.mp (List.mem_of_mem_drop h))
+    have nonneg := Int.mul_nonneg (show (0:Int) ≤ i by omega) (Int.le_of_lt positive)
+    have mem := (unique f wk base.seed step _ i fixed).mpr
+      (show tick base.seed stride i = _ ∧ _ from ⟨rfl,by unfold tick; omega,inside⟩)
+    have b := (complete_period _ _ _ _ _).mp mem
+    unfold start
+    omega
+  obtain ⟨eqTicks,guard⟩ := trailing _ start n
+    (aligned _ _ _ is positive List.pairwise_lt_range.drop begins)
+  have post : ticks suffix = is.map (tick base.seed stride) := eqTicks.trans (candidates ..)
+  have plain : Horizon.nominal r = (List.range n).map (tick base.seed stride) :=
+    clipped f wk step base fixed pos positions lo (n+1) (Nat.le_succ n)
+  have parts : Horizon.nominal r = past ++ ticks suffix := by
+    rw [plain,post]
+    unfold past is
+    rw [← List.map_append,List.take_append_drop]
+  have sorted : (ticks suffix).Pairwise (· < ·) := by
+    rw [post]
+    exact Ranked.ordered _ _ _ positive List.pairwise_lt_range.drop
+  have range (x : Int) (h : x ∈ ticks suffix) : c.lo ≤ x ∧ x < c.civilStop := by
+    rw [post] at h
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp h
+    have lt := (live _ _ positive i).mp (List.mem_range.mp (List.mem_of_mem_drop hi))
+    have lowerIndex : k ≤ i := by
+      simp [is,List.range_eq_range',List.drop_range',List.mem_range'] at hi
+      omega
+    have bound := grid_prefix base.seed c.lo stride i positive (by omega)
+    unfold k at lowerIndex
+    unfold tick at *
+    omega
+  have large : (ticks suffix).length ≤ quota := by
+    have bound : (groups r).length ≤ 315537897600 := group_bound (simple f wk) base step pos (n+1)
+    change ((Horizon.nominal r).map _).length ≤ _ at bound
+    rw [List.length_map,plain,List.length_map,List.length_range] at bound
+    rw [post,List.length_map]
+    simp only [quota,machineQuota,ending,is,List.length_drop,List.length_range]
+    omega
+  have silent (x : Int) (hx : x ∈ past) (u : Int) (hu : u ∈ r.resolve x) : u < c.lo := by
+    obtain ⟨i,h,rfl⟩ := List.mem_map.mp hx
+    rw [List.take_range,List.mem_range] at h
+    have lt := (grid_prefix base.seed c.lo stride i positive (by omega)).mp
+      (show (i : Int) < firstIndex base.seed c.lo stride by unfold k at h; omega)
+    change u ∈ base.resolve _ at hu
+    rw [utc,List.mem_singleton] at hu
+    exact hu ▸ lt
+  rw [complete c raw suffix _ _ _ seed excluded guard sorted
+    (fun x hx late => False.elim (Int.not_lt_of_ge late (range x hx).2))
+    (fun x hx after _ upper => by
+      have one : image raw x = [x] := by
+        rw [image,ite_eq_right (show ¬ x < raw.seed by change ¬ x < base.seed; omega)]
+        exact utc x
+      rw [one,observes,observer upper x (range x hx).1]
+      split
+      · exact ⟨_,rfl,.inl rfl⟩
+      · refine ⟨[],rfl,.inr ⟨rfl,?_⟩⟩
+        simp; omega) ⟨[],r.additions.filter (Query.window c.lo hi),extras_exact _ _ _⟩ paid]
+  unfold stream
+  change init = (materialize [] _ raw.exclusions).take _ at initial
+  unfold init at initial
+  rw [initial,Streaming.exact_run raw _ _ _ _ _ (by change ∀ x ∈ _, ∀ t ∈ base.resolve x, _; simp [utc,offset])
+    sorted,List.nil_append,stop]
+  exact congrArg (fun xs => Outcome.done (xs.take c.cap))
+    (Seek.utc_materialize r last c.lo hi ending past (ticks suffix) parts silent _ large)
+
 /-- The Rust grid check admits every rank through the probe after
     the first unsupported nominal tick. It bounds the widened product
     before asking whether the machine multiplication is safe. -/

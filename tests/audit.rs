@@ -2175,3 +2175,56 @@ fn ranked_count_matches_zero_offset_traversal_at_civil_edges() {
         }
     }
 }
+
+#[test]
+fn ranked_until_charges_later_additions_independently() {
+    let seed = t("00010101T000000Z");
+    for (freq, width) in [
+        ("SECONDLY", 1_i64),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |rank: i64| instant(seed.unix_seconds() + rank * width);
+        let last = at(4);
+        let extra = at(8);
+        let source = format!(
+            "DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL=2;WKST=SU;UNTIL={last}\nRDATE:{},{}\nEXDATE:{}",
+            at(6), extra, at(6)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        // The inclusive last hit and the surviving addition each cost one.
+        assert_eq!(plan.next(at(3), 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(at(3), 2), Ok(Next::At(last)), "{freq}");
+        assert_eq!(plan.next(last, 0), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(last, 1), Ok(Next::At(extra)), "{freq}");
+        assert_eq!(plan.next(extra, 0), Ok(Next::Exhausted), "{freq}");
+        assert_eq!(plan.matches(at(6), 0), Ok(false), "{freq}");
+        assert_eq!(plan.matches(extra, 1), Ok(true), "{freq}");
+        let window = last..at(9);
+        let page = plan
+            .between(window.clone(), Limits { items: 1, work: 2 })
+            .unwrap();
+        assert_eq!(
+            page,
+            Page {
+                items: vec![last],
+                more: Some(last)
+            },
+            "{freq}"
+        );
+        let tail = plan
+            .resume(window, last, Limits { items: 1, work: 1 })
+            .unwrap();
+        assert_eq!(
+            tail,
+            Page {
+                items: vec![extra],
+                more: None
+            },
+            "{freq}"
+        );
+    }
+}

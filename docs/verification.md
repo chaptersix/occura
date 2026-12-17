@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-409 named theorems and their dependencies through leanexport to con-ron
+411 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -1265,6 +1265,16 @@ both ends of the era, giving the ordinary traversal one extra unit when
 it must visit the seed. It checks next, matches, between and resume for five
 frequencies, all seven week starts, intervals one and two and budgets
 zero through four.
+
+`Ranked.ranked_until` covers the same plain UTC frequencies with inclusive
+UNTIL. It proves the remaining candidates fit the signed 64-bit quota
+after deducting the skipped rank. Under identity resolution, the stated
+UTC observation contract and a lower bound at most the civil endpoint,
+it gives the exact budget threshold and capped result. The rule stops
+at the earlier of the query end and the second after UNTIL. Explicit
+dates use the entire window. `Seek.after_until` proves the surviving
+set once that rule window is empty. The native tests exercise exclusion,
+strict next and page resumption past UNTIL for each frequency.
 
 For a counted seek, skip_counted proves that a prefix with no observed
 hits can be replaced by its exact count of nonempty resolved groups.

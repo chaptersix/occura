@@ -224,6 +224,21 @@ theorem utc_materialize (r : Rule) (last lo hi : Int) (bound : r.bound = .utc la
   simp only [Query.window,decide_eq_true_eq,List.mem_append]
   grind
 
+/-- An expired rule leaves independently supplied dates in the query. -/
+theorem after_until (r : Rule) (lo hi last : Int) (ending : r.bound = .utc last)
+    (late : ¬ lo < min hi (last+1)) :
+    (evaluate r).filter (Query.window lo hi) =
+      materialize [] (r.additions.filter (Query.window lo hi)) r.exclusions := by
+  have first := (Denotation.ordered r).filter (Query.window lo hi)
+  have second := materialize_strict [] (r.additions.filter (Query.window lo hi)) r.exclusions
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) first second
+  apply (List.perm_ext_iff_of_nodup (first.imp (fun lt => Int.ne_of_lt lt))
+    (second.imp (fun lt => Int.ne_of_lt lt))).mpr
+  intro t
+  rw [List.mem_filter,exact_set,utc_membership r last t ending,materialize_exact,List.mem_filter]
+  simp only [Query.window,decide_eq_true_eq,List.not_mem_nil,false_or]
+  grind
+
 /-- A funded traversal after seeking agrees with the full UTC-bounded
     denotation even if an explicit addition falls after UNTIL. -/
 theorem utc_success (s : Selectors) (base : Rule) (stride minOffset last hi : Int)
@@ -358,19 +373,7 @@ theorem utc_policy (s : Selectors) (base : Rule) (stride last : Int) (n w : Nat)
       · rename_i late
         rw [loop] at answer
         rw [← answer]
-        have empty : (evaluate r).filter (Query.window lo hi) =
-            materialize [] (r.additions.filter (Query.window lo hi)) r.exclusions := by
-          have first := (Denotation.ordered r).filter (Query.window lo hi)
-          have second := materialize_strict [] (r.additions.filter (Query.window lo hi)) r.exclusions
-          apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) first second
-          apply (List.perm_ext_iff_of_nodup (first.imp (fun lt => Int.ne_of_lt lt))
-            (second.imp (fun lt => Int.ne_of_lt lt))).mpr
-          intro t
-          change ¬ lo < min hi (last+1) at late
-          rw [List.mem_filter,exact_set,utc_membership r last t ending,materialize_exact,List.mem_filter]
-          simp only [Query.window,decide_eq_true_eq,List.not_mem_nil,false_or]
-          grind
-        rw [empty]
+        rw [after_until r lo hi last ending late]
         exact congrArg Outcome.done (extras_exact c hi r.additions)
 
 /-- An omitted period whose start fails the civil or UTC guard can
