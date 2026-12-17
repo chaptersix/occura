@@ -401,3 +401,42 @@ fn charged_candidate_precedes_dst_error() {
         assert_eq!(plan.next(instant(-900), work), Err(error));
     }
 }
+
+#[test]
+fn backward_gap_shift_crosses_the_exclusive_window_end() {
+    // The first local candidate is 01:45. At 02:00 the clock jumps
+    // forward an hour, so the next period contributes 01:00 UTC.
+    let changes = [Transition {
+        at: t("20240310T020000Z"),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "audit", 0, &changes).unwrap();
+    let policy = Policy {
+        gap: Gap::ShiftBackward,
+        overlap: Overlap::Earlier,
+    };
+    for bound in ["", ";COUNT=2", ";UNTIL=20240310T014500Z"] {
+        let s = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:20240310T014500\nRRULE:FREQ=MINUTELY;INTERVAL=15{bound}"
+        ))
+        .unwrap();
+        let plan = s.compile_in(zone, policy).unwrap();
+        let start = t("20240310T000000Z");
+        let shifted = t("20240310T010000Z");
+        let after = t("20240310T010001Z");
+        let limits = Limits { items: 1, work: 2 };
+        assert_eq!(plan.between(start..shifted, limits).unwrap().items, vec![]);
+        assert_eq!(
+            plan.between(start..after, limits),
+            Ok(Page {
+                items: vec![shifted],
+                more: None
+            }),
+            "{bound}"
+        );
+        assert_eq!(
+            plan.between(start..after, Limits { work: 1, ..limits }),
+            Err(Error::BudgetExceeded)
+        );
+    }
+}

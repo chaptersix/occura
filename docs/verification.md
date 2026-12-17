@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-eight core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-nine core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-187 named theorems and their dependencies through leanexport to con-ron
+194 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -119,6 +119,14 @@ interval. Every later period starts beyond year 9999, so extending the
 period list cannot change resolved results or invalidate exhaustion.
 These bounds establish mathematical completeness. A practical work
 budget and a smaller test or search horizon need its own justification.
+
+[Window](../formal/Window.lean) proves period starts are monotone for
+positive intervals across all seven frequencies. When the next local
+period start minus the maximum offset reaches the exclusive window end,
+further periods cannot change the page or its continuation. This assumes
+successful resolution and an offset bound covering every image. The proof
+does not require UTC order within or across groups. Dynamic cutoffs and
+implementation correspondence remain separate obligations.
 
 ## What we assume from dependencies
 
