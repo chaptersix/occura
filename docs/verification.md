@@ -184,18 +184,16 @@ restriction to years 1–9999 applies when parsing a recurrence fragment.
 
 * [MonthCall.lean](../formal/anneal/MonthCall.lean) checks the return to
   the validator for each non-February month byte. February reuses the
-  symbolic leap-year proof with both caller frames on the stack.
-* [DayGuard.lean](../formal/anneal/DayGuard.lean) follows the successful
-  Result payload through the shared reference created by the match guard.
-  It checks the memory projection, the lower bound of one and the inclusive
-  upper bound for each possible month length. An invalid month takes the
-  error branch directly to false.
+  symbolic leap-year proof, preserving every suspended frame.
+* [DayGuard.lean](../formal/anneal/DayGuard.lean) checks the by-value
+  projection of the successful Result payload, the lower bound of one and
+  the inclusive upper bound for each possible month length. An invalid
+  month takes the error branch directly to false.
 
 The two Profile v2 theorems cover specific entries with empty initial
 caller memory. Arbitrary caller memory and a whole-program Profile v2
-certificate remain outside these claims. The joint replay accepted 5,225
-declarations. Its Captured.lean had SHA-256
-`f92ff2b23a0b7d8f9bc5f489de95c848aab312b0aae1abb343329bab6f48086a`.
+certificate remain outside these claims. The civil_tick replay checks both
+entry theorems on the same capture as the nested parser proof.
 
 ### January day index
 
@@ -373,9 +371,9 @@ diagnostic priority is a profile decision.
 
 The [date validator proof](../formal/anneal/ValidUnit.lean) establishes the
 Gregorian predicate independently. The parser now computes it even on
-second 60 and year zero. The captured proofs do not yet establish the
-outer slice conversion, wiring of these helpers or mapping from enum
-variants to public errors.
+second 60 and year zero. The nested proof below connects that result to
+the diagnostic decision. Outer slice conversion and mapping from enum
+variants to public errors remain open.
 
 ### Civil tick arithmetic
 
@@ -403,6 +401,13 @@ At the decoder return, None yields Malformed. For a returned tuple,
 [ParserDate](../formal/anneal/ParserDate.lean) checks all six projections,
 retains the year and passes year, month and day to is_valid_date.
 
+[ParserValidation](../formal/anneal/ParserValidation.lean) follows the
+validator into days_in_month and, for February, is_leap_year. It proves
+that the parser receives Civil.valid in its destination slot. The composed
+validateTuple theorem starts at a decoded tuple with a four-digit year
+and five byte fields. For accepted inputs it checks that jan receives the
+original year. It assumes no date validity.
+
 [ParserStatus](../formal/anneal/ParserStatus.lean) starts at the date
 validator return with its Boolean equal to Civil.valid. It checks the
 argument moves and executes local_status with parse_basic suspended.
@@ -421,7 +426,7 @@ executes civil_tick with parse_basic suspended and checks the return to
 the caller. The remaining instructions construct Accepted with the exact
 model tick and return normally.
 
-The standalone decoder, Gregorian validator and calendar offset proofs
+The standalone decoder and calendar offset proofs
 still need to run with the parser suspended. These gaps separate the
 checked paths above. The complete parser entry theorem remains open.
 The enclosing parse_local adapter checks the input length and maps the

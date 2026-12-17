@@ -23,28 +23,6 @@ fn leap_unit() {
     );
 }
 
-#[test]
-#[ignore = "requires the experimental Anneal v2 libraries and nightly rustc-dev"]
-fn month_length_and_date_validation() {
-    verify(
-        2,
-        &["is_leap_year", "days_in_month", "is_valid_date"],
-        &[
-            "Captured",
-            "Gregorian",
-            "Series",
-            "Civil",
-            "Scalar",
-            "Month",
-            "DateUnit",
-            "DayGuard",
-            "MonthCall",
-            "ValidUnit",
-        ],
-        &["Occura.Date.days_in_month", "Occura.Valid.is_valid_date"],
-    );
-}
-
 fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let anneal = fs::canonicalize(env::var_os("ANNEAL_ROOT").expect("set ANNEAL_ROOT")).unwrap();
@@ -411,6 +389,11 @@ fn civil_tick() {
             "DecimalOps",
             "Scalar",
             "ParserFrame",
+            "Month",
+            "DateUnit",
+            "DayGuard",
+            "MonthCall",
+            "ValidUnit",
             "StatusOps",
             "StatusUnit",
             "TickOps",
@@ -421,6 +404,7 @@ fn civil_tick() {
             "ParserStatus",
             "ParserDecision",
             "ParserDate",
+            "ParserValidation",
         ],
         &[
             "Occura.Tick.civilTick",
@@ -435,6 +419,10 @@ fn civil_tick() {
             "Occura.Parser.fromDate",
             "Occura.Parser.statusDecision",
             "Occura.Parser.decodedDate",
+            "Occura.Date.days_in_month",
+            "Occura.Valid.is_valid_date",
+            "Occura.Parser.validatorCall",
+            "Occura.Parser.validateTuple",
         ],
     );
 }

@@ -49,7 +49,10 @@ pub const fn days_in_month(year: i32, month: u8) -> Result<u8, CalendarError> {
 ///
 /// An invalid month or day returns `false`. Every `i32` year is supported.
 pub const fn is_valid_date(year: i32, month: u8, day: u8) -> bool {
-    matches!(days_in_month(year, month), Ok(last) if day >= 1 && day <= last)
+    match days_in_month(year, month) {
+        Ok(last) => day >= 1 && day <= last,
+        Err(_) => false,
+    }
 }
 
 #[cfg(feature = "recurrence")]
