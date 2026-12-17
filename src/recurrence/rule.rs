@@ -1400,3 +1400,33 @@ fn yearly_field_assembly() {
         }
     }
 }
+
+#[cfg(all(kani, occura_small_set))]
+impl RRule {
+    pub(super) fn dispatch_filters(&mut self, mask: u8) {
+        if mask & 1 != 0 {
+            self.months = alloc::vec![1];
+        }
+        if mask & 2 != 0 {
+            self.days = alloc::vec![1];
+        }
+        if mask & 4 != 0 {
+            self.weekdays = alloc::vec![(0, 0)];
+        }
+        if mask & 8 != 0 {
+            self.year_days = alloc::vec![1];
+        }
+        if mask & 16 != 0 {
+            self.weeks = alloc::vec![1];
+        }
+        if mask & 32 != 0 {
+            self.hours = alloc::vec![0];
+        }
+        if mask & 64 != 0 {
+            self.minutes = alloc::vec![0];
+        }
+        if mask & 128 != 0 {
+            self.seconds = alloc::vec![17];
+        }
+    }
+}

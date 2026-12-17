@@ -564,6 +564,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     | "year_ordinal_scope"
                     | "subday_product"
                     | "collector_filtered"
+                    | "collector_dispatch"
                     | "collector_minute"
                     | "matches_minute"
                     | "matches_offset_seed_all"
@@ -1545,6 +1546,28 @@ fn calendar_period_probe() {
             ("last month", "SATISFIED"),
             ("exclusive end", "SATISFIED"),
             ("maximum jump", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn collector_dispatch() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "collector_dispatch",
+        &[
+            ("probe == expected", "SUCCESS"),
+            ("result.is_ok() == exhausted", "SUCCESS"),
+            ("result == Err(Error::BudgetExceeded)", "SUCCESS"),
+            ("weekly quota met", "SATISFIED"),
+            ("weekly filter seeks", "SATISFIED"),
+            ("one remaining", "SATISFIED"),
+            ("offset seek", "SATISFIED"),
+            ("zone replays", "SATISFIED"),
+            ("month filter replays", "SATISFIED"),
+            ("second filter seeks", "SATISFIED"),
         ],
     );
 }

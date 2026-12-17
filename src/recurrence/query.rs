@@ -763,3 +763,77 @@ fn offset_case<const LAST: bool>() {
 fn singleton_sort<T: Ord>(values: &mut [T]) {
     assert!(values.len() <= 1);
 }
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::stub(Grid::period, Grid::record_probe)]
+#[kani::stub(super::RRule::product, super::RRule::unfunded_product)]
+#[kani::unwind(4)]
+fn collector_dispatch() {
+    use super::{period::FIRST_PROBE, rule::Freq::*, RRule};
+    let (kind, mask, zoned, counted, count): (u8, u8, bool, bool, u32) = kani::any();
+    kani::assume(kind < 5 && count > 0 && count <= 2147483647);
+    let (freq, width) = [
+        (Secondly, 1),
+        (Minutely, 60),
+        (Hourly, 3600),
+        (Daily, 86400),
+        (Weekly, 604800),
+    ][kind as usize];
+    let mut rule = RRule::plain_grid(freq, 3, 0);
+    rule.dispatch_filters(mask);
+    rule.count = counted.then_some(count);
+    let schedule = Schedule {
+        start: Some(17),
+        rule: Some(rule),
+        ..Schedule::default()
+    };
+    let plan = Plan {
+        schedule: &schedule,
+        zone: zoned.then(|| Zone::new("Z", "v", -17, &[]).unwrap()),
+        policy: PRE_TRANSITION,
+        extra: BTreeSet::new(),
+        removed: BTreeSet::new(),
+    };
+    // For SECONDLY the origin is the seed itself. Wider periods start
+    // at midnight. Probe both sides of the fourth period start for
+    // those wider grids, always before the fourth nominal hit.
+    let earlier: bool = kani::any();
+    let lo = if earlier && kind != 0 {
+        9 * width - 1
+    } else {
+        9 * width + 16
+    };
+    let result = plan.collect(lo, END, 1, 0);
+    let probe = FIRST_PROBE.load(core::sync::atomic::Ordering::Relaxed);
+    let rank = !zoned && mask == 0;
+    let expected = if rank {
+        3
+    } else if counted || (kind == 0 && zoned) {
+        0
+    } else if zoned || kind == 0 || earlier {
+        2
+    } else {
+        3
+    };
+    assert!(probe == expected);
+    let exhausted = rank && counted && count <= 3;
+    assert!(result.is_ok() == exhausted);
+    if !exhausted {
+        assert!(result == Err(Error::BudgetExceeded));
+    }
+    kani::cover!(exhausted && count == 3 && kind == 4, "weekly quota met");
+    kani::cover!(
+        earlier && kind == 4 && mask == 4 && !counted && !zoned && probe == 2,
+        "weekly filter seeks"
+    );
+    kani::cover!(rank && counted && count == 4, "one remaining");
+    kani::cover!(zoned && !counted && mask == 0, "offset seek");
+    kani::cover!(zoned && counted && mask == 0, "zone replays");
+    kani::cover!(!zoned && mask == 1 && counted, "month filter replays");
+    kani::cover!(
+        !zoned && mask == 128 && !counted && probe == 2,
+        "second filter seeks"
+    );
+}

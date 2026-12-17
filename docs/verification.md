@@ -478,6 +478,32 @@ cursor and all requests succeed. It makes no equality claim for work
 costs. The [fold pagination test](../tests/audit.rs) varies the second
 page size with interleaved images, duplicates and exclusions.
 
+**Collector dispatch at the first period**
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani collector_dispatch -- --ignored
+```
+
+The [Kani harness](../src/recurrence/query.rs) calls the production
+collector with zero work, empty explicit sets, a one-hit cap and a lower
+bound one second before the fourth nominal hit or one second before
+the fourth period start. For SECONDLY both coincide since the period
+origin is the seed, as in [Seek.index](../formal/Seek.lean). For wider
+grids the two lower bounds straddle a period start. It checks the first period
+index and whether COUNT is already exhausted before the first debit.
+The five fixed frequencies use interval three, Monday week start and
+DTSTART at second 17 of day zero. COUNT is absent or any positive signed
+32-bit value. The zone is absent or fixed at −17 seconds. All 256
+presence masks for the eight selector lists in `RRule::plain` are covered,
+including combinations the parser would reject. BYSETPOS is empty.
+
+The harness supplies a plan directly, substitutes the day-zero date,
+uses the two-entry set model and records the index at `Grid::period`.
+The probe returns a synthetic period with a start before the cutoff
+to isolate the quota guard. Reaching product generation fails the check.
+Real period bounds, parsing, zone binding,
+candidate generation and later visits are outside this check.
+
 `collector_ranked` runs the production Grid constructor, rank calculation,
 period lookup, collector and strict next together for plain UTC SECONDLY
 rules with interval one, valid COUNT and up to one EXDATE. There are no

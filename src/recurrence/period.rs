@@ -1532,3 +1532,25 @@ fn calendar_period_probe() {
         kani::cover!(index == 1 && stride == 25769803764, "maximum jump");
     }
 }
+
+#[cfg(all(kani, occura_small_set))]
+impl Grid {
+    // Isolate the collector's initial probe and quota guard. A live period
+    // before the cutoff forces a debit unless COUNT is already exhausted.
+    pub(super) fn record_probe(&self, index: i64) -> Option<Period> {
+        let old = FIRST_PROBE.swap(index, core::sync::atomic::Ordering::Relaxed);
+        assert!(old == -1);
+        Some(Period { start: 0, end: 1 })
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+pub(super) static FIRST_PROBE: core::sync::atomic::AtomicI64 =
+    core::sync::atomic::AtomicI64::new(-1);
+
+#[cfg(all(kani, occura_small_set))]
+impl RRule {
+    pub(super) fn unfunded_product(&self, _: i64, _: Date, _: Period) -> Option<Product<'_>> {
+        unreachable!("product before debit")
+    }
+}
