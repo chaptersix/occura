@@ -45,3 +45,7 @@ path = "anneal.rs"
 [[test]]
 name = "kani"
 path = "kani.rs"
+
+[[test]]
+name = "reference"
+path = "reference.rs"

@@ -1,0 +1,163 @@
+//! Compare public queries with complete enumeration on small, finite domains.
+mod enumeration;
+use chrono::{NaiveDate, NaiveDateTime};
+use enumeration::{Frequency::*, Rule};
+use occura::recurrence::{Instant, Limits, Next, Schedule};
+
+fn at(y: i32, m: u32, d: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(y, m, d)
+        .unwrap()
+        .and_hms_opt(9, 0, 0)
+        .unwrap()
+}
+
+#[test]
+fn positions_precede_seed_and_until_clipping() {
+    let mut r = Rule::new(Weekly);
+    r.weekdays = vec![(0, 0), (0, 2), (0, 4)];
+    r.positions = vec![2];
+    assert_eq!(
+        r.enumerate(at(2025, 1, 8), at(2025, 1, 16), 3).unwrap(),
+        [at(2025, 1, 8), at(2025, 1, 15)]
+    );
+}
+
+#[test]
+fn leap_day_and_missing_month_dates() {
+    let r = Rule::new(Yearly);
+    assert_eq!(
+        r.enumerate(at(2024, 2, 29), at(2028, 2, 29), 5).unwrap(),
+        [at(2024, 2, 29), at(2028, 2, 29)]
+    );
+    let r = Rule::new(Monthly);
+    assert_eq!(
+        r.enumerate(at(2025, 1, 31), at(2025, 3, 31), 3).unwrap(),
+        [at(2025, 1, 31), at(2025, 3, 31)]
+    );
+    assert!(r.enumerate(at(2025, 1, 31), at(2025, 3, 31), 2).is_err());
+}
+
+fn check(r: Rule, seed: NaiveDateTime, end: NaiveDateTime, text: &str) {
+    let stamp = |d: NaiveDateTime| d.format("%Y%m%dT%H%M%SZ").to_string();
+    let instant = |d: NaiveDateTime| Instant::from_unix(d.and_utc().timestamp()).unwrap();
+    let expected: Vec<_> = r
+        .enumerate(seed, end, 1000)
+        .unwrap()
+        .into_iter()
+        .map(instant)
+        .collect();
+    assert_eq!(expected.first(), Some(&instant(seed)), "{text}");
+    let source = format!("DTSTART:{}\nRRULE:{text};UNTIL={}", stamp(seed), stamp(end));
+    let schedule = Schedule::parse(&source).unwrap();
+    let plan = schedule.compile().unwrap();
+    let window = instant(seed)..instant(end + chrono::TimeDelta::seconds(1));
+    let limits = Limits {
+        items: 3,
+        work: 10000,
+    };
+    let mut page = plan.between(window.clone(), limits).unwrap();
+    let mut remaining = expected.as_slice();
+    loop {
+        let (items, tail) = remaining.split_at(remaining.len().min(limits.items));
+        assert_eq!(page.items, items, "{source}");
+        if tail.is_empty() {
+            assert_eq!(page.more, None, "{source}");
+            break;
+        }
+        assert_eq!(page.more, items.last().copied(), "{source}");
+        page = plan
+            .resume(window.clone(), page.more.unwrap(), limits)
+            .unwrap();
+        remaining = tail;
+    }
+    for (i, &x) in expected.iter().enumerate() {
+        assert_eq!(plan.matches(x, 10000), Ok(true), "{source}");
+        assert_eq!(
+            plan.next(x, 10000),
+            Ok(expected
+                .get(i + 1)
+                .copied()
+                .map_or(Next::Exhausted, Next::At)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn complete_periods_all_frequencies() {
+    use chrono::TimeDelta;
+    let seed = at(2025, 1, 1);
+    let mut r = Rule::new(Secondly);
+    r.interval = 5;
+    r.seconds = vec![0, 10, 35];
+    check(
+        r,
+        seed,
+        seed + TimeDelta::minutes(2),
+        "FREQ=SECONDLY;INTERVAL=5;BYSECOND=0,10,35",
+    );
+
+    let mut r = Rule::new(Minutely);
+    r.minutes = vec![0, 3, 7];
+    r.seconds = vec![40, 0, 20];
+    r.positions = vec![-1, 1];
+    check(
+        r,
+        seed,
+        seed + TimeDelta::minutes(7),
+        "FREQ=MINUTELY;BYMINUTE=0,3,7;BYSECOND=40,0,20;BYSETPOS=-1,1",
+    );
+
+    let mut r = Rule::new(Hourly);
+    r.hours = vec![9, 13];
+    r.minutes = vec![15, 0];
+    r.seconds = vec![0, 59];
+    check(
+        r,
+        seed,
+        seed + TimeDelta::days(2),
+        "FREQ=HOURLY;BYHOUR=9,13;BYMINUTE=15,0;BYSECOND=0,59",
+    );
+
+    let mut r = Rule::new(Daily);
+    r.weekdays = vec![(0, 2), (0, 4)];
+    r.hours = vec![9, 15];
+    check(
+        r,
+        seed,
+        seed + TimeDelta::days(14),
+        "FREQ=DAILY;BYDAY=WE,FR;BYHOUR=9,15",
+    );
+
+    let mut r = Rule::new(Weekly);
+    r.wkst = 6;
+    r.weekdays = vec![(0, 0), (0, 2), (0, 4)];
+    r.positions = vec![2, -1];
+    check(
+        r,
+        seed,
+        seed + TimeDelta::days(28),
+        "FREQ=WEEKLY;WKST=SU;BYDAY=MO,WE,FR;BYSETPOS=2,-1",
+    );
+
+    let mut r = Rule::new(Monthly);
+    r.weekdays = vec![(-1, 4)];
+    r.month_days = vec![-1, -2, -3, -4, -5, -6, -7];
+    check(
+        r,
+        at(2025, 1, 31),
+        at(2026, 1, 31),
+        "FREQ=MONTHLY;BYDAY=-1FR;BYMONTHDAY=-1,-2,-3,-4,-5,-6,-7",
+    );
+
+    let mut r = Rule::new(Yearly);
+    r.months = vec![1, 12];
+    r.year_days = vec![1, -1];
+    r.weeks = vec![1, -1];
+    check(
+        r,
+        seed,
+        at(2035, 1, 1),
+        "FREQ=YEARLY;BYMONTH=1,12;BYYEARDAY=1,-1;BYWEEKNO=1,-1",
+    );
+}

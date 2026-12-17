@@ -30,6 +30,16 @@ It checks 105 UTC rules with 20 occurrences each. CI runs Rust properties
 with automatic shrinking and replay. To repeat an exploratory run, set
 PROPTEST_RNG_SEED to a fixed unsigned integer before invoking Cargo.
 
+[enumeration.rs](../design/enumeration.rs) expands typed rules in small
+calendar periods using Chrono and ordinary vectors. It enumerates dates
+and field domains before selecting positions. It clips at DTSTART and
+the inclusive civil horizon only after positioning. A period limit error
+means the reference result is incomplete. [reference.rs](../design/reference.rs)
+compares synchronized UTC fixtures across all seven frequencies with
+public range, continuation, membership and successor queries. These tests
+use bounded dates and small products. They do not validate parsing,
+timezone resolution, error precedence or all legal selector combinations.
+
 [model.rs](../design/model.rs) generates complete UTC result sets from a
 12-byte input using Chrono dates. It advances weeks, months and years,
 handles last weekdays, count or inclusive end, additional dates, exclusions
