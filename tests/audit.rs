@@ -346,3 +346,58 @@ fn fold_pages_keep_the_earliest_distinct_hits_and_exact_cursor() {
         }
     }
 }
+
+#[test]
+fn budget_charges_distinct_additions_empty_period_and_lookahead() {
+    let s = Schedule::parse(
+        "DTSTART:20250131T090000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=31;BYHOUR=9,17;COUNT=4\n\
+         RDATE:20250401T000000Z,20250401T000000Z\nEXDATE:20250131T170000Z",
+    )
+    .unwrap();
+    let plan = s.compile().unwrap();
+    let window = t("20250101T000000Z")..t("20250501T000000Z");
+    // One distinct RDATE, two January candidates (one excluded), one
+    // empty February, then two March candidates displacing the RDATE.
+    let expected = Page {
+        items: vec![t("20250131T090000Z"), t("20250331T090000Z")],
+        more: Some(t("20250331T090000Z")),
+    };
+    for work in 0..=8 {
+        let got = plan.between(window.clone(), Limits { work, items: 2 });
+        if work < 6 {
+            assert_eq!(got, Err(Error::BudgetExceeded), "work={work}");
+        } else {
+            assert_eq!(got.unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn charged_candidate_precedes_dst_error() {
+    let changes = [Transition {
+        at: instant(0),
+        offset: 1800,
+    }];
+    let zone = Zone::new("Test", "1", 0, &changes).unwrap();
+    let schedule = Schedule::parse(
+        "DTSTART;TZID=Test:19691231T234500\nRRULE:FREQ=MINUTELY;INTERVAL=15;COUNT=3",
+    )
+    .unwrap();
+    let plan = schedule
+        .compile_in(
+            zone,
+            Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Both,
+            },
+        )
+        .unwrap();
+    for work in 0..=4 {
+        let error = if work < 2 {
+            Error::BudgetExceeded
+        } else {
+            Error::MissingTime
+        };
+        assert_eq!(plan.next(instant(-900), work), Err(error));
+    }
+}

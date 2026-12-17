@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles twenty-five core modules with
+The [Rust audit](../design/proof_audit.rs) compiles twenty-six core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-173 named theorems and their dependencies through leanexport to con-ron
+179 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -96,6 +96,15 @@ pages and continuation from a returned cursor. The Rust property compares
 all four operations with full inverse-clock enumeration across a single
 gap or overlap under LITERAL_CLOCK. Successful finite resolution is still
 assumed. Query errors, work limits and correspondence remain separate.
+
+[Work](../formal/Work.lean) models a finite trace of charges, including
+empty periods and one charge for each distinct eligible addition read.
+The model proves the threshold for a first policy failure, stability
+under increased budget for a fixed trace, and absence of partial results
+on insufficient work. Given successful batches flattening to the full
+filtered grouped scan, the budgeted result agrees with Query at the exact
+threshold and above. Producing these traces from the Rust loop, including
+its early cutoff, and bounding the cost of each charge remain open.
 
 ## What we assume from dependencies
 
