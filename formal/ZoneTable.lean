@@ -1,4 +1,5 @@
 import Resolution
+import Clock
 
 namespace Occura.ZoneTable
 
@@ -346,5 +347,106 @@ theorem diagnosis_pairs (identity : Bool) (a : Int) (cs : List Change)
       fun c mem => by have := vc c mem; unfold valid at this; omega⟩
   unfold diagnosis
   rw [ite_eq_right (by omega),ite_eq_right (by simp [named]),ite_eq_right (by omega)]
+
+/-- Table lookup after partition_point, with the selected policy applied. -/
+def lookup (g : Resolution.Gap) (f : Resolution.Fold) (l a : Int)
+    (cs : List Change) (i : Nat) : Resolution.Result :=
+  let old := previous a cs i
+  match cs[i]? with
+  | none => .ok [l-old]
+  | some c => Resolution.resolve g f c.atUtc old c.offset l
+
+theorem lookup_project (g : Resolution.Gap) (f : Resolution.Fold) (l a : Int)
+    (cs : List Change) (i : Nat) (h : partition cs l i) :
+    lookup g f l a cs i = project g f l a cs := by
+  induction cs generalizing a i with
+  | nil =>
+    have : i = 0 := Nat.eq_zero_of_le_zero h.1
+    subst i
+    rfl
+  | cons c cs ih =>
+    cases i with
+    | zero =>
+      have late := mt (h.2 0 c rfl).mpr (Nat.lt_irrefl 0)
+      rw [project,ite_eq_right late]
+      rfl
+    | succ i =>
+      obtain ⟨early,rest⟩ := partition_tail c cs l i h
+      rw [project,ite_eq_left early,← ih _ i rest]
+      have prev : previous a (c::cs) (i+1) = previous c.offset cs i := by
+        cases i with
+        | zero => rfl
+        | succ j =>
+          obtain ⟨d,hd,_⟩ := predecessor cs l j rest
+          simp [previous,hd]
+      simp only [lookup,prev,List.getElem?_cons_succ]
+
+def images (a : Int) (cs : List Change) (idx : Int → Nat) (l : Int) :=
+  match lookup .skip .both l a cs (idx l) with
+  | .ok hits => hits
+  | .error _ => []
+
+theorem lookup_literal (a : Int) (cs : List Change) (idx : Int → Nat) (l : Int) :
+    lookup .skip .both l a cs (idx l) = .ok (images a cs idx l) := by
+  unfold images lookup
+  dsimp only
+  cases cs[idx l]? with
+  | none => rfl
+  | some c => simp only [Resolution.literal_total]
+
+theorem images_exact (a u : Int) (cs : List Change) (idx : Int → Nat)
+    (ok : accepted true a cs) (splitAt : ∀ l, partition cs l (idx l)) (ls : List Int) :
+    u ∈ ls.flatMap (images a cs idx) ↔ u + offset u a cs ∈ ls := by
+  obtain ⟨va,vc,sep,_⟩ := accepted_bounds _ _ _ ok
+  have one (l : Int) : u ∈ images a cs idx l ↔ u + offset u a cs = l := by
+    rw [← literal l u a cs va vc sep, ← lookup_project _ _ _ _ _ _ (splitAt l),
+      lookup_literal]
+    simp
+  simp [List.mem_flatMap, one]
+
+/-- Compilation observes *every* explicit image, even those excluded
+    later. Under literal resolution the only possible projection error
+    after zone validation is an image outside the civil domain. -/
+def compileExplicit (a : Int) (cs : List Change) (idx : Int → Nat)
+    (inc exc : List Int) : Except Resolution.Error (List Int × List Int) :=
+  let yes := inc.flatMap (images a cs idx)
+  let no := exc.flatMap (images a cs idx)
+  if (no ++ yes).all (fun u => decide (0 ≤ u ∧ u < 315537897600)) then .ok (yes,no)
+  else .error .outOfRange
+
+theorem compile_failure (a : Int) (cs : List Change) (idx : Int → Nat)
+    (ok : accepted true a cs) (splitAt : ∀ l, partition cs l (idx l)) (inc exc : List Int) :
+    compileExplicit a cs idx inc exc = .error .outOfRange ↔
+      ∃ u, (u + offset u a cs ∈ exc ∨ u + offset u a cs ∈ inc) ∧ ¬ Clock.domain u := by
+  unfold compileExplicit
+  dsimp only
+  have civil (u : Int) : Clock.domain u ↔ 0 ≤ u ∧ u < 315537897600 := by rfl
+  split
+  · rename_i h
+    simp only [List.all_eq_true, List.mem_append, images_exact _ _ _ _ ok splitAt,
+      decide_eq_true_eq, ← civil] at h
+    grind
+  · rename_i h
+    simp only [List.all_eq_true, List.mem_append, images_exact _ _ _ _ ok splitAt,
+      decide_eq_true_eq, ← civil] at h
+    grind
+
+theorem explicit_query (a cursor : Int) (work : Nat) (cs : List Change) (idx : Int → Nat)
+    (ok : accepted true a cs) (splitAt : ∀ l, partition cs l (idx l))
+    (inc exc yes no : List Int) (compiled : compileExplicit a cs idx inc exc = .ok (yes,no)) :
+    explicitSpec (fun u => Clock.domain u ∧ u + offset u a cs ∈ inc ∧
+      u + offset u a cs ∉ exc) cursor work (explicitNext yes no cursor work) := by
+  have safe := (not_congr (compile_failure a cs idx ok splitAt inc exc)).mp (by simp [compiled])
+  unfold compileExplicit at compiled
+  dsimp only at compiled
+  split at compiled <;> cases compiled
+  have eq : (fun u => Clock.domain u ∧ u + offset u a cs ∈ inc ∧ u + offset u a cs ∉ exc) =
+      (fun u => u ∈ inc.flatMap (images a cs idx) ∧ u ∉ exc.flatMap (images a cs idx)) := by
+    funext u
+    simp only [images_exact _ _ _ _ ok splitAt]
+    apply propext
+    grind
+  rw [eq]
+  exact explicit_correct _ _ _ _
 
 end Occura.ZoneTable

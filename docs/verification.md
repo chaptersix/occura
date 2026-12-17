@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-378 named theorems and their dependencies through leanexport to con-ron
+383 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -363,6 +363,33 @@ Kani verified the outcome and reached all five witnesses.
 It shares the UTC check's array and set assumptions. The Lean formula
 is translated manually. Arbitrary transition tables, general inputs
 and parsing remain outside this check.
+
+### Explicit dates across transition tables
+
+[ZoneTable.lookup_project](../formal/ZoneTable.lean) proves that the
+predecessor offset and the first transition after the one-day search
+key give the recursive projection for every gap and overlap policy.
+It assumes the standard partition contract. The constructor theorems
+supply monotonicity on accepted tables.
+
+For literal-clock resolution, `images_exact` connects that lookup to
+the full piecewise UTC clock for any accepted table. `compile_failure`
+characterizes out-of-range errors before cancellation. An instant
+outside the civil domain mapping to any included or excluded label
+is necessary and sufficient for failure in this model. On success,
+`explicit_query` derives global emptiness, exhaustion, the work threshold
+and the least strict successor from the civil clock predicate. These
+results apply to finite explicit lists without an RRULE and assume
+matching zone identity. They do not cover the IANA adapter, input
+parsing, allocation failure or general Rust correspondence.
+
+The [native test](../tests/audit.rs) walks UTC seconds across three
+changes and compares all 1,728 combinations of DTSTART, RDATE and
+EXDATE drawn from twelve boundary labels. It checks the complete
+range and strict successors at the start and each emitted instant.
+Six civil endpoint cases include an invalid exclusion and cancellation
+of an invalid start. The Rust mapping check below covers the partition
+interface separately.
 
 ### Filtered UTC seconds
 

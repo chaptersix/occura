@@ -1678,3 +1678,99 @@ fn explicit_projection_excludes_instants_across_transitions() {
         Ok(Next::At(t("20240310T073000Z")))
     );
 }
+
+#[test]
+fn literal_explicit_compilation_matches_forward_clock_across_changes() {
+    // Invert by walking UTC seconds, independently of the local search key.
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(172800),
+            offset: -3600,
+        },
+        Transition {
+            at: instant(345600),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "matrix", 0, &changes).unwrap();
+    let labels = [
+        -1, 0, 1799, 1800, 169199, 169200, 174599, 174600, 341999, 342000, 345599, 345600,
+    ];
+    let projected: Vec<_> = (-1..=345600)
+        .filter_map(|u| {
+            let local = u + match u {
+                ..0 => 0,
+                0..172800 => 1800,
+                172800..345600 => -3600,
+                _ => 0,
+            };
+            labels.contains(&local).then_some((instant(u), local))
+        })
+        .collect();
+    for seed in labels {
+        for add in labels {
+            for remove in labels {
+                let input = format!(
+                    "DTSTART;TZID=Test:{}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+                    label(seed),
+                    label(add),
+                    label(remove)
+                );
+                let schedule = Schedule::parse(&input).unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let hits: Vec<_> = projected
+                    .iter()
+                    .filter_map(|&(u, l)| ((l == seed || l == add) && l != remove).then_some(u))
+                    .collect();
+                let before = instant(-2);
+                assert_eq!(
+                    plan.between(before..instant(345601), Limits::default())
+                        .unwrap()
+                        .items,
+                    hits,
+                    "{input}"
+                );
+                for cursor in core::iter::once(before).chain(hits.iter().copied()) {
+                    let next = hits.iter().find(|&&u| u > cursor);
+                    let expected = match next {
+                        Some(&u) => Next::At(u),
+                        None if hits.is_empty() => Next::KnownEmpty,
+                        None => Next::Exhausted,
+                    };
+                    assert_eq!(
+                        plan.next(cursor, usize::from(next.is_some())),
+                        Ok(expected),
+                        "{input}"
+                    );
+                    if next.is_some() {
+                        assert_eq!(plan.next(cursor, 0), Err(Error::BudgetExceeded));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn literal_compilation_rejects_out_of_range_even_when_cancelled() {
+    for (edge, offset) in [("00010101T000000", 1), ("99991231T235959", -1)] {
+        let zone = Zone::new("Test", "edge", offset, &[]).unwrap();
+        let safe = "DTSTART;TZID=Test:19700101T000000";
+        for source in [
+            format!("{safe}\nEXDATE;TZID=Test:{edge}"),
+            format!("{safe}\nRDATE;TZID=Test:{edge}"),
+            format!("DTSTART;TZID=Test:{edge}\nEXDATE;TZID=Test:{edge}"),
+        ] {
+            let schedule = Schedule::parse(&source).unwrap();
+            assert_eq!(
+                schedule.compile_in(zone, LITERAL_CLOCK).unwrap_err(),
+                Error::OutOfRange,
+                "{source}"
+            );
+        }
+    }
+}
