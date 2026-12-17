@@ -43,6 +43,7 @@ pub enum Basis {
 /// Preserves the source separately from validated selectors. An empty
 /// fragment is Occura's explicit empty set.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct Schedule {
     source: String,
     basis: Basis,

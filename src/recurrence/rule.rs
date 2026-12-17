@@ -37,6 +37,7 @@ enum Part {
 
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
 #[derive(Debug, Clone)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct RRule {
     original: String,
     date_clocks_ignored: bool,
@@ -437,6 +438,7 @@ fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub(super) enum Until {
     Utc(Instant),
     Floating(i64),

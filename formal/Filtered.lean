@@ -18,6 +18,39 @@ def oracle (count : Nat) (exclude add : Bool) (w : Nat) : Outcome :=
   else if add then .done [3]
   else .done []
 
+/-- Occura checks the anchor against the first selected period before
+    applying explicit inclusions or exclusions. The filtered fixture uses
+    second zero as its valid seed and second one as its negative case. -/
+theorem synchronized (seed : Int) (low : 0 ≤ seed) (high : seed < 60) :
+    seed ∈ select [] (Candidates.period selectors seed 1 0) ↔ seed = 0 ∨ seed = 2 := by
+  have b : bounds selectors seed 1 0 = (seed,seed+1) := by
+    unfold bounds
+    cases Civil.civil (seed / 86400) with
+    | mk y date =>
+      obtain ⟨m,d⟩ := date
+      simp [selectors,Ranked.simple]
+  have accept : accepts selectors seed seed ↔ seed = 0 ∨ seed = 2 := by
+    unfold accepts dates
+    cases Civil.civil (seed / 86400) with
+    | mk y date =>
+      obtain ⟨m,d⟩ := date
+      simp [selectors,Ranked.simple,field,signed,byDay,inheritDay]
+      omega
+  rw [Candidates.period,b]
+  have size : seed+1-seed = 1 := by omega
+  have yes : seed < 315537897600 := by omega
+  by_cases h : seed = 0 ∨ seed = 2
+  · have hit : Candidates.slots selectors seed seed (seed+1) = [seed] := by
+      simp [Candidates.slots,size]
+      simp [low,yes,accept.mpr h]
+    rw [hit]
+    exact iff_of_true (by change seed ∈ [seed]; simp) h
+  · have miss : Candidates.slots selectors seed seed (seed+1) = [] := by
+      simp [Candidates.slots,size]
+      simp [mt accept.mp h]
+    rw [miss]
+    exact iff_of_false (by change seed ∉ ([] : List Int); simp) h
+
 theorem first_periods (i : Nat) (small : i < 3) :
     Candidates.period selectors 0 1 i = if i = 1 then [] else [(i:Int)] := by
   have b : bounds selectors 0 1 i = ((i:Int),(i:Int)+1) := by

@@ -2487,3 +2487,29 @@ fn floating_first_day_checks_every_affected_second() {
         }
     }
 }
+
+#[test]
+fn explicit_dates_do_not_repair_a_filtered_start() {
+    for second in 0..60 {
+        let start = format!("00010101T0000{second:02}Z");
+        for count in [1, 2] {
+            for exclusion in ["", "\nEXDATE:00010101T000002Z"] {
+                for addition in ["", "\nRDATE:00010101T000003Z", &format!("\nRDATE:{start}")] {
+                    let source = format!(
+                        "DTSTART:{start}\nRRULE:FREQ=SECONDLY;COUNT={count};BYSECOND=2,0{exclusion}{addition}"
+                    );
+                    let parsed = Schedule::parse(&source);
+                    if matches!(second, 0 | 2) {
+                        parsed.unwrap().compile().unwrap();
+                    } else {
+                        assert_eq!(
+                            parsed.unwrap_err(),
+                            Error::Invalid("DTSTART does not match rule"),
+                            "{source}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

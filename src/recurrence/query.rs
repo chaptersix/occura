@@ -367,6 +367,19 @@ mod contracts {
 #[kani::stub(date, first_day)]
 #[kani::unwind(5)]
 fn collector_filtered() {
+    filtered_case::<false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn compile_filtered() {
+    filtered_case::<true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn filtered_case<const COMPILE: bool>() {
     use super::{rule::Freq, RRule};
     let count = if kani::any() { 1 } else { 2 };
     let exclude: bool = kani::any();
@@ -378,8 +391,24 @@ fn collector_filtered() {
     let s = Schedule {
         start: Some(0),
         rule: Some(r),
+        additions: if add { alloc::vec![3] } else { Vec::new() },
+        exceptions: if exclude { alloc::vec![2] } else { Vec::new() },
         ..Schedule::default()
     };
+    if COMPILE {
+        let mut checked = s.clone();
+        let invalid: bool = kani::any();
+        if invalid {
+            checked.start = Some(1);
+            let rejected = matches!(checked.validate(), Err(Error::Invalid(_)));
+            assert!(rejected);
+            kani::cover!(rejected && add && exclude, "unsynchronized start");
+            return;
+        }
+        let valid = checked.validate().is_ok();
+        assert!(valid);
+        assert!(checked == s);
+    }
     let mut removed = BTreeSet::new();
     let mut extra = BTreeSet::new();
     if exclude {
@@ -395,6 +424,23 @@ fn collector_filtered() {
         extra,
         removed,
     };
+    if COMPILE {
+        let Plan {
+            schedule,
+            zone,
+            policy,
+            extra,
+            removed,
+        } = s.compile().unwrap();
+        assert!(core::ptr::eq(schedule, plan.schedule));
+        assert!(zone.is_none() && plan.zone.is_none());
+        assert!(policy == plan.policy);
+        assert!(extra == plan.extra);
+        assert!(removed == plan.removed);
+        kani::cover!(add && exclude && count == 2, "filtered both sets");
+        kani::cover!(!add && !exclude && count == 1, "filtered empty sets");
+        return;
+    }
     use super::filtered_oracle::{decision, Decision};
     let expected = match decision(count, exclude, add, work.min(4)) {
         Decision::Budget => Err(Error::BudgetExceeded),

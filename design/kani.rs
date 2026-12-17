@@ -517,6 +517,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 "secondly_product"
                     | "subday_product"
                     | "collector_filtered"
+                    | "compile_filtered"
                     | "civil_product"
                     | "civil_compile"
             ) {
@@ -525,6 +526,12 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 &["--arrays-uf-always", "--object-bits", "9"][..]
             },
         )
+        // Equality of singleton i64 date lists can compare eight bytes.
+        .args(if harness == "compile_filtered" {
+            &["--unwindset", "memcmp.0:9"][..]
+        } else {
+            &[][..]
+        })
         .output()
         .expect("run cargo kani");
     verify(run, checks);
@@ -635,6 +642,29 @@ fn civil_compile() {
             ("removed == plan.removed", "SUCCESS"),
             ("fold plan", "SATISFIED"),
             ("gap plan", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn compile_filtered() {
+    check(
+        "occura_small_set",
+        "stubbing",
+        "compile_filtered",
+        &[
+            ("assertion failed: rejected", "SUCCESS"),
+            ("assertion failed: valid", "SUCCESS"),
+            ("checked == s", "SUCCESS"),
+            ("unsynchronized start", "SATISFIED"),
+            ("plan.schedule", "SUCCESS"),
+            ("zone.is_none() && plan.zone.is_none()", "SUCCESS"),
+            ("policy == plan.policy", "SUCCESS"),
+            ("extra == plan.extra", "SUCCESS"),
+            ("removed == plan.removed", "SUCCESS"),
+            ("filtered both sets", "SATISFIED"),
+            ("filtered empty sets", "SATISFIED"),
         ],
     );
 }

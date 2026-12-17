@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 44 core modules and two generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-426 core theorems, 165 generated theorems and their dependencies through
+427 core theorems, 165 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -419,15 +419,22 @@ Run the [integrated Rust harness](../src/recurrence/query.rs)
 with Kani 0.68.0.
 
 ```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani compile_filtered -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani collector_filtered -- --ignored
 ```
 
-The check starts with an already compiled UTC plan and runs strict next in
-the library crate. Period generation, date filtering, candidate iteration
-and work charging use production code. The Kani configuration replaces
+The checks share a structured schedule and a reference plan.
+`compile_filtered` verifies that schedule validation preserves the
+valid input and rejects a seed at second one. For valid inputs it
+compares every field returned by `compile()` against the reference plan.
+`collector_filtered` runs strict next from that plan in a separate check.
+Period generation, date filtering, candidate iteration and work charging
+use production code. The Kani configuration replaces
 BTreeSet with the [two-entry set model](../src/recurrence/query_set.rs)
-used by the standalone checks. Insertion asserts capacity. The harness
-supplies the explicit sets. The date stub asserts every lookup
+used by the standalone checks. Insertion asserts capacity.
+The compiler check allows nine loop iterations for the byte comparison
+of singleton 64-bit date lists. Unwinding assertions remain enabled.
+The date stub asserts every lookup
 is day zero and returns January 1 of year 1. The set model, that date
 identity, Kani translation and solver are trusted.
 
@@ -438,8 +445,9 @@ strict next after the seed must match a closed formula. COUNT one
 requires just the seed visit. COUNT two requires three visits, including
 the rejected middle second. An addition costs one more unit regardless
 of whether it wins. The excluded second still consumes COUNT. Kani
-verified the equality and reached all five witnesses. Including real
-BTreeSet operations or plan construction proved expensive. Those
+verified the query equality and reached all five query witnesses. Earlier
+combined attempts with real BTreeSet operations or plan construction
+proved expensive. Those
 runs were stopped without a verdict.
 
 The [native matrix](../tests/audit.rs) parses unsorted selectors and
@@ -460,9 +468,14 @@ It generates 40 Lean theorems covering two counts, both inclusion and
 exclusion choices, and five work classes. Only the oracle input is
 capped at four. Lean checks the last class for every budget of four or
 more. The Rust generator, interpretation of result variants and consistent
-oracle execution between the host and Kani remain trusted. The checks
-start with a supplied plan. Parsing, plan construction and general
-selector combinations remain open.
+oracle execution between the host and Kani remain trusted.
+Parsing and general selector combinations remain open.
+
+`Filtered.synchronized` proves that only starts at seconds zero and two
+match this rule in the first minute. Occura rejects unsynchronized starts
+under its [RFC profile](rfc5545.md). The native parser test covers all
+60 seconds with both counts, two exclusion choices and three addition
+choices, including an explicit addition at the proposed start.
 
 ### Floating SECONDLY from compilation to next
 
