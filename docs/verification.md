@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 64 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 65 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-599 core theorems, 901 generated theorems and their dependencies through
+607 core theorems, 901 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -743,6 +743,33 @@ and positions ±1 through ±15, including out-of-range positions.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties weekly_start_positions
+```
+
+#### Parsed rules and finite evaluation
+
+[ParsedEvaluation](../formal/ParsedEvaluation.lean) derives the three
+clock ranges from successful decoding and DATE erasure. Enumeration of
+the finite clock domains gives sorted unique axes with the original
+membership. For every nonnegative start and successful preparation,
+indexed expansion equals the civil-second reference for every finite
+number of periods, preserving signed positions, bounds and set operations.
+
+For a synchronized rule and a seed in the supported era, expansion at or
+beyond the frequency-specific [civil horizon](../formal/Horizon.lean)
+gives a stable result. The model proves strict ordering, matches, strict
+next or exhaustion and page equality at that horizon. This mathematical
+bound can be impractical to scan. The context supplies successful local
+resolution and already resolved additions and exclusions. The theorem
+does not establish zone lookup, error or budget behavior, shorter search
+horizons or correspondence to compiled Rust.
+
+The native test checks six equivalent COUNT and inclusive UNTIL cutoffs
+with duplicate clocks, signed BYSETPOS, exclusions and additions outside
+the rule bound. It compares point queries and resumed pages of sizes 1–3
+with explicit expected instants.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test properties parsed_position_queries
 ```
 
 ### Explicit zoned dates without a rule

@@ -830,3 +830,67 @@ fn weekly_start_positions() {
         }
     }
 }
+
+#[test]
+fn parsed_position_queries() {
+    // The eight daily slots are 08/18 × 00/30 × 00/59. The seed is
+    // second in the complete period. Positions 2 and -2 select two hits.
+    let instant = |t| Instant::from_unix(t).unwrap();
+    let hits = [28859, 66600, 115259, 153000, 201659, 239400];
+    let extras = [28859, 43200, 43200, 259200];
+    let exclusions = [28859, 115259];
+    let window = instant(0)..instant(345600);
+    for (i, &last) in hits.iter().enumerate() {
+        let day = i / 2 + 1;
+        let clock = if i % 2 == 0 { "080059" } else { "183000" };
+        for bound in [
+            format!("COUNT={}", i + 1),
+            format!("UNTIL=197001{day:02}T{clock}Z"),
+        ] {
+            let text = format!("DTSTART:19700101T080059Z\nRRULE:FREQ=DAILY;BYHOUR=18,8,8;BYMINUTE=30,0;BYSECOND=59,0,59;BYSETPOS=-2,2,2;{bound}\nRDATE:19700101T080059Z,19700101T120000Z,19700101T120000Z,19700104T000000Z\nEXDATE:19700101T080059Z,19700102T080059Z");
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            let expected: Vec<_> = hits[..=i]
+                .iter()
+                .copied()
+                .chain(extras)
+                .filter(|x| !exclusions.contains(x))
+                .map(instant)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            for t in hits
+                .into_iter()
+                .chain(extras)
+                .chain([0, last - 1, last + 1])
+            {
+                let cursor = instant(t);
+                assert_eq!(
+                    plan.matches(cursor, 10000).unwrap(),
+                    expected.contains(&cursor),
+                    "{text}"
+                );
+                let next = expected
+                    .iter()
+                    .copied()
+                    .find(|x| *x > cursor)
+                    .map_or(Next::Exhausted, Next::At);
+                assert_eq!(plan.next(cursor, 10000).unwrap(), next, "{text}");
+            }
+            for items in 1..=3 {
+                let limits = Limits { items, work: 10000 };
+                let mut page = plan.between(window.clone(), limits).unwrap();
+                let mut seen = Vec::new();
+                loop {
+                    seen.extend(page.items);
+                    assert!(expected.starts_with(&seen), "{text}");
+                    let Some(cursor) = page.more else { break };
+                    assert_eq!(seen.last(), Some(&cursor));
+                    page = plan.resume(window.clone(), cursor, limits).unwrap();
+                    assert!(!page.items.is_empty());
+                }
+                assert_eq!(seen, expected, "{text}");
+            }
+        }
+    }
+}
