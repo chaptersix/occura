@@ -3342,3 +3342,134 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
         }
     }
 }
+
+#[test]
+fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
+    let fold = 3 * 86400;
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(fold),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "explicit", 0, &changes).unwrap();
+    let start = label(900);
+    let repeat = label(fold + 900);
+    for remove_start in [false, true] {
+        for remove_repeat in [false, true] {
+            let mut source =
+                format!("DTSTART;TZID=Test:{start}\nRDATE;TZID=Test:{repeat},{repeat}");
+            if remove_start {
+                source.push_str(&format!("\nEXDATE;TZID=Test:{start}"));
+            }
+            if remove_repeat {
+                source.push_str(&format!("\nEXDATE;TZID=Test:{repeat}"));
+            }
+            let schedule = Schedule::parse(&source).unwrap();
+            for gap in [
+                Gap::Skip,
+                Gap::ShiftForward,
+                Gap::ShiftBackward,
+                Gap::Transition,
+                Gap::Error,
+            ] {
+                for overlap in [
+                    Overlap::Earlier,
+                    Overlap::Later,
+                    Overlap::Both,
+                    Overlap::Skip,
+                    Overlap::Error,
+                ] {
+                    let policy = Policy { gap, overlap };
+                    let plan = schedule.compile_in(zone, policy);
+                    // An excluded start is resolved first. Otherwise the repeated
+                    // addition is resolved before the missing start.
+                    if remove_start && gap == Gap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::MissingTime);
+                        continue;
+                    }
+                    if overlap == Overlap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::RepeatedTime);
+                        continue;
+                    }
+                    if gap == Gap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::MissingTime);
+                        continue;
+                    }
+                    let plan = plan.unwrap();
+                    let mut hits = vec![];
+                    if !remove_start {
+                        hits.extend(oracle(900, 0, 1800, policy).into_iter().map(instant));
+                    }
+                    if !remove_repeat {
+                        hits.extend(
+                            oracle(900, 1800, 0, policy)
+                                .into_iter()
+                                .map(|u| instant(fold + u)),
+                        );
+                    }
+                    for t in [-901, -900, 0, 900, fold - 900, fold + 900].map(instant) {
+                        let next = hits.iter().copied().find(|&x| x > t);
+                        let answer = next.map_or(
+                            if hits.is_empty() {
+                                Next::KnownEmpty
+                            } else {
+                                Next::Exhausted
+                            },
+                            Next::At,
+                        );
+                        assert_eq!(plan.next(t, 1).as_ref(), Ok(&answer));
+                        assert_eq!(
+                            plan.next(t, 0),
+                            if next.is_some() {
+                                Err(Error::BudgetExceeded)
+                            } else {
+                                Ok(answer)
+                            }
+                        );
+                        assert_eq!(plan.matches(t, 1), Ok(hits.contains(&t)));
+                        assert_eq!(
+                            plan.matches(t, 0),
+                            if hits.contains(&t) {
+                                Err(Error::BudgetExceeded)
+                            } else {
+                                Ok(false)
+                            }
+                        );
+                    }
+                    let window = instant(-901)..instant(fold + 901);
+                    let mut remaining = hits.as_slice();
+                    let mut cursor = None;
+                    loop {
+                        let get = |work| {
+                            let limits = Limits { items: 1, work };
+                            match cursor {
+                                None => plan.between(window.clone(), limits),
+                                Some(t) => plan.resume(window.clone(), t, limits),
+                            }
+                        };
+                        let cost = remaining.len().min(2);
+                        if cost > 0 {
+                            assert_eq!(get(cost - 1), Err(Error::BudgetExceeded));
+                        }
+                        let page = get(cost).unwrap();
+                        assert_eq!(page.items, &remaining[..remaining.len().min(1)]);
+                        assert_eq!(
+                            page.more,
+                            remaining.first().copied().filter(|_| remaining.len() > 1)
+                        );
+                        if page.more.is_none() {
+                            break;
+                        }
+                        cursor = page.more;
+                        remaining = &remaining[1..];
+                    }
+                }
+            }
+        }
+    }
+}

@@ -31,9 +31,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 50 core modules and three generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 51 core modules and three generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-480 core theorems, 685 generated theorems and their dependencies through
+485 core theorems, 685 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -320,6 +320,28 @@ Parsing, compilation, general period generation, longer streams, general zones,
 general page conversion and the translation of the mathematical specification
 into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
 exercises 2,000 queries with parsed SECONDLY rules and real collections.
+
+### Explicit zoned dates without a rule
+
+[ZonedExplicit](../formal/ZonedExplicit.lean) starts with local EXDATE,
+RDATE and optional DTSTART labels. For every accepted zone table and
+correct partition index, compilation returns the first projection error
+in that order or the sorted set of included instants minus the excluded
+instants. The result covers all modeled gap and overlap policies. The
+optional start also permits a globally empty input at the model layer.
+The text parser requires DTSTART for nonempty fragments.
+
+On success, `successor` characterizes the unique next outcome, including
+KnownEmpty after complete cancellation and Exhausted after the last hit.
+`membership` proves a miss costs no work and a hit costs one unit.
+`pages` proves exact reconstruction when the request sequence has enough
+funded capacity, accounting for lookahead and retries.
+
+The [native matrix](../tests/audit.rs) combines a gap start and a duplicated
+fold addition with all four exclusion choices and 25 policy pairs. It
+checks error precedence, strict next, membership and one-item pagination
+with exact and insufficient budgets. These 100 cases exercise the public
+Rust API. The general theorems concern the model.
 
 ### Explicit UTC dates without a rule
 

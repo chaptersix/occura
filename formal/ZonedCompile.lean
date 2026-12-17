@@ -37,8 +37,8 @@ def indexed (z : Zone) (l : Int) :=
 def scanned (z : Zone) (l : Int) :=
   checked (localScan z.gap z.fold l z.initial z.changes)
 
-theorem resolution (s : Input) (ok : ValidInput s) : indexed s.zone = scanned s.zone := by
-  obtain ⟨_,_,_,valid,part⟩ := ok
+theorem resolution (z : Zone) (valid : accepted true z.initial z.changes)
+    (part : ∀ l, partition z.changes l (z.index l)) : indexed z = scanned z := by
   obtain ⟨a,cs,sp,_⟩ := accepted_bounds _ _ _ valid
   funext l
   unfold indexed scanned
@@ -68,24 +68,24 @@ def firstProblem (z : Zone) : List Int → Option Problem
     | .error e => some e
     | .ok _ => firstProblem z xs
 
-theorem collected (s : Input) (ok : ValidInput s) (ls : List Int) :
-    gather s.zone ls = match firstProblem s.zone ls with
+theorem collected (z : Zone) (eqLookup : indexed z = scanned z) (ls : List Int) :
+    gather z ls = match firstProblem z ls with
       | some e => .error e
-      | none => .ok (ls.flatMap (imagesFor s.zone)) := by
+      | none => .ok (ls.flatMap (imagesFor z)) := by
   induction ls with
   | nil => rfl
   | cons x xs ih =>
-    rw [gather,resolution s ok,firstProblem,ih]
-    cases h : scanned s.zone x with
+    rw [gather,eqLookup,firstProblem,ih]
+    cases h : scanned z x with
     | error e => rfl
     | ok ys =>
-      have eq : imagesFor s.zone x = ys := by
+      have eq : imagesFor z x = ys := by
         unfold scanned checked at h
         unfold imagesFor policyImages
         split at h
         · contradiction
         · split at h <;> simp_all
-      cases firstProblem s.zone xs <;> simp [eq]
+      cases firstProblem z xs <;> simp [eq]
 
 def startProblem : Bound → List Int → Option Problem
   | .utc last, t :: _ => if last < t then some .untilBeforeStart else none
@@ -121,7 +121,8 @@ theorem compilation (s : Input) (ok : ValidInput s) :
     compile s = match diagnosis s with
       | some e => .error e
       | none => .ok (expectedPlan s) := by
-  rw [compile,collected s ok,collected s ok,resolution s ok,diagnosis,append,append,firstProblem]
+  have eqLookup := resolution s.zone ok.2.2.2.1 ok.2.2.2.2
+  rw [compile,collected _ eqLookup,collected _ eqLookup,eqLookup,diagnosis,append,append,firstProblem]
   cases firstProblem s.zone s.exclusions <;> cases firstProblem s.zone s.additions <;>
     simp [Option.or]
   cases h : scanned s.zone s.seed with
