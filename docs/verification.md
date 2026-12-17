@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles seventeen core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-118 named theorems and their dependencies through leanexport to con-ron
+122 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -57,6 +57,15 @@ profile and data versions. Keep the following obligations separate.
   changes alter blocks, locals or calls. Keep those details out of the
   reference definitions. A semantic change to a profile requires a
   separate review of its mathematical contract.
+
+For an unfiltered fixed grid without a zone, grid_prefix shows that
+the indices strictly below the computed rank are exactly those before
+the query lower bound. grid_remaining checks COUNT exhaustion on an
+unbounded grid. grid_window includes a finite upper bound, and grid_bounds
+checks signed arithmetic for the initial seek within the civil horizon.
+These statements concern rule candidates before exclusions or additions.
+The Rust fast path still needs a proof that each period supplies one such
+candidate, that the call satisfies the bounds and that its MIR agrees.
 
 For a counted seek, skip_counted proves that a prefix with no observed
 hits can be replaced by its exact count of nonempty resolved groups.

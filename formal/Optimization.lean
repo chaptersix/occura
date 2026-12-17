@@ -77,4 +77,68 @@ theorem seek_results (past future : List (List Int)) (limit used : Nat)
   · simp [keep,show ¬cursor < t by omega]
   · simp [keep,removed]
 
+/-- First candidate at or after the inclusive query lower bound on a
+    fixed grid with no filters or zone. Index zero is DTSTART. -/
+def firstIndex (seed lower stride : Int) :=
+  (max (lower - seed) 0 + stride - 1) / stride
+
+/-- Exactly the indices below the seek rank have already consumed COUNT.
+    This includes windows starting before DTSTART or exactly on a hit. -/
+theorem grid_prefix (seed lower stride i : Int) (step : 0 < stride) (hi : 0 ≤ i) :
+    i < firstIndex seed lower stride ↔ seed + i * stride < lower := by
+  have h := Int.mul_nonneg hi (Int.le_of_lt step)
+  rw [firstIndex, ← Int.add_one_le_iff, Int.le_ediv_iff_mul_le step, Int.add_mul, Int.one_mul]
+  omega
+
+/-- In the unbounded mathematical grid, a counted rule has a remaining
+    hit iff the computed index is below COUNT. No replay is required. -/
+theorem grid_remaining (seed lower stride count : Int) (step : 0 < stride) :
+    firstIndex seed lower stride < count ↔
+    ∃ i : Int, 0 ≤ i ∧ i < count ∧ lower ≤ seed + i * stride := by
+  have h : 0 ≤ firstIndex seed lower stride := Int.ediv_nonneg (by omega) (by omega)
+  constructor
+  · intro hc
+    refine ⟨_, h, hc, ?_⟩
+    have e := grid_prefix seed lower stride _ step h
+    omega
+  · rintro ⟨i, hi, hc, hl⟩
+    have e := grid_prefix seed lower stride i step hi
+    omega
+
+/-- Test only the seek hit for a finite half-open window. The upper
+    bound may include the civil horizon and the inclusive UNTIL cutoff. -/
+theorem grid_window (seed lower upper stride count : Int) (step : 0 < stride) :
+    let k := firstIndex seed lower stride
+    (k < count ∧ seed + k * stride < upper) ↔
+    ∃ i : Int, 0 ≤ i ∧ i < count ∧ lower ≤ seed + i * stride ∧ seed + i * stride < upper := by
+  intro k
+  have hk : 0 ≤ k := Int.ediv_nonneg (by omega) (by omega)
+  constructor
+  · rintro ⟨hc, hu⟩
+    refine ⟨k, hk, hc, ?_, hu⟩
+    exact Int.le_of_not_gt fun h => (Int.lt_irrefl k) ((grid_prefix seed lower stride k step hk).mpr h)
+  · rintro ⟨i, hi, hc, hl, hu⟩
+    have le : k ≤ i := Int.le_of_not_gt fun h =>
+      (Int.not_lt_of_ge hl) ((grid_prefix seed lower stride i step hi).mp h)
+    have mul := Int.mul_le_mul_of_nonneg_right le (Int.le_of_lt step)
+    omega
+
+/-- Civil ticks through the exclusive horizon and a stride of at most
+    INTERVAL times a week fit the signed seek calculation. -/
+theorem grid_bounds (seed lower stride : Int)
+    (s : 0 ≤ seed ∧ seed < 315537897600) (l : 0 ≤ lower ∧ lower ≤ 315537897600)
+    (d : 0 < stride ∧ stride ≤ 2147483647 * 604800) :
+    let delta := lower - seed
+    let total := max delta 0 + stride
+    let k := firstIndex seed lower stride
+    0 - 9223372036854775808 ≤ delta ∧ delta < 9223372036854775808 ∧ 1 ≤ total ∧ total < 9223372036854775808 ∧
+      0 ≤ k ∧ k ≤ 315537897600 ∧ seed + k * stride < 9223372036854775808 := by
+  intro delta total k
+  have hk : 0 ≤ k := Int.ediv_nonneg (by omega) (by omega)
+  have h : k * stride ≤ total - 1 := (Int.le_ediv_iff_mul_le d.1).mp (Int.le_refl k)
+  have e := grid_prefix seed lower stride 315537897600 d.1 (by decide)
+  have m := Int.mul_le_mul_of_nonneg_left (show 1 ≤ stride by omega) (show (0:Int) ≤ 315537897600 by decide)
+  dsimp [k, total, delta] at *
+  omega
+
 end Occura.Optimization
