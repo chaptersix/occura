@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-406 named theorems and their dependencies through leanexport to con-ron
+409 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -1253,6 +1253,18 @@ identity resolution and a counted observer that hides hits at or above
 the dynamic cutoff. The Rust iterator and machine arithmetic remain open.
 [Public query tests](../tests/audit.rs) check all five frequencies with
 a skipped exclusion, a visible removal and an addition duplicating a hit.
+
+`Ranked.ranked_horizon` connects that grid to the generic period traversal.
+Given the same skipped prefix, remaining quota and initial items, both
+produce identical debit traces and outcomes for every work budget. The
+generic horizon must include the first period whose tick falls outside
+the era. A partial final week can still charge a period visit. The proof
+allows arbitrary observers and a civil cutoff no later than year 10000.
+The Rust edge comparison runs UTC against a fixed zero-offset zone at
+both ends of the era, giving the ordinary traversal one extra unit when
+it must visit the seed. It checks next, matches, between and resume for five
+frequencies, all seven week starts, intervals one and two and budgets
+zero through four.
 
 For a counted seek, skip_counted proves that a prefix with no observed
 hits can be replaced by its exact count of nonempty resolved groups.

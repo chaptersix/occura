@@ -1,4 +1,4 @@
-import BudgetQuery
+import Seek
 
 namespace Occura.Ranked
 open Denotation Debit BudgetQuery Optimization Work
@@ -257,6 +257,83 @@ theorem final_start (f : Frequency) (wk step seed : Int) (i : Nat)
     have mul : (i : Int)*step = step*i := Int.mul_comm _ _
     cases f <;> simp [simple,width,tick,Periods.start,Int.mul_left_comm (i : Int),
       mul,Int.mul_add] at fixed late ⊢ <;> omega
+
+theorem slot_visits (f : Frequency) (wk step : Int) (base : Rule)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (lo : 0 ≤ base.seed) (is : List Nat)
+    (valid : ∀ i ∈ is, i < horizon base.seed (width f * step)) :
+    visits (simple f wk) base step is =
+      slots (fun i => max 0 (bounds (simple f wk) base.seed step i).1)
+        base.seed (width f * step) is := by
+  induction is with
+  | nil => rfl
+  | cons i rest ih =>
+    have positive := Int.mul_pos fixed pos
+    have nonneg := Int.mul_nonneg (show (0:Int) ≤ i by omega) (Int.le_of_lt positive)
+    have inside := (live _ _ positive i).mp (valid i (by simp))
+    have tail := ih (fun j h => valid j (List.mem_cons_of_mem _ h))
+    simp only [visits,slots,List.flatMap_cons,List.map_cons] at tail ⊢
+    rw [tail, positions, singleton f wk base.seed step i fixed ⟨by unfold tick; omega,inside⟩]
+    rfl
+
+/-- Retain the guard of a final partial period even when its tick is out of range. -/
+theorem ranked_visits (f : Frequency) (wk step : Int) (base : Rule)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (lo : 0 ≤ base.seed) (k : Nat) (le : k ≤ horizon base.seed (width f * step)) :
+    let stride := width f * step
+    let n := horizon base.seed stride
+    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
+    let stop := if start n < 315537897600 then n+1 else n
+    Seek.suffix (simple f wk) base step k stop =
+      slots start base.seed stride ((List.range n).drop k) ++ terminal start n := by
+  intro stride n start stop
+  have core := slot_visits f wk step base fixed pos positions lo ((List.range n).drop k)
+    (fun _ h => List.mem_range.mp (List.mem_of_mem_drop h))
+  unfold stop terminal Seek.suffix
+  split
+  · have late := mt (live base.seed _ (Int.mul_pos fixed pos) n).mpr (Nat.lt_irrefl n)
+    have empty : Candidates.period (simple f wk) base.seed step n = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro x hx
+      obtain ⟨rfl,_,h⟩ := (unique _ _ _ _ _ _ fixed).mp hx
+      exact late h
+    rw [List.range_succ,List.drop_append_of_le_length (by simpa using le : k ≤ (List.range n).length)]
+    unfold visits at core ⊢
+    rw [List.flatMap_append,core]
+    simp [empty,positions,select,Periods.enumerate,Debit.period,start,stride]
+  · rw [List.append_nil]
+    exact core
+
+/-- The ordinary period traversal after the same seek has identical debits
+    and outcomes for every budget, even with a longer enumeration horizon. -/
+theorem ranked_horizon (f : Frequency) (wk step : Int) (base : Rule)
+    (fixed : 0 < width f) (pos : 0 < step) (positions : base.positions = [])
+    (lo : 0 ≤ base.seed) (k m : Nat) (le : k ≤ horizon base.seed (width f * step))
+    (more : horizon base.seed (width f * step) < m)
+    (c : Context) (civil : c.civilStop ≤ 315537897600) (quota w : Nat) (init : List Int) :
+    let stride := width f * step
+    let n := horizon base.seed stride
+    let start := fun i => max 0 (bounds (simple f wk) base.seed step i).1
+    let ss := slots start base.seed stride ((List.range n).drop k) ++ terminal start n
+    let ordinary := Seek.suffix (simple f wk) base step k m
+    trace c ordinary quota init = trace c ss quota init ∧
+      preload c ordinary quota init [] w = preload c ss quota init [] w := by
+  intro stride n start ss ordinary
+  let stop := if start n < 315537897600 then n+1 else n
+  change n < m at more
+  have within : stop ≤ m := by unfold stop; split <;> omega
+  have late := mt (live base.seed _ (Int.mul_pos fixed pos) n).mpr (Nat.lt_irrefl n)
+  have final := final_start f wk step base.seed n fixed pos (by omega)
+  have guard : Seek.horizonKey c ≤ start stop := by
+    unfold Seek.horizonKey stop
+    split
+    · unfold start; omega
+    · omega
+  have eq : Seek.suffix (simple f wk) base step k stop = ss :=
+    ranked_visits f wk step base fixed pos positions lo k le
+  rw [← eq]
+  exact ⟨Seek.suffix_trace _ _ _ pos c quota init k stop m within guard,
+    Seek.suffix_preload _ _ _ pos c quota w init k stop m within guard⟩
 
 theorem seek_within (seed stride lower : Int) (pos : 0 < stride)
     (hi : lower ≤ 315537897600) :

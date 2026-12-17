@@ -2111,3 +2111,67 @@ fn distant_period_guard_stops_at_equality_across_frequencies() {
         assert_eq!(query(later, 2).unwrap().items, [target], "{freq}");
     }
 }
+
+#[test]
+fn ranked_count_matches_zero_offset_traversal_at_civil_edges() {
+    let zone = Zone::new("Test", "1", 0, &[]).unwrap();
+    let end = t("99991231T235959Z");
+    for freq in ["SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY"] {
+        for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+            for seed in [t("00010101T000000Z"), t("99991226T090000Z")] {
+                for interval in [1, 2] {
+                    let rule = format!("RRULE:FREQ={freq};WKST={wkst};INTERVAL={interval};COUNT=4");
+                    let utc = Schedule::parse(&format!("DTSTART:{seed}\n{rule}")).unwrap();
+                    let local = Schedule::parse(&format!(
+                        "DTSTART;TZID=Test:{}\n{rule}",
+                        label(seed.unix_seconds())
+                    ))
+                    .unwrap();
+                    let ranked = utc.compile().unwrap();
+                    let ordinary = local.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    for work in 0..=4 {
+                        // The ordinary path pays for the seed that UTC skips after it.
+                        let case = format!("{seed} {rule} work={work}");
+                        assert_eq!(
+                            ranked.next(seed, work),
+                            ordinary.next(seed, work + 1),
+                            "{case}"
+                        );
+                        let after = instant(seed.unix_seconds() + 1);
+                        assert_eq!(
+                            ranked.matches(after, work),
+                            ordinary.matches(after, work + 1),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            ranked.resume(seed..end, seed, Limits { items: 2, work }),
+                            ordinary.resume(
+                                seed..end,
+                                seed,
+                                Limits {
+                                    items: 2,
+                                    work: work + 1
+                                }
+                            ),
+                            "{case}"
+                        );
+                        for skip in [0, 1] {
+                            let lo = instant(seed.unix_seconds() + skip);
+                            assert_eq!(
+                                ranked.between(lo..end, Limits { items: 2, work }),
+                                ordinary.between(
+                                    lo..end,
+                                    Limits {
+                                        items: 2,
+                                        work: work + skip as usize
+                                    }
+                                ),
+                                "{case} skip={skip}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
