@@ -1,4 +1,5 @@
 #![no_std]
+#![cfg_attr(kani, feature(ascii_char))]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 

@@ -310,7 +310,7 @@ Reproduce on Linux x86-64 from the repository root with rustup available.
 ```sh
 cargo install --locked --version 0.68.0 kani-verifier
 cargo kani setup
-cargo kani --harness unix_public
+cargo kani
 ```
 
 [Kani](https://github.com/model-checking/kani/releases/tag/kani-0.68.0)
@@ -320,6 +320,23 @@ and CBMC 6.11.0. Trust extends to that compiler, Kani, CBMC, its solver
 and the manual translation of the specification into Rust assertions.
 The result is independent of the Anneal capture. Composing the public
 wrapper with the numeric theorem in Lean remains open.
+
+### Bounded DATE-TIME parser check
+
+The same cargo kani command runs unix_epoch_time_fields with an unwind
+bound of 20 and unwinding assertions enabled. It varies all six ASCII
+digits in 19700101THHMMSSZ independently. Each digit is constrained to
+0–9. The Kani-only harness uses the pinned nightly’s ascii_char feature
+to form a fixed-size string. The public parser must return the exact Unix
+second for a valid time or the expected Invalid or Unsupported variant.
+All three assertions are reachable. Error message text, non-digit input,
+other dates and alternate separators are outside this check. The same
+Kani trust boundary applies. The [native audit](../design/audit.rs) also
+enumerates all one million tokens in this family.
+
+```sh
+cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored
+```
 
 ### Reproduce the optional Anneal checks
 

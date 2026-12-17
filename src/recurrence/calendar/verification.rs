@@ -1,4 +1,4 @@
-//! Optional Kani checks of the public conversion, including the Error enum.
+//! Optional Kani checks of UTC input and Unix conversion.
 use super::{Error, Instant};
 
 #[kani::proof]
@@ -11,5 +11,29 @@ fn unix_public() {
         assert!(matches!(result, Ok(t) if i128::from(t.0) == tick && t.unix_seconds() == seconds));
     } else {
         assert!(matches!(result, Err(Error::OutOfRange)));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(20)]
+fn unix_epoch_time_fields() {
+    let mut text = *b"19700101T000000Z";
+    for byte in &mut text[9..15] {
+        let digit: u8 = kani::any();
+        kani::assume(digit < 10);
+        *byte = b'0' + digit;
+    }
+    let pair = |i: usize| 10 * i64::from(text[i] - b'0') + i64::from(text[i + 1] - b'0');
+    let (h, m, s) = (pair(9), pair(11), pair(13));
+    // Keep the six symbolic digits in a fixed-size ASCII buffer. This avoids
+    // modeling allocation and general UTF-8 validation in the harness.
+    let input = text.map(|b| core::ascii::Char::from_u8(b).unwrap());
+    let result = input.as_str().parse::<Instant>();
+    if s == 60 {
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    } else if h >= 24 || m >= 60 || s > 60 {
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    } else {
+        assert!(matches!(result, Ok(t) if t.unix_seconds() == (h * 60 + m) * 60 + s));
     }
 }
