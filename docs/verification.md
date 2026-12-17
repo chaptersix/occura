@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 73 core modules and five generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 74 core modules and five generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-669 core theorems, 909 generated theorems and their dependencies through
+676 core theorems, 909 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -1246,6 +1246,23 @@ open. The [native test](../tests/audit.rs)
 case variants and a cancelled addition. Its four single-item pages cost
 4, 4, 2 and 1 units. The second page pays for both a preloaded date and
 a generated visit to the same instant.
+
+[RankedPoints](../formal/RankedPoints.lean) proves the UTC reference stays
+inside years 1 through 9999 for all seven frequencies when additions are
+in range. Successful UTC date decoding supplies this premise. For the
+five fixed frequencies with no selectors, `decoded_points` then connects
+capacity-one ranked collection to membership and the least strict successor
+or exhaustion over the entire reference. Each operation has its own work
+threshold. The zero-size internal request means a collector capacity of
+one. Public page sizes still have to be positive.
+
+`final_second` proves the empty suffix after 9999-12-31 23:59:59 UTC
+costs zero. The [Rust regression](../tests/audit.rs)
+`ranked_points_with_duplicate_final_second` checks this case and the exact
+budget for matching or finding that instant when duplicated in RDATE,
+with and without EXDATE. A surviving addition fills the collector.
+SECONDLY stops at the cutoff before a rule visit. Wider periods start
+earlier and still cost a debit. General Rust correspondence remains open.
 
 [Pagination.grid_pages](../formal/Pagination.lean) applies the retry and
 reconstruction theorem to plain UTC SECONDLY through WEEKLY with a positive

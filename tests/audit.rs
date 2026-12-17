@@ -3804,3 +3804,49 @@ fn ranked_utc_preload_debits_only_surviving_prefix() {
         }
     }
 }
+
+#[test]
+fn ranked_points_with_duplicate_final_second() {
+    let last = t("99991231T235959Z");
+    let before = instant(last.unix_seconds() - 1);
+    for (freq, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let seed = instant(last.unix_seconds() - width);
+        for excluded in [false, true] {
+            let mut source =
+                format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT=2\nRDATE:{last},99991231t235959z");
+            if excluded {
+                source.push_str(&format!("\nEXDATE:{last}"));
+            }
+            let schedule = Schedule::parse(&source).unwrap();
+            let plan = schedule.compile().unwrap();
+            // The surviving addition fills the one-item collector. Only
+            // SECONDLY starts its last period at that exact cutoff.
+            // Exclusion removes the preload but leaves a charged rule visit.
+            let cost = if excluded || width == 1 { 1 } else { 2 };
+            assert_eq!(plan.next(last, 0), Ok(Next::Exhausted), "{source}");
+            assert_eq!(
+                plan.matches(last, cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            assert_eq!(
+                plan.next(before, cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            assert_eq!(plan.matches(last, cost), Ok(!excluded), "{source}");
+            let expected = if excluded {
+                Next::Exhausted
+            } else {
+                Next::At(last)
+            };
+            assert_eq!(plan.next(before, cost), Ok(expected), "{source}");
+        }
+    }
+}
