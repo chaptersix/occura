@@ -6,9 +6,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles eight core modules with
+The [Rust audit](../design/proof_audit.rs) compiles nine core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-63 named theorems and their dependencies through leanexport to con-ron
+66 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -85,6 +85,12 @@ distance between adjacent January boundaries. The inverse searches for
 the year by bisection, then subtracts whole months. Both searches have
 decreasing measures. The proofs establish a bijection between valid dates
 in years 1–9999 and day indices 0–3,652,058.
+
+[DateBounds.lean](../formal/DateBounds.lean) proves a fuel-limited model
+returns exactly Civil.civil on every supported day. It uses at most 14
+midpoint evaluations and 12 month-length lookups, with truncating division
+and a one-based residual. These counts cover the two loops in the model.
+They exclude the final January lookup and do not measure MIR steps.
 
 [Clock.lean](../formal/Clock.lean) extends both round trips to all
 315,537,897,600 whole-second ticks in the UTC domain. Unix seconds range

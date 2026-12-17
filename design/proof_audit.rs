@@ -33,6 +33,7 @@ fn check_proofs() {
         "Series",
         "January",
         "Civil",
+        "DateBounds",
         "Clock",
         "Transitions",
     ];
@@ -62,7 +63,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 63);
+    assert!(expected.len() >= 66);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
