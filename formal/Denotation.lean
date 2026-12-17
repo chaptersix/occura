@@ -166,4 +166,63 @@ theorem fold_and_exclusion :
   simp
   omega
 
+/-- UTC UNTIL restricts individual resolved RRULE hits. Explicit dates
+    are independent of that test and exclusions apply to both sources. -/
+theorem utc_membership (r : Rule) (last t : Int) (bound : r.bound = .utc last) :
+    denotes r t ↔
+      ((t ≤ last ∧ ∃ x ∈ r.periods.flatMap (select r.positions),
+        r.seed ≤ x ∧ t ∈ r.resolve x) ∨ t ∈ r.additions) ∧ t ∉ r.exclusions := by
+  have size : limit r = (groups r).length := by simp [limit,bound]
+  rw [denotes,size,without_count]
+  suffices h : (∃ g ∈ groups r, t ∈ g) ↔
+      (t ≤ last ∧ ∃ x ∈ r.periods.flatMap (select r.positions),
+        r.seed ≤ x ∧ t ∈ r.resolve x) by rw [h]
+  constructor
+  · rintro ⟨g,hg,ht⟩
+    obtain ⟨x,hx,rfl⟩ := List.mem_map.mp hg
+    simp [image,bound] at ht
+    grind
+  · rintro ⟨le,x,hx,anchor,hit⟩
+    exact ⟨image r x,List.mem_map.mpr ⟨x,hx,rfl⟩,
+      by simp [image,bound,Int.not_lt.mpr anchor,hit,le]⟩
+
+theorem after_until (r : Rule) (last cursor : Int)
+    (bound : r.bound = .utc last) (late : last ≤ cursor) :
+    (evaluate r).filter (fun t => decide (cursor < t)) =
+    (materialize [] r.additions r.exclusions).filter (fun t => decide (cursor < t)) := by
+  have h (t : Int) (ht : cursor < t) :
+      t ∈ evaluate r ↔ t ∈ materialize [] r.additions r.exclusions := by
+    rw [exact_set,utc_membership r last t bound,materialize_exact]
+    simp [show ¬ t ≤ last by omega]
+  let keep := fun t => decide (cursor < t)
+  have a := (ordered r).filter keep
+  have b := (materialize_strict [] r.additions r.exclusions).filter keep
+  apply List.Perm.eq_of_pairwise (fun _ _ _ _ _ _ => by omega) a b
+  apply (List.perm_ext_iff_of_nodup (a.imp (fun lt => Int.ne_of_lt lt))
+    (b.imp (fun lt => Int.ne_of_lt lt))).mpr
+  intro t
+  by_cases ht : cursor < t
+  · simp [keep,ht,h t ht]
+  · simp [keep,ht]
+
+/-- A civil UNTIL tests the local label once. All of that label's
+    resolved images survive the bound even if their UTC ticks differ. -/
+theorem civil_membership (r : Rule) (last t : Int) (bound : r.bound = .civil last) :
+    denotes r t ↔
+      ((∃ x ∈ r.periods.flatMap (select r.positions),
+        r.seed ≤ x ∧ x ≤ last ∧ t ∈ r.resolve x) ∨ t ∈ r.additions) ∧ t ∉ r.exclusions := by
+  have size : limit r = (groups r).length := by simp [limit,bound]
+  rw [denotes,size,without_count]
+  suffices h : (∃ g ∈ groups r, t ∈ g) ↔
+      (∃ x ∈ r.periods.flatMap (select r.positions),
+        r.seed ≤ x ∧ x ≤ last ∧ t ∈ r.resolve x) by rw [h]
+  constructor
+  · rintro ⟨g,hg,ht⟩
+    obtain ⟨x,hx,rfl⟩ := List.mem_map.mp hg
+    simp [image,bound] at ht
+    grind
+  · rintro ⟨x,hx,anchor,le,hit⟩
+    exact ⟨image r x,List.mem_map.mpr ⟨x,hx,rfl⟩,
+      by simp [image,bound,Int.not_lt.mpr anchor,hit,le]⟩
+
 end Occura.Denotation

@@ -452,4 +452,81 @@ mod query {
             "snap to transition"
         );
     }
+
+    // One repeated local label. UTC UNTIL can split its images.
+    // A later RDATE survives even when the rule window is empty.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn collector_until() {
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let a: i64 = kani::any();
+        let until: i64 = kani::any();
+        let extra: i64 = kani::any();
+        let after: i64 = kani::any();
+        kani::assume((1..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume(at <= a && a < at + delta);
+        let early = a - delta;
+        kani::assume(early <= until && until < extra && extra < END && extra >= at + delta);
+        kani::assume((0..END).contains(&after));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            basis: Basis::Zoned(String::from("test")),
+            start: Some(a),
+            rule: Some(super::Rule {
+                until: Some(Until::Utc(Instant(until))),
+                count: None,
+                ticks: [a, END, END],
+            }),
+            additions: Vec::new(),
+            exceptions: Vec::new(),
+        };
+        let mut dates = BTreeSet::new();
+        dates.insert(extra);
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: dates,
+            removed: BTreeSet::new(),
+        };
+        let work: usize = kani::any();
+        // The supplied grid always seeks to its first period. Its earliest
+        // image is within UNTIL, so a nonempty rule window costs one visit.
+        let cost = usize::from(after < extra) + usize::from(after < until);
+        let expected = if work < cost {
+            Err(Error::BudgetExceeded)
+        } else if after < early {
+            Ok(Next::At(Instant(early)))
+        } else if after < a && a <= until {
+            Ok(Next::At(Instant(a)))
+        } else if after < extra {
+            Ok(Next::At(Instant(extra)))
+        } else {
+            Ok(Next::Exhausted)
+        };
+        let next = p.next(Instant(after), work);
+        assert!(next == expected);
+        kani::cover!(
+            after < early && until == early && work == 2,
+            "first image inclusive"
+        );
+        kani::cover!(
+            after == early && until == a && work == 2,
+            "second image inclusive"
+        );
+        kani::cover!(
+            after == early && early < until && until < a && work == 2,
+            "split pair retains addition"
+        );
+        kani::cover!(after == until && work == 1, "only explicit debit");
+        kani::cover!(after == extra && work == 0, "past explicit date");
+        kani::cover!(after < until && work == 1, "rule debit required");
+    }
 }

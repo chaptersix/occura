@@ -54,8 +54,11 @@ after a gap. Shifts use the actual offset change. Each nominal candidate
 surviving resolution consumes one count, including when it produces two
 instants. A skipped time consumes zero. Count in nominal order before query
 filtering, even when a shift maps a later candidate to an earlier instant.
-Apply UTC UNTIL to each branch. Resolve
-explicit dates once, union inclusions and subtract exclusions by instant.
+Apply inclusive UTC UNTIL to each branch. For floating and DATE bounds,
+compare the local label to UNTIL before projection. Both images of a
+repeated label at that civil bound remain eligible under LITERAL_CLOCK.
+UNTIL limits the RRULE only. Resolve explicit dates once, union
+inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
 

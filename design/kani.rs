@@ -160,6 +160,23 @@ fn query_points() {
 
 #[test]
 #[ignore = "requires Kani 0.68.0"]
+fn collector_until() {
+    verify(
+        collector("collector_until"),
+        &[
+            ("next == expected", "SUCCESS"),
+            ("first image inclusive", "SATISFIED"),
+            ("second image inclusive", "SATISFIED"),
+            ("split pair retains addition", "SATISFIED"),
+            ("only explicit debit", "SATISFIED"),
+            ("past explicit date", "SATISFIED"),
+            ("rule debit required", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
 fn collector_gap() {
     verify(
         collector("collector_gap"),

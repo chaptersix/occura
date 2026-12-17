@@ -1339,3 +1339,69 @@ fn gap_count_two_distinguishes_skips_duplicates_and_reordering() {
         }
     }
 }
+
+#[test]
+fn until_splits_utc_images_but_civil_midnight_keeps_both() {
+    let early = t("20241231T230000Z");
+    let late = t("20250101T000000Z");
+    let extra = t("20250103T000000Z");
+    let changes = [Transition {
+        at: late,
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "1", 3600, &changes).unwrap();
+    let window = early..t("20250104T000000Z");
+    for (start, bound, addition, both) in [
+        (
+            ";TZID=Test:20250101T000000",
+            "20241231T230000Z",
+            ";TZID=Test:20250103T000000",
+            false,
+        ),
+        (
+            ";TZID=Test:20250101T000000",
+            "20241231T235959Z",
+            ";TZID=Test:20250103T000000",
+            false,
+        ),
+        (
+            ";TZID=Test:20250101T000000",
+            "20250101T000000Z",
+            ";TZID=Test:20250103T000000",
+            true,
+        ),
+        (
+            ":20250101T000000",
+            "20250101T000000",
+            ":20250103T000000",
+            true,
+        ),
+        (
+            ";VALUE=DATE:20250101",
+            "20250101",
+            ";VALUE=DATE:20250103",
+            true,
+        ),
+    ] {
+        let fragment = format!("DTSTART{start}\nRRULE:FREQ=DAILY;UNTIL={bound}\nRDATE{addition}");
+        let s = Schedule::parse(&fragment).unwrap();
+        let p = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let expected = if both {
+            vec![early, late, extra]
+        } else {
+            vec![early, extra]
+        };
+        let all = p.between(window.clone(), Limits::default()).unwrap();
+        assert_eq!(all.items, expected, "{fragment}");
+        assert_eq!(p.matches(late, 10), Ok(both));
+        assert_eq!(p.next(early, 2), Ok(Next::At(expected[1])));
+        if bound.ends_with('Z') {
+            let last = t(bound);
+            assert_eq!(p.next(last, 0), Err(Error::BudgetExceeded));
+            assert_eq!(p.next(last, 1), Ok(Next::At(extra)));
+        }
+        let excluded = Schedule::parse(&format!("{fragment}\nEXDATE{addition}")).unwrap();
+        let plan = excluded.compile_in(zone, LITERAL_CLOCK).unwrap();
+        assert_eq!(plan.next(late, 10), Ok(Next::Exhausted));
+    }
+}

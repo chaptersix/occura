@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-348 named theorems and their dependencies through leanexport to con-ron
+351 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -217,7 +217,26 @@ combines these laws with the budget threshold. The
 [native test](../tests/audit.rs) uses parsed rules with three interval
 lengths and checks both sides of the budget threshold for every policy.
 
-The three checks trust the supplied grid, a two-element
+`collector_until` checks strict next with a single repeated label, both
+images enabled, a UTC UNTIL at or after the earlier image, and one
+explicit addition beyond both the bound and the overlap. The offset
+falls from 1 through 86,399 seconds to zero. The oracle compares each
+image independently to the inclusive bound. It charges for the visible
+addition and for one period exactly when the cursor precedes UNTIL.
+This cost assumes the supplied grid seeks to period zero. The check
+does not verify the production seek algorithm. Six witnesses cover both
+inclusive endpoints, an interior split, the explicit-only suffix,
+exhaustion and an insufficient budget.
+
+[Denotation](../formal/Denotation.lean) proves UTC and civil membership
+for arbitrary finite periods, resolved images and exception sets.
+`after_until` proves that the ordered suffix strictly after a cursor
+at or beyond UTC UNTIL equals the suffix of explicit additions after
+exclusions. A civil bound applies to local labels before projection.
+The [midnight test](../tests/audit.rs) checks UTC, floating and DATE
+bounds across the same overlap with an inclusion and an exclusion.
+
+The four checks trust the supplied grid, a two-element
 ordered set model (including transient overflow), the standalone types,
 Kani and its solver. The two-element bound is asserted at insertion.
 Parsing, compilation, general period generation, longer streams, general zones,
