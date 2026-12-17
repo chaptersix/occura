@@ -312,6 +312,24 @@ fn ordinal(s: &str) -> Result<i16, Error> {
         .filter(|n| *n != 0 && (-366..=366).contains(n))
         .ok_or(Error::Invalid("ordinal range"))
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClockStatus {
+    Valid,
+    OutOfRange,
+    LeapSecond,
+}
+
+fn clock_status(n: u8, max: u8) -> ClockStatus {
+    if n > max {
+        ClockStatus::OutOfRange
+    } else if n == 60 {
+        ClockStatus::LeapSecond
+    } else {
+        ClockStatus::Valid
+    }
+}
+
 fn clock(s: &str, max: u8) -> Result<u8, Error> {
     let (a, b) = match *s.as_bytes() {
         [] => return Err(Error::Invalid("clock selector range")),
@@ -320,13 +338,11 @@ fn clock(s: &str, max: u8) -> Result<u8, Error> {
         _ => return Err(Error::Invalid("clock selector syntax")),
     };
     let n = super::calendar::decimal_pair(a, b).ok_or(Error::Invalid("clock selector syntax"))?;
-    if n > max {
-        return Err(Error::Invalid("clock selector range"));
+    match clock_status(n, max) {
+        ClockStatus::Valid => Ok(n),
+        ClockStatus::OutOfRange => Err(Error::Invalid("clock selector range")),
+        ClockStatus::LeapSecond => Err(Error::Unsupported("leap second")),
     }
-    if n == 60 {
-        return Err(Error::Unsupported("leap second"));
-    }
-    Ok(n)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -408,6 +424,21 @@ fn clock_item() {
             assert_eq!(result, Err(Error::Unsupported("leap second")));
         } else {
             assert_eq!(result, Ok(n));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clock_status_domain() {
+    for max in [23, 59, 60] {
+        for n in 0..=u8::MAX {
+            let expected = match (max, n) {
+                (23, 0..=23) | (59 | 60, 0..=59) => ClockStatus::Valid,
+                (60, 60) => ClockStatus::LeapSecond,
+                _ => ClockStatus::OutOfRange,
+            };
+            assert_eq!(clock_status(n, max), expected);
         }
     }
 }

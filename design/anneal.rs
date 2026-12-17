@@ -292,6 +292,7 @@ fn civil_tick() {
             "recurrence::calendar::local_status",
             "recurrence::calendar::parse_basic",
             "recurrence::calendar::civil_tick",
+            "recurrence::rule::clock_status",
         ],
         &[
             "Captured",
@@ -338,6 +339,7 @@ fn civil_tick() {
             "DecimalValue",
             "DecimalUnit",
             "ClockSelector",
+            "ClockStatus",
             "ClockAdapter",
             "ClockList",
             "ClockListAdapter",
@@ -384,6 +386,7 @@ fn civil_tick() {
             "Occura.Parser.lexicalReturn",
             "Occura.Parser.parserOfDecoder",
             "Occura.Decimal.decimalPair",
+            "Occura.ClockSelector.Status.clockStatus",
             "Occura.ClockSelector.adapterExact",
             "Occura.ClockSelector.traceExact",
             "Occura.ClockSelector.traceError",

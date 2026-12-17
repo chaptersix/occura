@@ -9,9 +9,9 @@ noncomputable section
 set_option maxHeartbeats 180000
 set_option maxRecDepth 16384
 
-/-- The four-body date conversion and ten-body parser captures place jan
+/-- The four-body date conversion and eleven-body parser captures place jan
     at different indices. The Rust replay checks every selected path and index. -/
-abbrev parserCapture := Captured.program.bodies.length = 10
+abbrev parserCapture := Captured.program.bodies.length = 11
 abbrev index := if parserCapture then 3 else 2
 abbrev body := if parserCapture then Captured.body_3 else Captured.body_2
 

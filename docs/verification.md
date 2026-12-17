@@ -594,12 +594,16 @@ accepted values, unsupported second 60 and invalid items for every input
 list. One or two digits are allowed, including a leading zero.
 
 The Rust helper pads single digits with ASCII zero and calls the same
-decimal_pair as the DATE-TIME parser. [ClockAdapter](../formal/anneal/ClockAdapter.lean)
-proves the resulting adapter relation exact for every byte list. Only
-decimal_pair runs under captured MIR semantics. Anneal rejected the
-original iterator closure and still rejects the reference in the error
-payload. Slice matching, padding, choice of limit, range checks and
-diagnostic mapping remain modeled operations.
+decimal_pair as the DATE-TIME parser. [ClockStatus](../formal/anneal/ClockStatus.lean)
+proves the captured clock_status function returns the exact status for
+every u8 with each field's limit. The range check runs first, so 60 is
+out of range for hours and minutes and unsupported for seconds.
+[ClockAdapter](../formal/anneal/ClockAdapter.lean) composes two separate
+MIR returns. A successful decimal result supplies the same byte to
+clock_status, and the resulting adapter relation agrees with the model
+on every byte list. Anneal rejected the original iterator closure and
+the reference in the error payload. Slice matching, padding, choice of
+limit, handoff between functions and diagnostic mapping remain modeled.
 
 `cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
 for all ASCII inputs of zero through three bytes with each of the three
