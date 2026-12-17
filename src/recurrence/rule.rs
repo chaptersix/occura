@@ -618,9 +618,15 @@ fn reference_digit(value: u64, byte: u8) -> Option<u64> {
         return None;
     }
     let d = u64::from(byte - 48);
-    if value < 214_748_364 || (value == 214_748_364 && d <= 7) {
+    if reference_fits(value, d) {
         Some(10 * value + d)
     } else {
         None
     }
+}
+
+// Shared by the Kani reference and the Anneal capture.
+#[cfg(occura_loop)]
+fn reference_fits(value: u64, d: u64) -> bool {
+    value < 214_748_364 || (value == 214_748_364 && d <= 7)
 }

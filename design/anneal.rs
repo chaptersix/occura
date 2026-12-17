@@ -43,6 +43,10 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
         .as_nanos();
     let out = dir.join(format!("capture-{stamp}"));
     let mut flags = Vec::new();
+    let numeric = selected.contains(&"recurrence::rule::reference_fits");
+    if numeric {
+        flags.extend(["--cfg", "occura_loop"]);
+    }
     let recurrence = selected.iter().any(|s| s.starts_with("recurrence::"));
     if recurrence {
         flags.extend(["--cfg", r#"feature="recurrence""#]);
@@ -109,7 +113,9 @@ fn verify(profile: u64, selected: &[&str], modules: &[&str], theorems: &[&str]) 
     assert_eq!(data["configuration"]["opt_level"], 0);
     assert_eq!(data["configuration"]["debug_assertions"], false);
     assert_eq!(data["configuration"]["panic"], "unwind");
-    let cfg = if recurrence {
+    let cfg = if numeric {
+        serde_json::json!([r#"feature="recurrence""#, "occura_loop"])
+    } else if recurrence {
         serde_json::json!([r#"feature="recurrence""#])
     } else {
         serde_json::json!([])
@@ -424,6 +430,7 @@ fn positive_integer() {
             "recurrence::rule::append_digit",
             "recurrence::rule::positive_step",
             "recurrence::rule::positive_finish",
+            "recurrence::rule::reference_fits",
         ],
         &[
             "Captured",
@@ -441,6 +448,7 @@ fn positive_integer() {
             "PositiveStep",
             "PositiveFinish",
             "PositiveTrace",
+            "ReferenceFits",
         ],
         &[
             "Occura.Positive.Mir.appendDigit",
@@ -450,6 +458,8 @@ fn positive_integer() {
             "Occura.Positive.Mir.traceExact",
             "Occura.Positive.Mir.traceAccepted",
             "Occura.Positive.Mir.traceRejected",
+            "Occura.Positive.Mir.Reference.referenceFits",
+            "Occura.Positive.Mir.Reference.agreement",
         ],
     );
 }

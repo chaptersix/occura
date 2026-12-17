@@ -653,9 +653,18 @@ The [runner](../design/kani.rs) requires successful entry, step and
 progress checks and a reachable maximum length. Trust includes Kani's
 loop transformation and CBMC's symbolic array representation. Scratch
 mutations to stall or skip a byte, reject the upper bound, suppress a
-rejection or change the diagnostic all failed verification. The Rust
-reference is a manual translation of Lean. A machine-checked link between
-the two and an end-to-end proof through the str adapter remain open.
+rejection or change the diagnostic all failed verification.
+
+[ReferenceFits](../formal/anneal/ReferenceFits.lean) proves that the
+captured Rust reference guard returns Positive.fits for every pair of
+u64 arguments. For an in-range prefix and a decimal digit, agreement
+relates both MIR returns to the unbounded sum. The reference checks
+before multiplying, while append_digit checks after adding. Only on
+this digit domain does the guard theorem justify the arithmetic test.
+The reference byte classification, accumulation and loop assertions
+still rely on manual translation. The Kani and Anneal compiler builds
+are separate. Equivalence across builds and the end-to-end proof
+through the str adapter remain open.
 
 ### Clock selector items
 
@@ -736,6 +745,9 @@ The [Rust tests](../design/anneal.rs) capture selected functions from the
 working tree with overflow checks, optimization level zero
 and the x86_64-unknown-linux-gnu target. Each checks the compiler commit and
 selection. Captures of recurrence functions enable the recurrence feature.
+The positive_integer capture also sets occura_loop to include the
+reference guard. The loop instrumentation requires kani as well and
+stays disabled during capture.
 The other captures enable no features. Each run builds fresh Lean modules,
 checks the requested theorem’s axioms and replays its dependency closure using
 con-ron in verified mode. The Profile v1 run accepted 3,182 declarations.
