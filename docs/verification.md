@@ -8,7 +8,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-one core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-285 named theorems and their dependencies through leanexport to con-ron
+287 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -181,7 +181,24 @@ resulting suffix to budgeted evaluation from a valid seed with a positive
 interval and no COUNT. It assumes successful observation, valid projection
 bounds and a silent civil suffix. The theorem uses a finite expansion
 and the remaining budget after additions. Rust iterator correspondence,
-machine arithmetic, ranked starts and error behavior remain open.
+ranked starts and error behavior remain open.
+
+`Seek.first_probe` and `Seek.next_probe` bound the initial index product,
+base addition, period width and subsequent probe after any live period
+for fixed grids. The domain includes weekly starts six days before the
+era, one day of offset slack at both ends and INTERVAL up to 2147483647.
+The direct Anneal capture of `Grid::seek` encounters an unsupported
+`From<u8> for i32` call in the month branch. The proofs do not establish
+MIR correspondence for this method.
+Run `cargo kani --harness fixed_seek_safety` to check the fixed branch of
+[Grid::seek](../src/recurrence/period.rs) for arithmetic safety and
+nonnegative indices over those base and lower bounds and every positive
+stride up to the weekly maximum. Width is unused in this method. Both
+cover checks were reached. Separate attempts at symbolic quotient equality
+with CaDiCaL and Z3 were stopped without a verdict. The Rust test
+`fixed_seek_period_edges` checks quotient inequalities in i128 and probes
+neighboring periods on a finite boundary matrix. General quotient
+correspondence is still open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48

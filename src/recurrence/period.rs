@@ -464,3 +464,60 @@ fn position_collection_boundaries() {
     assert_eq!(count, 732);
     assert_eq!(ranks, expected);
 }
+
+// Exercise the actual subtraction and division with overflow checks.
+// The mathematical quotient law is checked separately in Seek.lean.
+#[cfg(kani)]
+#[kani::proof]
+fn fixed_seek_safety() {
+    let base: i64 = kani::any();
+    let lower: i64 = kani::any();
+    let stride: i64 = kani::any();
+    kani::assume((-518400..END).contains(&base));
+    kani::assume((-DAY..=END + DAY).contains(&lower));
+    kani::assume((1..=604800 * 2147483647).contains(&stride));
+    let grid = Grid {
+        base,
+        width: 1,
+        stride,
+        months: false,
+    };
+    let index = grid.seek(lower);
+    assert!(index >= 0);
+    kani::cover!(base < 0 && lower >= 0, "negative weekly base");
+    kani::cover!(lower < base, "before first period");
+}
+
+#[test]
+fn fixed_seek_period_edges() {
+    for width in [1, 60, 3600, DAY, 7 * DAY] {
+        for interval in [1, 2, 7, 365, 65536, 2147483647] {
+            let stride = width * interval;
+            for base in [-6 * DAY, 0, 1, END / 2, END - 1] {
+                let grid = Grid {
+                    base,
+                    width,
+                    stride,
+                    months: false,
+                };
+                for edge in [-DAY, 0, base, base + stride, END - 1, END + DAY] {
+                    for lower in [edge - 1, edge, edge + 1] {
+                        let i = grid.seek(lower);
+                        let start = i128::from(base) + i128::from(i) * i128::from(stride);
+                        let key = i128::from(lower);
+                        assert!(i >= 0 && (i == 0 || start <= key));
+                        assert!(start + i128::from(stride) > key);
+                        if i > 0 {
+                            if let Some(previous) = grid.period(i - 1) {
+                                assert!(previous.end <= lower);
+                            }
+                        }
+                        if grid.period(i).is_some() {
+                            let _ = grid.period(i + 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

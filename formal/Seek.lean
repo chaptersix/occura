@@ -154,4 +154,36 @@ theorem query (s : Selectors) (base : Rule) (stride minOffset : Int) (n w : Nat)
   · intro x hx t ht
     exact (bounds x (sub x hx) t ht).1
 
+/-- A fixed grid may begin up to six days before year one. Bound both
+    the first multiplication and the final probe past the civil era. -/
+def safeProbe (base stride i : Int) :=
+  0 ≤ i ∧ i < 9223372036854775807 ∧
+  0 ≤ i*stride ∧ i*stride ≤ 9223372036854775807 ∧
+  -518400 ≤ base+i*stride ∧ base+i*stride ≤ 9223372036854775807-604800
+
+theorem first_probe (base lower stride : Int)
+    (b : -518400 ≤ base ∧ base < 315537897600)
+    (l : -86400 ≤ lower ∧ lower ≤ 315537897600+86400)
+    (d : 0 < stride ∧ stride ≤ 604800*2147483647) :
+    -9223372036854775808 ≤ lower-base ∧ lower-base ≤ 9223372036854775807 ∧
+    safeProbe base stride (max 0 (lower-base) / stride) := by
+  let i := max 0 (lower-base) / stride
+  have hi : 0 ≤ i := Int.ediv_nonneg (by omega) (by omega)
+  have prod := (Int.le_ediv_iff_mul_le d.1).mp (Int.le_refl i)
+  have ge := Int.mul_le_mul_of_nonneg_left (show 1 ≤ stride by omega) hi
+  rw [Int.mul_one] at ge
+  unfold safeProbe
+  unfold i at *
+  omega
+
+theorem next_probe (base stride i : Int)
+    (b : -518400 ≤ base) (d : 0 < stride ∧ stride ≤ 604800*2147483647)
+    (idx : 0 ≤ i) (live : base + i*stride < 315537897600) :
+    safeProbe base stride (i+1) := by
+  have ge := Int.mul_le_mul_of_nonneg_left (show 1 ≤ stride by omega) idx
+  rw [Int.mul_one] at ge
+  unfold safeProbe
+  rw [Int.add_mul,Int.one_mul]
+  omega
+
 end Occura.Seek

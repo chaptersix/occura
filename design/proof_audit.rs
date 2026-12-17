@@ -95,7 +95,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 285);
+    assert!(expected.len() >= 287);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
