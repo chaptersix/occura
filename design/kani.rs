@@ -391,6 +391,22 @@ fn artifact_lock() -> std::fs::File {
     lock
 }
 
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn secondly_product() {
+    check(
+        "occura_partition",
+        "stubbing",
+        "secondly_product",
+        &[
+            ("hits.next() == Some(expected)", "SUCCESS"),
+            ("hits.next().is_none()", "SUCCESS"),
+            ("earliest tick", "SATISFIED"),
+            ("latest tick", "SATISFIED"),
+        ],
+    );
+}
+
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let run = Command::new("cargo")
@@ -415,10 +431,12 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             "unstable-options",
             "--cbmc-args",
             "--slice-formula",
-            "--arrays-uf-always",
-            "--object-bits",
-            "9",
         ])
+        .args(if harness == "secondly_product" {
+            &["--object-bits", "12"][..]
+        } else {
+            &["--arrays-uf-always", "--object-bits", "9"][..]
+        })
         .output()
         .expect("run cargo kani");
     verify(run, checks);

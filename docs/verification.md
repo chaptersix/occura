@@ -33,7 +33,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles forty-three core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-357 named theorems and their dependencies through leanexport to con-ron
+358 named theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -646,6 +646,38 @@ for any finite horizon, including partial weeks before BYSETPOS. Both
 sides use the same mathematical date predicate. The Rust date predicate,
 grid construction, validation and product iteration still require
 implementation correspondence.
+
+### Plain SECONDLY candidate
+
+The Kani 0.68.0 run remains open. Replay this experimental check separately.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
+```
+
+For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
+constructs a plain SECONDLY rule with interval one, Monday week start
+and no limits. It exercises the production product builder, date predicate,
+clock selection and iterator on [t, t + 1). The first item must equal
+
+```text
+(t / 86400) * 86400 + (t / 3600 % 24) * 3600 + (t / 60 % 60) * 60 + t % 60
+```
+
+and the next call must return None. Both civil extremes are required
+witnesses. The date stub asserts the day input is in range and preserves
+it, with arbitrary year and day-of-month and any month from 1 to 12.
+This includes all correct Gregorian conversions. The plain predicate
+still calls days_in_month, so it requires a valid month.
+
+[Ranked.secondly_product](../formal/Ranked.lean) proves this expression
+gives the unique mathematical candidate at every supported rank. All
+division operands are nonnegative and the divisors are positive, so
+Rust truncation and Lean Euclidean division agree. The expression and
+its translation between tools are manually matched. The ranked collector
+still uses a singleton model. Its COUNT and optional EXDATE do not enter
+the product code, a dependency checked by inspection. Neither automatic
+composition nor rules with explicit selectors are covered here.
 
 ### Rust clock field selection
 

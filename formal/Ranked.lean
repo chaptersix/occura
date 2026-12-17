@@ -408,4 +408,22 @@ theorem constructor_domain (f : Frequency) (wk seed step : Int)
     width f ≤ 604800 ∧ width f ≤ width f * step ∧ width f * step ≤ 604800 * 2147483647 := by
   cases f <;> simp [width,origin,Periods.start] at fixed ⊢ <;> omega
 
+/-- Connect the SECONDLY product's integer clock projections to the
+    unique mathematical candidate, without a machine division model. -/
+theorem secondly_product (wk seed step : Int) (i : Nat)
+    (inside : 0 ≤ tick seed step i ∧ tick seed step i < 315537897600) :
+    let t := tick seed step i
+    let day := t / 86400
+    let h := t / 3600 % 24
+    let m := t / 60 % 60
+    let s := t % 60
+    0 ≤ day ∧ day < 3652059 ∧
+    select [] (Candidates.period (simple .secondly wk) seed step i) =
+      [day * 86400 + h * 3600 + m * 60 + s] := by
+  have one := singleton .secondly wk seed step i (by decide)
+  simp only [width, Int.one_mul] at one
+  rw [one inside]
+  simp only [List.cons.injEq]
+  exact ⟨by omega, by omega, by omega, trivial⟩
+
 end Occura.Ranked

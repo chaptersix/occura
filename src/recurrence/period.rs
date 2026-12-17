@@ -609,3 +609,43 @@ mod ranked {
         check(Weekly, 604800)
     }
 }
+
+// For a plain SECONDLY rule date fields cannot restrict a candidate.
+// Supply any valid month and keep the exact day number.
+#[cfg(all(kani, occura_partition))]
+fn valid_day(day: i64) -> Date {
+    assert!((0..3652059).contains(&day));
+    let m: u8 = kani::any();
+    kani::assume((1..=12).contains(&m));
+    Date {
+        day,
+        y: kani::any(),
+        m,
+        d: kani::any(),
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_product() {
+    let tick = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+    kani::assume(tick < END);
+    let seed: i64 = kani::any();
+    kani::assume((0..END).contains(&seed));
+    let r = RRule::plain_grid(Secondly, 1, 0);
+    let p = Period {
+        start: tick,
+        end: tick + 1,
+    };
+    let product = r.product(seed, date(seed / DAY), p).unwrap();
+    let mut hits = product.iter();
+    // Ranked.secondly_product proves this expression equals the sole
+    // reference hit. Avoid asking the SAT solver to rediscover division laws.
+    let expected = tick / DAY * DAY + tick / 3600 % 24 * 3600 + tick / 60 % 60 * 60 + tick % 60;
+    assert!(hits.next() == Some(expected));
+    assert!(hits.next().is_none());
+    kani::cover!(tick == 0 && seed == END - 1, "earliest tick");
+    kani::cover!(tick == END - 1 && seed == 0, "latest tick");
+}
