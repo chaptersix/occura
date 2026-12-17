@@ -683,3 +683,37 @@ proptest! {
         prop_assert_eq!(evaluate(&text),expected);
     }
 }
+
+#[test]
+fn rule_part_decoder_failures_reach_public_parser() {
+    use Error::{Invalid, Unsupported};
+    // A later invalid token must not mask an earlier decoder error.
+    // The second '=' belongs to the value. Lists fail at their first bad item.
+    for (part, error) in [
+        ("freq=daily=x", Invalid("frequency")),
+        ("interval=1=x", Invalid("positive integer")),
+        ("count=2147483648", Invalid("positive integer")),
+        ("until=20240230t010203z", Invalid("date or time")),
+        ("wkst=xx", Invalid("weekday")),
+        ("bymonth=1,2=,13", Invalid("selector syntax")),
+        ("bymonthday=-1,32,x", Invalid("selector range")),
+        ("byday=mo,0tu,xx", Invalid("selector range")),
+        ("byweekno=-1,54,x", Invalid("selector range")),
+        ("byyearday=1,=,367", Invalid("ordinal syntax")),
+        ("bysetpos=-2,0,x", Invalid("ordinal range")),
+        ("byhour=0,24,x", Invalid("clock selector range")),
+        ("byminute=1,2=,60", Invalid("clock selector syntax")),
+        ("bysecond=2,60,x", Unsupported("leap second")),
+    ] {
+        let rule = format!("{part};unknown=x");
+        assert_eq!(RRule::parse(&rule).unwrap_err(), error, "{rule}");
+        let schedule = format!("DTSTART:20240101T000000Z\nRRULE:{rule}");
+        assert_eq!(Schedule::parse(&schedule).unwrap_err(), error, "{rule}");
+    }
+    // DATE permits the leap-second token but still validates later items.
+    let date = "DTSTART;VALUE=DATE:20240101\nRRULE:bysecond=2,60,x;unknown=x";
+    assert_eq!(
+        Schedule::parse(date).unwrap_err(),
+        Invalid("clock selector syntax")
+    );
+}

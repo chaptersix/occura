@@ -1300,9 +1300,42 @@ fn weekday_token() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn part_assignment() {
+    check_parts(
+        "part_assignment",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("initial == defaults", "SUCCESS"),
+            ("decoded == requested", "SUCCESS"),
+            ("selected == expected_frequency", "SUCCESS"),
+            ("frequency last", "SATISFIED"),
+            ("missing frequency", "SATISFIED"),
+            ("date seconds", "SATISFIED"),
+            ("two-byte week start", "SATISFIED"),
+            ("valid frequency", "SATISFIED"),
+            ("replacement changes state", "SATISFIED"),
+            ("frequency already bound", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn part_failure() {
+    check_parts(
+        "part_failure",
+        &[
+            ("actual == Some(expected)", "SUCCESS"),
+            ("weekday decoder failure", "SATISFIED"),
+            ("full list failure", "SATISFIED"),
+            ("UTC length failure", "SATISFIED"),
+        ],
+    );
+}
+
+fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let out = root.join("target/part_assignment");
+    let out = root.join("target").join(harness);
     std::fs::create_dir_all(&out).unwrap();
     let source = std::fs::read_to_string(root.join("../src/recurrence/rule.rs")).unwrap();
     let item = |start: &str| {
@@ -1354,37 +1387,13 @@ fn part_assignment() {
         "fn frequency(parts: &[Part]) -> Result<Freq,Error> {{ {lookup} Ok(freq) }}"
     ));
     std::fs::write(out.join("assign.rs"), generated).unwrap();
-    std::fs::copy(
-        root.join("part_assignment.rs"),
-        out.join("part_assignment.rs"),
-    )
-    .unwrap();
+    let file = format!("{harness}.rs");
+    std::fs::copy(root.join(&file), out.join(&file)).unwrap();
     let run = Command::new("kani")
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
-        .args([
-            "part_assignment.rs",
-            "--harness",
-            "part_assignment",
-            "--solver",
-            "cadical",
-        ])
+        .args([&file, "--harness", harness, "--solver", "cadical"])
         .output()
         .unwrap();
-    verify(
-        run,
-        &[
-            ("actual == expected", "SUCCESS"),
-            ("initial == defaults", "SUCCESS"),
-            ("decoded == requested", "SUCCESS"),
-            ("selected == expected_frequency", "SUCCESS"),
-            ("frequency last", "SATISFIED"),
-            ("missing frequency", "SATISFIED"),
-            ("date seconds", "SATISFIED"),
-            ("two-byte week start", "SATISFIED"),
-            ("valid frequency", "SATISFIED"),
-            ("replacement changes state", "SATISFIED"),
-            ("frequency already bound", "SATISFIED"),
-        ],
-    );
+    verify(run, checks);
 }

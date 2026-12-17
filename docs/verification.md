@@ -559,13 +559,24 @@ The same harness checks the extracted name match on all 14 uppercase
 names plus UNKNOWN, crossed with the seven frequencies, MO, 1 and 1MO
 and both DATE flags. Successful decoder stubs encode numeric limits,
 sign permissions and clock flags as payloads. This checks routing,
-including the WKST length guard on these inputs. It assumes the decoder
-contracts and does not check value forwarding, arbitrary unknown spellings,
-decoder failure propagation, the full assignment loop or parser composition.
+including the WKST length guard on these inputs.
+
+[Decoder failure probes](../design/part_failure.rs) check the extracted
+match for all 13 names that delegate decoding, both DATE flags and every
+ASCII value of 1–16 bytes. The stub error records the decoder family,
+slice pointer and length. Kani checks that the entire supplied value
+reaches the expected decoder and its error survives unchanged, except
+when WKST rejects the length before decoding. The list stub fails at
+entry. It does not exercise individual list elements. Native tests cover
+real first errors through RRule and Schedule, including the DATE exception
+for leap seconds. Longer values, raw input splitting and case conversion,
+arbitrary unknown spellings, the full assignment loop and composition
+with actual decoders remain outside these Kani checks.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
 cargo test --locked --manifest-path design/Cargo.toml --test kani part_assignment -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani part_failure -- --ignored
 ```
 
 [RuleShape](../formal/RuleShape.lean) proves that the ordered checks
