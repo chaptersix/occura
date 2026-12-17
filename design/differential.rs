@@ -1,4 +1,4 @@
-//! Optional differential oracle. Python is used only to run python-dateutil.
+//! Optional external comparisons with python-dateutil and rrule-temporal.
 use occura::recurrence::*;
 use std::process::Command;
 
@@ -83,5 +83,83 @@ for case in sys.argv[1:]:
             line,
             "{case}"
         );
+    }
+}
+
+#[test]
+#[ignore = "requires Node with rrule-temporal 2.3.2 on NODE_PATH"]
+fn compare_zoned_temporal() {
+    let oracle = r#"
+const {RRuleTemporal} = require('rrule-temporal');
+for (const rruleString of process.argv.slice(1)) {
+  const rule = new RRuleTemporal({rruleString});
+  console.log(JSON.stringify(rule.all().map(d => d.epochMilliseconds / 1000)));
+}
+"#;
+    let mut cases = Vec::new();
+    for (zone, gap, fold) in [
+        ("America/New_York", "20240309T023000", "20241102T013000"),
+        ("Europe/London", "20240330T013000", "20241026T013000"),
+        ("Australia/Lord_Howe", "20241005T021500", "20240406T014500"),
+    ] {
+        for (seed, rule) in [
+            (gap, "DAILY"),
+            (fold, "DAILY"),
+            ("20240517T090000", "YEARLY;BYWEEKNO=20"),
+            ("20240517T090000", "YEARLY;BYWEEKNO=20;BYDAY=FR"),
+            ("20241227T090000", "YEARLY;BYWEEKNO=-1"),
+            ("20240101T090000", "WEEKLY;BYDAY=MO,FR"),
+            (
+                "20240131T090000",
+                "MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+            ),
+        ] {
+            cases.push((
+                zone,
+                seed == gap,
+                format!("DTSTART;TZID={zone}:{seed}\nRRULE:FREQ={rule};COUNT=12"),
+            ));
+        }
+    }
+    let js = Command::new("node")
+        .args(["-e", oracle])
+        .args(cases.iter().map(|c| &c.2))
+        .output()
+        .unwrap();
+    assert!(
+        js.status.success(),
+        "{}",
+        String::from_utf8_lossy(&js.stderr)
+    );
+    let output = String::from_utf8(js.stdout).unwrap();
+    assert_eq!(output.lines().count(), cases.len());
+    for ((name, gap, source), line) in cases.into_iter().zip(output.lines()) {
+        let expected: Vec<i64> = serde_json::from_str(line).unwrap();
+        assert_eq!(expected.len(), 12, "{source}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let zone = IanaZone::load(name).unwrap();
+        let evaluate = |policy| {
+            let plan = schedule.compile_in(zone.as_zone(), policy).unwrap();
+            let page = plan
+                .between(
+                    "20230101T000000Z".parse().unwrap().."20400101T000000Z".parse().unwrap(),
+                    Limits {
+                        items: 12,
+                        work: 10000,
+                    },
+                )
+                .unwrap();
+            assert_eq!(page.more, None, "{source}");
+            page.items
+                .into_iter()
+                .map(|t| t.unix_seconds())
+                .collect::<Vec<_>>()
+        };
+        let skip = Policy {
+            gap: Gap::Skip,
+            overlap: Overlap::Earlier,
+        };
+        assert_eq!(evaluate(skip), expected, "{source}");
+        assert_eq!(evaluate(PRE_TRANSITION) != expected, gap, "{source}");
     }
 }

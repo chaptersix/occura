@@ -492,3 +492,26 @@ fn ordinal_scope_and_intersecting_date_selectors() {
         "FREQ=YEARLY;BYDAY=1MO,WE;BYYEARDAY=1,2,3,4,5,6,7;BYMONTHDAY=1,2,3,4,5,6,7",
     );
 }
+
+#[test]
+fn implicit_weekday_precedes_position_and_ignores_month_as_a_day_selector() {
+    let mut r = Rule::new(Yearly);
+    r.weeks = vec![20];
+    r.months = vec![5];
+    check(
+        r,
+        at(2024, 5, 17),
+        at(2032, 12, 31),
+        "FREQ=YEARLY;BYWEEKNO=20;BYMONTH=5",
+    );
+    let mut r = Rule::new(Yearly);
+    r.weeks = vec![-1];
+    r.wkst = 6;
+    r.positions = vec![1];
+    check(
+        r,
+        at(2024, 12, 27),
+        at(2032, 12, 31),
+        "FREQ=YEARLY;WKST=SU;BYWEEKNO=-1;BYSETPOS=1",
+    );
+}

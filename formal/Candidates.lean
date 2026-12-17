@@ -31,8 +31,11 @@ def inheritDay (r : Selectors) (seed day : Int) (m d : Nat) : Prop :=
   match r.freq with
   | .weekly => weekday day = weekday seed
   | .monthly | .yearly =>
-    r.monthDays ≠ [] ∨ r.yearDays ≠ [] ∨ r.weeks ≠ [] ∨
-      (d = sd ∧ (r.freq = .monthly ∨ r.months ≠ [] ∨ m = sm))
+    if r.freq = .yearly ∧ r.weeks ≠ [] ∧ r.monthDays = [] ∧ r.yearDays = [] then
+      weekday day = weekday seed
+    else
+      r.monthDays ≠ [] ∨ r.yearDays ≠ [] ∨ r.weeks ≠ [] ∨
+        (d = sd ∧ (r.freq = .monthly ∨ r.months ≠ [] ∨ m = sm))
   | _ => True
 
 /-- Ordinals count same weekdays within the original month or year,

@@ -22,7 +22,7 @@ cargo test --locked --no-default-features
 cargo test --locked --all-features
 cargo test --locked --manifest-path design/Cargo.toml
 PROPTEST_CASES=4096 cargo test --locked --manifest-path design/Cargo.toml --test properties
-cargo test --locked --manifest-path design/Cargo.toml --test differential -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored
 ```
 
 The last command requires python-dateutil solely as a comparison target.
@@ -127,3 +127,24 @@ UTC rule families with COUNT or UNTIL, duplicate inclusions and an exclusion.
 It cannot quantify errors shared by the oracle, other RFC inputs, timezones,
 or the probability that the entire specification is correct. Replaying the
 file, shrinking cases and fuzzing add no independent draws to this estimate.
+
+## Zoned JavaScript comparison
+
+Use Node 24 with a temporary installation outside the Rust workspace.
+
+```sh
+oracle=$(mktemp -d)
+npm install --prefix "$oracle" --ignore-scripts --no-audit --no-fund rrule-temporal@2.3.2
+NODE_PATH="$oracle/node_modules" cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored
+```
+
+The 21 cases compare 12 instants each in New York, London and Lord Howe.
+With Node 24.22.3 (tzdata 2026e) and Occura (2026f), all matched with
+Gap::Skip and Overlap::Earlier. PRE_TRANSITION differed on the three
+gap cases, consistent with [erratum 4271](rfc5545.md#which-clock-reading-counts).
+The UTC comparison uses dateutil where the interpretations coincide.
+
+To isolate week numbering from weekday inheritance in dateutil, use
+`rrule(YEARLY, dtstart=datetime(2010, 1, 2), byweekno=53, byweekday=(SA, SU), count=4)`.
+The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
+2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.

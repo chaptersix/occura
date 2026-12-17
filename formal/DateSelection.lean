@@ -68,7 +68,8 @@ theorem lookup (r : Selectors) (ok : validKeys r) (w l u : Int) (hl : 0 ≤ l) (
 
 def defaults (r : Selectors) (seed day : Int) (m d : Nat) :=
   let (_,sm,sd) := civil seed
-  if r.freq = Frequency.weekly then weekday seed = weekday day
+  if r.freq = Frequency.weekly ∨ (r.freq = Frequency.yearly ∧ r.weeks ≠ [] ∧
+      r.monthDays = [] ∧ r.yearDays = []) then weekday seed = weekday day
   else if (r.freq = Frequency.monthly ∨ r.freq = Frequency.yearly) ∧
       r.monthDays = [] ∧ r.yearDays = [] ∧ r.weeks = [] then
     sd = d ∧ (r.freq = Frequency.monthly ∨ r.months ≠ [] ∨ sm = m)

@@ -125,7 +125,7 @@ fn iso_week_cycle() {
             .map(tstamp)
             .collect();
         let s = Schedule::parse(&format!(
-            "DTSTART:{}\nRRULE:FREQ=YEARLY;BYWEEKNO={wk}",
+            "DTSTART:{}\nRRULE:FREQ=YEARLY;BYWEEKNO={wk};BYDAY=MO,TU,WE,TH,FR,SA,SU",
             expected[0]
         ))
         .unwrap();
@@ -218,7 +218,7 @@ fn week_year_cycle_all_starts() {
         }
         for (n, values) in positions.into_iter().zip(expected) {
             let schedule = Schedule::parse(&format!(
-                "DTSTART:{}\nRRULE:FREQ=YEARLY;WKST={name};BYWEEKNO={n}",
+                "DTSTART:{}\nRRULE:FREQ=YEARLY;WKST={name};BYWEEKNO={n};BYDAY=MO,TU,WE,TH,FR,SA,SU",
                 values[0]
             ))
             .unwrap();
@@ -235,6 +235,29 @@ fn week_year_cycle_all_starts() {
                 .unwrap();
             assert_eq!(got.more, None);
             assert_eq!(got.items, values, "WKST={name}, BYWEEKNO={n}");
+            let inherited = Schedule::parse(&format!(
+                "DTSTART:{}\nRRULE:FREQ=YEARLY;WKST={name};BYWEEKNO={n}",
+                values[0]
+            ))
+            .unwrap();
+            let weekday = values[0].unix_seconds().rem_euclid(7 * 86400);
+            let expected: Vec<_> = values
+                .into_iter()
+                .filter(|v| v.unix_seconds().rem_euclid(7 * 86400) == weekday)
+                .collect();
+            let page = inherited
+                .compile()
+                .unwrap()
+                .between(
+                    tstamp(start)..tstamp(end),
+                    Limits {
+                        work: 10000,
+                        items: 5000,
+                    },
+                )
+                .unwrap();
+            assert_eq!(page.more, None);
+            assert_eq!(page.items, expected, "inherited WKST={name}, BYWEEKNO={n}");
         }
     }
 }

@@ -496,11 +496,35 @@ fn omitted_weekday_inherits_only_missing_date_components() {
     check(
         "20240101T090000Z",
         "FREQ=YEARLY;BYWEEKNO=1;COUNT=3",
-        &["20240101T090000Z", "20240102T090000Z", "20240103T090000Z"],
+        &["20240101T090000Z", "20241230T090000Z", "20251229T090000Z"],
     );
     check(
         "20240101T090000Z",
         "FREQ=WEEKLY;BYMONTH=1;COUNT=3",
         &["20240101T090000Z", "20240108T090000Z", "20240115T090000Z"],
+    );
+}
+
+#[test]
+fn week_number_defaults_only_when_the_day_is_missing() {
+    check(
+        "20240517T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=20;COUNT=3",
+        &["20240517T090000Z", "20250516T090000Z", "20260515T090000Z"],
+    );
+    check(
+        "20240101T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=1;BYMONTHDAY=1,2;COUNT=2",
+        &["20240101T090000Z", "20240102T090000Z"],
+    );
+    check(
+        "20240101T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=1;BYYEARDAY=1,2;COUNT=2",
+        &["20240101T090000Z", "20240102T090000Z"],
+    );
+    check(
+        "20240101T090000Z",
+        "FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO,TU;COUNT=2",
+        &["20240101T090000Z", "20240102T090000Z"],
     );
 }

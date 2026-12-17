@@ -87,6 +87,13 @@ impl Rule {
         if self.weekdays.is_empty() {
             return match self.freq {
                 Weekly => weekday(d) == weekday(seed),
+                Yearly
+                    if !self.weeks.is_empty()
+                        && self.month_days.is_empty()
+                        && self.year_days.is_empty() =>
+                {
+                    weekday(d) == weekday(seed)
+                }
                 Monthly | Yearly
                     if self.month_days.is_empty()
                         && self.year_days.is_empty()

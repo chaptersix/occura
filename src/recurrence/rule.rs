@@ -331,7 +331,12 @@ impl RRule {
             return false;
         }
         if self.weekdays.is_empty() {
-            if self.freq == Weekly {
+            if self.freq == Weekly
+                || (self.freq == Yearly
+                    && !self.weeks.is_empty()
+                    && self.days.is_empty()
+                    && self.year_days.is_empty())
+            {
                 return a.day % 7 == b.day % 7;
             }
             if matches!(self.freq, Monthly | Yearly)
