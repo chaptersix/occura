@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 80 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 81 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-706 core theorems, 921 generated theorems and their dependencies through
+709 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3794,3 +3794,24 @@ boundary includes the pinned compiler, MIR extraction and Anneal semantics.
 The proofs cover the specified MIR entries. They provide no guarantee about
 backend code generation, other build configurations, timezone data or the
 rest of the recurrence engine. No official Anneal audit receipt was issued.
+
+## Dense IANA successor
+
+[DenseSeek](../formal/DenseSeek.lean) proves minimality on a fixed
+grid under a constant offset. For a stride of at most one day and a
+seed at least a day before the lower bound, it bounds the visited
+local labels between two days before and three days after that bound.
+The debit theorem identifies the final charged period by its start.
+Every earlier period's inherited clock is before this start. The formula
+therefore includes a final visit even when the candidate itself is late.
+
+The Rust implementation requires an IANA snapshot, an unbounded plain
+fixed rule and empty compiled inclusion and exclusion sets. It checks
+for transitions over the extended neighborhood and falls back when
+that check fails. The proof assumes the constant offset. It relies on
+the pinned data, Jiff's transition iterator, absolute offsets below one
+day and correct implementation of the arithmetic. Unit tests compare
+3,060 combinations of lower bound and offset against period-by-period
+charging. Integration tests compare the optimized and explicit-clock
+paths at exact and insufficient budgets across three zones. The
+SECONDLY regression checks the 172,800-unit threshold separately.

@@ -138,6 +138,30 @@ impl<'a> Plan<'a> {
         if self.schedule.rule.is_none() && self.extra.is_empty() {
             return Ok(Next::KnownEmpty);
         }
+        #[cfg(feature = "iana")]
+        if let (Some(zone), Some(rule), Some(seed)) =
+            (self.zone, &self.schedule.rule, self.schedule.start)
+        {
+            let lo = after.0 + 1;
+            if rule.count.is_none()
+                && rule.until.is_none()
+                && rule.plain()
+                && self.extra.is_empty()
+                && self.removed.is_empty()
+            {
+                let grid = Grid::new(rule, seed);
+                if let Some((hit, cost)) = zone
+                    .stable_offset(lo)
+                    .and_then(|offset| grid.dense_next(seed, lo, offset))
+                {
+                    return if work < cost {
+                        Err(Error::BudgetExceeded)
+                    } else {
+                        Ok(Next::At(Instant(hit)))
+                    };
+                }
+            }
+        }
         let items = self.collect(after.0 + 1, END, 1, work)?;
         Ok(items
             .point()

@@ -100,6 +100,20 @@ impl Grid {
         let tick = seed + index * self.stride;
         (tick < END).then_some(tick)
     }
+    #[cfg(feature = "iana")]
+    pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, usize)> {
+        if self.months || self.stride > DAY || seed > lo - DAY {
+            return None;
+        }
+        let first = self.seek(lo - DAY);
+        let hit = seed + first_index(seed, lo + offset, self.stride) * self.stride - offset;
+        // The next period guard is free. If its start passes the guard
+        // but its inherited clock is late, the period was already charged.
+        let bound = hit + DAY;
+        let stop = first_index(self.base, bound, self.stride);
+        let visits = stop - first;
+        Some((hit, usize::try_from(visits).ok()?))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1595,4 +1609,38 @@ fn calendar_day_arguments() {
     kani::cover!(lower == i64::MIN && day == 0, "minimum lower");
     kani::cover!(lower == i64::MAX && day == 3652058, "maximum lower");
     kani::cover!(lower == DAY && day == 1, "interior midnight");
+}
+
+#[cfg(all(test, feature = "iana"))]
+#[test]
+fn dense_grid_counts_final_partial_period() {
+    let rule = RRule::parse("FREQ=MINUTELY;INTERVAL=17").unwrap();
+    let seed = 17;
+    let grid = Grid::new(&rule, seed);
+    for offset in [-18000, 20700, 39600] {
+        for delta in 0..1020 {
+            let lo = 10 * DAY + delta;
+            let (hit, cost) = grid.dense_next(seed, lo, offset).unwrap();
+            let mut expected = None;
+            let mut visits = 0;
+            let mut i = grid.seek(lo - DAY);
+            loop {
+                let period = grid.period(i).unwrap();
+                let upper = expected.unwrap_or(END);
+                if period.start - DAY >= upper {
+                    break;
+                }
+                visits += 1;
+                let tick = grid.plain_tick(seed, i).unwrap();
+                if tick - DAY >= upper {
+                    break;
+                }
+                if tick - offset >= lo && expected.is_none() {
+                    expected = Some(tick - offset);
+                }
+                i += 1;
+            }
+            assert_eq!((Some(hit), cost), (expected, visits));
+        }
+    }
 }

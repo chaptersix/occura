@@ -65,3 +65,26 @@ their medians were 4.31 µs and 254.53 µs. Both had zero allocations.
 The conservative ±24-hour envelope makes the number of visits grow
 as the interval shrinks. These measurements motivate a separate
 optimization that preserves the existing logical debit count.
+
+## Stable IANA windows
+
+[Timings](../design/results/dense-time.csv) and
+[allocations](../design/results/dense-mem.csv) for the same January 2050
+New York cursor, after the proof audit and solver finished. All four
+frequencies below used zero heap allocations per compiled next call.
+
+| Frequency | Median | p95 | p99 |
+|---|---:|---:|---:|
+| DAILY | 200 ns | 211 ns | 221 ns |
+| HOURLY | 210 ns | 211 ns | 221 ns |
+| MINUTELY | 210 ns | 270 ns | 291 ns |
+| SECONDLY | 210 ns | 211 ns | 241 ns |
+
+For eligible plain, unbounded rules the engine checks the next transition
+and current offset once, then computes the answer and logical work with
+constant arithmetic. The SECONDLY fixture still requires 172,800 work
+units. The benchmark supplies 200,000. See [assumptions and proof
+scope](verification.md#dense-iana-successor). Near transitions the
+engine pays for the extra check and then scans. Spring daily median
+rose from 410 to 501 ns in these runs, still below the 831 ns baseline.
+Subdaily transition windows and counted rules can still be expensive.

@@ -181,6 +181,24 @@ impl<'a> Zone<'a> {
     pub fn name(&self) -> &str {
         self.name
     }
+    #[cfg(feature = "iana")]
+    pub(super) fn stable_offset(self, lo: i64) -> Option<i64> {
+        use jiff::Timestamp;
+        let zone = &self.iana?.zone;
+        // For strides <= one day and a seed before the seek window,
+        // visited local ticks fall strictly between lo-2d and lo+3d.
+        // Include another day on both sides for every possible UTC image.
+        if !(4 * DAY..END - 4 * DAY).contains(&lo) {
+            return None;
+        }
+        let start = Timestamp::from_second(Instant(lo - 3 * DAY).unix_seconds()).ok()?;
+        if let Some(change) = zone.following(start).next() {
+            if change.timestamp().as_second() <= Instant(lo + 4 * DAY).unix_seconds() {
+                return None;
+            }
+        }
+        Some(i64::from(zone.to_offset(start).seconds()))
+    }
     fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
         if let Some(zone) = self.iana {

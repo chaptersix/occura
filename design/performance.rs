@@ -51,7 +51,13 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
         let (end, bytes, live) = memory::snapshot();
         if matches!(
             name,
-            "next_ny_daily" | "next_ny_spring" | "next_daily" | "matches_daily"
+            "next_ny_hourly"
+                | "next_ny_minutely"
+                | "next_ny_secondly"
+                | "next_ny_daily"
+                | "next_ny_spring"
+                | "next_daily"
+                | "matches_daily"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -140,11 +146,12 @@ fn main() {
     for (freq, name, expected) in [
         ("HOURLY", "next_ny_hourly", "20500101T100000Z"),
         ("MINUTELY", "next_ny_minutely", "20500101T090100Z"),
+        ("SECONDLY", "next_ny_secondly", "20500101T090001Z"),
     ] {
         let source = format!("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ={freq}");
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
-        let call = || black_box(&plan).next(black_box(after), 3000);
+        let call = || black_box(&plan).next(black_box(after), 200000);
         assert_eq!(call(), Ok(Next::At(tick(expected))));
         bench(name, call);
     }

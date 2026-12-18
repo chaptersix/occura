@@ -513,3 +513,63 @@ fn plain_grid_matches_explicit_clock_through_zone_transitions() {
         }
     }
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn zoned_dense_seek_preserves_exact_work() {
+    // The unfiltered plan and the explicit clock produce the same local
+    // labels. The conservative envelope charges both sides of the hit.
+    for name in ["America/New_York", "Asia/Kathmandu", "Australia/Lord_Howe"] {
+        let zone = IanaZone::load(name).unwrap();
+        for (freq, interval, field) in [
+            ("MINUTELY", 1, "BYSECOND=17"),
+            ("MINUTELY", 17, "BYSECOND=17"),
+            ("HOURLY", 3, "BYMINUTE=23"),
+        ] {
+            let source = format!(
+                "DTSTART;TZID={name}:19900101T012317\nRRULE:FREQ={freq};INTERVAL={interval}"
+            );
+            let direct = Schedule::parse(&source).unwrap();
+            let generic = Schedule::parse(&format!("{source};{field}")).unwrap();
+            let a = direct.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
+            let b = generic.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
+            for start in [
+                "20500101T090000Z",
+                "20240310T065959Z",
+                "20241103T055959Z",
+                "20241005T152959Z",
+            ] {
+                let at = t(start);
+                let mut low = 0;
+                let mut high = 3000;
+                while low + 1 < high {
+                    let mid = (low + high) / 2;
+                    if b.next(at, mid) == Err(Error::BudgetExceeded) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                assert_eq!(
+                    a.next(at, low),
+                    Err(Error::BudgetExceeded),
+                    "{source} {start}"
+                );
+                let expected = b.next(at, high).unwrap();
+                assert_eq!(a.next(at, high), Ok(expected), "{source} {start}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn secondly_zone_skip_preserves_two_day_budget() {
+    let zone = IanaZone::load("America/New_York").unwrap();
+    let s = Schedule::parse("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ=SECONDLY")
+        .unwrap();
+    let p = s.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+    let after = t("20500101T090000Z");
+    assert_eq!(p.next(after, 172799), Err(Error::BudgetExceeded));
+    assert_eq!(p.next(after, 172800), Ok(Next::At(t("20500101T090001Z"))));
+}

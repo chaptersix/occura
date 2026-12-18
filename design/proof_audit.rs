@@ -708,6 +708,7 @@ fn check_proofs() {
         "Series",
         "Denotation",
         "Optimization",
+        "DenseSeek",
         "January",
         "Civil",
         "WeekNumber",
@@ -831,7 +832,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1627);
+    assert!(expected.len() >= 1630);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
