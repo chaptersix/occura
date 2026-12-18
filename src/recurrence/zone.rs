@@ -181,6 +181,14 @@ impl<'a> Zone<'a> {
     pub fn name(&self) -> &str {
         self.name
     }
+    // Whether every local label from the second civil day on resolves.
+    // Caller tables can place changes that the classifier rejects.
+    pub(super) fn total(self) -> bool {
+        #[cfg(feature = "iana")]
+        return self.iana.is_some();
+        #[cfg(not(feature = "iana"))]
+        false
+    }
     #[cfg(feature = "iana")]
     pub(super) fn stable_offset(self, lo: i64) -> Option<i64> {
         use jiff::Timestamp;

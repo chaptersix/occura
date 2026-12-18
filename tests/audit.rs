@@ -4102,3 +4102,83 @@ fn counted_weekday_cycles_match_generic_at_every_debit() {
         }
     }
 }
+
+#[test]
+fn counted_uniform_periods_match_generic_at_every_debit() {
+    // Listing every month keeps the same candidates but disables the skip.
+    let start = t("20240101T012317Z"); // Monday
+    let at = |days: i64| instant(start.unix_seconds() + days * 86400);
+    for (rule, generic, step) in [
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", "", 7),
+        ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR", "", 14),
+        ("FREQ=WEEKLY;BYDAY=MO,SU;BYHOUR=1,5", "", 7),
+        ("FREQ=WEEKLY;BYDAY=MO,TU,SA;BYSETPOS=1,-1", "", 7),
+        ("FREQ=WEEKLY;BYDAY=MO,TU;BYSETPOS=1,9", "", 7),
+        ("FREQ=DAILY;BYHOUR=1,9;BYMINUTE=23,40", "", 1),
+        ("FREQ=MONTHLY", "", 31),
+        ("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=1,15,28", "", 92),
+        ("FREQ=MONTHLY;BYMONTHDAY=-28,-31", "", 31),
+        ("FREQ=MONTHLY;BYDAY=1MO,3WE,4SU", "", 31),
+        ("FREQ=MONTHLY;BYDAY=1MO,-1FR", "", 31),
+        ("FREQ=MONTHLY;BYDAY=1MO,5WE", "", 31),
+        ("FREQ=YEARLY", ";BYMONTH=1", 366),
+    ] {
+        let all = ";BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12";
+        let generic = if generic.is_empty() { all } else { generic };
+        for count in [1, 3, 4, 10, 11, 13, 40] {
+            for periods in [0, 1, 2, 4, 6] {
+                let lo = at(periods * step);
+                let dates = format!(
+                    "\nRDATE:{},{}\nEXDATE:{},{}",
+                    at(periods * step + 1),
+                    at(3 * step),
+                    start,
+                    lo
+                );
+                let a = format!("DTSTART:{start}\nRRULE:{rule};COUNT={count}{dates}");
+                let b = format!("DTSTART:{start}\nRRULE:{rule}{generic};COUNT={count}{dates}");
+                let fast = Schedule::parse(&a).unwrap();
+                let slow = Schedule::parse(&b).unwrap();
+                let (fast, slow) = (fast.compile().unwrap(), slow.compile().unwrap());
+                let window = lo..at((periods + 3) * step);
+                for work in 0..=45 {
+                    let limits = Limits { items: 2, work };
+                    assert_eq!(fast.next(lo, work), slow.next(lo, work), "{a} {work}");
+                    assert_eq!(fast.matches(lo, work), slow.matches(lo, work), "{a} {work}");
+                    let page = fast.between(window.clone(), limits);
+                    assert_eq!(page, slow.between(window.clone(), limits), "{a} {work}");
+                    if let Ok(Page { more: Some(m), .. }) = page {
+                        assert_eq!(
+                            fast.resume(window.clone(), m, limits),
+                            slow.resume(window.clone(), m, limits),
+                            "{a} {work}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_skip_makes_distant_queries_cheap_without_changing_the_debit() {
+    // Sixty years of weeks cost 3,131 logical periods but need no scan.
+    // The fifth weekday of each skipped week is charged as an extra candidate.
+    let s = Schedule::parse(
+        "DTSTART:19900101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000\nEXDATE:20500103T090000Z",
+    )
+    .unwrap();
+    let plan = s.compile().unwrap();
+    let after = t("20500101T090000Z");
+    let cost = (0..40000)
+        .find(|&w| plan.next(after, w) != Err(Error::BudgetExceeded))
+        .unwrap();
+    assert_eq!(plan.next(after, cost), Ok(Next::At(t("20500104T090000Z"))));
+    let generic = Schedule::parse(
+        "DTSTART:19900101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12\nEXDATE:20500103T090000Z",
+    )
+    .unwrap();
+    let generic = generic.compile().unwrap();
+    assert_eq!(generic.next(after, cost - 1), Err(Error::BudgetExceeded));
+    assert_eq!(generic.next(after, cost), plan.next(after, cost));
+}
