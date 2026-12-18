@@ -20,7 +20,9 @@ mod tests;
 
 use super::calendar::{DAY, END};
 use super::resolution::Mapping;
-use super::zone::relevant_hits;
+use super::zone::relevant_mapped;
+#[cfg(feature = "iana")]
+use super::zone::Neighborhood;
 use super::{
     Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Zone, LITERAL_CLOCK,
     PRE_TRANSITION,
@@ -152,13 +154,16 @@ pub struct CronPlan<'a> {
 impl CronPlan<'_> {
     /// The least occurrence strictly after `after`.
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
-        let found = self.collect(after.0 + 1, END, 1, work)?;
+        let mut found = Found::Point(None);
+        self.collect(after.0 + 1, END, &mut found, work)?;
         Ok(found
-            .first()
-            .map_or(Next::Exhausted, |&t| Next::At(Instant(t))))
+            .least()
+            .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
     }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
-        Ok(!self.collect(t.0, t.0 + 1, 1, work)?.is_empty())
+        let mut found = Found::Point(None);
+        self.collect(t.0, t.0 + 1, &mut found, work)?;
+        Ok(found.least().is_some())
     }
     /// Occurrences in the half-open window, at most `limits.items`.
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
@@ -183,7 +188,11 @@ impl CronPlan<'_> {
         if l.items > 65536 {
             return Err(Error::InputLimit);
         }
-        let mut ts = self.collect(lo, hi, l.items + 1, l.work)?;
+        let mut found = Found::Page(BTreeSet::new(), l.items + 1);
+        self.collect(lo, hi, &mut found, l.work)?;
+        let Found::Page(mut ts, _) = found else {
+            unreachable!()
+        };
         let more = if ts.len() > l.items {
             ts.pop_last();
             ts.last().copied().map(Instant)
@@ -198,14 +207,12 @@ impl CronPlan<'_> {
 
     /// The policy for one label, and whether a repeated-time error means
     /// that the profile leaves the label undefined.
-    fn policy(&self, label: i64) -> Result<(Policy, bool), Error> {
-        let (Choice::Vixie { wildcard }, Some(zone)) = (self.choice, self.zone) else {
-            let Choice::Fixed(p) = self.choice else {
-                return Ok((LITERAL_CLOCK, false));
-            };
-            return Ok((p, false));
+    fn policy(&self, mapping: Mapping) -> (Policy, bool) {
+        let wildcard = match self.choice {
+            Choice::Fixed(p) => return (p, false),
+            Choice::Vixie { wildcard } => wildcard,
         };
-        Ok(match zone.mapping(label)? {
+        match mapping {
             Mapping::Unique(_) => (LITERAL_CLOCK, false),
             Mapping::Gap {
                 backward, forward, ..
@@ -231,56 +238,141 @@ impl CronPlan<'_> {
                     (FIXED_TIME, false)
                 }
             }
-        })
+        }
+    }
+
+    /// The zone's classification of a label. Near the cursor `lo`, an IANA
+    /// zone with a constant offset or one isolated change is classified by
+    /// arithmetic on the offsets `Zone::neighborhood` reports.
+    fn mapping(&self, near: &Near, label: i64) -> Result<Mapping, Error> {
+        let Some(zone) = self.zone else {
+            return Ok(Mapping::Unique(label));
+        };
+        #[cfg(feature = "iana")]
+        if let Some((lo, n)) = near {
+            // Labels from `lo - DAY` are searched. The neighborhood covers
+            // labels in (lo - 2d, lo + 3d), and in (lo - 2d, lo + 4d) for
+            // one change.
+            match n {
+                Neighborhood::Stable(offset) if label < lo + 3 * DAY => {
+                    return Ok(Mapping::Unique(label - offset));
+                }
+                Neighborhood::Change(s) if label < lo + 4 * DAY => {
+                    let (old, new) = (s.before as i32, s.after as i32);
+                    return super::resolution::classify(label, s.at, old, new)
+                        .map_err(|_| Error::OutOfRange);
+                }
+                _ => {}
+            }
+        }
+        let _ = near;
+        zone.mapping(label)
     }
 
     /// The least `cap` occurrences in `[lo, hi)`. A label's instants lie in
     /// `[label - max, label - min]`, so labels from `lo + min` are searched
     /// until their instants cannot precede the retained items.
-    fn collect(
-        &self,
-        lo: i64,
-        hi: i64,
-        cap: usize,
-        mut work: usize,
-    ) -> Result<BTreeSet<i64>, Error> {
-        let mut out = BTreeSet::new();
+    fn collect(&self, lo: i64, hi: i64, out: &mut Found, mut work: usize) -> Result<(), Error> {
         if lo >= hi {
-            return Ok(out);
+            return Ok(());
         }
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
-        let mut from = lo.saturating_add(min).max(0);
+        #[cfg(feature = "iana")]
+        let near = self.zone.and_then(|z| z.neighborhood(lo)).map(|n| (lo, n));
+        #[cfg(not(feature = "iana"))]
+        let near = ();
+        // Offset bounds for labels below `covered`, whose mappings use the
+        // neighborhood's offsets. A skipped label has every instant below
+        // `lo`, or at or above the bound, so it can neither answer nor fail.
+        let (local_min, local_max, covered) = local_bounds(&near, (min, max));
+        let mut from = lo.saturating_add(local_min).max(0);
         loop {
-            let upper = match out.last() {
-                Some(&t) if out.len() == cap => hi.min(t),
-                _ => hi,
-            };
-            let limit = upper.saturating_add(max).min(END);
+            let upper = out.upper(hi);
+            let near_limit = upper.saturating_add(local_max);
+            let limit = if near_limit < covered {
+                near_limit
+            } else {
+                upper.saturating_add(max)
+            }
+            .min(END);
             if from >= limit {
                 break;
             }
             let Some(label) = self.cron.fields.search(from, limit, &mut work)? else {
                 break;
             };
-            let (policy, undefined) = self.policy(label)?;
-            let candidate =
-                relevant_hits(self.zone, policy, label, lo..upper).map_err(|e| match e {
-                    Error::RepeatedTime if undefined => {
-                        Error::Unsupported("three-hour backward change")
-                    }
-                    e => e,
-                })?;
+            let mapping = self.mapping(&near, label)?;
+            let (policy, undefined) = self.policy(mapping);
+            let candidate = relevant_mapped(mapping, policy, lo..upper).map_err(|e| match e {
+                Error::RepeatedTime if undefined => {
+                    Error::Unsupported("three-hour backward change")
+                }
+                e => e,
+            })?;
             for t in candidate.hits.into_iter().flatten() {
                 if (lo..hi).contains(&t) {
                     out.insert(t);
-                    if out.len() > cap {
-                        out.pop_last();
-                    }
                 }
             }
             from = label + 1;
         }
-        Ok(out)
+        Ok(())
+    }
+}
+
+/// Offset bounds near the cursor and the first label they do not cover.
+#[cfg(feature = "iana")]
+fn local_bounds(near: &Near, (min, max): (i64, i64)) -> (i64, i64, i64) {
+    match near {
+        Some((lo, Neighborhood::Stable(offset))) => (*offset, *offset, lo + 3 * DAY),
+        Some((lo, Neighborhood::Change(s))) => {
+            (s.before.min(s.after), s.before.max(s.after), lo + 4 * DAY)
+        }
+        None => (min, max, i64::MIN),
+    }
+}
+#[cfg(not(feature = "iana"))]
+fn local_bounds(_: &Near, (min, max): (i64, i64)) -> (i64, i64, i64) {
+    (min, max, i64::MIN)
+}
+
+#[cfg(feature = "iana")]
+type Near = Option<(i64, Neighborhood)>;
+#[cfg(not(feature = "iana"))]
+type Near = ();
+
+/// Retained occurrences: the least one for point queries, which then need
+/// no allocation, or the least `cap` for pages.
+enum Found {
+    Point(Option<i64>),
+    Page(BTreeSet<i64>, usize),
+}
+
+impl Found {
+    fn insert(&mut self, t: i64) {
+        match self {
+            Self::Point(best) => *best = Some(best.map_or(t, |b| b.min(t))),
+            Self::Page(set, cap) => {
+                set.insert(t);
+                if set.len() > *cap {
+                    set.pop_last();
+                }
+            }
+        }
+    }
+    /// Instants at or above this bound cannot change the answer.
+    fn upper(&self, hi: i64) -> i64 {
+        match self {
+            Self::Point(Some(t)) => hi.min(*t),
+            Self::Page(set, cap) if set.len() == *cap => hi.min(*set.last().unwrap()),
+            _ => hi,
+        }
+    }
+    fn least(&self) -> Option<i64> {
+        match self {
+            Self::Point(best) => *best,
+            Self::Page(set, _) => set.first().copied(),
+        }
     }
 }
 

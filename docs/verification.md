@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 83 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 84 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-731 core theorems, 921 generated theorems and their dependencies through
+742 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3906,3 +3906,28 @@ for next, with no explicit sets or UNTIL. The implementation of those
 premises remains outside the proof. Tests compare 3,744 calls with
 the explicit-clock path across New York, Lord Howe and Apia, both
 PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
+
+## Cron cycle and cross-format sets
+
+[CronCycle](../formal/CronCycle.lean) proves the shared guarantees that
+cron search and `RecurrenceSet` rely on.
+
+* `length_period`, `before_period`, `ordinal_period` and `valid_period`:
+  adding 400 years preserves month lengths and validity and shifts every
+  ordinal by 146,097 days. `weekday_period` shows that the shift preserves
+  the weekday. With `Series.cycle` and `Gregorian.leap_period` this is the
+  400-year periodicity of the civil calendar.
+* `horizon`: a predicate invariant under a positive shift `C` that holds at
+  or after a cursor holds within `C` of it. Cron fields without a year
+  depend on the month, day, month length, weekday and clock only, so a
+  search may stop one cycle after its start. The correspondence between
+  the Rust field predicate and this invariance is argued from the code and
+  tested, not proved.
+* `union`: the least of two exact successor oracles is an exact successor
+  oracle for the union. `loop_found` and `loop_none` show that taking the
+  union's successor and skipping excluded instants returns exactly the
+  least element of the difference above the cursor. It reports no element
+  only when none exists, and fuel exhaustion is reported separately. This
+  models `RecurrenceSet::next` with the member plans as oracles; the
+  plans' own correctness is covered by their models and tests.
+

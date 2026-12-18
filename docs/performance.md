@@ -308,3 +308,32 @@ the same count. Two changes within about a week of the cursor, DAILY
 rules whose next hit is two days away, explicit dates, BYxxx selectors,
 UNTIL, monthly and yearly rules, and COUNT with skipping or rejecting
 policies still use the general scan.
+
+## Phase 7.2 cron and sets
+
+[Timings](../design/results/phase72-time.csv) and
+[allocations](../design/results/phase72-mem.csv) on the Phase 6.5 host.
+All cron and set queries below allocate nothing. Parsing allocates the
+retained source text.
+
+| Query | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| Parse Vixie `*/15 9-17 * * mon-fri` | 215 ns | 254 ns | 3 |
+| UTC minutely | 88 ns | 108 ns | 0 |
+| New York daily, Vixie default policy | 209 ns | 229 ns | 0 |
+| New York minutely at spring change | 3.53 µs | 4.65 µs | 0 |
+| Quartz `LW`, 30 days ahead | 1.44 µs | 1.74 µs | 0 |
+| Sparse `0 0 29 2 *` from 2097 to 2104 | 13.7 µs | 29.2 µs | 0 |
+| Daily RRULE minus a cron exclusion | 204 ns | 233 ns | 0 |
+
+A cron search tests each day against the day fields and then searches the
+clock fields within a matching day, so its cost grows with the number of
+days and labels inspected rather than with elapsed seconds. Near the
+cursor it uses the same zone probe as Phase 6.5. When that probe finds a
+constant offset or one isolated change, it classifies labels by
+arithmetic and narrows the searched labels to the offsets actually in
+force. Without that narrowing, the IANA adapter's conservative bound of
+one day made the spring minutely query inspect about 1,440 labels
+(366 µs). It now inspects the 60 labels in the gap and the first label
+after it.
+

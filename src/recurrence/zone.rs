@@ -292,6 +292,15 @@ pub(super) fn relevant_hits(
         Some(z) => z.mapping(local)?,
         None => Mapping::Unique(local),
     };
+    relevant_mapped(mapping, policy, needed)
+}
+
+/// As `relevant_hits`, for a label whose mapping is already known.
+pub(super) fn relevant_mapped(
+    mapping: Mapping,
+    policy: Policy,
+    needed: core::ops::Range<i64>,
+) -> Result<Candidate, Error> {
     // Conservative seek bounds can bring unrelated gaps and folds into view.
     // A nonempty group consumes COUNT even when the query cannot see it.
     let (first, last) = match mapping {
