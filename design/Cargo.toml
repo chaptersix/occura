@@ -49,3 +49,11 @@ path = "kani.rs"
 [[test]]
 name = "reference"
 path = "reference.rs"
+
+[[bench]]
+name = "performance"
+path = "performance.rs"
+harness = false
+
+[features]
+allocation-counts = []
