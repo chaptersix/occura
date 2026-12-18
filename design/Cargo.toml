@@ -21,6 +21,8 @@ jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 occura = { path = "..", features = ["iana"] }
+jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
+jiff-tzdb = "=1.0.0"
 
 [[test]]
 name = "differential"
@@ -66,3 +68,7 @@ harness = false
 [[test]]
 name = "native"
 path = "native.rs"
+
+[[test]]
+name = "cron"
+path = "cron.rs"

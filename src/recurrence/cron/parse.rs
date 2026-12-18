@@ -210,11 +210,6 @@ struct Bounds {
     names: &'static [&'static str],
 }
 
-/// Characters a Vixie field may hold without a dialect disagreement.
-fn vixie_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'*' | b',' | b'-' | b'/')
-}
-
 /// End of the maximal run of ASCII letters and digits at `i`.
 fn token(b: &[u8], i: usize) -> usize {
     let mut j = i;
@@ -252,12 +247,11 @@ fn vixie_end(t: &str, f: &Bounds, verdict: &mut Verdict) -> Result<Option<u64>, 
     }
 }
 
-/// No token at `i`. A character outside the shared set is read by some
-/// version, so it is unsupported; a missing token before a separator or
-/// at the end is invalid.
-fn missing(b: &[u8], i: usize, verdict: &mut Verdict) -> Result<Option<(u64, usize)>, Error> {
-    if i < b.len() && !vixie_char(b[i]) {
-        verdict.unsupported("character");
+/// No item can begin at `i`. Every version rejects that, except that
+/// cronie reads `~` as a random choice.
+fn no_item(b: &[u8], i: usize, verdict: &mut Verdict) -> Result<Option<(u64, usize)>, Error> {
+    if b.get(i) == Some(&b'~') {
+        verdict.unsupported("random item");
         return Ok(None);
     }
     invalid("missing token")
@@ -279,7 +273,7 @@ fn vixie_item(
     } else {
         let e = token(b, i);
         if e == i {
-            return missing(b, i, verdict);
+            return no_item(b, i, verdict);
         }
         let a = vixie_end(&text[i..e], f, verdict)?;
         match b.get(e) {
@@ -287,7 +281,7 @@ fn vixie_item(
                 let s = e + 1;
                 let e = token(b, s);
                 if e == s {
-                    return missing(b, s, verdict);
+                    return invalid("missing range end");
                 }
                 let z = vixie_end(&text[s..e], f, verdict)?;
                 match (a, z) {
@@ -307,7 +301,7 @@ fn vixie_item(
         let s = j + 1;
         let e = token(b, s);
         if e == s {
-            return missing(b, s, verdict);
+            return invalid("missing step");
         }
         step = match vixie_value(&text[s..e], f, false)? {
             Some(0) => return invalid("zero step"),
@@ -339,6 +333,11 @@ fn vixie_item(
 }
 
 fn vixie_field(text: &str, f: &Bounds, verdict: &mut Verdict) -> Result<u64, Error> {
+    if text == "$" && f.max == 31 {
+        // Vixie master reads `$` as the last day of the month.
+        verdict.unsupported("$ day of month");
+        return Ok(0);
+    }
     let mut bits = 0;
     let mut i = 0;
     while let Some((item, next)) = vixie_item(text, i, f, verdict)? {
@@ -502,7 +501,9 @@ fn quartz_value(
         if let Some(i) = name_index(f.names, t) {
             return Ok(Some(i + f.min));
         }
-        if flavor == Flavor::Quartz && t.len() > 3 && name_index(f.names, &t[..3]).is_some() {
+        // Quartz reads only the first three letters; EventBridge does not
+        // document longer words.
+        if t.len() > 3 && name_index(f.names, &t[..3]).is_some() {
             verdict.unsupported("long name");
             return Ok(None);
         }
@@ -654,8 +655,8 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
             ..none
         }));
     }
-    if let Some(n) = text.strip_prefix("L-") {
-        if flavor == Flavor::EventBridge || !digits(n) {
+    if let Some(n) = text.strip_prefix("L-").filter(|n| digits(n)) {
+        if flavor == Flavor::EventBridge {
             verdict.unsupported("L-n");
             return Ok(Some(none));
         }
@@ -678,7 +679,12 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
                     nearest: Some(v as u8),
                     ..none
                 })),
+                0 => invalid("nW day"),
                 29..=31 => {
+                    verdict.unsupported("nW beyond 28");
+                    Ok(Some(none))
+                }
+                _ if flavor == Flavor::EventBridge => {
                     verdict.unsupported("nW beyond 28");
                     Ok(Some(none))
                 }
@@ -689,12 +695,13 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
     Ok(None)
 }
 
+/// Whether `t` is a single number or word, the operand of `nL` or `n#k`.
+fn operand(t: &str) -> bool {
+    !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric()) && !t.contains('L')
+}
+
 /// The weekday of `nL` or `n#k`, as 0 = Sunday.
 fn quartz_weekday(t: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Option<u8>, Error> {
-    if t.is_empty() || t.contains(['-', '/', ',', 'L', '#', '*']) {
-        verdict.unsupported("L, W or #");
-        return Ok(None);
-    }
     Ok(quartz_value(t, &Q_DOW, flavor, verdict)?.map(|v| (v - 1) as u8))
 }
 
@@ -707,12 +714,13 @@ fn quartz_dow(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
             ..none
         }));
     }
-    if let Some((n, k)) = text.split_once('#') {
+    // Anything else that uses `L` or `#` is read as a list, so that every
+    // item is checked and an invalid item decides the result.
+    if let Some((n, k)) = text
+        .split_once('#')
+        .filter(|(n, k)| operand(n) && digits(k))
+    {
         let n = quartz_weekday(n, flavor, verdict)?;
-        if !digits(k) {
-            verdict.unsupported("L, W or #");
-            return Ok(Some(none));
-        }
         let k = number(k);
         if !(1..=5).contains(&k) {
             return invalid("nth weekday");
@@ -722,7 +730,7 @@ fn quartz_dow(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
             ..none
         }));
     }
-    if let Some(n) = text.strip_suffix('L') {
+    if let Some(n) = text.strip_suffix('L').filter(|n| operand(n)) {
         let n = quartz_weekday(n, flavor, verdict)?;
         return Ok(Some(Dow { last: n, ..none }));
     }
@@ -809,6 +817,7 @@ fn quartz(text: &str) -> Result<Parsed, Error> {
 }
 
 fn eventbridge(text: &str) -> Result<Parsed, Error> {
+    let text = text.trim_matches([' ', '\t']);
     let inner = match text.strip_prefix("cron(") {
         Some(rest) => match rest.strip_suffix(')') {
             Some(inner) => inner,

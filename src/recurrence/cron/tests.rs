@@ -81,7 +81,14 @@ fn vixie_grammar() {
             ("*5 * * * *", Unsupported),
             ("*-5 * * * *", Unsupported),
             ("0 0 $ * *", Unsupported),
-            ("0 0 ? * *", Unsupported),
+            ("0 0 ? * *", Invalid),
+            (";a * * * *", Invalid),
+            ("*/; * * * *", Invalid),
+            ("1-; * * * *", Invalid),
+            ("1;x * * * *", Unsupported),
+            ("*/5x; * * * *", Invalid),
+            ("0 0 1,$ * *", Invalid),
+            ("~ * * * *", Unsupported),
             ("00000000000 * * * *", Unsupported),
             ("@reboot", Unsupported),
         ],
@@ -130,6 +137,11 @@ fn quartz_grammar() {
             ("0 0 12 ? * 1 */0", Unsupported),
             // Invalid dominates an earlier unsupported part.
             ("0 0 12 L-28 * ? 2025-2020", Invalid),
+            ("* * 0 ? * --,6L 2030", Invalid),
+            ("* * 0 L-1,-- * ? 2030", Invalid),
+            ("* * 0 ? * 6#x", Unsupported),
+            ("* * 0 ? * 1-2#3", Unsupported),
+            ("* * 0 L-x * ?", Invalid),
         ],
     );
 }
@@ -140,6 +152,11 @@ fn eventbridge_grammar() {
         Dialect::EventBridge,
         &[
             ("cron(0 12 * * ? *)", Ok),
+            ("  cron(0 12 * * ? *)\t", Ok),
+            ("cron(0 12 0W * ? *)", Invalid),
+            ("cron(0 12 32W * ? *)", Unsupported),
+            ("cron(0 10 ? * MONDAY *)", Unsupported),
+            ("cron(0 10 1 JANUARY ? *)", Unsupported),
             ("0 12 * * ? *", Ok),
             ("cron(0 12 ? * MON-FRI *)", Ok),
             ("cron(15 10 ? * 6L 2019-2022)", Ok),
@@ -190,6 +207,7 @@ fn kubernetes_grammar() {
             (", * * * *", Unsupported),
             ("*-5 * * * *", Unsupported),
             ("@every 1h", Unsupported),
+            ("@every", Invalid),
         ],
     );
 }

@@ -116,10 +116,18 @@ Day of week is 0–7, where 0 and 7 are both Sunday.
     `n > max - min`, where `min` and `max` bound the field (Vixie master's
     `set_range` then selects the whole range, Debian and cronie select
     only `a`);
-  * any character other than ASCII letters, digits, `*`, `,`, `-` and
-    `/` in a field (such as `$`, `~`, `?`, `#`, `;`), and `*` followed
-    by anything other than `/`, `,` or the end of the item (Debian skips
-    such trailing characters, Vixie master and cronie reject them);
+  * text after a complete item other than `,` or the end of the field,
+    such as `1;2`, `*5`, `*-5`, `1-2-3` or `*/5;`. Every token, steps
+    included, is a maximal run of letters and digits, so `*/5x` is
+    `Invalid`. Debian reads each item
+    as `*` or `a[-b]`, then an optional `/n`, and skips the rest of the
+    field. Vixie master and cronie reject it. Only the part Debian reads is
+    checked, so `1;x` is `Unsupported` and `99;1` is `Invalid`;
+  * a day-of-month field that is exactly `$` (Vixie master: last day) and
+    an item that begins with `~` (cronie: random choice). An item that
+    begins with any other character that is not a letter, digit or `*`
+    (such as `;`, `?`, `#` or `-`) is `Invalid`, as is a missing range
+    end or step;
   * a token longer than ten characters, or a number above 2^31 − 1
     (buffer limits and `atoi` overflow differ).
 * Macros, lowercase only, as the whole expression: `@yearly` and
@@ -182,7 +190,11 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
   and `#`. Others are `Invalid`.
 * Names are case-insensitive. Words of four or more letters whose first
   three letters form a name are `Unsupported` (Quartz reads only the first
-  three letters). Other words are `Invalid`.
+  three letters). Other words are `Invalid`. EventBridge does the same,
+  since its guide documents only three-letter names.
+* An `L`, `nL`, `n#k`, `L-n`, `LW` or `nW` form is read as such only when
+  it is the whole field. Otherwise the field is read as a list, so an
+  invalid item beside such a form makes the field `Invalid`.
 * Year values outside 1970–2199 are `Unsupported`: Quartz accepts them but
   stops evaluating at a year that depends on when the class was loaded.
   Year steps accept any `n ≥ 1`; year `n = 0` is `Unsupported`.
@@ -214,7 +226,7 @@ fields. Six fields: minute, hour, day of month, month, day of week (1–7,
 * Day of month: `L` and `nW` (`1 ≤ n ≤ 28`) as in Quartz, as the only
   item. Day of week: `L`, `nL` and `n#k` as in Quartz, as the only item.
   Any other use of `L`, `W` or `#` is `Unsupported`, including `L-n`,
-  `LW` and `nW` beyond 28.
+  `LW` and `nW` with `n ≥ 29`. `0W` is `Invalid`.
 * A wrapping range is documented only for hours (`20-2`) and is accepted
   there without a step. Wrapping ranges elsewhere or with a step, and
   names that are not uppercase, are `Unsupported`: the guide does not
@@ -224,7 +236,7 @@ fields. Six fields: minute, hour, day of month, month, day of week (1–7,
   uppercased.
 * Allowed characters are as for Quartz. A wrong number of fields is
   `Invalid`. The wrapper is exactly `cron(` and `)` around the fields,
-  with no space before `(`.
+  with no space before `(`. Blanks around the wrapper are ignored.
 
 Rules evaluate in UTC. EventBridge Scheduler accepts a time zone, but
 the behaviour of skipped and repeated local times could not be confirmed
@@ -251,8 +263,9 @@ POSIX, day of week 0–6 (7 is `Invalid`).
 * Any schedule containing the substring `TZ` is `Invalid` (use the
   CronJob `timeZone`, which corresponds to the zone given at evaluation).
 * Descriptors: `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`,
-  `@midnight`, `@hourly`, lowercase. `@every` is `Unsupported`: it
-  depends on the query time rather than denoting a set of instants.
+  `@midnight`, `@hourly`, lowercase. `@every ` followed by anything is
+  `Unsupported`: it depends on the query time rather than denoting a set
+  of instants. Bare `@every` is `Invalid`, as robfig rejects it.
 
 Day rule. An item is *starred* when its range part is `*` or `?` and its
 step is absent or 1. A day field is starred when any of its items is.

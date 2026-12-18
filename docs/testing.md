@@ -76,15 +76,20 @@ compares ISO week numbers over a full Gregorian cycle.
 ```sh
 rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
 cargo install cargo-fuzz --version 0.13.2 --locked
-mkdir -p fuzz/corpus/parse fuzz/corpus/model
+mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron
 cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
 cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
+cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
 ```
 
 The first directory receives mutations. The second contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured target drives the same independent oracle as proptest, avoiding
-the low acceptance rate of randomly generated RRULE strings. The workflow
+the low acceptance rate of randomly generated RRULE strings. The cron
+target takes a dialect from the first byte and the expression from the
+rest. For every accepted expression it checks that the source is kept,
+that each label `next_local` returns matches, and that UTC and zoned
+successors lie after the cursor and are members. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `cargo +nightly-2026-09-30 fuzz run TARGET PATH` and minimized
 with `cargo +nightly-2026-09-30 fuzz tmin TARGET PATH`. Fuzzing samples
@@ -148,3 +153,43 @@ To isolate week numbering from weekday inheritance in dateutil, use
 `rrule(YEARLY, dtstart=datetime(2010, 1, 2), byweekno=53, byweekday=(SA, SU), count=4)`.
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
+
+## Cron
+
+[cron_reference.rs](../design/cron_reference.rs) is an independent model of
+[the cron profiles](cron.md). It was written from that document alone and
+shares no code with `src/recurrence/cron`. Each field is a plain set of
+values. Day rules are explicit predicates over Chrono dates and weekdays.
+Parsing follows the document's error precedence: any Invalid part makes the
+input Invalid, otherwise any Unsupported part makes it Unsupported. Local
+search walks civil days and a sorted time list. The zoned enumerator reads
+UTC offsets from jiff, finds every instant whose wall clock shows a label,
+and applies the policy to gaps and overlaps. Vixie's width and wildcard rule
+chooses the default per transition. Vixie items are read as Debian's prefix scanner does, so text after a
+complete item makes the rest of the field Unsupported without validating it.
+
+[cron.rs](../design/cron.rs) holds literal vectors and properties. The
+vectors come from the Quartz, robfig, Debian crontab, AWS and POSIX texts
+and check both the model and Occura against dates written out by hand,
+including DST days in New York, London, Lord Howe, Apia and Sao Paulo.
+The properties draw expressions from a per-dialect token grammar that also
+emits invalid and unsupported tokens, and compare the parse class,
+`matches_local`, `next_local`, UTC `next`, `between` and `matches`, and zoned
+queries in a window around a real transition with the default and with
+random explicit policies. Work counts are not compared.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test cron
+CRON_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test cron
+PROPTEST_CASES=4000 cargo test --locked --release --manifest-path design/Cargo.toml --test cron -- --include-ignored
+```
+
+The second command runs the vectors against the model alone, which checks
+the hand-written expectations without the production code. The third adds
+the ignored sweeps. Runs use a fixed seed unless `PROPTEST_RNG_SEED` is set.
+
+The model does not cover the error policies (`Gap::Error`, `Overlap::Error`),
+work accounting, `KnownEmpty` against `Exhausted`, years outside 1970-2199 for
+Quartz and EventBridge, or searches beyond the generators' eight-year
+horizon. Zones are limited to five transition-rich years, and Vixie's
+exactly-three-hours-backward error is modelled but no tested zone has one.
