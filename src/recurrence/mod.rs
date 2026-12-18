@@ -7,6 +7,8 @@ mod civil_oracle;
 #[cfg(all(kani, occura_small_set))]
 mod filtered_oracle;
 mod period;
+mod preview;
+pub use preview::{LocalDateTime, LocalMapping, OffsetChange, Preview, Resolution, ZonedTime};
 mod rule;
 pub use calendar::Instant;
 pub use rule::RRule;

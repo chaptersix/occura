@@ -648,3 +648,128 @@ fn yearly_weekday_scope_over_gregorian_cycle() {
         }
     }
 }
+
+#[test]
+fn preview_matches_segment_inversion_and_explicit_dates() {
+    use occura::recurrence::{
+        Error, Gap as G, IanaZone, LocalMapping, OffsetChange, Overlap as F, Policy, Resolution,
+        Transition, Zone, ZonedTime,
+    };
+    let instant = |s| Instant::from_unix(s).unwrap();
+    let label = |s| {
+        chrono::DateTime::from_timestamp(s, 0)
+            .unwrap()
+            .format("%Y%m%dT%H%M%S")
+            .to_string()
+    };
+    for (name, utc, old, new) in [
+        (
+            "America/New_York",
+            "20240310T070000",
+            -18000_i64,
+            -14400_i64,
+        ),
+        ("America/New_York", "20241103T060000", -14400, -18000),
+        ("Australia/Lord_Howe", "20240406T150000", 39600, 37800),
+        ("Australia/Lord_Howe", "20241005T153000", 37800, 39600),
+        ("Pacific/Apia", "20111230T100000", -36000, 50400),
+    ] {
+        let at = NaiveDateTime::parse_from_str(utc, "%Y%m%dT%H%M%S")
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let iana = IanaZone::load(name).unwrap();
+        let changes = [Transition {
+            at: instant(at),
+            offset: new as i32,
+        }];
+        let table = Zone::new(name, "fixture", old as i32, &changes).unwrap();
+        let start = at + old.min(new);
+        let end = at + old.max(new);
+        for local in [start - 1, start, (start + end) / 2, end - 1, end] {
+            let text = label(local);
+            let schedule = Schedule::parse(&format!("DTSTART;TZID={name}:{text}")).unwrap();
+            let change = OffsetChange {
+                at: instant(at),
+                before: old as i32,
+                after: new as i32,
+            };
+            let mapping = if local < start {
+                LocalMapping::Unique { offset: old as i32 }
+            } else if local >= end {
+                LocalMapping::Unique { offset: new as i32 }
+            } else if new > old {
+                LocalMapping::Gap(change)
+            } else {
+                LocalMapping::Overlap(change)
+            };
+            for zone in [table, iana.as_zone()] {
+                let p = zone.preview(text.parse().unwrap()).unwrap();
+                assert_eq!(p.mapping(), mapping, "{name} {text}");
+                assert_eq!(p.zone().version(), zone.version());
+                for (gap, g) in [
+                    (Gap::Skip, G::Skip),
+                    (Gap::Forward, G::ShiftForward),
+                    (Gap::Backward, G::ShiftBackward),
+                    (Gap::Boundary, G::Transition),
+                    (Gap::Reject, G::Error),
+                ] {
+                    for (fold, f) in [
+                        (Fold::Earlier, F::Earlier),
+                        (Fold::Later, F::Later),
+                        (Fold::Both, F::Both),
+                        (Fold::Skip, F::Skip),
+                        (Fold::Reject, F::Error),
+                    ] {
+                        let policy = Policy { gap: g, overlap: f };
+                        let clock = Clock {
+                            initial: old,
+                            changes: vec![(at, new)],
+                            gap,
+                            fold,
+                        };
+                        let want = clock.resolve(local).map_err(|e| match e {
+                            Problem::Missing => Error::MissingTime,
+                            Problem::Repeated => Error::RepeatedTime,
+                            Problem::Incomplete => unreachable!(),
+                        });
+                        let actual = p.resolve(policy).map(|r| match r {
+                            Resolution::Skipped => vec![],
+                            Resolution::One(a) => vec![a],
+                            Resolution::Both(a, b) => vec![a, b],
+                        });
+                        let expected = want
+                            .as_ref()
+                            .map(|ts| {
+                                ts.iter()
+                                    .map(|&t| {
+                                        let offset = if t < at { old } else { new };
+                                        ZonedTime {
+                                            instant: instant(t),
+                                            offset: offset as i32,
+                                            local: label(t + offset).parse().unwrap(),
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .map_err(Clone::clone);
+                        assert_eq!(actual, expected, "{name} {text} {policy:?}");
+                        let queried = schedule
+                            .compile_in(zone, policy)
+                            .and_then(|plan| {
+                                plan.between(
+                                    instant(at - 172800)..instant(at + 172800),
+                                    Limits::default(),
+                                )
+                            })
+                            .map(|page| page.items);
+                        assert_eq!(
+                            queried,
+                            want.map(|ts| ts.into_iter().map(instant).collect())
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

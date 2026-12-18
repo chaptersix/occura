@@ -64,6 +64,23 @@ inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
 
+### Preview a local time
+
+Use `LocalDateTime::new(year, month, day, hour, minute, second)` for
+a civil reading and `Instant::utc` for known UTC fields. Both validate
+Gregorian dates and whole seconds. Call `zone.preview(local)` once to
+inspect the requested label, snapshot and classification. A gap or
+overlap includes the UTC transition and offsets in seconds east of UTC.
+Try different policies on the same preview with `preview.resolve(policy)`.
+
+A resolution is skipped, one projected reading or two in instant order.
+Each reading carries the UTC instant, actual local date and clock, and
+offset. Rejection returns MissingTime or RepeatedTime. A valid civil
+reading may map beyond the representable years. Resolution returns
+OutOfRange if either the instant or projected local time is outside them.
+Preview applies no recurrence filters or exclusions. A schedule query
+determines which resolved instants actually appear.
+
 ## Costs and outcomes
 
 Queries operate on the finite instant domain above. Exhausted means no later
