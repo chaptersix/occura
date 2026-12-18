@@ -1499,3 +1499,2606 @@ fn distant_exclusion_debits_retry_only_while_count_remains() {
         assert_eq!(plan.next(instant(2000000002), 0), Ok(Next::Exhausted));
     }
 }
+
+#[test]
+fn clock_periods_charge_filtered_days_before_count_exhaustion() {
+    let monday = t("20240101T000000Z");
+    let wednesday = t("20240103T000000Z");
+    let friday = t("20240105T000000Z");
+    // Visit one complete period per day. In the SECONDLY case BYSECOND
+    // filters the current second. In the other cases it expands the period.
+    // Position 1 leaves one hit in either case. The excluded Monday still
+    // consumes COUNT and the empty Tuesday still costs a period visit.
+    for (freq, interval) in [
+        ("SECONDLY", 86400),
+        ("MINUTELY", 1440),
+        ("HOURLY", 24),
+        ("DAILY", 1),
+    ] {
+        let source = format!(
+            "DTSTART:{monday}\nRRULE:FREQ={freq};INTERVAL={interval};COUNT=2;BYDAY=MO,WE,FR;BYSECOND=10,0;BYSETPOS=1\nEXDATE:{monday}"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let p = schedule.compile().unwrap();
+        assert_eq!(p.next(monday, 2), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(p.next(monday, 3), Ok(Next::At(wednesday)), "{freq}");
+        assert_eq!(p.next(wednesday, 3), Ok(Next::Exhausted), "{freq}");
+        assert_eq!(p.matches(friday, 3), Ok(false), "{freq}");
+        // Two identical late additions cost one preload. The earlier
+        // Wednesday result displaces that addition for a strict next.
+        let added = Schedule::parse(&format!("{source}\nRDATE:{friday},{friday}")).unwrap();
+        let plan = added.compile().unwrap();
+        assert_eq!(plan.next(monday, 3), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(monday, 4), Ok(Next::At(wednesday)), "{freq}");
+        assert_eq!(plan.next(wednesday, 4), Ok(Next::At(friday)), "{freq}");
+        let limits = Limits { items: 1, work: 4 };
+        let range = monday..t("20240106T000000Z");
+        let page = plan.between(range.clone(), limits).unwrap();
+        assert_eq!(page.items, [wednesday]);
+        assert_eq!(page.more, Some(wednesday));
+        let last = plan.resume(range, wednesday, limits).unwrap();
+        assert_eq!(last.items, [friday]);
+        assert_eq!(last.more, None);
+        for work in [2, 3] {
+            let page = p.between(monday..friday, Limits { items: 1, work });
+            if work == 2 {
+                assert_eq!(page, Err(Error::BudgetExceeded), "{freq}");
+            } else {
+                assert_eq!(
+                    page,
+                    Ok(Page {
+                        items: vec![wednesday],
+                        more: None
+                    }),
+                    "{freq}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn filtered_and_expanded_seconds_agree_with_different_visit_costs() {
+    let start = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    for count in [1, 2] {
+        for exclude in [false, true] {
+            for add in [false, true] {
+                let expected = if count == 2 && !exclude {
+                    Next::At(second)
+                } else if add {
+                    Next::At(extra)
+                } else {
+                    Next::Exhausted
+                };
+                for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+                    let mut source =
+                        format!("DTSTART:{start}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0");
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{second}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{extra}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    assert_eq!(
+                        plan.next(start, cost - 1),
+                        Err(Error::BudgetExceeded),
+                        "{source}"
+                    );
+                    assert_eq!(plan.next(start, cost).as_ref(), Ok(&expected), "{source}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_dates_distinguish_global_cancellation_from_empty_suffix() {
+    let ticks = [
+        t("00010101T000000Z"),
+        t("19700101T000000Z"),
+        t("99991231T235959Z"),
+    ];
+    for seed in ticks {
+        for add in ticks {
+            for remove in ticks {
+                let s = Schedule::parse(&format!("DTSTART:{seed}\nRDATE:{add}\nEXDATE:{remove}"))
+                    .unwrap();
+                let plan = s.compile().unwrap();
+                let kept: Vec<_> = ticks
+                    .into_iter()
+                    .filter(|&x| (x == seed || x == add) && x != remove)
+                    .collect();
+                for after in ticks {
+                    for work in [0, 1, usize::MAX] {
+                        let answer = match kept.iter().find(|&&x| x > after) {
+                            None if kept.is_empty() => Ok(Next::KnownEmpty),
+                            None => Ok(Next::Exhausted),
+                            Some(_) if work == 0 => Err(Error::BudgetExceeded),
+                            Some(&x) => Ok(Next::At(x)),
+                        };
+                        assert_eq!(
+                            plan.next(after, work),
+                            answer,
+                            "{} after {after} work {work}",
+                            s.source()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_projection_excludes_instants_across_transitions() {
+    let change = [Transition {
+        at: t("20241103T060000Z"),
+        offset: -5 * 3600,
+    }];
+    let zone = Zone::new("Test", "audit", -4 * 3600, &change).unwrap();
+    let early = t("20241103T053000Z");
+    let late = t("20241103T063000Z");
+    let before = t("20241103T052959Z");
+    for (removed, cancelled) in [("013000", true), ("013001", false)] {
+        let s = Schedule::parse(&format!("DTSTART;TZID=Test:20241103T013000\nRDATE;TZID=Test:20241103T013000\nEXDATE;TZID=Test:20241103T{removed}")).unwrap();
+        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        if cancelled {
+            assert_eq!(plan.next(before, 0), Ok(Next::KnownEmpty));
+            assert!(!plan.matches(early, 0).unwrap());
+            assert!(!plan.matches(late, 0).unwrap());
+        } else {
+            assert_eq!(plan.next(before, 1), Ok(Next::At(early)));
+            assert_eq!(plan.next(early, 0), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(early, 1), Ok(Next::At(late)));
+            assert_eq!(plan.next(late, 0), Ok(Next::Exhausted));
+        }
+    }
+
+    // Under pre-transition resolution, 02:30 in the gap and the real
+    // 03:30 have the same UTC image. Removing labels first would miss it.
+    let change = [Transition {
+        at: t("20240310T070000Z"),
+        offset: -4 * 3600,
+    }];
+    let zone = Zone::new("Test", "audit", -5 * 3600, &change).unwrap();
+    let s = Schedule::parse("DTSTART;TZID=Test:20240310T033000\nEXDATE;TZID=Test:20240310T023000")
+        .unwrap();
+    let before = t("20240310T070000Z");
+    assert_eq!(
+        s.compile_in(zone, PRE_TRANSITION).unwrap().next(before, 0),
+        Ok(Next::KnownEmpty)
+    );
+    assert_eq!(
+        s.compile_in(zone, LITERAL_CLOCK).unwrap().next(before, 1),
+        Ok(Next::At(t("20240310T073000Z")))
+    );
+}
+
+#[test]
+fn literal_explicit_compilation_matches_forward_clock_across_changes() {
+    // Invert by walking UTC seconds, independently of the local search key.
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(172800),
+            offset: -3600,
+        },
+        Transition {
+            at: instant(345600),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "matrix", 0, &changes).unwrap();
+    let labels = [
+        -1, 0, 1799, 1800, 169199, 169200, 174599, 174600, 341999, 342000, 345599, 345600,
+    ];
+    let projected: Vec<_> = (-1..=345600)
+        .filter_map(|u| {
+            let local = u + match u {
+                ..0 => 0,
+                0..172800 => 1800,
+                172800..345600 => -3600,
+                _ => 0,
+            };
+            labels.contains(&local).then_some((instant(u), local))
+        })
+        .collect();
+    for seed in labels {
+        for add in labels {
+            for remove in labels {
+                let input = format!(
+                    "DTSTART;TZID=Test:{}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+                    label(seed),
+                    label(add),
+                    label(remove)
+                );
+                let schedule = Schedule::parse(&input).unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let hits: Vec<_> = projected
+                    .iter()
+                    .filter_map(|&(u, l)| ((l == seed || l == add) && l != remove).then_some(u))
+                    .collect();
+                let before = instant(-2);
+                assert_eq!(
+                    plan.between(before..instant(345601), Limits::default())
+                        .unwrap()
+                        .items,
+                    hits,
+                    "{input}"
+                );
+                for cursor in core::iter::once(before).chain(hits.iter().copied()) {
+                    let next = hits.iter().find(|&&u| u > cursor);
+                    let expected = match next {
+                        Some(&u) => Next::At(u),
+                        None if hits.is_empty() => Next::KnownEmpty,
+                        None => Next::Exhausted,
+                    };
+                    assert_eq!(
+                        plan.next(cursor, usize::from(next.is_some())),
+                        Ok(expected),
+                        "{input}"
+                    );
+                    if next.is_some() {
+                        assert_eq!(plan.next(cursor, 0), Err(Error::BudgetExceeded));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn literal_compilation_rejects_out_of_range_even_when_cancelled() {
+    for (edge, offset) in [("00010101T000000", 1), ("99991231T235959", -1)] {
+        let zone = Zone::new("Test", "edge", offset, &[]).unwrap();
+        let safe = "DTSTART;TZID=Test:19700101T000000";
+        for source in [
+            format!("{safe}\nEXDATE;TZID=Test:{edge}"),
+            format!("{safe}\nRDATE;TZID=Test:{edge}"),
+            format!("DTSTART;TZID=Test:{edge}\nEXDATE;TZID=Test:{edge}"),
+        ] {
+            let schedule = Schedule::parse(&source).unwrap();
+            assert_eq!(
+                schedule.compile_in(zone, LITERAL_CLOCK).unwrap_err(),
+                Error::OutOfRange,
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn daily_count_uses_local_rank_across_multiple_transitions() {
+    const DAY: i64 = 86400;
+    let changes = [2, 4, 6, 8].map(|day| Transition {
+        at: instant(day * DAY),
+        offset: if day % 4 == 2 { 1800 } else { 0 },
+    });
+    let zone = Zone::new("Test", "rank", 0, &changes).unwrap();
+    // Scan UTC forward. Midnight is missing on days 2 and 6, repeated
+    // on days 4 and 8. A label's rank is independent of its image count.
+    let mut by_day = [const { Vec::new() }; 13];
+    for u in 0..=12 * DAY {
+        let offset = if (2 * DAY..4 * DAY).contains(&u) || (6 * DAY..8 * DAY).contains(&u) {
+            1800
+        } else {
+            0
+        };
+        let local = u + offset;
+        if local % DAY == 0 {
+            by_day[(local / DAY) as usize].push(instant(u));
+        }
+    }
+    let eligible: Vec<_> = (0..by_day.len())
+        .filter(|&i| !by_day[i].is_empty())
+        .collect();
+    let window = instant(-DAY)..instant(13 * DAY);
+    for count in 1..=eligible.len() {
+        let visits = eligible[count - 1] + 1;
+        for add in [2, 4, 8, 12] {
+            for remove in [0, 4, 6, 8, 12] {
+                let input = format!(
+                    "DTSTART;TZID=Test:19700101T000000\nRRULE:FREQ=DAILY;COUNT={count}\nRDATE;TZID=Test:{}\nEXDATE;TZID=Test:{}",
+                    label(add as i64*DAY),label(remove as i64*DAY)
+                );
+                let schedule = Schedule::parse(&input).unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let expected: Vec<_> = by_day
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != remove && (*i == add || eligible[..count].contains(i)))
+                    .flat_map(|(_, xs)| xs.iter().copied())
+                    .collect();
+                let work = visits + if add == remove { 0 } else { by_day[add].len() };
+                let query = |work| plan.between(window.clone(), Limits { work, items: 64 });
+                assert_eq!(query(work - 1), Err(Error::BudgetExceeded), "{input}");
+                let page = query(work).unwrap();
+                assert_eq!(page.items, expected, "{input}");
+                assert_eq!(page.more, None);
+                let mut cursor = window.start;
+                for hit in expected {
+                    assert_eq!(plan.next(cursor, work), Ok(Next::At(hit)), "{input}");
+                    cursor = hit;
+                }
+                assert_eq!(plan.next(cursor, work), Ok(Next::Exhausted), "{input}");
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
+    let changes = [Transition {
+        at: t("99991231T233000Z"),
+        offset: -3600,
+    }];
+    let zone = Zone::new("Test", "edge", 0, &changes).unwrap();
+    let first = t("99991229T231500Z");
+    let second = t("99991230T231500Z");
+    let window = first..t("99991231T235959Z");
+    // The third label maps to both 23:15 on the last day and 00:15
+    // outside the civil era. It fails only if the whole pair is visited.
+    for count in [2, 3] {
+        for items in [1, 2] {
+            for exclude in [false, true] {
+                for duplicate in [false, true] {
+                    let mut source = format!(
+                        "DTSTART;TZID=Test:99991229T231500\nRRULE:FREQ=DAILY;COUNT={count}"
+                    );
+                    if exclude {
+                        source.push_str("\nEXDATE;TZID=Test:99991229T231500");
+                    }
+                    if duplicate {
+                        source.push_str("\nRDATE;TZID=Test:99991230T231500,99991230T231500");
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    let filled = items == 1 && !exclude;
+                    let fault = count == 3 && !filled;
+                    // A preloaded second hit can fill lookahead as soon as
+                    // the first is inserted. Its own period starts at 00:00,
+                    // so entering that period still costs a visit.
+                    let cost = usize::from(duplicate) + 2 + usize::from(fault);
+                    for work in 0..=5 {
+                        let result = plan.between(window.clone(), Limits { items, work });
+                        let expected = if work < cost {
+                            Err(Error::BudgetExceeded)
+                        } else if fault {
+                            Err(Error::OutOfRange)
+                        } else {
+                            Ok(Page {
+                                items: if exclude {
+                                    vec![second]
+                                } else if filled {
+                                    vec![first]
+                                } else {
+                                    vec![first, second]
+                                },
+                                more: filled.then_some(first),
+                            })
+                        };
+                        assert_eq!(result, expected, "{source} items={items} work={work}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_policy_and_civil_faults_follow_first_funded_visit() {
+    let changes = [
+        Transition {
+            at: t("99991229T233000Z"),
+            offset: 1800,
+        },
+        Transition {
+            at: t("99991231T233000Z"),
+            offset: -3600,
+        },
+    ];
+    let zone = Zone::new("Test", "end", 0, &changes).unwrap();
+    let seed = t("99991228T234500Z");
+    let window = seed..t("99991231T235959Z");
+    for count in [3, 4] {
+        let s = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:99991228T234500\nRRULE:FREQ=DAILY;COUNT={count}\nEXDATE;TZID=Test:99991230T234500\nRDATE;TZID=Test:99991228T234500"
+        )).unwrap();
+        for gap in [
+            Gap::Skip,
+            Gap::ShiftBackward,
+            Gap::ShiftForward,
+            Gap::Transition,
+            Gap::Error,
+        ] {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                let policy = Policy { gap, overlap };
+                let p = s.compile_in(zone, policy).unwrap();
+                // The duplicate seed costs one preload. The excluded
+                // third day still consumes COUNT. A skipped gap does not.
+                let reaches_fold = count == 4 || gap == Gap::Skip;
+                let mut hits = vec![seed];
+                match gap {
+                    Gap::ShiftBackward => hits.push(t("99991229T231500Z")),
+                    Gap::ShiftForward => hits.push(t("99991229T234500Z")),
+                    Gap::Transition => hits.push(t("99991229T233000Z")),
+                    _ => (),
+                }
+                let (visits, fault) = if gap == Gap::Error {
+                    (2, Some(Error::MissingTime))
+                } else if !reaches_fold {
+                    (3, None)
+                } else {
+                    // The later image lands in year 10000. Both must
+                    // validate the full pair before clipping to the window.
+                    (
+                        4,
+                        match overlap {
+                            Overlap::Earlier => {
+                                hits.push(t("99991231T231500Z"));
+                                None
+                            }
+                            Overlap::Skip => None,
+                            Overlap::Error => Some(Error::RepeatedTime),
+                            Overlap::Later | Overlap::Both => Some(Error::OutOfRange),
+                        },
+                    )
+                };
+                for work in 0..=6 {
+                    let expected = if work < 1 + visits {
+                        Err(Error::BudgetExceeded)
+                    } else if let Some(e) = fault.clone() {
+                        Err(e)
+                    } else {
+                        Ok(Page {
+                            items: hits.clone(),
+                            more: None,
+                        })
+                    };
+                    assert_eq!(
+                        p.between(window.clone(), Limits { items: 8, work }),
+                        expected,
+                        "{count} {policy:?} work={work}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn utc_until_seeks_into_overlap_before_charging_rule_work() {
+    let change = [Transition {
+        at: t("20250104T020000Z"),
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "until", 3600, &change).unwrap();
+    let early = t("20250104T011500Z");
+    let late = t("20250104T021500Z");
+    let extra = t("20250105T021500Z");
+    let end = t("20250106T000000Z");
+    let bounds = [
+        early.unix_seconds() - 1,
+        early.unix_seconds(),
+        late.unix_seconds() - 1,
+        late.unix_seconds(),
+    ];
+    for last in bounds.map(instant) {
+        for lo in bounds.map(instant) {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                for excluded in [false, true] {
+                    let mut input = format!("DTSTART;TZID=Test:00010102T021500\nRRULE:FREQ=DAILY;UNTIL={last}\nRDATE;TZID=Test:20250105T021500");
+                    if excluded {
+                        input.push_str("\nEXDATE;TZID=Test:20250105T021500");
+                    }
+                    let s = Schedule::parse(&input).unwrap();
+                    let plan = s
+                        .compile_in(
+                            zone,
+                            Policy {
+                                gap: Gap::Error,
+                                overlap,
+                            },
+                        )
+                        .unwrap();
+                    // The UTC seek key is in January 4. The period starts
+                    // before both images even when UNTIL hides the pair.
+                    let cost = usize::from(!excluded) + usize::from(lo <= last);
+                    let reject =
+                        overlap == Overlap::Error && lo <= last && early <= last && lo <= late;
+                    let mut expected = Vec::new();
+                    if matches!(overlap, Overlap::Earlier | Overlap::Both)
+                        && lo <= early
+                        && early <= last
+                    {
+                        expected.push(early);
+                    }
+                    if matches!(overlap, Overlap::Later | Overlap::Both)
+                        && lo <= late
+                        && late <= last
+                    {
+                        expected.push(late);
+                    }
+                    if !excluded {
+                        expected.push(extra);
+                    }
+                    for work in 0..=3 {
+                        let answer = if work < cost {
+                            Err(Error::BudgetExceeded)
+                        } else if reject {
+                            Err(Error::RepeatedTime)
+                        } else {
+                            Ok(Page {
+                                items: expected.clone(),
+                                more: None,
+                            })
+                        };
+                        assert_eq!(
+                            plan.between(lo..end, Limits { items: 4, work }),
+                            answer,
+                            "{input} {overlap:?} {lo} work={work}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn clipped_first_week_stops_before_debit_at_negative_offset_boundary() {
+    let zone = Zone::new("Test", "first-week", -3600, &[]).unwrap();
+    let first = t("00010101T010000Z");
+    for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:00010101T000000\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT=1"
+        ))
+        .unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        // The guard is max(0, start) - maxOffset. Equality with the
+        // exclusive upper bound stops before even the first period debit.
+        assert_eq!(plan.matches(t("00010101T005959Z"), 0), Ok(false), "{wkst}");
+        assert_eq!(plan.matches(first, 0), Err(Error::BudgetExceeded), "{wkst}");
+        assert_eq!(plan.matches(first, 1), Ok(true), "{wkst}");
+    }
+}
+
+#[test]
+fn distant_period_guard_stops_at_equality_across_frequencies() {
+    let zone = Zone::new("Test", "fixed", 3600, &[]).unwrap();
+    let seed = t("19991231T230000Z");
+    // Local 2000-01-01 is Saturday. A 28-year span ends on another
+    // Saturday and fits the signed RFC interval even in seconds.
+    let target = t("20271231T230000Z");
+    let seconds = target.unix_seconds() - seed.unix_seconds();
+    for (freq, interval) in [
+        ("SECONDLY", seconds),
+        ("MINUTELY", seconds / 60),
+        ("HOURLY", seconds / 3600),
+        ("DAILY", seconds / 86400),
+        ("WEEKLY", seconds / 604800),
+        ("MONTHLY", 28 * 12),
+        ("YEARLY", 28),
+    ] {
+        let source = format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA;COUNT=2\nEXDATE;TZID=Test:20000101T000000");
+        let s = Schedule::parse(&source).unwrap();
+        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let query = |end, work| plan.between(seed..end, Limits { items: 1, work });
+        assert_eq!(query(target, 0), Err(Error::BudgetExceeded), "{freq}");
+        assert!(query(target, 1).unwrap().items.is_empty(), "{freq}");
+        let later = instant(target.unix_seconds() + 1);
+        assert_eq!(query(later, 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(query(later, 2).unwrap().items, [target], "{freq}");
+    }
+}
+
+#[test]
+fn ranked_count_matches_zero_offset_traversal_at_civil_edges() {
+    let zone = Zone::new("Test", "1", 0, &[]).unwrap();
+    let end = t("99991231T235959Z");
+    for freq in ["SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY"] {
+        for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+            for seed in [t("00010101T000000Z"), t("99991226T090000Z")] {
+                for interval in [1, 2] {
+                    let rule = format!("RRULE:FREQ={freq};WKST={wkst};INTERVAL={interval};COUNT=4");
+                    let utc = Schedule::parse(&format!("DTSTART:{seed}\n{rule}")).unwrap();
+                    let local = Schedule::parse(&format!(
+                        "DTSTART;TZID=Test:{}\n{rule}",
+                        label(seed.unix_seconds())
+                    ))
+                    .unwrap();
+                    let ranked = utc.compile().unwrap();
+                    let ordinary = local.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    for work in 0..=4 {
+                        // The ordinary path pays for the seed that UTC skips after it.
+                        let case = format!("{seed} {rule} work={work}");
+                        assert_eq!(
+                            ranked.next(seed, work),
+                            ordinary.next(seed, work + 1),
+                            "{case}"
+                        );
+                        let after = instant(seed.unix_seconds() + 1);
+                        assert_eq!(
+                            ranked.matches(after, work),
+                            ordinary.matches(after, work + 1),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            ranked.resume(seed..end, seed, Limits { items: 2, work }),
+                            ordinary.resume(
+                                seed..end,
+                                seed,
+                                Limits {
+                                    items: 2,
+                                    work: work + 1
+                                }
+                            ),
+                            "{case}"
+                        );
+                        for skip in [0, 1] {
+                            let lo = instant(seed.unix_seconds() + skip);
+                            assert_eq!(
+                                ranked.between(lo..end, Limits { items: 2, work }),
+                                ordinary.between(
+                                    lo..end,
+                                    Limits {
+                                        items: 2,
+                                        work: work + skip as usize
+                                    }
+                                ),
+                                "{case} skip={skip}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranked_until_charges_later_additions_independently() {
+    let seed = t("00010101T000000Z");
+    for (freq, width) in [
+        ("SECONDLY", 1_i64),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |rank: i64| instant(seed.unix_seconds() + rank * width);
+        let last = at(4);
+        let extra = at(8);
+        let source = format!(
+            "DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL=2;WKST=SU;UNTIL={last}\nRDATE:{},{}\nEXDATE:{}",
+            at(6), extra, at(6)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        // The inclusive last hit and the surviving addition each cost one.
+        assert_eq!(plan.next(at(3), 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(at(3), 2), Ok(Next::At(last)), "{freq}");
+        assert_eq!(plan.next(last, 0), Err(Error::BudgetExceeded), "{freq}");
+        assert_eq!(plan.next(last, 1), Ok(Next::At(extra)), "{freq}");
+        assert_eq!(plan.next(extra, 0), Ok(Next::Exhausted), "{freq}");
+        assert_eq!(plan.matches(at(6), 0), Ok(false), "{freq}");
+        assert_eq!(plan.matches(extra, 1), Ok(true), "{freq}");
+        let window = last..at(9);
+        let page = plan
+            .between(window.clone(), Limits { items: 1, work: 2 })
+            .unwrap();
+        assert_eq!(
+            page,
+            Page {
+                items: vec![last],
+                more: Some(last)
+            },
+            "{freq}"
+        );
+        let tail = plan
+            .resume(window, last, Limits { items: 1, work: 1 })
+            .unwrap();
+        assert_eq!(
+            tail,
+            Page {
+                items: vec![extra],
+                more: None
+            },
+            "{freq}"
+        );
+    }
+}
+
+#[test]
+fn open_ended_window_matches_inclusive_last_second() {
+    // UTC epoch is the transition. Both explicit dates are outside the
+    // affected labels so a rejection must originate in the query itself.
+    let check = |open: &Plan<'_>, capped: &Plan<'_>, end: i64, policy: Policy| {
+        let tick = instant(end - 1);
+        for work in 0..=14 {
+            assert_eq!(
+                open.matches(tick, work),
+                capped.matches(tick, work),
+                "{tick} {policy:?} work={work}"
+            );
+        }
+        for start in [-3601, -1, 0, end - 1] {
+            for work in 0..=14 {
+                let limits = Limits { items: 3, work };
+                let window = instant(start)..instant(end);
+                let actual = open.between(window.clone(), limits);
+                let expected = capped.between(window.clone(), limits);
+                assert_eq!(actual, expected, "{window:?} {policy:?} work={work}");
+                if let Ok(Page {
+                    more: Some(last), ..
+                }) = actual
+                {
+                    assert_eq!(
+                        open.resume(window.clone(), last, limits),
+                        capped.resume(window.clone(), last, limits),
+                        "{window:?} {policy:?} work={work}"
+                    );
+                }
+            }
+        }
+    };
+    for end in [1, 900, 901, 3601, 5401] {
+        let until = format!(";UNTIL={}", instant(end - 1));
+        let utc = "DTSTART:19691231T220000Z\nRDATE:19700101T013000Z\nEXDATE:19691231T230000Z\nRRULE:FREQ=MINUTELY;INTERVAL=15";
+        let open = Schedule::parse(utc).unwrap();
+        let capped = Schedule::parse(&format!("{utc}{until}")).unwrap();
+        check(
+            &open.compile().unwrap(),
+            &capped.compile().unwrap(),
+            end,
+            PRE_TRANSITION,
+        );
+        let local = "DTSTART;TZID=Test:19691231T220000\nRDATE;TZID=Test:19700101T013000\nEXDATE;TZID=Test:19691231T230000\nRRULE:FREQ=MINUTELY;INTERVAL=15";
+        let open = Schedule::parse(local).unwrap();
+        let capped = Schedule::parse(&format!("{local}{until}")).unwrap();
+        for (old, new) in [(0, 3600), (3600, 0)] {
+            let changes = [Transition {
+                at: instant(0),
+                offset: new,
+            }];
+            let zone = Zone::new("Test", "1", old, &changes).unwrap();
+            for gap in [
+                Gap::Skip,
+                Gap::ShiftForward,
+                Gap::ShiftBackward,
+                Gap::Transition,
+                Gap::Error,
+            ] {
+                for overlap in [
+                    Overlap::Earlier,
+                    Overlap::Later,
+                    Overlap::Both,
+                    Overlap::Skip,
+                    Overlap::Error,
+                ] {
+                    let policy = Policy { gap, overlap };
+                    check(
+                        &open.compile_in(zone, policy).unwrap(),
+                        &capped.compile_in(zone, policy).unwrap(),
+                        end,
+                        policy,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn civil_until_guards_midnight_before_policy_errors() {
+    let reject = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+    };
+    for (old, new, fault) in [
+        (0, 3600, Error::MissingTime),
+        (3600, 0, Error::RepeatedTime),
+    ] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: new,
+        }];
+        let zone = Zone::new("Test", "1", old, &changes).unwrap();
+        for (param, time) in [("", "T000000"), (";VALUE=DATE", "")] {
+            for (until, included) in [("19691231", false), ("19700101", true)] {
+                let source = format!("DTSTART{param}:00010102{time}\nRRULE:FREQ=DAILY;UNTIL={until}{time}\nRDATE{param}:19700103{time}");
+                let schedule = Schedule::parse(&source).unwrap();
+                // At +01:00 the first civil midnight projects into year zero.
+                if old > 0 {
+                    let first_day =
+                        Schedule::parse(&source.replace("00010102", "00010101")).unwrap();
+                    assert_eq!(
+                        first_day.compile_in(zone, reject).unwrap_err(),
+                        Error::OutOfRange
+                    );
+                }
+                let plan = schedule.compile_in(zone, reject).unwrap();
+                // The addition is preloaded even after UNTIL. Only an inclusive
+                // bound permits charging and resolving the transition label.
+                let extra = instant(2 * 86400 - i64::from(new));
+                for work in 0..=3 {
+                    let expected = if work == 0 || (included && work == 1) {
+                        Err(Error::BudgetExceeded)
+                    } else if included {
+                        Err(fault.clone())
+                    } else {
+                        Ok(Next::At(extra))
+                    };
+                    assert_eq!(
+                        plan.next(instant(-1), work),
+                        expected,
+                        "{source} work={work} old={old}"
+                    );
+                }
+                assert_eq!(plan.matches(extra, 1), Ok(true));
+            }
+        }
+    }
+}
+
+#[test]
+fn floating_secondly_seeks_to_last_transition_label() {
+    for width in [1, 1800, 86399] {
+        for (old, new) in [(width, 0), (0, width)] {
+            let changes = [Transition {
+                at: instant(0),
+                offset: new as i32,
+            }];
+            let zone = Zone::new("Test", "1", old as i32, &changes).unwrap();
+            for local in [0, width / 2, width - 1] {
+                for included in [true, false] {
+                    let last = local - i64::from(!included);
+                    let source = format!(
+                        "DTSTART:00010102T000000\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+                        label(last),
+                        label(width + new)
+                    );
+                    let schedule = Schedule::parse(&source).unwrap();
+                    for gap in [
+                        Gap::ShiftBackward,
+                        Gap::ShiftForward,
+                        Gap::Skip,
+                        Gap::Transition,
+                        Gap::Error,
+                    ] {
+                        for overlap in [
+                            Overlap::Earlier,
+                            Overlap::Later,
+                            Overlap::Both,
+                            Overlap::Skip,
+                            Overlap::Error,
+                        ] {
+                            let policy = Policy { gap, overlap };
+                            let plan = schedule.compile_in(zone, policy).unwrap();
+                            let funded = if !included {
+                                Ok(Next::At(instant(width)))
+                            } else if new > old && gap == Gap::Error {
+                                Err(Error::MissingTime)
+                            } else if old > new && overlap == Overlap::Error {
+                                Err(Error::RepeatedTime)
+                            } else {
+                                let hit = oracle(local, old, new, policy)
+                                    .into_iter()
+                                    .filter(|&t| t >= local)
+                                    .min()
+                                    .unwrap_or(width);
+                                Ok(Next::At(instant(hit)))
+                            };
+                            for work in 0..=2 {
+                                let result = plan.next(instant(local - 1), work);
+                                if work < 1 + usize::from(included) {
+                                    assert_eq!(result, Err(Error::BudgetExceeded));
+                                } else {
+                                    assert_eq!(
+                                        result, funded,
+                                        "{source} {policy:?} old={old} local={local}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn floating_first_day_checks_every_affected_second() {
+    let midnight = t("00010101T000000Z").unix_seconds();
+    let at = midnight + 3600;
+    let width = 1800;
+    let extra = instant(at + width);
+    for (old, new) in [(0, width), (width, 0)] {
+        let changes = [Transition {
+            at: instant(at),
+            offset: new as i32,
+        }];
+        let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
+        for delta in 0..width {
+            let local = at + delta;
+            for included in [true, false] {
+                let source = format!(
+                    "DTSTART:00010101T003000\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+                    label(local - i64::from(!included)),
+                    label(at + width + new)
+                );
+                let schedule = Schedule::parse(&source).unwrap();
+                for (gap, overlap) in [
+                    (Gap::Skip, Overlap::Skip),
+                    (Gap::ShiftBackward, Overlap::Earlier),
+                    (Gap::ShiftForward, Overlap::Later),
+                    (Gap::Transition, Overlap::Both),
+                    (Gap::Error, Overlap::Error),
+                ] {
+                    let policy = Policy { gap, overlap };
+                    let plan = schedule.compile_in(zone, policy).unwrap();
+                    let expected = if !included {
+                        Ok(Next::At(extra))
+                    } else if gap == Gap::Error {
+                        Err(if old == 0 {
+                            Error::MissingTime
+                        } else {
+                            Error::RepeatedTime
+                        })
+                    } else {
+                        let first = oracle(delta, old, new, policy)
+                            .into_iter()
+                            .filter(|&t| t >= delta)
+                            .min()
+                            .unwrap_or(width);
+                        Ok(Next::At(instant(at + first)))
+                    };
+                    let after = instant(local - 1);
+                    let cost = 1 + usize::from(included);
+                    assert_eq!(plan.next(after, cost - 1), Err(Error::BudgetExceeded));
+                    assert_eq!(
+                        plan.next(after, cost),
+                        expected,
+                        "{source} {policy:?} old={old}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_dates_do_not_repair_a_filtered_start() {
+    for freq in ["SECONDLY", "MINUTELY"] {
+        for second in 0..60 {
+            let start = format!("00010101T0000{second:02}Z");
+            for count in [1, 2] {
+                for exclusion in ["", "\nEXDATE:00010101T000002Z"] {
+                    for addition in ["", "\nRDATE:00010101T000003Z", &format!("\nRDATE:{start}")] {
+                        let source = format!(
+                        "DTSTART:{start}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0{exclusion}{addition}"
+                    );
+                        let parsed = Schedule::parse(&source);
+                        if matches!(second, 0 | 2) {
+                            parsed.unwrap().compile().unwrap();
+                        } else {
+                            assert_eq!(
+                                parsed.unwrap_err(),
+                                Error::Invalid("DTSTART does not match rule"),
+                                "{source}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[path = "../src/recurrence/filtered_oracle.rs"]
+mod filtered_oracle;
+
+#[test]
+fn parsed_seconds_match_every_certified_budget_class() {
+    use filtered_oracle::{decision, Decision};
+    let seed = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    for (minute, freq) in [(false, "SECONDLY"), (true, "MINUTELY")] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\r\nRRULE:FREQ={freq};COUNT={count};BYSECOND=0,2");
+                    if exclude {
+                        source.push_str(&format!("\r\nEXDATE:{second}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\r\nRDATE:{extra}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    assert_eq!(schedule.source(), source);
+                    let plan = schedule.compile().unwrap();
+                    for work in [0, 1, 2, 3, 4, usize::MAX] {
+                        let expected = match decision(minute, count, exclude, add, work.min(4)) {
+                            Decision::Budget => Err(Error::BudgetExceeded),
+                            Decision::Second => Ok(Next::At(second)),
+                            Decision::Addition => Ok(Next::At(extra)),
+                            Decision::Exhausted => Ok(Next::Exhausted),
+                        };
+                        assert_eq!(plan.next(seed, work), expected, "{source}, work={work}");
+                        let membership = match decision(minute, count, exclude, false, work.min(4))
+                        {
+                            Decision::Budget => Err(Error::BudgetExceeded),
+                            Decision::Second => Ok(true),
+                            Decision::Exhausted => Ok(false),
+                            Decision::Addition => unreachable!("addition outside point window"),
+                        };
+                        assert_eq!(
+                            plan.matches(second, work),
+                            membership,
+                            "{source}, work={work}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_pages_recharge_the_prefix_on_resume() {
+    let seed = t("00010101T000000Z");
+    let second = t("00010101T000002Z");
+    let extra = t("00010101T000003Z");
+    let window = seed..t("00010101T000004Z");
+    for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=2,0");
+                    let mut expected = vec![seed];
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{second}"));
+                    } else if count == 2 {
+                        expected.push(second);
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{extra}"));
+                        expected.push(extra);
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    let mut cursor = None;
+                    for (i, &item) in expected.iter().enumerate() {
+                        let page = |work| {
+                            let limits = Limits { items: 1, work };
+                            match cursor {
+                                None => plan.between(window.clone(), limits),
+                                Some(last) => plan.resume(window.clone(), last, limits),
+                            }
+                        };
+                        assert_eq!(page(cost - 1), Err(Error::BudgetExceeded), "{source}, {i}");
+                        let result = page(cost).unwrap();
+                        assert_eq!(result.items, [item], "{source}, {i}");
+                        assert_eq!(result.more, (i + 1 < expected.len()).then_some(item));
+                        cursor = result.more;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn filtered_lookahead_and_resume_share_a_counted_prefix() {
+    let seed = t("00010101T000000Z");
+    let one = t("00010101T000001Z");
+    let two = t("00010101T000002Z");
+    let three = t("00010101T000003Z");
+    let end = t("00010101T000004Z");
+    for (freq, visits) in [("SECONDLY", 3), ("MINUTELY", 2)] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut source =
+                        format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count};BYSECOND=0,2");
+                    if exclude {
+                        source.push_str(&format!("\nEXDATE:{two}"));
+                    }
+                    if add {
+                        source.push_str(&format!("\nRDATE:{three}"));
+                    }
+                    let schedule = Schedule::parse(&source).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let cost = usize::from(add) + if count == 1 { 1 } else { visits };
+                    for work in [0, 1, 2, 3, 4, usize::MAX] {
+                        let limits = Limits { items: 1, work };
+                        let expected = |past_two: bool| {
+                            if work < cost {
+                                return Err(Error::BudgetExceeded);
+                            }
+                            let mut hits = vec![];
+                            if !past_two && count == 2 && !exclude {
+                                hits.push(two);
+                            }
+                            if add {
+                                hits.push(three);
+                            }
+                            Ok(Page {
+                                more: (hits.len() > 1).then_some(two),
+                                items: hits.into_iter().take(1).collect(),
+                            })
+                        };
+                        assert_eq!(plan.between(one..end, limits), expected(false));
+                        assert_eq!(plan.resume(seed..end, seed, limits), expected(false));
+                        assert_eq!(plan.resume(one..end, two, limits), expected(true));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn variable_page_sizes_retry_without_losing_the_counted_prefix() {
+    let tick = |s| Instant::from_unix(s).unwrap();
+    let window = tick(0)..tick(10);
+    // The explicit six duplicates a generated hit. Four consumes COUNT
+    // despite exclusion. Nine can only come from the explicit dates.
+    let all = [0, 2, 3, 6, 8, 9];
+    let extras = [3, 6, 9];
+    for freq in ["SECONDLY", "MINUTELY"] {
+        let source = format!(
+            "DTSTART:19700101T000000Z\nRRULE:FREQ={freq};BYSECOND=0,2,4,6,8;COUNT=5\n\
+             EXDATE:19700101T000004Z\nRDATE:19700101T000003Z,19700101T000006Z,19700101T000009Z"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let zero = Limits { items: 1, work: 0 };
+        let empty = Page {
+            items: vec![],
+            more: None,
+        };
+        assert_eq!(plan.between(tick(9)..tick(9), zero).unwrap(), empty);
+        assert_eq!(plan.resume(window.clone(), tick(9), zero).unwrap(), empty);
+        for sizes in [[1, 2, 1, 2], [2, 1, 3, 4], [3, 2, 1, 1], [1, 1, 2, 65536]] {
+            let mut seen = vec![];
+            let mut last = None;
+            for size in sizes {
+                let request = |items, work| {
+                    let limits = Limits { items, work };
+                    match last {
+                        None => plan.between(window.clone(), limits),
+                        Some(cursor) => plan.resume(window.clone(), cursor, limits),
+                    }
+                };
+                // A failed request may be retried with a different page size.
+                assert_eq!(request(1, 0), Err(Error::BudgetExceeded));
+                let remaining = &all[seen.len()..];
+                let preload = extras
+                    .iter()
+                    .filter(|&&x| x >= remaining[0])
+                    .count()
+                    .min(size + 1);
+                // If lookahead was preloaded, stop before visiting its tick.
+                // Otherwise the scan must generate it. COUNT ends at eight.
+                let stop = remaining
+                    .get(size)
+                    .map_or(9, |&x| x + i64::from(!extras.contains(&x)));
+                let visits = (0..stop)
+                    .filter(|x| freq == "SECONDLY" || x % 2 == 0)
+                    .count();
+                let cost = preload + visits;
+                assert_eq!(
+                    request(size, cost - 1),
+                    Err(Error::BudgetExceeded),
+                    "{freq} {last:?} {size}"
+                );
+                let page = request(size, cost).unwrap();
+                let want: Vec<_> = remaining.iter().copied().take(size).map(tick).collect();
+                assert_eq!(page.items, want);
+                let more = (size < remaining.len()).then(|| tick(remaining[size - 1]));
+                assert_eq!(page.more, more);
+                seen.extend(page.items);
+                last = page.more;
+                if last.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(seen, all.map(tick));
+            assert_eq!(last, None);
+        }
+    }
+}
+
+#[test]
+fn explicit_pages_retry_at_both_cursor_boundaries() {
+    for (a, b) in [
+        ("00010101T000000Z", "99991231T235958Z"),
+        ("19691231T235959Z", "19700101T000000Z"),
+        ("99991231T235957Z", "99991231T235958Z"),
+    ] {
+        let end = Instant::from_unix(t(b).unix_seconds() + 1).unwrap();
+        for exception in [String::new(), format!("\nEXDATE:{end}")] {
+            let s = Schedule::parse(&format!("DTSTART:{a}\nRDATE:{b}{exception}")).unwrap();
+            let plan = s.compile().unwrap();
+            let (a, b) = (t(a), t(b));
+            let window = a..end;
+            for items in [1, 2, 65536] {
+                assert_eq!(
+                    plan.between(window.clone(), Limits { items, work: 1 }),
+                    Err(Error::BudgetExceeded)
+                );
+                let first = plan
+                    .between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap();
+                assert_eq!(first.items, [a]);
+                assert_eq!(first.more, Some(a));
+                let cursor = first.more.unwrap();
+                assert_eq!(
+                    plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 }),
+                    Err(Error::BudgetExceeded)
+                );
+                let last = plan
+                    .resume(window.clone(), cursor, Limits { items, work: 1 })
+                    .unwrap();
+                assert_eq!(last.items, [b]);
+                assert_eq!(last.more, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn ranked_pages_cross_the_inclusive_bound_with_an_explicit_suffix() {
+    let start = t("00010101T000000Z");
+    for (freq, width) in [
+        ("SECONDLY", 1_i64),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |index: i64| instant(start.unix_seconds() + 3 * index * width);
+        let last = at(100000);
+        let extra = at(100002);
+        let end = at(100003);
+        // These bounds denote the same grid, including the last generated tick.
+        for bound in [format!("UNTIL={last}"), "COUNT=100001".to_string()] {
+            let input =
+                format!("DTSTART:{start}\nRRULE:FREQ={freq};INTERVAL=3;{bound}\nRDATE:{extra}");
+            let schedule = Schedule::parse(&input).unwrap();
+            let plan = schedule.compile().unwrap();
+            for items in [1, 2, 65536] {
+                for work in [0, 1, 2, usize::MAX] {
+                    let limits = Limits { items, work };
+                    let expected = if work < 2 {
+                        Err(Error::BudgetExceeded)
+                    } else if items == 1 {
+                        Ok(Page {
+                            items: vec![last],
+                            more: Some(last),
+                        })
+                    } else {
+                        Ok(Page {
+                            items: vec![last, extra],
+                            more: None,
+                        })
+                    };
+                    assert_eq!(plan.between(last..end, limits), expected, "{input}");
+                    let tail = if work == 0 {
+                        Err(Error::BudgetExceeded)
+                    } else {
+                        Ok(Page {
+                            items: vec![extra],
+                            more: None,
+                        })
+                    };
+                    assert_eq!(plan.resume(last..end, last, limits), tail, "{input}");
+                    assert_eq!(
+                        plan.resume(last..end, extra, limits),
+                        Ok(Page {
+                            items: vec![],
+                            more: None
+                        }),
+                        "{input}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
+    let window = t("20250102T000000Z")..t("20250105T000000Z");
+    for fold in [false, true] {
+        let (before, after, error) = if fold {
+            (1800, 0, Error::RepeatedTime)
+        } else {
+            (0, 1800, Error::MissingTime)
+        };
+        let changes = [Transition {
+            at: t("20250104T020000Z"),
+            offset: after,
+        }];
+        let zone = Zone::new("Test", "retry", before, &changes).unwrap();
+        let first = if fold {
+            t("20250102T014500Z")
+        } else {
+            t("20250102T021500Z")
+        };
+        let policy = Policy {
+            gap: Gap::Error,
+            overlap: Overlap::Error,
+        };
+        for (start, end) in [
+            (";TZID=Test:20250102T021500", ";COUNT=3"),
+            (";TZID=Test:20250102T021500", ";UNTIL=20250104T030000Z"),
+            (":20250102T021500", ";UNTIL=20250104T021500"),
+            (":20250102T021500", ""),
+        ] {
+            let source = format!("DTSTART{start}\nRRULE:FREQ=DAILY{end}");
+            let schedule = Schedule::parse(&source).unwrap();
+            let p = schedule.compile_in(zone, policy).unwrap();
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 2, work: 2 }),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            let page = p
+                .between(window.clone(), Limits { items: 1, work: 2 })
+                .unwrap();
+            assert_eq!(page.items, [first]);
+            assert_eq!(page.more, Some(first));
+            let cursor = page.more.unwrap();
+            // Enough work exposes the transition. Invalid cursors and
+            // sizes must still fail before consulting the zone.
+            for (items, expected) in [
+                (0, Error::Invalid("range or page size")),
+                (65537, Error::InputLimit),
+            ] {
+                for work in [0, 3] {
+                    let limits = Limits { items, work };
+                    assert_eq!(
+                        p.resume(window.clone(), window.end, limits),
+                        Err(Error::Invalid("cursor")),
+                        "{source}"
+                    );
+                    assert_eq!(
+                        p.resume(window.clone(), cursor, limits),
+                        Err(expected.clone()),
+                        "{source}"
+                    );
+                }
+            }
+            for items in [1, 2, 65536] {
+                assert_eq!(
+                    p.resume(window.clone(), cursor, Limits { items, work: 2 }),
+                    Err(Error::BudgetExceeded),
+                    "{source}"
+                );
+                assert_eq!(
+                    p.resume(window.clone(), cursor, Limits { items, work: 3 }),
+                    Err(error.clone()),
+                    "{source}"
+                );
+            }
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 2, work: 3 }),
+                Err(error.clone())
+            );
+            assert_eq!(
+                p.between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap(),
+                page
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_label_consumes_one_count_across_page_boundaries() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: 0,
+        }];
+        let zone = Zone::new("Test", "repeat", width, &changes).unwrap();
+        let d = i64::from(width);
+        for local in [0, d - 1, 86399 - d, 86400 - d, 86401 - d] {
+            if local >= d {
+                continue;
+            }
+            let early = instant(local - i64::from(width));
+            let late = instant(local);
+            let tomorrow = instant(local + 86400);
+            let window = early..instant(local + 86401);
+            for count in [1, 2] {
+                let s = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT={count}",
+                    label(local)
+                ))
+                .unwrap();
+                let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+                // A wide backward shift can put the next midnight before the
+                // cutoff even though its selected time is too late.
+                let guard = 86400 - i64::from(width);
+                let work = 1 + usize::from(count == 2 && guard < local);
+                let one = Limits { items: 1, work };
+                assert_eq!(
+                    plan.between(
+                        window.clone(),
+                        Limits {
+                            items: 1,
+                            work: work - 1
+                        }
+                    ),
+                    Err(Error::BudgetExceeded)
+                );
+                let first = plan.between(window.clone(), one).unwrap();
+                assert_eq!(first.items, [early]);
+                assert_eq!(first.more, Some(early));
+                let cursor = first.more.unwrap();
+                assert_eq!(
+                    plan.resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items: 1,
+                            work: count - 1
+                        }
+                    ),
+                    Err(Error::BudgetExceeded)
+                );
+                let second = plan
+                    .resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items: 1,
+                            work: count,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(second.items, [late]);
+                assert_eq!(second.more, (count == 2).then_some(late));
+                let rest = plan
+                    .resume(
+                        window.clone(),
+                        late,
+                        Limits {
+                            items: 1,
+                            work: count,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(rest.items, if count == 2 { vec![tomorrow] } else { vec![] });
+                assert_eq!(rest.more, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn daily_gap_costs_a_visit_but_preserves_the_remaining_count() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: width,
+        }];
+        let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+        for clock in [0, i64::from(width) / 2, i64::from(width) - 1] {
+            let seed = instant(clock - 86400);
+            let next = instant(clock + 86400 - i64::from(width));
+            let window = seed..instant(clock + 2 * 86400 + 1);
+            for count in [1, 2] {
+                let schedule = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT={count}",
+                    label(clock - 86400)
+                ))
+                .unwrap();
+                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let cost = if count == 1 { 1 } else { 3 };
+                for work in [0, 1, 2, 3, usize::MAX] {
+                    let limits = Limits { items: 1, work };
+                    let first = plan.between(window.clone(), limits);
+                    let rest = plan.resume(window.clone(), seed, limits);
+                    if work < cost {
+                        assert_eq!(first, Err(Error::BudgetExceeded));
+                        assert_eq!(rest, Err(Error::BudgetExceeded));
+                    } else {
+                        assert_eq!(
+                            first.unwrap(),
+                            Page {
+                                items: vec![seed],
+                                more: (count == 2).then_some(seed)
+                            }
+                        );
+                        assert_eq!(
+                            rest.unwrap(),
+                            Page {
+                                items: if count == 2 { vec![next] } else { vec![] },
+                                more: None
+                            }
+                        );
+                    }
+                }
+                assert_eq!(
+                    plan.next(seed, cost),
+                    Ok(if count == 2 {
+                        Next::At(next)
+                    } else {
+                        Next::Exhausted
+                    })
+                );
+                assert_eq!(plan.matches(next, cost), Ok(count == 2));
+            }
+        }
+    }
+}
+
+#[test]
+fn shifted_start_and_successor_share_a_hit_but_spend_two_counts() {
+    for width in [1, 1800, 3600, 43201, 86399] {
+        let changes = [Transition {
+            at: instant(0),
+            offset: width,
+        }];
+        let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+        for clock in [0, i64::from(width) / 2, i64::from(width) - 1] {
+            let seed = instant(clock);
+            let next = instant(clock + i64::from(width));
+            let window = seed..instant(clock + 3 * i64::from(width) + 1);
+            for count in [2, 3] {
+                let schedule = Schedule::parse(&format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={width};COUNT={count}",
+                    label(clock)
+                ))
+                .unwrap();
+                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                let cost = count;
+                for work in [0, 1, 2, 3, usize::MAX] {
+                    let limits = Limits { items: 1, work };
+                    let first = plan.between(window.clone(), limits);
+                    let rest = plan.resume(window.clone(), seed, limits);
+                    if work < cost {
+                        assert_eq!(first, Err(Error::BudgetExceeded));
+                        assert_eq!(rest, Err(Error::BudgetExceeded));
+                    } else {
+                        assert_eq!(
+                            first.unwrap(),
+                            Page {
+                                items: vec![seed],
+                                more: (count == 3).then_some(seed)
+                            }
+                        );
+                        assert_eq!(
+                            rest.unwrap(),
+                            Page {
+                                items: if count == 3 { vec![next] } else { vec![] },
+                                more: None
+                            }
+                        );
+                    }
+                }
+                assert_eq!(
+                    plan.next(seed, cost),
+                    Ok(if count == 3 {
+                        Next::At(next)
+                    } else {
+                        Next::Exhausted
+                    })
+                );
+                assert_eq!(plan.matches(next, cost), Ok(count == 3));
+            }
+        }
+    }
+}
+
+#[test]
+fn new_york_gap_exclusion_removes_both_images_without_refilling_count() {
+    let changes = [Transition {
+        at: t("20070311T070000Z"),
+        offset: -4 * 3600,
+    }];
+    let zone = Zone::new("America/New_York", "RFC5545", -5 * 3600, &changes).unwrap();
+    let rule = "DTSTART;TZID=America/New_York:20070311T023000\nRRULE:FREQ=HOURLY;COUNT=3";
+    let shared = t("20070311T073000Z");
+    let last = t("20070311T083000Z");
+    for (suffix, expected) in [
+        ("", vec![shared, last]),
+        ("\nEXDATE;TZID=America/New_York:20070311T033000", vec![last]),
+        (
+            "\nRDATE;TZID=America/New_York:20070311T033000\nEXDATE;TZID=America/New_York:20070311T023000",
+            vec![last],
+        ),
+    ] {
+        let schedule = Schedule::parse(&format!("{rule}{suffix}")).unwrap();
+        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let page = plan
+            .between(
+                t("20070311T070000Z")..t("20070311T110000Z"),
+                Limits::default(),
+            )
+            .unwrap();
+        assert_eq!(page.items, expected);
+        assert_eq!(page.more, None);
+    }
+}
+
+#[test]
+fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
+    let changes = [Transition {
+        at: instant(0),
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "gap", 0, &changes).unwrap();
+    let shared = instant(900);
+    let last = instant(4500);
+    let window = shared..instant(12000);
+    for count in [2, 3] {
+        for (suffix, visible) in [
+            ("", vec![shared, last]),
+            ("\nEXDATE;TZID=Test:19700101T011500", vec![last]),
+            ("\nEXDATE;TZID=Test:19700101T001500", vec![last]),
+            (
+                "\nEXDATE;TZID=Test:19700101T011500,19700101T001500",
+                vec![last],
+            ),
+            (
+                "\nEXDATE;TZID=Test:19700101T000001,19700101T031500",
+                vec![shared, last],
+            ),
+            ("\nEXDATE;TZID=Test:19700101T021500", vec![shared]),
+            ("\nEXDATE;TZID=Test:19700101T001500,19700101T021500", vec![]),
+        ] {
+            let schedule = Schedule::parse(&format!(
+                "DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=SECONDLY;INTERVAL=3600;COUNT={count}{suffix}"
+            )).unwrap();
+            let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+            for after in [None, Some(shared)] {
+                let query = |work| {
+                    let limits = Limits { items: 1, work };
+                    match after {
+                        None => plan.between(window.clone(), limits),
+                        Some(cursor) => plan.resume(window.clone(), cursor, limits),
+                    }
+                };
+                let mut expected = visible.iter().copied().filter(|&t| {
+                    (count == 3 || t != last) && after.is_none_or(|cursor| t > cursor)
+                });
+                let first = expected.next();
+                let more = expected.next().and(first);
+                assert_eq!(query(count - 1), Err(Error::BudgetExceeded));
+                assert_eq!(
+                    query(count),
+                    Ok(Page {
+                        items: first.into_iter().collect(),
+                        more
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn zoned_compilation_orders_errors_and_merges_explicit_images_before_paging() {
+    const DAY: i64 = 86400;
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(3 * DAY),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "compile", 0, &changes).unwrap();
+    let missing = label(900);
+    let repeated = label(3 * DAY + 900);
+    for reverse in [false, true] {
+        let (remove, add) = if reverse {
+            (&repeated, &missing)
+        } else {
+            (&missing, &repeated)
+        };
+        // RDATE comes first in the source. Compilation processes EXDATE first.
+        let schedule = Schedule::parse(&format!(
+            "DTSTART;TZID=Test:{}\nRRULE:FREQ=DAILY;COUNT=1\nRDATE;TZID=Test:{add},{add}\nEXDATE;TZID=Test:{remove}",
+            label(-DAY)
+        )).unwrap();
+        for gap in [
+            Gap::Skip,
+            Gap::ShiftForward,
+            Gap::ShiftBackward,
+            Gap::Transition,
+            Gap::Error,
+        ] {
+            for overlap in [
+                Overlap::Earlier,
+                Overlap::Later,
+                Overlap::Both,
+                Overlap::Skip,
+                Overlap::Error,
+            ] {
+                let policy = Policy { gap, overlap };
+                let plan = schedule.compile_in(zone, policy);
+                let fault = match (gap, overlap) {
+                    (Gap::Error, Overlap::Error) if reverse => Some(Error::RepeatedTime),
+                    (Gap::Error, _) => Some(Error::MissingTime),
+                    (_, Overlap::Error) => Some(Error::RepeatedTime),
+                    _ => None,
+                };
+                if let Some(error) = fault {
+                    assert_eq!(plan.unwrap_err(), error);
+                    continue;
+                }
+                let plan = plan.unwrap();
+                let mut expected = vec![instant(-DAY)];
+                let (at, old, new) = if reverse {
+                    (0, 0, 1800)
+                } else {
+                    (3 * DAY, 1800, 0)
+                };
+                expected.extend(
+                    oracle(900, old, new, policy)
+                        .into_iter()
+                        .map(|t| instant(at + t)),
+                );
+                let window = instant(-2 * DAY)..instant(4 * DAY);
+                let limits = Limits { items: 1, work: 3 };
+                let mut page = plan.between(window.clone(), limits).unwrap();
+                for (i, &hit) in expected.iter().enumerate() {
+                    assert_eq!(page.items, [hit]);
+                    assert_eq!(page.more, (i + 1 < expected.len()).then_some(hit));
+                    if let Some(cursor) = page.more {
+                        page = plan.resume(window.clone(), cursor, limits).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
+    let seed = t("20000101T000000Z");
+    let target = t("20280101T000000Z");
+    let changes = [Transition {
+        at: target,
+        offset: 3600,
+    }];
+    let zone = Zone::new("Test", "guard", 0, &changes).unwrap();
+    let threshold = target.unix_seconds() - 3600;
+    let seconds = target.unix_seconds() - seed.unix_seconds();
+    let extra = t("20000101T000010Z");
+    for (freq, interval) in [
+        ("SECONDLY", seconds),
+        ("MINUTELY", seconds / 60),
+        ("HOURLY", seconds / 3600),
+        ("DAILY", seconds / 86400),
+        ("WEEKLY", seconds / 604800),
+        ("MONTHLY", 28 * 12),
+        ("YEARLY", 28),
+    ] {
+        for bound in ["", ";COUNT=2", ";UNTIL=20280101T000000Z"] {
+            let s = Schedule::parse(&format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA{bound}\nRDATE;TZID=Test:20000101T000010")).unwrap();
+            let plan = s
+                .compile_in(
+                    zone,
+                    Policy {
+                        gap: Gap::Error,
+                        overlap: Overlap::Both,
+                    },
+                )
+                .unwrap();
+            // Capacity one lets the addition hide the fault from next(seed).
+            // Advancing past the addition exposes it on the second visit.
+            assert_eq!(plan.next(seed, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(seed, 2), Ok(Next::At(extra)));
+            assert_eq!(plan.next(extra, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(extra, 2), Err(Error::MissingTime));
+            assert_eq!(plan.matches(extra, 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.matches(extra, 2), Ok(true));
+            // The rule must visit the seed even where its hit is clipped.
+            assert_eq!(plan.matches(instant(threshold - 1), 1), Ok(false));
+            assert_eq!(
+                plan.matches(instant(threshold), 1),
+                Err(Error::BudgetExceeded)
+            );
+            assert_eq!(plan.matches(instant(threshold), 2), Err(Error::MissingTime));
+            assert_eq!(plan.next(t("99991231T235959Z"), 0), Ok(Next::Exhausted));
+            for delta in [0, 1] {
+                let window = seed..instant(threshold + delta);
+                // Lookahead tightens the first page's cutoff to the addition.
+                let first = plan
+                    .between(window.clone(), Limits { items: 1, work: 2 })
+                    .unwrap();
+                assert_eq!(first.items, [seed]);
+                assert_eq!(first.more, Some(seed));
+                let resume = |work| plan.resume(window.clone(), seed, Limits { items: 3, work });
+                assert_eq!(resume(1), Err(Error::BudgetExceeded));
+                if delta == 0 {
+                    assert_eq!(
+                        resume(2),
+                        Ok(Page {
+                            items: vec![extra],
+                            more: None
+                        })
+                    );
+                } else {
+                    // The backward edge of the rejected gap is now relevant.
+                    assert_eq!(resume(2), Err(Error::BudgetExceeded));
+                    assert_eq!(resume(3), Err(Error::MissingTime));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
+    let fold = 3 * 86400;
+    let changes = [
+        Transition {
+            at: instant(0),
+            offset: 1800,
+        },
+        Transition {
+            at: instant(fold),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "explicit", 0, &changes).unwrap();
+    let start = label(900);
+    let repeat = label(fold + 900);
+    for remove_start in [false, true] {
+        for remove_repeat in [false, true] {
+            let mut source =
+                format!("DTSTART;TZID=Test:{start}\nRDATE;TZID=Test:{repeat},{repeat}");
+            if remove_start {
+                source.push_str(&format!("\nEXDATE;TZID=Test:{start}"));
+            }
+            if remove_repeat {
+                source.push_str(&format!("\nEXDATE;TZID=Test:{repeat}"));
+            }
+            let schedule = Schedule::parse(&source).unwrap();
+            for gap in [
+                Gap::Skip,
+                Gap::ShiftForward,
+                Gap::ShiftBackward,
+                Gap::Transition,
+                Gap::Error,
+            ] {
+                for overlap in [
+                    Overlap::Earlier,
+                    Overlap::Later,
+                    Overlap::Both,
+                    Overlap::Skip,
+                    Overlap::Error,
+                ] {
+                    let policy = Policy { gap, overlap };
+                    let plan = schedule.compile_in(zone, policy);
+                    // An excluded start is resolved first. Otherwise the repeated
+                    // addition is resolved before the missing start.
+                    if remove_start && gap == Gap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::MissingTime);
+                        continue;
+                    }
+                    if overlap == Overlap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::RepeatedTime);
+                        continue;
+                    }
+                    if gap == Gap::Error {
+                        assert_eq!(plan.unwrap_err(), Error::MissingTime);
+                        continue;
+                    }
+                    let plan = plan.unwrap();
+                    let mut hits = vec![];
+                    if !remove_start {
+                        hits.extend(oracle(900, 0, 1800, policy).into_iter().map(instant));
+                    }
+                    if !remove_repeat {
+                        hits.extend(
+                            oracle(900, 1800, 0, policy)
+                                .into_iter()
+                                .map(|u| instant(fold + u)),
+                        );
+                    }
+                    for t in [-901, -900, 0, 900, fold - 900, fold + 900].map(instant) {
+                        let next = hits.iter().copied().find(|&x| x > t);
+                        let answer = next.map_or(
+                            if hits.is_empty() {
+                                Next::KnownEmpty
+                            } else {
+                                Next::Exhausted
+                            },
+                            Next::At,
+                        );
+                        assert_eq!(plan.next(t, 1).as_ref(), Ok(&answer));
+                        assert_eq!(
+                            plan.next(t, 0),
+                            if next.is_some() {
+                                Err(Error::BudgetExceeded)
+                            } else {
+                                Ok(answer)
+                            }
+                        );
+                        assert_eq!(plan.matches(t, 1), Ok(hits.contains(&t)));
+                        assert_eq!(
+                            plan.matches(t, 0),
+                            if hits.contains(&t) {
+                                Err(Error::BudgetExceeded)
+                            } else {
+                                Ok(false)
+                            }
+                        );
+                    }
+                    let window = instant(-901)..instant(fold + 901);
+                    let mut remaining = hits.as_slice();
+                    let mut cursor = None;
+                    loop {
+                        let get = |work| {
+                            let limits = Limits { items: 1, work };
+                            match cursor {
+                                None => plan.between(window.clone(), limits),
+                                Some(t) => plan.resume(window.clone(), t, limits),
+                            }
+                        };
+                        let cost = remaining.len().min(2);
+                        if cost > 0 {
+                            assert_eq!(get(cost - 1), Err(Error::BudgetExceeded));
+                        }
+                        let page = get(cost).unwrap();
+                        assert_eq!(page.items, &remaining[..remaining.len().min(1)]);
+                        assert_eq!(
+                            page.more,
+                            remaining.first().copied().filter(|_| remaining.len() > 1)
+                        );
+                        if page.more.is_none() {
+                            break;
+                        }
+                        cursor = page.more;
+                        remaining = &remaining[1..];
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn first_minute_position_changes_work_without_changing_membership() {
+    for (position, hit_cost) in [("", 2), (";BYSETPOS=-1", 1)] {
+        let schedule = Schedule::parse(&format!(
+            "DTSTART:00010101T000002Z\nRRULE:FREQ=MINUTELY;COUNT=1;BYSECOND=0,2{position}"
+        ))
+        .unwrap();
+        let plan = schedule.compile().unwrap();
+        for second in 0..60 {
+            let tick = t(&format!("00010101T0000{second:02}Z"));
+            // The minute visit includes its first candidate. A later
+            // candidate costs work only inside the upper bound.
+            let cost = if second < 2 { 1 } else { hit_cost };
+            assert_eq!(plan.matches(tick, cost - 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.matches(tick, cost), Ok(second == 2));
+        }
+    }
+}
+
+#[test]
+fn terminal_calendar_probe_never_costs_a_visit() {
+    let seed = t("00010101T000000Z");
+    let end = t("99991231T235959Z");
+    for (freq, periods, last) in [
+        ("MONTHLY", 119988, t("99991201T000000Z")),
+        ("YEARLY", 9999, t("99990101T000000Z")),
+    ] {
+        for interval in [periods - 1, periods, periods + 1, i32::MAX] {
+            for counted in [false, true] {
+                // COUNT never binds, but forces the history to be visited.
+                let count = if counted { ";COUNT=3" } else { "" };
+                let text = format!("DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL={interval}{count}");
+                let schedule = Schedule::parse(&text).unwrap();
+                let plan = schedule.compile().unwrap();
+                let reaches_last = interval < periods;
+                let after = if reaches_last { last } else { seed };
+                let cost = if counted && reaches_last { 2 } else { 1 };
+                assert_eq!(
+                    plan.next(after, cost - 1),
+                    Err(Error::BudgetExceeded),
+                    "{text}"
+                );
+                assert_eq!(plan.next(after, cost), Ok(Next::Exhausted), "{text}");
+                let items = if reaches_last {
+                    vec![seed, last]
+                } else {
+                    vec![seed]
+                };
+                let limits = Limits {
+                    items: 2,
+                    work: items.len(),
+                };
+                assert_eq!(
+                    plan.between(seed..end, limits),
+                    Ok(Page { items, more: None }),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn calendar_history_and_seek_at_exact_page_budgets() {
+    for (freq, seed, middle, last, month) in [
+        ("MONTHLY", "999910", "999911", "999912", ""),
+        ("YEARLY", "999701", "999801", "999901", ";BYMONTH=1"),
+    ] {
+        let day = |prefix: &str, n: u8| t(&format!("{prefix}{n:02}T000000Z"));
+        let excluded = day(middle, 1);
+        let cursor = day(middle, 2);
+        let first = day(last, 1);
+        let second = day(last, 2);
+        let extra = day(last, 3);
+        let window = excluded..day(last, 4);
+        for bound in [
+            "".to_owned(),
+            format!(";UNTIL={second}"),
+            ";COUNT=6".to_owned(),
+        ] {
+            let text = format!(
+                "DTSTART:{seed}01T000000Z\nRRULE:FREQ={freq}{month};BYMONTHDAY=2,1;BYSETPOS=-1,1{bound}\nEXDATE:{excluded}\nRDATE:{extra}"
+            );
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            // COUNT must replay the two seed-period candidates on every call.
+            let history = if bound.starts_with(";COUNT") { 2 } else { 0 };
+            let limits = |work| Limits { items: 1, work };
+            // The addition is preloaded. The excluded hit and cursor both
+            // cost work. The next period's first hit completes lookahead.
+            let cost = history + 4;
+            assert_eq!(
+                plan.between(window.clone(), limits(cost - 1)),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(
+                plan.between(window.clone(), limits(cost)),
+                Ok(Page {
+                    items: vec![cursor],
+                    more: Some(cursor)
+                }),
+                "{text}"
+            );
+            // Resume still visits both candidates in the cursor period.
+            let retry = |work| plan.resume(window.clone(), cursor, limits(work));
+            assert_eq!(retry(cost), Err(Error::BudgetExceeded), "{text}");
+            assert_eq!(
+                retry(cost + 1),
+                Ok(Page {
+                    items: vec![first],
+                    more: Some(first)
+                }),
+                "{text}"
+            );
+            // Membership has its own lower bound and excludes the addition.
+            let point_cost = if history == 0 { 2 } else { 6 };
+            assert_eq!(
+                plan.matches(second, point_cost - 1),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(plan.matches(second, point_cost), Ok(true), "{text}");
+            // UTC UNTIL bypasses the rule here. The other two variants
+            // visit the final period before reaching the end or quota.
+            let tail = match bound.as_str() {
+                "" => 3,
+                ";COUNT=6" => 7,
+                _ => 1,
+            };
+            assert_eq!(
+                plan.next(second, tail - 1),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+            assert_eq!(plan.next(second, tail), Ok(Next::At(extra)), "{text}");
+        }
+    }
+}
+
+#[test]
+fn fixed_zone_seek_past_era_costs_no_work() {
+    let zone = Zone::new("East", "audit", 3601, &[]).unwrap();
+    let schedule =
+        Schedule::parse("DTSTART;TZID=East:00010101T010001\nRRULE:FREQ=SECONDLY").unwrap();
+    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+    let end = t("99991231T235959Z");
+    let last = instant(end.unix_seconds() - 3601);
+    assert_eq!(plan.matches(last, 0), Err(Error::BudgetExceeded));
+    assert_eq!(plan.matches(last, 1), Ok(true));
+    assert_eq!(plan.next(last, 0), Ok(Next::Exhausted));
+    // The last UTC tick seeks to END + 3600 on the local second grid.
+    assert_eq!(plan.matches(end, 0), Ok(false));
+}
+
+#[test]
+fn fixed_rank_and_replay_same_hits_distinct_work() {
+    let seed = t("19700105T000000Z"); // Monday
+    for (freq, width, selector) in [
+        ("SECONDLY", 1, "BYMONTH=1"),
+        ("MINUTELY", 60, "BYSECOND=0"),
+        ("HOURLY", 3600, "BYMINUTE=0"),
+        ("DAILY", 86400, "BYHOUR=0"),
+        ("WEEKLY", 604800, "BYDAY=MO"),
+    ] {
+        let hit = |i: i64| instant(seed.unix_seconds() + i * width);
+        for (filter, replay) in [(String::new(), false), (format!(";{selector}"), true)] {
+            let schedule = Schedule::parse(&format!(
+                "DTSTART:{seed}\nRRULE:FREQ={freq};COUNT=6{filter}\nEXDATE:{}",
+                hit(3)
+            ))
+            .unwrap();
+            let plan = schedule.compile().unwrap();
+            let early = if replay { 3 } else { 0 };
+            // The excluded fourth hit still consumes COUNT.
+            assert_eq!(plan.next(hit(2), early + 1), Err(Error::BudgetExceeded));
+            assert_eq!(plan.next(hit(2), early + 2), Ok(Next::At(hit(4))));
+            assert_eq!(
+                plan.matches(hit(5), if replay { 5 } else { 0 }),
+                Err(Error::BudgetExceeded)
+            );
+            assert_eq!(plan.matches(hit(5), if replay { 6 } else { 1 }), Ok(true));
+            assert_eq!(
+                plan.next(hit(5), if replay { 6 } else { 0 }),
+                Ok(Next::Exhausted)
+            );
+            let page = |work| plan.between(hit(3)..hit(7), Limits { items: 1, work });
+            assert_eq!(page(early + 2), Err(Error::BudgetExceeded));
+            assert_eq!(
+                page(early + 3),
+                Ok(Page {
+                    items: vec![hit(4)],
+                    more: Some(hit(4))
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn ranked_retry_recomputes_quota_after_explicit_cursor() {
+    let seed = t("19991231T235957Z");
+    for (freq, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let at = |i: i64| instant(seed.unix_seconds() + 3 * width * i);
+        let cursor = instant(at(2).unix_seconds() + 1);
+        let window = at(2)..at(8);
+        // A duplicate addition at rank 4 and an excluded rank 3 leave the
+        // cursor between grid points. The last addition outlives the rule.
+        for bound in ["COUNT=6".to_owned(), format!("UNTIL={}", at(5))] {
+            let input = format!(
+                "DTSTART:{seed}\nRRULE:FREQ={freq};INTERVAL=3;WKST=SU;{bound}\nRDATE:{cursor},{},{}\nEXDATE:{}",
+                at(4), at(7), at(3)
+            );
+            let schedule = Schedule::parse(&input).unwrap();
+            let plan = schedule.compile().unwrap();
+            let first = plan
+                .between(window.clone(), Limits { items: 2, work: 20 })
+                .unwrap();
+            assert_eq!(first.items, [at(2), cursor], "{input}");
+            assert_eq!(first.more, Some(cursor));
+            // Two additions and three visits, including the excluded hit.
+            let retry = |work| plan.resume(window.clone(), cursor, Limits { items: 3, work });
+            assert_eq!(retry(4), Err(Error::BudgetExceeded), "{input}");
+            // Retry with a different capacity, then follow only cursors
+            // returned by the engine, always using the original window.
+            let mut page = first;
+            let mut seen = page.items;
+            for items in [1, 1, 65536] {
+                let last = page.more.unwrap();
+                let resume = |work| plan.resume(window.clone(), last, Limits { items, work });
+                assert_eq!(resume(0), Err(Error::BudgetExceeded), "{input}");
+                page = resume(20).unwrap();
+                assert!(page.items[0] > last, "{input}");
+                seen.extend(page.items);
+            }
+            assert_eq!(page.more, None, "{input}");
+            assert_eq!(seen, [at(2), cursor, at(4), at(5), at(7)], "{input}");
+            assert_eq!(
+                retry(5),
+                Ok(Page {
+                    items: vec![at(4), at(5), at(7)],
+                    more: None
+                }),
+                "{input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ranked_next_after_two_hits() {
+    // Same boundary as the collector harness, through parsing and compilation.
+    // Repeat with a non-midnight seed and a partial first week.
+    for seed in [t("00010101T000017Z"), t("20240229T235959Z")] {
+        for (freq, width) in [
+            ("SECONDLY", 1),
+            ("MINUTELY", 60),
+            ("HOURLY", 3600),
+            ("DAILY", 86400),
+            ("WEEKLY", 604800),
+        ] {
+            let third = instant(seed.unix_seconds() + 2 * width);
+            let fourth = instant(seed.unix_seconds() + 3 * width);
+            let cursor = instant(third.unix_seconds() - 1);
+            for count in [1, 2, 3, 4, 2147483647] {
+                for exclude in [false, true] {
+                    let mut input = format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count}");
+                    if exclude {
+                        input.push_str(&format!("\nEXDATE:{third}"));
+                    }
+                    let schedule = Schedule::parse(&input).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    let (cost, answer) = match (count, exclude) {
+                        (1 | 2, _) => (0, Next::Exhausted),
+                        (_, false) => (1, Next::At(third)),
+                        (3, true) => (1, Next::Exhausted),
+                        _ => (2, Next::At(fourth)),
+                    };
+                    if cost > 0 {
+                        assert_eq!(
+                            plan.next(cursor, cost - 1),
+                            Err(Error::BudgetExceeded),
+                            "{input}"
+                        );
+                    }
+                    assert_eq!(plan.next(cursor, cost), Ok(answer), "{input}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranked_utc_preload_debits_only_surviving_prefix() {
+    let start = t("20240101T000000Z");
+    let at = |i: i64| instant(start.unix_seconds() + i);
+    let window = start..at(6);
+    // The same surviving dates with different spellings and grouping.
+    // Second 2 overlaps the rule. The second input cancels second 3.
+    for dates in [
+        "RDATE:20240101T000002Z,20240101T000004Z,20240101T000005Z\nEXDATE:20240101T000001Z",
+        concat!(
+            "EXDATE:20240101T000003Z,20240101T000001Z\n",
+            "RDATE:20240101T000005Z,20240101t000003z,20240101T000004Z\n",
+            "RDATE:20240101T000002Z,20240101t000002z,20240101T000005Z\n",
+            "EXDATE:20240101t000001z",
+        ),
+    ] {
+        let source = format!(
+            "DTSTART:{start}\nRRULE:FREQ=SECONDLY;UNTIL={}\n{dates}",
+            at(2)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        // Page one preloads 2 and 4, then visits 0 and 1. On page two
+        // the same preload leaves 4 as the largest hit, so 1 and 2
+        // both cost work even though 1 is removed and 2 is a duplicate.
+        let mut cursor = None;
+        for (hit, cost, more) in [(0, 4, true), (2, 4, true), (4, 2, true), (5, 1, false)] {
+            let request = |work| {
+                let limits = Limits { items: 1, work };
+                match cursor {
+                    None => plan.between(window.clone(), limits),
+                    Some(last) => plan.resume(window.clone(), last, limits),
+                }
+            };
+            assert_eq!(
+                request(cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source} at {hit}"
+            );
+            let page = request(cost).unwrap();
+            assert_eq!(page.items, [at(hit)], "{source}");
+            assert_eq!(page.more, more.then_some(at(hit)));
+            cursor = page.more;
+        }
+    }
+}
+
+#[test]
+fn ranked_points_with_duplicate_final_second() {
+    let last = t("99991231T235959Z");
+    let before = instant(last.unix_seconds() - 1);
+    for (freq, width) in [
+        ("SECONDLY", 1),
+        ("MINUTELY", 60),
+        ("HOURLY", 3600),
+        ("DAILY", 86400),
+        ("WEEKLY", 604800),
+    ] {
+        let seed = instant(last.unix_seconds() - width);
+        for excluded in [false, true] {
+            let mut source =
+                format!("DTSTART:{seed}\nRRULE:FREQ={freq};COUNT=2\nRDATE:{last},99991231t235959z");
+            if excluded {
+                source.push_str(&format!("\nEXDATE:{last}"));
+            }
+            let schedule = Schedule::parse(&source).unwrap();
+            let plan = schedule.compile().unwrap();
+            // The surviving addition fills the one-item collector. Only
+            // SECONDLY starts its last period at that exact cutoff.
+            // Exclusion removes the preload but leaves a charged rule visit.
+            let cost = if excluded || width == 1 { 1 } else { 2 };
+            assert_eq!(plan.next(last, 0), Ok(Next::Exhausted), "{source}");
+            assert_eq!(
+                plan.matches(last, cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            assert_eq!(
+                plan.next(before, cost - 1),
+                Err(Error::BudgetExceeded),
+                "{source}"
+            );
+            assert_eq!(plan.matches(last, cost), Ok(!excluded), "{source}");
+            let expected = if excluded {
+                Next::Exhausted
+            } else {
+                Next::At(last)
+            };
+            assert_eq!(plan.next(before, cost), Ok(expected), "{source}");
+        }
+    }
+}
+
+#[test]
+fn ranked_public_window_guards_precede_work() {
+    let seed = t("99991231T235950Z");
+    let at = |i: i64| instant(seed.unix_seconds() + i);
+    let schedule =
+        Schedule::parse("DTSTART:99991231T235950Z\nRRULE:FREQ=SECONDLY;INTERVAL=2;COUNT=5")
+            .unwrap();
+    let plan = schedule.compile().unwrap();
+    for items in [0, 1, 65536, 65537, usize::MAX] {
+        let limits = Limits { items, work: 0 };
+        let invalid = Err(Error::Invalid("range or page size"));
+        assert_eq!(plan.between(at(9)..seed, limits), invalid);
+        for last in [seed, at(9)] {
+            assert_eq!(
+                plan.resume(at(1)..at(9), last, limits),
+                Err(Error::Invalid("cursor"))
+            );
+        }
+        // The last included second is a hit. Its strict suffix is empty.
+        let empty = match items {
+            0 => invalid,
+            1..=65536 => Ok(Page {
+                items: vec![],
+                more: None,
+            }),
+            _ => Err(Error::InputLimit),
+        };
+        assert_eq!(plan.resume(seed..at(9), at(8), limits), empty);
+        assert_eq!(plan.between(at(9)..at(9), limits), empty);
+    }
+    // An off-grid cursor is a lower bound, independent of prior pages.
+    let resume = |items, work| plan.resume(seed..at(9), at(3), Limits { items, work });
+    assert_eq!(resume(1, 1), Err(Error::BudgetExceeded));
+    assert_eq!(
+        resume(1, 2),
+        Ok(Page {
+            items: vec![at(4)],
+            more: Some(at(4))
+        })
+    );
+    assert_eq!(
+        resume(65536, 3),
+        Ok(Page {
+            items: vec![at(4), at(6), at(8)],
+            more: None
+        })
+    );
+}
+
+#[test]
+fn cutoff_charges_a_new_period_but_skips_a_late_additional_candidate() {
+    let first = t("20250101T001500Z");
+    let second = t("20250101T011500Z");
+    // Both plans generate 00:15 and 01:15. With an exclusive end at
+    // 01:15, the hourly plan has already entered the 01:00 period.
+    // The daily plan can stop before charging for its second candidate.
+    for (rule, cost) in [("HOURLY;BYMINUTE=15", 2), ("DAILY;BYHOUR=0,1", 1)] {
+        let source = format!("DTSTART:{first}\nRRULE:FREQ={rule};COUNT=2");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |end, work| plan.between(first..end, Limits { items: 1, work });
+        assert_eq!(page(second, cost - 1), Err(Error::BudgetExceeded));
+        assert_eq!(
+            page(second, cost),
+            Ok(Page {
+                items: vec![first],
+                more: None
+            })
+        );
+        let later = instant(second.unix_seconds() + 1);
+        assert_eq!(page(later, 1), Err(Error::BudgetExceeded));
+        assert_eq!(
+            page(later, 2),
+            Ok(Page {
+                items: vec![first],
+                more: Some(first)
+            })
+        );
+    }
+}
+
+#[test]
+fn maximum_count_and_work_on_filtered_candidates() {
+    let seed = t("20250201T000000Z");
+    let second = t("20250201T000001Z");
+    let extra = t("20250201T000002Z");
+    let end = t("20250201T000003Z");
+    let input = |bound: &str| {
+        format!(
+            "DTSTART:{seed}\nRRULE:FREQ=MINUTELY;BYSECOND=0,1{bound}\nEXDATE:{seed}\nRDATE:{extra}"
+        )
+    };
+    assert!(matches!(
+        Schedule::parse(&input(";COUNT=2147483648")),
+        Err(Error::Invalid(_))
+    ));
+    for bound in [";COUNT=2147483647", ""] {
+        let schedule = Schedule::parse(&input(bound)).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |work| plan.between(seed..end, Limits { items: 2, work });
+        // Preload the addition, charge the period whose first hit is
+        // excluded, then pay separately for the second candidate.
+        for work in 0..3 {
+            assert_eq!(page(work), Err(Error::BudgetExceeded));
+        }
+        for work in [3, usize::MAX] {
+            assert_eq!(
+                page(work),
+                Ok(Page {
+                    items: vec![second, extra],
+                    more: None
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn ranked_seek_beyond_maximum_count_charges_only_surviving_additions() {
+    let seed = t("00010101T000000Z");
+    let count = i64::from(i32::MAX);
+    for (freq, width) in [("SECONDLY", 1), ("MINUTELY", 60)] {
+        let at = |rank: i64| instant(seed.unix_seconds() + width * rank);
+        let last = at(count - 1);
+        let far = at(1_i64 << 32);
+        let end = at((1_i64 << 32) + 1);
+        let source = format!(
+            "DTSTART:{seed}\nRRULE:FREQ={freq};COUNT={count}\nRDATE:{far},{far},{}\nEXDATE:{}",
+            at(count),
+            at(count)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let page = |lo, work| plan.between(lo..end, Limits { items: 1, work });
+        assert_eq!(page(last, 1), Err(Error::BudgetExceeded));
+        let first = page(last, 2).unwrap();
+        assert_eq!(first.items, [last]);
+        let suffix = Page {
+            items: vec![far],
+            more: None,
+        };
+        for lo in [at(count), far] {
+            assert_eq!(page(lo, 0), Err(Error::BudgetExceeded));
+            assert_eq!(page(lo, 1).unwrap(), suffix);
+        }
+        assert_eq!(
+            plan.resume(last..end, first.more.unwrap(), Limits { items: 1, work: 1 })
+                .unwrap(),
+            suffix
+        );
+        assert_eq!(plan.next(far, 0), Ok(Next::Exhausted));
+    }
+}
+
+#[test]
+fn ranked_weekly_inherits_seed_weekday_across_every_week_start() {
+    // Monday is the first supported date. With WKST=TU it is the
+    // last day in each period and the initial week is clipped to one day.
+    let seed = t("00010101T000017Z");
+    let third = t("00010115T000017Z");
+    let fourth = t("00010122T000017Z");
+    for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+        let source =
+            format!("DTSTART:{seed}\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT=4\nEXDATE:{third}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let after = instant(third.unix_seconds() - 1);
+        assert_eq!(plan.next(after, 1), Err(Error::BudgetExceeded), "{wkst}");
+        assert_eq!(plan.next(after, 2), Ok(Next::At(fourth)), "{wkst}");
+        assert_eq!(plan.next(fourth, 0), Ok(Next::Exhausted), "{wkst}");
+    }
+}
+
+#[test]
+fn counted_weekday_cycles_match_generic_at_every_debit() {
+    let start = t("20240101T012317Z"); // Monday
+    let at = |days: i64| instant(start.unix_seconds() + days * 86400);
+    for interval in [1, 2, 7, 13] {
+        for days in ["MO", "MO,FR,SU", "MO,TU,WE,TH,FR"] {
+            for count in [1, 5, 6, 11, 30] {
+                let rule = format!("DTSTART:{start}\nRRULE:FREQ=DAILY;INTERVAL={interval};BYDAY={days};COUNT={count}");
+                let dates = format!(
+                    "\nRDATE:{},{}\nEXDATE:{},{}",
+                    at(22 * interval),
+                    at(24 * interval),
+                    start,
+                    at(21 * interval)
+                );
+                let a = Schedule::parse(&format!("{rule}{dates}")).unwrap();
+                let b = Schedule::parse(&format!("{rule};BYSECOND=17{dates}")).unwrap();
+                let fast = a.compile().unwrap();
+                let slow = b.compile().unwrap();
+                let lo = at(21 * interval);
+                let window = lo..at(30 * interval);
+                for work in 0..=33 {
+                    let limits = Limits { items: 1, work };
+                    assert_eq!(fast.next(lo, work), slow.next(lo, work), "{rule} {work}");
+                    assert_eq!(
+                        fast.matches(lo, work),
+                        slow.matches(lo, work),
+                        "{rule} {work}"
+                    );
+                    assert_eq!(
+                        fast.between(window.clone(), limits),
+                        slow.between(window.clone(), limits),
+                        "{rule} {work}"
+                    );
+                    assert_eq!(
+                        fast.resume(window.clone(), at(22 * interval), limits),
+                        slow.resume(window.clone(), at(22 * interval), limits),
+                        "{rule} {work}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -653,3 +653,268 @@ fn recur_part_order_and_cardinality() {
         }
     }
 }
+
+#[test]
+fn recur_selector_combinations_preserve_diagnostic_order() {
+    // Every presence mask for the ten independent parts below. BYDAY
+    // has three states, including a numeric weekday behind a plain one.
+    let fields = [
+        "COUNT=1",
+        "UNTIL=20250101T000000Z",
+        "BYMONTH=1",
+        "BYMONTHDAY=-1",
+        "BYYEARDAY=-1",
+        "BYWEEKNO=-1",
+        "BYHOUR=0",
+        "BYMINUTE=0",
+        "BYSECOND=0",
+        "BYSETPOS=-1",
+    ];
+    for freq in [
+        "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    ] {
+        let frequency = format!("FREQ={freq}");
+        for mask in 0..1usize << fields.len() {
+            for weekday in [None, Some("BYDAY=MO"), Some("BYDAY=MO,-1TU")] {
+                let mut parts = vec![frequency.as_str()];
+                for (i, field) in fields.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        parts.push(*field);
+                    }
+                }
+                parts.extend(weekday);
+                let has = |name: &str| {
+                    parts
+                        .iter()
+                        .any(|part| part.split_once('=').unwrap().0 == name)
+                };
+                let numeric = weekday == Some("BYDAY=MO,-1TU");
+                let another = parts
+                    .iter()
+                    .any(|p| p.starts_with("BY") && !p.starts_with("BYSETPOS="));
+                let reason = if has("COUNT") && has("UNTIL") {
+                    Some("COUNT with UNTIL")
+                } else if has("BYMONTHDAY") && freq == "WEEKLY" {
+                    Some("weekly BYMONTHDAY")
+                } else if numeric && (has("BYWEEKNO") || !matches!(freq, "MONTHLY" | "YEARLY")) {
+                    Some("ordinal BYDAY")
+                } else if has("BYWEEKNO") && freq != "YEARLY" {
+                    Some("BYWEEKNO requires YEARLY")
+                } else if has("BYYEARDAY") && matches!(freq, "DAILY" | "WEEKLY" | "MONTHLY") {
+                    Some("BYYEARDAY frequency")
+                } else if has("BYSETPOS") && !another {
+                    Some("BYSETPOS requires another BY part")
+                } else {
+                    None
+                };
+                for _ in 0..2 {
+                    let source = parts.join(";");
+                    match (reason, RRule::parse(&source)) {
+                        (None, Ok(rule)) => assert_eq!(rule.source(), source),
+                        (Some(expected), Err(Error::Invalid(actual))) => {
+                            assert_eq!(actual, expected, "{source}")
+                        }
+                        (_, actual) => panic!("{source}: expected {reason:?}, got {actual:?}"),
+                    }
+                    parts.reverse();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recur_binding_matrix() {
+    for (anchor, expected_type) in [
+        ("DTSTART:20240101T000000Z", "utc"),
+        ("DTSTART;TZID=Test:20240101T000000", "utc"),
+        ("DTSTART:20240101T000000", "floating"),
+        ("DTSTART;VALUE=DATE:20240101", "date"),
+    ] {
+        let zoned = anchor.contains("TZID");
+        let date = expected_type == "date";
+        for (kind, values) in [
+            (
+                "utc",
+                ["20231231T235959Z", "20240101T000000Z", "20240101T000001Z"],
+            ),
+            (
+                "floating",
+                ["20231231T235959", "20240101T000000", "20240101T000001"],
+            ),
+            ("date", ["20231231", "20240101", "20240102"]),
+        ] {
+            for (i, end) in values.iter().enumerate() {
+                for freq in [
+                    "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+                ] {
+                    for selector in ["", ";BYMONTH=1"] {
+                        let source = format!(
+                            "RRULE:FREQ={freq};UNTIL={end};BYHOUR=0;BYSETPOS=1{selector}\n{anchor}"
+                        );
+                        let expected = if kind != expected_type {
+                            Some(Error::Invalid("UNTIL type does not match DTSTART"))
+                        } else if !zoned && i == 0 {
+                            Some(Error::Invalid("UNTIL before DTSTART"))
+                        } else if date && matches!(freq, "SECONDLY" | "MINUTELY" | "HOURLY") {
+                            Some(Error::Unsupported("subdaily DATE"))
+                        } else if date && selector.is_empty() {
+                            Some(Error::Invalid("BYSETPOS without date selector"))
+                        } else {
+                            None
+                        };
+                        let result = Schedule::parse(&source);
+                        assert_eq!(result.as_ref().err(), expected.as_ref(), "{source}");
+                        if zoned && kind == "utc" {
+                            let s = result.unwrap();
+                            // All three endpoints lie between the two possible UTC starts.
+                            for offset in [3600, -3600] {
+                                let z = Zone::new("Test", "fixed", offset, &[]).unwrap();
+                                assert_eq!(
+                                    s.compile_in(z, PRE_TRANSITION).err(),
+                                    (offset < 0).then_some(Error::Invalid("UNTIL before DTSTART")),
+                                    "{source}, offset {offset}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn weekly_start_rank_in_full_period() {
+    // 2024-01-01 was Monday. Count selected weekdays before and after
+    // the start, independently of which civil week contains January 1.
+    let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    for (wkst, name) in names.iter().enumerate() {
+        for mask in 1..128u8 {
+            let selected = |day: usize| mask & (1 << day) != 0;
+            let days = (0..7)
+                .filter(|&d| selected(d))
+                .map(|d| names[d])
+                .collect::<Vec<_>>()
+                .join(",");
+            for start in 0..7 {
+                let order = |d: usize| (d + 7 - wkst) % 7;
+                let count = |before: bool| {
+                    (0..7)
+                        .filter(|&d| {
+                            selected(d) && d != start && (order(d) < order(start)) == before
+                        })
+                        .count() as i32
+                };
+                let positive = count(true) + 1;
+                let negative = -count(false) - 1;
+                for p in -8..=8 {
+                    let suffix = if p == 0 {
+                        String::new()
+                    } else {
+                        format!(";BYSETPOS={p}")
+                    };
+                    let source = format!("DTSTART:2024010{}T120000Z\nRRULE:FREQ=WEEKLY;WKST={name};BYDAY={days}{suffix}", start+1);
+                    let accepted = selected(start) && (p == 0 || p == positive || p == negative);
+                    assert_eq!(
+                        Schedule::parse(&source).err(),
+                        (!accepted).then_some(Error::Invalid("DTSTART does not match rule")),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_annual_start_membership() {
+    let axis = |n, omit| {
+        (0..n)
+            .rev()
+            .filter(|&v| Some(v) != omit)
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    for seed in ["20240101T000000Z", "20240229T121730Z", "20241231T235959Z"] {
+        let second = seed[13..15].parse::<i32>().unwrap();
+        for omit in [None, Some(second)] {
+            let source = format!(
+                "DTSTART:{seed}\nRRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={}",
+                axis(24,None),axis(60,None),axis(60,omit)
+            );
+            assert_eq!(
+                Schedule::parse(&source).err(),
+                omit.map(|_| Error::Invalid("DTSTART does not match rule")),
+                "{seed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selector_numeric_grammar() {
+    for (part, max, width) in [
+        ("BYMONTH", 12, 2),
+        ("BYMONTHDAY", 31, 2),
+        ("BYDAY", 53, 2),
+        ("BYWEEKNO", 53, 2),
+        ("BYYEARDAY", 366, 3),
+        ("BYSETPOS", 366, 3),
+    ] {
+        let check_token = |token: &str, valid: bool| {
+            let suffix = if part == "BYDAY" { "mo" } else { "" };
+            let source = format!("FREQ=YEARLY;BYHOUR=0;{part}={token}{suffix}");
+            let parsed = RRule::parse(&source);
+            if valid {
+                assert_eq!(parsed.unwrap().source(), source);
+            } else {
+                assert!(matches!(parsed, Err(Error::Invalid(_))), "{source}");
+            }
+        };
+        for sign in ["", "+", "-"] {
+            for magnitude in 0..=max + 1 {
+                let valid =
+                    magnitude > 0 && magnitude <= max && (part != "BYMONTH" || sign.is_empty());
+                check_token(&format!("{sign}{magnitude}"), valid);
+                check_token(&format!("{sign}{magnitude:0width$}"), valid);
+            }
+            check_token(&format!("{sign}{}", "0".repeat(width) + "1"), false);
+        }
+        check_token("", part == "BYDAY");
+        for malformed in [
+            "+", "-", "--1", "+-1", "++1", " 1", "1 ", "1.0", "1,", ",1", "1,,2",
+        ] {
+            check_token(malformed, false);
+        }
+    }
+}
+
+#[test]
+fn position_guard_after_duplicate_selector_normalization() {
+    // January 1, 2024 is Monday of week one. Each surviving selector
+    // keeps the start as the first candidate of the year.
+    for (selector, clock) in [
+        ("BYMONTH=1,1", false),
+        ("BYMONTHDAY=1,1", false),
+        ("BYYEARDAY=1,1", false),
+        ("BYWEEKNO=1,1", false),
+        ("BYDAY=MO,MO", false),
+        ("BYHOUR=0,0", true),
+        ("BYMINUTE=0,0", true),
+        ("BYSECOND=0,0", true),
+    ] {
+        for anchor in [
+            "DTSTART:20240101T000000Z",
+            "DTSTART:20240101T000000",
+            "DTSTART;TZID=Test:20240101T000000",
+            "DTSTART;VALUE=DATE:20240101",
+        ] {
+            let source = format!("{anchor}\nRRULE:FREQ=YEARLY;BYSETPOS=1,1;{selector}");
+            let expected = (clock && anchor.contains("VALUE=DATE"))
+                .then_some(Error::Invalid("BYSETPOS without date selector"));
+            assert_eq!(Schedule::parse(&source).err(), expected, "{source}");
+        }
+    }
+}

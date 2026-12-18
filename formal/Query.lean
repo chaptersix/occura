@@ -44,16 +44,10 @@ theorem page (r : Rule) (lo hi : Int) (n : Nat) :
     query r lo hi n = Page.page n ((evaluate r).filter (window lo hi)) := by
   rw [query,bounded,Page.lookahead]
 
-theorem resume (r : Rule) (lo hi cursor : Int) (n : Nat)
-    (more : (query r lo hi n).2 = some cursor) :
-    let xs := (evaluate r).filter (window lo hi)
-    (evaluate r).filter (window (cursor+1) hi) = xs.drop n ∧ xs.drop n ≠ [] := by
+theorem cursor_bounds (r : Rule) (lo hi c : Int) (n : Nat)
+    (more : (query r lo hi n).2 = some c) : lo ≤ c ∧ c < hi := by
   rw [page] at more
-  let xs := (evaluate r).filter (window lo hi)
-  have ord : xs.Pairwise (· < ·) := (ordered r).filter _
-  have h := Page.continuation n xs cursor ord more
-  have mem : cursor ∈ xs := by
-    change (Page.page n xs).2 = _ at more
+  have mem : c ∈ (evaluate r).filter (window lo hi) := by
     unfold Page.page at more
     dsimp only at more
     split at more
@@ -62,7 +56,17 @@ theorem resume (r : Rule) (lo hi cursor : Int) (n : Nat)
       rw [eq]
       simp
     contradiction
-  have low := (of_decide_eq_true (List.mem_filter.mp mem).2 : lo ≤ cursor ∧ cursor < hi)
+  exact of_decide_eq_true (List.mem_filter.mp mem).2
+
+theorem resume (r : Rule) (lo hi cursor : Int) (n : Nat)
+    (more : (query r lo hi n).2 = some cursor) :
+    let xs := (evaluate r).filter (window lo hi)
+    (evaluate r).filter (window (cursor+1) hi) = xs.drop n ∧ xs.drop n ≠ [] := by
+  have low := cursor_bounds r lo hi cursor n more
+  rw [page] at more
+  let xs := (evaluate r).filter (window lo hi)
+  have ord : xs.Pairwise (· < ·) := (ordered r).filter _
+  have h := Page.continuation n xs cursor ord more
   refine ⟨?_,h.2⟩
   rw [← h.1]
   unfold xs

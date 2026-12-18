@@ -148,4 +148,56 @@ theorem fold_successor (atTick old new a b cursor : Int) (two : Bool)
     simp only [Optimization.answers, IsNext, Exhausted, inverse, or_false]
     grind
 
+/-- Under literal-clock resolution each UTC instant has exactly one local
+    label. A skipped label contributes no image and a fold contributes two. -/
+def literalImages (t a b l : Int) : List Int :=
+  match resolve .skip .both t a b l with
+  | .ok hits => hits
+  | .error _ => []
+
+theorem literal_total (t a b l : Int) :
+    resolve .skip .both t a b l = .ok (literalImages t a b l) := by
+  unfold literalImages resolve
+  split <;> split <;> rfl
+
+theorem literal_membership (t a b u : Int) (labels : List Int) :
+    u ∈ labels.flatMap (literalImages t a b) ↔ clock t a b u ∈ labels := by
+  have image (l : Int) : u ∈ literalImages t a b l ↔ clock t a b u = l := by
+    rw [← literal l t a b u, literal_total]
+    simp
+  simp [List.mem_flatMap, image]
+
+/-- Project both lists before set difference. The result agrees with
+    testing membership in local coordinates for any finite input. -/
+theorem literal_explicit (t a b cursor : Int) (work : Nat) (inc exc : List Int) :
+    explicitSpec (fun u => clock t a b u ∈ inc ∧ clock t a b u ∉ exc) cursor work
+      (explicitNext (inc.flatMap (literalImages t a b))
+        (exc.flatMap (literalImages t a b)) cursor work) := by
+  simpa only [literal_membership] using explicit_correct
+    (inc.flatMap (literalImages t a b)) (exc.flatMap (literalImages t a b)) cursor work
+
+def repeatedNext (a b l removed cursor : Int) (work : Nat) :=
+  if removed = l then ExplicitResult.knownEmpty
+  else if l-b ≤ cursor then ExplicitResult.exhausted
+  else if work = 0 then ExplicitResult.budget
+  else if cursor < l-a then ExplicitResult.atTick (l-a)
+  else ExplicitResult.atTick (l-b)
+
+theorem repeated_exact (t a b l removed cursor : Int) (work : Nat)
+    (left : t+b ≤ l) (right : l < t+a) :
+    repeatedNext a b l removed cursor work =
+      explicitNext ([l,l].flatMap (literalImages t a b))
+        ([removed].flatMap (literalImages t a b)) cursor work := by
+  apply explicit_unique _ (literal_explicit _ _ _ _ _ _ _)
+  have other (u : Int) : (clock t a b u ∈ [l,l] ∧ clock t a b u ∉ [removed]) ↔
+      (u = l-a ∨ u = l-b) ∧ removed ≠ l := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false, or_self]
+    have := inverse l t a b u
+    grind
+  simp only [other, repeatedNext]
+  repeat' split
+  all_goals simp only [explicitSpec, IsNext, Exhausted] <;> try grind
+  all_goals constructor
+  all_goals first | grind | exact ⟨l-b, by grind⟩
+
 end Occura.Resolution

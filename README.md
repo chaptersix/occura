@@ -52,5 +52,7 @@ The core Lean models run in CI. A separate [Anneal experiment](docs/verification
 checked selected Rust functions on a pinned compiler. Those results apply
 to the recorded captures. End-to-end verification of the recurrence
 engine remains open.
+See [performance measurements](docs/performance.md) for query latency,
+allocation checks and the million-schedule workload.
 
 Licensed under Apache-2.0.

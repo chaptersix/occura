@@ -161,4 +161,125 @@ theorem positioned (a : Table) (r : Selectors) (seed step : Int) (i : Nat)
   rw [enumeration a r seed _ _ ord bd (aligned_bounds r seed step i) sel]
   rfl
 
+/-- Contract of a clock field read. The second component is the
+    remaining rank passed to the next larger clock unit. -/
+def digit (take : Nat → Int × Nat) (axis : Nat → Int) (width : Nat) :=
+  ∀ i < 31622400, take i = (axis (i % width), i / width)
+
+def project (day : Nat → Int) (hour minute second : Nat → Int × Nat) (i : Nat) :=
+  let (s,j) := second i
+  let (m,k) := minute j
+  let (h,d) := hour k
+  day d * 86400 + h * 3600 + m * 60 + s
+
+theorem projection (a : Table) (hour minute second : Nat → Int × Nat)
+    (h : digit hour a.hour a.p.hours) (m : digit minute a.minute a.p.minutes)
+    (s : digit second a.second a.p.seconds) (cap : size a.p ≤ 31622400)
+    (i : Nat) (hi : i < size a.p) :
+    project a.day hour minute second i = tick a (decode a.p i) := by
+  have h₀ := Nat.lt_of_lt_of_le hi cap
+  have h₁ := Nat.lt_of_le_of_lt (Nat.div_le_self i a.p.seconds) h₀
+  have h₂ := Nat.lt_of_le_of_lt (Nat.div_le_self _ a.p.minutes) h₁
+  simp [project,s _ h₀,m _ h₁,h _ h₂,tick,decode]
+
+theorem projection_order (a : Table) (hour minute second : Nat → Int × Nat)
+    (h : digit hour a.hour a.p.hours) (m : digit minute a.minute a.p.minutes)
+    (s : digit second a.second a.p.seconds) (cap : size a.p ≤ 31622400)
+    (ord : ordered a) (bd : bounded a) :
+    increasing (project a.day hour minute second) (size a.p) := by
+  intro i j lt hj
+  have hi := Nat.lt_trans lt hj
+  have sorted := strict a ord bd
+  unfold ticks at sorted
+  rw [List.pairwise_map] at sorted
+  rw [projection a _ _ _ h m s cap i hi,projection a _ _ _ h m s cap j hj]
+  have pair := List.pairwise_iff_getElem.mp sorted i j (by simpa) (by simpa) lt
+  simpa using pair
+
+/-- Preconditions and result of the Rust projection harness, expressed
+    without any division in its inputs. -/
+def projectionTrace (i j k d len : Nat) (day h m s t : Int) :=
+  i < 31622400 ∧ j ≤ i ∧ k ≤ j ∧ d ≤ k ∧ d < len ∧ len ≤ 366 ∧
+  0 ≤ day ∧ day < 3652059 ∧ clock h m s ∧
+  t = ((day * 24 + h) * 60 + m) * 60 + s ∧ 0 ≤ t ∧ t < 315537897600
+
+theorem decoder_trace (a : Table) (bd : bounded a)
+    (days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60)
+    (i : Nat) (hi : i < size a.p) :
+    let x := decode a.p i
+    projectionTrace i (i / a.p.seconds) (i / a.p.seconds / a.p.minutes)
+      x.day a.p.days (a.day x.day) (a.hour x.hour) (a.minute x.minute)
+      (a.second x.second) (tick a x) := by
+  let x := decode a.p i
+  have validSlot : valid a.p x := decode_valid a.p i hi
+  have civil := days x.day validSlot.1
+  have time := bd x validSlot
+  refine ⟨Nat.lt_of_lt_of_le hi (capacity _ nd nh nm ns).1,
+    Nat.div_le_self _ _,Nat.div_le_self _ _,Nat.div_le_self _ _,validSlot.1,nd,
+    civil.1,civil.2,time,?_⟩
+  change tick a x = _ ∧ 0 ≤ tick a x ∧ tick a x < _
+  unfold tick
+  unfold clock at time
+  unfold x at *
+  omega
+
+/-- The six observations shared by the clock and projection harnesses. -/
+structure Reads where
+  j : Nat
+  k : Nat
+  d : Nat
+  h : Int
+  m : Int
+  s : Int
+
+def clockContract (a : Table) (read : Nat → Reads) :=
+  ∀ i < size a.p, let x := decode a.p i
+    read i = ⟨i / a.p.seconds, i / a.p.seconds / a.p.minutes, x.day,
+      a.hour x.hour, a.minute x.minute, a.second x.second⟩
+
+/-- The caller must handle even traces that could not arise from division.
+    Its guarantee is needed only for civil inputs and in-range day indices. -/
+def callerContract (a : Table) (run : Nat → Reads → Int) :=
+  ∀ i x, i < 31622400 → x.j ≤ i → x.k ≤ x.j → x.d ≤ x.k →
+    x.d < a.p.days → a.p.days ≤ 366 →
+    0 ≤ a.day x.d → a.day x.d < 3652059 → clock x.h x.m x.s →
+    run i x = a.day x.d * 86400 + x.h * 3600 + x.m * 60 + x.s ∧
+    0 ≤ run i x ∧ run i x < 315537897600
+
+theorem compose_reads (a : Table) (read : Nat → Reads) (run : Nat → Reads → Int)
+    (reads : clockContract a read) (caller : callerContract a run)
+    (bd : bounded a) (days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60) (i : Nat) (hi : i < size a.p) :
+    run i (read i) = tick a (decode a.p i) ∧
+      0 ≤ run i (read i) ∧ run i (read i) < 315537897600 := by
+  obtain ⟨cap,j,k,d,len,limit,lo,hiDay,time,_⟩ :=
+    decoder_trace a bd days nd nh nm ns i hi
+  rw [reads i hi]
+  exact caller i _ cap j k d len limit lo hiDay time
+
+theorem composed_period (a : Table) (read : Nat → Reads) (run : Nat → Reads → Int)
+    (reads : clockContract a read) (caller : callerContract a run)
+    (r : Selectors) (seed step : Int) (n : Nat) (ps : List Int)
+    (ord : ordered a) (bd : bounded a)
+    (sel : Selected a r seed (bounds r seed step n).1 (bounds r seed step n).2)
+    (nd : a.p.days ≤ 366) (nh : a.p.hours ≤ 24)
+    (nm : a.p.minutes ≤ 60) (ns : a.p.seconds ≤ 60) :
+    let xs := (List.range (size a.p)).map fun i => run i (read i)
+    xs = period r seed step n ∧
+      Denotation.select ps xs = Denotation.select ps (period r seed step n) := by
+  have days : ∀ d < a.p.days, 0 ≤ a.day d ∧ a.day d < 3652059 := by
+    intro d hd
+    obtain ⟨_,_,lo,hi,_⟩ := (sel.days _).mp ⟨d,hd,rfl⟩
+    exact ⟨lo,hi⟩
+  have eq : (List.range (size a.p)).map (fun i => run i (read i)) = ticks a := by
+    apply List.map_congr_left
+    intro i hi
+    exact (compose_reads a read run reads caller bd days nd nh nm ns i (List.mem_range.mp hi)).1
+  dsimp only
+  rw [eq,enumeration a r seed _ _ ord bd (aligned_bounds r seed step n) sel]
+  exact ⟨rfl,rfl⟩
+
 end Occura.Axes

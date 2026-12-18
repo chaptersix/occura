@@ -2,6 +2,10 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 mod calendar;
+#[cfg(all(kani, occura_small_set))]
+mod civil_oracle;
+#[cfg(all(kani, occura_small_set))]
+mod filtered_oracle;
 mod period;
 mod rule;
 pub use calendar::Instant;
@@ -39,6 +43,7 @@ pub enum Basis {
 /// Preserves the source separately from validated selectors. An empty
 /// fragment is Occura's explicit empty set.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct Schedule {
     source: String,
     basis: Basis,

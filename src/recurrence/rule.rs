@@ -35,8 +35,11 @@ enum Part {
     WeekStart(i8),
 }
 
+type Selector<T> = alloc::boxed::Box<[T]>;
+
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
 #[derive(Debug, Clone)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct RRule {
     original: String,
     date_clocks_ignored: bool,
@@ -44,15 +47,15 @@ pub struct RRule {
     pub(super) interval: u32,
     pub(super) count: Option<u32>,
     pub(super) until: Option<Until>,
-    months: Vec<i8>,
-    days: Vec<i8>,
-    weekdays: Vec<(i8, i8)>,
-    pub(super) hours: Vec<u8>,
-    pub(super) minutes: Vec<u8>,
-    pub(super) seconds: Vec<u8>,
-    year_days: Vec<i16>,
-    weeks: Vec<i8>,
-    pub(super) positions: Vec<i16>,
+    months: Selector<i8>,
+    days: Selector<i8>,
+    weekdays: Selector<(i8, i8)>,
+    pub(super) hours: Selector<u8>,
+    pub(super) minutes: Selector<u8>,
+    pub(super) seconds: Selector<u8>,
+    year_days: Selector<i16>,
+    weeks: Selector<i8>,
+    pub(super) positions: Selector<i16>,
     pub(super) wkst: i8,
 }
 
@@ -248,15 +251,15 @@ impl RRule {
             interval: 1,
             count: None,
             until: None,
-            months: Vec::new(),
-            days: Vec::new(),
-            weekdays: Vec::new(),
-            hours: Vec::new(),
-            minutes: Vec::new(),
-            seconds: Vec::new(),
-            weeks: Vec::new(),
-            year_days: Vec::new(),
-            positions: Vec::new(),
+            months: Vec::new().into(),
+            days: Vec::new().into(),
+            weekdays: Vec::new().into(),
+            hours: Vec::new().into(),
+            minutes: Vec::new().into(),
+            seconds: Vec::new().into(),
+            weeks: Vec::new().into(),
+            year_days: Vec::new().into(),
+            positions: Vec::new().into(),
             wkst: 0,
         };
         for p in parts {
@@ -265,15 +268,15 @@ impl RRule {
                 Part::Interval(n) => r.interval = n,
                 Part::Count(n) => r.count = Some(n),
                 Part::Until(t) => r.until = Some(t),
-                Part::Months(m) => r.months = m,
-                Part::MonthDays(d) => r.days = d,
-                Part::Weekdays(w) => r.weekdays = w,
-                Part::Hours(v) => r.hours = v,
-                Part::Minutes(v) => r.minutes = v,
-                Part::Seconds(v) => r.seconds = v,
-                Part::YearDays(v) => r.year_days = v,
-                Part::Weeks(v) => r.weeks = v,
-                Part::Positions(v) => r.positions = v,
+                Part::Months(m) => r.months = m.into(),
+                Part::MonthDays(d) => r.days = d.into(),
+                Part::Weekdays(w) => r.weekdays = w.into(),
+                Part::Hours(v) => r.hours = v.into(),
+                Part::Minutes(v) => r.minutes = v.into(),
+                Part::Seconds(v) => r.seconds = v.into(),
+                Part::YearDays(v) => r.year_days = v.into(),
+                Part::Weeks(v) => r.weeks = v.into(),
+                Part::Positions(v) => r.positions = v.into(),
                 Part::WeekStart(v) => r.wkst = v,
             }
         }
@@ -367,6 +370,32 @@ impl RRule {
     pub(super) fn week(&self, d: i64) -> i64 {
         week_start(self.wkst, d)
     }
+
+    // Bit i indicates that period i of the repeating seven-period
+    // pattern has a candidate. DAILY forbids ordinal weekdays.
+    pub(super) fn weekday_cycle(&self, seed_day: i64) -> Option<u8> {
+        if self.freq != Daily
+            || self.weekdays.is_empty()
+            || !self.months.is_empty()
+            || !self.days.is_empty()
+            || !self.year_days.is_empty()
+            || !self.weeks.is_empty()
+            || !self.hours.is_empty()
+            || !self.minutes.is_empty()
+            || !self.seconds.is_empty()
+            || !self.positions.is_empty()
+        {
+            return None;
+        }
+        let mut mask = 0;
+        for i in 0..7 {
+            let day = (seed_day + i * i64::from(self.interval)) % 7;
+            if self.weekdays.contains(&(0, day as i8)) {
+                mask |= 1 << i;
+            }
+        }
+        (mask != 0).then_some(mask)
+    }
 }
 
 fn week_start(wkst: i8, day: i64) -> i64 {
@@ -437,6 +466,7 @@ fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub(super) enum Until {
     Utc(Instant),
     Floating(i64),
@@ -478,9 +508,9 @@ impl RRule {
             // RFC 5545 section 3.3.10 requires readers to ignore these.
             self.date_clocks_ignored =
                 !self.hours.is_empty() || !self.minutes.is_empty() || !self.seconds.is_empty();
-            self.hours.clear();
-            self.minutes.clear();
-            self.seconds.clear();
+            self.hours = Default::default();
+            self.minutes = Default::default();
+            self.seconds = Default::default();
             if !self.positions.is_empty() && self.plain() {
                 return Err(Error::Invalid("BYSETPOS without date selector"));
             }
@@ -731,7 +761,7 @@ fn week_start_partition() {
     kani::cover!(day == 3_652_428);
 }
 
-#[cfg(all(kani, occura_partition))]
+#[cfg(all(kani, any(occura_partition, occura_small_set)))]
 impl RRule {
     pub(super) fn plain_grid(freq: Freq, interval: u32, wkst: i8) -> Self {
         Self {
@@ -741,16 +771,693 @@ impl RRule {
             interval,
             count: None,
             until: None,
-            months: Vec::new(),
-            days: Vec::new(),
-            weekdays: Vec::new(),
-            hours: Vec::new(),
-            minutes: Vec::new(),
-            seconds: Vec::new(),
-            weeks: Vec::new(),
-            year_days: Vec::new(),
-            positions: Vec::new(),
+            months: Vec::new().into(),
+            days: Vec::new().into(),
+            weekdays: Vec::new().into(),
+            hours: Vec::new().into(),
+            minutes: Vec::new().into(),
+            seconds: Vec::new().into(),
+            weeks: Vec::new().into(),
+            year_days: Vec::new().into(),
+            positions: Vec::new().into(),
             wkst,
+        }
+    }
+}
+
+// Check default date selection independently of calendar conversion.
+// Allow any day number and month/day labels in range, including pairs
+// that do not correspond to a Gregorian date.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(4)]
+fn plain_date_selection() {
+    fn label() -> Date {
+        let day = i64::from(kani::any::<u32>());
+        let m: u8 = kani::any();
+        let d: u8 = kani::any();
+        kani::assume(day < 3652059 && (1..=12).contains(&m) && (1..=31).contains(&d));
+        Date {
+            day,
+            m,
+            d,
+            y: kani::any(),
+        }
+    }
+    let a = label();
+    let b = label();
+    let freq: u8 = kani::any();
+    kani::assume(freq < 7);
+    let f = [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(freq)];
+    let r = RRule::plain_grid(f, 1, 0);
+    let expected = match f {
+        Secondly | Minutely | Hourly | Daily => true,
+        Weekly => a.day % 7 == b.day % 7,
+        Monthly => a.d == b.d,
+        Yearly => (a.m, a.d) == (b.m, b.d),
+    };
+    assert!(r.selects(a, b) == expected);
+    kani::cover!(f == Secondly && a.day == 0 && b.day == 3652058, "full span");
+    kani::cover!(f == Weekly && !expected, "different weekday");
+    kani::cover!(f == Monthly && a.m != b.m && expected, "month changes");
+    kani::cover!(
+        f == Yearly && a.d == b.d && !expected,
+        "year requires month"
+    );
+}
+
+// A fresh parse has no erased clocks. Any reparse would violate that contract.
+#[cfg(all(kani, occura_small_set))]
+fn unexpected_reparse(_: &str) -> Result<RRule, Error> {
+    unreachable!()
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(RRule::parse, unexpected_reparse)]
+#[kani::unwind(6)]
+fn rule_bind() {
+    use super::Basis;
+    let (kind, end, frequency): (u8, u8, u8) = kani::any();
+    kani::assume(kind < 4 && end < 4 && frequency < 7);
+    let basis = match kind {
+        0 => Basis::Utc,
+        1 => Basis::Zoned(String::new()),
+        2 => Basis::Floating,
+        _ => Basis::Date,
+    };
+    let (start, stop): (i64, i64) = kani::any();
+    let mut r = RRule::plain_grid(
+        [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(frequency)],
+        1,
+        0,
+    );
+    r.until = match end {
+        0 => None,
+        1 => Some(Until::Utc(Instant(stop))),
+        2 => Some(Until::Floating(stop)),
+        _ => Some(Until::Date(stop)),
+    };
+    let [hour, minute, second, day, pos]: [bool; 5] = kani::any();
+    if hour {
+        r.hours = alloc::vec![12];
+    }
+    if minute {
+        r.minutes = alloc::vec![30];
+    }
+    if second {
+        r.seconds = alloc::vec![45];
+    }
+    if day {
+        r.weekdays = alloc::vec![(0, 0)];
+    }
+    if pos {
+        r.positions = alloc::vec![1];
+    }
+    let date = kind == 3;
+    let compatible = end == 0 || (end == kind.max(1) && (kind == 1 || start <= stop));
+    let allowed = compatible && (!date || (frequency >= 3 && (!pos || day)));
+    let accepted = r.bind(&basis, start).is_ok();
+    assert!(accepted == allowed);
+    if accepted {
+        assert!(r.hours.is_empty() == (date || !hour));
+        assert!(r.minutes.is_empty() == (date || !minute));
+        assert!(r.seconds.is_empty() == (date || !second));
+        assert!(r.date_clocks_ignored == (date && (hour || minute || second)));
+        assert!(r.weekdays.is_empty() != day && r.positions.is_empty() != pos);
+    }
+    kani::cover!(
+        accepted && kind == 1 && end == 1 && stop < start,
+        "deferred UTC comparison"
+    );
+    kani::cover!(accepted && date && pos && hour, "retained date position");
+    kani::cover!(
+        !accepted && compatible && date && frequency >= 3 && hour,
+        "lost date selector"
+    );
+}
+
+// Check the intersection independently of Gregorian decoding. A candidate
+// has any valid month label and an arbitrary weekday. A year label is
+// needed only to obtain the February length.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn month_intersection() {
+    let year = i32::from(kani::any::<u16>());
+    let month: u8 = kani::any();
+    kani::assume((1..=9999).contains(&year) && (1..=12).contains(&month));
+    let len = days_in_month(year, month).unwrap();
+    let d: u8 = kani::any();
+    kani::assume(d >= 1 && d <= len);
+    let day = i64::from(kani::any::<u32>());
+    kani::assume(day < 3652059);
+    let b = Date {
+        y: year,
+        m: month,
+        d,
+        day,
+    };
+    let seed: u8 = kani::any();
+    kani::assume((1..=31).contains(&seed));
+    let a = Date { d: seed, ..b };
+    let mut r = RRule::plain_grid(Monthly, 1, 0);
+    let m: i8 = kani::any();
+    let p: i8 = kani::any();
+    let w: i8 = kani::any();
+    let n: i8 = kani::any();
+    kani::assume((0..=12).contains(&m) && (-31..=31).contains(&p));
+    kani::assume((-1..=6).contains(&w) && (-53..=53).contains(&n));
+    if m != 0 {
+        r.months = [m].into();
+    }
+    if p != 0 {
+        r.days = [p].into();
+    }
+    if w >= 0 {
+        r.weekdays = [(n, w)].into();
+    }
+
+    let before = i16::from(d) - 1;
+    let after = i16::from(len - d);
+    let signed = |x: i8, left: i16, right: i16| {
+        x == 0 || i16::from(x) == left + 1 || i16::from(x) == -(right + 1)
+    };
+    let expected = (m == 0 || m as u8 == month)
+        && signed(p, before, after)
+        && if w < 0 {
+            p != 0 || seed == d
+        } else {
+            i64::from(w) == day % 7 && signed(n, before / 7, after / 7)
+        };
+    assert!(r.selects(a, b) == expected);
+    kani::cover!(
+        expected && m == 2 && d == 29 && p == -1 && n == 5 && w >= 0,
+        "leap fifth"
+    );
+    kani::cover!(expected && p == 1 && n == -5 && w >= 0, "reverse fifth");
+    kani::cover!(
+        !expected && p == -1 && after == 0 && w >= 0 && n == 1,
+        "weekday veto"
+    );
+    kani::cover!(
+        !expected && p == 0 && w < 0 && seed != d && m == 0,
+        "inherited day"
+    );
+}
+
+// Monday through Sunday for common years, then for leap years.
+#[cfg(any(test, all(kani, occura_partition)))]
+const YEAR_SAMPLES: [i32; 14] = [1, 2, 3, 9, 10, 11, 6, 24, 8, 20, 4, 16, 28, 12];
+
+// Allow any valid month label independently of the day within the year.
+// The ordinal scope must depend only on whether BYMONTH was supplied.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(5)]
+fn year_ordinal_scope() {
+    // One common and one leap year per January weekday, Monday first.
+    let index = usize::from(kani::any::<u8>() & 15);
+    kani::assume(index < 14);
+    let y = YEAR_SAMPLES[index];
+    let m: u8 = kani::any();
+    kani::assume((1..=9999).contains(&y) && (1..=12).contains(&m));
+    let len = days_in_month(y, m).unwrap();
+    let d: u8 = kani::any();
+    kani::assume(d >= 1 && d <= len);
+    let offset = i64::from(kani::any::<u16>());
+    let width = jan(y + 1) - jan(y);
+    // Series.year_length and Civil.date_bounds supply these bounds.
+    kani::assume(width == 365 || width == 366);
+    kani::assume((0..3_652_059).contains(&jan(y)));
+    kani::assume(offset < width);
+    let day = jan(y) + offset;
+    kani::assume((0..3_652_059).contains(&day));
+    kani::assume((0..366).contains(&offset));
+    let b = Date { day, y, m, d };
+    let mut r = RRule::plain_grid(Yearly, 1, 0);
+    let local: bool = kani::any();
+    if local {
+        r.months = [m as i8].into();
+    }
+    let p: i16 = kani::any();
+    kani::assume((-366..=366).contains(&p));
+    if p != 0 {
+        r.year_days = [p].into();
+    }
+    let n: i8 = kani::any();
+    let w: i8 = kani::any();
+    kani::assume((-53..=53).contains(&n) && (0..7).contains(&w));
+    r.weekdays = [(n, w)].into();
+    let (before, after) = if local {
+        (i64::from(d - 1), i64::from(len - d))
+    } else {
+        (day - jan(y), jan(y + 1) - 1 - day)
+    };
+    // Count from the appropriate boundary, never from the filtered dates.
+    let matches_day =
+        p == 0 || i64::from(p) == day - jan(y) + 1 || i64::from(p) == day - jan(y + 1);
+    let matches_rank = n == 0 || i64::from(n) == before / 7 + 1 || i64::from(n) == -(after / 7 + 1);
+    let expected = matches_day && matches_rank && i64::from(w) == day % 7;
+    assert!(r.selects(b, b) == expected);
+    kani::cover!(expected && n == 53 && p == 366, "last leap day");
+    kani::cover!(expected && n == -53 && p == 1, "reverse annual");
+    kani::cover!(expected && local && n == 5 && offset > 31, "local fifth");
+    kani::cover!(
+        !expected && local && n == 53 && offset == 365 && matches_day && i64::from(w) == day % 7,
+        "month excludes annual rank"
+    );
+}
+
+#[test]
+fn yearly_representative_dates() {
+    use super::calendar::date;
+
+    // Compare the labels and counts used by selects, then exercise two
+    // multi-value predicates with different anchors and ordinal scopes.
+    let rules = [
+        RRule::parse("FREQ=YEARLY;BYDAY=1MO,-1FR,53SU,-53TU,WE").unwrap(),
+        RRule::parse("FREQ=YEARLY;BYMONTH=1,2,6,12;BYMONTHDAY=1,29,-1,-2;BYDAY=1MO,-1FR,5SU,TU;BYYEARDAY=1,60,-1,-2").unwrap(),
+    ];
+    let anchor = date(0);
+    let mut count = 0;
+    for y in 1..=9999 {
+        let first = jan(y);
+        let end = jan(y + 1);
+        let index = (first % 7) as usize + 7 * usize::from(end - first == 366);
+        let z = YEAR_SAMPLES[index];
+        let start = jan(z);
+        assert_eq!(first % 7, start % 7);
+        assert_eq!(end - first, jan(z + 1) - start);
+        for day in first..end {
+            let b = date(day);
+            let sample = date(start + (day - first));
+            assert_eq!((b.y, sample.y), (y, z));
+            assert_eq!((b.m, b.d), (sample.m, sample.d));
+            assert_eq!(days_in_month(y, b.m), days_in_month(z, sample.m));
+            assert_eq!(day % 7, sample.day % 7);
+            assert_eq!(end - day, jan(z + 1) - sample.day);
+            for rule in &rules {
+                assert_eq!(
+                    rule.selects(anchor, b),
+                    rule.selects(sample, sample),
+                    "day {day}"
+                );
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 3_652_059);
+}
+
+#[test]
+fn numbered_week_selection_over_representatives() {
+    // Both common years start on Monday, but only 2001 follows a leap
+    // year. With Wednesday as WKST, January 1 belongs to the prior year.
+    assert_eq!(week_numbers(2, 2001, jan(2001)), (53, -1));
+    assert_eq!(week_numbers(2, 2018, jan(2018)), (52, -1));
+    use super::calendar::date;
+
+    // A shifted year boundary can affect either sign. Enumerate the fourth
+    // weekday of each week independently of the January 4 computation.
+    let mut rule = RRule::parse("FREQ=YEARLY;BYWEEKNO=1").unwrap();
+    let anchor = date(0);
+    for wkst in 0..7 {
+        rule.wkst = wkst;
+        for day in 0..jan(29) {
+            let b = date(day);
+            let fourth = (day - 3..=day + 3)
+                .find(|x| (x - i64::from(wkst) - 3).rem_euclid(7) == 0)
+                .unwrap();
+            let owner = if fourth < jan(b.y) {
+                b.y - 1
+            } else if fourth >= jan(b.y + 1) {
+                b.y + 1
+            } else {
+                b.y
+            };
+            let forward = 1 + (fourth - jan(owner)) / 7;
+            let backward = -1 - (jan(owner + 1) - 1 - fourth) / 7;
+            for p in (-53..=-1).chain(1..=53) {
+                rule.weeks[0] = p;
+                let hit = i64::from(p) == forward || i64::from(p) == backward;
+                assert_eq!(rule.selects(anchor, b), hit && day % 7 == 0);
+                assert_eq!(rule.selects(b, b), hit);
+            }
+            // Month-day selection suppresses the inherited weekday.
+            rule.days = [b.d as i8].into();
+            rule.weeks[0] = backward as i8;
+            assert!(rule.selects(anchor, b));
+            rule.days = Default::default();
+            rule.weekdays = [(0, (day % 7) as i8)].into();
+            assert!(rule.selects(anchor, b));
+            rule.weekdays = Default::default();
+        }
+    }
+}
+
+#[test]
+fn date_probe_equivalence() {
+    use super::calendar::date;
+
+    // Preserve one nonmatching entry on a miss. Clearing the list would
+    // change an explicit restriction into an omitted selector.
+    fn reduce<T: Copy + PartialEq>(list: &mut Selector<T>, keys: &[T]) {
+        if let Some(&first) = list.first() {
+            let mut kept = core::mem::take(list).into_vec();
+            kept.retain(|item| keys.contains(item));
+            if kept.is_empty() {
+                kept.push(first);
+            }
+            *list = kept.into();
+        }
+    }
+
+    let anchor = date(jan(1999) + 31);
+    for source in [
+        "FREQ=YEARLY;BYDAY=MO,1SA,-1SU,53MO,-53FR;BYYEARDAY=1,2,3,60,365,-1,-2,-3,-366",
+        "FREQ=YEARLY;BYMONTH=1,2,3,12;BYDAY=2TH,-5SU,5MO,FR,-1SA;BYMONTHDAY=-31,-3,-2,-1,1,2,3,29,30,31",
+        "FREQ=YEARLY;BYWEEKNO=1,2,52,53,-1,-2,-52,-53;WKST=WE",
+        "FREQ=YEARLY;BYWEEKNO=1,2,52,53,-1,-2,-52,-53;BYDAY=TU,TH,SU",
+        "FREQ=MONTHLY;BYMONTH=1,2,3;BYDAY=1FR,5SA,-1SU",
+        "FREQ=WEEKLY;BYDAY=MO,FR,SA",
+    ] {
+        let rule = RRule::parse(source).unwrap();
+        let mut seen = [false; 2];
+        for day in jan(1)..jan(29) {
+            let b = date(day);
+            let mut reduced = rule.clone();
+            let d = b.d as i8;
+            let len = days_in_month(b.y, b.m).unwrap() as i8;
+            let first = day - jan(b.y);
+            let last = jan(b.y + 1) - 1 - day;
+            let (week, back) = week_numbers(rule.wkst, b.y, day);
+            let (l, u) = if rule.freq == Yearly && rule.months.is_empty() {
+                (first, last)
+            } else {
+                (i64::from(d - 1), i64::from(len - d))
+            };
+            let w = (day % 7) as i8;
+            reduce(&mut reduced.months, &[b.m as i8]);
+            reduce(&mut reduced.days, &[d, d - len - 1]);
+            reduce(&mut reduced.year_days, &[(first + 1) as i16, -(last as i16 + 1)]);
+            reduce(&mut reduced.weeks, &[week, back]);
+            reduce(&mut reduced.weekdays, &[(0, w), ((l / 7 + 1) as i8, w), (-((u / 7 + 1) as i8), w)]);
+            let hit = rule.selects(anchor, b);
+            seen[usize::from(hit)] = true;
+            assert_eq!(hit, reduced.selects(anchor, b), "{source} day {day}");
+        }
+        assert_eq!(seen, [true, true], "{source}");
+    }
+}
+
+#[test]
+fn selector_tables_at_capacity() {
+    use alloc::string::ToString;
+
+    // Submit every value twice, in descending order, and check both
+    // the evaluator's tables and the untouched input.
+    let signed = |n: i16| (-n..=-1).chain(1..=n);
+    let list = |values: Vec<i16>| {
+        let descending = values
+            .iter()
+            .rev()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        alloc::format!("{descending},{descending}")
+    };
+    let text = alloc::format!(
+        "bysetpos={};bysecond={};byminute={};byhour={};bymonthday={};bymonth={};byyearday={};byweekno={};byday=su,sa,fr,th,we,tu,mo,su;freq=yearly",
+        list(signed(366).collect()), list((0..60).collect()), list((0..60).collect()),
+        list((0..24).collect()), list(signed(31).collect()), list((1..=12).collect()),
+        list(signed(366).collect()), list(signed(53).collect())
+    );
+    let r = RRule::parse(&text).unwrap();
+    assert_eq!(r.source(), text);
+    assert!(r.months.iter().copied().eq(1..=12));
+    assert!(r.days.iter().copied().map(i16::from).eq(signed(31)));
+    assert!(r.year_days.iter().copied().eq(signed(366)));
+    assert!(r.weeks.iter().copied().map(i16::from).eq(signed(53)));
+    assert!(r.weekdays.iter().copied().eq((0..7).map(|w| (0, w))));
+    assert!(r.hours.iter().copied().eq(0..24));
+    assert!(r.minutes.iter().copied().eq(0..60));
+    assert!(r.seconds.iter().copied().eq(0..60));
+    assert!(r.positions.iter().copied().eq(signed(366)));
+
+    // Ordinal weekdays cannot accompany BYWEEKNO.
+    let mut weekdays = Vec::new();
+    for n in (-53..=53).rev() {
+        for name in ["SU", "SA", "FR", "TH", "WE", "TU", "MO"] {
+            let prefix = if n == 0 { String::new() } else { n.to_string() };
+            weekdays.push(alloc::format!("{prefix}{name}"));
+        }
+    }
+    let values = weekdays.join(",");
+    let text = alloc::format!("FREQ=YEARLY;BYDAY={values},{values},+01MO,-01SU");
+    let r = RRule::parse(&text).unwrap();
+    assert_eq!(r.source(), text);
+    assert!(r
+        .weekdays
+        .iter()
+        .copied()
+        .eq((-53..=53).flat_map(|n| (0..7).map(move |w| (n, w)))));
+}
+
+// Independent positional oracle for the numeric part of an ASCII selector.
+// Five bytes include the first over-width token for every grammar here.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(12)]
+fn selector_token() {
+    let raw: [u8; 5] = kani::any();
+    let chars = raw.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len = usize::from(kani::any::<u8>());
+    kani::assume(len <= 5);
+    let text = chars[..len].as_str();
+    let cap = [12i16, 31, 53, 366][usize::from(kani::any::<u8>() & 3)];
+    let sign = len > 0 && cap != 12 && matches!(raw[0], b'+' | b'-');
+    let digits = &raw[usize::from(sign)..len];
+    let width = if cap == 366 { 3 } else { 2 };
+    let syntax = digits.len() <= width && digits.iter().all(|&b| (48..=57).contains(&b));
+    let expected = if syntax {
+        let mut value = 0i16;
+        for &b in digits {
+            value = 10 * value + i16::from(b - 48);
+        }
+        (value > 0 && value <= cap).then_some(if sign && raw[0] == b'-' {
+            -value
+        } else {
+            value
+        })
+    } else {
+        None
+    };
+    let actual = if cap == 366 {
+        ordinal(text).ok()
+    } else {
+        number(text, cap as i8, cap != 12).ok().map(i16::from)
+    };
+    assert!(actual == expected);
+    kani::cover!(actual == Some(-366), "negative limit");
+    kani::cover!(actual == Some(53) && sign, "positive week");
+    kani::cover!(
+        cap == 12 && len == 2 && raw[0] == 43 && raw[1] == 49 && actual.is_none(),
+        "unsigned month"
+    );
+    kani::cover!(sign && len == 4 && actual == Some(-1), "padded ordinal");
+}
+
+// syntax() has already validated ASCII and uppercased the input. Reuse
+// the separately checked numeric parser only for a nonempty prefix.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(12)]
+fn weekday_token() {
+    let bytes: [u8; 6] = kani::any();
+    let chars = bytes.map(|b| {
+        kani::assume(b < 128);
+        core::ascii::Char::from_u8(b).unwrap()
+    });
+    let len = usize::from(kani::any::<u8>());
+    kani::assume(len <= 6);
+    let text = chars[..len].as_str();
+    let expected = match &bytes[..len] {
+        [prefix @ .., a, b] => {
+            let code = match (*a, *b) {
+                (77, 79) => Some(0),
+                (84, 85) => Some(1),
+                (87, 69) => Some(2),
+                (84, 72) => Some(3),
+                (70, 82) => Some(4),
+                (83, 65) => Some(5),
+                (83, 85) => Some(6),
+                _ => None,
+            };
+            let rank = if prefix.is_empty() {
+                Some(0)
+            } else {
+                number(chars[..prefix.len()].as_str(), 53, true).ok()
+            };
+            rank.zip(code)
+        }
+        _ => None,
+    };
+    let actual = weekday(text).ok();
+    assert!(actual == expected);
+    kani::cover!(actual == Some((0, 0)), "plain Monday");
+    kani::cover!(actual == Some((-53, 6)), "reverse Sunday");
+    kani::cover!(actual == Some((53, 3)) && len == 5, "signed Thursday");
+    kani::cover!(text == "0MO" && actual.is_none(), "explicit zero");
+}
+
+#[test]
+fn weekday_name_dispatch() {
+    // Include all four ASCII case combinations and every other letter pair.
+    for a in b'A'..=b'Z' {
+        for b in b'A'..=b'Z' {
+            let names = [*b"MO", *b"TU", *b"WE", *b"TH", *b"FR", *b"SA", *b"SU"];
+            let expected = names.iter().position(|&name| name == [a, b]);
+            for first in [a, a.to_ascii_lowercase()] {
+                for second in [b, b.to_ascii_lowercase()] {
+                    let name = alloc::format!("{}{}", char::from(first), char::from(second));
+                    let text = alloc::format!("freq=yearly;byday={name};wkst={name}");
+                    let parsed = RRule::parse(&text);
+                    if let Some(day) = expected {
+                        let rule = parsed.unwrap();
+                        assert_eq!(rule.source(), text);
+                        assert_eq!(rule.wkst, day as i8);
+                        assert_eq!(*rule.weekdays, [(0, day as i8)]);
+                        for (prefix, rank) in [("+01", 1), ("-53", -53)] {
+                            let value = alloc::format!("{prefix}{name}");
+                            let rule =
+                                RRule::parse(&alloc::format!("FREQ=YEARLY;BYDAY={value}")).unwrap();
+                            assert_eq!(*rule.weekdays, [(rank, day as i8)]);
+                            assert!(matches!(
+                                RRule::parse(&alloc::format!("FREQ=YEARLY;WKST={value}")),
+                                Err(Error::Invalid(_))
+                            ));
+                        }
+                        for prefix in ["0", "+00", "-0", "54", "-54", "001"] {
+                            let text = alloc::format!("FREQ=YEARLY;BYDAY={prefix}{name}");
+                            assert!(matches!(RRule::parse(&text), Err(Error::Invalid(_))));
+                        }
+                    } else {
+                        assert!(matches!(parsed, Err(Error::Invalid(_))));
+                        let text = alloc::format!("FREQ=YEARLY;WKST={name}");
+                        assert!(matches!(RRule::parse(&text), Err(Error::Invalid(_))));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn yearly_field_assembly() {
+    // All subsets of the eleven optional non-bound fields, rotating
+    // FREQ through every slot. Compare real collections and source bytes.
+    let options = [
+        "interval=17",
+        "wkst=su",
+        "bymonth=12,1,12",
+        "bymonthday=31,-2",
+        "byday=we,mo",
+        "byhour=23,4",
+        "byminute=59,5",
+        "bysecond=58,6",
+        "byyearday=366,-3",
+        "byweekno=53,-4",
+        "bysetpos=8,-5",
+    ];
+    for mask in 0..(1 << options.len()) {
+        let has = |i: usize| mask & (1usize << i) != 0;
+        for bound in [None, Some("count=42"), Some("until=19700101t000000z")] {
+            let mut fields: Vec<_> = options
+                .iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(i, v)| has(i).then_some(v))
+                .chain(bound)
+                .collect();
+            for slot in 0..=fields.len() {
+                fields.insert(slot, "freq=yearly");
+                let text = fields.join(";");
+                fields.remove(slot);
+                let parsed = RRule::parse(&text);
+                if has(10) && !(2..10).any(has) {
+                    assert_eq!(
+                        parsed.unwrap_err(),
+                        Error::Invalid("BYSETPOS requires another BY part")
+                    );
+                    continue;
+                }
+                let r = parsed.unwrap();
+                assert_eq!(r.source(), text);
+                assert_eq!(r.freq, Yearly);
+                assert!(!r.date_clocks_ignored);
+                assert_eq!(r.interval, if has(0) { 17 } else { 1 });
+                assert_eq!(r.wkst, if has(1) { 6 } else { 0 });
+                assert_eq!(r.count, (bound == Some("count=42")).then_some(42));
+                match (bound, r.until) {
+                    (Some("until=19700101t000000z"), Some(Until::Utc(t))) => {
+                        assert_eq!(t.unix_seconds(), 0)
+                    }
+                    (None | Some("count=42"), None) => (),
+                    _ => panic!("wrong bound for {text}"),
+                }
+                macro_rules! check_list {
+                    ($i:literal,$field:ident,$items:expr) => {
+                        if has($i) {
+                            assert_eq!(*r.$field, $items);
+                        } else {
+                            assert!(r.$field.is_empty());
+                        }
+                    };
+                }
+                check_list!(2, months, [1, 12]);
+                check_list!(3, days, [-2, 31]);
+                check_list!(4, weekdays, [(0, 0), (0, 2)]);
+                check_list!(5, hours, [4, 23]);
+                check_list!(6, minutes, [5, 59]);
+                check_list!(7, seconds, [6, 58]);
+                check_list!(8, year_days, [-3, 366]);
+                check_list!(9, weeks, [-4, 53]);
+                check_list!(10, positions, [-5, 8]);
+            }
+        }
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+impl RRule {
+    pub(super) fn dispatch_filters(&mut self, mask: u8) {
+        if mask & 1 != 0 {
+            self.months = [1].into();
+        }
+        if mask & 2 != 0 {
+            self.days = [1].into();
+        }
+        if mask & 4 != 0 {
+            self.weekdays = [(0, 0)].into();
+        }
+        if mask & 8 != 0 {
+            self.year_days = [1].into();
+        }
+        if mask & 16 != 0 {
+            self.weeks = [1].into();
+        }
+        if mask & 32 != 0 {
+            self.hours = [0].into();
+        }
+        if mask & 64 != 0 {
+            self.minutes = [0].into();
+        }
+        if mask & 128 != 0 {
+            self.seconds = [17].into();
         }
     }
 }

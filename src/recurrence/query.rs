@@ -5,8 +5,15 @@ use super::{
     Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
-use alloc::{collections::BTreeSet, vec::Vec};
+#[cfg(not(all(kani, occura_small_set)))]
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+#[cfg(all(kani, occura_small_set))]
+#[path = "query_set.rs"]
+mod query_set;
 use core::ops::Range;
+#[cfg(all(kani, occura_small_set))]
+use query_set::BTreeSet;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
@@ -32,6 +39,39 @@ pub struct Page {
     pub items: Vec<Instant>,
     /// When present, resume strictly after this item with the same window.
     pub more: Option<Instant>,
+}
+
+// Point queries retain just the minimum, even if a later local label
+// projects to an earlier instant. Pages need the entire ordered prefix.
+#[cfg_attr(kani, derive(PartialEq))]
+enum Retained {
+    Point(Option<i64>),
+    Page(BTreeSet<i64>),
+}
+
+impl Retained {
+    fn insert(&mut self, t: i64, cap: usize) {
+        match self {
+            Self::Point(first) => *first = Some(first.map_or(t, |x| x.min(t))),
+            Self::Page(set) => {
+                set.insert(t);
+                if set.len() > cap {
+                    set.pop_last();
+                }
+            }
+        }
+    }
+    fn cutoff(&self, cap: usize, stop: i64) -> i64 {
+        match self {
+            Self::Point(Some(t)) => stop.min(*t),
+            Self::Page(set) if set.len() == cap => stop.min(*set.last().unwrap()),
+            _ => stop,
+        }
+    }
+    fn point(self) -> Option<i64> {
+        let Self::Point(t) = self else { unreachable!() };
+        t
+    }
 }
 
 /// Immutable validated query state. Explicit additions and exceptions are
@@ -98,13 +138,42 @@ impl<'a> Plan<'a> {
         if self.schedule.rule.is_none() && self.extra.is_empty() {
             return Ok(Next::KnownEmpty);
         }
+        #[cfg(feature = "iana")]
+        if let (Some(zone), Some(rule), Some(seed)) =
+            (self.zone, &self.schedule.rule, self.schedule.start)
+        {
+            let lo = after.0 + 1;
+            if rule.until.is_none()
+                && rule.plain()
+                && self.extra.is_empty()
+                && self.removed.is_empty()
+            {
+                let grid = Grid::new(rule, seed);
+                if let Some((hit, cost)) =
+                    zone.stable_offset(lo).and_then(|offset| match rule.count {
+                        None => grid.dense_next(seed, lo, offset).map(|(t, n)| (Some(t), n)),
+                        // No historical gap or fold can error or skip a slot.
+                        Some(n) if self.policy == PRE_TRANSITION => {
+                            grid.counted_next(seed, lo, offset, i64::from(n))
+                        }
+                        _ => None,
+                    })
+                {
+                    return if work < cost {
+                        Err(Error::BudgetExceeded)
+                    } else {
+                        Ok(hit.map_or(Next::Exhausted, |t| Next::At(Instant(t))))
+                    };
+                }
+            }
+        }
         let items = self.collect(after.0 + 1, END, 1, work)?;
         Ok(items
-            .first()
-            .map_or(Next::Exhausted, |t| Next::At(Instant(*t))))
+            .point()
+            .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
     }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
-        Ok(!self.collect(t.0, t.0 + 1, 1, work)?.is_empty())
+        Ok(self.collect(t.0, t.0 + 1, 1, work)?.point().is_some())
     }
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
@@ -127,7 +196,9 @@ impl<'a> Plan<'a> {
         if l.items > 65536 {
             return Err(Error::InputLimit);
         }
-        let mut ts = self.collect(lo, hi, l.items + 1, l.work)?;
+        let Retained::Page(mut ts) = self.collect(lo, hi, l.items + 1, l.work)? else {
+            unreachable!()
+        };
         let more = if ts.len() > l.items {
             ts.pop_last();
             ts.last().copied().map(Instant)
@@ -139,24 +210,22 @@ impl<'a> Plan<'a> {
             more,
         })
     }
-    fn collect(
-        &self,
-        lo: i64,
-        hi: i64,
-        cap: usize,
-        mut work: usize,
-    ) -> Result<BTreeSet<i64>, Error> {
-        let mut out = BTreeSet::new();
+    fn collect(&self, lo: i64, hi: i64, cap: usize, mut work: usize) -> Result<Retained, Error> {
+        let mut out = if cap == 1 {
+            Retained::Point(None)
+        } else {
+            Retained::Page(BTreeSet::new())
+        };
         if lo >= hi {
             return Ok(out);
         }
-        let mut charge = || {
-            work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+        let mut charge = |units| {
+            work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
             Ok::<(), Error>(())
         };
         for &t in self.extra.range(lo..hi).take(cap) {
-            charge()?;
-            out.insert(t);
+            charge(1)?;
+            out.insert(t, cap);
         }
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
@@ -170,9 +239,15 @@ impl<'a> Plan<'a> {
             return Ok(out);
         }
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
-        let anchor = date(seed / DAY);
         let grid = Grid::new(rule, seed);
-        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        let plain = rule.plain() && grid.fixed();
+        let cycle = if self.zone.is_none() && rule.count.is_some() && !plain {
+            rule.weekday_cycle(seed / DAY)
+        } else {
+            None
+        };
+        let anchor = (!plain && cycle.is_none()).then(|| date(seed / DAY));
+        let ranked = self.zone.is_none() && plain;
         let mut index = if ranked {
             grid.first_grid_hit(seed, lo)
         } else if rule.count.is_some() {
@@ -182,29 +257,39 @@ impl<'a> Plan<'a> {
         };
         let mut used = if ranked { index } else { 0 };
         let limit = rule.count.map_or(i64::MAX, i64::from);
-        let cutoff = |out: &BTreeSet<i64>| {
-            if out.len() == cap {
-                stop.min(*out.last().unwrap())
-            } else {
-                stop
-            }
-        };
+        if let Some(mask) = cycle {
+            // Only skip whole cycles strictly before the searched period.
+            // Leave the COUNT-ending cycle for the normal debit guards.
+            let hits = i64::from(mask.count_ones());
+            let cycles = (grid.seek(lo) / 7).min((limit - 1) / hits);
+            index = cycles * 7;
+            used = cycles * hits;
+            charge(usize::try_from(index).map_err(|_| Error::BudgetExceeded)?)?;
+        }
+        let cutoff = |out: &Retained| out.cutoff(cap, stop);
         'periods: while let Some(period) = grid.period(index) {
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
             index += 1;
-            charge()?;
-            let Some(product) = rule.product(seed, anchor, period) else {
+            charge(1)?;
+            if cycle.is_some_and(|mask| mask & (1 << ((index - 1) % 7)) == 0) {
                 continue;
+            }
+            let (single, product) = match anchor {
+                None => (grid.plain_tick(seed, index - 1), None),
+                Some(a) => (None, rule.product(seed, a, period)),
             };
-            for (i, local) in product.iter().enumerate() {
+            let candidates = single
+                .into_iter()
+                .chain(product.iter().flat_map(|p| p.iter()));
+            for (i, local) in candidates.enumerate() {
                 let upper = cutoff(&out);
                 if local >= local_stop || used >= limit || local - max >= upper {
                     break 'periods;
                 }
                 if i > 0 {
-                    charge()?
+                    charge(1)?
                 }
                 if local < seed {
                     continue;
@@ -217,10 +302,7 @@ impl<'a> Plan<'a> {
                 }
                 for t in candidate.hits.into_iter().flatten() {
                     if t >= lo && t < stop && !self.removed.contains(&t) {
-                        out.insert(t);
-                        if out.len() > cap {
-                            out.pop_last();
-                        }
+                        out.insert(t, cap);
                     }
                 }
             }
@@ -238,26 +320,20 @@ mod contracts {
     // allocation and tree iteration outside this contract.
     static LO: AtomicI64 = AtomicI64::new(-1);
     static HI: AtomicI64 = AtomicI64::new(-1);
-    static CAP: AtomicUsize = AtomicUsize::new(0);
-    static WORK: AtomicUsize = AtomicUsize::new(0);
-    static NONEMPTY: AtomicUsize = AtomicUsize::new(0);
+    static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static WORK: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static NONEMPTY: AtomicUsize = AtomicUsize::new(usize::MAX);
     #[allow(dead_code)]
     struct Empty<T, A>(core::marker::PhantomData<(T, A)>);
     #[allow(dead_code)]
     impl<T, A: alloc::alloc::Allocator + Clone> Empty<T, A> {
         fn is_empty(_: &BTreeSet<T, A>) -> bool {
-            NONEMPTY.load(Relaxed) == 0
+            NONEMPTY.load(Relaxed) == usize::MAX
         }
     }
 
     impl<'a> Plan<'a> {
-        fn record(
-            &self,
-            lo: i64,
-            hi: i64,
-            cap: usize,
-            work: usize,
-        ) -> Result<BTreeSet<i64>, Error> {
+        fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
             let previous = LO.load(Relaxed);
             assert!(previous == -1);
             LO.store(lo, Relaxed);
@@ -278,7 +354,20 @@ mod contracts {
     #[kani::unwind(24)]
     #[kani::stub(Plan::collect, Plan::record)]
     fn query_windows() {
-        let s = Schedule::default();
+        let ranked: bool = kani::any();
+        let s = if ranked {
+            Schedule {
+                start: Some(0),
+                rule: Some(super::super::RRule::plain_grid(
+                    super::super::rule::Freq::Secondly,
+                    1,
+                    0,
+                )),
+                ..Schedule::default()
+            }
+        } else {
+            Schedule::default()
+        };
         let p = Plan {
             schedule: &s,
             zone: None,
@@ -314,6 +403,11 @@ mod contracts {
             assert!(CAP.load(Relaxed) == limits.items + 1);
             assert!(WORK.load(Relaxed) == limits.work);
             kani::cover!(resume && lower == end.0, "resume at final tick");
+            kani::cover!(
+                ranked && resume && lower == end.0 && limits.items == 65536,
+                "ranked empty suffix"
+            );
+            kani::cover!(!ranked && !resume && start == end, "rule-free empty range");
             kani::cover!(!resume && limits.items == 65536, "largest page");
             return;
         }
@@ -352,5 +446,749 @@ mod contracts {
         }
         assert!(CAP.load(Relaxed) == 1);
         assert!(WORK.load(Relaxed) == work);
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn collector_filtered() {
+    filtered_case::<false, false, false, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn compile_filtered() {
+    filtered_case::<true, false, false, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn compile_minute() {
+    filtered_case::<true, true, false, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn collector_minute() {
+    filtered_case::<false, true, false, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn matches_minute() {
+    filtered_case::<false, true, true, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn matches_filtered() {
+    filtered_case::<false, false, true, false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn page_minute() {
+    filtered_case::<false, true, false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(5)]
+fn page_filtered() {
+    filtered_case::<false, false, false, true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, const PAGE: bool>() {
+    use super::{rule::Freq, RRule};
+    let count = if kani::any() { 1 } else { 2 };
+    let exclude: bool = kani::any();
+    let add: bool = kani::any();
+    let work: usize = kani::any();
+    let freq = if MINUTE {
+        Freq::Minutely
+    } else {
+        Freq::Secondly
+    };
+    let mut r = RRule::plain_grid(freq, 1, 0);
+    r.seconds = [0, 2].into();
+    r.count = Some(count);
+    let s = Schedule {
+        start: Some(0),
+        rule: Some(r),
+        additions: if add { alloc::vec![3] } else { Vec::new() },
+        exceptions: if exclude { alloc::vec![2] } else { Vec::new() },
+        ..Schedule::default()
+    };
+    if COMPILE {
+        let mut checked = s.clone();
+        let invalid: bool = kani::any();
+        if invalid {
+            checked.start = Some(1);
+            let rejected = matches!(checked.validate(), Err(Error::Invalid(_)));
+            assert!(rejected);
+            kani::cover!(rejected && add && exclude, "unsynchronized start");
+            return;
+        }
+        let valid = checked.validate().is_ok();
+        assert!(valid);
+        assert!(checked == s);
+    }
+    let mut removed = BTreeSet::new();
+    let mut extra = BTreeSet::new();
+    if exclude {
+        removed.insert(2);
+    }
+    if add {
+        extra.insert(3);
+    }
+    let plan = Plan {
+        schedule: &s,
+        zone: None,
+        policy: PRE_TRANSITION,
+        extra,
+        removed,
+    };
+    if COMPILE {
+        let Plan {
+            schedule,
+            zone,
+            policy,
+            extra,
+            removed,
+        } = s.compile().unwrap();
+        assert!(core::ptr::eq(schedule, plan.schedule));
+        assert!(zone.is_none() && plan.zone.is_none());
+        assert!(policy == plan.policy);
+        assert!(extra == plan.extra);
+        assert!(removed == plan.removed);
+        kani::cover!(add && exclude && count == 2, "filtered both sets");
+        kani::cover!(!add && !exclude && count == 1, "filtered empty sets");
+        return;
+    }
+    use super::filtered_oracle::{decision, Decision};
+    if PAGE {
+        let past: bool = kani::any();
+        let limits = Limits { items: 1, work };
+        let window = Instant(1)..Instant(4);
+        let result = if past {
+            plan.resume(window, Instant(2), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let expected = decision(MINUTE, count, exclude || past, add, work.min(4));
+        match expected {
+            Decision::Budget => assert!(matches!(result, Err(Error::BudgetExceeded))),
+            _ => {
+                let page = result.unwrap();
+                let first = match expected {
+                    Decision::Second => Some(Instant(2)),
+                    Decision::Addition => Some(Instant(3)),
+                    Decision::Exhausted => None,
+                    Decision::Budget => unreachable!(),
+                };
+                assert!(page.items.len() == usize::from(first.is_some()));
+                assert!(page.items.first().copied() == first);
+                let cursor = if add && first == Some(Instant(2)) {
+                    first
+                } else {
+                    None
+                };
+                assert!(page.more == cursor);
+                kani::cover!(page.more.is_some(), "lookahead cursor");
+                kani::cover!(past && !exclude && count == 2 && add, "resumed addition");
+                kani::cover!(!past && exclude && count == 2 && !add, "empty page");
+            }
+        }
+        kani::cover!(
+            past && add && count == 2 && work == if MINUTE { 2 } else { 3 },
+            "resume short"
+        );
+        return;
+    }
+    if POINT {
+        let expected = match decision(MINUTE, count, exclude, false, work.min(4)) {
+            Decision::Budget => Err(Error::BudgetExceeded),
+            Decision::Second => Ok(true),
+            Decision::Exhausted => Ok(false),
+            Decision::Addition => unreachable!(),
+        };
+        let answer = plan.matches(Instant(2), work);
+        assert!(answer == expected);
+        let cost = if MINUTE { 2 } else { 3 };
+        kani::cover!(
+            count == 2 && !exclude && add && work == cost,
+            "outside addition"
+        );
+        kani::cover!(
+            count == 2 && exclude && add && work == cost,
+            "removed point"
+        );
+        kani::cover!(
+            count == 2 && !exclude && !add && work == cost - 1,
+            "point short"
+        );
+        kani::cover!(count == 1 && !exclude && !add && work == 1, "past count");
+        return;
+    }
+    let expected = match decision(MINUTE, count, exclude, add, work.min(4)) {
+        Decision::Budget => Err(Error::BudgetExceeded),
+        Decision::Second => Ok(Next::At(Instant(2))),
+        Decision::Addition => Ok(Next::At(Instant(3))),
+        Decision::Exhausted => Ok(Next::Exhausted),
+    };
+    let answer = plan.next(Instant(0), work);
+    assert!(answer == expected);
+    let cost = if MINUTE { 2 } else { 3 };
+    kani::cover!(
+        count == 2 && !exclude && !add && work == cost,
+        "filtered hit"
+    );
+    kani::cover!(
+        count == 2 && exclude && add && work == cost + 1,
+        "excluded fallback"
+    );
+    kani::cover!(
+        count == 2 && exclude && !add && work == cost,
+        "excluded exhaustion"
+    );
+    kani::cover!(count == 2 && !exclude && add && work == cost, "one short");
+    kani::cover!(count == 1 && !add && work == 1, "seed exhausts");
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn first_day(day: i64) -> super::calendar::Date {
+    assert!(day == 0);
+    super::calendar::Date {
+        y: 1,
+        m: 1,
+        d: 1,
+        day,
+    }
+}
+
+// Both checks share the same symbolic schedules and exact plan boundary.
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn civil_product() {
+    civil_case::<false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::unwind(3)]
+fn civil_compile() {
+    civil_case::<true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn civil_case<const COMPILE: bool>() {
+    use super::{
+        civil_oracle::{decision, policies, Decision},
+        rule::Freq,
+        RRule, Transition,
+    };
+    let at = 3600;
+    let width = 1800;
+    let seed = 1800;
+    let local: i64 = kani::any();
+    let included: bool = kani::any();
+    let fold: bool = kani::any();
+    let mode: u8 = kani::any();
+    let work: usize = kani::any();
+    kani::assume(at <= local && local < at + width && mode <= 4);
+    let (old, new) = if fold { (width, 0) } else { (0, width) };
+    let changes = [Transition {
+        at: Instant(at),
+        offset: new as i32,
+    }];
+    let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
+    let (gap, overlap) = policies(mode);
+    let mut rule = RRule::plain_grid(Freq::Secondly, 1, 0);
+    rule.until = Some(Until::Floating(if included { local } else { local - 1 }));
+    let extra = at + width;
+    let schedule = Schedule {
+        basis: Basis::Floating,
+        start: Some(seed),
+        rule: Some(rule),
+        additions: alloc::vec![extra + new],
+        ..Schedule::default()
+    };
+    let policy = Policy { gap, overlap };
+    let mut dates = BTreeSet::new();
+    dates.insert(extra);
+    let plan = Plan {
+        schedule: &schedule,
+        zone: Some(zone),
+        policy,
+        extra: dates,
+        removed: BTreeSet::new(),
+    };
+    if COMPILE {
+        // Compare every field against the very plan consumed below. The
+        // exhaustive pattern also forces new fields to be accounted for.
+        let Plan {
+            schedule,
+            zone,
+            policy,
+            extra,
+            removed,
+        } = schedule.compile_in(zone, policy).unwrap();
+        assert!(core::ptr::eq(schedule, plan.schedule));
+        assert!(zone.unwrap().same_snapshot(plan.zone.unwrap()));
+        assert!(policy == plan.policy);
+        assert!(extra == plan.extra);
+        assert!(removed == plan.removed);
+        kani::cover!(fold && mode == 4, "fold plan");
+        kani::cover!(!fold && mode == 4, "gap plan");
+        return;
+    }
+    let expected = match decision(fold, included, mode, work.min(2), local == at) {
+        Decision::Budget => Err(Error::BudgetExceeded),
+        Decision::Missing => Err(Error::MissingTime),
+        Decision::Repeated => Err(Error::RepeatedTime),
+        Decision::Candidate => Ok(Next::At(Instant(local))),
+        Decision::Addition => Ok(Next::At(Instant(extra))),
+    };
+    let answer = plan.next(Instant(local - 1), work);
+    assert!(answer == expected);
+    kani::cover!(included && fold && mode == 3 && work == 2, "compiled fold");
+    kani::cover!(
+        included && !fold && mode == 3 && local == at && work == 2,
+        "compiled boundary"
+    );
+    kani::cover!(
+        matches!(answer, Err(Error::RepeatedTime)),
+        "compiled fold error"
+    );
+    kani::cover!(
+        matches!(answer, Err(Error::MissingTime)),
+        "compiled gap error"
+    );
+    kani::cover!(!included && mode == 4 && work == 1, "compiled addition");
+    kani::cover!(included && mode == 4 && work == 1, "compiled shortfall");
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+fn matches_offset_seed_all() {
+    offset_case::<false>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::unwind(3)]
+#[kani::stub(<[usize]>::sort_unstable, singleton_sort)]
+fn matches_offset_seed_last() {
+    offset_case::<true>();
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn offset_case<const LAST: bool>() {
+    use super::{rule::Freq, RRule};
+    let t: i64 = kani::any();
+    kani::assume((0..60).contains(&t));
+    let work: usize = kani::any();
+    let mut r = RRule::plain_grid(Freq::Minutely, 1, 0);
+    r.seconds = [0, 2].into();
+    r.count = Some(1);
+    if LAST {
+        r.positions = [-1].into();
+    }
+    let s = Schedule {
+        start: Some(2),
+        rule: Some(r),
+        ..Schedule::default()
+    };
+    let plan = Plan {
+        schedule: &s,
+        zone: None,
+        policy: PRE_TRANSITION,
+        extra: BTreeSet::new(),
+        removed: BTreeSet::new(),
+    };
+    let cost = if LAST || t < 2 { 1 } else { 2 };
+    let expected = if work < cost {
+        Err(Error::BudgetExceeded)
+    } else {
+        Ok(t == 2)
+    };
+    let actual = plan.matches(Instant(t), work);
+    assert!(actual == expected);
+    if LAST {
+        kani::cover!(t < 2 && work == 0, "late first charged");
+        kani::cover!(t == 2 && work == 1, "position saves debit");
+    } else {
+        kani::cover!(t < 2 && work == 1, "late second free");
+        kani::cover!(t == 2 && work == 1, "preseed debit");
+        kani::cover!(t == 2 && work == 2, "quota preserved");
+        kani::cover!(t == 59 && work == 2, "no later hit");
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+fn singleton_sort<T: Ord>(values: &mut [T]) {
+    assert!(values.len() <= 1);
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(date, first_day)]
+#[kani::stub(Grid::period, Grid::record_probe)]
+#[kani::stub(super::RRule::product, super::RRule::unfunded_product)]
+#[kani::unwind(4)]
+fn collector_dispatch() {
+    use super::{period::FIRST_PROBE, rule::Freq::*, RRule};
+    let (kind, mask, zoned, counted, count): (u8, u8, bool, bool, u32) = kani::any();
+    kani::assume(kind < 5 && count > 0 && count <= 2147483647);
+    let (freq, width) = [
+        (Secondly, 1),
+        (Minutely, 60),
+        (Hourly, 3600),
+        (Daily, 86400),
+        (Weekly, 604800),
+    ][kind as usize];
+    let mut rule = RRule::plain_grid(freq, 3, 0);
+    rule.dispatch_filters(mask);
+    rule.count = counted.then_some(count);
+    let schedule = Schedule {
+        start: Some(17),
+        rule: Some(rule),
+        ..Schedule::default()
+    };
+    let plan = Plan {
+        schedule: &schedule,
+        zone: zoned.then(|| Zone::new("Z", "v", -17, &[]).unwrap()),
+        policy: PRE_TRANSITION,
+        extra: BTreeSet::new(),
+        removed: BTreeSet::new(),
+    };
+    // For SECONDLY the origin is the seed itself. Wider periods start
+    // at midnight. Probe both sides of the fourth period start for
+    // those wider grids, always before the fourth nominal hit.
+    let earlier: bool = kani::any();
+    let lo = if earlier && kind != 0 {
+        9 * width - 1
+    } else {
+        9 * width + 16
+    };
+    let result = plan.collect(lo, END, 1, 0);
+    let probe = FIRST_PROBE.load(core::sync::atomic::Ordering::Relaxed);
+    let rank = !zoned && mask == 0;
+    let expected = if rank {
+        3
+    } else if counted || (kind == 0 && zoned) {
+        0
+    } else if zoned || kind == 0 || earlier {
+        2
+    } else {
+        3
+    };
+    assert!(probe == expected);
+    let exhausted = rank && counted && count <= 3;
+    assert!(result.is_ok() == exhausted);
+    if !exhausted {
+        assert!(result == Err(Error::BudgetExceeded));
+    }
+    kani::cover!(exhausted && count == 3 && kind == 4, "weekly quota met");
+    kani::cover!(
+        earlier && kind == 4 && mask == 4 && !counted && !zoned && probe == 2,
+        "weekly filter seeks"
+    );
+    kani::cover!(rank && counted && count == 4, "one remaining");
+    kani::cover!(zoned && !counted && mask == 0, "offset seek");
+    kani::cover!(zoned && counted && mask == 0, "zone replays");
+    kani::cover!(!zoned && mask == 1 && counted, "month filter replays");
+    kani::cover!(
+        !zoned && mask == 128 && !counted && probe == 2,
+        "second filter seeks"
+    );
+}
+
+// Exercise the actual fixed grid, product, collector and next together.
+// With a Monday origin, even the fourth WEEKLY period fits in January.
+#[cfg(all(kani, occura_small_set))]
+mod ranked_next {
+    use super::*;
+    use crate::recurrence::{calendar::Date, rule::Freq, RRule};
+
+    fn january(day: i64) -> Date {
+        assert!((0..31).contains(&day));
+        Date {
+            y: 1,
+            m: 1,
+            d: day as u8 + 1,
+            day,
+        }
+    }
+
+    fn check(freq: Freq, width: i64) {
+        let (count, exclude, work): (u32, bool, usize) = kani::any();
+        kani::assume((1..=2147483647).contains(&count));
+        let mut rule = RRule::plain_grid(freq, 1, 0);
+        rule.count = Some(count);
+        let schedule = Schedule {
+            start: Some(17),
+            rule: Some(rule),
+            ..Schedule::default()
+        };
+        let third = 17 + 2 * width;
+        let fourth = third + width;
+        let mut removed = BTreeSet::new();
+        if exclude {
+            removed.insert(third);
+        }
+        let plan = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra: BTreeSet::new(),
+            removed,
+        };
+        let answer = plan.next(Instant(third - 1), work);
+        let expected = if count <= 2 {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else if !exclude {
+            Ok(Next::At(Instant(third)))
+        } else if count == 3 {
+            Ok(Next::Exhausted)
+        } else if work == 1 {
+            Err(Error::BudgetExceeded)
+        } else {
+            Ok(Next::At(Instant(fourth)))
+        };
+        assert!(answer == expected);
+        kani::cover!(count == 2 && work == 0, "rank exhausted");
+        kani::cover!(count == 3 && !exclude && work == 1, "last eligible hit");
+        kani::cover!(count == 3 && exclude && work == 1, "excluded last hit");
+        kani::cover!(count == 4 && exclude && work == 1, "second debit missing");
+        kani::cover!(count == 2147483647 && exclude && work == 2, "fourth hit");
+    }
+
+    #[kani::proof]
+    #[kani::stub(date, january)]
+    #[kani::unwind(3)]
+    fn ranked_next_through_daily() {
+        let kind: u8 = kani::any();
+        kani::assume(kind < 4);
+        let (freq, width) = [
+            (Freq::Secondly, 1),
+            (Freq::Minutely, 60),
+            (Freq::Hourly, 3600),
+            (Freq::Daily, 86400),
+        ][kind as usize];
+        check(freq, width);
+    }
+
+    #[kani::proof]
+    #[kani::stub(date, january)]
+    #[kani::unwind(3)]
+    fn ranked_next_weekly() {
+        check(Freq::Weekly, 604800);
+    }
+}
+
+// Model a successful collector independently of recurrence evaluation.
+// Any ordered result up to two entries fits every positive page's cap.
+#[cfg(all(kani, occura_small_set))]
+mod page_conversion {
+    use super::*;
+
+    impl Plan<'_> {
+        fn supplied_hits(&self, lo: i64, hi: i64, cap: usize, _: usize) -> Result<Retained, Error> {
+            assert!(cap >= 2 && self.extra.len() <= cap);
+            if let Some(first) = self.extra.first() {
+                assert!(lo <= *first && *self.extra.last().unwrap() < hi);
+            }
+            Ok(Retained::Page(self.extra.clone()))
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(Plan::collect, Plan::supplied_hits)]
+    #[kani::unwind(5)]
+    fn page_conversion_success() {
+        let (a, b, len, items, resume): (i64, i64, u8, usize, bool) = kani::any();
+        kani::assume(0 <= a && a < b && b < END - 1);
+        kani::assume(!resume || a > 0);
+        kani::assume(len <= 2 && (1..=65536).contains(&items));
+        let mut extra = BTreeSet::new();
+        if len == 2 {
+            extra.insert(b);
+        }
+        if len > 0 {
+            extra.insert(a);
+        }
+        let schedule = Schedule::default();
+        let plan = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let limits = Limits {
+            items,
+            work: kani::any(),
+        };
+        let window = Instant(0)..Instant(b + 1);
+        let page = if resume {
+            plan.resume(window, Instant(a - 1), limits)
+        } else {
+            plan.between(window, limits)
+        }
+        .unwrap();
+        let trim = len == 2 && items == 1;
+        assert!(page.more == trim.then_some(Instant(a)));
+        assert!(page.items.len() == items.min(usize::from(len)));
+        if len > 0 {
+            assert!(page.items[0] == Instant(a));
+        }
+        if len == 2 && !trim {
+            assert!(page.items[1] == Instant(b));
+        }
+        kani::cover!(resume && trim && b == END - 2, "resume trims lookahead");
+        kani::cover!(!resume && len == 2 && items == 2, "exact fit");
+        kani::cover!(len == 0 && items == 65536, "empty largest page");
+    }
+}
+
+// The point collector can return only zero or one hit. Supply its
+// response independently of whether a plan has explicit additions.
+#[cfg(all(kani, occura_small_set))]
+mod point_conversion {
+    use super::*;
+    use crate::recurrence::{rule::Freq, RRule};
+    use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
+
+    static LOWER: AtomicI64 = AtomicI64::new(-1);
+    static UPPER: AtomicI64 = AtomicI64::new(-1);
+    static WORK: AtomicUsize = AtomicUsize::new(usize::MAX);
+    // Outside the response encoding. A zero-initialized reply static
+    // interferes with empty vector construction under Kani 0.68.0.
+    static REPLY: AtomicI64 = AtomicI64::new(i64::MIN);
+
+    impl Plan<'_> {
+        fn point_reply(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            work: usize,
+        ) -> Result<Retained, Error> {
+            let previous = LOWER.swap(lo, Relaxed);
+            assert!(previous == -1 && cap == 1);
+            UPPER.store(hi, Relaxed);
+            WORK.store(work, Relaxed);
+            let mut hits = BTreeSet::new();
+            match REPLY.load(Relaxed) {
+                -4 => return Err(Error::RepeatedTime),
+                -3 => return Err(Error::MissingTime),
+                -2 => return Err(Error::OutOfRange),
+                -1 => return Err(Error::BudgetExceeded),
+                0 => (),
+                n => {
+                    assert!(lo <= n - 1 && n - 1 < hi);
+                    hits.insert(n - 1);
+                }
+            }
+            Ok(Retained::Point(hits.first().copied()))
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(Plan::collect, Plan::point_reply)]
+    #[kani::unwind(5)]
+    fn point_outcomes() {
+        let rule: bool = kani::any();
+        let (x, reply, work): (i64, i64, usize) = kani::any();
+        let (next, add): (bool, bool) = kani::any();
+        kani::assume(0 <= x && x < END);
+        kani::assume(-4 <= reply && reply <= END);
+        kani::assume(reply <= 0 || if next { reply - 1 > x } else { reply - 1 == x });
+        let unset = REPLY.swap(reply, Relaxed);
+        assert!(unset == i64::MIN);
+        let schedule = if rule {
+            Schedule {
+                start: Some(0),
+                rule: Some(RRule::plain_grid(Freq::Secondly, 1, 0)),
+                ..Schedule::default()
+            }
+        } else {
+            Schedule::default()
+        };
+        assert!(schedule.additions.capacity() == 0);
+        assert!(REPLY.load(Relaxed) == reply);
+        let mut extra = BTreeSet::new();
+        if add {
+            extra.insert(0);
+        }
+        let p = Plan {
+            schedule: &schedule,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let response = match reply {
+            -4 => Err(Error::RepeatedTime),
+            -3 => Err(Error::MissingTime),
+            -2 => Err(Error::OutOfRange),
+            -1 => Err(Error::BudgetExceeded),
+            0 => Ok(None),
+            n => Ok(Some(Instant(n - 1))),
+        };
+        if next {
+            let answer = p.next(Instant(x), work);
+            if !rule && !add {
+                assert!(answer == Ok(Next::KnownEmpty));
+                assert!(LOWER.load(Relaxed) == -1);
+                kani::cover!(reply == -1, "empty bypasses budget");
+            } else {
+                let expected = response.map(|hit| hit.map_or(Next::Exhausted, Next::At));
+                assert!(answer == expected);
+                kani::cover!(
+                    rule && !add && x == END - 1 && reply == 0,
+                    "rule exhausted at end"
+                );
+                kani::cover!(!rule && add && reply == 0, "explicit exhausted");
+                kani::cover!(rule && reply == END, "last hit");
+                kani::cover!(rule && reply == -4, "forward overlap");
+            }
+        } else {
+            let found = p.matches(Instant(x), work);
+            assert!(found == response.map(|hit| hit.is_some()));
+            kani::cover!(rule && reply == 1, "match first tick");
+            kani::cover!(rule && reply == -3, "forward gap");
+            kani::cover!(rule && reply == -2, "forward range error");
+            kani::cover!(rule && reply == -1, "forward budget");
+        }
+        if !next || rule || add {
+            assert!(LOWER.load(Relaxed) == x + i64::from(next));
+            assert!(UPPER.load(Relaxed) == if next { END } else { x + 1 });
+            assert!(WORK.load(Relaxed) == work);
+        }
     }
 }

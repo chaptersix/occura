@@ -1,0 +1,17 @@
+case,allocations,allocated_bytes,retained_heap_bytes,inline_bytes
+clock,0,0,0,8
+parse_daily,8,310,51,384
+compile_daily,0,0,0,144
+next_daily,0,0,0,24
+matches_daily,0,0,0,24
+between_8,2,168,64,40
+resume_8,2,168,64,40
+next_ny_spring,0,0,0,24
+next_ny_daily,0,0,0,24
+next_ny_hourly,0,0,0,24
+next_ny_minutely,0,0,0,24
+next_ny_secondly,0,0,0,24
+next_last_weekday,5,512,0,24
+count_1y,0,0,0,24
+count_60y,0,0,0,24
+sparse_budget_128,0,0,0,24

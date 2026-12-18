@@ -19,3 +19,4 @@ jobs:
       - run: cargo +stable fmt --manifest-path design/Cargo.toml --check
       - run: cargo +stable clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings
       - run: cargo +stable test --manifest-path design/Cargo.toml --locked
+      - run: cargo +stable bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts

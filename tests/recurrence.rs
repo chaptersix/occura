@@ -470,3 +470,160 @@ fn counted_grid_seek_respects_exact_edges_and_exclusions() {
     assert_eq!(p.next(last, 0), Ok(Next::Exhausted));
     assert_eq!(p.matches(t("20250201T090021Z"), 0), Ok(false));
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn plain_grid_matches_explicit_clock_through_zone_transitions() {
+    for (name, local, start) in [
+        ("America/New_York", "20240309T023000", "20240310T065900Z"),
+        ("America/New_York", "20241102T013000", "20241103T052900Z"),
+        ("Australia/Lord_Howe", "20241005T021500", "20241005T152900Z"),
+        ("Pacific/Apia", "20111229T120000", "20111230T095900Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        let at = t(start);
+        let end = Instant::from_unix(at.unix_seconds() + 10 * 86400).unwrap();
+        for freq in ["MINUTELY", "HOURLY", "DAILY", "WEEKLY"] {
+            let source =
+                format!("DTSTART;TZID={name}:{local}\nRRULE:FREQ={freq};COUNT=5000;WKST=SU");
+            let direct = Schedule::parse(&source).unwrap();
+            // Explicit second zero reproduces the inherited clock using
+            // the generic product, including for skipped or repeated labels.
+            let generic = Schedule::parse(&format!("{source};BYSECOND=0")).unwrap();
+            for policy in [
+                PRE_TRANSITION,
+                LITERAL_CLOCK,
+                Policy {
+                    gap: Gap::Error,
+                    overlap: Overlap::Error,
+                },
+            ] {
+                let a = direct.compile_in(zone.as_zone(), policy).unwrap();
+                let b = generic.compile_in(zone.as_zone(), policy).unwrap();
+                for work in [0, 1, 2, 3, 25, 5000] {
+                    assert_eq!(a.next(at, work), b.next(at, work), "{source} {work}");
+                    let limits = Limits { items: 2, work };
+                    assert_eq!(
+                        a.between(at..end, limits),
+                        b.between(at..end, limits),
+                        "{source} {work}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn zoned_dense_seek_preserves_exact_work() {
+    // The unfiltered plan and the explicit clock produce the same local
+    // labels. The conservative envelope charges both sides of the hit.
+    for name in ["America/New_York", "Asia/Kathmandu", "Australia/Lord_Howe"] {
+        let zone = IanaZone::load(name).unwrap();
+        for (freq, interval, field) in [
+            ("MINUTELY", 1, "BYSECOND=17"),
+            ("MINUTELY", 17, "BYSECOND=17"),
+            ("HOURLY", 3, "BYMINUTE=23"),
+        ] {
+            let source = format!(
+                "DTSTART;TZID={name}:19900101T012317\nRRULE:FREQ={freq};INTERVAL={interval}"
+            );
+            let direct = Schedule::parse(&source).unwrap();
+            let generic = Schedule::parse(&format!("{source};{field}")).unwrap();
+            let a = direct.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
+            let b = generic.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
+            for start in [
+                "20500101T090000Z",
+                "20240310T065959Z",
+                "20241103T055959Z",
+                "20241005T152959Z",
+            ] {
+                let at = t(start);
+                let mut low = 0;
+                let mut high = 3000;
+                while low + 1 < high {
+                    let mid = (low + high) / 2;
+                    if b.next(at, mid) == Err(Error::BudgetExceeded) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                assert_eq!(
+                    a.next(at, low),
+                    Err(Error::BudgetExceeded),
+                    "{source} {start}"
+                );
+                let expected = b.next(at, high).unwrap();
+                assert_eq!(a.next(at, high), Ok(expected), "{source} {start}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn secondly_zone_skip_preserves_two_day_budget() {
+    let zone = IanaZone::load("America/New_York").unwrap();
+    let s = Schedule::parse("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ=SECONDLY")
+        .unwrap();
+    let p = s.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+    let after = t("20500101T090000Z");
+    assert_eq!(p.next(after, 172799), Err(Error::BudgetExceeded));
+    assert_eq!(p.next(after, 172800), Ok(Next::At(t("20500101T090001Z"))));
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn counted_zone_charges_the_prefix_and_stops_at_quota() {
+    let zone = IanaZone::load("America/New_York").unwrap();
+    let at = t("20240315T130000Z");
+    // Seven nominal daily labels through March 15, crossing spring DST.
+    // The eighth is the first after the cursor. The ninth is in the
+    // conservative guard window unless quota already ended the loop.
+    for (count, cost, result) in [
+        (3, 3, Next::Exhausted),
+        (7, 7, Next::Exhausted),
+        (8, 8, Next::At(t("20240316T130000Z"))),
+        (9, 9, Next::At(t("20240316T130000Z"))),
+        (99, 9, Next::At(t("20240316T130000Z"))),
+    ] {
+        let source = format!(
+            "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT={count}"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+        assert_eq!(plan.next(at, cost - 1), Err(Error::BudgetExceeded));
+        assert_eq!(plan.next(at, cost), Ok(result));
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn counted_dense_matches_explicit_clock_across_offset_changes() {
+    for (name, seed, after) in [
+        ("America/New_York", "20240308T023000", "20240320T100000Z"),
+        ("Australia/Lord_Howe", "20240405T014500", "20240420T000000Z"),
+        ("Pacific/Apia", "20111226T090000", "20120110T000000Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        for count in 1..=24 {
+            let source = format!("DTSTART;TZID={name}:{seed}\nRRULE:FREQ=DAILY;COUNT={count}");
+            let direct = Schedule::parse(&source).unwrap();
+            let explicit = Schedule::parse(&format!("{source};BYSECOND=0")).unwrap();
+            for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
+                let a = direct.compile_in(zone.as_zone(), policy).unwrap();
+                let b = explicit.compile_in(zone.as_zone(), policy).unwrap();
+                for work in 0..=25 {
+                    let cursor = t(after);
+                    assert_eq!(
+                        a.next(cursor, work),
+                        b.next(cursor, work),
+                        "{source} {policy:?} {work}"
+                    );
+                }
+            }
+        }
+    }
+}

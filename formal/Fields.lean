@@ -15,10 +15,11 @@ theorem chosen (xs : List Int) (seed current x : Int) (expand : Bool) :
   rintro rfl
   rfl
 
-theorem month_width (n : Int) : 86400 ≤ monthStart (n+1) - monthStart n := by
+theorem month_span (n : Int) : 86400 ≤ monthStart (n+1) - monthStart n ∧
+    monthStart (n+1) - monthStart n ≤ 31 * 86400 := by
   let y := n / 12 + 1
   let m := (n % 12).toNat + 1
-  have pos : 1 ≤ length y m := by
+  have pos : 1 ≤ length y m ∧ length y m ≤ 31 := by
     have : m = 1 ∨ m = 2 ∨ m = 3 ∨ m = 4 ∨ m = 5 ∨ m = 6 ∨ m = 7 ∨
         m = 8 ∨ m = 9 ∨ m = 10 ∨ m = 11 ∨ m = 12 := by unfold m; omega
     rcases this with h|h|h|h|h|h|h|h|h|h|h|h <;>
@@ -32,8 +33,11 @@ theorem month_width (n : Int) : 86400 ≤ monthStart (n+1) - monthStart n := by
     · rw [show (n+1)/12+1 = y by unfold m y at *; omega,
           show ((n+1)%12).toNat = m by unfold m at *; omega]
   rw [next,before]
-  change 86400 ≤ _ - (jan y + before y m) * 86400
+  change 86400 ≤ _ - (jan y + before y m) * 86400 ∧
+    _ - (jan y + before y m) * 86400 ≤ 31 * 86400
   omega
+
+theorem month_width (n : Int) : 86400 ≤ monthStart (n+1) - monthStart n := (month_span n).1
 
 theorem widths (r : Selectors) (seed step : Int) (i : Nat) :
     let b := bounds r seed step i
@@ -141,5 +145,29 @@ theorem rejected (ds : List Int) (r : Selectors) (seed step : Int) (i : Nat)
     period r seed step i = [] := by
   rw [← exact_period ds r seed step i hd sorted hours minutes seconds]
   rcases empty with h|h|h|h <;> simp [ticks,Product.size,h]
+
+theorem clock_capacity (xs : List Int) (limit : Nat) (good : clean xs limit)
+    (seed current : Int) (expand : Bool) (pos : 0 < limit) :
+    (choose xs seed current expand).length ≤ limit := by
+  have unique : xs.Nodup := good.1.imp (by intros; omega)
+  have sub : xs ⊆ (List.range limit).map Int.ofNat := by
+    intro x hx
+    have := good.2 x hx
+    exact List.mem_map.mpr ⟨x.toNat,List.mem_range.mpr (by omega),Int.toNat_of_nonneg this.1⟩
+  have bound := unique.length_le_of_subset sub
+  simp only [List.length_map,List.length_range] at bound
+  unfold choose
+  split <;> split <;> simp <;> omega
+
+theorem day_span (r : Selectors) (seed step : Int) (i : Nat) :
+    let b := bounds r seed step i
+    (b.2 - 1) / 86400 - b.1 / 86400 + 1 ≤ 366 := by
+  unfold bounds
+  cases civil (seed/86400) with
+  | mk y date =>
+    obtain ⟨m,d⟩ := date
+    have hm := (month_span ((y-1)*12 + m - 1 + step*i)).2
+    have hy := year_length (y+step*i)
+    cases r.freq <;> dsimp only <;> split at hy <;> omega
 
 end Occura.Fields

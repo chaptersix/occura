@@ -21,70 +21,7 @@ pub mod vec {
         }
     }
 }
-pub mod collections {
-    use std::ops::Range;
-    // Two values suffice for a cap of one, including transient overflow.
-    // Explicit assertion guards against widening the harness silently.
-    #[derive(Debug, Default)]
-    pub struct BTreeSet<T> {
-        first: Option<T>,
-        second: Option<T>,
-    }
-    impl BTreeSet<i64> {
-        pub fn new() -> Self {
-            Self::default()
-        }
-        pub fn range(&self, r: Range<i64>) -> impl Iterator<Item = &i64> {
-            self.first
-                .iter()
-                .chain(&self.second)
-                .filter(move |t| r.contains(t))
-        }
-        pub fn first(&self) -> Option<&i64> {
-            self.first.as_ref()
-        }
-        pub fn last(&self) -> Option<&i64> {
-            self.second.as_ref().or(self.first())
-        }
-        pub fn len(&self) -> usize {
-            self.first.is_some() as usize + self.second.is_some() as usize
-        }
-        pub fn is_empty(&self) -> bool {
-            self.first.is_none()
-        }
-        pub fn contains(&self, t: &i64) -> bool {
-            self.first == Some(*t) || self.second == Some(*t)
-        }
-        pub fn insert(&mut self, t: i64) {
-            if self.contains(&t) {
-                return;
-            }
-            assert!(self.second.is_none());
-            if let Some(x) = self.first {
-                self.first = Some(t.min(x));
-                self.second = Some(t.max(x));
-            } else {
-                self.first = Some(t);
-            }
-        }
-        pub fn pop_last(&mut self) -> Option<i64> {
-            if self.second.is_some() {
-                self.second.take()
-            } else {
-                self.first.take()
-            }
-        }
-        pub fn retain(&mut self, _: impl FnMut(&i64) -> bool) {
-            unreachable!()
-        }
-        pub fn extend(&mut self, _: impl IntoIterator<Item = i64>) {
-            unreachable!()
-        }
-        pub fn into_iter(self) -> impl Iterator<Item = i64> {
-            self.first.into_iter().chain(self.second)
-        }
-    }
-}
+pub mod collections;
 #[derive(Debug, PartialEq, Eq)]
 enum Error {
     MissingZone,
@@ -101,6 +38,7 @@ struct Instant(i64);
 #[derive(Debug, PartialEq)]
 enum Basis {
     Utc,
+    Floating,
     Zoned(String),
 }
 mod resolution;
@@ -112,7 +50,13 @@ struct Schedule {
     basis: Basis,
     start: Option<i64>,
     rule: Option<Rule>,
+    #[cfg(collector_explicit_model)]
+    additions: [i64; 1],
+    #[cfg(not(collector_explicit_model))]
     additions: Vec<i64>,
+    #[cfg(collector_explicit_model)]
+    exceptions: [i64; 1],
+    #[cfg(not(collector_explicit_model))]
     exceptions: Vec<i64>,
 }
 mod calendar {
@@ -151,10 +95,17 @@ struct Rule {
     ticks: [i64; 3],
 }
 impl Rule {
+    fn weekday_cycle(&self, _: i64) -> Option<u8> {
+        None
+    }
     fn plain(&self) -> bool {
         cfg!(collector_ranked_model)
     }
-    fn product(&self, _: i64, _: (), p: period::Period) -> Option<Product> {
+    fn product(&self, _seed: i64, _: (), p: period::Period) -> Option<Product> {
+        #[cfg(collector_daily_clock)]
+        if matches!(self.freq, rule::Freq::Daily) {
+            return Some(Product(p.start + _seed % calendar::DAY));
+        }
         Some(Product(p.start))
     }
 }
@@ -176,6 +127,9 @@ mod period {
         }
         pub fn fixed(&self) -> bool {
             false
+        }
+        pub fn plain_tick(&self, _: i64, _: i64) -> Option<i64> {
+            unreachable!()
         }
         pub fn first_grid_hit(&self, _: i64, _: i64) -> i64 {
             unreachable!()
@@ -213,6 +167,453 @@ mod period {
 }
 mod query {
     include!(env!("OCCURA_QUERY"));
+    #[cfg(all(collector_ranked_model, collector_page_model))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn gap_collision() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let three: bool = kani::any();
+        let omit_first: bool = kani::any();
+        let omit_last: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let seed = 86400 + clock;
+        let changes = [super::zone::Transition {
+            at: Instant(86400),
+            offset: width,
+        }];
+        let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let mut exceptions = std::vec::Vec::with_capacity(2);
+        if omit_first {
+            // Either local label must suppress the shared instant.
+            exceptions.push(if kani::any() { seed } else { seed + d });
+        }
+        if omit_last {
+            exceptions.push(seed + 2 * d);
+        }
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: width as u32,
+                until: None,
+                count: Some(if three { 3 } else { 2 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions,
+        };
+        let plan = s.compile_in(zone, PRE_TRANSITION).unwrap();
+        assert!(plan.removed.contains(&seed) == omit_first);
+        assert!(plan.removed.contains(&(seed + d)) == omit_last);
+        assert!(plan.removed.len() == usize::from(omit_first) + usize::from(omit_last));
+        assert!(plan.extra.is_empty());
+        let window = Instant(seed)..Instant(seed + 3 * d + 1);
+        let limits = Limits { items: 1, work };
+        let result = if resume {
+            plan.resume(window, Instant(seed), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = if three { 3 } else { 2 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && three && work == 2, "collision shortfall");
+        } else {
+            let page = result.unwrap();
+            let visible = three && !omit_last;
+            let hit = if resume || omit_first {
+                visible.then_some(Instant(seed + d))
+            } else {
+                Some(Instant(seed))
+            };
+            let more = (!resume && !omit_first && visible).then_some(Instant(seed));
+            assert!(page.items.0 == hit && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                resume && visible && work == 3 && clock == d - 1,
+                "after duplicate"
+            );
+            kani::cover!(
+                !resume && more.is_some() && work == 3 && clock == 0,
+                "collision lookahead"
+            );
+            kani::cover!(resume && !three && work == 2, "duplicate spent count");
+            kani::cover!(!resume && omit_first && visible, "excluded collision");
+            kani::cover!(!resume && omit_first && three && omit_last, "excluded all");
+        }
+    }
+    #[cfg(collector_daily_clock)]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn daily_gap_skip() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let two: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let seed = 86400 + clock;
+        let changes = [super::zone::Transition {
+            at: Instant(172800),
+            offset: width,
+        }];
+        let zone = Zone::new("test", "1", 0, &changes).unwrap();
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Daily,
+                interval: 1,
+                until: None,
+                count: Some(if two { 2 } else { 1 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = Instant(seed)..Instant(seed + 3 * 86400 + 1);
+        let limits = Limits { items: 1, work };
+        let result = if resume {
+            plan.resume(window, Instant(seed), limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = if two { 3 } else { 1 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && two && work == 2, "gap shortfall");
+        } else {
+            let page = result.unwrap();
+            let hit = if resume {
+                two.then_some(Instant(seed + 172800 - d))
+            } else {
+                Some(Instant(seed))
+            };
+            let more = (!resume && two).then_some(Instant(seed));
+            assert!(page.items.0 == hit && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                resume && two && work == 3 && clock == d - 1,
+                "after skipped day"
+            );
+            kani::cover!(!resume && two && work == 3 && clock == 0, "gap lookahead");
+            kani::cover!(resume && !two && work == 1, "count already spent");
+        }
+    }
+    #[cfg(collector_daily_clock)]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn daily_fold_pair() {
+        let width: i32 = kani::any();
+        let clock: i64 = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        let two: bool = kani::any();
+        let d = i64::from(width);
+        kani::assume(1 <= width && width < 86400 && 0 <= clock && clock < d);
+        let at = 86400;
+        let seed = at + clock;
+        let first = Instant(seed - d);
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            start: Some(seed),
+            basis: Basis::Floating,
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Daily,
+                interval: 1,
+                until: None,
+                count: Some(if two { 2 } else { 1 }),
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: super::resolution::LITERAL_CLOCK,
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = first..Instant(seed + 86401);
+        let limits = Limits { items: 1, work };
+        let answer = if resume {
+            plan.resume(window, first, limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let cost = 1 + usize::from(two && (resume || clock + d > 86400));
+        if work < cost {
+            assert!(matches!(answer, Err(Error::BudgetExceeded)));
+            kani::cover!(two && !resume && work == 1, "extra midnight debit");
+        } else {
+            let page = answer.unwrap();
+            let hit = if resume { Instant(seed) } else { first };
+            let more = (!resume || two).then_some(hit);
+            assert!(page.items.0 == Some(hit) && page.items.1.is_none());
+            assert!(page.more == more);
+            kani::cover!(
+                two && !resume && clock + d == 86400 && work == 1,
+                "exact midnight cutoff"
+            );
+            kani::cover!(resume && two && work == 2, "second group lookahead");
+            kani::cover!(resume && !two && work == 1, "last image");
+        }
+    }
+    #[cfg(all(
+        collector_page_model,
+        not(any(collector_ranked_model, collector_explicit_model))
+    ))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn zoned_page_error() {
+        use super::resolution::{Gap, Overlap};
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let fold: bool = kani::any();
+        let resume: bool = kani::any();
+        let items: usize = kani::any();
+        let work: usize = kani::any();
+        kani::assume((1..86400).contains(&width));
+        kani::assume(3 * 86400 <= at && at < END - 86400);
+        kani::assume((1..=65536).contains(&items));
+        let (before, after) = if fold { (width, 0) } else { (0, width) };
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: after,
+        }];
+        let zone = Zone::new("test", "1", before, &changes).unwrap();
+        let seed = at - 2 * 86400;
+        let first = Instant(seed - i64::from(before));
+        let schedule = Schedule {
+            start: Some(seed),
+            rule: Some(super::Rule {
+                count: Some(3),
+                until: None,
+                ticks: [seed, at - 86400, at],
+            }),
+            basis: Basis::Floating,
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let plan = Plan {
+            schedule: &schedule,
+            zone: Some(zone),
+            policy: Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Error,
+            },
+            extra: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let window = first..Instant(at + 86400);
+        let limits = Limits { items, work };
+        let result = if resume {
+            plan.resume(window, first, limits)
+        } else {
+            plan.between(window, limits)
+        };
+        let early = !resume && items == 1;
+        if work < if early { 2 } else { 3 } {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && work == 2, "short resume");
+        } else if early {
+            let page = result.unwrap();
+            assert!(page.items.0 == Some(first) && page.items.1.is_none());
+            assert!(page.more == Some(first));
+            kani::cover!(work == 2 && width == 86399, "early cutoff");
+        } else if fold {
+            assert!(matches!(result, Err(Error::RepeatedTime)));
+            kani::cover!(resume && items == 1 && work == 3, "resumed fold");
+        } else {
+            assert!(matches!(result, Err(Error::MissingTime)));
+            kani::cover!(!resume && items == 65536 && work == 3, "wide gap page");
+        }
+    }
+    #[cfg(all(collector_ranked_model, collector_page_model))]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn ranked_suffix_page() {
+        let seed: i64 = kani::any();
+        let last: i64 = kani::any();
+        let add: i64 = kani::any();
+        let hi: i64 = kani::any();
+        let items: usize = kani::any();
+        let work: usize = kani::any();
+        let resume: bool = kani::any();
+        kani::assume(0 <= seed && seed <= last && last < add && add < hi && hi < END);
+        kani::assume((1..=65536).contains(&items));
+        let s = Schedule {
+            basis: Basis::Utc,
+            start: Some(seed),
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: 1,
+                until: Some(super::rule::Until::Utc(Instant(last))),
+                count: None,
+            }),
+            additions: std::vec![add],
+            exceptions: std::vec::Vec::new(),
+        };
+        let mut extra = BTreeSet::new();
+        extra.insert(add);
+        let p = Plan {
+            schedule: &s,
+            zone: None,
+            policy: PRE_TRANSITION,
+            extra,
+            removed: BTreeSet::new(),
+        };
+        let limits = Limits { items, work };
+        let window = Instant(last)..Instant(hi);
+        let result = if resume {
+            p.resume(window, Instant(last), limits)
+        } else {
+            p.between(window, limits)
+        };
+        let cost = if resume { 1 } else { 2 };
+        if work < cost {
+            assert!(matches!(result, Err(Error::BudgetExceeded)));
+            kani::cover!(resume && work == 0, "unfunded suffix");
+            kani::cover!(!resume && work == 1, "unfunded last");
+            return;
+        }
+        let page = result.unwrap();
+        let first = if resume { add } else { last };
+        let second = (!resume && items > 1).then_some(Instant(add));
+        let cursor = (!resume && items == 1).then_some(Instant(last));
+        assert!(page.items.0 == Some(Instant(first)));
+        assert!(page.items.1 == second);
+        assert!(page.more == cursor);
+        kani::cover!(
+            last - seed > 2000000000 && page.more.is_some(),
+            "distant cursor"
+        );
+        kani::cover!(resume && items == 65536 && work == 1, "explicit only");
+        kani::cover!(last == seed && second.is_some(), "both dates");
+        // Feed the actual cursor back into the same plan and window.
+        // A failed attempt must leave the suffix available at a new size.
+        if let Some(after) = page.more {
+            let retry =
+                |items, work| p.resume(Instant(last)..Instant(hi), after, Limits { items, work });
+            assert!(matches!(retry(1, 0), Err(Error::BudgetExceeded)));
+            let size: usize = kani::any();
+            kani::assume((1..=65536).contains(&size));
+            let suffix = retry(size, 1).unwrap();
+            assert!(suffix.items.0 == Some(Instant(add)));
+            assert!(suffix.items.1.is_none());
+            assert!(suffix.more.is_none());
+            kani::cover!(size == 65536 && add + 1 == END - 1, "last window retry");
+            kani::cover!(size == 1 && add == last + 1, "adjacent suffix retry");
+        }
+    }
+
+    // The cursor puts the first searched second inside the affected
+    // interval. With minimum offset zero the exact seek key is local.
+    #[cfg(collector_ranked_model)]
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn collector_civil() {
+        use super::resolution::{Gap, Overlap};
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let local: i64 = kani::any();
+        let seed: i64 = kani::any();
+        let included: bool = kani::any();
+        let fold: bool = kani::any();
+        let mode: u8 = kani::any();
+        let work: usize = kani::any();
+        let delta = i64::from(width);
+        kani::assume((1..86400).contains(&width) && mode <= 4);
+        kani::assume(delta <= seed && seed < at && at < END - 2 * delta);
+        kani::assume(at <= local && local < at + delta);
+        let (old, new) = if fold { (width, 0) } else { (0, width) };
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: new,
+        }];
+        let zone = Zone::new("test", "1", old, &changes).unwrap();
+        let (gap, overlap) = match mode {
+            0 => (Gap::Skip, Overlap::Skip),
+            1 => (Gap::ShiftBackward, Overlap::Earlier),
+            2 => (Gap::ShiftForward, Overlap::Later),
+            3 => (Gap::Transition, Overlap::Both),
+            _ => (Gap::Error, Overlap::Error),
+        };
+        let s = Schedule {
+            basis: Basis::Floating,
+            start: Some(seed),
+            rule: Some(super::Rule {
+                freq: super::rule::Freq::Secondly,
+                interval: 1,
+                until: Some(Until::Floating(if included { local } else { local - 1 })),
+                count: None,
+            }),
+            additions: std::vec::Vec::new(),
+            exceptions: std::vec::Vec::new(),
+        };
+        let extra = at + delta;
+        let mut dates = BTreeSet::new();
+        dates.insert(extra);
+        let p = Plan {
+            schedule: &s,
+            zone: Some(zone),
+            policy: Policy { gap, overlap },
+            extra: dates,
+            removed: BTreeSet::new(),
+        };
+        // The earlier image is always before the search window. The gap
+        // boundary is visible only at its first missing second.
+        let visible = mode == 2 || (mode == 3 && (fold || local == at));
+        let expected = if work < 1 + usize::from(included) {
+            Err(Error::BudgetExceeded)
+        } else if included && mode == 4 {
+            Err(if fold {
+                Error::RepeatedTime
+            } else {
+                Error::MissingTime
+            })
+        } else if included && visible {
+            Ok(Next::At(Instant(local)))
+        } else {
+            Ok(Next::At(Instant(extra)))
+        };
+        let next = p.next(Instant(local - 1), work);
+        assert!(next == expected);
+        kani::cover!(
+            !included && mode == 4 && work == 1,
+            "civil stop before rejection"
+        );
+        kani::cover!(
+            included && mode == 4 && work == 1,
+            "budget before rejection"
+        );
+        kani::cover!(matches!(next, Err(Error::RepeatedTime)), "civil fold error");
+        kani::cover!(matches!(next, Err(Error::MissingTime)), "civil gap error");
+        kani::cover!(
+            included && fold && mode == 3 && work == 2,
+            "civil later image"
+        );
+        kani::cover!(
+            included && !fold && mode == 3 && local > at && work == 2,
+            "boundary behind cursor"
+        );
+    }
+
     // Unit stride makes the oracle a discrete interval, with no division,
     // period loop or rank computation. A single hole costs at most one retry.
     #[cfg(collector_ranked_model)]
@@ -281,7 +682,7 @@ mod query {
             "past count"
         );
     }
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_points() {
@@ -379,7 +780,7 @@ mod query {
     // Two local candidates inside a backward transition. Their UTC
     // images interleave, so emitting both before considering the second
     // group can return the wrong successor.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_fold() {
@@ -456,7 +857,7 @@ mod query {
 
     // One valid start, one nonexistent label, one valid successor.
     // COUNT=2. Only Skip should reach the third period.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_gap() {
@@ -579,7 +980,7 @@ mod query {
 
     // One repeated local label. UTC UNTIL can split its images.
     // A later RDATE survives even when the rule window is empty.
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_until() {
@@ -656,7 +1057,7 @@ mod query {
     }
 
     #[cfg(collector_page_model)]
-    #[cfg(not(collector_ranked_model))]
+    #[cfg(not(any(collector_ranked_model, collector_explicit_model)))]
     #[kani::proof]
     #[kani::unwind(5)]
     fn collector_page() {
@@ -742,6 +1143,158 @@ mod query {
         kani::cover!(
             resume && empty_window && limits.work == 0,
             "empty resumed window"
+        );
+    }
+    #[cfg(collector_explicit_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn compile_explicit() {
+        let seed: i64 = kani::any();
+        let add: i64 = kani::any();
+        let remove: i64 = kani::any();
+        let after: i64 = kani::any();
+        let work: usize = kani::any();
+        kani::assume((0..END).contains(&seed) && (0..END).contains(&add));
+        kani::assume((0..END).contains(&remove) && (0..END).contains(&after));
+        let s = Schedule {
+            start: Some(seed),
+            additions: [add],
+            exceptions: [remove],
+            basis: Basis::Utc,
+            rule: None,
+        };
+        let plan = s.compile().unwrap();
+        let lo = seed.min(add);
+        let hi = seed.max(add);
+        let eligible = |t| t > after && t != remove;
+        let expected = if lo == remove && hi == remove {
+            Ok(Next::KnownEmpty)
+        } else if !eligible(lo) && !eligible(hi) {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else {
+            Ok(Next::At(Instant(if eligible(lo) { lo } else { hi })))
+        };
+        let answer = plan.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(lo == remove && hi == remove && work == 0, "fully cancelled");
+        kani::cover!(
+            lo == remove && hi > after && hi != remove && work == 1,
+            "surviving maximum"
+        );
+        kani::cover!(
+            after < add && add < seed && seed != remove && add != remove && work == 1,
+            "addition wins"
+        );
+        kani::cover!(after == hi && hi != remove && work == 0, "empty suffix");
+        kani::cover!(
+            seed == add && seed != remove && seed > after && work == 0,
+            "duplicate unfunded"
+        );
+    }
+    /// Exercise retry and continuation through the public API over arbitrary
+    /// distinct explicit UTC ticks. The two-entry model fits the entire input.
+    #[cfg(all(collector_page_model, collector_explicit_model))]
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn explicit_retry_pages() {
+        let a: i64 = kani::any();
+        let b: i64 = kani::any();
+        kani::assume(0 <= a && a < b && b < END - 1);
+        let schedule = Schedule {
+            start: Some(a),
+            additions: [b],
+            exceptions: [b + 1],
+            basis: Basis::Utc,
+            rule: None,
+        };
+        let plan = schedule.compile().unwrap();
+        let window = Instant(a)..Instant(b + 1);
+        let items: usize = kani::any();
+        kani::assume((1..=65536).contains(&items));
+        let short = plan.between(window.clone(), Limits { items, work: 1 });
+        assert!(matches!(short, Err(Error::BudgetExceeded)));
+        let first = plan
+            .between(window.clone(), Limits { items: 1, work: 2 })
+            .unwrap();
+        assert!(first.items.0 == Some(Instant(a)) && first.items.1.is_none());
+        let cursor = first.more.unwrap();
+        assert!(cursor == Instant(a));
+        let retry = plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 });
+        assert!(matches!(retry, Err(Error::BudgetExceeded)));
+        let last = plan
+            .resume(window, cursor, Limits { items, work: 1 })
+            .unwrap();
+        assert!(last.items.0 == Some(Instant(b)) && last.items.1.is_none());
+        assert!(last.more.is_none());
+        kani::cover!(items == 65536 && a == 0 && b == END - 2, "wide retry");
+        kani::cover!(items == 1 && b == a + 1, "adjacent retry");
+    }
+
+    #[cfg(collector_explicit_model)]
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn compile_fold() {
+        let at: i64 = kani::any();
+        let width: i32 = kani::any();
+        let label: i64 = kani::any();
+        let excluded: i64 = kani::any();
+        let after: i64 = kani::any();
+        let work: usize = kani::any();
+        kani::assume((1..86400).contains(&width));
+        let delta = i64::from(width);
+        kani::assume(delta <= at && at < END - delta);
+        kani::assume((at..at + delta).contains(&label));
+        kani::assume((at..at + delta).contains(&excluded));
+        kani::assume((0..END).contains(&after));
+        let changes = [super::zone::Transition {
+            at: Instant(at),
+            offset: 0,
+        }];
+        let zone = Zone::new("test", "1", width, &changes).unwrap();
+        let s = Schedule {
+            start: Some(label),
+            additions: [label],
+            exceptions: [excluded],
+            basis: Basis::Zoned(String::from("test")),
+            rule: None,
+        };
+        let plan = s
+            .compile_in(zone, super::resolution::LITERAL_CLOCK)
+            .unwrap();
+        let expected = if excluded == label {
+            Ok(Next::KnownEmpty)
+        } else if after >= label {
+            Ok(Next::Exhausted)
+        } else if work == 0 {
+            Err(Error::BudgetExceeded)
+        } else if after < label - delta {
+            Ok(Next::At(Instant(label - delta)))
+        } else {
+            Ok(Next::At(Instant(label)))
+        };
+        let answer = plan.next(Instant(after), work);
+        assert!(answer == expected);
+        kani::cover!(
+            excluded == label && work == 0 && after < label - delta,
+            "both cancelled"
+        );
+        kani::cover!(
+            excluded != label && work == 1 && after < label - delta,
+            "first image"
+        );
+        kani::cover!(
+            excluded != label && work == 1 && after == label - delta,
+            "strict second image"
+        );
+        kani::cover!(
+            excluded != label && work == 0 && after == label,
+            "past both"
+        );
+        kani::cover!(
+            excluded != label && work == 0 && after == label - delta,
+            "later unfunded"
         );
     }
 }

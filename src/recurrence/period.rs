@@ -93,6 +93,51 @@ impl Grid {
     pub fn fixed(&self) -> bool {
         !self.months
     }
+
+    // With no selectors the seed's position in the aligned period
+    // repeats, including in weeks whose unclipped origin is negative.
+    pub fn plain_tick(&self, seed: i64, index: i64) -> Option<i64> {
+        let tick = seed + index * self.stride;
+        (tick < END).then_some(tick)
+    }
+    #[cfg(feature = "iana")]
+    pub fn counted_next(
+        &self,
+        seed: i64,
+        lo: i64,
+        offset: i64,
+        limit: i64,
+    ) -> Option<(Option<i64>, usize)> {
+        // Every prefix label must be resolvable and spend exactly one slot.
+        // Keep all its possible images inside the supported instant domain.
+        if seed < DAY {
+            return None;
+        }
+        let (rank, hit, stop) = self.dense_bounds(seed, lo, offset)?;
+        Some((
+            (rank < limit).then_some(hit),
+            usize::try_from(stop.min(limit)).ok()?,
+        ))
+    }
+    #[cfg(feature = "iana")]
+    pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, usize)> {
+        let (_, hit, stop) = self.dense_bounds(seed, lo, offset)?;
+        let visits = stop - self.seek(lo - DAY);
+        Some((hit, usize::try_from(visits).ok()?))
+    }
+    #[cfg(feature = "iana")]
+    fn dense_bounds(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, i64, i64)> {
+        if self.months || self.stride > DAY || seed > lo - DAY {
+            return None;
+        }
+        let rank = first_index(seed, lo + offset, self.stride);
+        let hit = seed + rank * self.stride - offset;
+        // The next period guard is free. If its start passes the guard
+        // but its inherited clock is late, the period was already charged.
+        let bound = hit + DAY;
+        let stop = first_index(self.base, bound, self.stride);
+        Some((rank, hit, stop))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -181,13 +226,22 @@ impl Product<'_> {
             return self.iter().any(|v| v == t);
         }
         let (mut lo, mut hi) = (0, self.size);
+        #[cfg(all(kani, occura_rank))]
+        let (cut, present) = (self.days[0] as usize, self.days[1] != 0);
+        #[cfg_attr(all(kani, occura_rank), kani::loop_invariant(
+            lo <= cut && cut <= hi && hi <= self.size && (!present || cut < hi)
+        ))]
         while lo < hi {
+            #[cfg(all(kani, occura_rank))]
+            let before = hi - lo;
             let mid = (lo + hi) / 2;
             match self.at(mid).cmp(&t) {
                 core::cmp::Ordering::Less => lo = mid + 1,
                 core::cmp::Ordering::Greater => hi = mid,
                 core::cmp::Ordering::Equal => return true,
             }
+            #[cfg(all(kani, occura_rank))]
+            assert!(hi - lo <= before / 2);
         }
         false
     }
@@ -286,21 +340,39 @@ fn product_field_decode() {
     let data: [u8; 60] = kani::any();
     let n = usize::from(kani::any::<u8>());
     kani::assume((1..=60).contains(&n));
-    let delta = usize::from(kani::any::<u8>());
-    let rank = if kani::any() {
-        delta
-    } else {
-        31_622_399 - delta
-    };
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let offset = rank % n;
     let mut remaining = rank;
     let actual = Field::Many(&data[..n]).take(&mut remaining);
-    assert_eq!(remaining, rank / n);
-    assert_eq!(actual, i64::from(data[rank % n]));
+    assert!(remaining == rank / n);
+    assert!(actual == i64::from(data[offset]));
+    let mut single = rank;
+    assert!(Field::One(data[0]).take(&mut single) == i64::from(data[0]));
+    assert!(single == rank);
+    kani::cover!(rank == 31_622_399 && n == 60, "maximum digit");
+    kani::cover!(rank == 0 && n == 1, "first digit");
+    kani::cover!(rank == 12345678 && n == 37, "interior digit");
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn product_interior_decode() {
+    // A non-power-of-two width exercises interior quotients at every rank.
+    let data: [u8; 60] = kani::any();
+    let n = 37;
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let mut remaining = rank;
+    let actual = Field::Many(&data[..n]).take(&mut remaining);
+    assert!(remaining == rank / n);
+    assert!(actual == i64::from(data[rank % n]));
     let mut single = rank;
     assert_eq!(Field::One(data[0]).take(&mut single), i64::from(data[0]));
     assert_eq!(single, rank);
-    kani::cover!(rank == 31_622_399 && n == 60);
-    kani::cover!(rank == 0 && n == 1);
+    kani::cover!(rank == 31_622_399, "maximum digit");
+    kani::cover!(rank == 0, "first digit");
+    kani::cover!(rank == 12345678, "interior digit");
 }
 
 #[cfg(kani)]
@@ -523,7 +595,8 @@ fn fixed_seek_period_edges() {
 }
 
 // Check period construction for any fixed grid meeting the constructor
-// contract. The widened product is bounded by Ranked.probe_domain.
+// contract. Ranked.probe_domain and CalendarTraversal.fixed_probes cover
+// the ranked and general paths, including a positive offset beyond END.
 #[cfg(all(kani, occura_partition))]
 #[kani::proof]
 #[kani::unwind(5)]
@@ -536,9 +609,9 @@ fn fixed_period_edges() {
     kani::assume(base + width > 0);
     kani::assume((width..=604800 * 2147483647).contains(&stride));
     let index: i64 = kani::any();
-    kani::assume((0..=315537897601).contains(&index));
+    kani::assume((0..=315537984001).contains(&index));
     let offset = i128::from(index) * i128::from(stride);
-    kani::assume(offset <= 315537897600 + 2 * i128::from(stride));
+    kani::assume(offset <= 315537984000 + 2 * i128::from(stride));
     let start = i128::from(base) + offset;
     let grid = Grid {
         base,
@@ -555,6 +628,11 @@ fn fixed_period_edges() {
         kani::cover!(start < 0 && p.start == 0, "clipped start");
         kani::cover!(start + i128::from(width) > 315537897600, "clipped end");
         kani::cover!(index > 2147483647, "distant rank");
+    } else {
+        kani::cover!(
+            base == 0 && stride == 1 && index == END + 3600,
+            "offset beyond era"
+        );
     }
 }
 
@@ -630,22 +708,978 @@ fn valid_day(day: i64) -> Date {
 #[kani::stub(date, valid_day)]
 #[kani::unwind(5)]
 fn secondly_product() {
-    let tick = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
-    kani::assume(tick < END);
-    let seed: i64 = kani::any();
-    kani::assume((0..END).contains(&seed));
+    // Ranked.secondly_domain proves the masks and projection bounds
+    // below retain every civil seed and every one-second period.
+    let end = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+    kani::assume((1..=END).contains(&end));
+    let tick = end - 1;
+    let seed = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
+    kani::assume(seed < END);
+    let day = tick / DAY;
+    let h = (tick / 3600 % 24) as u8;
+    let m = (tick / 60 % 60) as u8;
+    let s = (tick % 60) as u8;
+    kani::assume((0..3652059).contains(&day));
+    kani::assume((0..3652059).contains(&(seed / DAY)));
+    kani::assume(h < 24 && m < 60 && s < 60);
     let r = RRule::plain_grid(Secondly, 1, 0);
-    let p = Period {
-        start: tick,
-        end: tick + 1,
-    };
+    let p = Period { start: tick, end };
     let product = r.product(seed, date(seed / DAY), p).unwrap();
     let mut hits = product.iter();
-    // Ranked.secondly_product proves this expression equals the sole
-    // reference hit. Avoid asking the SAT solver to rediscover division laws.
-    let expected = tick / DAY * DAY + tick / 3600 % 24 * 3600 + tick / 60 % 60 * 60 + tick % 60;
+    let expected = day * DAY + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
     assert!(hits.next() == Some(expected));
     assert!(hits.next().is_none());
     kani::cover!(tick == 0 && seed == END - 1, "earliest tick");
     kani::cover!(tick == END - 1 && seed == 0, "latest tick");
+}
+
+// Contract at the product/collector boundary, independent of how the
+// builder obtained the four singleton axes.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::unwind(4)]
+fn singleton_iteration() {
+    let day: u32 = kani::any();
+    let (h, m, s): (u8, u8, u8) = kani::any();
+    kani::assume(day < 3652059 && h < 24 && m < 60 && s < 60);
+    let product = Product {
+        days: Vec::from([i64::from(day)]),
+        hours: Field::One(h),
+        minutes: Field::One(m),
+        seconds: Field::One(s),
+        positions: Vec::new(),
+        size: 1,
+    };
+    let expected = i64::from(day) * 86400 + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+    let mut hits = product.iter();
+    assert!(hits.next() == Some(expected));
+    assert!(hits.next().is_none());
+    assert!((0..END).contains(&expected));
+    kani::cover!(expected == 0, "first civil second");
+    kani::cover!(expected == END - 1, "last civil second");
+}
+
+// Isolate the filtering and inheritance of clock axes from date selection.
+// A single day spans every clock label, including both endpoint seconds.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(4)]
+fn subday_product() {
+    let t = i64::from(kani::any::<u32>() & 0x1ffff);
+    let seed = i64::from(kani::any::<u32>() & 0x1ffff);
+    kani::assume(t < DAY && seed < DAY);
+    let index = kani::any::<u8>() & 3;
+    let (freq, width) =
+        [(Secondly, 1), (Minutely, 60), (Hourly, 3600), (Daily, DAY)][usize::from(index)];
+    let start = (t / width) * width;
+    let rule = RRule::plain_grid(freq, 1, 0);
+    let p = Period {
+        start,
+        end: start + width,
+    };
+    let product = rule.product(seed, date(0), p).unwrap();
+    let mut hits = product.iter();
+    let expected = start + seed % width;
+    assert!(hits.next() == Some(expected));
+    assert!(hits.next().is_none());
+    kani::cover!(
+        freq == Secondly && t == 86399 && seed == 0,
+        "current second"
+    );
+    kani::cover!(freq == Minutely && t == 86340 && seed == 59, "seed second");
+    kani::cover!(freq == Hourly && t == 82800 && seed == 3599, "seed minute");
+    kani::cover!(freq == Daily && t == 0 && seed == 86399, "seed hour");
+}
+
+// Supply the ordered slot contract independently of mixed-radix indexing.
+#[cfg(all(kani, occura_small_set))]
+impl Product<'_> {
+    fn three_slots(&self, i: usize) -> i64 {
+        [2, 17, 59][i]
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(Product::at, Product::three_slots)]
+#[kani::unwind(5)]
+fn position_membership() {
+    let mask: u8 = kani::any();
+    kani::assume(mask < 8);
+    let specified: bool = kani::any();
+    kani::assume(specified || mask == 0);
+    let mut positions = alloc::vec![0usize; 3];
+    let mut used = 0;
+    for i in 0..3 {
+        if mask & (1 << i) != 0 {
+            positions[used] = i;
+            used += 1;
+        }
+    }
+    positions.truncate(used);
+    let product = Product {
+        days: Vec::from([0]),
+        hours: Field::One(0),
+        minutes: Field::One(0),
+        seconds: Field::Many(&[2, 17, 59]),
+        positions,
+        size: if specified { used } else { 3 },
+    };
+    // DTSTART may also fall between candidates. Check both membership
+    // paths against full-period ranks, including an empty explicit selection.
+    let seed: i64 = kani::any();
+    let expected = match seed {
+        2 => !specified || mask & 1 != 0,
+        17 => !specified || mask & 2 != 0,
+        59 => !specified || mask & 4 != 0,
+        _ => false,
+    };
+    let synchronized = product.contains(seed);
+    assert!(synchronized == expected);
+    kani::cover!(synchronized && mask == 2, "middle rank accepted");
+    kani::cover!(
+        !synchronized && seed == 17 && mask == 5,
+        "middle rank excluded"
+    );
+}
+
+// Only the ordering relative to DTSTART is observable by the search.
+// Encode the insertion rank and presence bit in the harness's day vector.
+#[cfg(all(kani, occura_rank))]
+impl Product<'_> {
+    fn compare_slot(&self, i: usize) -> i64 {
+        assert!(i < self.size);
+        let cut = self.days[0] as usize;
+        if i < cut {
+            -1
+        } else if i == cut && self.days[1] != 0 {
+            0
+        } else {
+            1
+        }
+    }
+}
+
+#[cfg(all(kani, occura_rank))]
+#[kani::proof]
+#[kani::stub(Product::at, Product::compare_slot)]
+fn rank_search() {
+    let size = kani::any::<u32>() as usize;
+    let cut = kani::any::<u32>() as usize;
+    let present: bool = kani::any();
+    kani::assume(size <= 31_622_400 && cut <= size && (!present || cut < size));
+    let product = Product {
+        days: Vec::from([cut as i64, i64::from(present)]),
+        hours: Field::One(0),
+        minutes: Field::One(0),
+        seconds: Field::One(0),
+        positions: Vec::new(),
+        size,
+    };
+    let found = product.contains(0);
+    assert!(found == present);
+    kani::cover!(
+        size == 31_622_400 && cut == size - 1 && found,
+        "last annual slot"
+    );
+    kani::cover!(cut > 0 && cut < size && !found, "internal gap");
+    kani::cover!(size == 0 && !found, "empty product");
+}
+
+// A symbolic transcript of one digit read: input rank, remaining rank,
+// and selected value. Product::at must feed each output into the next read.
+#[cfg(all(kani, occura_small_set))]
+impl Field<'_> {
+    fn recorded_take(self, index: &mut usize) -> i64 {
+        let Self::Many(bytes) = self else {
+            unreachable!()
+        };
+        let input = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let output = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        assert!(*index == input as usize);
+        *index = output as usize;
+        i64::from(bytes[8])
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+#[kani::proof]
+#[kani::stub(Field::take, Field::recorded_take)]
+#[kani::unwind(4)]
+fn product_projection() {
+    fn record(input: u32, output: u32, value: u8) -> [u8; 9] {
+        let [a, b, c, d] = input.to_le_bytes();
+        let [e, f, g, h] = output.to_le_bytes();
+        [a, b, c, d, e, f, g, h, value]
+    }
+    let (rank, j, k, d): (u32, u32, u32, u32) = kani::any();
+    let (s, m, h): (u8, u8, u8) = kani::any();
+    let len = kani::any::<u16>() as usize;
+    kani::assume(rank < 31_622_400 && j <= rank && k <= j && d <= k);
+    kani::assume((d as usize) < len && len <= 366);
+    kani::assume(s < 60 && m < 60 && h < 24);
+    let mut days = kani::vec::exact_vec::<i64, 366>();
+    days.truncate(len);
+    let day = days[d as usize];
+    kani::assume((0..3_652_059).contains(&day));
+    let product = Product {
+        days,
+        seconds: Field::Many(&record(rank, j, s)),
+        minutes: Field::Many(&record(j, k, m)),
+        hours: Field::Many(&record(k, d, h)),
+        positions: Vec::new(),
+        size: rank as usize + 1,
+    };
+    let actual = product.at(rank as usize);
+    // Axes.decoder_trace proves this expansion equals the nested civil formula.
+    let expected = day * 86400 + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+    assert!(actual == expected);
+    assert!(actual >= 0 && actual < END);
+    kani::cover!(
+        actual == END - 1 && d == 365 && rank == 31_622_399,
+        "last projection"
+    );
+    kani::cover!(actual == 0 && len == 1 && rank == 0, "first projection");
+    kani::cover!(
+        rank > j && j > k && k > d && d > 0 && len < 366,
+        "distinct quotients"
+    );
+}
+
+#[test]
+fn clock_width_rollovers() {
+    // Check all clock shapes with real fields. The first tick on the
+    // second selected day must follow the last tick on the first day.
+    let values: [u8; 60] = core::array::from_fn(|i| i as u8);
+    let axis = |n: usize| {
+        if n == 1 {
+            Field::One(0)
+        } else {
+            Field::Many(&values[..n])
+        }
+    };
+    for h in 1..=24 {
+        for m in 1..=60 {
+            for s in 1..=60 {
+                let width = h * m * s;
+                let product = Product {
+                    days: Vec::from([0, 365]),
+                    hours: axis(h),
+                    minutes: axis(m),
+                    seconds: axis(s),
+                    positions: Vec::new(),
+                    size: width * 2,
+                };
+                let last = ((h - 1) * 3600 + (m - 1) * 60 + s - 1) as i64;
+                assert_eq!(product.at(width - 1), last);
+                assert_eq!(product.at(width), 365 * DAY);
+                assert_eq!(product.at(2 * width - 1), 365 * DAY + last);
+                if m > 1 {
+                    assert_eq!(product.at(s), 60);
+                }
+                if h > 1 {
+                    assert_eq!(product.at(m * s), 3600);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(kani)]
+fn clock_reads<const H: bool, const M: bool, const S: bool>() {
+    fn read<const SINGLE: bool>(values: &[u8], n: usize, index: &mut usize) -> i64 {
+        let field = if SINGLE {
+            Field::One(values[0])
+        } else {
+            Field::Many(&values[..n])
+        };
+        field.take(index)
+    }
+    let h = if H { 1 } else { kani::any::<u8>() as usize };
+    let m = if M { 1 } else { kani::any::<u8>() as usize };
+    let s = if S { 1 } else { kani::any::<u8>() as usize };
+    let len = kani::any::<u16>() as usize;
+    kani::assume(h > 0 && h <= 24 && m > 0 && m <= 60 && s > 0 && s <= 60);
+    kani::assume(len > 0 && len <= 366);
+    let rank = kani::any::<u32>() as usize;
+    kani::assume(rank < 31_622_400);
+    let d = rank / s / m / h;
+    kani::assume(d < len);
+    let hours: [u8; 24] = kani::any();
+    let minutes: [u8; 60] = kani::any();
+    let seconds: [u8; 60] = kani::any();
+    let hour = hours[rank / s / m % h];
+    let minute = minutes[rank / s % m];
+    let second = seconds[rank % s];
+    let mut index = rank;
+    let s_actual = read::<S>(&seconds, s, &mut index);
+    assert!(index == rank / s);
+    let m_actual = read::<M>(&minutes, m, &mut index);
+    assert!(rank / s / m == index);
+    let h_actual = read::<H>(&hours, h, &mut index);
+    assert!(index == d);
+    assert!(h_actual == i64::from(hour));
+    assert!(m_actual == i64::from(minute));
+    assert!(s_actual == i64::from(second));
+    kani::cover!(
+        len == 1 && h == 1 && m == 1 && s == 1 && rank == 0,
+        "singleton origin"
+    );
+    // Constants keep checked multiplication out of the SMT encoding.
+    let last = match (H, M, S) {
+        (false, false, false) => 31_622_399,
+        (true, false, false) => 1_317_599,
+        (false, true, false) | (false, false, true) => 527_039,
+        (true, true, false) | (true, false, true) => 21_959,
+        (false, true, true) => 8_783,
+        (true, true, true) => 365,
+    };
+    kani::cover!(
+        len == 366 && (H || h == 24) && (M || m == 60) && (S || s == 60) && rank == last,
+        "annual endpoint"
+    );
+    if !H && !M && !S {
+        kani::cover!(
+            rank == 11234 && h == 7 && m == 13 && s == 37,
+            "unequal widths"
+        );
+    }
+}
+
+#[cfg(kani)]
+macro_rules! clock_layout {
+    ($name:ident,$h:literal,$m:literal,$s:literal) => {
+        #[kani::proof]
+        #[kani::unwind(4)]
+        fn $name() {
+            clock_reads::<$h, $m, $s>();
+        }
+    };
+}
+
+#[cfg(kani)]
+mod layouts {
+    use super::clock_reads;
+    clock_layout!(product_clock_indices, false, false, false);
+    clock_layout!(product_clock_h_only, true, false, false);
+    clock_layout!(product_clock_m_only, false, true, false);
+    clock_layout!(product_clock_s_only, false, false, true);
+    clock_layout!(product_clock_hm_only, true, true, false);
+    clock_layout!(product_clock_hs, true, false, true);
+    clock_layout!(product_clock_ms, false, true, true);
+    clock_layout!(product_clock_hms, true, true, true);
+}
+
+#[test]
+fn mixed_clock_order() {
+    // A singleton slice and an inherited value have the same semantics.
+    // Enumerate sparse fields independently, including the last civil tick.
+    let axis = |values: &'static [u8], mode| match mode {
+        0 => Field::One(values[0]),
+        1 => Field::Many(&values[..1]),
+        _ => Field::Many(values),
+    };
+    let hours = &[2, 13, 23];
+    let minutes = &[7, 59];
+    let seconds = &[1, 11, 40, 59];
+    for h in 0..3 {
+        for m in 0..3 {
+            for s in 0..3 {
+                let mut expected = Vec::new();
+                let days = Vec::from([3_651_694, 3_651_753, 3_652_058]);
+                for &day in &days {
+                    for &hour in hours.iter().take(if h == 2 { hours.len() } else { 1 }) {
+                        for &minute in minutes.iter().take(if m == 2 { minutes.len() } else { 1 }) {
+                            for &second in
+                                seconds.iter().take(if s == 2 { seconds.len() } else { 1 })
+                            {
+                                expected.push(
+                                    ((day * 24 + i64::from(hour)) * 60 + i64::from(minute)) * 60
+                                        + i64::from(second),
+                                );
+                            }
+                        }
+                    }
+                }
+                let product = Product {
+                    days,
+                    hours: axis(hours, h),
+                    minutes: axis(minutes, m),
+                    seconds: axis(seconds, s),
+                    positions: Vec::new(),
+                    size: expected.len(),
+                };
+                assert!(product.iter().eq(expected.iter().copied()));
+                for tick in expected {
+                    assert!(product.contains(tick));
+                    assert!(!product.contains(tick - 1));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn positioned_iteration_at_capacity() {
+    let clock: [u8; 60] = core::array::from_fn(|i| i as u8);
+    let all: Vec<i16> = (-366..=-1).chain(1..=366).collect();
+    let (positions, size) = collect_positions(31_622_400, &all);
+    let product = Product {
+        days: (0..366).collect(),
+        hours: Field::Many(&clock[..24]),
+        minutes: Field::Many(&clock),
+        seconds: Field::Many(&clock),
+        positions,
+        size,
+    };
+    let expected = (0..366).chain(31_622_034..31_622_400);
+    assert!(product.iter().eq(expected.clone()));
+    for (i, tick) in expected.enumerate() {
+        assert_eq!(product.iter().nth(i), Some(tick));
+    }
+    assert_eq!(product.iter().nth(732), None);
+    assert!(!product.contains(366));
+    assert!(product.contains(31_622_399));
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+#[kani::stub(<[usize]>::sort_unstable, sort_pair)]
+fn position_collection_pair() {
+    let size = kani::any::<u32>() as usize;
+    kani::assume(size <= 31_622_400);
+    let ps: [i16; 2] = kani::any();
+    let len = kani::any::<u8>() as usize;
+    kani::assume(len <= 2);
+    for p in ps {
+        kani::assume((-366..=366).contains(&p) && p != 0);
+    }
+    let (ranks, count) = collect_positions(size, &ps[..len]);
+    assert!(ranks.len() <= len);
+    assert_eq!(count, if len == 0 { size } else { ranks.len() });
+    if ranks.len() == 2 {
+        assert!(ranks[0] < ranks[1]);
+    }
+    for &rank in &ranks {
+        assert!(rank < size);
+    }
+    let i = kani::any::<u32>() as usize;
+    if i < size {
+        let selects =
+            |p: i16| i64::from(p) == i as i64 + 1 || i64::from(p) == i as i64 - size as i64;
+        let a = len >= 1 && selects(ps[0]);
+        let b = len == 2 && selects(ps[1]);
+        assert_eq!(ranks.contains(&i), a || b);
+        kani::cover!(a && b && ps[0] != ps[1], "signed alias");
+        kani::cover!(len == 2 && count == 0, "empty pair");
+        kani::cover!(count == 2 && len == 2 && ps[0] > ps[1], "sorted pair");
+    }
+}
+
+#[cfg(kani)]
+fn sort_pair<T: Ord>(xs: &mut [T]) {
+    assert!(xs.len() <= 2);
+    if xs.len() == 2 && xs[0] > xs[1] {
+        xs.swap(0, 1);
+    }
+}
+
+#[test]
+fn first_period_membership_across_signed_boundaries() {
+    // Enumerate independently of the product decoder. Each date contributes
+    // three slots, so the two groups of 366 meet at exactly 244 days.
+    let all: Vec<i16> = (-366..=-1).chain(1..=366).collect();
+    for days in [1, 121, 122, 123, 243, 244, 245, 366] {
+        let slots: Vec<i64> = (0..days)
+            .flat_map(|d| [2, 17, 59].map(|s| d * DAY + s))
+            .collect();
+        for ps in [&[][..], &[-366, 366], &[1, -1, 2, -2], &all] {
+            let (positions, size) = collect_positions(slots.len(), ps);
+            let product = Product {
+                days: (0..days).collect(),
+                hours: Field::One(0),
+                minutes: Field::One(0),
+                seconds: Field::Many(&[2, 17, 59]),
+                positions,
+                size,
+            };
+            for (i, &seed) in slots.iter().enumerate() {
+                let expected = ps.is_empty()
+                    || ps.contains(&(i as i16 + 1))
+                    || ps.contains(&(i as i16 - slots.len() as i16));
+                assert_eq!(product.contains(seed), expected, "{days} days, {i}, {ps:?}");
+                assert!(!product.contains(seed + 1));
+            }
+        }
+    }
+}
+
+// Isolate the decision to construct a product from date selection and
+// rank collection. A single scanned day either passes or fails the filter.
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    fn day_passes(&self, _: Date, candidate: Date) -> bool {
+        assert_eq!(candidate.day, 0);
+        self.wkst == 1
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+fn missed_position(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    assert_eq!(size, 1);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0], 2);
+    (Vec::new(), 0)
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::stub(RRule::selects, RRule::day_passes)]
+#[kani::stub(collect_positions, missed_position)]
+#[kani::unwind(5)]
+fn product_presence() {
+    let day_ok: bool = kani::any();
+    let f = usize::from(kani::any::<u8>() & 7);
+    kani::assume(f < 7);
+    let freq = [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][f];
+    let mut r = RRule::plain_grid(freq, 1, i8::from(day_ok));
+    let t = i64::from(kani::any::<u32>() & 0x1ffff);
+    kani::assume(t < DAY);
+    let h: u8 = kani::any();
+    let m: u8 = kani::any();
+    let s: u8 = kani::any();
+    kani::assume(h < 24 && m < 60 && s < 60);
+    r.hours = [h].into();
+    r.minutes = [m].into();
+    r.seconds = [s].into();
+    r.positions = [2].into();
+    let period = Period {
+        start: t,
+        end: t + 1,
+    };
+    let product = r.product(t, date(0), period);
+    let hour_ok = f >= 3 || i64::from(h) == t / 3600;
+    let minute_ok = f >= 2 || i64::from(m) == t / 60 % 60;
+    let second_ok = f >= 1 || i64::from(s) == t % 60;
+    let expected = day_ok && hour_ok && minute_ok && second_ok;
+    assert!(product.is_some() == expected);
+    if let Some(p) = product {
+        assert_eq!(p.size, 0);
+        assert_eq!(p.days.len(), 1);
+        assert_eq!(p.days[0], 0);
+        kani::cover!(f == 0, "position miss retains product");
+        kani::cover!(f == 6, "all clock axes expand");
+    }
+    kani::cover!(!day_ok && f == 3, "day rejected");
+    kani::cover!(day_ok && !hour_ok, "hour rejected");
+    kani::cover!(day_ok && hour_ok && !minute_ok, "minute rejected");
+    kani::cover!(
+        day_ok && hour_ok && minute_ok && !second_ok,
+        "second rejected"
+    );
+}
+
+#[test]
+fn product_presence_at_civil_limits() {
+    for seed in [0, END - 1] {
+        let anchor = date(seed / DAY);
+        let second = seed % 60;
+        for freq in [
+            "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+        ] {
+            for position in [1, 2] {
+                let source = alloc::format!("FREQ={freq};BYSECOND={second};BYSETPOS={position}");
+                let rule = RRule::parse(&source).unwrap();
+                let first = Grid::new(&rule, seed).period(0).unwrap();
+                let product = rule.product(seed, anchor, first).unwrap();
+                assert_eq!(product.size, usize::from(position == 1));
+                assert_eq!(rule.synchronized(seed), position == 1);
+            }
+        }
+        for (freq, field, value) in [
+            ("SECONDLY", "BYSECOND", second),
+            ("MINUTELY", "BYMINUTE", seed / 60 % 60),
+            ("HOURLY", "BYHOUR", seed / 3600 % 24),
+            ("DAILY", "BYMONTH", i64::from(anchor.m)),
+        ] {
+            let other = if value == 1 { 2 } else { 1 };
+            let source = alloc::format!("FREQ={freq};{field}={other};BYSETPOS=1");
+            let rule = RRule::parse(&source).unwrap();
+            let first = Grid::new(&rule, seed).period(0).unwrap();
+            assert!(rule.product(seed, anchor, first).is_none());
+            assert!(!rule.synchronized(seed));
+        }
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+impl RRule {
+    fn mask_day(&self, _: Date, candidate: Date) -> bool {
+        assert!((0..3).contains(&candidate.day));
+        self.wkst & (1 << candidate.day) != 0
+    }
+}
+
+#[cfg(all(kani, occura_partition))]
+fn no_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    assert!(requested.is_empty());
+    (Vec::new(), size)
+}
+
+// The day predicate is independent of the clock axes. Check all subsets
+// of three scanned days, including a hole between two selected days.
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::stub(RRule::selects, RRule::mask_day)]
+#[kani::stub(collect_positions, no_positions)]
+#[kani::unwind(6)]
+fn product_block() {
+    let mask = (kani::any::<u8>() & 7) as i8;
+    let mut rule = RRule::plain_grid(Weekly, 1, mask);
+    rule.hours = [0, 23].into();
+    rule.minutes = [1, 30, 59].into();
+    rule.seconds = [0, 7, 28, 59].into();
+    let p = Period {
+        start: 0,
+        end: 3 * DAY,
+    };
+    let result = rule.product(0, date(0), p);
+    assert!(result.is_none() == (mask == 0));
+    kani::cover!(mask == 0, "all days rejected");
+    if let Some(product) = result {
+        let mut selected = 0;
+        for day in 0..3 {
+            if mask & (1 << day) != 0 {
+                assert_eq!(product.days[selected], day);
+                selected += 1;
+            }
+        }
+        assert_eq!(product.days.len(), selected);
+        assert!(product.size == selected * 24);
+        let probe = usize::from(kani::any::<u8>());
+        kani::assume(probe < product.size);
+        let expected = product.days[probe / 24] * DAY
+            + [0, 23][probe / 12 % 2] * 3600
+            + [1, 30, 59][probe / 4 % 3] * 60
+            + [0, 7, 28, 59][probe % 4];
+        assert!(product.at(probe) == expected);
+        kani::cover!(mask == 5 && probe == 24, "skip middle day");
+        kani::cover!(probe == 71, "last clock slot");
+    }
+}
+
+#[test]
+fn annual_product_size_over_gregorian_cycle() {
+    use alloc::string::ToString;
+    let axis = |n| {
+        (0..n)
+            .rev()
+            .map(|v: i32| v.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let source = alloc::format!(
+        "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR={};BYMINUTE={};BYSECOND={}",
+        axis(24),
+        axis(60),
+        axis(60)
+    );
+    let full = RRule::parse(&source).unwrap();
+    let ends = RRule::parse(&alloc::format!("{source};BYSETPOS=-1,1,-366,366")).unwrap();
+    let mut start = 0;
+    for year in 1..=400 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let width = if leap { 31_622_400 } else { 31_536_000 };
+        let end = start + width;
+        let anchor = date(start / DAY);
+        let period = Grid::new(&full, start).period(0).unwrap();
+        let product = full.product(start, anchor, period).unwrap();
+        assert_eq!(product.size, width as usize);
+        let selected = ends.product(start, anchor, period).unwrap();
+        assert!(selected.iter().eq([start, start + 365, end - 366, end - 1]));
+        start = end;
+    }
+}
+
+// The month converter is a separate boundary. Record each day passed
+// to it and allow every civil month as its answer.
+#[cfg(all(kani, occura_partition))]
+mod calendar_seek {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+    static DAY_ARG: AtomicI64 = AtomicI64::new(-1);
+    static KEY: AtomicI64 = AtomicI64::new(-1);
+
+    fn observe_month(day: i64) -> i64 {
+        DAY_ARG.store(day, Relaxed);
+        KEY.load(Relaxed)
+    }
+
+    #[kani::proof]
+    #[kani::stub(month, observe_month)]
+    #[kani::unwind(3)]
+    fn calendar_grid_seek_month() {
+        check::<false>();
+    }
+
+    #[kani::proof]
+    #[kani::stub(month, observe_month)]
+    #[kani::unwind(3)]
+    fn calendar_grid_seek_year() {
+        check::<true>();
+    }
+
+    fn check<const ANNUAL: bool>() {
+        let seed: i64 = kani::any();
+        kani::assume((0..END).contains(&seed));
+        let lower: i64 = kani::any();
+        kani::assume((-DAY..=END + DAY).contains(&lower));
+        let origin = i64::from(kani::any::<u32>() & 0x1ffff);
+        let key = i64::from(kani::any::<u32>() & 0x1ffff);
+        let interval = kani::any::<u32>() & 0x7fff_ffff;
+        kani::assume(interval > 0);
+        kani::assume((0..119988).contains(&origin) && (0..119988).contains(&key));
+        let annual = ANNUAL;
+        let rule = RRule::plain_grid(if annual { Yearly } else { Monthly }, interval, 0);
+        KEY.store(origin, Relaxed);
+        let grid = Grid::new(&rule, seed);
+        let seed_day = DAY_ARG.swap(-1, Relaxed);
+        assert!(seed_day >= 0);
+        let base = if annual { origin / 12 * 12 } else { origin };
+        let width = if annual { 12 } else { 1 };
+        let stride = i64::from(interval) * width;
+        assert!(!grid.fixed() && grid.base == base);
+        assert!(grid.width == width && grid.stride == stride);
+        KEY.store(key, Relaxed);
+        let index = grid.seek(lower);
+        assert!(index >= 0);
+        let day = DAY_ARG.load(Relaxed);
+        assert!(lower >= 0 || day == 0);
+        assert!(lower < END || day == 3652058);
+        kani::cover!(lower < 0 && key == 0, "negative local key");
+        kani::cover!(
+            lower >= END && origin == 0 && interval == 1 && key == 119987,
+            "last period"
+        );
+        kani::cover!(interval == 2147483647, "maximum stride");
+    }
+}
+
+// Constrain only the civil decoder's output domain. The association
+// between day and date is checked separately over the entire era.
+#[cfg(all(kani, occura_partition))]
+mod month_conversion {
+    use super::*;
+    use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+    static DAY_READ: AtomicI64 = AtomicI64::new(-1);
+    static KEY: AtomicI64 = AtomicI64::new(-1);
+
+    fn civil_day(day: i64) -> Date {
+        let y: i32 = kani::any();
+        let m: u8 = kani::any();
+        kani::assume((1..=9999).contains(&y) && (1..=12).contains(&m));
+        DAY_READ.store(day, Relaxed);
+        KEY.store(12 * (i64::from(y) - 1) + (i64::from(m) - 1), Relaxed);
+        Date {
+            y,
+            m,
+            d: kani::any(),
+            day,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::stub(date, civil_day)]
+    fn calendar_month_key() {
+        let day: i64 = kani::any();
+        kani::assume((0..3652059).contains(&day));
+        let key = month(day);
+        assert!(DAY_READ.load(Relaxed) == day);
+        assert!(key == KEY.load(Relaxed));
+        assert!((0..119988).contains(&key));
+        kani::cover!(key == 0, "first calendar month");
+        kani::cover!(key == 119987, "last calendar month");
+    }
+}
+
+#[test]
+fn calendar_month_partition() {
+    // Independent running day count. Do not use date(), month_start()
+    // or days_in_month() to construct the expected intervals.
+    let mut day = 0i64;
+    for year in 1..=9999 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let feb = if leap { 29 } else { 28 };
+        for (index, len) in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            .into_iter()
+            .enumerate()
+        {
+            let key = (year - 1) * 12 + index as i64;
+            assert_eq!(month_start(key), day * 86400);
+            for _ in 0..len {
+                assert_eq!(month(day), key, "civil day {day}");
+                day += 1;
+            }
+        }
+    }
+    assert_eq!(day, 3652059);
+    assert_eq!(month_start(119988), day * 86400);
+}
+
+// Expose the month indices supplied to conversion. Reject even a
+// speculative conversion beyond the exclusive end of year 9999.
+#[cfg(all(kani, occura_partition))]
+static MONTH_CALLS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+#[cfg(all(kani, occura_partition))]
+fn month_argument(m: i64) -> i64 {
+    MONTH_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    assert!((0..=119988).contains(&m));
+    m
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(month_start, month_argument)]
+#[kani::unwind(3)]
+fn calendar_period_probe() {
+    let unset = MONTH_CALLS.swap(0, core::sync::atomic::Ordering::Relaxed);
+    assert!(unset == usize::MAX);
+    let base = i64::from(kani::any::<u32>() & 0x1ffff);
+    let index = i64::from(kani::any::<u32>() & 0x1ffff);
+    let stride = (kani::any::<u64>() & ((1 << 35) - 1)) as i64;
+    let width = if kani::any() { 12 } else { 1 };
+    kani::assume(base < 119988 && index <= 119988);
+    kani::assume((width..=25769803764).contains(&stride));
+    let start = base + index * stride;
+    // CalendarProbe.live_end proves this for aligned yearly and monthly grids.
+    kani::assume(start >= 119988 || start + width <= 119988);
+    let grid = Grid {
+        base,
+        stride,
+        width,
+        months: true,
+    };
+    let result = grid.period(index);
+    let calls = MONTH_CALLS.load(core::sync::atomic::Ordering::Relaxed);
+    assert!(calls == if start < 119988 { 2 } else { 0 });
+    assert!(result.is_some() == (start < 119988));
+    if let Some(p) = result {
+        assert!(p.start == start && p.end == start + width);
+        kani::cover!(p.end == 119988 && width == 12, "last year");
+        kani::cover!(p.end == 119988 && width == 1, "last month");
+    } else {
+        kani::cover!(start == 119988, "exclusive end");
+        kani::cover!(index == 1 && stride == 25769803764, "maximum jump");
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+impl Grid {
+    // Isolate the collector's initial probe and quota guard. A live period
+    // before the cutoff forces a debit unless COUNT is already exhausted.
+    pub(super) fn record_probe(&self, index: i64) -> Option<Period> {
+        let old = FIRST_PROBE.swap(index, core::sync::atomic::Ordering::Relaxed);
+        assert!(old == -1);
+        Some(Period { start: 0, end: 1 })
+    }
+}
+
+#[cfg(all(kani, occura_small_set))]
+pub(super) static FIRST_PROBE: core::sync::atomic::AtomicI64 =
+    core::sync::atomic::AtomicI64::new(-1);
+
+#[cfg(all(kani, occura_small_set))]
+impl RRule {
+    pub(super) fn unfunded_product(&self, _: i64, _: Date, _: Period) -> Option<Product<'_>> {
+        unreachable!("product before debit")
+    }
+}
+
+// Return the day argument itself. Unit stride and base zero make seek
+// expose that value without an independent month or quotient oracle.
+#[cfg(all(kani, occura_partition))]
+fn day_identity(day: i64) -> i64 {
+    assert!((0..3652059).contains(&day));
+    day
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(month, day_identity)]
+#[kani::unwind(3)]
+fn calendar_day_arguments() {
+    let seed: i64 = kani::any();
+    kani::assume((0..END).contains(&seed));
+    let rule = RRule::plain_grid(Monthly, 1, 0);
+    let origin = Grid::new(&rule, seed);
+    assert!(origin.base == seed / DAY);
+    let grid = Grid {
+        base: 0,
+        stride: 1,
+        width: 1,
+        months: true,
+    };
+    let lower: i64 = kani::any();
+    let day = grid.seek(lower);
+    assert!(day == lower.clamp(0, END - 1) / DAY);
+    kani::cover!(lower == i64::MIN && day == 0, "minimum lower");
+    kani::cover!(lower == i64::MAX && day == 3652058, "maximum lower");
+    kani::cover!(lower == DAY && day == 1, "interior midnight");
+}
+
+#[cfg(all(test, feature = "iana"))]
+#[test]
+fn dense_grid_counts_final_partial_period() {
+    let rule = RRule::parse("FREQ=MINUTELY;INTERVAL=17").unwrap();
+    let seed = 17;
+    let grid = Grid::new(&rule, seed);
+    for offset in [-18000, 20700, 39600] {
+        for delta in 0..1020 {
+            let lo = 10 * DAY + delta;
+            let (hit, cost) = grid.dense_next(seed, lo, offset).unwrap();
+            let mut expected = None;
+            let mut visits = 0;
+            let mut i = grid.seek(lo - DAY);
+            loop {
+                let period = grid.period(i).unwrap();
+                let upper = expected.unwrap_or(END);
+                if period.start - DAY >= upper {
+                    break;
+                }
+                visits += 1;
+                let tick = grid.plain_tick(seed, i).unwrap();
+                if tick - DAY >= upper {
+                    break;
+                }
+                if tick - offset >= lo && expected.is_none() {
+                    expected = Some(tick - offset);
+                }
+                i += 1;
+            }
+            assert_eq!((Some(hit), cost), (expected, visits));
+        }
+    }
+}
+
+#[cfg(all(test, feature = "iana"))]
+#[test]
+fn dense_count_clips_visits_and_answer_independently() {
+    let rule = RRule::parse("FREQ=SECONDLY;COUNT=99999999").unwrap();
+    let grid = Grid::new(&rule, DAY);
+    let lo = 10 * DAY;
+    for limit in [1, 9 * DAY, 9 * DAY + 1, 11 * DAY] {
+        let expected = (limit > 9 * DAY).then_some(lo);
+        assert_eq!(
+            grid.counted_next(DAY, lo, 0, limit),
+            Some((expected, limit.min(10 * DAY) as usize))
+        );
+    }
 }

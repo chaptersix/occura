@@ -1,0 +1,244 @@
+# Phase 5 performance measurements
+
+Run from the repository root on an idle machine. Keep timing and allocation
+runs separate. Compare the same toolchain, host, profile and workload.
+
+```sh
+cargo bench --locked --manifest-path design/Cargo.toml --bench performance
+cargo bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts
+```
+
+[Workloads](../design/performance.rs) use compiled plans except for the
+parse and compile rows. Each timing row has one warmup and 2,001 timed
+calls. Times include the clock read overhead shown by the clock row.
+Results are dropped outside the timer. The maximum includes scheduling
+noise. The allocation build counts requests to the system allocator for
+one warmed call. Reallocation counts as allocate and copy. Retained heap
+bytes exclude allocator overhead and are sampled before dropping the
+return value. Inline bytes describe the return type, including Result
+where applicable. Zone loading is outside the query measurements.
+
+## Baseline at 1cf7fdc
+
+[Timings](../design/results/1cf7fdc-base.csv) and
+[allocations](../design/results/1cf7fdc-mem.csv) on Linux x86-64,
+AMD EPYC 9V74 VM, four CPU quota, rustc 1.100.1, optimized bench profile.
+These are single-threaded warm measurements. The daily schedule and
+borrowed plan together occupy 384 + 144 inline bytes and 51 retained
+heap bytes. The plan alone needs no heap allocations.
+
+A UTC daily weekday filter with COUNT takes 35.5 µs after one year and
+2.20 ms after sixty years. The latter query makes 15,657 allocations.
+The current work contract counts even earlier periods that produce no
+returned hit. Any shortcut must preserve budget failures at the same
+threshold and count excluded dates before removing them.
+
+## Plain fixed periods and point retention
+
+[Timings](../design/results/plain-time.csv) and
+[allocations](../design/results/plain-mem.csv) on the baseline host.
+New York uses tzdb 2026f and PRE_TRANSITION. Spring crosses the March 2024
+offset change at 09:00 local. The ordinary query is in January 2050.
+
+| Operation | Baseline median | Updated median | Updated p99 | Allocations before → after |
+|---|---:|---:|---:|---:|
+| UTC daily next | 200 ns | 70 ns | 81 ns | 2 → 0 |
+| New York daily next | 631 ns | 311 ns | 351 ns | 4 → 0 |
+| New York spring next | 831 ns | 410 ns | 431 ns | 5 → 0 |
+| UTC daily between, eight hits | 1,032 ns | 300 ns | 330 ns | 11 → 2 |
+
+The [grid](../src/recurrence/period.rs) generates an unfiltered fixed
+period's one nominal label directly in constant space and time.
+[Ranked.singleton](../formal/Ranked.lean) covers in-domain labels.
+The final clipped week can have no label. Its period debit still applies.
+The optimization uses local coordinates before the same resolution and
+COUNT logic. It retains the original conservative IANA offset bounds.
+[PointMinimum](../formal/PointMinimum.lean) proves the scalar accumulator
+agrees with a one-entry collector for any input order and exclusions.
+Point retention uses constant space. Filtered products can still allocate.
+The allocation benchmark asserts zero allocations on the daily next
+and matches cases. Timing results describe these fixtures on one VM.
+
+A [follow-up run](../design/results/subdaily-time.csv) added hourly
+and minutely New York rules. With a solver running on another core,
+their medians were 4.31 µs and 254.53 µs. Both had zero allocations.
+The conservative ±24-hour envelope makes the number of visits grow
+as the interval shrinks. These measurements motivate a separate
+optimization that preserves the existing logical debit count.
+
+## Stable IANA windows
+
+[Timings](../design/results/dense-time.csv) and
+[allocations](../design/results/dense-mem.csv) for the same January 2050
+New York cursor, after the proof audit and solver finished. All four
+frequencies below used zero heap allocations per compiled next call.
+
+| Frequency | Median | p95 | p99 |
+|---|---:|---:|---:|
+| DAILY | 200 ns | 211 ns | 221 ns |
+| HOURLY | 210 ns | 211 ns | 221 ns |
+| MINUTELY | 210 ns | 270 ns | 291 ns |
+| SECONDLY | 210 ns | 211 ns | 241 ns |
+
+For eligible plain, unbounded rules the engine checks the next transition
+and current offset once, then computes the answer and logical work with
+constant arithmetic. The SECONDLY fixture still requires 172,800 work
+units. The benchmark supplies 200,000. See [assumptions and proof
+scope](verification.md#dense-iana-successor). Near transitions the
+engine pays for the extra check and then scans. Spring daily median
+rose from 410 to 501 ns in these runs, still below the 831 ns baseline.
+Subdaily transition windows and counted rules can still be expensive.
+
+## Counted daily weekday rules
+
+[Timings](../design/results/weekday-time.csv) and
+[allocations](../design/results/weekday-mem.csv) on the same VM.
+UTC weekday next after a year took 130 ns median and 131 ns p99.
+After sixty years it took 180 ns median and 181 ns p99. Neither
+allocated. For positive hit density the engine skips whole cycles
+in constant space. Before reaching the lower bound or exhausting COUNT
+it scans at most seven remaining periods. Further work depends on the
+window, exclusions and result limit. The logical budget still includes
+the prefix. See [verification](verification.md) for the assumptions.
+
+## One million independent schedules
+
+Run `cargo bench --locked --manifest-path design/Cargo.toml --bench scale`.
+Set OCCURA_SCHEDULES to change the population. The [driver](../design/scale.rs)
+uses distinct starts in 1990, split evenly between UTC daily, counted UTC
+weekly, New York minutely and New York daily. One zone is shared.
+Building sources and parsing took 1,997 ms and compiling took 485 ms.
+Linux VmRSS and VmHWM after compilation were both 634,292 KiB, about
+650 resident bytes per entry including process overhead and allocator
+slack. This exceeds the provisional 512-byte target for simple state.
+The [five sweeps](../design/results/million.csv) took 115.5–119.0 ms each
+on one thread with identical checksums. Each query uses the same January
+2050 cursor. This measures sequential throughput with predictable rule
+mix and shared zone data. Random access, zone diversity, transitions
+and concurrent service latency need separate measurements.
+
+## External daily next comparison
+
+[Raw nanoseconds](../design/results/peers.csv) on the same host. Each
+rule starts at 09:00 local on 1990-01-01. Ask strictly after 2050-01-01
+09:00 UTC. The expected hits are January 2 at 09:00 UTC and January 1
+at 09:00 EST. Drivers check every result. Reuse parsed rules, discard
+one warmup and time 101 calls per zone, except Occura which uses the
+2,001-call [weekday run](../design/results/weekday-time.csv).
+
+| Implementation | UTC median | New York median |
+|---|---:|---:|
+| Occura | 70 ns | 200 ns |
+| libical 3.0.20 | 3.42 µs | 4.13 µs |
+| rrule-temporal 2.3.2 | 4.86 µs | 2.00 µs |
+| rrule-go 1.8.2 | 1.94 ms | 7.11 ms |
+| python-dateutil 4.0.0 | 29.61 ms | 29.23 ms |
+
+These measure public query APIs including their language and timer costs.
+Mutable libical iterators are created, positioned one second past the
+cursor and freed inside each sample. Dateutil caching is off. Other
+implementations retain their defaults, including any internal caches.
+Repeated inputs can favor memoization. No process startup, zone loading
+or inter-language calls are timed. System timezone data and bundled
+versions can differ. These two answers establish agreement only on the
+fixtures. They say little about complex selectors or transition costs.
+
+Copy [the four drivers](../design/comparisons) to an empty temporary
+directory with libical development files and python-dateutil installed.
+The measured runtimes were Go 1.24.4, Python 3.12.14 and Node 24.22.3.
+
+```sh
+cc -O3 next.c -lical -o ical && ./ical
+npm install --ignore-scripts rrule-temporal@2.3.2 temporal-polyfill@1.0.1
+node next.mjs
+go mod init comparison
+go get github.com/teambition/rrule-go@v1.8.2
+go run next.go
+python3 next.py
+```
+
+## Compact immutable selectors
+
+Freezing the nine deduplicated selector vectors as boxed slices saves a
+capacity word each. The [allocation check](../design/results/compact-mem.csv)
+now enforces a combined simple UTC footprint under 512 bytes on this
+target. Schedule takes 312 bytes, Plan takes 144 and retained text takes
+51, totaling 507 bytes before allocator overhead. Finalizing nonempty
+lists can require a shrink allocation during parsing. The simple fixture
+still uses eight parse allocations and zero compile allocations.
+
+[Timing](../design/results/compact-time.csv) and
+[scale](../design/results/compact-scale.csv) runs yielded 70 ns UTC and
+210 ns New York daily medians. At a million mixed plans VmRSS and VmHWM
+fell to 563,952 KiB, saving 68.7 MiB. Sweeps took 114.8–152.5 ms
+(median 123.7 ms, previously 116.3 ms). All checksums matched.
+Mixed resident memory including longer inputs, zone names, process and
+allocator overhead still averages around 577 bytes per schedule.
+
+## Cost and regression checks
+
+* For a fragment of B bytes, parsing uses O(B) space and at most
+  O(B log B) sorting work for selector lists. B is capped at 65,536.
+  Compiling A explicit dates builds two ordered sets in O(A log(A+1))
+  work plus timezone lookups, with at most two projections per date.
+  The plan borrows the source schedule and zone data.
+* Plain UTC fixed-grid point queries without additions or exceptions
+  use constant space and direct arithmetic. Stable IANA next uses one
+  transition probe and one offset lookup plus constant arithmetic.
+  Zone library costs depend on the snapshot. Explicit transition
+  tables use binary search over at most 65,536 changes.
+* In the fallback evaluator, W work units allow at most W charged
+  periods, additional candidates and explicit additions combined.
+  A charged period can inspect up to 366 dates, with selector widths
+  capped by the grammar. It can sort at most 732 BYSETPOS ranks.
+  The engine indexes the date and clock product without allocating
+  all 31,622,400 possible labels. Temporary storage is bounded by
+  these date and rank lists and one page of at most 65,537 distinct
+  instants including lookahead. Tree lookups depend logarithmically
+  on exclusion and page sizes. A work unit is not a time guarantee.
+* CI checks the benchmark answers, common zero-allocation calls and
+  simple UTC state size. For timing comparisons rerun both revisions
+  on the same idle host. Compare median and tails against the raw
+  CSVs and repeat outliers before attributing a change to code.
+  A shared runner's maximum latency is unsuitable as a pass criterion.
+* No query cache was introduced. The mixed sweep reuses no answers.
+  The [conformance matrix](conformance.md) tracks Phase 4 obligations,
+  including general Rust correspondence and expand/limit dispatch.
+  Arithmetic proofs cover model contracts. Snapshot and compiler
+  correctness, general parser equivalence and optimized native code
+  remain outside those guarantees.
+
+## Phase 5 results and operating limits
+
+The [final timing sample](../design/results/counted-zone-time.csv) and
+[allocation sample](../design/results/counted-zone-mem.csv) include
+COUNT=2,000,000,000 on plain New York rules after sixty years.
+The benchmark supplies the full logical budget. With PRE_TRANSITION,
+the [counted shortcut](verification.md#count-on-a-stable-iana-successor-window)
+takes constant arithmetic work after the stable-offset check.
+
+| Compiled next | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| UTC daily | 70 ns | 81 ns | 0 |
+| New York daily | 210 ns | 221 ns | 0 |
+| New York spring daily | 521 ns | 561 ns | 0 |
+| New York counted daily | 210 ns | 231 ns | 0 |
+| New York counted secondly | 201 ns | 290 ns | 0 |
+| UTC counted weekdays after 60 years | 180 ns | 181 ns | 0 |
+| UTC monthly last weekday | 2,033 ns | 3,084 ns | 5 |
+
+Keep 250 ns for plain UTC, 1 µs for plain zoned and 10 µs for the
+monthly fixture as p99 investigation thresholds on this host class.
+These fixtures meet the targets. Maxima include scheduler noise.
+A 128-unit unsuccessful sparse query reached 20.4 µs p99. Retain
+zero allocations for plain point calls and 512 bytes for the simple
+UTC state as regression gates. Size a mixed deployment from measured
+RSS with headroom for application data, zones and allocator behavior.
+
+The historical shortcut changes physical work only. A small budget
+still fails for the counted secondly example. Avoid provisioning
+billion-unit budgets for arbitrary input. Subdaily queries near
+transitions, counted rules with skipping or rejecting policies,
+explicit exceptions, filtered calendars and paged scans can still
+visit large prefixes. Bound work per call and handle BudgetExceeded.
+Near-transition subdaily latency remains a priority for future work.

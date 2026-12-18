@@ -418,3 +418,607 @@ proptest! {
         prop_assert_eq!(plan.next(expected[count - 1], 10_000), Ok(Next::Exhausted));
     }
 }
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Ranked.relocate: every frequency here divides a civil day. With
+    // interval one the target period has a matching period on day zero.
+    #[test]
+    fn relocate_positioned_clock(
+        day in prop_oneof![8 => 0u64..3_652_059, 1 => Just(3_652_058), 1 => Just(0)],
+        freq in 0usize..4,
+        hour in 0u32..24, minute in 0u32..60, second in 0u32..60,
+        extra in 1i16..=366, mask in 0u8..8,
+    ) {
+        use chrono::{Datelike, Days, NaiveDate};
+        let epoch = NaiveDate::from_ymd_opt(1, 1, 1).unwrap();
+        let date = epoch + Days::new(day);
+        let (name, width) = [("SECONDLY",1), ("MINUTELY",60), ("HOURLY",3600), ("DAILY",86400)][freq];
+        let at = i64::from(hour * 3600 + minute * 60 + second);
+        let start = at / width * width;
+        let rule = format!("DTSTART:00010101T000000Z\nRRULE:FREQ={name};BYHOUR={hour},0,23;BYMINUTE={minute},0,59;BYSECOND={second},0,59;BYSETPOS=1,-1,{extra},-{extra}");
+        let mut original = rule.clone();
+        let mut keep = true;
+        if mask & 1 != 0 {
+            original.push_str(";BYDAY=MO,TH");
+            keep &= matches!(date.weekday(), chrono::Weekday::Mon | chrono::Weekday::Thu);
+        }
+        if mask & 2 != 0 {
+            original.push_str(";BYMONTHDAY=1,-1");
+            keep &= date.day() == 1 || date.succ_opt().unwrap().day() == 1;
+        }
+        if mask & 4 != 0 {
+            original.push_str(";BYMONTH=1,2,12");
+            keep &= matches!(date.month(), 1 | 2 | 12);
+        }
+        let query = |source: &str, d: NaiveDate| {
+            let midnight = d.and_hms_opt(0,0,0).unwrap().and_utc().timestamp();
+            let instant = |offset| Instant::from_unix(midnight + offset).unwrap();
+            let schedule = Schedule::parse(source).unwrap();
+            let plan = schedule.compile().unwrap();
+            // The exclusive end of the civil era has no Instant.
+            let final_second = day == 3_652_058 && d == date && start + width == 86400;
+            let upper = start + width - i64::from(final_second);
+            let page = plan.between(instant(start)..instant(upper), Limits::default()).unwrap();
+            assert!(page.more.is_none());
+            let mut offsets = page.items.into_iter().map(|t| t.unix_seconds() - midnight).collect::<Vec<_>>();
+            if final_second && plan.matches(instant(86399), 100).unwrap() {
+                offsets.push(86399);
+            }
+            offsets
+        };
+        let mut expected = query(&rule, epoch);
+        if !keep { expected.clear(); }
+        prop_assert_eq!(query(&original, date), expected, "day {} rule {}", day, original);
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn selector_normalization(order in any::<[u16; 12]>(), count in 2..=12u32) {
+        // January 1, 2024 was a Monday of week 1. Keep DTSTART at the
+        // first rank so changes to list order cannot desynchronize it.
+        let fields = [
+            ("BYMONTH", "1,2,12"),
+            ("BYMONTHDAY", "-1,1,2,29,31"),
+            ("BYYEARDAY", "-1,1,2,60,365,366"),
+            ("BYWEEKNO", "-1,1,9,52,53"),
+            ("BYDAY", "MO,TU,WE,TH,FR,SA,SU"),
+            ("BYHOUR", "0,1,23"),
+            ("BYMINUTE", "0,30,59"),
+            ("BYSECOND", "0,1,59"),
+            ("BYSETPOS", "-2,-1,1,2,30"),
+        ];
+        let make = |shuffle: bool| {
+            let mut text = format!("DTSTART:20240101T000000Z\nRRULE:FREQ=YEARLY;COUNT={count}");
+            for (i, (name, values)) in fields.iter().enumerate() {
+                let mut list: Vec<_> = values.split(',').collect();
+                if shuffle {
+                    list.extend_from_within(..);
+                    for j in (1..list.len()).rev() {
+                        list.swap(j, usize::from(order[(i+j)%order.len()]) % (j+1));
+                    }
+                }
+                text.push_str(&format!(";{name}={}", list.join(",")));
+            }
+            text.push_str("\nEXDATE:20240101T000000Z\nRDATE:20240101T000002Z");
+            text
+        };
+        let start = Instant::from_unix(1_704_067_200).unwrap();
+        let end = Instant::from_unix(1_893_456_000).unwrap();
+        let evaluate = |text: &str| {
+            let schedule = Schedule::parse(text).unwrap();
+            assert_eq!(schedule.source(), text);
+            let plan = schedule.compile().unwrap();
+            let page = plan.between(start..end, Limits { items: 32, work: 100_000 }).unwrap();
+            assert!(page.more.is_none());
+            (page.items, plan.next(start, 100_000).unwrap())
+        };
+        let expected = evaluate(&make(false));
+        prop_assert!(expected.0.len() >= 2);
+        prop_assert_eq!(evaluate(&make(true)), expected);
+    }
+}
+
+#[test]
+fn date_list_first_error() {
+    for (part, valid, bad, errors) in [
+        (
+            "BYMONTH",
+            "12,01,12",
+            ["", "-1", "13"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYMONTHDAY",
+            "-31,+01,1",
+            ["", "001", "-32"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYWEEKNO",
+            "53,-01,+53",
+            ["", "--1", "54"],
+            ["selector range", "selector syntax", "selector range"],
+        ),
+        (
+            "BYYEARDAY",
+            "-366,+001,1",
+            ["", "0001", "367"],
+            ["ordinal range", "ordinal syntax", "ordinal range"],
+        ),
+        (
+            "BYSETPOS",
+            "366,-1,+366",
+            ["", "++1", "-367"],
+            ["ordinal range", "ordinal syntax", "ordinal range"],
+        ),
+        (
+            "BYDAY",
+            "-53su,+01Mo,MO",
+            ["", "001MO", "0TU"],
+            ["weekday", "selector syntax", "selector range"],
+        ),
+    ] {
+        let parse = |value: &str| RRule::parse(&format!("FREQ=YEARLY;BYHOUR=0;{part}={value}"));
+        parse(valid).unwrap();
+        for (first, message) in bad.into_iter().zip(errors) {
+            for last in bad {
+                for value in [
+                    format!("{first},{valid},{last}"),
+                    format!("{valid},{first},{last}"),
+                    format!("{valid},{first}"),
+                ] {
+                    assert_eq!(
+                        parse(&value).unwrap_err(),
+                        Error::Invalid(message),
+                        "{part}={value}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn signed_list_positions(items in prop::collection::vec((1i32..=366, any::<bool>(), any::<bool>()), 0..64)) {
+        // Every day in leap year 2024 appears once. Count from either
+        // end independently of the parser's signed representation.
+        let mut tokens = vec![String::from("1")];
+        let mut selected = [false; 366];
+        selected[0] = true;
+        for (n, negative, pad) in items {
+            let sign = if negative { "-" } else { "+" };
+            let digits = if pad {format!("{n:03}")} else {n.to_string()};
+            tokens.push(format!("{sign}{digits}"));
+            selected[if negative {366-n} else {n-1} as usize] = true;
+        }
+        let start = Instant::from_unix(1_704_067_200).unwrap();
+        let end = Instant::from_unix(1_735_689_600).unwrap();
+        let expected: Vec<_> = selected.iter().enumerate().filter(|(_,hit)| **hit)
+            .map(|(i,_)| Instant::from_unix(1_704_067_200 + 86400*i as i64).unwrap()).collect();
+        for selector in ["BYYEARDAY", "BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS"] {
+            let text = format!("DTSTART:20240101T000000Z\nRRULE:FREQ=YEARLY;{selector}={}",tokens.join(","));
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            let page = plan.between(start..end, Limits {items:366, work:10000}).unwrap();
+            prop_assert_eq!(&page.items, &expected);
+            prop_assert!(page.more.is_none());
+        }
+    }
+}
+
+#[test]
+fn rule_part_failure_order() {
+    use Error::{Invalid, Unsupported};
+    let fields = [
+        ("FREQ", "YEARLY", "WEEKLY", "BAD", Invalid("frequency")),
+        ("INTERVAL", "1", "2", "0", Invalid("positive integer")),
+        ("COUNT", "3", "4", "-1", Invalid("positive integer")),
+        (
+            "UNTIL",
+            "20250101",
+            "20260101",
+            "X",
+            Invalid("expected YYYYMMDDTHHMMSS"),
+        ),
+        ("BYMONTH", "1", "3", "13", Invalid("selector range")),
+        ("BYMONTHDAY", "2", "-5", "0", Invalid("selector range")),
+        ("BYDAY", "MO", "SU", "XY", Invalid("weekday")),
+        ("BYHOUR", "2", "23", "24", Invalid("clock selector range")),
+        ("BYMINUTE", "0", "59", "60", Invalid("clock selector range")),
+        ("BYSECOND", "1", "2", "60", Unsupported("leap second")),
+        ("BYYEARDAY", "-1", "366", "367", Invalid("ordinal range")),
+        ("BYWEEKNO", "2", "52", "54", Invalid("selector range")),
+        ("BYSETPOS", "3", "10", "0", Invalid("ordinal range")),
+        ("WKST", "TU", "FR", "1MO", Invalid("week start")),
+    ];
+    let all = fields
+        .iter()
+        .map(|(k, v, ..)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    // Even when a semantic conflict is waiting, syntax must complete first.
+    assert_eq!(RRule::parse(&all).unwrap_err(), Invalid("COUNT with UNTIL"));
+    for (name, _, second, bad, expected) in fields {
+        let key = name.to_ascii_lowercase();
+        for (value, error) in [
+            (second, Invalid("duplicate part")),
+            (bad, expected),
+            ("", Invalid("empty part")),
+        ] {
+            let text = format!("{all};{key}={value};UNKNOWN=x");
+            assert_eq!(RRule::parse(&text).unwrap_err(), error, "{text}");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn rule_part_permutation(order in any::<[u16;13]>(), count in any::<bool>()) {
+        // Use different clock values to detect accidental field swaps.
+        let bound = if count { "COUNT=3" } else { "UNTIL=20260101T040506Z" };
+        let mut fields = [
+            "FREQ=YEARLY", "INTERVAL=1", bound, "WKST=MO", "BYMONTH=1",
+            "BYMONTHDAY=1,2,3,4,5,6,7", "BYWEEKNO=1,2", "BYYEARDAY=1,2,3,4,5,6,7",
+            "BYDAY=MO,TU,WE,TH,FR,SA,SU", "BYHOUR=4", "BYMINUTE=5", "BYSECOND=6", "BYSETPOS=1",
+        ];
+        let evaluate = |text: &str| {
+            let s = Schedule::parse(&format!("DTSTART:20240101T040506Z\nRRULE:{text}")).unwrap();
+            assert_eq!(s.rule().unwrap().source(), text);
+            let plan = s.compile().unwrap();
+            plan.between("20240101T000000Z".parse().unwrap().."20300101T000000Z".parse().unwrap(), Limits::default()).unwrap().items
+        };
+        let expected = evaluate(&fields.join(";"));
+        prop_assert_eq!(expected.len(),3);
+        for i in (1..fields.len()).rev() {
+            fields.swap(i,usize::from(order[i])%(i+1));
+        }
+        let text = fields.join(";").to_ascii_lowercase();
+        prop_assert_eq!(evaluate(&text),expected);
+    }
+}
+
+#[test]
+fn rule_part_decoder_failures_reach_public_parser() {
+    use Error::{Invalid, Unsupported};
+    // A later invalid token must not mask an earlier decoder error.
+    // The second '=' belongs to the value. Lists fail at their first bad item.
+    for (part, error) in [
+        ("freq=daily=x", Invalid("frequency")),
+        ("interval=1=x", Invalid("positive integer")),
+        ("count=2147483648", Invalid("positive integer")),
+        ("until=20240230t010203z", Invalid("date or time")),
+        ("wkst=xx", Invalid("weekday")),
+        ("bymonth=1,2=,13", Invalid("selector syntax")),
+        ("bymonthday=-1,32,x", Invalid("selector range")),
+        ("byday=mo,0tu,xx", Invalid("selector range")),
+        ("byweekno=-1,54,x", Invalid("selector range")),
+        ("byyearday=1,=,367", Invalid("ordinal syntax")),
+        ("bysetpos=-2,0,x", Invalid("ordinal range")),
+        ("byhour=0,24,x", Invalid("clock selector range")),
+        ("byminute=1,2=,60", Invalid("clock selector syntax")),
+        ("bysecond=2,60,x", Unsupported("leap second")),
+    ] {
+        let rule = format!("{part};unknown=x");
+        assert_eq!(RRule::parse(&rule).unwrap_err(), error, "{rule}");
+        let schedule = format!("DTSTART:20240101T000000Z\nRRULE:{rule}");
+        assert_eq!(Schedule::parse(&schedule).unwrap_err(), error, "{rule}");
+    }
+    // DATE permits the leap-second token but still validates later items.
+    let date = "DTSTART;VALUE=DATE:20240101\nRRULE:bysecond=2,60,x;unknown=x";
+    assert_eq!(
+        Schedule::parse(date).unwrap_err(),
+        Invalid("clock selector syntax")
+    );
+}
+
+#[test]
+fn rule_part_scan_horizon() {
+    use Error::{InputLimit, Invalid, Unsupported};
+    let prefix = "FREQ=YEARLY;COUNT=1;UNTIL=20270101;INTERVAL=2;WKST=SU;BYMONTH=1;BYMONTHDAY=1;BYDAY=MO;BYHOUR=1;BYMINUTE=2;BYSECOND=3;BYWEEKNO=1;BYYEARDAY=1;BYSETPOS=1";
+    assert_eq!(prefix.split(';').count(), 14);
+    for (token, expected) in [
+        ("freq=daily", Invalid("duplicate part")),
+        ("bysecond=60", Unsupported("leap second")),
+        ("new=x", Unsupported("rule part")),
+        ("", Invalid("rule part")),
+    ] {
+        let mut text = format!("{prefix};{token};");
+        // Maximal ASCII suffix with empty tokens cannot mask the first failure.
+        text.push_str(&";".repeat(65536 - text.len()));
+        assert_eq!(RRule::parse(&text).unwrap_err(), expected);
+        // The global checks precede every decoded-token decision.
+        text.truncate(65534);
+        text.push('é');
+        assert_eq!(RRule::parse(&text).unwrap_err(), Invalid("non-ASCII RECUR"));
+        text.push(';');
+        assert_eq!(RRule::parse(&text).unwrap_err(), InputLimit);
+    }
+}
+
+// Construct the expected result from token identities before rendering text.
+// The valid subset has no cross-field conflicts, so only FREQ is required.
+#[test]
+fn rule_part_raw_scan() {
+    use Error::{Invalid, Unsupported};
+    let tokens = [
+        ("fReQ=dAiLy", Ok(1u8)),
+        ("FREQ=weekly", Ok(1)),
+        ("count=1", Ok(2)),
+        ("COUNT=2", Ok(2)),
+        ("wkst=mo", Ok(4)),
+        ("byhour=2,1", Ok(8)),
+        ("", Err(Invalid("rule part"))),
+        ("COUNT", Err(Invalid("rule part"))),
+        ("=1", Err(Invalid("empty part"))),
+        ("=", Err(Invalid("empty part"))),
+        ("count=", Err(Invalid("empty part"))),
+        ("count=1=2", Err(Invalid("positive integer"))),
+        ("byhour=1,,2", Err(Invalid("clock selector range"))),
+        ("wkst=mo=", Err(Invalid("week start"))),
+        ("freq=daily=", Err(Invalid("frequency"))),
+        ("x==", Err(Unsupported("rule part"))),
+    ];
+    for mut code in 0..tokens.len().pow(4) {
+        let parts: [_; 4] = std::array::from_fn(|_| {
+            let item = &tokens[code % tokens.len()];
+            code /= tokens.len();
+            item
+        });
+        let text = parts.map(|(s, _)| *s).join(";");
+        let mut seen = 0;
+        let mut expected = Err(Invalid("missing FREQ"));
+        for (_, parsed) in parts {
+            match parsed {
+                Err(e) => {
+                    expected = Err(e.clone());
+                    break;
+                }
+                Ok(bit) if seen & bit != 0 => {
+                    expected = Err(Invalid("duplicate part"));
+                    break;
+                }
+                Ok(bit) => {
+                    seen |= bit;
+                    if *bit == 1 {
+                        expected = Ok(());
+                    }
+                }
+            }
+        }
+        let actual = RRule::parse(&text).map(|r| assert_eq!(r.source(), text));
+        assert_eq!(actual, expected, "{text}");
+    }
+}
+
+#[test]
+fn weekly_start_positions() {
+    // 2024-01-01 is Monday. Count from WKST, even when the first
+    // week contains dates in December. DATE ignores the hour list.
+    let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    for (wkst, name) in names.iter().enumerate() {
+        for day in 0..7 {
+            let offset = (day + 7 - wkst) % 7;
+            for (anchor, width, hour) in [
+                (format!("DTSTART;VALUE=DATE:202401{:02}", day + 1), 1, 0),
+                (format!("DTSTART:202401{:02}T090000Z", day + 1), 2, 0),
+                (format!("DTSTART:202401{:02}T170000Z", day + 1), 2, 1),
+            ] {
+                let rank = (offset * width + hour) as i32;
+                for pos in (-15..0).chain(1..=15) {
+                    let rule = format!("FREQ=WEEKLY;INTERVAL=2;WKST={name};BYDAY=SU,WE,MO,FR,TH,SA,TU,MO;BYHOUR=17,9,17;BYSETPOS={pos}");
+                    let text = format!("RRULE:{rule}\n{anchor}");
+                    let expected = pos == rank + 1 || pos == rank - (7 * width) as i32;
+                    match Schedule::parse(&text) {
+                        Ok(s) => {
+                            assert!(expected, "{text}");
+                            assert_eq!(s.rule().unwrap().source(), rule);
+                        }
+                        Err(Error::Invalid("DTSTART does not match rule")) => {
+                            assert!(!expected, "{text}")
+                        }
+                        other => panic!("{text} {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn parsed_position_queries() {
+    // The eight daily slots are 08/18 × 00/30 × 00/59. The seed is
+    // second in the complete period. Positions 2 and -2 select two hits.
+    let instant = |t| Instant::from_unix(t).unwrap();
+    let hits = [28859, 66600, 115259, 153000, 201659, 239400];
+    let extras = [28859, 43200, 43200, 259200];
+    let exclusions = [28859, 115259];
+    let window = instant(0)..instant(345600);
+    for (i, &last) in hits.iter().enumerate() {
+        let day = i / 2 + 1;
+        let clock = if i % 2 == 0 { "080059" } else { "183000" };
+        for bound in [
+            format!("COUNT={}", i + 1),
+            format!("UNTIL=197001{day:02}T{clock}Z"),
+        ] {
+            let text = format!("DTSTART:19700101T080059Z\nRRULE:FREQ=DAILY;BYHOUR=18,8,8;BYMINUTE=30,0;BYSECOND=59,0,59;BYSETPOS=-2,2,2;{bound}\nRDATE:19700101T080059Z,19700101T120000Z,19700101T120000Z,19700104T000000Z\nEXDATE:19700101T080059Z,19700102T080059Z");
+            let schedule = Schedule::parse(&text).unwrap();
+            let plan = schedule.compile().unwrap();
+            let expected: Vec<_> = hits[..=i]
+                .iter()
+                .copied()
+                .chain(extras)
+                .filter(|x| !exclusions.contains(x))
+                .map(instant)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            for t in hits
+                .into_iter()
+                .chain(extras)
+                .chain([0, last - 1, last + 1])
+            {
+                let cursor = instant(t);
+                assert_eq!(
+                    plan.matches(cursor, 10000).unwrap(),
+                    expected.contains(&cursor),
+                    "{text}"
+                );
+                let next = expected
+                    .iter()
+                    .copied()
+                    .find(|x| *x > cursor)
+                    .map_or(Next::Exhausted, Next::At);
+                assert_eq!(plan.next(cursor, 10000).unwrap(), next, "{text}");
+            }
+            for items in 1..=3 {
+                let limits = Limits { items, work: 10000 };
+                let mut page = plan.between(window.clone(), limits).unwrap();
+                let mut seen = Vec::new();
+                loop {
+                    seen.extend(page.items);
+                    assert!(expected.starts_with(&seen), "{text}");
+                    let Some(cursor) = page.more else { break };
+                    assert_eq!(seen.last(), Some(&cursor));
+                    page = plan.resume(window.clone(), cursor, limits).unwrap();
+                    assert!(!page.items.is_empty());
+                }
+                assert_eq!(seen, expected, "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn parsed_overlap_retry() {
+    // At UTC midnight the offset drops from +01:00 to zero.
+    // 00:15 maps to -2700 and 900. 00:45 maps to -900 and 2700.
+    // One local label consumes one COUNT even when it has two images.
+    let at = |s| Instant::from_unix(s).unwrap();
+    let changes = [Transition {
+        at: at(0),
+        offset: 0,
+    }];
+    let zone = Zone::new("Test", "fold", 3600, &changes).unwrap();
+    for (bound, expected) in [
+        ("COUNT=2", vec![-2700, -900, 900, 2700, 7200]),
+        ("UNTIL=19700101T001500Z", vec![-2700, -900, 900, 7200]),
+    ] {
+        let source = format!("DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=HOURLY;BYMINUTE=45,15,45;BYSETPOS=-1,1;{bound}\nRDATE;TZID=Test:19700101T020000,19700101T003000\nEXDATE;TZID=Test:19700101T003000");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let window = at(-3600)..at(10800);
+        let mut cursor = None;
+        let mut remaining = expected.as_slice();
+        for size in [1, 2, 3] {
+            let request = |work| {
+                let limits = Limits { items: size, work };
+                match cursor {
+                    None => plan.between(window.clone(), limits),
+                    Some(last) => plan.resume(window.clone(), last, limits),
+                }
+            };
+            assert_eq!(request(0), Err(Error::BudgetExceeded));
+            let page = request(1000).unwrap();
+            let (head, tail) = remaining.split_at(size.min(remaining.len()));
+            assert_eq!(page.items, head.iter().copied().map(at).collect::<Vec<_>>());
+            cursor = if tail.is_empty() {
+                None
+            } else {
+                page.items.last().copied()
+            };
+            assert_eq!(page.more, cursor);
+            remaining = tail;
+        }
+        assert!(remaining.is_empty());
+        for t in [-2700, -1800, -900, 900, 1800, 2700, 4500, 7200] {
+            assert_eq!(plan.matches(at(t), 1000), Ok(expected.contains(&t)));
+            let next = expected
+                .iter()
+                .copied()
+                .find(|&n| n > t)
+                .map_or(Next::Exhausted, |n| Next::At(at(n)));
+            assert_eq!(plan.next(at(t), 1000), Ok(next));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn positioned_month_work(year in 1900i32..2100, months in 1usize..=12,
+        extra in prop::collection::vec(prop_oneof![-6i32..0, 1i32..7], 0..10)) {
+        // Position four synchronizes January 31. Short months can have
+        // no selected candidates. Count one debit even for those visits.
+        let mut positions = vec![4];
+        positions.extend(extra);
+        let ps = positions.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+        let text = format!("DTSTART:{year}0131T000000Z\nRRULE:FREQ=MONTHLY;COUNT=100;BYMONTHDAY=31,30,28,29,28;BYSETPOS={ps}");
+        let schedule = Schedule::parse(&text).unwrap();
+        let plan = schedule.compile().unwrap();
+        let tick = |y, m, d| format!("{y}{m:02}{d:02}T000000Z").parse::<Instant>().unwrap();
+        let end = if months == 12 { tick(year+1,1,1) } else { tick(year,months as u32 + 1,1) };
+        let window = tick(year,1,1)..end;
+        let mut expected = Vec::new();
+        let mut cost = 0;
+        for m in 1..=months as u32 {
+            let days: Vec<_> = (28..=31).filter(|&d| chrono::NaiveDate::from_ymd_opt(year,m,d).is_some()).collect();
+            let mut selected = 0;
+            for (i,d) in days.iter().enumerate() {
+                let forward = i as i32 + 1;
+                let backward = i as i32 - days.len() as i32;
+                if positions.contains(&forward) || positions.contains(&backward) {
+                    selected += 1;
+                    if m != 1 || *d == 31 {
+                        expected.push(tick(year,m,*d));
+                    }
+                }
+            }
+            cost += selected.max(1);
+        }
+        let page = |work| plan.between(window.clone(), Limits { items: 100, work });
+        prop_assert_eq!(page(cost-1).unwrap_err(), Error::BudgetExceeded);
+        let result = page(cost).unwrap();
+        prop_assert_eq!(result.items, expected);
+        prop_assert_eq!(result.more, None);
+    }
+}
+
+// Every month boundary in the supported era, with an independent ordinal
+// for the query tick. A stale seek into the previous period costs a second
+// visit and fails the one-unit budget, even if membership would agree.
+#[test]
+fn calendar_seek_every_month() {
+    use chrono::NaiveDate;
+    let monthly = Schedule::parse("DTSTART:00010101T000000Z\nRRULE:FREQ=MONTHLY").unwrap();
+    let yearly = Schedule::parse("DTSTART:00010101T000000Z\nRRULE:FREQ=YEARLY").unwrap();
+    let m = monthly.compile().unwrap();
+    let y = yearly.compile().unwrap();
+    let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+    for year in 1..=9999 {
+        for month in 1..=12 {
+            let start = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+            let tick = (start - epoch).num_seconds();
+            let at = Instant::from_unix(tick).unwrap();
+            assert_eq!(m.matches(at, 1), Ok(true), "{start}");
+            if month == 1 {
+                assert_eq!(y.matches(at, 1), Ok(true), "{start}");
+            }
+            if year > 1 || month > 1 {
+                let before = Instant::from_unix(tick - 1).unwrap();
+                assert_eq!(m.matches(before, 1), Ok(false), "before {start}");
+                assert_eq!(m.matches(before, 0), Err(Error::BudgetExceeded));
+                if month == 1 {
+                    assert_eq!(y.matches(before, 1), Ok(false), "before {start}");
+                    assert_eq!(y.matches(before, 0), Err(Error::BudgetExceeded));
+                }
+            }
+        }
+    }
+}

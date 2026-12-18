@@ -1,4 +1,5 @@
 import Fields
+import DateSelection
 
 namespace Occura.Clipping
 open Candidates Fields Axes
@@ -75,5 +76,45 @@ theorem replacement (r : Selectors) (base : Denotation.Rule) (step : Int) (n : N
     funext fun i => exact r base.seed step i hs hp hours minutes seconds
   unfold expandIndexed expand
   rw [same]
+
+/-- A day predicate is only called inside the clipped civil domain.
+    Its behavior on out-of-era labels is unconstrained. -/
+def scanWith (accept : Int → Bool) (lo hi : Int) :=
+  let first := max lo 0 / 86400
+  let last := (min hi 315537897600 - 1) / 86400
+  ((List.range (last+1-first).toNat).map (fun i : Nat => first + i)).filter accept
+
+theorem scan_contract (r : Selectors) (valid : DateSelection.validKeys r)
+    (seed lo hi : Int) (accept : Int → Bool)
+    (tested : ∀ day, 0 ≤ day → day < 3652059 →
+      (accept day = true ↔ DateSelection.test r (seed / 86400) day)) :
+    scanWith accept lo hi = days r seed lo hi := by
+  classical
+  unfold scanWith days
+  dsimp only
+  apply List.filter_congr
+  intro day member
+  simp only [List.mem_map,List.mem_range] at member
+  obtain ⟨i,hi,rfl⟩ := member
+  apply Bool.eq_iff_iff.mpr
+  rw [decide_eq_true_eq,tested _ (by omega) (by omega)]
+  exact DateSelection.composition r valid _ _ (by omega) (by omega)
+
+/-- Lift the date lookup contract through clock expansion and all complete
+    periods. Positions and the remaining rule fields are preserved. -/
+theorem scan_expansion (r : Selectors) (valid : DateSelection.validKeys r)
+    (base : Denotation.Rule) (step : Int) (n : Nat)
+    (hs : 0 ≤ base.seed) (hp : 0 < step)
+    (hours : clean r.hours 24) (minutes : clean r.minutes 60) (seconds : clean r.seconds 60)
+    (accept : Int → Bool)
+    (tested : ∀ day, 0 ≤ day → day < 3652059 →
+      (accept day = true ↔ DateSelection.test r (base.seed / 86400) day)) :
+    {base with periods := (List.range n).map (fun i =>
+      let b := bounds r base.seed step i
+      ticks (build (scanWith accept b.1 b.2) r base.seed (max b.1 0)))} =
+    expand r base step n := by
+  rw [← replacement r base step n hs hp hours minutes seconds]
+  simp only [scan_contract r valid base.seed _ _ accept tested,expandIndexed]
+  rfl
 
 end Occura.Clipping

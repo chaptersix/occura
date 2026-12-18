@@ -8,6 +8,681 @@ use std::{
     process::Command,
 };
 
+use occura::recurrence::{Gap, Overlap};
+#[path = "../src/recurrence/civil_oracle.rs"]
+mod civil_oracle;
+
+fn lean_policy(gap: Gap, overlap: Overlap) -> (&'static str, &'static str) {
+    let gap = match gap {
+        Gap::Skip => "skip",
+        Gap::ShiftForward => "forward",
+        Gap::ShiftBackward => "backward",
+        Gap::Transition => "boundary",
+        Gap::Error => "reject",
+    };
+    let overlap = match overlap {
+        Overlap::Skip => "skip",
+        Overlap::Earlier => "earlier",
+        Overlap::Later => "later",
+        Overlap::Both => "both",
+        Overlap::Error => "reject",
+    };
+    (gap, overlap)
+}
+
+fn ranked_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Limits, Page, Schedule};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import RankedWindow\nnamespace Occura.RankedCertificate\nopen RankedWindow\n",
+    );
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let index = |t: Instant| t.unix_seconds() - origin;
+    let observe = |reply: Result<Page, Error>| match reply {
+        Err(Error::BudgetExceeded) => ".budget".to_owned(),
+        Ok(page) => {
+            let hits = page.items.into_iter().map(index).collect::<Vec<_>>();
+            let more = page
+                .more
+                .map_or_else(|| "none".to_owned(), |t| format!("some {}", index(t)));
+            format!(".success ({hits:?},{more})")
+        }
+        Err(e) => panic!("unexpected ranked reply {e:?}"),
+    };
+    for (case, (seed, last, add, hi)) in [
+        (0, 0, 1, 2),
+        (1, 2_147_483_649, 2_147_483_650, 2_147_483_651),
+        (0, 315_537_897_597, 315_537_897_598, 315_537_897_599),
+        (
+            63_082_281_600,
+            63_082_281_601,
+            63_082_368_000,
+            63_082_454_400,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!(
+            "DTSTART:{}\nRRULE:FREQ=SECONDLY;UNTIL={}\nRDATE:{}",
+            tick(seed),
+            tick(last),
+            tick(add)
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let window = tick(last)..tick(hi);
+        for size in [1, 2, 65536] {
+            let first = plan
+                .between(window.clone(), Limits { items: 1, work: 2 })
+                .unwrap();
+            let cursor = first.more.expect("expected a continuation");
+            let short = plan.resume(window.clone(), cursor, Limits { items: 1, work: 0 });
+            let paid = plan.resume(
+                window.clone(),
+                cursor,
+                Limits {
+                    items: size,
+                    work: 1,
+                },
+            );
+            let replies = [observe(Ok(first)), observe(short), observe(paid)].join(", ");
+            writeln!(proof,
+                "theorem retry_{case}_{size} : suffixTrace {seed} {last} {add} {hi} {size} = [{replies}] := by
+  apply suffix_retry <;> decide").unwrap();
+        }
+    }
+    proof.push_str("end Occura.RankedCertificate\n");
+    proof
+}
+
+fn explicit_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Next, Policy, Schedule, Transition, Zone};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import ExplicitReplay\nnamespace Occura.ExplicitCertificate\nopen ExplicitReplay\n",
+    );
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let changes = [
+        Transition {
+            at: tick(86400),
+            offset: 1800,
+        },
+        Transition {
+            at: tick(345600),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "fixture", 0, &changes).unwrap();
+    for a in [false, true] {
+        for b in [false, true] {
+            let mut text = String::from("DTSTART;TZID=Test:00010102T001500\nRDATE;TZID=Test:00010105T001500,00010105T001500");
+            if a {
+                text.push_str("\nEXDATE;TZID=Test:00010102T001500");
+            }
+            if b {
+                text.push_str("\nEXDATE;TZID=Test:00010105T001500");
+            }
+            let schedule = Schedule::parse(&text).unwrap();
+            for i in 0..5 {
+                for j in 0..5 {
+                    let gap = civil_oracle::policies(i).0;
+                    let overlap = civil_oracle::policies(j).1;
+                    let (g, f) = lean_policy(gap, overlap);
+                    let mut check = "apply replay\n  with_unfolding_all rfl".to_owned();
+                    let observed = match schedule.compile_in(zone, Policy { gap, overlap }) {
+                        Err(Error::MissingTime) => ".error (.projection .missing)".to_owned(),
+                        Err(Error::RepeatedTime) => ".error (.projection .repeated)".to_owned(),
+                        Err(e) => panic!("{text} {gap:?} {overlap:?}: {e:?}"),
+                        Ok(plan) => {
+                            let page = plan
+                                .between(tick(0)..tick(432000), Default::default())
+                                .unwrap();
+                            assert!(page.more.is_none());
+                            let xs: Vec<_> = page
+                                .items
+                                .iter()
+                                .map(|t| t.unix_seconds() - origin)
+                                .collect();
+                            check = format!("apply witness _ _ _ _ {xs:?}\n  · with_unfolding_all rfl\n  · decide\n  · with_unfolding_all exact ⟨rfl,rfl⟩\n  · with_unfolding_all rfl");
+                            let mut trace = Vec::new();
+                            for t in [85499, 85500, 86400, 87300, 344700, 346500].map(tick) {
+                                for work in [0, 1] {
+                                    let answer = match plan.next(t, work) {
+                                        Ok(Next::KnownEmpty) => ".knownEmpty".to_owned(),
+                                        Ok(Next::Exhausted) => ".exhausted".to_owned(),
+                                        Ok(Next::At(x)) => {
+                                            format!(".atTick ({})", x.unix_seconds() - origin)
+                                        }
+                                        Err(Error::BudgetExceeded) => ".budget".to_owned(),
+                                        Err(e) => panic!("next: {e:?}"),
+                                    };
+                                    let hit = match plan.matches(t, work) {
+                                        Ok(true) => "some true",
+                                        Ok(false) => "some false",
+                                        Err(Error::BudgetExceeded) => "none",
+                                        Err(e) => panic!("matches: {e:?}"),
+                                    };
+                                    trace.push(format!("({answer},{hit})"));
+                                }
+                            }
+                            format!(".ok [{}]", trace.join(","))
+                        }
+                    };
+                    writeln!(
+                        proof,
+                        "theorem explicit_{i}_{j}_{a}_{b} :
+    validTrace (fixture .{g} .{f} {a} {b}) ({observed}) := by
+  {check}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem explicit_").count(), 100);
+    proof.push_str("end Occura.ExplicitCertificate\n");
+    proof
+}
+
+// Translate only the finite result alphabet. All decisions come from the
+// same Rust functions called by the Kani harness, with work capped at two.
+fn civil_certificate() -> String {
+    use civil_oracle::{decision, policies, Decision};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import BudgetQuery\nnamespace Occura.CivilCertificate\nopen BudgetQuery Work\n",
+    );
+    for mode in 0..=4 {
+        let (gap, overlap) = policies(mode);
+        let (gap, overlap) = lean_policy(gap, overlap);
+        writeln!(
+            proof,
+            "theorem mode_{mode} : civilMode {mode} = (.{gap}, .{overlap}) := by rfl"
+        )
+        .unwrap();
+        for fold in [false, true] {
+            for included in [false, true] {
+                for boundary in [false, true] {
+                    for work in 0..=2 {
+                        let expected = match decision(fold, included, mode, work, boundary) {
+                            Decision::Budget => ".budget",
+                            Decision::Missing => ".failure .missing",
+                            Decision::Repeated => ".failure .repeated",
+                            Decision::Candidate => ".done [x]",
+                            Decision::Addition => ".done [t + width]",
+                        };
+                        let relation = if boundary { "=" } else { "≠" };
+                        let budget = if work == 2 {
+                            "2 ≤ w".to_string()
+                        } else {
+                            format!("w = {work}")
+                        };
+                        writeln!(proof,
+                            "theorem case_{mode}_{fold}_{included}_{boundary}_{work} (t width x : Int) (w : Nat)
+    (_label : x {relation} t) (_budget : {budget}) :
+    civilOracle {fold} {included} {mode} w t width x = {expected} := by
+  unfold civilOracle
+  grind").unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem case_").count(), 120);
+    assert_eq!(proof.matches("theorem mode_").count(), 5);
+    proof.push_str("end Occura.CivilCertificate\n");
+    proof
+}
+
+#[path = "../src/recurrence/filtered_oracle.rs"]
+mod filtered_oracle;
+
+// Every coordinate is a civil second from 0001-01-01. Construct local
+// labels separately from the observed UTC results.
+fn collision_certificate() -> String {
+    use occura::recurrence::{Error, Instant, Limits, Schedule, Transition, Zone, PRE_TRANSITION};
+    use std::fmt::Write;
+    let origin = "00010101T000000Z"
+        .parse::<Instant>()
+        .unwrap()
+        .unix_seconds();
+    let tick = |n: i64| Instant::from_unix(origin + n).unwrap();
+    let seconds = |t: Instant| t.unix_seconds() - origin;
+    let label = |n: i64| {
+        format!(
+            "000101{:02}T{:02}{:02}{:02}",
+            1 + n / 86400,
+            n / 3600 % 24,
+            n / 60 % 60,
+            n % 60
+        )
+    };
+    let mut proof = String::from(
+        "import CollisionReplay\nnamespace Occura.CollisionCertificate\nopen CollisionReplay\n",
+    );
+    let at = 86400;
+    for (d, clock) in [(1, 0), (1800, 899), (3600, 3599), (86399, 86398)] {
+        let changes = [Transition {
+            at: tick(at),
+            offset: d as i32,
+        }];
+        let zone = Zone::new("Test", "fixture", 0, &changes).unwrap();
+        let seed = at + clock;
+        for count in [2, 3] {
+            for (case, labels) in [
+                vec![],
+                vec![seed],
+                vec![seed + d],
+                vec![seed + d + d],
+                vec![seed, seed + d + d],
+                vec![seed + d, seed],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut source = format!(
+                    "DTSTART;TZID=Test:{}\nRRULE:FREQ=SECONDLY;INTERVAL={d};COUNT={count}",
+                    label(seed)
+                );
+                if !labels.is_empty() {
+                    let list = labels
+                        .iter()
+                        .copied()
+                        .map(label)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    write!(source, "\nEXDATE;TZID=Test:{list}").unwrap();
+                }
+                let schedule = Schedule::parse(&source).unwrap();
+                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                for resume in [false, true] {
+                    for work in [count - 1, count, usize::MAX] {
+                        let limits = Limits { items: 1, work };
+                        let window = tick(seed)..tick(seed + 3 * d + 1);
+                        let result = if resume {
+                            plan.resume(window, tick(seed), limits)
+                        } else {
+                            plan.between(window, limits)
+                        };
+                        let observed = match result {
+                            Err(Error::BudgetExceeded) => "none".to_owned(),
+                            Err(e) => panic!("{source} resume={resume} work={work}: {e:?}"),
+                            Ok(page) => {
+                                let items: Vec<_> = page.items.into_iter().map(seconds).collect();
+                                let cursor = page.more.map_or_else(
+                                    || "none".to_owned(),
+                                    |t| format!("some ({})", seconds(t)),
+                                );
+                                format!("some ({items:?}, {cursor})")
+                            }
+                        };
+                        writeln!(proof,
+                            "theorem gap_{d}_{count}_{case}_{resume}_{work} :
+    certified {at} {d} {clock} {labels:?} {resume} {} {work} ({observed}) := by
+  exact certify _ _ _ _ _ _ _ _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) rfl",count==3).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem gap_").count(), 288);
+    proof.push_str("end Occura.CollisionCertificate\n");
+    proof
+}
+// Replay the native public API without the Kani date or set models.
+// Emit observations only. Lean computes the expected page independently.
+fn native_pages(proof: &mut String) {
+    use occura::recurrence::{Error, Instant, Limits, Schedule};
+    use std::fmt::Write;
+    let tick = |n: u8| format!("00010101T0000{n:02}Z").parse::<Instant>().unwrap();
+    let origin = tick(0).unix_seconds();
+    let seconds = |t: Instant| t.unix_seconds() - origin;
+    proof.push_str(
+        "def observePage : Outcome → Option (Option (List Int × Option Int))\n  | .budget => some none\n  | .done xs => some (some (Page.page 1 xs))\n  | .failure _ => none\n",
+    );
+    for (minute, freq) in [(false, "SECONDLY"), (true, "MINUTELY")] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    let mut text = format!(
+                        "DTSTART:00010101T000000Z\nRRULE:FREQ={freq};BYSECOND=2,0;COUNT={count}"
+                    );
+                    if exclude {
+                        text.push_str("\nEXDATE:00010101T000002Z");
+                    }
+                    if add {
+                        text.push_str("\nRDATE:00010101T000003Z");
+                    }
+                    let schedule = Schedule::parse(&text).unwrap();
+                    let plan = schedule.compile().unwrap();
+                    for past in [false, true] {
+                        for work in [0, 1, 2, 3, 4, usize::MAX] {
+                            let limits = Limits { items: 1, work };
+                            let window = tick(1)..tick(4);
+                            let result = if past {
+                                plan.resume(window, tick(2), limits)
+                            } else {
+                                plan.between(window, limits)
+                            };
+                            let observed = match result {
+                                Err(Error::BudgetExceeded) => "none".to_owned(),
+                                Err(e) => panic!("{text} past={past} work={work}: {e:?}"),
+                                Ok(page) => {
+                                    let items: Vec<_> =
+                                        page.items.into_iter().map(seconds).collect();
+                                    let cursor = page.more.map_or_else(
+                                        || "none".to_owned(),
+                                        |t| format!("some ({})", seconds(t)),
+                                    );
+                                    format!("some ({items:?}, {cursor})")
+                                }
+                            };
+                            writeln!(proof,
+                                "theorem native_{minute}_{count}_{exclude}_{add}_{past}_{work} :
+    observePage (pageOracle {minute} {past} {count} {exclude} {add} {work}) = some ({observed}) := by rfl").unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem native_").count(), 192);
+}
+
+// Check the whole minute as one ordered observation per plan and budget.
+// No expected answer or cost calculation is shared with the Rust harness.
+fn native_offset_points(proof: &mut String) {
+    use occura::recurrence::{Error, Instant, Schedule};
+    use std::fmt::Write;
+    for last in [false, true] {
+        let position = if last { ";BYSETPOS=-1" } else { "" };
+        let input =
+            format!("DTSTART:00010101T000002Z\nRRULE:FREQ=MINUTELY;COUNT=1;BYSECOND=0,2{position}");
+        let schedule = Schedule::parse(&input).unwrap();
+        let plan = schedule.compile().unwrap();
+        for work in [0, 1, 2, usize::MAX] {
+            let mut observations = Vec::new();
+            for second in 0..60 {
+                let tick = format!("00010101T0000{second:02}Z")
+                    .parse::<Instant>()
+                    .unwrap();
+                observations.push(match plan.matches(tick, work) {
+                    Ok(true) => "some true",
+                    Ok(false) => "some false",
+                    Err(Error::BudgetExceeded) => "none",
+                    Err(e) => panic!("{input} second={second} work={work}: {e:?}"),
+                });
+            }
+            writeln!(
+                proof,
+                "theorem offset_{last}_{work} :
+    (List.range 60).map (fun t : Nat => OffsetSeed.point {last} t {work}) = [{}] := by rfl",
+                observations.join(", ")
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(proof.matches("theorem offset_").count(), 8);
+}
+
+fn filtered_certificate() -> String {
+    use filtered_oracle::{decision, Decision};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import OffsetSeed\nnamespace Occura.FilteredCertificate\nopen Filtered Work\n",
+    );
+    for minute in [false, true] {
+        for count in [1, 2] {
+            for exclude in [false, true] {
+                for add in [false, true] {
+                    for work in 0..=4 {
+                        let expected = match decision(minute, count, exclude, add, work) {
+                            Decision::Budget => ".budget",
+                            Decision::Second => ".done [2]",
+                            Decision::Addition => ".done [3]",
+                            Decision::Exhausted => ".done []",
+                        };
+                        let budget = if work == 4 {
+                            "4 ≤ w".to_string()
+                        } else {
+                            format!("w = {work}")
+                        };
+                        writeln!(proof,
+                        "theorem case_{minute}_{count}_{exclude}_{add}_{work} (w : Nat) (_budget : {budget}) :
+    oracle {minute} {count} {exclude} {add} w = {expected} := by
+  unfold oracle
+  grind").unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(proof.matches("theorem case_").count(), 80);
+    native_pages(&mut proof);
+    native_offset_points(&mut proof);
+    proof.push_str("end Occura.FilteredCertificate\n");
+    proof
+}
+
+fn decoder_certificate(out: &Path) -> String {
+    use occura::recurrence::{Error, RRule};
+    use std::fmt::Write;
+    let mut proof = String::from(
+        "import DecoderReplay
+import BoundRule
+namespace Occura.DecoderCertificate
+open RawRule RuleDecoder
+def classify (text : String) : Nat :=
+  match ValidatedRule.parse false (ascii text) with
+  | .ok _ => 0
+  | .error (.token _ (.decoder .leap)) => 1
+  | .error (.token _ (.decoder .unknown)) => 2
+  | .error .missingFrequency => 4
+  | .error (.incompatible .bounds) => 5
+  | .error (.incompatible .weeklyDay) => 6
+  | .error (.incompatible .ordinalDay) => 7
+  | .error (.incompatible .weekNumber) => 8
+  | .error (.incompatible .yearDay) => 9
+  | .error (.incompatible .lonePosition) => 10
+  | .error (.token _ (.duplicate _)) => 11
+  | .error _ => 3
+def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.BindError) :=
+  match BoundRule.bind basis 62135596800 (ascii text) with
+  | .ok _ => some none
+  | .error (.anchor e) => some (some e)
+  | .error (.invalid _) => none
+",
+    );
+    let mut index = 0;
+    let mut successes = Vec::new();
+    for (key, samples) in [
+        (
+            "freq",
+            "secondly minutely hourly daily weekly monthly yearly bad",
+        ),
+        ("count", "0 1 2147483647 2147483648 +1"),
+        ("interval", "01 0 -1"),
+        (
+            "until",
+            "20240229 20230229 20240101t010203 20240101t010203z 20240101t010260z",
+        ),
+        ("bymonth", "1,12 0 +1 13"),
+        ("bymonthday", "-31,+31 0 32"),
+        ("byweekno", "-53,53 0 54"),
+        ("byyearday", "-366,366 0 367"),
+        ("bysetpos", "-366,366 0 367"),
+        ("byday", "mo,-53su +1fr 0mo 54tu xx"),
+        ("wkst", "mo su 1mo xx"),
+        ("byhour", "0,23 24 60"),
+        ("byminute", "0,59 60 1,,2"),
+        ("bysecond", "0,59 60 61 60,x x,60"),
+        ("unknown", "1"),
+    ] {
+        for sample in samples.split_whitespace() {
+            let prefix = match key {
+                "freq" => "",
+                "bysetpos" => "freq=yearly;bymonth=1;",
+                _ => "freq=yearly;",
+            };
+            let text = format!("{prefix}{key}={sample}");
+            let category = match RRule::parse(&text) {
+                Ok(_) => {
+                    successes.push(text.clone());
+                    0
+                }
+                Err(Error::Unsupported("leap second")) => 1,
+                Err(Error::Unsupported("rule part")) => 2,
+                Err(Error::Invalid(_)) => 3,
+                other => panic!("{text} {other:?}"),
+            };
+            writeln!(
+                proof,
+                "theorem sample{index} : classify {text:?} = {category} := by decide"
+            )
+            .unwrap();
+            index += 1;
+        }
+    }
+    for (i, text) in [
+        "count=1",
+        "count=1;until=20250101",
+        "freq=daily;count=1;until=20250101",
+        "freq=weekly;bymonthday=-1;byday=1mo",
+        "freq=yearly;byweekno=3;byday=mo,-1fr",
+        "freq=daily;byweekno=3;byday=mo,2fr",
+        "freq=monthly;byweekno=2;byyearday=1",
+        "freq=weekly;byyearday=1",
+        "freq=hourly;bysetpos=-1",
+        "freq=daily;count=1;until=20250101;bysecond=60",
+        "freq=monthly;byweekno=2;freq=daily",
+        "freq=weekly;bymonthday=2;unknown=x",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let category = match RRule::parse(text).unwrap_err() {
+            Error::Invalid("duplicate part") => 11,
+            Error::Invalid("missing FREQ") => 4,
+            Error::Invalid("COUNT with UNTIL") => 5,
+            Error::Invalid("weekly BYMONTHDAY") => 6,
+            Error::Invalid("ordinal BYDAY") => 7,
+            Error::Invalid("BYWEEKNO requires YEARLY") => 8,
+            Error::Invalid("BYYEARDAY frequency") => 9,
+            Error::Invalid("BYSETPOS requires another BY part") => 10,
+            Error::Unsupported("leap second") => 1,
+            Error::Unsupported("rule part") => 2,
+            e => panic!("{text} {e:?}"),
+        };
+        writeln!(
+            proof,
+            "theorem conflict{i} : classify {text:?} = {category} := by decide"
+        )
+        .unwrap();
+    }
+    // January 1, 1970 was Thursday. Every successful sample is synchronized.
+    for (i, (basis, text)) in [
+        ("date", "FREQ=DAILY;BYSECOND=60"),
+        ("date", "FREQ=DAILY;BYHOUR=12;BYDAY=TH;BYSETPOS=1"),
+        ("date", "FREQ=DAILY;BYMINUTE=9;BYSETPOS=1"),
+        ("date", "FREQ=HOURLY"),
+        ("date", "FREQ=SECONDLY;UNTIL=19691231"),
+        ("date", "FREQ=DAILY;UNTIL=19700101"),
+        ("date", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19691231T235959Z"),
+        ("utc", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("floating", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("floating", "FREQ=DAILY;UNTIL=19691231T235959"),
+        ("floating", "FREQ=DAILY;UNTIL=19700101T000000Z"),
+        ("zoned", "FREQ=DAILY;UNTIL=19691231T235959Z"),
+        ("zoned", "FREQ=DAILY;UNTIL=19700101T000000"),
+        ("zoned", "FREQ=DAILY;UNTIL=19700101"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let anchor = match *basis {
+            "date" => "DTSTART;VALUE=DATE:19700101",
+            "utc" => "DTSTART:19700101T000000Z",
+            "floating" => "DTSTART:19700101T000000",
+            "zoned" => "DTSTART;TZID=Test:19700101T000000",
+            _ => unreachable!(),
+        };
+        let rule = format!("RRULE:{text}");
+        let parse = |s: &str| match occura::recurrence::Schedule::parse(s) {
+            Ok(schedule) => {
+                assert_eq!(schedule.rule().unwrap().source(), *text);
+                "accepted"
+            }
+            Err(Error::Invalid("UNTIL type does not match DTSTART")) => "mismatch",
+            Err(Error::Invalid("UNTIL before DTSTART")) => "before",
+            Err(Error::Unsupported("subdaily DATE")) => "subdaily",
+            Err(Error::Invalid("BYSETPOS without date selector")) => "noDateSelector",
+            other => panic!("{s} {other:?}"),
+        };
+        let result = parse(&format!("{anchor}\n{rule}"));
+        assert_eq!(result, parse(&format!("{rule}\n{anchor}")));
+        let expected = if result == "accepted" {
+            "none".to_owned()
+        } else {
+            format!("some .{result}")
+        };
+        writeln!(
+            proof,
+            "theorem bind{i} : anchor .{basis} {text:?} = some ({expected}) := by decide"
+        )
+        .unwrap();
+    }
+    // Probe private fields with the same parser source in a standalone crate.
+    let binary = out.join("decoder_trace");
+    assert!(Command::new("rustc")
+        .args(["--edition=2021", "-Dwarnings", "decoder_trace.rs", "-o"])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    successes.extend(
+        [
+            "byhour=23,01,1;byminute=59,0,59;bysecond=7,6,07;freq=daily",
+            "byday=su,-2mo,1fr,mo,+1fr;freq=monthly;wkst=we;interval=03",
+            "count=4;byweekno=53,-1,53;bymonth=12,1,12;byday=tu,mo;freq=yearly",
+            "bysetpos=2,-1,+2;freq=yearly;byyearday=366,-3,366;bymonthday=31,-2,31",
+            "freq=yearly;until=19700101t000000z;bysecond=0;wkst=su",
+        ]
+        .map(String::from),
+    );
+    for text in &successes {
+        assert_eq!(RRule::parse(text).unwrap().source(), text);
+    }
+    let output = Command::new(binary).args(&successes).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let traces = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(traces.lines().count(), successes.len());
+    for (i, (text, fields)) in successes.iter().zip(traces.lines()).enumerate() {
+        let slots: Vec<Vec<i64>> = serde_json::from_str(fields).unwrap();
+        assert_eq!(slots.len(), 14);
+        writeln!(
+            proof,
+            "theorem fields{i} : DecoderReplay.snapshot {text:?} = some {slots:?} := by decide"
+        )
+        .unwrap();
+    }
+    proof.push_str("end Occura.DecoderCertificate\n");
+    proof
+}
 #[test]
 #[ignore = "requires the Lean toolchain pinned in formal/"]
 fn check_proofs() {
@@ -33,10 +708,15 @@ fn check_proofs() {
         "Series",
         "Denotation",
         "Optimization",
+        "DenseSeek",
         "January",
         "Civil",
         "WeekNumber",
         "Candidates",
+        "Normalization",
+        "RuleShape",
+        "PartScan",
+        "RawRule",
         "DateSelection",
         "MonthSum",
         "DateBounds",
@@ -45,14 +725,23 @@ fn check_proofs() {
         "DateTime",
         "BasicUTC",
         "Positive",
+        "SelectorToken",
+        "WeekdayToken",
+        "SelectorList",
         "ClockSelector",
         "ClockList",
+        "RuleDecoder",
+        "ValidatedRule",
+        "BoundRule",
+        "DecoderReplay",
+        "DecoderCertificate",
         "Transitions",
         "Resolution",
         "ZoneTable",
         "Relevance",
         "Page",
         "Collector",
+        "PointMinimum",
         "Query",
         "Horizon",
         "Window",
@@ -64,17 +753,64 @@ fn check_proofs() {
         "Fields",
         "Clipping",
         "Positions",
+        "StartRule",
+        "ParsedEvaluation",
         "Work",
         "Debit",
         "FirstError",
         "BudgetQuery",
         "Seek",
         "Ranked",
+        "Filtered",
+        "WeekdayCycle",
+        "OffsetSeed",
+        "Pagination",
+        "ZonedPages",
+        "ZonedCompile",
+        "ZonedExplicit",
+        "ExplicitReplay",
+        "ExplicitCertificate",
+        "ZonedHorizon",
+        "ZonedPoints",
+        "ParsedZone",
+        "PreparedVisits",
+        "CalendarSeek",
+        "CalendarProbe",
+        "CalendarTraversal",
+        "ParsedRank",
+        "RankedDates",
+        "RankedPoints",
+        "RankedWindow",
+        "ZonedWindow",
+        "CollectorLoop",
+        "CollectorCounters",
+        "RankedCounters",
+        "RankedCertificate",
+        "CollisionReplay",
+        "CollisionCertificate",
+        "FilteredCertificate",
+        "CivilCertificate",
     ];
     let mut expected = BTreeSet::new();
     for m in modules {
         let file = format!("{m}.lean");
+        let generated = match m {
+            "DecoderCertificate" => Some(decoder_certificate(&out)),
+            "CivilCertificate" => Some(civil_certificate()),
+            "ExplicitCertificate" => Some(explicit_certificate()),
+            "CollisionCertificate" => Some(collision_certificate()),
+            "FilteredCertificate" => Some(filtered_certificate()),
+            "RankedCertificate" => Some(ranked_certificate()),
+            _ => None,
+        };
+        let root = if let Some(proof) = generated {
+            fs::write(out.join(&file), proof).unwrap();
+            &out
+        } else {
+            &formal
+        };
         assert!(tool("lean")
+            .current_dir(root)
             .args(["-DwarningAsError=true", "-o"])
             .arg(out.join(format!("{m}.olean")))
             .arg(&file)
@@ -83,7 +819,7 @@ fn check_proofs() {
             .success());
         // Core files use a single fully qualified namespace and one
         // top-level 'theorem NAME' header per proof.
-        let source = fs::read_to_string(formal.join(file)).unwrap();
+        let source = fs::read_to_string(root.join(file)).unwrap();
         let mut ns = "";
         for line in source.lines().map(str::trim) {
             if let Some(name) = line.strip_prefix("namespace ") {
@@ -97,7 +833,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 360);
+    assert!(expected.len() >= 1635);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
@@ -153,4 +889,31 @@ fn check_proofs() {
         .status()
         .unwrap()
         .success());
+}
+
+// A change detector for the manual transcription in Positions.lean.
+// Recheck the abstraction against the updated function before refreshing.
+#[test]
+fn position_collection_source() {
+    let source = include_str!("../src/recurrence/period.rs");
+    let expected = r#"fn collect_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
+    // Only omission falls back to the whole period. An explicit selector
+    // whose ranks are all out of range has iteration length zero.
+    if requested.is_empty() {
+        return (Vec::new(), size);
+    }
+    let mut ranks: Vec<_> = requested
+        .iter()
+        .filter_map(|&p| position_rank(size, p))
+        .collect();
+    ranks.sort_unstable();
+    ranks.dedup();
+    let count = ranks.len();
+    (ranks, count)
+}"#;
+    assert_eq!(source.matches("fn collect_positions(").count(), 1);
+    assert!(
+        source.contains(expected),
+        "review Positions.collectPositions"
+    );
 }
