@@ -60,6 +60,8 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
             name,
             "next_ny_hourly"
                 | "count_60y"
+                | "count_ny_daily"
+                | "count_ny_secondly"
                 | "count_1y"
                 | "next_ny_minutely"
                 | "next_ny_secondly"
@@ -161,6 +163,20 @@ fn main() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
         let call = || black_box(&plan).next(black_box(after), 200000);
+        assert_eq!(call(), Ok(Next::At(tick(expected))));
+        bench(name, call);
+    }
+
+    for (freq, name, expected) in [
+        ("DAILY", "count_ny_daily", "20500101T140000Z"),
+        ("SECONDLY", "count_ny_secondly", "20500101T090001Z"),
+    ] {
+        let source = format!(
+            "DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ={freq};COUNT=2000000000"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+        let call = || black_box(&plan).next(black_box(after), 2_000_000_000);
         assert_eq!(call(), Ok(Next::At(tick(expected))));
         bench(name, call);
     }

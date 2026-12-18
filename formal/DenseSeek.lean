@@ -66,4 +66,20 @@ theorem neighborhood (base seed lo stride offset : Int)
   rw [Int.sub_mul,Int.one_mul] at clock
   omega
 
+/-- If every visited label consumes one slot, quota truncates the
+    charged prefix independently of whether the winning label survives.
+    Earlier offsets may differ. Only the first eligible rank matters. -/
+theorem counted (eligible : Nat → Prop) (rank stop quota : Nat)
+    (winner : eligible rank) (least : ∀ i, eligible i → rank ≤ i)
+    (charged : rank < stop) :
+    (∀ i, i < min stop quota ↔ i < stop ∧ i < quota) ∧
+    ((∃ i, i < min stop quota ∧ eligible i) ↔ rank < quota) ∧
+    (rank < quota → ∀ i, i < quota → eligible i → rank ≤ i) := by
+  refine ⟨fun i => by omega, ⟨?_,?_⟩, fun _ i _ h => least i h⟩
+  · rintro ⟨i, seen, hit⟩
+    have := least i hit
+    omega
+  · intro live
+    exact ⟨rank, by omega, winner⟩
+
 end Occura.DenseSeek

@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 82 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-713 core theorems, 921 generated theorems and their dependencies through
+714 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3833,3 +3833,24 @@ The [native test](../tests/audit.rs)
 using the shortcut with the equivalent explicit BYSECOND rule at 34
 budgets, four intervals, three weekday sets and five counts across
 next, matches, between and resume. It includes RDATE and EXDATE.
+
+## COUNT on a stable IANA successor window
+
+The counted variant of the [dense shortcut](#dense-iana-successor)
+only accepts PRE_TRANSITION. Unique labels, shifted gaps and earlier
+folds all consume exactly one slot, even if two labels map to the same
+instant. For a seed at least a day inside the era, projected prefix
+instants cannot underflow. The stable-window check keeps the upper
+end inside the era. A prefix label before the conservative search
+envelope cannot reach the lower bound, even with an earlier offset
+different from the current one. This assumes total IANA mapping in the
+interior, including the availability of the transition for every gap.
+
+[DenseSeek.counted](../formal/DenseSeek.lean) proves that given a first
+eligible rank and its inclusion in the charged prefix, quota clips
+the stop index to the smaller of the two bounds. The hit survives
+exactly when its zero-based rank is below quota. Rust uses this only
+for next, with no explicit sets or UNTIL. The implementation of those
+premises remains outside the proof. Tests compare 3,744 calls with
+the explicit-clock path across New York, Lord Howe and Apia, both
+PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.

@@ -143,21 +143,26 @@ impl<'a> Plan<'a> {
             (self.zone, &self.schedule.rule, self.schedule.start)
         {
             let lo = after.0 + 1;
-            if rule.count.is_none()
-                && rule.until.is_none()
+            if rule.until.is_none()
                 && rule.plain()
                 && self.extra.is_empty()
                 && self.removed.is_empty()
             {
                 let grid = Grid::new(rule, seed);
-                if let Some((hit, cost)) = zone
-                    .stable_offset(lo)
-                    .and_then(|offset| grid.dense_next(seed, lo, offset))
+                if let Some((hit, cost)) =
+                    zone.stable_offset(lo).and_then(|offset| match rule.count {
+                        None => grid.dense_next(seed, lo, offset).map(|(t, n)| (Some(t), n)),
+                        // No historical gap or fold can error or skip a slot.
+                        Some(n) if self.policy == PRE_TRANSITION => {
+                            grid.counted_next(seed, lo, offset, i64::from(n))
+                        }
+                        _ => None,
+                    })
                 {
                     return if work < cost {
                         Err(Error::BudgetExceeded)
                     } else {
-                        Ok(Next::At(Instant(hit)))
+                        Ok(hit.map_or(Next::Exhausted, |t| Next::At(Instant(t))))
                     };
                 }
             }

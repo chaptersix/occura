@@ -573,3 +573,57 @@ fn secondly_zone_skip_preserves_two_day_budget() {
     assert_eq!(p.next(after, 172799), Err(Error::BudgetExceeded));
     assert_eq!(p.next(after, 172800), Ok(Next::At(t("20500101T090001Z"))));
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn counted_zone_charges_the_prefix_and_stops_at_quota() {
+    let zone = IanaZone::load("America/New_York").unwrap();
+    let at = t("20240315T130000Z");
+    // Seven nominal daily labels through March 15, crossing spring DST.
+    // The eighth is the first after the cursor. The ninth is in the
+    // conservative guard window unless quota already ended the loop.
+    for (count, cost, result) in [
+        (3, 3, Next::Exhausted),
+        (7, 7, Next::Exhausted),
+        (8, 8, Next::At(t("20240316T130000Z"))),
+        (9, 9, Next::At(t("20240316T130000Z"))),
+        (99, 9, Next::At(t("20240316T130000Z"))),
+    ] {
+        let source = format!(
+            "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT={count}"
+        );
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+        assert_eq!(plan.next(at, cost - 1), Err(Error::BudgetExceeded));
+        assert_eq!(plan.next(at, cost), Ok(result));
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn counted_dense_matches_explicit_clock_across_offset_changes() {
+    for (name, seed, after) in [
+        ("America/New_York", "20240308T023000", "20240320T100000Z"),
+        ("Australia/Lord_Howe", "20240405T014500", "20240420T000000Z"),
+        ("Pacific/Apia", "20111226T090000", "20120110T000000Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        for count in 1..=24 {
+            let source = format!("DTSTART;TZID={name}:{seed}\nRRULE:FREQ=DAILY;COUNT={count}");
+            let direct = Schedule::parse(&source).unwrap();
+            let explicit = Schedule::parse(&format!("{source};BYSECOND=0")).unwrap();
+            for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
+                let a = direct.compile_in(zone.as_zone(), policy).unwrap();
+                let b = explicit.compile_in(zone.as_zone(), policy).unwrap();
+                for work in 0..=25 {
+                    let cursor = t(after);
+                    assert_eq!(
+                        a.next(cursor, work),
+                        b.next(cursor, work),
+                        "{source} {policy:?} {work}"
+                    );
+                }
+            }
+        }
+    }
+}

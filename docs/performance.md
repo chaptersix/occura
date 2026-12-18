@@ -174,3 +174,71 @@ fell to 563,952 KiB, saving 68.7 MiB. Sweeps took 114.8–152.5 ms
 (median 123.7 ms, previously 116.3 ms). All checksums matched.
 Mixed resident memory including longer inputs, zone names, process and
 allocator overhead still averages around 577 bytes per schedule.
+
+## Cost and regression checks
+
+* For a fragment of B bytes, parsing uses O(B) space and at most
+  O(B log B) sorting work for selector lists. B is capped at 65,536.
+  Compiling A explicit dates builds two ordered sets in O(A log(A+1))
+  work plus timezone lookups, with at most two projections per date.
+  The plan borrows the source schedule and zone data.
+* Plain UTC fixed-grid point queries without additions or exceptions
+  use constant space and direct arithmetic. Stable IANA next uses one
+  transition probe and one offset lookup plus constant arithmetic.
+  Zone library costs depend on the snapshot. Explicit transition
+  tables use binary search over at most 65,536 changes.
+* In the fallback evaluator, W work units allow at most W charged
+  periods, additional candidates and explicit additions combined.
+  A charged period can inspect up to 366 dates, with selector widths
+  capped by the grammar. It can sort at most 732 BYSETPOS ranks.
+  The engine indexes the date and clock product without allocating
+  all 31,622,400 possible labels. Temporary storage is bounded by
+  these date and rank lists and one page of at most 65,537 distinct
+  instants including lookahead. Tree lookups depend logarithmically
+  on exclusion and page sizes. A work unit is not a time guarantee.
+* CI checks the benchmark answers, common zero-allocation calls and
+  simple UTC state size. For timing comparisons rerun both revisions
+  on the same idle host. Compare median and tails against the raw
+  CSVs and repeat outliers before attributing a change to code.
+  A shared runner's maximum latency is unsuitable as a pass criterion.
+* No query cache was introduced. The mixed sweep reuses no answers.
+  The [conformance matrix](conformance.md) tracks Phase 4 obligations,
+  including general Rust correspondence and expand/limit dispatch.
+  Arithmetic proofs cover model contracts. Snapshot and compiler
+  correctness, general parser equivalence and optimized native code
+  remain outside those guarantees.
+
+## Phase 5 results and operating limits
+
+The [final timing sample](../design/results/counted-zone-time.csv) and
+[allocation sample](../design/results/counted-zone-mem.csv) include
+COUNT=2,000,000,000 on plain New York rules after sixty years.
+The benchmark supplies the full logical budget. With PRE_TRANSITION,
+the [counted shortcut](verification.md#count-on-a-stable-iana-successor-window)
+takes constant arithmetic work after the stable-offset check.
+
+| Compiled next | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| UTC daily | 70 ns | 81 ns | 0 |
+| New York daily | 210 ns | 221 ns | 0 |
+| New York spring daily | 521 ns | 561 ns | 0 |
+| New York counted daily | 210 ns | 231 ns | 0 |
+| New York counted secondly | 201 ns | 290 ns | 0 |
+| UTC counted weekdays after 60 years | 180 ns | 181 ns | 0 |
+| UTC monthly last weekday | 2,033 ns | 3,084 ns | 5 |
+
+Keep 250 ns for plain UTC, 1 µs for plain zoned and 10 µs for the
+monthly fixture as p99 investigation thresholds on this host class.
+These fixtures meet the targets. Maxima include scheduler noise.
+A 128-unit unsuccessful sparse query reached 20.4 µs p99. Retain
+zero allocations for plain point calls and 512 bytes for the simple
+UTC state as regression gates. Size a mixed deployment from measured
+RSS with headroom for application data, zones and allocator behavior.
+
+The historical shortcut changes physical work only. A small budget
+still fails for the counted secondly example. Avoid provisioning
+billion-unit budgets for arbitrary input. Subdaily queries near
+transitions, counted rules with skipping or rejecting policies,
+explicit exceptions, filtered calendars and paged scans can still
+visit large prefixes. Bound work per call and handle BudgetExceeded.
+Near-transition subdaily latency remains a priority for future work.

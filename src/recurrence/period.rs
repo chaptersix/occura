@@ -101,18 +101,42 @@ impl Grid {
         (tick < END).then_some(tick)
     }
     #[cfg(feature = "iana")]
+    pub fn counted_next(
+        &self,
+        seed: i64,
+        lo: i64,
+        offset: i64,
+        limit: i64,
+    ) -> Option<(Option<i64>, usize)> {
+        // Every prefix label must be resolvable and spend exactly one slot.
+        // Keep all its possible images inside the supported instant domain.
+        if seed < DAY {
+            return None;
+        }
+        let (rank, hit, stop) = self.dense_bounds(seed, lo, offset)?;
+        Some((
+            (rank < limit).then_some(hit),
+            usize::try_from(stop.min(limit)).ok()?,
+        ))
+    }
+    #[cfg(feature = "iana")]
     pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, usize)> {
+        let (_, hit, stop) = self.dense_bounds(seed, lo, offset)?;
+        let visits = stop - self.seek(lo - DAY);
+        Some((hit, usize::try_from(visits).ok()?))
+    }
+    #[cfg(feature = "iana")]
+    fn dense_bounds(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, i64, i64)> {
         if self.months || self.stride > DAY || seed > lo - DAY {
             return None;
         }
-        let first = self.seek(lo - DAY);
-        let hit = seed + first_index(seed, lo + offset, self.stride) * self.stride - offset;
+        let rank = first_index(seed, lo + offset, self.stride);
+        let hit = seed + rank * self.stride - offset;
         // The next period guard is free. If its start passes the guard
         // but its inherited clock is late, the period was already charged.
         let bound = hit + DAY;
         let stop = first_index(self.base, bound, self.stride);
-        let visits = stop - first;
-        Some((hit, usize::try_from(visits).ok()?))
+        Some((rank, hit, stop))
     }
 }
 
@@ -1642,5 +1666,20 @@ fn dense_grid_counts_final_partial_period() {
             }
             assert_eq!((Some(hit), cost), (expected, visits));
         }
+    }
+}
+
+#[cfg(all(test, feature = "iana"))]
+#[test]
+fn dense_count_clips_visits_and_answer_independently() {
+    let rule = RRule::parse("FREQ=SECONDLY;COUNT=99999999").unwrap();
+    let grid = Grid::new(&rule, DAY);
+    let lo = 10 * DAY;
+    for limit in [1, 9 * DAY, 9 * DAY + 1, 11 * DAY] {
+        let expected = (limit > 9 * DAY).then_some(lo);
+        assert_eq!(
+            grid.counted_next(DAY, lo, 0, limit),
+            Some((expected, limit.min(10 * DAY) as usize))
+        );
     }
 }

@@ -83,7 +83,11 @@ are distinct error paths.
   Insufficient work returns BudgetExceeded without a partial answer.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
-  Other counted rules scan from the seed under budget. Monthly, yearly and
+  Counted UTC daily rules filtered only by weekday skip complete cycles.
+  For next, plain IANA grids with strides up to a day can skip stable
+  windows, including counted PRE_TRANSITION rules with safe bounds.
+  Both shortcuts retain the logical work charges of the skipped prefix.
+  Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
   without materializing the full date and clock product. Sparse schedules
   can exhaust the budget. Plans hold no mutable progress between calls.
