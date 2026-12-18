@@ -5,6 +5,8 @@ use super::{
     Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
+#[cfg(feature = "iana")]
+use super::{transition::Reply, zone::Neighborhood};
 #[cfg(not(all(kani, occura_small_set)))]
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -14,6 +16,9 @@ mod query_set;
 use core::ops::Range;
 #[cfg(all(kani, occura_small_set))]
 use query_set::BTreeSet;
+#[cfg(all(test, feature = "iana"))]
+#[path = "transition_tests.rs"]
+mod transition_tests;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
@@ -151,20 +156,31 @@ impl<'a> Plan<'a> {
                 && self.removed.is_empty()
             {
                 let grid = Grid::new(rule, seed);
-                if let Some((hit, cost)) =
-                    zone.stable_offset(lo).and_then(|offset| match rule.count {
-                        None => grid.dense_next(seed, lo, offset).map(|(t, n)| (Some(t), n)),
+                let quota = rule.count.map(i64::from);
+                let shortcut = zone.neighborhood(lo).and_then(|n| match n {
+                    Neighborhood::Stable(offset) => match quota {
+                        None => grid
+                            .dense_next(seed, lo, offset)
+                            .map(|(t, n)| (Reply::At(t), n)),
                         // No historical gap or fold can error or skip a slot.
-                        Some(n) if self.policy == PRE_TRANSITION => {
-                            grid.counted_next(seed, lo, offset, i64::from(n))
-                        }
+                        Some(n) if self.policy == PRE_TRANSITION => grid
+                            .counted_next(seed, lo, offset, n)
+                            .map(|(t, n)| (t.map_or(Reply::Exhausted, Reply::At), n)),
                         _ => None,
-                    })
-                {
+                    },
+                    Neighborhood::Change(shift) => {
+                        grid.lattice(seed)?.successor(lo, shift, self.policy, quota)
+                    }
+                });
+                if let Some((reply, cost)) = shortcut {
                     return if work < cost {
                         Err(Error::BudgetExceeded)
                     } else {
-                        Ok(hit.map_or(Next::Exhausted, |t| Next::At(Instant(t))))
+                        match reply {
+                            Reply::At(t) => Ok(Next::At(Instant(t))),
+                            Reply::Exhausted => Ok(Next::Exhausted),
+                            Reply::Fail(e) => Err(e),
+                        }
                     };
                 }
             }

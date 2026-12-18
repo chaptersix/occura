@@ -12,6 +12,7 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
       - run: cargo +stable test --locked --release --lib all_signed_week_numbers -- --ignored
+      - run: cargo +stable test --locked --release --all-features --lib one_change -- --ignored
       - run: cargo +stable test --locked --no-default-features
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings

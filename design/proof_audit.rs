@@ -739,6 +739,7 @@ fn check_proofs() {
         "Resolution",
         "ZoneTable",
         "Relevance",
+        "TransitionSeek",
         "Page",
         "Collector",
         "PointMinimum",

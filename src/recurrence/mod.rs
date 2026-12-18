@@ -176,6 +176,8 @@ mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
+#[cfg(feature = "iana")]
+mod transition;
 mod zone;
 pub use query::{Limits, Next, Page, Plan};
 pub use resolution::{Gap, Overlap, Policy, LITERAL_CLOCK, PRE_TRANSITION};

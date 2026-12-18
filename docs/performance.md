@@ -1,4 +1,4 @@
-# Phase 5 performance measurements
+# Performance measurements
 
 Run from the repository root on an idle machine. Keep timing and allocation
 runs separate. Compare the same toolchain, host, profile and workload.
@@ -241,7 +241,7 @@ billion-unit budgets for arbitrary input. Subdaily queries near
 transitions, counted rules with skipping or rejecting policies,
 explicit exceptions, filtered calendars and paged scans can still
 visit large prefixes. Bound work per call and handle BudgetExceeded.
-Near-transition subdaily latency remains a priority for future work.
+Phase 6.5 below addresses plain rules near one isolated change.
 
 ## Phase 6 preview and native call costs
 
@@ -282,3 +282,29 @@ layouts, timer overhead and compiler choices limit the comparison.
 There is no evidence here of a throughput improvement from batching.
 No cgo call, language runtime switch, foreign allocator, shared library
 loading, handle lookup or cross-thread contention is included.
+
+## Phase 6.5 transition windows
+
+[Timings](../design/results/phase65-time.csv) and
+[allocations](../design/results/phase65-mem.csv) on Linux x86-64, Intel
+Xeon at 2.30 GHz, four CPUs. This host differs from the earlier runs, so
+compare rows within this file only.
+
+| Compiled next | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| UTC daily | 68 ns | 78 ns | 0 |
+| New York daily | 169 ns | 247 ns | 0 |
+| New York daily across spring change | 229 ns | 299 ns | 0 |
+| New York minutely in January | 169 ns | 186 ns | 0 |
+| New York minutely at spring change | 236 ns | 243 ns | 0 |
+
+The spring minutely row was 273.81 µs in Phase 6. When the zone probe
+finds one change near the cursor, the engine computes the least image of
+each of three runs of local labels, the first relevant policy error and
+the logical work in constant time. See [the proof and test
+scope](verification.md#one-change-iana-successor). The logical debit is
+unchanged: the benchmark still supplies 3,000 units and the result needs
+the same count. Two changes within about a week of the cursor, DAILY
+rules whose next hit is two days away, explicit dates, BYxxx selectors,
+UNTIL, monthly and yearly rules, and COUNT with skipping or rejecting
+policies still use the general scan.
