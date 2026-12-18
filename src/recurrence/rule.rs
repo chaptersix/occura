@@ -371,6 +371,31 @@ impl RRule {
         week_start(self.wkst, d)
     }
 
+    // True when every complete period after the first holds the same
+    // number of candidates. The caller counts them in the second period.
+    // BYMONTH, BYYEARDAY and BYWEEKNO make the count depend on the date.
+    pub(super) fn uniform(&self, seed: Date) -> bool {
+        // One sign keeps ordinals distinct in the shortest month.
+        fn bounded(mut v: impl Iterator<Item = i8> + Clone, max: i8) -> bool {
+            v.clone().all(|n| (1..=max).contains(&n)) || v.all(|n| (-max..=-1).contains(&n))
+        }
+        if !self.months.is_empty() || !self.year_days.is_empty() || !self.weeks.is_empty() {
+            return false;
+        }
+        let ordinals = self.weekdays.iter().map(|w| w.0);
+        match self.freq {
+            Weekly => self.days.is_empty() && ordinals.clone().all(|n| n == 0),
+            Daily => self.days.is_empty() && self.weekdays.is_empty(),
+            Monthly if !self.weekdays.is_empty() => self.days.is_empty() && bounded(ordinals, 4),
+            Monthly if !self.days.is_empty() => bounded(self.days.iter().copied(), 28),
+            Monthly => seed.d <= 28,
+            Yearly => {
+                self.days.is_empty() && self.weekdays.is_empty() && (seed.m, seed.d) != (2, 29)
+            }
+            _ => self.plain(),
+        }
+    }
+
     // Bit i indicates that period i of the repeating seven-period
     // pattern has a candidate. DAILY forbids ordinal weekdays.
     pub(super) fn weekday_cycle(&self, seed_day: i64) -> Option<u8> {

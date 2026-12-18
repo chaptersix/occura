@@ -100,10 +100,16 @@ are distinct error paths.
   Insufficient work returns BudgetExceeded without a partial answer.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
-  Counted UTC daily rules filtered only by weekday skip complete cycles.
-  For next, plain IANA grids with strides up to a day can skip stable
-  windows, including counted PRE_TRANSITION rules with safe bounds.
-  Both shortcuts retain the logical work charges of the skipped prefix.
+  Counted daily rules filtered only by weekday skip complete cycles.
+  Counted rules whose later periods all hold the same number of
+  candidates skip the periods that end before the window. This covers
+  plain grids, WEEKLY with BYDAY, DAILY with clock selectors, MONTHLY
+  on a day through 28 or on ordinal weekdays through the fourth, and
+  YEARLY away from February 29. Both skips serve next, matches, between
+  and resume with explicit dates. In a zone they need an IANA snapshot
+  and PRE_TRANSITION. For next, plain IANA grids with strides up to a
+  day can also skip stable windows.
+  Every shortcut retains the logical work charges of the skipped prefix.
   Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
   without materializing the full date and clock product. Sparse schedules

@@ -3854,3 +3854,40 @@ for next, with no explicit sets or UNTIL. The implementation of those
 premises remains outside the proof. Tests compare 3,744 calls with
 the explicit-clock path across New York, Lord Howe and Apia, both
 PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
+
+## Counted uniform periods
+
+No Lean theorem or Kani harness covers this skip yet. The evidence is
+differential testing. Treat the argument below as a proof obligation.
+
+The collector skips whole periods of a counted rule when
+[RRule::uniform](../src/recurrence/rule.rs) holds. The first period
+runs normally because DTSTART clips it. The candidate count is read
+from the second period. Every later period that ends at or before the
+lower bound less the largest offset holds that many candidates, all at
+or after DTSTART and all before the window. Each skipped period debits
+one unit plus one per additional candidate and spends one COUNT slot
+per candidate. The skip stops one slot short of COUNT so the ordinary
+guards handle exhaustion. Explicit exclusions do not affect COUNT and
+skipped labels precede the window, so explicit sets do not disable it.
+
+The predicate rejects BYMONTH, BYYEARDAY and BYWEEKNO. It accepts
+WEEKLY without ordinals, DAILY without date selectors, MONTHLY with
+BYMONTHDAY of one sign through 28 or ordinal BYDAY of one sign through
+4, inherited month days through 28 and YEARLY without date selectors
+away from February 29. Clock selectors and BYSETPOS keep the count
+constant because every such period has the same number of dates.
+In a zone the skip needs an IANA snapshot, PRE_TRANSITION and a seed
+at least a day inside the era, as for the
+[counted dense shortcut](#count-on-a-stable-iana-successor-window).
+The weekday cycle skip now runs under the same zone conditions.
+
+[UTC](../tests/audit.rs) and [zoned](../tests/recurrence.rs) tests
+named `counted_uniform_periods_match_generic_at_every_debit` and
+`counted_zone_skip_matches_generic_at_every_debit` compare each
+accepted shape with the same rule listing all twelve months, which
+selects the same dates and disables the skip. They cover every budget
+through the first success across next, matches, between and resume,
+with RDATE and EXDATE, both built-in policies and starts in a gap and
+a fold. Rejected shapes such as a fifth weekday or mixed ordinal signs
+are included to show they still agree.
