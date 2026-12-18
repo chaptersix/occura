@@ -47,7 +47,12 @@ mod observer {
             Yearly => 6,
         };
         let count: Vec<_> = r.count.into_iter().collect();
-        let weekdays: Vec<_> = r.weekdays.into_iter().flat_map(|(n, d)| [n, d]).collect();
+        let weekdays: Vec<_> = r
+            .weekdays
+            .iter()
+            .copied()
+            .flat_map(|(n, d)| [n, d])
+            .collect();
         format!("[[{freq}],[{}],{count:?},{bound:?},{:?},{:?},{weekdays:?},{:?},{:?},{:?},{:?},{:?},{:?},[{}]]",
             r.interval,r.months,r.days,r.hours,r.minutes,r.seconds,r.year_days,r.weeks,r.positions,r.wkst)
     }
