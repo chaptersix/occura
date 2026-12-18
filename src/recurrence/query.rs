@@ -151,16 +151,24 @@ impl<'a> Plan<'a> {
                 && self.removed.is_empty()
             {
                 let grid = Grid::new(rule, seed);
-                if let Some((hit, cost)) =
-                    zone.stable_offset(lo).and_then(|offset| match rule.count {
+                if let Some((hit, cost)) = zone.offset_window(lo).and_then(|(offset, change)| {
+                    if let Some((at, new)) = change {
+                        if self.policy != PRE_TRANSITION {
+                            return None;
+                        }
+                        return grid
+                            .transition_next(seed, lo, at, offset, new, rule.count.map(i64::from))
+                            .map(|(t, n)| (Some(t), n));
+                    }
+                    match rule.count {
                         None => grid.dense_next(seed, lo, offset).map(|(t, n)| (Some(t), n)),
                         // No historical gap or fold can error or skip a slot.
                         Some(n) if self.policy == PRE_TRANSITION => {
                             grid.counted_next(seed, lo, offset, i64::from(n))
                         }
                         _ => None,
-                    })
-                {
+                    }
+                }) {
                     return if work < cost {
                         Err(Error::BudgetExceeded)
                     } else {

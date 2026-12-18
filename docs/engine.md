@@ -102,7 +102,8 @@ are distinct error paths.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted UTC daily rules filtered only by weekday skip complete cycles.
   For next, plain IANA grids with strides up to a day can skip stable
-  windows, including counted PRE_TRANSITION rules with safe bounds.
+  windows and handle a single transition under PRE_TRANSITION, including
+  counted rules with safe bounds.
   Both shortcuts retain the logical work charges of the skipped prefix.
   Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank

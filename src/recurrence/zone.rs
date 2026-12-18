@@ -198,7 +198,7 @@ impl<'a> Zone<'a> {
         self.name
     }
     #[cfg(feature = "iana")]
-    pub(super) fn stable_offset(self, lo: i64) -> Option<i64> {
+    pub(super) fn offset_window(self, lo: i64) -> Option<(i64, Option<(i64, i64)>)> {
         use jiff::Timestamp;
         let zone = &self.iana?.zone;
         // For strides <= one day and a seed before the seek window,
@@ -208,12 +208,20 @@ impl<'a> Zone<'a> {
             return None;
         }
         let start = Timestamp::from_second(Instant(lo - 3 * DAY).unix_seconds()).ok()?;
-        if let Some(change) = zone.following(start).next() {
+        let old = i64::from(zone.to_offset(start).seconds());
+        let mut changes = zone.following(start);
+        if let Some(change) = changes.next() {
             if change.timestamp().as_second() <= Instant(lo + 4 * DAY).unix_seconds() {
-                return None;
+                if changes.next().is_some_and(|next| {
+                    next.timestamp().as_second() <= Instant(lo + 4 * DAY).unix_seconds()
+                }) {
+                    return None;
+                }
+                let at = Instant::from_unix(change.timestamp().as_second()).ok()?.0;
+                return Some((old, Some((at, i64::from(change.offset().seconds())))));
             }
         }
-        Some(i64::from(zone.to_offset(start).seconds()))
+        Some((old, None))
     }
     pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]

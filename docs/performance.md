@@ -282,3 +282,21 @@ layouts, timer overhead and compiler choices limit the comparison.
 There is no evidence here of a throughput improvement from batching.
 No cgo call, language runtime switch, foreign allocator, shared library
 loading, handle lookup or cross-thread contention is included.
+
+## Phase 6.5 single-transition seek
+
+The New York minutely spring fixture at 2024-03-10 06:59:59Z took
+275,844 ns median on a fresh run of bc49859. With two arithmetic
+rank lookups it took 271 ns median, 311 ns p95 and 400 ns p99.
+The stable New York minutely and UTC daily medians remained 210 ns
+and 70 ns. Gap preview took 210 ns. All four cases retained zero
+allocation requests. See [timings](../design/results/transition-time.csv)
+and [allocations](../design/results/transition-mem.csv).
+
+The shortcut requires a plain IANA grid with stride at most one day,
+PRE_TRANSITION, no UNTIL or explicit sets, a sufficiently old seed
+and a single transition in the inspected neighborhood. It performs
+bounded arithmetic after two transition probes. A missing or distant
+winner, multiple changes, other policies and unsupported shapes can
+still require a scan. Logical work limits remain unchanged.
+See [proof scope](verification.md#one-transition-on-a-plain-grid).

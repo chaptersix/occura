@@ -82,4 +82,49 @@ theorem counted (eligible : Nat → Prop) (rank stop quota : Nat)
   · intro live
     exact ⟨rank, by omega, winner⟩
 
+/-- Using the earlier occurrence in a fold and the old offset in a gap
+    selects the old projection until both projections reach the transition. -/
+theorem split_offset (t atUTC old new : Int) :
+    (t-old < atUTC ∨ t-new < atUTC) ↔ t < atUTC + max old new := by
+  omega
+
+/-- One constant-offset piece of the local grid, clipped by both its
+    interval of labels and the number of allowed nominal candidates. -/
+def piece (seed step lower upper off lo quota i : Int) : Prop :=
+  0 ≤ i ∧ i < quota ∧ lower ≤ seed+i*step ∧ seed+i*step < upper ∧
+    lo ≤ seed+i*step-off
+
+theorem piece_rank (seed step lower upper off lo quota : Int) (pos : 0 < step) :
+    let k := firstIndex seed (max lower (lo+off)) step
+    (piece seed step lower upper off lo quota k ↔
+      k < quota ∧ seed+k*step < upper) ∧
+    ∀ i, piece seed step lower upper off lo quota i →
+      piece seed step lower upper off lo quota k ∧ seed+k*step-off ≤ seed+i*step-off := by
+  intro k
+  have hk : 0 ≤ k := Int.ediv_nonneg (by omega) (by omega)
+  have atK := grid_prefix seed (max lower (lo+off)) step k pos hk
+  change k < k ↔ _ at atK
+  unfold piece
+  constructor
+  · omega
+  intro i hi
+  have h := grid_prefix seed (max lower (lo+off)) step i pos hi.1
+  change i < k ↔ _ at h
+  have le := Int.mul_le_mul_of_nonneg_right (show k ≤ i by omega) (Int.le_of_lt pos)
+  omega
+
+/-- If both pieces produce a minimum, choose by UTC even when the first
+    local piece contains a later instant. Equal projections collapse. -/
+theorem piece_merge (a b : Int → Prop) (x y : Int)
+    (ha : a x ∧ ∀ t, a t → x ≤ t) (hb : b y ∧ ∀ t, b t → y ≤ t) :
+    (a (min x y) ∨ b (min x y)) ∧ ∀ t, a t ∨ b t → min x y ≤ t := by
+  constructor
+  · by_cases h : x ≤ y
+    · rw [show min x y = x by omega]; exact Or.inl ha.1
+    · rw [show min x y = y by omega]; exact Or.inr hb.1
+  intro t ht
+  rcases ht with h | h
+  · have := ha.2 t h; omega
+  · have := hb.2 t h; omega
+
 end Occura.DenseSeek

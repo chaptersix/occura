@@ -43,6 +43,45 @@ fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
 }
 
 impl Grid {
+    // PRE_TRANSITION uses the old offset through the exceptional interval.
+    // Rank each half independently because shifted labels can reorder in UTC.
+    #[cfg(feature = "iana")]
+    pub fn transition_next(
+        &self,
+        seed: i64,
+        lo: i64,
+        at: i64,
+        old: i64,
+        new: i64,
+        limit: Option<i64>,
+    ) -> Option<(i64, usize)> {
+        if self.months || self.stride > DAY || seed > lo - DAY || (limit.is_some() && seed < DAY) {
+            return None;
+        }
+        let cut = at + old.max(new);
+        let quota = limit.unwrap_or(i64::MAX);
+        let piece = |lower: i64, upper: i64, off: i64| {
+            let rank = first_index(seed, lower.max(lo + off), self.stride);
+            let tick = seed + rank * self.stride;
+            (rank < quota && tick < upper).then_some(tick - off)
+        };
+        let hit = piece(seed, cut, old)
+            .into_iter()
+            .chain(piece(cut, END, new))
+            .min()?;
+        // Stay within the zone lookup envelope. A miss or a distant hit
+        // falls back to the ordinary evaluator, including COUNT exhaustion.
+        if hit >= lo + DAY {
+            return None;
+        }
+        let first = if limit.is_some() {
+            0
+        } else {
+            self.seek(lo - DAY)
+        };
+        let stop = first_index(self.base, hit + DAY, self.stride).min(quota);
+        Some((hit, usize::try_from(stop - first).ok()?))
+    }
     pub fn new(rule: &RRule, seed: i64) -> Self {
         let (base, width, months) = match rule.freq {
             Yearly => (month(seed / DAY) / 12 * 12, 12, true),
@@ -1682,4 +1721,31 @@ fn dense_count_clips_visits_and_answer_independently() {
             Some((expected, limit.min(10 * DAY) as usize))
         );
     }
+}
+
+#[cfg(all(test, feature = "iana"))]
+#[test]
+fn transition_rank_handles_reordered_gap_images_and_count() {
+    // A 17-minute grid at a one-hour gap. The first post-gap clock
+    // projects earlier than some still-eligible shifted labels.
+    let rule = RRule::parse("FREQ=MINUTELY;INTERVAL=17").unwrap();
+    let seed = DAY + 17;
+    let grid = Grid::new(&rule, seed);
+    let at = 10 * DAY;
+    let cut = at + 3600;
+    let k = grid.first_grid_hit(seed, cut);
+    let post = seed + k * 1020 - 3600;
+    let lo = post - 1;
+    let before = seed + grid.first_grid_hit(seed, lo) * 1020;
+    assert!(post < before);
+    let (hit, cost) = grid.transition_next(seed, lo, at, 0, 3600, None).unwrap();
+    assert_eq!(hit, post);
+    assert_eq!(
+        cost,
+        (first_index(grid.base, post + DAY, 1020) - grid.seek(lo - DAY)) as usize
+    );
+    assert_eq!(
+        grid.transition_next(seed, lo, at, 0, 3600, Some(k)),
+        Some((before, k as usize))
+    );
 }

@@ -627,3 +627,47 @@ fn counted_dense_matches_explicit_clock_across_offset_changes() {
         }
     }
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn transition_successors_preserve_exact_debits() {
+    for (name, seed, change) in [
+        ("America/New_York", "20240307T092317", "20240310T070000Z"),
+        ("America/New_York", "20241031T092317", "20241103T060000Z"),
+        ("Australia/Lord_Howe", "20241002T092317", "20241005T153000Z"),
+        ("Australia/Lord_Howe", "20240403T092317", "20240406T150000Z"),
+        ("Pacific/Apia", "20111227T092317", "20111230T100000Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        for interval in [17, 61] {
+            for count in ["", ";COUNT=10000"] {
+                let source = format!(
+                    "DTSTART;TZID={name}:{seed}\nRRULE:FREQ=MINUTELY;INTERVAL={interval}{count}"
+                );
+                let plain = Schedule::parse(&source).unwrap();
+                let explicit = Schedule::parse(&format!("{source};BYSECOND=17")).unwrap();
+                let fast = plain.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+                let slow = explicit.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+                for seconds in [-3601, -1, 0, 1799, 3600] {
+                    let cursor = Instant::from_unix(t(change).unix_seconds() + seconds).unwrap();
+                    let (mut left, mut right) = (0, 1000);
+                    while left + 1 < right {
+                        let mid = (left + right) / 2;
+                        if slow.next(cursor, mid) == Err(Error::BudgetExceeded) {
+                            left = mid
+                        } else {
+                            right = mid
+                        }
+                    }
+                    let expected = slow.next(cursor, right).unwrap();
+                    assert_eq!(
+                        fast.next(cursor, left),
+                        Err(Error::BudgetExceeded),
+                        "{source} {seconds}"
+                    );
+                    assert_eq!(fast.next(cursor, right), Ok(expected), "{source} {seconds}");
+                }
+            }
+        }
+    }
+}

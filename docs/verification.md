@@ -34,7 +34,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ig
 
 The [Rust audit](../design/proof_audit.rs) compiles 82 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-714 core theorems, 921 generated theorems and their dependencies through
+717 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3854,3 +3854,35 @@ for next, with no explicit sets or UNTIL. The implementation of those
 premises remains outside the proof. Tests compare 3,744 calls with
 the explicit-clock path across New York, Lord Howe and Apia, both
 PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
+
+## One transition on a plain grid
+
+[DenseSeek](../formal/DenseSeek.lean) extends the fixed-grid argument
+to PRE_TRANSITION. Under the isolated transition model the old offset
+applies when either projection is before the change. This includes the
+gap and the first copy of an overlap. The split_offset lemma places the
+cut at the transition plus the larger offset. For each side, piece_rank
+shows that the first rank at or beyond both the local interval start and
+the projected query bound suffices. Apply COUNT to each nominal rank
+before comparing the two UTC results. The piece_merge lemma justifies
+taking the smaller instant, including collisions and reordered hits.
+
+The debit lemma still applies with the winning instant plus one day as
+the guard bound. Before the winner, any provisional cutoff is at least
+as late, and its own label must be reached since offsets are strictly
+less than a day in magnitude. Each earlier label consumes one slot.
+For COUNT charge from rank zero up to the lesser of quota and guard rank.
+Otherwise charge from the conservative seek period. The shortcut accepts
+only a hit less than a day past the lower bound. With stride at most one
+day, visited local labels in the seek window are between two days before
+and three days after that bound. Extending by one day on each side covers
+their UTC images. Older counted labels depend on the same total mapping
+assumption as the stable-window shortcut.
+
+The Lean results concern integer arithmetic and set minima. Correct
+identification of a single transition by Jiff, correspondence to the
+Rust guards and mapping, and the applicability checks remain assumptions.
+The regression in period.rs exercises a 17-minute gap grid where quota
+changes the winner. The public transition_successors_preserve_exact_debits
+test compares 100 cases at the exact and insufficient budgets against
+explicit BYSECOND evaluation across five transitions.
