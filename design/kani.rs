@@ -595,6 +595,11 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         .args(
             if matches!(harness, "compile_filtered" | "compile_minute") {
                 &["--unwindset", "memcmp.0:9"][..]
+            } else if harness == "ranked_next_weekly" {
+                // Only the seven-day product scan needs a larger bound. Kani 0.68.0
+                // uses this compiler-specific RangeInclusive<i64> loop ID. If it
+                // changes, the default bound of three fails the unwinding check.
+                &["--unwindset", "_RINvXsc_NtNtCs8xvirJzNMvV_4core4iter5rangeINtNtNtBa_3ops5range14RangeInclusivexENtB6_26RangeInclusiveIteratorImpl13spec_try_folduNCINvNvNtNtNtB8_6traits8iterator8Iterator4find5checkxQNCNvMs1_NtNtCskpqEtkOIbIE_6occura10recurrence6periodNtNtB35_4rule5RRule7products0_0E0INtNtBJ_12control_flow11ControlFlowxEEB37_.0:9"][..]
             } else {
                 &[][..]
             },
@@ -1593,10 +1598,20 @@ fn collector_dispatch() {
 #[test]
 #[ignore = "requires Kani 0.68.0 with stubbing"]
 fn ranked_next() {
+    ranked_check("ranked_next_through_daily");
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0 with stubbing"]
+fn ranked_weekly() {
+    ranked_check("ranked_next_weekly");
+}
+
+fn ranked_check(harness: &str) {
     check(
         "occura_small_set",
         "stubbing",
-        "ranked_next_through_daily",
+        harness,
         &[
             ("answer == expected", "SUCCESS"),
             ("rank exhausted", "SATISFIED"),

@@ -932,6 +932,13 @@ mod ranked_next {
         ][kind as usize];
         check(freq, width);
     }
+
+    #[kani::proof]
+    #[kani::stub(date, january)]
+    #[kani::unwind(3)]
+    fn ranked_next_weekly() {
+        check(Freq::Weekly, 604800);
+    }
 }
 
 // Model a successful collector independently of recurrence evaluation.

@@ -4038,3 +4038,22 @@ fn ranked_seek_beyond_maximum_count_charges_only_surviving_additions() {
         assert_eq!(plan.next(far, 0), Ok(Next::Exhausted));
     }
 }
+
+#[test]
+fn ranked_weekly_inherits_seed_weekday_across_every_week_start() {
+    // Monday is the first supported date. With WKST=TU it is the
+    // last day in each period and the initial week is clipped to one day.
+    let seed = t("00010101T000017Z");
+    let third = t("00010115T000017Z");
+    let fourth = t("00010122T000017Z");
+    for wkst in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
+        let source =
+            format!("DTSTART:{seed}\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT=4\nEXDATE:{third}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile().unwrap();
+        let after = instant(third.unix_seconds() - 1);
+        assert_eq!(plan.next(after, 1), Err(Error::BudgetExceeded), "{wkst}");
+        assert_eq!(plan.next(after, 2), Ok(Next::At(fourth)), "{wkst}");
+        assert_eq!(plan.next(fourth, 0), Ok(Next::Exhausted), "{wkst}");
+    }
+}

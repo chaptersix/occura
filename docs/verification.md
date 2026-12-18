@@ -575,7 +575,7 @@ candidate generation and later visits are outside this check.
 **Ranked next through candidate generation**
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_next -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_next ranked_weekly -- --ignored
 ```
 
 [ranked_next_through_daily](../src/recurrence/query.rs) exercises the
@@ -589,6 +589,13 @@ at least four requires a second debit to return the fourth hit.
 
 The check supplies a plan, uses the two-entry set model and substitutes
 January 0001 date conversion with an assertion that each day is in range.
+The separate `ranked_next_weekly` harness checks the same assertions for
+WEEKLY with a Monday week start. The runner raises the unwind bound
+only for the seven-day product scan. The loop identifier depends on the
+pinned compiler. A stale identifier leaves the default bound too low
+and should trigger an unwinding failure. The native test
+`ranked_weekly_inherits_seed_weekday_across_every_week_start` checks all
+seven week starts, including a clipped initial week with WKST=TU.
 The [native regression](../tests/audit.rs) covers the same boundary via
 parsing and compilation for five fixed frequencies including WEEKLY,
 two seeds and five COUNT values. These cases leave arbitrary cursors,
