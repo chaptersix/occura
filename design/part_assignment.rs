@@ -16,6 +16,7 @@ mod rule {
             }
         }
     }
+    type Selector<T> = Vec<T>;
     include!("assign.rs");
     // Successful decoder stubs encode their arguments in the returned payload.
     #[derive(Clone, Copy, PartialEq)]

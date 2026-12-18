@@ -156,3 +156,21 @@ go get github.com/teambition/rrule-go@v1.8.2
 go run next.go
 python3 next.py
 ```
+
+## Compact immutable selectors
+
+Freezing the nine deduplicated selector vectors as boxed slices saves a
+capacity word each. The [allocation check](../design/results/compact-mem.csv)
+now enforces a combined simple UTC footprint under 512 bytes on this
+target. Schedule takes 312 bytes, Plan takes 144 and retained text takes
+51, totaling 507 bytes before allocator overhead. Finalizing nonempty
+lists can require a shrink allocation during parsing. The simple fixture
+still uses eight parse allocations and zero compile allocations.
+
+[Timing](../design/results/compact-time.csv) and
+[scale](../design/results/compact-scale.csv) runs yielded 70 ns UTC and
+210 ns New York daily medians. At a million mixed plans VmRSS and VmHWM
+fell to 563,952 KiB, saving 68.7 MiB. Sweeps took 114.8–152.5 ms
+(median 123.7 ms, previously 116.3 ms). All checksums matched.
+Mixed resident memory including longer inputs, zone names, process and
+allocator overhead still averages around 577 bytes per schedule.

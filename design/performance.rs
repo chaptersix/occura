@@ -49,6 +49,13 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
         let (a, b, l) = memory::snapshot();
         let value = black_box(f());
         let (end, bytes, live) = memory::snapshot();
+        if name == "parse_daily" {
+            let state = std::mem::size_of::<Schedule>()
+                + std::mem::size_of::<occura::recurrence::Plan>()
+                + live
+                - l;
+            assert!(state < 512, "simple schedule and plan use {state} bytes");
+        }
         if matches!(
             name,
             "next_ny_hourly"

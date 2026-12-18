@@ -521,7 +521,7 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
         Freq::Secondly
     };
     let mut r = RRule::plain_grid(freq, 1, 0);
-    r.seconds = alloc::vec![0, 2];
+    r.seconds = [0, 2].into();
     r.count = Some(count);
     let s = Schedule {
         start: Some(0),
@@ -805,10 +805,10 @@ fn offset_case<const LAST: bool>() {
     kani::assume((0..60).contains(&t));
     let work: usize = kani::any();
     let mut r = RRule::plain_grid(Freq::Minutely, 1, 0);
-    r.seconds = alloc::vec![0, 2];
+    r.seconds = [0, 2].into();
     r.count = Some(1);
     if LAST {
-        r.positions = alloc::vec![-1];
+        r.positions = [-1].into();
     }
     let s = Schedule {
         start: Some(2),

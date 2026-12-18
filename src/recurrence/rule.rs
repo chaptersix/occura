@@ -35,6 +35,8 @@ enum Part {
     WeekStart(i8),
 }
 
+type Selector<T> = alloc::boxed::Box<[T]>;
+
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
 #[derive(Debug, Clone)]
 #[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
@@ -45,15 +47,15 @@ pub struct RRule {
     pub(super) interval: u32,
     pub(super) count: Option<u32>,
     pub(super) until: Option<Until>,
-    months: Vec<i8>,
-    days: Vec<i8>,
-    weekdays: Vec<(i8, i8)>,
-    pub(super) hours: Vec<u8>,
-    pub(super) minutes: Vec<u8>,
-    pub(super) seconds: Vec<u8>,
-    year_days: Vec<i16>,
-    weeks: Vec<i8>,
-    pub(super) positions: Vec<i16>,
+    months: Selector<i8>,
+    days: Selector<i8>,
+    weekdays: Selector<(i8, i8)>,
+    pub(super) hours: Selector<u8>,
+    pub(super) minutes: Selector<u8>,
+    pub(super) seconds: Selector<u8>,
+    year_days: Selector<i16>,
+    weeks: Selector<i8>,
+    pub(super) positions: Selector<i16>,
     pub(super) wkst: i8,
 }
 
@@ -249,15 +251,15 @@ impl RRule {
             interval: 1,
             count: None,
             until: None,
-            months: Vec::new(),
-            days: Vec::new(),
-            weekdays: Vec::new(),
-            hours: Vec::new(),
-            minutes: Vec::new(),
-            seconds: Vec::new(),
-            weeks: Vec::new(),
-            year_days: Vec::new(),
-            positions: Vec::new(),
+            months: Vec::new().into(),
+            days: Vec::new().into(),
+            weekdays: Vec::new().into(),
+            hours: Vec::new().into(),
+            minutes: Vec::new().into(),
+            seconds: Vec::new().into(),
+            weeks: Vec::new().into(),
+            year_days: Vec::new().into(),
+            positions: Vec::new().into(),
             wkst: 0,
         };
         for p in parts {
@@ -266,15 +268,15 @@ impl RRule {
                 Part::Interval(n) => r.interval = n,
                 Part::Count(n) => r.count = Some(n),
                 Part::Until(t) => r.until = Some(t),
-                Part::Months(m) => r.months = m,
-                Part::MonthDays(d) => r.days = d,
-                Part::Weekdays(w) => r.weekdays = w,
-                Part::Hours(v) => r.hours = v,
-                Part::Minutes(v) => r.minutes = v,
-                Part::Seconds(v) => r.seconds = v,
-                Part::YearDays(v) => r.year_days = v,
-                Part::Weeks(v) => r.weeks = v,
-                Part::Positions(v) => r.positions = v,
+                Part::Months(m) => r.months = m.into(),
+                Part::MonthDays(d) => r.days = d.into(),
+                Part::Weekdays(w) => r.weekdays = w.into(),
+                Part::Hours(v) => r.hours = v.into(),
+                Part::Minutes(v) => r.minutes = v.into(),
+                Part::Seconds(v) => r.seconds = v.into(),
+                Part::YearDays(v) => r.year_days = v.into(),
+                Part::Weeks(v) => r.weeks = v.into(),
+                Part::Positions(v) => r.positions = v.into(),
                 Part::WeekStart(v) => r.wkst = v,
             }
         }
@@ -506,9 +508,9 @@ impl RRule {
             // RFC 5545 section 3.3.10 requires readers to ignore these.
             self.date_clocks_ignored =
                 !self.hours.is_empty() || !self.minutes.is_empty() || !self.seconds.is_empty();
-            self.hours.clear();
-            self.minutes.clear();
-            self.seconds.clear();
+            self.hours = Default::default();
+            self.minutes = Default::default();
+            self.seconds = Default::default();
             if !self.positions.is_empty() && self.plain() {
                 return Err(Error::Invalid("BYSETPOS without date selector"));
             }
@@ -769,15 +771,15 @@ impl RRule {
             interval,
             count: None,
             until: None,
-            months: Vec::new(),
-            days: Vec::new(),
-            weekdays: Vec::new(),
-            hours: Vec::new(),
-            minutes: Vec::new(),
-            seconds: Vec::new(),
-            weeks: Vec::new(),
-            year_days: Vec::new(),
-            positions: Vec::new(),
+            months: Vec::new().into(),
+            days: Vec::new().into(),
+            weekdays: Vec::new().into(),
+            hours: Vec::new().into(),
+            minutes: Vec::new().into(),
+            seconds: Vec::new().into(),
+            weeks: Vec::new().into(),
+            year_days: Vec::new().into(),
+            positions: Vec::new().into(),
             wkst,
         }
     }
@@ -927,13 +929,13 @@ fn month_intersection() {
     kani::assume((0..=12).contains(&m) && (-31..=31).contains(&p));
     kani::assume((-1..=6).contains(&w) && (-53..=53).contains(&n));
     if m != 0 {
-        r.months.push(m);
+        r.months = [m].into();
     }
     if p != 0 {
-        r.days.push(p);
+        r.days = [p].into();
     }
     if w >= 0 {
-        r.weekdays.push((n, w));
+        r.weekdays = [(n, w)].into();
     }
 
     let before = i16::from(d) - 1;
@@ -996,17 +998,17 @@ fn year_ordinal_scope() {
     let mut r = RRule::plain_grid(Yearly, 1, 0);
     let local: bool = kani::any();
     if local {
-        r.months.push(m as i8);
+        r.months = [m as i8].into();
     }
     let p: i16 = kani::any();
     kani::assume((-366..=366).contains(&p));
     if p != 0 {
-        r.year_days.push(p);
+        r.year_days = [p].into();
     }
     let n: i8 = kani::any();
     let w: i8 = kani::any();
     kani::assume((-53..=53).contains(&n) && (0..7).contains(&w));
-    r.weekdays.push((n, w));
+    r.weekdays = [(n, w)].into();
     let (before, after) = if local {
         (i64::from(d - 1), i64::from(len - d))
     } else {
@@ -1103,13 +1105,13 @@ fn numbered_week_selection_over_representatives() {
                 assert_eq!(rule.selects(b, b), hit);
             }
             // Month-day selection suppresses the inherited weekday.
-            rule.days.push(b.d as i8);
+            rule.days = [b.d as i8].into();
             rule.weeks[0] = backward as i8;
             assert!(rule.selects(anchor, b));
-            rule.days.clear();
-            rule.weekdays.push((0, (day % 7) as i8));
+            rule.days = Default::default();
+            rule.weekdays = [(0, (day % 7) as i8)].into();
             assert!(rule.selects(anchor, b));
-            rule.weekdays.clear();
+            rule.weekdays = Default::default();
         }
     }
 }
@@ -1120,12 +1122,14 @@ fn date_probe_equivalence() {
 
     // Preserve one nonmatching entry on a miss. Clearing the list would
     // change an explicit restriction into an omitted selector.
-    fn reduce<T: Copy + PartialEq>(list: &mut Vec<T>, keys: &[T]) {
+    fn reduce<T: Copy + PartialEq>(list: &mut Selector<T>, keys: &[T]) {
         if let Some(&first) = list.first() {
-            list.retain(|item| keys.contains(item));
-            if list.is_empty() {
-                list.push(first);
+            let mut kept = core::mem::take(list).into_vec();
+            kept.retain(|item| keys.contains(item));
+            if kept.is_empty() {
+                kept.push(first);
             }
+            *list = kept.into();
         }
     }
 
@@ -1191,15 +1195,15 @@ fn selector_tables_at_capacity() {
     );
     let r = RRule::parse(&text).unwrap();
     assert_eq!(r.source(), text);
-    assert!(r.months.into_iter().eq(1..=12));
-    assert!(r.days.into_iter().map(i16::from).eq(signed(31)));
-    assert!(r.year_days.into_iter().eq(signed(366)));
-    assert!(r.weeks.into_iter().map(i16::from).eq(signed(53)));
-    assert!(r.weekdays.into_iter().eq((0..7).map(|w| (0, w))));
-    assert!(r.hours.into_iter().eq(0..24));
-    assert!(r.minutes.into_iter().eq(0..60));
-    assert!(r.seconds.into_iter().eq(0..60));
-    assert!(r.positions.into_iter().eq(signed(366)));
+    assert!(r.months.iter().copied().eq(1..=12));
+    assert!(r.days.iter().copied().map(i16::from).eq(signed(31)));
+    assert!(r.year_days.iter().copied().eq(signed(366)));
+    assert!(r.weeks.iter().copied().map(i16::from).eq(signed(53)));
+    assert!(r.weekdays.iter().copied().eq((0..7).map(|w| (0, w))));
+    assert!(r.hours.iter().copied().eq(0..24));
+    assert!(r.minutes.iter().copied().eq(0..60));
+    assert!(r.seconds.iter().copied().eq(0..60));
+    assert!(r.positions.iter().copied().eq(signed(366)));
 
     // Ordinal weekdays cannot accompany BYWEEKNO.
     let mut weekdays = Vec::new();
@@ -1215,7 +1219,8 @@ fn selector_tables_at_capacity() {
     assert_eq!(r.source(), text);
     assert!(r
         .weekdays
-        .into_iter()
+        .iter()
+        .copied()
         .eq((-53..=53).flat_map(|n| (0..7).map(move |w| (n, w)))));
 }
 
@@ -1325,12 +1330,12 @@ fn weekday_name_dispatch() {
                         let rule = parsed.unwrap();
                         assert_eq!(rule.source(), text);
                         assert_eq!(rule.wkst, day as i8);
-                        assert_eq!(rule.weekdays, [(0, day as i8)]);
+                        assert_eq!(*rule.weekdays, [(0, day as i8)]);
                         for (prefix, rank) in [("+01", 1), ("-53", -53)] {
                             let value = alloc::format!("{prefix}{name}");
                             let rule =
                                 RRule::parse(&alloc::format!("FREQ=YEARLY;BYDAY={value}")).unwrap();
-                            assert_eq!(rule.weekdays, [(rank, day as i8)]);
+                            assert_eq!(*rule.weekdays, [(rank, day as i8)]);
                             assert!(matches!(
                                 RRule::parse(&alloc::format!("FREQ=YEARLY;WKST={value}")),
                                 Err(Error::Invalid(_))
@@ -1407,7 +1412,7 @@ fn yearly_field_assembly() {
                 macro_rules! check_list {
                     ($i:literal,$field:ident,$items:expr) => {
                         if has($i) {
-                            assert_eq!(r.$field, $items);
+                            assert_eq!(*r.$field, $items);
                         } else {
                             assert!(r.$field.is_empty());
                         }
@@ -1431,28 +1436,28 @@ fn yearly_field_assembly() {
 impl RRule {
     pub(super) fn dispatch_filters(&mut self, mask: u8) {
         if mask & 1 != 0 {
-            self.months = alloc::vec![1];
+            self.months = [1].into();
         }
         if mask & 2 != 0 {
-            self.days = alloc::vec![1];
+            self.days = [1].into();
         }
         if mask & 4 != 0 {
-            self.weekdays = alloc::vec![(0, 0)];
+            self.weekdays = [(0, 0)].into();
         }
         if mask & 8 != 0 {
-            self.year_days = alloc::vec![1];
+            self.year_days = [1].into();
         }
         if mask & 16 != 0 {
-            self.weeks = alloc::vec![1];
+            self.weeks = [1].into();
         }
         if mask & 32 != 0 {
-            self.hours = alloc::vec![0];
+            self.hours = [0].into();
         }
         if mask & 64 != 0 {
-            self.minutes = alloc::vec![0];
+            self.minutes = [0].into();
         }
         if mask & 128 != 0 {
-            self.seconds = alloc::vec![17];
+            self.seconds = [17].into();
         }
     }
 }

@@ -731,9 +731,9 @@ for COUNT and UNTIL is represented by supplying the wrapped payload.
 The [Kani harness](../design/part_assignment.rs) checks the extracted defaults
 for arbitrary source and frequency, then one arbitrary
 iteration of the extracted Rust assignment loop against a field-by-field
-postcondition for all 14 variants. It models vectors and source strings
+postcondition for all 14 variants. It models vectors, finalized selector slices and source strings
 as opaque 64-bit identities (zero for empty vectors) and Instants as
-signed seconds. Extraction,
+signed seconds. Vector-to-slice conversion preserves the payload by assumption. Extraction,
 representation and the translation between postconditions are trusted.
 The extracted frequency lookup must return the first frequency or the
 missing-FREQ error for every slice of zero to 14 symbolic parts, including

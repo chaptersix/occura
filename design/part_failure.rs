@@ -11,6 +11,7 @@ mod rule {
             Self(core::marker::PhantomData)
         }
     }
+    type Selector<T> = Vec<T>;
     include!("assign.rs");
 
     #[derive(PartialEq)]

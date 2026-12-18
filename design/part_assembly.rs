@@ -13,6 +13,7 @@ mod rule {
     enum Error {
         Invalid(&'static str),
     }
+    type Selector<T> = Vec<T>;
     include!("assign.rs");
 
     // Iteration preserves order and yields owned payloads as in Vec::into_iter.

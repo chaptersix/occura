@@ -1228,10 +1228,10 @@ fn product_presence() {
     let m: u8 = kani::any();
     let s: u8 = kani::any();
     kani::assume(h < 24 && m < 60 && s < 60);
-    r.hours.push(h);
-    r.minutes.push(m);
-    r.seconds.push(s);
-    r.positions.push(2);
+    r.hours = [h].into();
+    r.minutes = [m].into();
+    r.seconds = [s].into();
+    r.positions = [2].into();
     let period = Period {
         start: t,
         end: t + 1,
@@ -1316,9 +1316,9 @@ fn no_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
 fn product_block() {
     let mask = (kani::any::<u8>() & 7) as i8;
     let mut rule = RRule::plain_grid(Weekly, 1, mask);
-    rule.hours = Vec::from([0, 23]);
-    rule.minutes = Vec::from([1, 30, 59]);
-    rule.seconds = Vec::from([0, 7, 28, 59]);
+    rule.hours = [0, 23].into();
+    rule.minutes = [1, 30, 59].into();
+    rule.seconds = [0, 7, 28, 59].into();
     let p = Period {
         start: 0,
         end: 3 * DAY,

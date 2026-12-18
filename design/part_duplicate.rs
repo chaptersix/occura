@@ -9,6 +9,7 @@ mod rule {
     enum Error {
         Invalid(&'static str),
     }
+    type Selector<T> = Vec<T>;
     include!("assign.rs");
 
     fn tag(p: Part) -> u8 {
