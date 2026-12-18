@@ -27,24 +27,24 @@ The development branch adds an experimental RFC 5545 subset. The published
 ```rust
 # #[cfg(feature = "recurrence")]
 # {
-use occura::recurrence::{Schedule, Next, Limits};
+use occura::recurrence::{Instant, Next, RRule, Schedule};
 
-let schedule = Schedule::parse(
-    "DTSTART:20250131T090000Z\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3\r\n"
-)?;
+let jan = Instant::utc(2025, 1, 31, 9, 0, 0)?;
+let feb = Instant::utc(2025, 2, 28, 9, 0, 0)?;
+let rule = RRule::parse("FREQ=MONTHLY;BYDAY=-1FR;COUNT=3")?;
+let schedule = Schedule::from_rule(jan, rule)?;
+assert_eq!(schedule.next_after(jan)?, Next::At(feb));
+
 let plan = schedule.compile()?;
-let jan = "20250131T090000Z".parse()?;
-let feb = "20250228T090000Z".parse()?;
-assert_eq!(plan.next(jan, 100)?, Next::At(feb));
-assert!(plan.matches(feb, 100)?);
-assert_eq!(plan.between(jan..feb, Limits::default())?.items, [jan]);
+assert!(plan.contains(feb)?);
+assert_eq!(plan.window(jan..feb)?.items, [jan]);
 # }
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 The default recurrence feature requires an allocator. Use
 `--no-default-features` for just the Gregorian functions. Enable `iana`
-for an optional embedded timezone database. See [the engine contract](docs/engine.md)
+for an embedded timezone database and `std` for direct `SystemTime` queries. See [the engine contract](docs/engine.md)
 for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.

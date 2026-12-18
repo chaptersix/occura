@@ -2,6 +2,8 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 mod calendar;
+mod context;
+pub use context::{Context, Profile, ZoneDiff};
 #[cfg(all(kani, occura_small_set))]
 mod civil_oracle;
 #[cfg(all(kani, occura_small_set))]
@@ -171,6 +173,8 @@ impl Schedule {
 }
 
 mod query;
+mod query_time;
+pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
 mod zone;
 pub use query::{Limits, Next, Page, Plan};

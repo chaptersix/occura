@@ -140,3 +140,51 @@ instant and can succeed. If the requested interval ends at or before
 the period still costs work. If that work is unavailable, BudgetExceeded
 takes precedence. Explicit dates and DTSTART are resolved at compilation
 without a query cutoff.
+
+## Authoring and querying in Rust
+
+Use `Schedule::from_rule` with an `Instant::utc` anchor or
+`Schedule::from_local` with a `LocalDateTime`, unquoted zone ID and
+validated RRULE. For UTC, call methods directly on the schedule. For
+local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
+`Profile::LiteralClockV1` and optionally chain `with_gap` and
+`with_overlap`. These names version the resolution defaults only.
+The context exposes the zone snapshot, base profile, explicit overrides
+and effective policy. Keep those choices alongside the source. A custom
+override can depart from RFC behavior. Displaying a result in another
+zone leaves the scheduling zone unchanged.
+
+One-shot calls compile first. For repeated calls reuse `schedule.compile()`
+or `context.compile(&schedule)`. The methods `next_after`,
+`next_at_or_after`, `contains` and `window` use 100,000 work units and
+a page size of 100. The compiled plan's corresponding `_with` methods
+accept an explicit work budget or page limits. Resume a window with
+`resume_window`, the unchanged range, the returned cursor and limits.
+Defaults may return BudgetExceeded, including for dense zoned rules.
+
+### Fractional boundaries
+
+Use `QueryTime::from_unix(seconds, nanos)` with signed floor seconds and
+0 through 999,999,999 nanoseconds. The optional `std` feature accepts
+SystemTime directly. Conversion to Instant requires a whole second.
+Conversion to SystemTime checks platform range and precision by round trip.
+No operation reads the host clock.
+
+For whole-second occurrence k and precise boundary t, strict next requires
+k ≥ floor(t) + 1 and inclusive next requires k ≥ ceil(t). Apply ceil to
+both ends of a half-open range after checking original order. This also
+works before 1970. A fractional point cannot match, so contains returns
+false without visiting candidates. An end within the final second can
+include that second without constructing an out-of-domain Instant.
+
+### Comparing updates
+
+Call `context.compare_zone(&schedule, replacement, window, limits)`
+with a second immutable snapshot bearing the same name. The caller
+provides the replacement data. The bundled IANA feature contains one
+release. Each snapshot is compiled independently with identical policy
+and evaluated with the full supplied limits. A second page on either side
+returns InputLimit. Budget and resolution errors propagate. Otherwise the
+result contains sorted set differences by UTC instant, after exclusions.
+The comparison takes linear merge time and space in the page lengths.
+An existing plan continues to borrow its original snapshot.
