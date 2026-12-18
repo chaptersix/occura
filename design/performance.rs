@@ -1,5 +1,6 @@
 //! Single-threaded release benchmark. Run allocation counting separately
 //! so the timing binary can use the default allocator.
+mod native;
 use occura::recurrence::{Error, IanaZone, Instant, Limits, Next, Schedule, PRE_TRANSITION};
 use std::hint::black_box;
 #[cfg(not(feature = "allocation-counts"))]
@@ -69,6 +70,15 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "next_ny_spring"
                 | "next_daily"
                 | "matches_daily"
+                | "preview_gap"
+                | "preview_fold"
+                | "preview_unique"
+                | "resolve_fold"
+                | "abi_one"
+                | "abi_batch_16"
+                | "direct_16"
+                | "direct_one"
+                | "next_ny_minutely_spring"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -143,6 +153,60 @@ fn main() {
     bench("resume_8", resume);
 
     let zone = IanaZone::load("America/New_York").unwrap();
+    let request = native::Request {
+        after: after.unix_seconds(),
+        work: 4,
+    };
+    let requests = core::array::from_fn(|i| native::Request {
+        after: request.after + i as i64,
+        ..request
+    });
+    let direct = |q: native::Request| {
+        plan.next(Instant::from_unix(q.after).unwrap(), q.work as usize)
+            .unwrap()
+    };
+    let batch = native::call_batch(&plan, requests);
+    for (q, reply) in requests.into_iter().zip(batch) {
+        assert_eq!(native::call(&plan, q), reply);
+        assert_eq!(reply.code, 0);
+        assert_eq!(
+            direct(q),
+            Next::At(Instant::from_unix(reply.seconds).unwrap())
+        );
+    }
+    bench("direct_one", || direct(black_box(request)));
+    bench("abi_one", || {
+        native::call(black_box(&plan), black_box(request))
+    });
+    bench("direct_16", || black_box(requests).map(direct));
+    bench("abi_batch_16", || {
+        native::call_batch(black_box(&plan), black_box(requests))
+    });
+    for (name, label) in [
+        ("preview_gap", "20240310T023000"),
+        ("preview_fold", "20241103T013000"),
+        ("preview_unique", "20240311T023000"),
+    ] {
+        let local = label.parse().unwrap();
+        bench(name, || zone.as_zone().preview(black_box(local)).unwrap());
+    }
+    let fold = zone
+        .as_zone()
+        .preview("20241103T013000".parse().unwrap())
+        .unwrap();
+    bench("resolve_fold", || {
+        black_box(&fold)
+            .resolve(occura::recurrence::LITERAL_CLOCK)
+            .unwrap()
+    });
+    let dense =
+        Schedule::parse("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ=MINUTELY")
+            .unwrap();
+    let minutes = dense.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+    let before = tick("20240310T065959Z");
+    let transition = || black_box(&minutes).next(black_box(before), 3000);
+    assert_eq!(transition(), Ok(Next::At(tick("20240310T070000Z"))));
+    bench("next_ny_minutely_spring", transition);
     let local =
         Schedule::parse("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ=DAILY").unwrap();
     let zoned = local.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();

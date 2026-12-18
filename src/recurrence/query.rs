@@ -135,6 +135,9 @@ impl<'a> Plan<'a> {
         })
     }
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        self.successor(after.0 + 1, work)
+    }
+    pub(crate) fn successor(&self, lo: i64, work: usize) -> Result<Next, Error> {
         if self.schedule.rule.is_none() && self.extra.is_empty() {
             return Ok(Next::KnownEmpty);
         }
@@ -142,7 +145,6 @@ impl<'a> Plan<'a> {
         if let (Some(zone), Some(rule), Some(seed)) =
             (self.zone, &self.schedule.rule, self.schedule.start)
         {
-            let lo = after.0 + 1;
             if rule.until.is_none()
                 && rule.plain()
                 && self.extra.is_empty()
@@ -167,7 +169,7 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        let items = self.collect(after.0 + 1, END, 1, work)?;
+        let items = self.collect(lo, END, 1, work)?;
         Ok(items
             .point()
             .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
@@ -189,7 +191,7 @@ impl<'a> Plan<'a> {
         }
         self.page(last.0 + 1, window.end.0, limits)
     }
-    fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
+    pub(crate) fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
         if lo > hi || l.items == 0 {
             return Err(Error::Invalid("range or page size"));
         }
