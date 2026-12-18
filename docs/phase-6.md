@@ -108,3 +108,83 @@ between the two must neither drop nor repeat an instant.
   and different policy defaults. Record any assumptions that leak from
   RRULE before implementing the Phase 7 adapter. Keep the outstanding
   [verification obligations](conformance.md) visible throughout.
+
+## Implementation record
+
+The [engine contract](engine.md#authoring-and-querying-in-rust) describes
+the Rust preview API. The public Rust docs include executable examples
+for Zone::preview and Context. The optional std feature adds SystemTime
+interoperability. The default core still uses alloc without std.
+Context selects versioned local resolution defaults. Full external
+compatibility profiles require independent conformance work.
+
+The [reference suite](../design/reference.rs) checks 1,250 combinations
+of transition, label, provider and policy against independent segment
+inversion and explicit schedule evaluation. [Boundary tests](../tests/preview.rs)
+cover midnight rollover, paging through a fold and civil range failures.
+[Precise query tests](../tests/query_time.rs) use integer nanoseconds
+around 1970 to independently check strict and inclusive successors,
+membership and 441 half-open ranges. [Context tests](../tests/context.rs)
+compare synthetic v1 and v2 snapshots and exercise incomplete comparisons.
+The new Rust suites ran with America/New_York and Pacific/Apia as host
+zones. Preview comparisons also ran under UTC and Pacific/Auckland.
+
+Run the locked Rust suites from AGENTS.md, plus
+`cargo test --locked --all-features` and
+`cargo test --locked --no-default-features`.
+The [measurements](performance.md#phase-6-preview-and-native-call-costs)
+include the expensive minutely spring fallback. These are executable
+checks. The Rust conversions, preview metadata and ABI experiment have
+no new machine-checked correspondence proofs. See the ongoing
+[verification report](verification.md).
+
+### Native integration assessment
+
+The [Rust-only experiment](../design/native.rs) passes fixed-layout
+requests and replies by value. A private synchronous wrapper lends
+an opaque pointer to a shared plan. Its owner keeps the schedule and
+zone alive. A status accompanies each result, distinguishing an instant
+(including Unix zero), known empty, exhaustion, budget, range, gap,
+overlap and other failures. The test mixes statuses in one batch.
+The experiment catches unwinding panics at the call boundary. Abort
+builds and invalid pointers cannot be recovered this way.
+
+For a future binding, keep unsafe code outside the core. Prefer an
+owned immutable compiled representation before offering long-lived
+handles. A borrowed Rust plan cannot outlive its inputs. Use independent
+ownership per handle, explicit close, and a reference held through every
+in-flight call. Validate handle lifetime and buffer sizes. Define a
+versioned ABI with fixed-width fields, documented error numbers and
+caller-owned output storage. Give batches both per-item and overall
+limits. The experiment uses 16 independent per-item limits only.
+
+A Go client should be able to query with time.Time via signed Unix
+seconds and nanoseconds and receive a UTC result plus explicit status.
+Use separate civil fields and a named snapshot for local authoring.
+Go's time.Date can select an offset before Occura sees a gap or fold.
+A location name alone cannot authenticate the underlying rules.
+A Go wrapper would need cgo measurements on realistic workloads before
+choosing batch sizes. Test Linux, macOS and Windows target builds,
+architecture-specific alignment, static linking and shared-library
+distribution before committing to packaging. Keep generated headers,
+target artifacts and optional bindings separate from the Rust crate.
+
+### Phase 7 walkthrough
+
+Consider a five-field cron dialect with minute precision and explicit
+skip-gap and both-overlap defaults. Its parser owns the field grammar,
+weekday numbering, and day-of-month versus weekday combination rule.
+For `30 2 * * *` it supplies March 9, 2025 at 02:30 in New York to
+Zone::preview. The gap classification is identical to RRULE's. The
+dialect selects skip, so the next daily label is March 10 at 02:30.
+An explicit shift-forward override instead produces March 9 at 03:30.
+For `30 1 * * *`, November 2 yields 05:30Z and 06:30Z under both.
+A cursor at 05:30Z must retain the second hit.
+
+The reusable pieces are LocalDateTime, Zone, Preview, Policy and
+Resolution. The adapter must define its own versioned defaults,
+candidate generation, search bounds and error semantics. The current
+Context compiles Gregorian Schedule values and carries RRULE-specific
+profile names. Keep that layer separate from the resolver. Cron gains
+no implicit DTSTART, COUNT, UNTIL or BYSETPOS. No cron parser, Go
+binding, or stable external ABI ships with this work.

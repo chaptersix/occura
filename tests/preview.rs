@@ -97,3 +97,55 @@ fn new_york() -> Result<(), Error> {
     assert_eq!((a.local, b.local), (fall.requested(), fall.requested()));
     Ok(())
 }
+
+#[test]
+fn midnight_gap_projects_dates_and_resumes_fold_branches() -> Result<(), Error> {
+    let epoch = Instant::from_unix(0)?;
+    let fold = Instant::from_unix(3 * 86400)?;
+    let changes = [
+        Transition {
+            at: epoch,
+            offset: 3600,
+        },
+        Transition {
+            at: fold,
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Test", "v1", 0, &changes)?;
+    let midnight = LocalDateTime::new(1970, 1, 1, 0, 0, 0)?;
+    let p = zone.preview(midnight)?;
+    let back = Policy {
+        gap: Gap::ShiftBackward,
+        ..PRE_TRANSITION
+    };
+    let Resolution::One(hit) = p.resolve(back)? else {
+        panic!()
+    };
+    assert_eq!(hit.local.date(), (1969, 12, 31));
+    assert_eq!(hit.local.time(), (23, 0, 0));
+    let dates = Schedule::parse("DTSTART;VALUE=DATE:19700101\nRRULE:FREQ=DAILY;COUNT=4")?;
+    let plan = dates.compile_in(zone, LITERAL_CLOCK)?;
+    let first = Instant::from_unix(3 * 86400 - 3600)?;
+    let range = first..Instant::from_unix(3 * 86400 + 1)?;
+    let limits = Limits { items: 1, work: 8 };
+    let page = plan.window_with(range.clone(), limits)?;
+    assert_eq!(page.items, [first]);
+    assert_eq!(plan.next_after(first)?, Next::At(fold));
+    assert_eq!(
+        plan.resume_window(range, page.more.unwrap(), limits)?.items,
+        [fold]
+    );
+    Ok(())
+}
+
+#[test]
+fn end_of_era_rejects_out_of_range_images() -> Result<(), Error> {
+    let zone = Zone::new("West", "v1", -3600, &[])?;
+    let end = LocalDateTime::new(9999, 12, 31, 23, 59, 59)?;
+    assert_eq!(
+        zone.preview(end)?.resolve(PRE_TRANSITION),
+        Err(Error::OutOfRange)
+    );
+    Ok(())
+}
