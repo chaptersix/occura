@@ -76,7 +76,8 @@ See the [RFC 5545 cases](rfc5545.md) for the verified DST correction and rule bo
 5. Benchmark CPU and memory for millions of independent schedules. Seek directly
    from distant starts where possible. Establish reference equivalence before
    adopting optimized search, compilation or caching.
-6. Assess C ABI, Go integration, packaging and overhead. Isolate versioned
+6. Prioritize the [timezone and DST API](phase-6.md) in Rust, then assess
+   C ABI, Go integration, packaging and overhead. Isolate versioned
    Temporal compatibility from persistence, orchestration and execution.
 7. Explore JSCalendar, RFC 7529, cron, repeating intervals, OnCalendar and
    vendor formats after licensing review. Allow independent date selectors,

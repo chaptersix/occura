@@ -12,6 +12,7 @@ include = ["src/**", "tests/**", "README.md", "LICENSE", "docs/*.md", "formal/*.
 [features]
 default = ["recurrence"]
 recurrence = []
+std = ["recurrence"]
 iana = ["recurrence", "dep:jiff", "dep:jiff-tzdb"]
 
 [dependencies]

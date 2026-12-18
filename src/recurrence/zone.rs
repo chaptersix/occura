@@ -175,6 +175,22 @@ impl<'a> Zone<'a> {
             max,
         })
     }
+    pub(super) fn overlap_transition(self, earlier: i64, later: i64) -> Result<Instant, Error> {
+        #[cfg(feature = "iana")]
+        if let Some(zone) = self.iana {
+            let start = jiff::Timestamp::from_second(Instant(earlier).unix_seconds())
+                .map_err(|_| Error::OutOfRange)?;
+            let change = zone.zone.following(start).next().ok_or(Error::OutOfRange)?;
+            let at = Instant::from_unix(change.timestamp().as_second())?;
+            return (at.0 <= later).then_some(at).ok_or(Error::OutOfRange);
+        }
+        let i = self.changes.partition_point(|t| t.at.0 <= earlier);
+        self.changes
+            .get(i)
+            .filter(|t| t.at.0 <= later)
+            .map(|t| t.at)
+            .ok_or(Error::OutOfRange)
+    }
     pub fn version(&self) -> &str {
         self.version
     }
@@ -207,7 +223,7 @@ impl<'a> Zone<'a> {
         }
         Some(i64::from(zone.to_offset(start).seconds()))
     }
-    fn mapping(self, local: i64) -> Result<Mapping, Error> {
+    pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
         if let Some(zone) = self.iana {
             return zone.mapping(local);
@@ -227,7 +243,7 @@ impl<'a> Zone<'a> {
         Ok(mapping)
     }
 }
-fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
+pub(super) fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
     policy.resolve(mapping).map_err(|err| match err {
         resolution::Error::MissingTime => Error::MissingTime,
         resolution::Error::RepeatedTime => Error::RepeatedTime,

@@ -17,7 +17,7 @@ const EPOCH: i64 = jan(1970) * DAY;
 
 // Called after validating the month. Each iteration adds exactly one
 // preceding month, with at most eleven lookups for December.
-fn days_before_month(y: i32, m: u8) -> i64 {
+pub(super) fn days_before_month(y: i32, m: u8) -> i64 {
     let mut sum = 0;
     let mut i = 1;
     while i < m {
@@ -160,7 +160,14 @@ fn parse_basic(bytes: [u8; 15]) -> LocalResult {
 }
 
 // Inputs come from a validated date and time. Both offsets count whole days.
-fn civil_tick(january: i64, preceding: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+pub(super) fn civil_tick(
+    january: i64,
+    preceding: i64,
+    day: i64,
+    hour: i64,
+    minute: i64,
+    second: i64,
+) -> i64 {
     let days = january + preceding + day - 1;
     days * DAY + hour * 3600 + minute * 60 + second
 }

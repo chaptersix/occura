@@ -242,3 +242,43 @@ transitions, counted rules with skipping or rejecting policies,
 explicit exceptions, filtered calendars and paged scans can still
 visit large prefixes. Bound work per call and handle BudgetExceeded.
 Near-transition subdaily latency remains a priority for future work.
+
+## Phase 6 preview and native call costs
+
+Use the same performance and allocation commands above. The
+[Phase 6 timings](../design/results/phase6-time.csv) and
+[allocator results](../design/results/phase6-mem.csv) include zone
+classification and policy application separately. Each row below had
+zero allocation requests on this Linux x86-64 run.
+
+| Operation | Median | p99 |
+|---|---:|---:|
+| UTC daily next | 70 ns | 81 ns |
+| New York daily next | 210 ns | 231 ns |
+| New York daily next across spring change | 550 ns | 932 ns |
+| New York minutely next in January | 210 ns | 231 ns |
+| New York minutely next at spring change | 273.81 µs | 533.75 µs |
+| Preview an ordinary New York reading | 110 ns | 121 ns |
+| Preview a gap | 210 ns | 311 ns |
+| Preview an overlap | 220 ns | 261 ns |
+| Resolve a prepared overlap with both branches | 30 ns | 40 ns |
+| Direct Rust UTC next with Unix input | 70 ns | 81 ns |
+| Scoped C ABI UTC next | 70 ns | 100 ns |
+| Direct Rust loop of 16 UTC queries | 811 ns | 1,322 ns |
+| Scoped C ABI batch of 16 UTC queries | 781 ns | 832 ns |
+
+The transition cursor is 2024-03-10 06:59:59Z in New York. Near the
+jump, the stable-offset shortcut declines and the engine visits a
+conservative range of local periods. This misses the 1 µs target by a
+wide margin. A future optimization must account for two offsets,
+collisions, the first eligible instant, exact logical work and policy
+errors. Keep this case in every timing run. Common state still occupies
+507 bytes on this target and the monthly last-weekday median was 2.00 µs.
+
+The [native prototype](../design/native.rs) times Rust calling a private
+non-inlined C ABI function in the same executable. The batch numbers
+are total time for 16 inputs against one borrowed plan. Different return
+layouts, timer overhead and compiler choices limit the comparison.
+There is no evidence here of a throughput improvement from batching.
+No cgo call, language runtime switch, foreign allocator, shared library
+loading, handle lookup or cross-thread contention is included.
