@@ -49,6 +49,12 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
         let (a, b, l) = memory::snapshot();
         let value = black_box(f());
         let (end, bytes, live) = memory::snapshot();
+        if matches!(
+            name,
+            "next_ny_daily" | "next_ny_spring" | "next_daily" | "matches_daily"
+        ) {
+            assert_eq!(end - a, 0, "{name} allocated");
+        }
         println!(
             "{name},{},{},{},{}",
             end - a,
@@ -130,6 +136,18 @@ fn main() {
     let ordinary = || black_box(&zoned).next(black_box(after), 4);
     assert_eq!(ordinary(), Ok(Next::At(tick("20500101T140000Z"))));
     bench("next_ny_daily", ordinary);
+
+    for (freq, name, expected) in [
+        ("HOURLY", "next_ny_hourly", "20500101T100000Z"),
+        ("MINUTELY", "next_ny_minutely", "20500101T090100Z"),
+    ] {
+        let source = format!("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ={freq}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+        let call = || black_box(&plan).next(black_box(after), 3000);
+        assert_eq!(call(), Ok(Next::At(tick(expected))));
+        bench(name, call);
+    }
 
     let monthly = Schedule::parse(
         "DTSTART:19900131T090000Z\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",

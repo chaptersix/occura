@@ -32,3 +32,36 @@ A UTC daily weekday filter with COUNT takes 35.5 µs after one year and
 The current work contract counts even earlier periods that produce no
 returned hit. Any shortcut must preserve budget failures at the same
 threshold and count excluded dates before removing them.
+
+## Plain fixed periods and point retention
+
+[Timings](../design/results/plain-time.csv) and
+[allocations](../design/results/plain-mem.csv) on the baseline host.
+New York uses tzdb 2026f and PRE_TRANSITION. Spring crosses the March 2024
+offset change at 09:00 local. The ordinary query is in January 2050.
+
+| Operation | Baseline median | Updated median | Updated p99 | Allocations before → after |
+|---|---:|---:|---:|---:|
+| UTC daily next | 200 ns | 70 ns | 81 ns | 2 → 0 |
+| New York daily next | 631 ns | 311 ns | 351 ns | 4 → 0 |
+| New York spring next | 831 ns | 410 ns | 431 ns | 5 → 0 |
+| UTC daily between, eight hits | 1,032 ns | 300 ns | 330 ns | 11 → 2 |
+
+The [grid](../src/recurrence/period.rs) generates an unfiltered fixed
+period's one nominal label directly in constant space and time.
+[Ranked.singleton](../formal/Ranked.lean) covers in-domain labels.
+The final clipped week can have no label. Its period debit still applies.
+The optimization uses local coordinates before the same resolution and
+COUNT logic. It retains the original conservative IANA offset bounds.
+[PointMinimum](../formal/PointMinimum.lean) proves the scalar accumulator
+agrees with a one-entry collector for any input order and exclusions.
+Point retention uses constant space. Filtered products can still allocate.
+The allocation benchmark asserts zero allocations on the daily next
+and matches cases. Timing results describe these fixtures on one VM.
+
+A [follow-up run](../design/results/subdaily-time.csv) added hourly
+and minutely New York rules. With a solver running on another core,
+their medians were 4.31 µs and 254.53 µs. Both had zero allocations.
+The conservative ±24-hour envelope makes the number of visits grow
+as the interval shrinks. These measurements motivate a separate
+optimization that preserves the existing logical debit count.

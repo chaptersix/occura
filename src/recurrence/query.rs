@@ -41,6 +41,39 @@ pub struct Page {
     pub more: Option<Instant>,
 }
 
+// Point queries retain just the minimum, even if a later local label
+// projects to an earlier instant. Pages need the entire ordered prefix.
+#[cfg_attr(kani, derive(PartialEq))]
+enum Retained {
+    Point(Option<i64>),
+    Page(BTreeSet<i64>),
+}
+
+impl Retained {
+    fn insert(&mut self, t: i64, cap: usize) {
+        match self {
+            Self::Point(first) => *first = Some(first.map_or(t, |x| x.min(t))),
+            Self::Page(set) => {
+                set.insert(t);
+                if set.len() > cap {
+                    set.pop_last();
+                }
+            }
+        }
+    }
+    fn cutoff(&self, cap: usize, stop: i64) -> i64 {
+        match self {
+            Self::Point(Some(t)) => stop.min(*t),
+            Self::Page(set) if set.len() == cap => stop.min(*set.last().unwrap()),
+            _ => stop,
+        }
+    }
+    fn point(self) -> Option<i64> {
+        let Self::Point(t) = self else { unreachable!() };
+        t
+    }
+}
+
 /// Immutable validated query state. Explicit additions and exceptions are
 /// resolved once. Rule candidates are generated on demand.
 #[derive(Debug)]
@@ -107,11 +140,11 @@ impl<'a> Plan<'a> {
         }
         let items = self.collect(after.0 + 1, END, 1, work)?;
         Ok(items
-            .first()
-            .map_or(Next::Exhausted, |t| Next::At(Instant(*t))))
+            .point()
+            .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
     }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
-        Ok(!self.collect(t.0, t.0 + 1, 1, work)?.is_empty())
+        Ok(self.collect(t.0, t.0 + 1, 1, work)?.point().is_some())
     }
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
@@ -134,7 +167,9 @@ impl<'a> Plan<'a> {
         if l.items > 65536 {
             return Err(Error::InputLimit);
         }
-        let mut ts = self.collect(lo, hi, l.items + 1, l.work)?;
+        let Retained::Page(mut ts) = self.collect(lo, hi, l.items + 1, l.work)? else {
+            unreachable!()
+        };
         let more = if ts.len() > l.items {
             ts.pop_last();
             ts.last().copied().map(Instant)
@@ -146,14 +181,12 @@ impl<'a> Plan<'a> {
             more,
         })
     }
-    fn collect(
-        &self,
-        lo: i64,
-        hi: i64,
-        cap: usize,
-        mut work: usize,
-    ) -> Result<BTreeSet<i64>, Error> {
-        let mut out = BTreeSet::new();
+    fn collect(&self, lo: i64, hi: i64, cap: usize, mut work: usize) -> Result<Retained, Error> {
+        let mut out = if cap == 1 {
+            Retained::Point(None)
+        } else {
+            Retained::Page(BTreeSet::new())
+        };
         if lo >= hi {
             return Ok(out);
         }
@@ -163,7 +196,7 @@ impl<'a> Plan<'a> {
         };
         for &t in self.extra.range(lo..hi).take(cap) {
             charge()?;
-            out.insert(t);
+            out.insert(t, cap);
         }
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
@@ -177,9 +210,10 @@ impl<'a> Plan<'a> {
             return Ok(out);
         }
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
-        let anchor = date(seed / DAY);
         let grid = Grid::new(rule, seed);
-        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        let plain = rule.plain() && grid.fixed();
+        let anchor = (!plain).then(|| date(seed / DAY));
+        let ranked = self.zone.is_none() && plain;
         let mut index = if ranked {
             grid.first_grid_hit(seed, lo)
         } else if rule.count.is_some() {
@@ -189,23 +223,21 @@ impl<'a> Plan<'a> {
         };
         let mut used = if ranked { index } else { 0 };
         let limit = rule.count.map_or(i64::MAX, i64::from);
-        let cutoff = |out: &BTreeSet<i64>| {
-            if out.len() == cap {
-                stop.min(*out.last().unwrap())
-            } else {
-                stop
-            }
-        };
+        let cutoff = |out: &Retained| out.cutoff(cap, stop);
         'periods: while let Some(period) = grid.period(index) {
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
             index += 1;
             charge()?;
-            let Some(product) = rule.product(seed, anchor, period) else {
-                continue;
+            let (single, product) = match anchor {
+                None => (grid.plain_tick(seed, index - 1), None),
+                Some(a) => (None, rule.product(seed, a, period)),
             };
-            for (i, local) in product.iter().enumerate() {
+            let candidates = single
+                .into_iter()
+                .chain(product.iter().flat_map(|p| p.iter()));
+            for (i, local) in candidates.enumerate() {
                 let upper = cutoff(&out);
                 if local >= local_stop || used >= limit || local - max >= upper {
                     break 'periods;
@@ -224,10 +256,7 @@ impl<'a> Plan<'a> {
                 }
                 for t in candidate.hits.into_iter().flatten() {
                     if t >= lo && t < stop && !self.removed.contains(&t) {
-                        out.insert(t);
-                        if out.len() > cap {
-                            out.pop_last();
-                        }
+                        out.insert(t, cap);
                     }
                 }
             }
@@ -258,13 +287,7 @@ mod contracts {
     }
 
     impl<'a> Plan<'a> {
-        fn record(
-            &self,
-            lo: i64,
-            hi: i64,
-            cap: usize,
-            work: usize,
-        ) -> Result<BTreeSet<i64>, Error> {
+        fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
             let previous = LO.load(Relaxed);
             assert!(previous == -1);
             LO.store(lo, Relaxed);
@@ -948,18 +971,12 @@ mod page_conversion {
     use super::*;
 
     impl Plan<'_> {
-        fn supplied_hits(
-            &self,
-            lo: i64,
-            hi: i64,
-            cap: usize,
-            _: usize,
-        ) -> Result<BTreeSet<i64>, Error> {
+        fn supplied_hits(&self, lo: i64, hi: i64, cap: usize, _: usize) -> Result<Retained, Error> {
             assert!(cap >= 2 && self.extra.len() <= cap);
             if let Some(first) = self.extra.first() {
                 assert!(lo <= *first && *self.extra.last().unwrap() < hi);
             }
-            Ok(self.extra.clone())
+            Ok(Retained::Page(self.extra.clone()))
         }
     }
 
@@ -1034,7 +1051,7 @@ mod point_conversion {
             hi: i64,
             cap: usize,
             work: usize,
-        ) -> Result<BTreeSet<i64>, Error> {
+        ) -> Result<Retained, Error> {
             let previous = LOWER.swap(lo, Relaxed);
             assert!(previous == -1 && cap == 1);
             UPPER.store(hi, Relaxed);
@@ -1051,7 +1068,7 @@ mod point_conversion {
                     hits.insert(n - 1);
                 }
             }
-            Ok(hits)
+            Ok(Retained::Point(hits.first().copied()))
         }
     }
 

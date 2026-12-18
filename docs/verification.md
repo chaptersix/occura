@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 79 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 80 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-704 core theorems, 921 generated theorems and their dependencies through
+706 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -579,7 +579,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_next ra
 ```
 
 [ranked_next_through_daily](../src/recurrence/query.rs) exercises the
-production UTC grid, product, collector and strict next for plain SECONDLY
+production UTC grid, plain candidate calculation, collector and strict next for plain SECONDLY
 through DAILY at interval one. The seed is second 17 of day zero and
 the cursor is one second before the third nominal hit. COUNT ranges from
 1 through 2147483647, work spans usize and EXDATE may remove the third
@@ -590,10 +590,8 @@ at least four requires a second debit to return the fourth hit.
 The check supplies a plan, uses the two-entry set model and substitutes
 January 0001 date conversion with an assertion that each day is in range.
 The separate `ranked_next_weekly` harness checks the same assertions for
-WEEKLY with a Monday week start. The runner raises the unwind bound
-only for the seven-day product scan. The loop identifier depends on the
-pinned compiler. A stale identifier leaves the default bound too low
-and should trigger an unwinding failure. The native test
+WEEKLY with a Monday week start. Plain fixed periods use the seed plus
+the period index times the stride, with no date scan. The native test
 `ranked_weekly_inherits_seed_weekday_across_every_week_start` checks all
 seven week starts, including a clipped initial week with WKST=TU.
 The [native regression](../tests/audit.rs) covers the same boundary via
@@ -606,8 +604,8 @@ period lookup, collector and strict next together for plain UTC SECONDLY
 rules with interval one, valid COUNT and up to one EXDATE. There are no
 additions. The runner extracts the grid definitions directly from
 `period.rs` on each run. Calls to calendar-month or week helpers fail
-the check. The harness supplies a plain rule and one candidate at each
-period start. It bypasses date conversion, parsing and compilation.
+the check. The harness supplies a plain rule. Grid::plain_tick computes each
+candidate. It bypasses date conversion, parsing and compilation.
 
 The oracle intersects [seed, seed + COUNT) with the civil domain and
 the strict cursor suffix, then removes the excluded second. Each
@@ -634,9 +632,9 @@ only at the first missing second. The oracle charges one unit for the
 addition and one for the label exactly when included. Six witnesses
 exercise rejection, budget precedence, a surviving later image and
 a transition behind the cursor. The harness supplies the compiled plan
-and singleton product. CaDiCaL checks an unwind bound of three with
+and uses Grid::plain_tick. CaDiCaL checks an unwind bound of three with
 unwinding assertions enabled. The [parsed test](../tests/audit.rs) exercises
-all 25 pairs with the production product and a distant seed. The link
+all 25 pairs with production candidate generation and a distant seed. The link
 to `Seek.civil_policy` is a manual translation of this restricted case.
 
 The five supplied-grid checks trust their period streams. All seven
@@ -1131,8 +1129,8 @@ missing label, COUNT two or three, exclusions of each of the two possible
 instants, first or resumed page and work budget.
 It constructs a floating schedule and calls Rust `compile_in` with local
 EXDATE labels. Either label can remove the shared instant. Kani checks
-the exact compiled sets and runs the Rust grid and collector with modeled singleton
-products and collections.
+the exact compiled sets and runs the Rust grid and collector with direct
+candidate calculation and modeled collections.
 The expected answers are transcribed manually
 from the model. The [native regression](../tests/audit.rs) also parses
 TZID inputs and checks strict successor and membership at five jump sizes.
@@ -1160,7 +1158,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani daily_gap_skip
 The [Rust check](../design/collector.rs) fixes the transition at the start
 of civil day three and varies d, k, COUNT one or two, the operation and
 the work budget. It uses the daily grid, collector and zone code with the
-same modeled singleton product and collections as the overlap check.
+same direct candidate calculation and modeled collections as the overlap check.
 It starts from a prebuilt plan. The Lean and Rust assertions are paired
 manually. [Native tests](../tests/audit.rs) cover parsed TZID schedules,
 the first and last missing seconds and interior values, with `next`
@@ -1191,7 +1189,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani daily_fold_pai
 The [standalone harness](../design/collector.rs) uses the production grid,
 zone and query methods with a prebuilt floating plan and a transition at
 the start of civil day two. It varies the offset, clock, count, query
-mode and work budget. It supplies a singleton product at the inherited
+mode and work budget. It calculates the plain candidate at the inherited
 time of day and models the ordered set and output vector with two entries.
 The mapping to the proof is manual. [Native tests](../tests/audit.rs)
 start from parsed TZID schedules, use real collections and check the
@@ -1376,7 +1374,7 @@ returns only the later addition with no cursor at any legal retry size.
 Coverage checks require adjacent ticks and a maximum-size retry at the
 last representable exclusive endpoint.
 It includes the production grid and query methods, starts with an
-assembled plan and supplies a singleton product for each full second.
+assembled plan and computes the candidate with Grid::plain_tick.
 The two-entry set and output vector are modeled. The mapping to the Lean
 formula is manual. [Native tests](../tests/audit.rs) exercise the parser,
 actual product, collections and compilation for all five frequencies,

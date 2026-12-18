@@ -470,3 +470,46 @@ fn counted_grid_seek_respects_exact_edges_and_exclusions() {
     assert_eq!(p.next(last, 0), Ok(Next::Exhausted));
     assert_eq!(p.matches(t("20250201T090021Z"), 0), Ok(false));
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn plain_grid_matches_explicit_clock_through_zone_transitions() {
+    for (name, local, start) in [
+        ("America/New_York", "20240309T023000", "20240310T065900Z"),
+        ("America/New_York", "20241102T013000", "20241103T052900Z"),
+        ("Australia/Lord_Howe", "20241005T021500", "20241005T152900Z"),
+        ("Pacific/Apia", "20111229T120000", "20111230T095900Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        let at = t(start);
+        let end = Instant::from_unix(at.unix_seconds() + 10 * 86400).unwrap();
+        for freq in ["MINUTELY", "HOURLY", "DAILY", "WEEKLY"] {
+            let source =
+                format!("DTSTART;TZID={name}:{local}\nRRULE:FREQ={freq};COUNT=5000;WKST=SU");
+            let direct = Schedule::parse(&source).unwrap();
+            // Explicit second zero reproduces the inherited clock using
+            // the generic product, including for skipped or repeated labels.
+            let generic = Schedule::parse(&format!("{source};BYSECOND=0")).unwrap();
+            for policy in [
+                PRE_TRANSITION,
+                LITERAL_CLOCK,
+                Policy {
+                    gap: Gap::Error,
+                    overlap: Overlap::Error,
+                },
+            ] {
+                let a = direct.compile_in(zone.as_zone(), policy).unwrap();
+                let b = generic.compile_in(zone.as_zone(), policy).unwrap();
+                for work in [0, 1, 2, 3, 25, 5000] {
+                    assert_eq!(a.next(at, work), b.next(at, work), "{source} {work}");
+                    let limits = Limits { items: 2, work };
+                    assert_eq!(
+                        a.between(at..end, limits),
+                        b.between(at..end, limits),
+                        "{source} {work}"
+                    );
+                }
+            }
+        }
+    }
+}

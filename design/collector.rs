@@ -125,6 +125,9 @@ mod period {
         pub fn fixed(&self) -> bool {
             false
         }
+        pub fn plain_tick(&self, _: i64, _: i64) -> Option<i64> {
+            unreachable!()
+        }
         pub fn first_grid_hit(&self, _: i64, _: i64) -> i64 {
             unreachable!()
         }

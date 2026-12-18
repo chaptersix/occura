@@ -93,6 +93,13 @@ impl Grid {
     pub fn fixed(&self) -> bool {
         !self.months
     }
+
+    // With no selectors the seed's position in the aligned period
+    // repeats, including in weeks whose unclipped origin is negative.
+    pub fn plain_tick(&self, seed: i64, index: i64) -> Option<i64> {
+        let tick = seed + index * self.stride;
+        (tick < END).then_some(tick)
+    }
 }
 
 #[derive(Clone, Copy)]

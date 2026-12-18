@@ -740,6 +740,7 @@ fn check_proofs() {
         "Relevance",
         "Page",
         "Collector",
+        "PointMinimum",
         "Query",
         "Horizon",
         "Window",
@@ -830,7 +831,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1625);
+    assert!(expected.len() >= 1627);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
