@@ -368,6 +368,32 @@ impl RRule {
     pub(super) fn week(&self, d: i64) -> i64 {
         week_start(self.wkst, d)
     }
+
+    // Bit i indicates that period i of the repeating seven-period
+    // pattern has a candidate. DAILY forbids ordinal weekdays.
+    pub(super) fn weekday_cycle(&self, seed_day: i64) -> Option<u8> {
+        if self.freq != Daily
+            || self.weekdays.is_empty()
+            || !self.months.is_empty()
+            || !self.days.is_empty()
+            || !self.year_days.is_empty()
+            || !self.weeks.is_empty()
+            || !self.hours.is_empty()
+            || !self.minutes.is_empty()
+            || !self.seconds.is_empty()
+            || !self.positions.is_empty()
+        {
+            return None;
+        }
+        let mut mask = 0;
+        for i in 0..7 {
+            let day = (seed_day + i * i64::from(self.interval)) % 7;
+            if self.weekdays.contains(&(0, day as i8)) {
+                mask |= 1 << i;
+            }
+        }
+        (mask != 0).then_some(mask)
+    }
 }
 
 fn week_start(wkst: i8, day: i64) -> i64 {

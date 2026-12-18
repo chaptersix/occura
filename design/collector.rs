@@ -95,6 +95,9 @@ struct Rule {
     ticks: [i64; 3],
 }
 impl Rule {
+    fn weekday_cycle(&self, _: i64) -> Option<u8> {
+        None
+    }
     fn plain(&self) -> bool {
         cfg!(collector_ranked_model)
     }

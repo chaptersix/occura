@@ -1,0 +1,17 @@
+case,p50_ns,p95_ns,p99_ns,max_ns
+clock,20,30,31,60
+parse_daily,380,381,401,31097
+compile_daily,41,50,51,60
+next_daily,70,80,81,120
+matches_daily,70,90,120,50246
+between_8,310,331,341,441
+resume_8,310,330,331,12659
+next_ny_spring,521,551,571,15653
+next_ny_daily,200,221,231,17346
+next_ny_hourly,201,211,221,12449
+next_ny_minutely,200,230,231,241
+next_ny_secondly,200,230,231,280
+next_last_weekday,2033,2043,2053,36725
+count_1y,130,131,131,211
+count_60y,180,181,181,12800
+sparse_budget_128,7962,8083,19349,81181

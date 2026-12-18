@@ -4057,3 +4057,48 @@ fn ranked_weekly_inherits_seed_weekday_across_every_week_start() {
         assert_eq!(plan.next(fourth, 0), Ok(Next::Exhausted), "{wkst}");
     }
 }
+
+#[test]
+fn counted_weekday_cycles_match_generic_at_every_debit() {
+    let start = t("20240101T012317Z"); // Monday
+    let at = |days: i64| instant(start.unix_seconds() + days * 86400);
+    for interval in [1, 2, 7, 13] {
+        for days in ["MO", "MO,FR,SU", "MO,TU,WE,TH,FR"] {
+            for count in [1, 5, 6, 11, 30] {
+                let rule = format!("DTSTART:{start}\nRRULE:FREQ=DAILY;INTERVAL={interval};BYDAY={days};COUNT={count}");
+                let dates = format!(
+                    "\nRDATE:{},{}\nEXDATE:{},{}",
+                    at(22 * interval),
+                    at(24 * interval),
+                    start,
+                    at(21 * interval)
+                );
+                let a = Schedule::parse(&format!("{rule}{dates}")).unwrap();
+                let b = Schedule::parse(&format!("{rule};BYSECOND=17{dates}")).unwrap();
+                let fast = a.compile().unwrap();
+                let slow = b.compile().unwrap();
+                let lo = at(21 * interval);
+                let window = lo..at(30 * interval);
+                for work in 0..=33 {
+                    let limits = Limits { items: 1, work };
+                    assert_eq!(fast.next(lo, work), slow.next(lo, work), "{rule} {work}");
+                    assert_eq!(
+                        fast.matches(lo, work),
+                        slow.matches(lo, work),
+                        "{rule} {work}"
+                    );
+                    assert_eq!(
+                        fast.between(window.clone(), limits),
+                        slow.between(window.clone(), limits),
+                        "{rule} {work}"
+                    );
+                    assert_eq!(
+                        fast.resume(window.clone(), at(22 * interval), limits),
+                        slow.resume(window.clone(), at(22 * interval), limits),
+                        "{rule} {work}"
+                    );
+                }
+            }
+        }
+    }
+}

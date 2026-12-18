@@ -88,3 +88,31 @@ scope](verification.md#dense-iana-successor). Near transitions the
 engine pays for the extra check and then scans. Spring daily median
 rose from 410 to 501 ns in these runs, still below the 831 ns baseline.
 Subdaily transition windows and counted rules can still be expensive.
+
+## Counted daily weekday rules
+
+[Timings](../design/results/weekday-time.csv) and
+[allocations](../design/results/weekday-mem.csv) on the same VM.
+UTC weekday next after a year took 130 ns median and 131 ns p99.
+After sixty years it took 180 ns median and 181 ns p99. Neither
+allocated. For positive hit density the engine skips whole cycles
+in constant space. Before reaching the lower bound or exhausting COUNT
+it scans at most seven remaining periods. Further work depends on the
+window, exclusions and result limit. The logical budget still includes
+the prefix. See [verification](verification.md) for the assumptions.
+
+## One million independent schedules
+
+Run `cargo bench --locked --manifest-path design/Cargo.toml --bench scale`.
+Set OCCURA_SCHEDULES to change the population. The [driver](../design/scale.rs)
+uses distinct starts in 1990, split evenly between UTC daily, counted UTC
+weekly, New York minutely and New York daily. One zone is shared.
+Building sources and parsing took 1,997 ms and compiling took 485 ms.
+Linux VmRSS and VmHWM after compilation were both 634,292 KiB, about
+650 resident bytes per entry including process overhead and allocator
+slack. This exceeds the provisional 512-byte target for simple state.
+The [five sweeps](../design/results/million.csv) took 115.5–119.0 ms each
+on one thread with identical checksums. Each query uses the same January
+2050 cursor. This measures sequential throughput with predictable rule
+mix and shared zone data. Random access, zone diversity, transitions
+and concurrent service latency need separate measurements.

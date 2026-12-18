@@ -52,6 +52,8 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
         if matches!(
             name,
             "next_ny_hourly"
+                | "count_60y"
+                | "count_1y"
                 | "next_ny_minutely"
                 | "next_ny_secondly"
                 | "next_ny_daily"

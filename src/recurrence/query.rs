@@ -214,12 +214,12 @@ impl<'a> Plan<'a> {
         if lo >= hi {
             return Ok(out);
         }
-        let mut charge = || {
-            work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+        let mut charge = |units| {
+            work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
             Ok::<(), Error>(())
         };
         for &t in self.extra.range(lo..hi).take(cap) {
-            charge()?;
+            charge(1)?;
             out.insert(t, cap);
         }
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
@@ -236,7 +236,12 @@ impl<'a> Plan<'a> {
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
         let plain = rule.plain() && grid.fixed();
-        let anchor = (!plain).then(|| date(seed / DAY));
+        let cycle = if self.zone.is_none() && rule.count.is_some() && !plain {
+            rule.weekday_cycle(seed / DAY)
+        } else {
+            None
+        };
+        let anchor = (!plain && cycle.is_none()).then(|| date(seed / DAY));
         let ranked = self.zone.is_none() && plain;
         let mut index = if ranked {
             grid.first_grid_hit(seed, lo)
@@ -247,13 +252,25 @@ impl<'a> Plan<'a> {
         };
         let mut used = if ranked { index } else { 0 };
         let limit = rule.count.map_or(i64::MAX, i64::from);
+        if let Some(mask) = cycle {
+            // Only skip whole cycles strictly before the searched period.
+            // Leave the COUNT-ending cycle for the normal debit guards.
+            let hits = i64::from(mask.count_ones());
+            let cycles = (grid.seek(lo) / 7).min((limit - 1) / hits);
+            index = cycles * 7;
+            used = cycles * hits;
+            charge(usize::try_from(index).map_err(|_| Error::BudgetExceeded)?)?;
+        }
         let cutoff = |out: &Retained| out.cutoff(cap, stop);
         'periods: while let Some(period) = grid.period(index) {
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
             index += 1;
-            charge()?;
+            charge(1)?;
+            if cycle.is_some_and(|mask| mask & (1 << ((index - 1) % 7)) == 0) {
+                continue;
+            }
             let (single, product) = match anchor {
                 None => (grid.plain_tick(seed, index - 1), None),
                 Some(a) => (None, rule.product(seed, a, period)),
@@ -267,7 +284,7 @@ impl<'a> Plan<'a> {
                     break 'periods;
                 }
                 if i > 0 {
-                    charge()?
+                    charge(1)?
                 }
                 if local < seed {
                     continue;

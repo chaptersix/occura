@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 81 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 82 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-709 core theorems, 921 generated theorems and their dependencies through
+713 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3815,3 +3815,21 @@ day and correct implementation of the arithmetic. Unit tests compare
 charging. Integration tests compare the optimized and explicit-clock
 paths at exact and insufficient budgets across three zones. The
 SECONDLY regression checks the 172,800-unit threshold separately.
+
+## Counted weekday cycles
+
+[WeekdayCycle](../formal/WeekdayCycle.lean) proves weekday repetition
+after seven DAILY periods for any interval, bounds the number of complete
+cycles strictly before exhaustion and sums the debits and consumed
+labels of equally populated blocks. The skip theorem proves equivalence
+to the UTC debit loop for a pre-window prefix with remaining quota,
+including empty periods and excluded candidates. It assumes the input
+slots, the lower bound on the retained cutoff and one label at most
+per period. Mapping the parsed weekday list to the Rust bit mask and
+identifying these slots in the compiled collector are open obligations.
+
+The [native test](../tests/audit.rs)
+`counted_weekday_cycles_match_generic_at_every_debit` compares a rule
+using the shortcut with the equivalent explicit BYSECOND rule at 34
+budgets, four intervals, three weekday sets and five counts across
+next, matches, between and resume. It includes RDATE and EXDATE.

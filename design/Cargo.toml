@@ -57,3 +57,8 @@ harness = false
 
 [features]
 allocation-counts = []
+
+[[bench]]
+name = "scale"
+path = "scale.rs"
+harness = false
