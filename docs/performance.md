@@ -116,3 +116,43 @@ on one thread with identical checksums. Each query uses the same January
 2050 cursor. This measures sequential throughput with predictable rule
 mix and shared zone data. Random access, zone diversity, transitions
 and concurrent service latency need separate measurements.
+
+## External daily next comparison
+
+[Raw nanoseconds](../design/results/peers.csv) on the same host. Each
+rule starts at 09:00 local on 1990-01-01. Ask strictly after 2050-01-01
+09:00 UTC. The expected hits are January 2 at 09:00 UTC and January 1
+at 09:00 EST. Drivers check every result. Reuse parsed rules, discard
+one warmup and time 101 calls per zone, except Occura which uses the
+2,001-call [weekday run](../design/results/weekday-time.csv).
+
+| Implementation | UTC median | New York median |
+|---|---:|---:|
+| Occura | 70 ns | 200 ns |
+| libical 3.0.20 | 3.42 µs | 4.13 µs |
+| rrule-temporal 2.3.2 | 4.86 µs | 2.00 µs |
+| rrule-go 1.8.2 | 1.94 ms | 7.11 ms |
+| python-dateutil 4.0.0 | 29.61 ms | 29.23 ms |
+
+These measure public query APIs including their language and timer costs.
+Mutable libical iterators are created, positioned one second past the
+cursor and freed inside each sample. Dateutil caching is off. Other
+implementations retain their defaults, including any internal caches.
+Repeated inputs can favor memoization. No process startup, zone loading
+or inter-language calls are timed. System timezone data and bundled
+versions can differ. These two answers establish agreement only on the
+fixtures. They say little about complex selectors or transition costs.
+
+Copy [the four drivers](../design/comparisons) to an empty temporary
+directory with libical development files and python-dateutil installed.
+The measured runtimes were Go 1.24.4, Python 3.12.14 and Node 24.22.3.
+
+```sh
+cc -O3 next.c -lical -o ical && ./ical
+npm install --ignore-scripts rrule-temporal@2.3.2 temporal-polyfill@1.0.1
+node next.mjs
+go mod init comparison
+go get github.com/teambition/rrule-go@v1.8.2
+go run next.go
+python3 next.py
+```

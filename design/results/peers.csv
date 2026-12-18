@@ -1,0 +1,9 @@
+implementation,zone,p50_ns,p95_ns,p99_ns,max_ns
+libical,UTC,3415,3565,4347,9014
+libical,America/New_York,4126,4236,4426,5359
+rrule-temporal,UTC,4857,29384,54422,112519
+rrule-temporal,America/New_York,2003,19078,61232,83595
+rrule-go,UTC,1935466,2124038,2410949,2647414
+rrule-go,America/New_York,7108532,7615183,7793361,7967713
+dateutil,UTC,29608591,32252210,65783556,69885889
+dateutil,America/New_York,29228751,30433039,40519563,49451090
