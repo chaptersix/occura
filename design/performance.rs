@@ -1,7 +1,10 @@
 //! Single-threaded release benchmark. Run allocation counting separately
 //! so the timing binary can use the default allocator.
 mod native;
-use occura::recurrence::{Error, IanaZone, Instant, Limits, Next, Schedule, PRE_TRANSITION};
+use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::{
+    Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, PRE_TRANSITION,
+};
 use std::hint::black_box;
 #[cfg(not(feature = "allocation-counts"))]
 use std::time::Instant as Clock;
@@ -79,6 +82,12 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "direct_16"
                 | "direct_one"
                 | "next_ny_minutely_spring"
+                | "cron_next_utc_minutely"
+                | "cron_next_ny_daily"
+                | "cron_next_ny_minutely_spring"
+                | "cron_next_quartz_lw"
+                | "cron_next_sparse_feb29"
+                | "set_next_excluded"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -275,4 +284,75 @@ fn main() {
     let reject = || black_box(&sparse).next(black_box(feb), 128);
     assert_eq!(reject(), Err(Error::BudgetExceeded));
     bench("sparse_budget_128", reject);
+
+    let vixie = "*/15 9-17 * * mon-fri";
+    bench("cron_parse_vixie", || {
+        Cron::parse(Dialect::Vixie, black_box(vixie)).unwrap()
+    });
+    let crons: [(&str, Dialect, &str, bool, &str, &str); 5] = [
+        (
+            "cron_next_utc_minutely",
+            Dialect::Vixie,
+            "* * * * *",
+            false,
+            "20500101T090000Z",
+            "20500101T090100Z",
+        ),
+        (
+            "cron_next_ny_daily",
+            Dialect::Vixie,
+            "30 9 * * *",
+            true,
+            "20500101T090000Z",
+            "20500101T143000Z",
+        ),
+        // 13 March 2050: 02:00 EST becomes 03:00 EDT.
+        (
+            "cron_next_ny_minutely_spring",
+            Dialect::Kubernetes,
+            "* * * * *",
+            true,
+            "20500313T065900Z",
+            "20500313T070000Z",
+        ),
+        // 31 January 2050 is a Monday.
+        (
+            "cron_next_quartz_lw",
+            Dialect::Quartz,
+            "0 0 12 LW * ?",
+            false,
+            "20500101T090000Z",
+            "20500131T120000Z",
+        ),
+        // 2100 is not a leap year.
+        (
+            "cron_next_sparse_feb29",
+            Dialect::Kubernetes,
+            "0 0 29 2 *",
+            false,
+            "20970101T000000Z",
+            "21040229T000000Z",
+        ),
+    ];
+    for (name, dialect, text, zoned, start, answer) in crons {
+        let cron = Cron::parse(dialect, text).unwrap();
+        let plan = if zoned {
+            cron.compile_in(zone.as_zone(), None).unwrap()
+        } else {
+            cron.compile().unwrap()
+        };
+        let at = tick(start);
+        let call = || black_box(&plan).next(black_box(at), 100_000);
+        assert_eq!(call(), Ok(Next::At(tick(answer))));
+        bench(name, call);
+    }
+    let days = Schedule::parse("DTSTART:19900101T090000Z\nRRULE:FREQ=DAILY").unwrap();
+    let days = days.compile().unwrap();
+    let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *").unwrap();
+    let firsts = firsts.compile().unwrap();
+    let set = RecurrenceSet::new().include(&days).exclude(&firsts);
+    let eve = tick("20491231T090000Z");
+    let excluded = || black_box(&set).next(black_box(eve), 1000);
+    assert_eq!(excluded(), Ok(Next::At(tick("20500102T090000Z"))));
+    bench("set_next_excluded", excluded);
 }

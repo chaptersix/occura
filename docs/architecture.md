@@ -1,0 +1,116 @@
+# Recurrence architecture
+
+Occura evaluates several recurrence languages in one crate. Each format keeps
+its own syntax tree, validation, defaults and selection semantics. Formats
+share a layer only where the equivalence has been established, by proof or
+by an independent model. This page records which layers are shared today
+and why.
+
+```
+ formats        RRULE (RFC 5545)   cron profiles   [JSCalendar]  [ISO 8601]
+                      │                  │
+ selection      period grid,       field sets and
+                BY rules, COUNT    day rules
+                      │                  │
+                      └──── local civil labels ────┐
+ calendar       proleptic Gregorian second axis, years 0001–9999
+ business       [not yet: adjustments, holiday calendars]
+ zone           Zone + Policy → instants   (one implementation)
+ sets           RDATE/EXDATE in a fragment; RecurrenceSet across formats
+ query          next / matches / between / resume under a work budget
+```
+
+Bracketed layers are not implemented.
+
+## Formats keep their semantics
+
+An RRULE and a cron expression can select the same labels, but they reach
+them differently. An RRULE expands periods from DTSTART, applies BY rules
+and BYSETPOS, and counts surviving candidates for COUNT. A cron profile
+tests every label against independent field sets, combined by a
+dialect-specific day rule (see [cron profiles](cron.md)). Neither is
+lowered into the other:
+
+* RRULE has state that cron lacks: COUNT depends on the seed and on how
+  many earlier candidates survived resolution.
+* Cron has selectors that RRULE lacks or expresses differently: Quartz
+  `nW` and `LW`, the POSIX disjunction `(month ∧ day) ∨ weekday`, and the
+  Vixie and robfig star rules.
+* Each source text is kept verbatim (`Schedule::source`, `Cron::source`).
+  Its parsed form is private to its format.
+
+## Shared layers
+
+**Calendar.** Both formats use the civil second axis of `calendar.rs`:
+day 0 is Monday 0001-01-01, and dates are proleptic Gregorian. The weekday
+of a day is `(day + 1) mod 7` with 0 = Sunday. Cron searches rely on the
+400-year cycle of 146,097 days, a multiple of seven, so weekdays and
+month lengths repeat. If no label matches within one cycle of the start,
+none matches later.
+
+**Zone resolution.** A format produces local civil labels. One
+implementation turns a label into instants: `Zone::mapping` classifies it
+as unique, gap or overlap, and `Policy::resolve` applies the gap and
+overlap policies. Both RRULE plans and cron plans call the same
+`relevant_hits`, so a label in a gap or overlap resolves identically in
+both formats, and an error is raised only when the label's possible
+instants meet the queried window. The Lean `Resolution` and `Relevance`
+modules prove this layer's properties. They apply to every format through
+that single code path. Formats differ only in their default policy:
+RRULE and POSIX cron use `PRE_TRANSITION`, Quartz skips gaps and takes the
+later instant of an overlap, Kubernetes uses `LITERAL_CLOCK`, and Vixie
+chooses per label from the job and the size of the change. A caller policy
+always replaces the default.
+
+**Query API.** Plans of every format answer the same queries with the same
+types: `next` (strict successor), `matches`, `between` and `resume` pages
+over half-open UTC windows, `Limits`, `Next` and `Page`. A work budget
+bounds every query, and exceeding it is an error rather than a truncated
+answer.
+
+**Sets.** Within a fragment, RFC 5545 unions RDATE and subtracts EXDATE by
+instant. `RecurrenceSet` applies the same rule across formats. Its members
+are any compiled plans that implement `Occurrences`, each already resolved
+in its own zone and policy. Combining instants rather than labels is what
+makes this sound: two members may use different zones or policies, and
+only their UTC instants are comparable. The successor of a set is the
+least included instant above the cursor that no exclusion matches. Each
+member query receives the set's remaining budget, and the set charges one
+unit per member query.
+
+```rust
+use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::{Instant, Next, Occurrences, RecurrenceSet, Schedule};
+
+let days = Schedule::parse("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
+let days = days.compile()?;
+let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *")?;
+let firsts = firsts.compile()?;
+let set = RecurrenceSet::new().include(&days).exclude(&firsts);
+let start: Instant = "20250101T000000Z".parse()?;
+assert_eq!(set.next(start, 1_000)?, Next::At("20250102T090000Z".parse()?));
+# Ok::<(), occura::recurrence::Error>(())
+```
+
+## Not yet shared
+
+* **Business adjustments.** Holiday calendars and business-day shifts would
+  sit between selection and zone resolution, acting on labels. No format
+  uses them yet.
+* **JSCalendar and ISO 8601 repeating intervals.** These would add formats
+  above the shared label layer. A JSCalendar `RecurrenceRule` is close to
+  RRULE, but it must not reuse the RRULE grid until its differences,
+  including `skip`, `firstDayOfWeek` and its rscale handling, are modelled.
+* **Selection primitives.** RRULE's period grid and cron's field search
+  both enumerate labels, but no common primitive has been proved
+  equivalent to both, so they stay separate.
+
+## Adding a format
+
+1. Write its profile: grammar, validation classes, defaults, and the local
+   labels each input denotes.
+2. Write an independent reference model in `design/` before the
+   evaluator, and compare the two with properties and fuzzing.
+3. Lower the format to local labels and reuse zone resolution, the query
+   API and `Occurrences`. Share any other layer only after proving the
+   equivalence.

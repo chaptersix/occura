@@ -1,4 +1,4 @@
-# Phase 5 performance measurements
+# Performance measurements
 
 Run from the repository root on an idle machine. Keep timing and allocation
 runs separate. Compare the same toolchain, host, profile and workload.
@@ -241,7 +241,7 @@ billion-unit budgets for arbitrary input. Subdaily queries near
 transitions, counted rules with skipping or rejecting policies,
 explicit exceptions, filtered calendars and paged scans can still
 visit large prefixes. Bound work per call and handle BudgetExceeded.
-Near-transition subdaily latency remains a priority for future work.
+Phase 6.5 below addresses plain rules near one isolated change.
 
 ## Phase 6 preview and native call costs
 
@@ -282,3 +282,58 @@ layouts, timer overhead and compiler choices limit the comparison.
 There is no evidence here of a throughput improvement from batching.
 No cgo call, language runtime switch, foreign allocator, shared library
 loading, handle lookup or cross-thread contention is included.
+
+## Phase 6.5 transition windows
+
+[Timings](../design/results/phase65-time.csv) and
+[allocations](../design/results/phase65-mem.csv) on Linux x86-64, Intel
+Xeon at 2.30 GHz, four CPUs. This host differs from the earlier runs, so
+compare rows within this file only.
+
+| Compiled next | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| UTC daily | 68 ns | 78 ns | 0 |
+| New York daily | 169 ns | 247 ns | 0 |
+| New York daily across spring change | 229 ns | 299 ns | 0 |
+| New York minutely in January | 169 ns | 186 ns | 0 |
+| New York minutely at spring change | 236 ns | 243 ns | 0 |
+
+The spring minutely row was 273.81 µs in Phase 6. When the zone probe
+finds one change near the cursor, the engine computes the least image of
+each of three runs of local labels, the first relevant policy error and
+the logical work in constant time. See [the proof and test
+scope](verification.md#one-change-iana-successor). The logical debit is
+unchanged: the benchmark still supplies 3,000 units and the result needs
+the same count. Two changes within about a week of the cursor, DAILY
+rules whose next hit is two days away, explicit dates, BYxxx selectors,
+UNTIL, monthly and yearly rules, and COUNT with skipping or rejecting
+policies still use the general scan.
+
+## Phase 7.2 cron and sets
+
+[Timings](../design/results/phase72-time.csv) and
+[allocations](../design/results/phase72-mem.csv) on the Phase 6.5 host.
+All cron and set queries below allocate nothing. Parsing allocates the
+retained source text.
+
+| Query | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| Parse Vixie `*/15 9-17 * * mon-fri` | 215 ns | 254 ns | 3 |
+| UTC minutely | 88 ns | 108 ns | 0 |
+| New York daily, Vixie default policy | 209 ns | 229 ns | 0 |
+| New York minutely at spring change | 3.53 µs | 4.65 µs | 0 |
+| Quartz `LW`, 30 days ahead | 1.44 µs | 1.74 µs | 0 |
+| Sparse `0 0 29 2 *` from 2097 to 2104 | 13.7 µs | 29.2 µs | 0 |
+| Daily RRULE minus a cron exclusion | 204 ns | 233 ns | 0 |
+
+A cron search tests each day against the day fields and then searches the
+clock fields within a matching day, so its cost grows with the number of
+days and labels inspected rather than with elapsed seconds. Near the
+cursor it uses the same zone probe as Phase 6.5. When that probe finds a
+constant offset or one isolated change, it classifies labels by
+arithmetic and narrows the searched labels to the offsets actually in
+force. Without that narrowing, the IANA adapter's conservative bound of
+one day made the spring minutely query inspect about 1,440 labels
+(366 µs). It now inspects the 60 labels in the gap and the first label
+after it.
+

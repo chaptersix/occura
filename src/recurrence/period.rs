@@ -35,7 +35,7 @@ fn month_start(m: i64) -> i64 {
 }
 
 // Rank of the first fixed-grid occurrence at or after the query lower bound.
-fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
+pub(super) fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
     if lower <= seed {
         return 0;
     }
@@ -92,6 +92,14 @@ impl Grid {
     }
     pub fn fixed(&self) -> bool {
         !self.months
+    }
+    #[cfg(feature = "iana")]
+    pub fn lattice(&self, seed: i64) -> Option<super::transition::Lattice> {
+        (!self.months).then_some(super::transition::Lattice {
+            base: self.base,
+            seed,
+            stride: self.stride,
+        })
     }
 
     // With no selectors the seed's position in the aligned period
