@@ -7,12 +7,12 @@ by an independent model. This page records which layers are shared today
 and why.
 
 ```
- formats        RRULE (RFC 5545)   cron profiles   [JSCalendar]  [ISO 8601]
-                      │                  │
- selection      period grid,       field sets and
-                BY rules, COUNT    day rules
-                      │                  │
-                      └──── local civil labels ────┐
+ formats        RRULE (RFC 5545)   cron profiles   Temporal specs   [JSCalendar]  [ISO 8601]
+                      │                  │               │
+ selection      period grid,       field sets and   field sets, intervals,
+                BY rules, COUNT    day rules        bounds and exclusions
+                      │                  │               │
+                      └──── local civil labels ──────────┘
  calendar       proleptic Gregorian second axis, years 0001–9999
  business       [not yet: adjustments, holiday calendars]
  zone           Zone + Policy → instants   (one implementation)
@@ -39,6 +39,15 @@ lowered into the other:
 * Each source text is kept verbatim (`Schedule::source`, `Cron::source`).
   Its parsed form is private to its format.
 
+A Temporal `ScheduleSpec` is a third format (see
+[Temporal schedule specs](temporal.md)). Its calendars are field sets with
+the conjunctive day rule and no special day forms, so they use the cron
+field search directly: the predicate is the same by definition, and the
+[independent model](../design/temporal_reference.rs) checks it. Its
+intervals are arithmetic on Unix seconds and bypass the label layer. The
+spec's own union, bounds and exclusions stay in its plan, since an
+exclusion calendar is a predicate and not a list of instants.
+
 ## Shared layers
 
 **Calendar.** Both formats use the civil second axis of `calendar.rs`:
@@ -53,12 +62,13 @@ implementation turns a label into instants: `Zone::mapping` classifies it
 as unique, gap or overlap, and `Policy::resolve` applies the gap and
 overlap policies. Both RRULE plans and cron plans call the same
 `relevant_hits`, so a label in a gap or overlap resolves identically in
-both formats, and an error is raised only when the label's possible
+every format, and an error is raised only when the label's possible
 instants meet the queried window. The Lean `Resolution` and `Relevance`
 modules prove this layer's properties. They apply to every format through
 that single code path. Formats differ only in their default policy:
 RRULE and POSIX cron use `PRE_TRANSITION`, Quartz skips gaps and takes the
-later instant of an overlap, Kubernetes uses `LITERAL_CLOCK`, and Vixie
+later instant of an overlap, Kubernetes and Temporal use `LITERAL_CLOCK`,
+and Vixie
 chooses per label from the job and the size of the change. A caller policy
 always replaces the default.
 
