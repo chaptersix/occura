@@ -265,7 +265,16 @@ fn one_change_counted_successor_matches_collector() {
 #[test]
 #[ignore = "run in release"]
 fn one_change_counted_full_sweep() {
-    let tally = sweep(&COUNTED, &COUNTED_RULES, &["20231231T013017"], true);
+    // Apia skipped 2011-12-30. A 2023 seed would leave every cursor before DTSTART.
+    let apia = sweep(&COUNTED[2..], &COUNTED_RULES, &["20111201T013017"], true);
+    extern crate std;
+    assert!(apia.accepted > 5_000 && apia.exhausted > 1_000);
+    let tally = sweep(&COUNTED[..2], &COUNTED_RULES, &["20231231T013017"], true);
+    std::eprintln!(
+        "accepted {} exhausted {}",
+        tally.accepted + apia.accepted,
+        tally.exhausted + apia.exhausted
+    );
     assert!(
         tally.accepted > 20_000 && tally.exhausted > 5000,
         "{}",

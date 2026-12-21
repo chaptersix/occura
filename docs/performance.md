@@ -336,4 +336,3 @@ force. Without that narrowing, the IANA adapter's conservative bound of
 one day made the spring minutely query inspect about 1,440 labels
 (366 µs). It now inspects the 60 labels in the gap and the first label
 after it.
-

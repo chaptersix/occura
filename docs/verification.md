@@ -3862,8 +3862,9 @@ sweep adds Apia (including the 2011 date-line jump), Kathmandu, Dublin's
 negative daylight saving time and Troll's two-hour change, seven rules and
 a seed at second 01 that places `h + 1d - 1` on a period boundary. It
 accepts 160,050 calls, 9,405 of them policy errors, and declines 75 DAILY
-calls with `Overlap::Skip`. The counted sweep accepts 21,493 calls, 5,601
-of them exhausted. Run it with
+calls with `Overlap::Skip`. The counted sweep accepts 27,130 calls, 7,056
+of them exhausted. It starts Apia in December 2011 so that COUNT can end
+before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
 Deliberate faults in the error cost, error condition, boundary image,
 debit bound, quota cap, relevance bound and overlap branch each fail it.
@@ -3934,4 +3935,3 @@ cron search and `RecurrenceSet` rely on.
   only when none exists, and fuel exhaustion is reported separately. This
   models `RecurrenceSet::next` with the member plans as oracles; the
   plans' own correctness is covered by their models and tests.
-
