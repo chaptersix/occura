@@ -179,6 +179,7 @@ pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
 mod set;
 pub use set::{Occurrences, RecurrenceSet};
+pub mod temporal;
 #[cfg(feature = "iana")]
 mod transition;
 mod zone;

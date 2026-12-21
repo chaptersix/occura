@@ -7,8 +7,8 @@ use crate::days_in_month;
 pub(super) const CYCLE: i64 = 146_097 * DAY;
 
 /// Day-of-month selection. `days` uses bits 1..=31.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Dom {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(in crate::recurrence) struct Dom {
     pub days: u32,
     /// `L-n`: the day `n` days before the last day (0 for `L`).
     pub last: Option<u8>,
@@ -19,8 +19,8 @@ pub(super) struct Dom {
 }
 
 /// Day-of-week selection. `days` uses bits 0..=6 with 0 = Sunday.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Dow {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(in crate::recurrence) struct Dow {
     pub days: u8,
     /// `nL`: the last such weekday of the month.
     pub last: Option<u8>,
@@ -29,8 +29,8 @@ pub(super) struct Dow {
 }
 
 /// How the month, day-of-month and day-of-week predicates combine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DayRule {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::recurrence) enum DayRule {
     /// month ∧ dom ∧ dow
     All,
     /// month ∧ (dom ∨ dow)
@@ -39,8 +39,8 @@ pub(super) enum DayRule {
     Posix,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Fields {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(in crate::recurrence) struct Fields {
     pub seconds: u64,
     pub minutes: u64,
     pub hours: u32,
@@ -53,7 +53,7 @@ pub(super) struct Fields {
     pub rule: DayRule,
 }
 
-pub(super) const FIRST_YEAR: i32 = 1970;
+pub(in crate::recurrence) const FIRST_YEAR: i32 = 1970;
 pub(super) const LAST_YEAR: i32 = 2199;
 
 /// Weekday with 0 = Sunday. Day 0 of the civil axis is Monday 0001-01-01.
@@ -167,7 +167,7 @@ impl Fields {
             h = next_bit(u64::from(self.hours), h + 1)?;
         }
     }
-    pub(super) fn matches(&self, label: i64) -> bool {
+    pub(in crate::recurrence) fn matches(&self, label: i64) -> bool {
         let d = date(label.div_euclid(DAY));
         let sod = label.rem_euclid(DAY);
         self.year_ok(d.y)
