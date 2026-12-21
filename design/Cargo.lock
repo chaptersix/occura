@@ -524,6 +524,8 @@ name = "occura-design"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "jiff",
+ "jiff-tzdb",
  "jsonschema",
  "occura",
  "proptest",

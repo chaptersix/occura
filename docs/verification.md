@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 82 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 85 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-714 core theorems, 921 generated theorems and their dependencies through
+747 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3816,6 +3816,59 @@ charging. Integration tests compare the optimized and explicit-clock
 paths at exact and insufficient budgets across three zones. The
 SECONDLY regression checks the 172,800-unit threshold separately.
 
+## One-change IANA successor
+
+[TransitionSeek](../formal/TransitionSeek.lean) extends the
+[dense shortcut](#dense-iana-successor) to a neighborhood with exactly one
+offset change. It models labels on the grid `seed + i * stride` and
+resolves them with `Resolution.resolve` for all 25 policy pairs. Labels
+below `t + min a b` have the image `l - a`; labels from `t + max a b`
+have `l - b`; labels between fall in a gap or overlap. `runs` proves this
+split. The closed form takes one `firstIndex` per branch.
+
+* `sound` proves every value of the closed form is a resolved image at
+  or after the cursor of some label with index in `[first, cap)`.
+* `complete` proves no such image is smaller. Together they identify the
+  least image, which is what the point collector retains.
+* `fault_first` covers the rejecting policies. It defines the cutoff on
+  reaching label `i` as the closed form over labels before `i` and proves
+  the reported index is the first label whose error is relevant under
+  `Relevance.needed`. When none is reported, no label has a relevant
+  error.
+* `enclosed` bounds every image by the label minus either offset.
+  `window` proves the charged labels lie in `(lo-2d, lo+4d)` when the hit
+  is within two days of the cursor. `DenseSeek.debit` identifies the last
+  charged period, independently of the offset.
+
+The Rust [Lattice::successor](../src/recurrence/transition.rs) requires an
+IANA snapshot, an unbounded plain fixed rule with stride at most one day,
+a seed at least a day before the cursor and empty compiled inclusion and
+exclusion sets. The zone probe returns the change only if no other change
+lies in `(lo-3d, lo+5d]`. With COUNT it accepts only policies under which
+every label resolves and consumes one slot, and a seed at least a day into
+the era. It declines when the hit is two days or more after the cursor.
+The generic collector handles every declined call.
+
+The proof assumes Jiff's ambiguous-time mapping agrees with `resolve`
+for the two offsets around the change, which the tests check for every
+accepted case. The loop correspondence between `Debit.loop` and the
+closed form is argued in the module comment but not mechanized: the loop
+cannot stop before the minimizing label, and every later label maps
+after the minimum. The [native comparison](../src/recurrence/transition_tests.rs)
+checks each accepted reply against the collector at exactly the reported
+work and one unit less. The default run covers New York and Lord Howe,
+three rules, two seeds, 27 cursors and all 25 policies. The ignored full
+sweep adds Apia (including the 2011 date-line jump), Kathmandu, Dublin's
+negative daylight saving time and Troll's two-hour change, seven rules and
+a seed at second 01 that places `h + 1d - 1` on a period boundary. It
+accepts 160,050 calls, 9,405 of them policy errors, and declines 75 DAILY
+calls with `Overlap::Skip`. The counted sweep accepts 27,130 calls, 7,056
+of them exhausted. It starts Apia in December 2011 so that COUNT can end
+before, during or after the date-line jump. Run it with
+`cargo test --release --all-features --lib one_change -- --ignored`.
+Deliberate faults in the error cost, error condition, boundary image,
+debit bound, quota cap, relevance bound and overlap branch each fail it.
+
 ## Counted weekday cycles
 
 [WeekdayCycle](../formal/WeekdayCycle.lean) proves weekday repetition
@@ -3891,3 +3944,31 @@ through the first success across next, matches, between and resume,
 with RDATE and EXDATE, both built-in policies and starts in a gap and
 a fold. Rejected shapes such as a fifth weekday or mixed ordinal signs
 are included to show they still agree.
+
+## Cron cycle and cross-format sets
+
+[Sources](../formal/Sources.lean) proves that clipping each member before
+merging preserves the bounded result after exclusion. It also covers
+projection, minimum selection, retry and exhaustion for lists of sources.
+
+[CronCycle](../formal/CronCycle.lean) proves the shared guarantees that
+cron search and `RecurrenceSet` rely on.
+
+* `length_period`, `before_period`, `ordinal_period` and `valid_period`:
+  adding 400 years preserves month lengths and validity and shifts every
+  ordinal by 146,097 days. `weekday_period` shows that the shift preserves
+  the weekday. With `Series.cycle` and `Gregorian.leap_period` this is the
+  400-year periodicity of the civil calendar.
+* `horizon`: a predicate invariant under a positive shift `C` that holds at
+  or after a cursor holds within `C` of it. Cron fields without a year
+  depend on the month, day, month length, weekday and clock only, so a
+  search may stop one cycle after its start. The correspondence between
+  the Rust field predicate and this invariance is argued from the code and
+  tested, not proved.
+* `union`: the least of two exact successor oracles is an exact successor
+  oracle for the union. `loop_found` and `loop_none` show that taking the
+  union's successor and skipping excluded instants returns exactly the
+  least element of the difference above the cursor. It reports no element
+  only when none exists, and fuel exhaustion is reported separately. This
+  models `RecurrenceSet::next` with the member plans as oracles; the
+  plans' own correctness is covered by their models and tests.

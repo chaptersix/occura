@@ -12,6 +12,7 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
       - run: cargo +stable test --locked --release --lib all_signed_week_numbers -- --ignored
+      - run: cargo +stable test --locked --release --all-features --lib one_change -- --ignored
       - run: cargo +stable test --locked --no-default-features
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
@@ -19,4 +20,5 @@ jobs:
       - run: cargo +stable fmt --manifest-path design/Cargo.toml --check
       - run: cargo +stable clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings
       - run: cargo +stable test --manifest-path design/Cargo.toml --locked
+      - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored
       - run: cargo +stable bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts

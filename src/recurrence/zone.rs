@@ -1,8 +1,17 @@
+#[cfg(feature = "iana")]
+use super::transition::Shift;
 use super::{
     calendar::{DAY, END},
     resolution::{self, Hits, Mapping},
     Error, Instant, Policy,
 };
+
+/// The offset around a query cursor: constant, or one isolated change.
+#[cfg(feature = "iana")]
+pub(super) enum Neighborhood {
+    Stable(i64),
+    Change(Shift),
+}
 
 /// At this UTC instant the offset changes to the new number of seconds east of UTC.
 #[derive(Debug, Clone, Copy)]
@@ -205,23 +214,41 @@ impl<'a> Zone<'a> {
         #[cfg(not(feature = "iana"))]
         false
     }
+
+    /// The offset on the UTC interval (lo-3d, lo+4d], which holds every
+    /// possible image of a local label in (lo-2d, lo+3d). Otherwise the
+    /// single change in that interval, provided the interval (lo-3d, lo+5d]
+    /// has no other change, so that labels in (lo-2d, lo+4d) have images
+    /// determined by the two offsets on either side of it.
     #[cfg(feature = "iana")]
-    pub(super) fn stable_offset(self, lo: i64) -> Option<i64> {
+    pub(super) fn neighborhood(self, lo: i64) -> Option<Neighborhood> {
         use jiff::Timestamp;
         let zone = &self.iana?.zone;
         // For strides <= one day and a seed before the seek window,
         // visited local ticks fall strictly between lo-2d and lo+3d.
         // Include another day on both sides for every possible UTC image.
-        if !(4 * DAY..END - 4 * DAY).contains(&lo) {
+        if !(4 * DAY..END - 5 * DAY).contains(&lo) {
             return None;
         }
         let start = Timestamp::from_second(Instant(lo - 3 * DAY).unix_seconds()).ok()?;
-        if let Some(change) = zone.following(start).next() {
-            if change.timestamp().as_second() <= Instant(lo + 4 * DAY).unix_seconds() {
-                return None;
-            }
+        let near = Instant(lo + 4 * DAY).unix_seconds();
+        let far = Instant(lo + 5 * DAY).unix_seconds();
+        let before = i64::from(zone.to_offset(start).seconds());
+        let mut changes = zone.following(start);
+        let Some(change) = changes.next().filter(|c| c.timestamp().as_second() <= near) else {
+            return Some(Neighborhood::Stable(before));
+        };
+        if changes
+            .next()
+            .is_some_and(|c| c.timestamp().as_second() <= far)
+        {
+            return None;
         }
-        Some(i64::from(zone.to_offset(start).seconds()))
+        Some(Neighborhood::Change(Shift {
+            at: Instant::from_unix(change.timestamp().as_second()).ok()?.0,
+            before,
+            after: i64::from(change.offset().seconds()),
+        }))
     }
     pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
@@ -274,6 +301,15 @@ pub(super) fn relevant_hits(
         Some(z) => z.mapping(local)?,
         None => Mapping::Unique(local),
     };
+    relevant_mapped(mapping, policy, needed)
+}
+
+/// As `relevant_hits`, for a label whose mapping is already known.
+pub(super) fn relevant_mapped(
+    mapping: Mapping,
+    policy: Policy,
+    needed: core::ops::Range<i64>,
+) -> Result<Candidate, Error> {
     // Conservative seek bounds can bring unrelated gaps and folds into view.
     // A nonempty group consumes COUNT even when the query cannot see it.
     let (first, last) = match mapping {

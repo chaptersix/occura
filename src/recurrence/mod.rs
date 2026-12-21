@@ -3,6 +3,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 mod calendar;
 mod context;
+pub mod cron;
 pub use context::{Context, Profile, ZoneDiff};
 #[cfg(all(kani, occura_small_set))]
 mod civil_oracle;
@@ -176,6 +177,10 @@ mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
+mod set;
+pub use set::{Occurrences, RecurrenceSet};
+#[cfg(feature = "iana")]
+mod transition;
 mod zone;
 pub use query::{Limits, Next, Page, Plan};
 pub use resolution::{Gap, Overlap, Policy, LITERAL_CLOCK, PRE_TRANSITION};

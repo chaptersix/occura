@@ -25,3 +25,10 @@ path = "fuzz_targets/model.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cron"
+path = "fuzz_targets/cron.rs"
+test = false
+doc = false
+bench = false

@@ -704,6 +704,7 @@ fn check_proofs() {
     let modules = [
         "Gregorian",
         "Occurrences",
+        "Sources",
         "Periods",
         "Series",
         "Denotation",
@@ -739,6 +740,8 @@ fn check_proofs() {
         "Resolution",
         "ZoneTable",
         "Relevance",
+        "TransitionSeek",
+        "CronCycle",
         "Page",
         "Collector",
         "PointMinimum",
@@ -833,7 +836,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1635);
+    assert!(expected.len() >= 1668);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

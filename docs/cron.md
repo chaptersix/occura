@@ -1,0 +1,312 @@
+# Cron profiles
+
+Occura evaluates cron expressions under `occura::recurrence::cron`. Each
+dialect is a versioned profile with its own grammar, validation, defaults
+and evaluation rule. A profile accepts an input only where the pinned
+implementations agree on its meaning. Inputs that the sources leave
+undefined, or that pinned versions interpret differently, are rejected as
+`Unsupported`. Inputs that every pinned implementation rejects are
+`Invalid`. The exact source text is retained by `Cron::source`.
+
+If an input has an `Invalid` part, the result is `Invalid`, even when
+another part is `Unsupported`. Otherwise any `Unsupported` part makes the
+result `Unsupported`.
+
+Sources were read on 2026-12-18. Behaviour marked *observed* was executed
+against the named release. See [the research notes](#sources) for links.
+
+## Shared model
+
+A cron expression denotes a set of **local civil labels**: whole seconds
+of a proleptic Gregorian wall clock in years 0001–9999. A label matches
+when this predicate holds.
+
+```
+second ∈ S  ∧  minute ∈ M  ∧  hour ∈ H  ∧  year ∈ Y  ∧  day(y, m, d)
+```
+
+Profiles without a seconds field use S = {0}. Five-field profiles
+use Y = all years. Quartz and EventBridge restrict Y to 1970–2199, even
+when the optional Quartz year is omitted. `day` combines month, day of
+month and day of week according to the profile. For POSIX a weekday can
+match outside the selected months. Weekdays use the proleptic Gregorian
+calendar.
+
+Labels become instants exactly as RFC 5545 local times do. In UTC the
+label is the instant. In a zone, a label in a gap or overlap resolves by a
+[policy](engine.md): `Gap` ∈ {Skip, ShiftForward, ShiftBackward,
+Transition, Error} and `Overlap` ∈ {Earlier, Later, Both, Skip, Error}.
+Callers can override profile defaults. EventBridge requires an explicit
+policy in a zone. Distinct labels resolving to one instant produce one
+occurrence.
+
+Evaluation answers the same queries as RRULE plans: strict successor,
+membership, and pages over half-open UTC windows, with a work budget.
+One work unit is charged for each year or month the search skips, for
+each civil day it inspects, and for each day whose clock fields it
+inspects. A jump across several rejected years charges once per year
+intersecting the civil search interval, including partial years. Each
+search for a matching label inspects at most 400 years of civil
+time beyond its starting label for expressions without a year field,
+because the Gregorian calendar repeats every 146,097 days, a multiple
+of seven. If no label matches in that span, no label matches later.
+
+## Common lexical rules
+
+Unless a profile says otherwise:
+
+* Fields are separated by one or more ASCII spaces or tabs. Leading and
+  trailing spaces and tabs are ignored. Any other character outside the
+  field grammar is `Invalid`. Input is limited to 1,024 bytes
+  (`InputLimit`).
+* Numbers are ASCII decimal digits. Leading zeros are allowed (`05`).
+* A field is a comma-separated list of items. Empty items are `Invalid`.
+* `a-b` is the inclusive range. `*` is the whole field range.
+* `*/n` steps from the field minimum. `a-b/n` steps from `a`. A step
+  never wraps past the range end.
+* Names are three letters, matched case-insensitively: `JAN`–`DEC`
+  for months 1–12 and `SUN`–`SAT` for weekdays.
+
+| Field | Range |
+|---|---|
+| second | 0–59 |
+| minute | 0–59 |
+| hour | 0–23 |
+| day of month | 1–31 |
+| month | 1–12 |
+
+A day of month beyond the length of a month never matches in that month.
+
+## `Dialect::Posix2017`
+
+IEEE Std 1003.1-2017, XCU `crontab`, INPUT FILES. Five fields: minute,
+hour, day of month, month, day of week (0–6, 0 = Sunday). Each field is
+`*` or a list of numbers and ranges `a-b` with `a ≤ b`. No steps, names,
+`?`, special characters, macros or weekday 7. Ranges with `a > b` are
+`Unsupported` (the standard does not define them). Out-of-range numbers
+are `Invalid`.
+
+The day rule follows the text of the standard literally. A field is
+*restricted* when it is not exactly `*`.
+
+* If day of week is not restricted: month ∧ day of month.
+* If day of week is restricted and neither month nor day of month is:
+  day of week alone (month is `*`).
+* Otherwise: (month ∧ day of month) ∨ day of week.
+
+The month field therefore sits on the day-of-month side of the
+disjunction. Vixie-family daemons instead compute month ∧ (day of month
+∨ day of week). Use `Dialect::Vixie` for that behaviour.
+
+The standard says nothing about time zones. The default policy is
+`PRE_TRANSITION`, Occura's RFC 5545 default.
+
+## `Dialect::Vixie`
+
+The grammar shared by Vixie cron 4.1 (`vixie/cron` master), Debian cron
+3.0pl1 with its patch series, and cronie 1.7. Five fields as in POSIX.
+Day of week is 0–7, where 0 and 7 are both Sunday.
+
+* Items: `*`, `*/n`, `a`, `a-b`, `a-b/n`. Names for month and day of
+  week, also as range ends. `n ≥ 1`. A token is a maximal run of ASCII
+  letters and digits; it must be a number or a name.
+* `Invalid`: step 0, `a/n` (step on a single value), month 0, day of
+  month 0, out-of-range values, tokens that are neither a number nor a
+  name of the field (including `L`, `W` and names that are not exactly
+  three letters), empty items, and a wrong number of fields.
+* `Unsupported`, because the pinned implementations disagree:
+  * a range `a-b` with `a > b` (Vixie master and cronie master reject,
+    Debian and cronie 1.7 accept it as an empty set);
+  * `a-b/n` with `a < b` and `n > b - min`, or `*/n` with
+    `n > max - min`, where `min` and `max` bound the field (Vixie master's
+    `set_range` then selects the whole range, Debian and cronie select
+    only `a`);
+  * text after a complete item other than `,` or the end of the field,
+    such as `1;2`, `*5`, `*-5`, `1-2-3` or `*/5;`. Every token, steps
+    included, is a maximal run of letters and digits, so `*/5x` is
+    `Invalid`. Debian reads each item
+    as `*` or `a[-b]`, then an optional `/n`, and skips the rest of the
+    field. Vixie master and cronie reject it. Only the part Debian reads is
+    checked, so `1;x` is `Unsupported` and `99;1` is `Invalid`;
+  * a day-of-month field that is exactly `$` (Vixie master: last day) and
+    an item that begins with `~` (cronie: random choice). An item that
+    begins with any other character that is not a letter, digit or `*`
+    (such as `;`, `?`, `#` or `-`) is `Invalid`, as is a missing range
+    end or step;
+  * a token longer than ten characters, or a number above 2^31 − 1
+    (buffer limits and `atoi` overflow differ).
+* Macros, lowercase only, as the whole expression: `@yearly` and
+  `@annually` = `0 0 1 1 *`, `@monthly` = `0 0 1 * *`, `@weekly` =
+  `0 0 * * 0`, `@daily` and `@midnight` = `0 0 * * *`, `@hourly` =
+  `0 * * * *`. `@reboot` is `Unsupported`: it is not a time schedule.
+
+Day rule. A day field is *starred* when its text begins with `*`, so
+`*/2` is starred. If either day field is starred: month ∧ day of month ∧
+day of week. Otherwise: month ∧ (day of month ∨ day of week). For macros,
+`@weekly` has a starred day of month, and all others star both day fields.
+
+Daylight saving time. These daemons poll a wall-clock minute counter. A
+job is a *wildcard job* when its minute or hour field text begins with `*`,
+or it is `@hourly`. For a transition that changes the offset by less than
+three hours:
+
+| Job | Gap (clock jumps forward) | Overlap (clock repeats) |
+|---|---|---|
+| wildcard | Skip | Both |
+| fixed time | Transition (runs at the change) | Earlier (first pass) |
+
+For a change of more than three hours the daemon treats the clock as
+reset: every job uses Skip and Both. For exactly three hours backward the
+versions differ, so evaluation fails with `Unsupported`. Exactly three
+hours forward follows the first table in all versions. A caller-supplied
+policy replaces this rule entirely.
+
+## `Dialect::Quartz`
+
+`org.quartz.CronExpression` from Quartz 2.3.2, restricted to inputs whose
+meaning also holds in Quartz main. Six or seven fields: second, minute,
+hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
+
+* Items as Vixie plus `a/n`, which means `a-max/n`. `*/n` steps from the
+  field minimum, which is 1 for day of month, month and day of week.
+  `*/0` means `*` and `a/0` means `a`. `a-b/0` is `Unsupported`.
+* For `*/n` and `a/n`, `n` above 59 (second, minute), 23 (hour), 31 (day
+  of month), 12 (month) or 7 (day of week) is `Invalid`.
+* A range `a-b` with `a > b` wraps: it denotes `a`, `a+1`, … taken
+  modulo 60, 60, 24, 31, 12 or 7 for the six fields, mapping 0 to the
+  maximum in fields that start at 1, through `b`. A step on a wrapping
+  range is `Unsupported`. Year ranges must be ascending.
+* Ranges must use two numbers or two names. Mixed endpoints are
+  `Invalid`. A step on a name or named range is `Unsupported`. Both
+  Quartz 2.3.2 and main silently ignore the step, reading `JAN/2` as
+  January alone and `MON-FRI/2` as all five weekdays. Use numeric
+  endpoints to request a step. This restriction is specific to Quartz.
+* Exactly one of day of month and day of week must be `?`. Otherwise
+  `Invalid`. `?` elsewhere is `Invalid`.
+* Day of month also accepts, as its only item: `L` (last day), `L-n` with
+  `1 ≤ n ≤ 27` (n days before the last), `LW` (last weekday), and `nW`
+  with `1 ≤ n ≤ 28` (the weekday nearest day n within the month: if day n
+  is Saturday use Friday, except that day 1 moves to Monday the 3rd; if
+  Sunday use Monday, except that the last day moves to Friday). `L-n`
+  with `n = 0` or `28 ≤ n ≤ 30` and `nW` with `29 ≤ n ≤ 31` are `Unsupported`
+  (versions differ); larger values are `Invalid`.
+* Day of week also accepts, as its only item: `L` (Saturday), `nL` with
+  `1 ≤ n ≤ 7` (the last such weekday of the month), and `n#k` with
+  `1 ≤ k ≤ 5` (the k-th such weekday; no match in months without one).
+  Names may replace `n`. Out-of-range `n` or `k` is `Invalid`.
+* Any other use of `L`, `W` or `#` (in a list or range, with a step, in
+  another field, or combined such as `L-3W` or `6L#2`) is `Unsupported`.
+* Allowed characters are ASCII letters, digits, `*`, `?`, `,`, `-`, `/`
+  and `#`. Others are `Invalid`.
+* Names are case-insensitive. Words of four or more letters whose first
+  three letters form a name are `Unsupported` (Quartz reads only the first
+  three letters). Other words are `Invalid`. EventBridge does the same,
+  since its guide documents only three-letter names.
+* An `L`, `nL`, `n#k`, `L-n`, `LW` or `nW` form is read as such only when
+  it is the whole field. Otherwise the field is read as a list, so an
+  invalid item beside such a form makes the field `Invalid`.
+* Year values outside 1970–2199 are `Unsupported`: Quartz accepts them but
+  stops evaluating at a year that depends on when the class was loaded.
+  Year steps accept any `n ≥ 1`; year `n = 0` is `Unsupported`.
+* An eighth field is `Unsupported` (ignored by 2.3.2, rejected by main).
+
+Evaluation is confined to the years 1970–2199, with or without a year
+field. Quartz itself returns no fire time after the year in which its
+class was loaded plus 100 (2126 for a class loaded in 2026), so it reports
+nothing after that year where Occura still does. A year step such as
+`2120/10` ends at that year in Quartz and at 2199 in Occura.
+
+Day rule: the field that is not `?` alone. Default policy: gap Skip,
+overlap Later. *Observed* with 2.3.2, 2.5.1 and main: a time in a gap
+never fires that day, and a repeated time fires once, at the standard
+time (second) occurrence.
+
+## `Dialect::EventBridge`
+
+Amazon EventBridge rule and Scheduler `cron(...)` expressions, from the
+EventBridge user guide. The input is either `cron(fields)` or the bare
+fields. Six fields: minute, hour, day of month, month, day of week (1–7,
+1 = Sunday), year (1970–2199).
+
+* Items as Quartz, including `a/n`. Mixed range endpoints and steps on
+  names are permitted here, except that day of week does not
+  accept steps. A step of 0, or above the field maximum, is
+  `Unsupported`: the guide does not define it.
+* Day of month and day of week must not both be values or `*`
+  (`Invalid`). Both `?` is `Unsupported`.
+* Day of month: `L` and `nW` (`1 ≤ n ≤ 28`) as in Quartz, as the only
+  item. Day of week: `L`, `nL` and `n#k` as in Quartz, as the only item.
+  Any other use of `L`, `W` or `#` is `Unsupported`, including `L-n`,
+  `LW` and `nW` with `n ≥ 29`. `0W` is `Invalid`.
+* A wrapping range is documented only for hours (`20-2`) and is accepted
+  there without a step. Wrapping ranges elsewhere or with a step, and
+  names that are not uppercase, are `Unsupported`: the guide does not
+  define them. Year values outside 1970–2199 are `Invalid`.
+* Letters are uppercase in every example of the guide. An input with a
+  lowercase letter is `Unsupported`, unless it is `Invalid` once
+  uppercased.
+* Allowed characters are as for Quartz. A wrong number of fields is
+  `Invalid`. The wrapper is exactly `cron(` and `)` around the fields,
+  with no space before `(`. Blanks around the wrapper are ignored.
+
+Rules evaluate in UTC. [EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html#daylist-savings-time)
+skips missing times and runs once during a repeated hour. Its example
+says to use the second occurrence, although 02:30 does not repeat in
+Los Angeles on that date. Use `Gap::Skip` and `Overlap::Later` for that
+interpretation. This shared profile requires an explicit policy in a zone
+and returns `Unsupported` when it is omitted.
+
+## `Dialect::Kubernetes`
+
+The `schedule` of a Kubernetes `batch/v1` CronJob: `robfig/cron` v3
+`ParseStandard` as wrapped by Kubernetes validation. Five fields as in
+POSIX, day of week 0–6 (7 is `Invalid`).
+
+* Fields split on any Unicode whitespace. List items split on commas,
+  and empty items are ignored (`1,,2` = `1,2`). A field with no item at
+  all (such as `,`) is `Unsupported`: robfig accepts it as an empty set.
+* Items: `*` or `?` (identical, in every field), `*/n`, `a`, `a/n`
+  (= `a-max/n`), `a-b`, `a-b/n`, names in any case. Numbers are ASCII
+  digits with an optional leading `+` and a value of at most 2^63 − 1
+  (Go's `strconv.Atoi`). `n ≥ 1`. A
+  range with `a > b` is `Invalid`. Any other item is `Invalid`, except
+  that `*` or `?` followed by `-` is `Unsupported` (robfig ignores the
+  rest of the range).
+* A descriptor must be the entire input, without surrounding whitespace.
+* Any schedule containing the substring `TZ` is `Invalid` (use the
+  CronJob `timeZone`, which corresponds to the zone given at evaluation).
+* Descriptors: `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`,
+  `@midnight`, `@hourly`, lowercase. `@every ` followed by anything is
+  `Unsupported`: it depends on the query time rather than denoting a set
+  of instants. Bare `@every` is `Invalid`, as robfig rejects it.
+
+Day rule. An item is *starred* when its range part is `*` or `?` and its
+step is absent or 1. A day field is starred when any of its items is.
+If either day field is starred: day of month ∧ day of week. Otherwise:
+day of month ∨ day of week. Month is always conjoined. For descriptors,
+the fields that are all values are starred.
+
+Default policy: gap Skip, overlap Both. *Observed* with robfig v3: a
+time in a gap does not fire that day, and a repeated time fires at every
+instant showing it.
+
+robfig's `Next` gives up after five years without a match. Occura
+evaluates the full set, so a sparse schedule such as `0 0 29 2 *` has an
+occurrence after 2097 (on 2104-02-29, since 2100 is not a leap year) that
+robfig would not report.
+
+## Sources
+
+* POSIX.1-2017 `crontab` (manpages-posix 2017a).
+* `vixie/cron` master `entry.c`, `cron.c`; Debian cron 3.0pl1 as packaged
+  in Ubuntu `cron_3.0pl1-213ubuntu2`; cronie 1.7.1, 1.7.2 and master.
+* Quartz `CronExpression.java` at v2.3.2 and main; releases 2.3.2 and
+  2.5.1 executed.
+* `robfig/cron` v3 `parser.go`, `spec.go`; Kubernetes
+  `pkg/apis/batch/validation/validation.go` and the CronJob controller.
+* `awsdocs/amazon-eventbridge-user-guide` `eb-create-rule-schedule.md`.
+
+Version differences found while pinning these profiles: Quartz 2.5.1
+skips months where `nW` moves later; Quartz main does not terminate for
+`0 15 2 * * ?` in Australia/Lord_Howe after 2012-10-06; cronie 1.7.1
+`cronnext` disagrees with its own daemon on `*/n` day fields.
