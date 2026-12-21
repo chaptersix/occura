@@ -238,9 +238,10 @@ RSS with headroom for application data, zones and allocator behavior.
 The historical shortcut changes physical work only. A small budget
 still fails for the counted secondly example. Avoid provisioning
 billion-unit budgets for arbitrary input. Subdaily queries near
-transitions, counted rules with skipping or rejecting policies,
-explicit exceptions, filtered calendars and paged scans can still
-visit large prefixes. Bound work per call and handle BudgetExceeded.
+transitions, counted rules that the
+[uniform period skip](#counted-uniform-periods) rejects, sparse
+filtered calendars and paged scans can still visit large prefixes.
+Bound work per call and handle BudgetExceeded.
 Phase 6.5 below addresses plain rules near one isolated change.
 
 ## Phase 6 preview and native call costs
@@ -282,6 +283,67 @@ layouts, timer overhead and compiler choices limit the comparison.
 There is no evidence here of a throughput improvement from batching.
 No cgo call, language runtime switch, foreign allocator, shared library
 loading, handle lookup or cross-thread contention is included.
+
+## Counted uniform periods
+
+[Timings](../design/results/counted-skip-time.csv) and
+[allocations](../design/results/counted-skip-mem.csv) after the change,
+with [baseline timings](../design/results/counted-skip-base.csv) and
+[baseline allocations](../design/results/counted-skip-base-mem.csv)
+from main at bc49859 with the same fixtures. Both ran on Linux x86-64,
+Intel Xeon 2.10 GHz VM, four CPUs, rustc 1.97.0, optimized bench
+profile. This host differs from the earlier sections, so compare
+absolute numbers only within this table. Each rule starts in 1990 and
+consumes sixty years of COUNT before the January 2050 cursor. New York
+rules use tzdb 2026f and PRE_TRANSITION. EXDATE removes one 1995 date.
+Between asks for at most eight items over nine days.
+
+| Fixture | Before median | Before p99 | After median | After p99 | Allocations |
+|---|---:|---:|---:|---:|---:|
+| New York daily, EXDATE, next | 1.61 ms | 2.72 ms | 328 ns | 570 ns | 0 → 0 |
+| New York daily, EXDATE, between | 1.60 ms | 2.24 ms | 977 ns | 1,870 ns | 2 → 2 |
+| New York weekly, next | 228 µs | 412 µs | 398 ns | 584 ns | 0 → 0 |
+| New York weekly, between | 228 µs | 402 µs | 351 ns | 451 ns | 2 → 2 |
+| New York workdays, next | 2.78 ms | 4.16 ms | 2.29 µs | 2.86 µs | 6,264 → 8 |
+| New York workdays, between | 2.74 ms | 3.31 ms | 3.02 µs | 4.14 µs | 6,268 → 12 |
+| New York minutely, EXDATE, next | 2.32 s | 2.59 s | 207 µs | 329 µs | 0 → 0 |
+| New York minutely, EXDATE, between | 2.37 s | 2.80 s | 218 µs | 375 µs | 2 → 2 |
+| UTC workdays, next | 1.78 ms | 3.24 ms | 2.08 µs | 2.77 µs | 6,264 → 8 |
+| UTC workdays, between | 1.78 ms | 2.94 ms | 2.65 µs | 3.72 µs | 6,268 → 12 |
+| UTC monthly, next | 1.19 ms | 2.07 ms | 6.14 µs | 15.90 µs | 722 → 4 |
+| UTC monthly, between | 1.12 ms | 1.37 ms | 4.80 µs | 19.52 µs | 723 → 5 |
+| UTC first Monday, next | 1.28 ms | 2.00 ms | 4.99 µs | 9.05 µs | 721 → 3 |
+| UTC first Monday, between | 1.17 ms | 2.14 ms | 5.02 µs | 10.72 µs | 723 → 5 |
+
+The baseline minutely rows took over two seconds per call, so only
+those two rows used one warmup and 21 timed calls instead of 2,001.
+Their p99 is the slowest of the 21 calls. Every other row in both
+runs used the standard 2,001 calls. Rows outside this table stayed
+within run-to-run noise. The sparse 128-unit query median moved from
+6.83 to 7.22 µs and its p99 from 13.7 to 18.6 µs. The UTC monthly
+p99 exceeds the 10 µs monthly threshold above on this host.
+
+When every period after the first holds the same number of candidates,
+the collector skips the periods that end before the window. It debits
+the same work and spends the same COUNT as the scan, so budget
+failures keep their threshold. The
+[argument](verification.md#counted-uniform-periods) has differential
+test evidence only. No Lean theorem or Kani harness covers the skip.
+The in-repository tests compare each accepted shape with an equivalent
+rule that disables the skip at every budget. A separate comparison
+with the engine before the change agreed on result and minimal work
+for 12,000 random rules, 6,000 against 5bf456e and 6,000 against
+bc49859, each across next, matches, between and resume.
+
+The skip declines and the engine still scans from DTSTART for plain
+MONTHLY seeds on day 29–31, YEARLY seeds on February 29, rules with
+BYMONTH, BYYEARDAY or BYWEEKNO, DAILY weekday filters combined with
+clock selectors and subdaily rules with selectors. In a zone it also
+needs an IANA snapshot, PRE_TRANSITION and a seed at least a day
+inside the era. Other policies and caller-supplied zone tables scan.
+Subdaily zoned rules skip only to the conservative two-day envelope
+and walk it, which keeps the minutely fixture in the hundreds of
+microseconds.
 
 ## Phase 6.5 transition windows
 

@@ -277,6 +277,79 @@ fn main() {
         assert_eq!(call(), Ok(Next::At(tick(answer))));
         bench(name, call);
     }
+    // Counted shapes outside the point shortcuts. Each one consumes sixty
+    // years of COUNT before the window. Budgets cover the logical prefix.
+    let ny = "DTSTART;TZID=America/New_York:19900101T090000\nRRULE:";
+    let utc = "DTSTART:19900101T090000Z\nRRULE:";
+    let exdate = "\nEXDATE;TZID=America/New_York:19950704T090000";
+    let work = 100_000_000;
+    let week = after..tick("20500110T140000Z");
+    for (name, source, zoned, first, hits) in [
+        (
+            "count_ny_daily_exdate",
+            format!("{ny}FREQ=DAILY;COUNT=30000{exdate}"),
+            true,
+            "20500101T140000Z",
+            8,
+        ),
+        (
+            "count_ny_weekly",
+            format!("{ny}FREQ=WEEKLY;COUNT=5000"),
+            true,
+            "20500103T140000Z",
+            1,
+        ),
+        (
+            "count_ny_workdays",
+            format!("{ny}FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000"),
+            true,
+            "20500103T140000Z",
+            5,
+        ),
+        (
+            "count_ny_minutely_exdate",
+            format!("{ny}FREQ=MINUTELY;COUNT=40000000{exdate}"),
+            true,
+            "20500101T090100Z",
+            8,
+        ),
+        (
+            "count_workdays",
+            format!("{utc}FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000"),
+            false,
+            "20500103T090000Z",
+            6,
+        ),
+        (
+            "count_monthly",
+            format!("{utc}FREQ=MONTHLY;COUNT=5000"),
+            false,
+            "20500201T090000Z",
+            1,
+        ),
+        (
+            "count_first_monday",
+            format!("{utc}FREQ=MONTHLY;BYDAY=1MO;COUNT=5000"),
+            false,
+            "20500103T090000Z",
+            1,
+        ),
+    ] {
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = if zoned {
+            schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap()
+        } else {
+            schedule.compile().unwrap()
+        };
+        let call = || black_box(&plan).next(black_box(after), work);
+        assert_eq!(call(), Ok(Next::At(tick(first))), "{name}");
+        bench(&format!("{name}_next"), call);
+        let limits = Limits { items: 8, work };
+        let page = || black_box(&plan).between(black_box(week.clone()), limits);
+        assert_eq!(page().unwrap().items.len(), hits, "{name}");
+        bench(&format!("{name}_between"), page);
+    }
+
     let sparse =
         Schedule::parse("DTSTART:19900101T090000Z\nRRULE:FREQ=SECONDLY;BYMONTH=1").unwrap();
     let sparse = sparse.compile().unwrap();

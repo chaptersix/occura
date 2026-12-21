@@ -225,6 +225,9 @@ impl Product<'_> {
         let h = self.hours.take(&mut i);
         self.days[i] * DAY + h * 3600 + m * 60 + s
     }
+    pub fn len(&self) -> usize {
+        self.size
+    }
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.size).map(|i| self.at(self.positions.get(i).copied().unwrap_or(i)))
     }

@@ -269,7 +269,13 @@ impl<'a> Plan<'a> {
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
         let plain = rule.plain() && grid.fixed();
-        let cycle = if self.zone.is_none() && rule.count.is_some() && !plain {
+        // A skipped prefix must spend one COUNT slot per label and never
+        // fail. PRE_TRANSITION resolves every gap and fold to one instant.
+        let total = self
+            .zone
+            .is_none_or(|z| z.total() && self.policy == PRE_TRANSITION && seed >= DAY);
+        let counted = rule.count.is_some() && total;
+        let cycle = if counted && !plain {
             rule.weekday_cycle(seed / DAY)
         } else {
             None
@@ -289,13 +295,40 @@ impl<'a> Plan<'a> {
             // Only skip whole cycles strictly before the searched period.
             // Leave the COUNT-ending cycle for the normal debit guards.
             let hits = i64::from(mask.count_ones());
-            let cycles = (grid.seek(lo) / 7).min((limit - 1) / hits);
+            let cycles = (grid.seek(lo + min) / 7).min((limit - 1) / hits);
             index = cycles * 7;
             used = cycles * hits;
             charge(usize::try_from(index).map_err(|_| Error::BudgetExceeded)?)?;
         }
+        let uniform = counted && !ranked && cycle.is_none() && rule.uniform(date(seed / DAY));
         let cutoff = |out: &Retained| out.cutoff(cap, stop);
-        'periods: while let Some(period) = grid.period(index) {
+        'periods: loop {
+            // The first period is clipped by DTSTART. Later periods that
+            // end before the window repeat one debit and one COUNT step.
+            // Leave the COUNT-ending period for the normal guards.
+            let ahead = grid.seek(lo + min) - 1;
+            if uniform && index == 1 && ahead > 0 && used < limit {
+                let each = match (anchor, grid.period(1)) {
+                    (Some(a), Some(p)) => rule.product(seed, a, p).map_or(0, |p| p.len() as i64),
+                    _ => 1,
+                };
+                let skipped = if each == 0 {
+                    ahead
+                } else {
+                    ahead.min((limit - used - 1) / each)
+                };
+                let debit = skipped.checked_mul(each.max(1));
+                charge(
+                    debit
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or(Error::BudgetExceeded)?,
+                )?;
+                index += skipped;
+                used += skipped * each;
+            }
+            let Some(period) = grid.period(index) else {
+                break;
+            };
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }

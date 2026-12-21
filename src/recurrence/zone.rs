@@ -206,6 +206,15 @@ impl<'a> Zone<'a> {
     pub fn name(&self) -> &str {
         self.name
     }
+    // Whether every local label from the second civil day on resolves.
+    // Caller tables can place changes that the classifier rejects.
+    pub(super) fn total(self) -> bool {
+        #[cfg(feature = "iana")]
+        return self.iana.is_some();
+        #[cfg(not(feature = "iana"))]
+        false
+    }
+
     /// The offset on the UTC interval (lo-3d, lo+4d], which holds every
     /// possible image of a local label in (lo-2d, lo+3d). Otherwise the
     /// single change in that interval, provided the interval (lo-3d, lo+5d]

@@ -627,3 +627,62 @@ fn counted_dense_matches_explicit_clock_across_offset_changes() {
         }
     }
 }
+
+#[cfg(feature = "iana")]
+#[test]
+fn counted_zone_skip_matches_generic_at_every_debit() {
+    // Listing every month keeps the same candidates but disables the skip.
+    // Starts sit in the spring gap, the autumn fold and an ordinary day.
+    let all = ";BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12";
+    for (name, local, start) in [
+        ("America/New_York", "20240303T023000", "20240303T073000Z"),
+        ("America/New_York", "20241027T013000", "20241027T053000Z"),
+        ("Australia/Lord_Howe", "20240401T014500", "20240331T144500Z"),
+        ("Pacific/Apia", "20111226T120000", "20111226T220000Z"),
+    ] {
+        let zone = IanaZone::load(name).unwrap();
+        let first = t(start);
+        let at = |days: i64| Instant::from_unix(first.unix_seconds() + days * 86400).unwrap();
+        for (rule, step) in [
+            ("FREQ=DAILY", 1),
+            ("FREQ=HOURLY;INTERVAL=7", 1),
+            ("FREQ=DAILY;BYDAY=MO,TU,SU", 1),
+            ("FREQ=DAILY;BYMINUTE=0,30,45", 1),
+            ("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", 7),
+            ("FREQ=WEEKLY;INTERVAL=2", 14),
+            ("FREQ=MONTHLY", 31),
+        ] {
+            for count in [1, 2, 7, 8, 9, 15, 60] {
+                for periods in [0, 1, 2, 3, 9] {
+                    let lo = at(periods * step);
+                    let dates =
+                        format!("\nEXDATE;TZID={name}:{local}\nRDATE;TZID={name}:20240601T120000");
+                    let a = format!("DTSTART;TZID={name}:{local}\nRRULE:{rule};COUNT={count}");
+                    let fast = Schedule::parse(&format!("{a}{dates}")).unwrap();
+                    let slow = Schedule::parse(&format!("{a}{all}{dates}")).unwrap();
+                    for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
+                        let fast = fast.compile_in(zone.as_zone(), policy);
+                        let slow = slow.compile_in(zone.as_zone(), policy);
+                        // A literal start inside the gap is rejected by both.
+                        let (Ok(fast), Ok(slow)) = (&fast, &slow) else {
+                            assert_eq!(fast.as_ref().err(), slow.as_ref().err());
+                            continue;
+                        };
+                        let window = lo..at((periods + 2) * step);
+                        for work in (0..=40).chain([64, 100, 400]) {
+                            let limits = Limits { items: 2, work };
+                            let case = format!("{a} {periods} {work}");
+                            assert_eq!(fast.next(lo, work), slow.next(lo, work), "{case}");
+                            assert_eq!(fast.matches(lo, work), slow.matches(lo, work), "{case}");
+                            assert_eq!(
+                                fast.between(window.clone(), limits),
+                                slow.between(window.clone(), limits),
+                                "{case}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

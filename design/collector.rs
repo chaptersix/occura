@@ -95,6 +95,11 @@ struct Rule {
     ticks: [i64; 3],
 }
 impl Rule {
+    // The synthetic ticks need not be uniform. Ranked UTC queries use
+    // their existing shortcut. Neither model proves the uniform skip.
+    fn uniform(&self, _: ()) -> bool {
+        false
+    }
     fn weekday_cycle(&self, _: i64) -> Option<u8> {
         None
     }
@@ -111,6 +116,9 @@ impl Rule {
 }
 struct Product(i64);
 impl Product {
+    fn len(&self) -> usize {
+        1
+    }
     fn iter(&self) -> std::iter::Once<i64> {
         std::iter::once(self.0)
     }
