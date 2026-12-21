@@ -52,6 +52,11 @@ The core Lean models run in CI. A separate [Anneal experiment](docs/verification
 checked selected Rust functions on a pinned compiler. Those results apply
 to the recorded captures. End-to-end verification of the recurrence
 engine remains open.
+Cron expressions are evaluated under five versioned dialect profiles
+(POSIX, Vixie, Quartz, EventBridge and Kubernetes), described in
+[cron profiles](docs/cron.md). `RecurrenceSet` combines RRULE and cron
+plans by instant. See [the architecture](docs/architecture.md) for what the
+formats share.
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 

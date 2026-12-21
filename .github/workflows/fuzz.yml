@@ -10,9 +10,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
       - run: cargo +stable install cargo-fuzz --version 0.13.2 --locked
-      - run: mkdir -p fuzz/corpus/parse fuzz/corpus/model
+      - run: mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron
       - run: cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
       - run: cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
+      - run: cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
