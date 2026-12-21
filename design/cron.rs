@@ -500,6 +500,8 @@ fn quartz_acceptance() {
         "0 0 0 1 1 ? 2030-2020",
         "0 0 0 ? * 1/x",
         "0 0 0 ? * MON/MON",
+        "0 0 0 ? * MON-6",
+        "0 0 0 ? 1-MAR *",
         // Invalid outranks Unsupported.
         "0 0 0 ? * MONDAY,8",
         "0 0 0 31W,99 * ?",
@@ -514,6 +516,8 @@ fn quartz_acceptance() {
         "0 0-30/0 * * * ?",
         "0 0 22-2/2 * * ?",
         "0 0 0 ? * FRI-MON/2",
+        "0 0 0 ? * MON-FRI/2",
+        "0 0 0 ? JAN/2 *",
         "0 0 0 ? * MONDAY",
         "0 0 0 ? JANUARY *",
         "0 0 0 L-0 * ?",

@@ -171,6 +171,11 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
   modulo 60, 60, 24, 31, 12 or 7 for the six fields, mapping 0 to the
   maximum in fields that start at 1, through `b`. A step on a wrapping
   range is `Unsupported`. Year ranges must be ascending.
+* Ranges must use two numbers or two names. Mixed endpoints are
+  `Invalid`. A step on a name or named range is `Unsupported`. Both
+  Quartz 2.3.2 and main silently ignore the step, reading `JAN/2` as
+  January alone and `MON-FRI/2` as all five weekdays. Use numeric
+  endpoints to request a step. This restriction is specific to Quartz.
 * Exactly one of day of month and day of week must be `?`. Otherwise
   `Invalid`. `?` elsewhere is `Invalid`.
 * Day of month also accepts, as its only item: `L` (last day), `L-n` with
@@ -218,7 +223,8 @@ EventBridge user guide. The input is either `cron(fields)` or the bare
 fields. Six fields: minute, hour, day of month, month, day of week (1–7,
 1 = Sunday), year (1970–2199).
 
-* Items as Quartz, including `a/n`, except that day of week does not
+* Items as Quartz, including `a/n`. Mixed range endpoints and steps on
+  names are permitted here, except that day of week does not
   accept steps. A step of 0, or above the field maximum, is
   `Unsupported`: the guide does not define it.
 * Day of month and day of week must not both be values or `*`

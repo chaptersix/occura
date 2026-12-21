@@ -567,6 +567,18 @@ fn quartz_list(
                 }
                 return invalid("range");
             }
+            if flavor == Flavor::Quartz {
+                let named = name_index(f.names, a).is_some();
+                if let Some(end) = b {
+                    if (named && digits(end)) || (digits(a) && name_index(f.names, end).is_some()) {
+                        return invalid("mixed named and numeric range");
+                    }
+                }
+                if named && step.is_some() {
+                    // Quartz silently ignores the step on a name or named range.
+                    verdict.unsupported("step on a name");
+                }
+            }
             let a = quartz_value(a, f, flavor, verdict)?;
             let b = match b {
                 Some(b) => quartz_value(b, f, flavor, verdict)?,

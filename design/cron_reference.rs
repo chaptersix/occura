@@ -1510,6 +1510,16 @@ fn q_item(item: &str, kind: K, f: &Fld, eb: bool, diag: &mut Diag, out: &mut Set
     if flagged {
         return;
     }
+    if !eb && !star {
+        let named = atoms.iter().filter(|a| f.name(a).is_some()).count();
+        if named > 0 && named != atoms.len() {
+            diag.inv();
+            return;
+        }
+        if named > 0 && step.is_some() {
+            diag.uns();
+        }
+    }
     if eb && kind == K::Dow && step.is_some() {
         diag.inv();
         return;
