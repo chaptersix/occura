@@ -185,8 +185,8 @@ impl Fields {
         limit: i64,
         work: &mut usize,
     ) -> Result<Option<i64>, Error> {
-        let mut charge = || {
-            *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+        let mut charge = |units| {
+            *work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
             Ok::<(), Error>(())
         };
         let mut limit = limit.min(END);
@@ -198,12 +198,16 @@ impl Fields {
             let day = t / DAY;
             let d = date(day);
             if !self.year_ok(d.y) {
-                charge()?;
-                t = self.next_year_start(d.y).unwrap_or(END);
+                let next = self.next_year_start(d.y).unwrap_or(END).min(limit);
+                // Bill every rejected year touched, including partial years,
+                // without walking the intervening civil dates.
+                let last = date((next - 1) / DAY).y;
+                charge((last - d.y + 1) as usize)?;
+                t = next;
                 continue;
             }
             if self.rule != DayRule::Posix && !self.month_ok(d.m) {
-                charge()?;
+                charge(1)?;
                 t = if d.m == 12 {
                     jan(d.y + 1) * DAY
                 } else {
@@ -211,12 +215,12 @@ impl Fields {
                 };
                 continue;
             }
-            charge()?;
+            charge(1)?;
             if !self.day_ok(d.y, d.m, d.d, weekday(day)) {
                 t = (day + 1) * DAY;
                 continue;
             }
-            charge()?;
+            charge(1)?;
             match self.time_at_or_after(t - day * DAY) {
                 Some(sod) => {
                     let label = day * DAY + sod;

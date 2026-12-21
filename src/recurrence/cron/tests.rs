@@ -721,3 +721,20 @@ fn search_continues_to_next_hour() {
         "20250101T020000Z"
     );
 }
+
+#[test]
+fn rejected_years_cost_one_unit_each_within_the_window() {
+    let cron = Cron::parse(Dialect::Quartz, "0 0 0 1 1 ? 2027").unwrap();
+    let plan = cron.compile().unwrap();
+    let start = at("20250101T000000Z");
+    let fire = at("20270101T000000Z");
+    // Reject 2025 and 2026, then inspect one day and its clock.
+    assert_eq!(plan.next(start, 3), Err(Error::BudgetExceeded));
+    assert_eq!(plan.next(start, 4).unwrap(), Next::At(fire));
+    assert!(!plan.matches(start, 1).unwrap());
+    let limits = Limits { items: 1, work: 1 };
+    assert_eq!(
+        plan.between(start..fire, limits),
+        Err(Error::BudgetExceeded)
+    );
+}

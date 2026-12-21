@@ -19,29 +19,34 @@ against the named release. See [the research notes](#sources) for links.
 
 A cron expression denotes a set of **local civil labels**: whole seconds
 of a proleptic Gregorian wall clock in years 0001–9999. A label matches
-when every field matches:
+when this predicate holds.
 
 ```
-second ∈ S  ∧  minute ∈ M  ∧  hour ∈ H  ∧  month ∈ Mo  ∧  year ∈ Y  ∧  day(y, m, d)
+second ∈ S  ∧  minute ∈ M  ∧  hour ∈ H  ∧  year ∈ Y  ∧  day(y, m, d)
 ```
 
-Profiles without a seconds field use S = {0}. Profiles without a year
-field use Y = all years. `day` combines the day-of-month and day-of-week
-predicates by the profile's rule below. Weekdays are computed from the
-proleptic Gregorian calendar.
+Profiles without a seconds field use S = {0}. Five-field profiles
+use Y = all years. Quartz and EventBridge restrict Y to 1970–2199, even
+when the optional Quartz year is omitted. `day` combines month, day of
+month and day of week according to the profile. For POSIX a weekday can
+match outside the selected months. Weekdays use the proleptic Gregorian
+calendar.
 
 Labels become instants exactly as RFC 5545 local times do. In UTC the
 label is the instant. In a zone, a label in a gap or overlap resolves by a
 [policy](engine.md): `Gap` ∈ {Skip, ShiftForward, ShiftBackward,
 Transition, Error} and `Overlap` ∈ {Earlier, Later, Both, Skip, Error}.
-Each profile has a default policy. A caller can replace it. Distinct
-labels that resolve to the same instant produce one occurrence.
+Callers can override profile defaults. EventBridge requires an explicit
+policy in a zone. Distinct labels resolving to one instant produce one
+occurrence.
 
 Evaluation answers the same queries as RRULE plans: strict successor,
 membership, and pages over half-open UTC windows, with a work budget.
 One work unit is charged for each year or month the search skips, for
 each civil day it inspects, and for each day whose clock fields it
-inspects. A search inspects at most 400 years of civil
+inspects. A jump across several rejected years charges once per year
+intersecting the civil search interval, including partial years. Each
+search for a matching label inspects at most 400 years of civil
 time beyond its starting label for expressions without a year field,
 because the Gregorian calendar repeats every 146,097 days, a multiple
 of seven. If no label matches in that span, no label matches later.
