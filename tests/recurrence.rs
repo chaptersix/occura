@@ -686,3 +686,57 @@ fn counted_zone_skip_matches_generic_at_every_debit() {
         }
     }
 }
+
+#[test]
+fn sub_daily_labels_merge_or_vanish_at_dst_changes() {
+    let changes = [
+        Transition {
+            at: t("20240310T070000Z"),
+            offset: -4 * 3600,
+        },
+        Transition {
+            at: t("20241103T060000Z"),
+            offset: -5 * 3600,
+        },
+    ];
+    #[cfg_attr(not(feature = "iana"), allow(unused_mut))]
+    let mut zones = vec![Zone::new("America/New_York", "table", -5 * 3600, &changes).unwrap()];
+    #[cfg(feature = "iana")]
+    let iana = IanaZone::load("America/New_York").unwrap();
+    #[cfg(feature = "iana")]
+    zones.push(iana.as_zone());
+    for (source, end, expected) in [
+        (
+            "DTSTART;TZID=America/New_York:20240310T010000\nRRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6",
+            "20240311T000000Z",
+            ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z"],
+        ),
+        (
+            "DTSTART;TZID=America/New_York:20241102T230000\nRRULE:FREQ=HOURLY",
+            "20241103T080000Z",
+            ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T070000Z"],
+        ),
+    ] {
+        let schedule = Schedule::parse(source).unwrap();
+        for zone in &zones {
+            let plan = schedule.compile_in(*zone, PRE_TRANSITION).unwrap();
+            let page = plan
+                .between(t("20240310T000000Z")..t(end), Limits::default())
+                .unwrap();
+            assert_eq!(page.items, expected.map(t), "{source}");
+            assert_eq!(page.more, None);
+        }
+    }
+}
+
+#[test]
+fn a_plan_reports_its_zone_snapshot() {
+    let utc = Schedule::parse("DTSTART:20250101T000000Z").unwrap();
+    assert_eq!(utc.compile().unwrap().snapshot(), None);
+    let local = Schedule::parse("DTSTART;TZID=Test:20250101T000000").unwrap();
+    for version in ["v1", "v2"] {
+        let zone = Zone::new("Test", version, 0, &[]).unwrap();
+        let plan = local.compile_in(zone, PRE_TRANSITION).unwrap();
+        assert_eq!(plan.snapshot(), Some(version));
+    }
+}
