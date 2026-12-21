@@ -249,10 +249,12 @@ fields. Six fields: minute, hour, day of month, month, day of week (1–7,
   `Invalid`. The wrapper is exactly `cron(` and `)` around the fields,
   with no space before `(`. Blanks around the wrapper are ignored.
 
-Rules evaluate in UTC. EventBridge Scheduler accepts a time zone, but
-the behaviour of skipped and repeated local times could not be confirmed
-from AWS documentation. In a zone, evaluation therefore requires an
-explicit policy. Without one it fails with `Unsupported`.
+Rules evaluate in UTC. [EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html#daylist-savings-time)
+skips missing times and runs once during a repeated hour. Its example
+says to use the second occurrence, although 02:30 does not repeat in
+Los Angeles on that date. Use `Gap::Skip` and `Overlap::Later` for that
+interpretation. This shared profile requires an explicit policy in a zone
+and returns `Unsupported` when it is omitted.
 
 ## `Dialect::Kubernetes`
 
