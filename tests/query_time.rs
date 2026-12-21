@@ -111,7 +111,7 @@ fn fractional_window_preserves_lookahead_and_cursor() -> Result<(), Error> {
     assert_eq!(second.more, None);
     assert_eq!(
         plan.resume_window(window, Instant::from_unix(-1)?, limits),
-        Err(Error::Invalid("cursor"))
+        Err(Error::Invalid(Reason::Cursor))
     );
     Ok(())
 }

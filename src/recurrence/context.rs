@@ -1,6 +1,6 @@
 use super::{
     Basis, Error, Gap, IntoQueryTime, LocalDateTime, Next, Overlap, Page, Plan, Policy, RRule,
-    Schedule, Zone, LITERAL_CLOCK, PRE_TRANSITION,
+    Reason, Schedule, Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use core::ops::Range;
 
@@ -122,7 +122,7 @@ impl Schedule {
                 .chars()
                 .any(|c| c.is_control() || matches!(c, ':' | ';' | ',' | '"'))
         {
-            return Err(Error::Invalid("TZID"));
+            return Err(Error::Invalid(Reason::Tzid));
         }
         let source = alloc::format!("DTSTART;TZID={tzid}:{start}\r\nRRULE:{}\r\n", rule.source());
         if source.len() > 65536 {

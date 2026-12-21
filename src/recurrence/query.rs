@@ -2,7 +2,7 @@ use super::{
     calendar::{date, DAY, END},
     period::Grid,
     zone::hits,
-    Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
+    Error, Instant, Policy, Reason, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
@@ -123,7 +123,7 @@ impl<'a> Plan<'a> {
             if let Some(r) = &s.rule {
                 if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
                     if end.0 < t {
-                        return Err(Error::Invalid("UNTIL before DTSTART"));
+                        return Err(Error::Invalid(Reason::UntilBeforeStart));
                     }
                 }
             } else {
@@ -213,13 +213,13 @@ impl<'a> Plan<'a> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.page(last.0 + 1, window.end.0, limits)
     }
     pub(crate) fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
         if lo > hi || l.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if l.items > 65536 {
             return Err(Error::InputLimit);
@@ -451,9 +451,9 @@ mod contracts {
         };
         let error = result.unwrap_err();
         if resume && (last < start || last >= end) {
-            assert!(error == Error::Invalid("cursor"));
+            assert!(error == Error::Invalid(Reason::Cursor));
         } else if start > end || limits.items == 0 {
-            assert!(error == Error::Invalid("range or page size"));
+            assert!(error == Error::Invalid(Reason::RangeOrPageSize));
         } else if limits.items >= 65537 {
             assert!(error == Error::InputLimit);
         } else {

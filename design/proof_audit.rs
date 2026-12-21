@@ -474,7 +474,7 @@ fn filtered_certificate() -> String {
 }
 
 fn decoder_certificate(out: &Path) -> String {
-    use occura::recurrence::{Error, RRule};
+    use occura::recurrence::{Error, RRule, Reason};
     use std::fmt::Write;
     let mut proof = String::from(
         "import DecoderReplay
@@ -539,8 +539,8 @@ def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.
                     successes.push(text.clone());
                     0
                 }
-                Err(Error::Unsupported("leap second")) => 1,
-                Err(Error::Unsupported("rule part")) => 2,
+                Err(Error::Unsupported(Reason::LeapSecond)) => 1,
+                Err(Error::Unsupported(Reason::RulePart)) => 2,
                 Err(Error::Invalid(_)) => 3,
                 other => panic!("{text} {other:?}"),
             };
@@ -570,16 +570,16 @@ def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.
     .enumerate()
     {
         let category = match RRule::parse(text).unwrap_err() {
-            Error::Invalid("duplicate part") => 11,
-            Error::Invalid("missing FREQ") => 4,
-            Error::Invalid("COUNT with UNTIL") => 5,
-            Error::Invalid("weekly BYMONTHDAY") => 6,
-            Error::Invalid("ordinal BYDAY") => 7,
-            Error::Invalid("BYWEEKNO requires YEARLY") => 8,
-            Error::Invalid("BYYEARDAY frequency") => 9,
-            Error::Invalid("BYSETPOS requires another BY part") => 10,
-            Error::Unsupported("leap second") => 1,
-            Error::Unsupported("rule part") => 2,
+            Error::Invalid(Reason::DuplicateRulePart) => 11,
+            Error::Invalid(Reason::MissingFrequency) => 4,
+            Error::Invalid(Reason::CountWithUntil) => 5,
+            Error::Invalid(Reason::WeeklyMonthDay) => 6,
+            Error::Invalid(Reason::OrdinalWeekday) => 7,
+            Error::Invalid(Reason::WeekNumberFrequency) => 8,
+            Error::Invalid(Reason::YearDayFrequency) => 9,
+            Error::Invalid(Reason::PositionAlone) => 10,
+            Error::Unsupported(Reason::LeapSecond) => 1,
+            Error::Unsupported(Reason::RulePart) => 2,
             e => panic!("{text} {e:?}"),
         };
         writeln!(
@@ -623,10 +623,10 @@ def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.
                 assert_eq!(schedule.rule().unwrap().source(), *text);
                 "accepted"
             }
-            Err(Error::Invalid("UNTIL type does not match DTSTART")) => "mismatch",
-            Err(Error::Invalid("UNTIL before DTSTART")) => "before",
-            Err(Error::Unsupported("subdaily DATE")) => "subdaily",
-            Err(Error::Invalid("BYSETPOS without date selector")) => "noDateSelector",
+            Err(Error::Invalid(Reason::UntilType)) => "mismatch",
+            Err(Error::Invalid(Reason::UntilBeforeStart)) => "before",
+            Err(Error::Unsupported(Reason::SubdailyDate)) => "subdaily",
+            Err(Error::Invalid(Reason::PositionWithoutDate)) => "noDateSelector",
             other => panic!("{s} {other:?}"),
         };
         let result = parse(&format!("{anchor}\n{rule}"));

@@ -16,7 +16,7 @@ fn checked_civil_and_utc() {
     assert!(Instant::utc(2025, 1, 1, 24, 0, 0).is_err());
     assert_eq!(
         Instant::utc(2025, 1, 1, 0, 0, 60),
-        Err(Error::Unsupported("leap second"))
+        Err(Error::Unsupported(Reason::LeapSecond))
     );
 }
 

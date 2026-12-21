@@ -60,8 +60,8 @@ fn instants() {
 
 #[test]
 fn utc_adapter_diagnostics() {
-    let syntax = Error::Invalid("expected YYYYMMDDTHHMMSS");
-    let basis = Error::Unsupported("expected UTC");
+    let syntax = Error::Invalid(Reason::DateTimeSyntax);
+    let basis = Error::Unsupported(Reason::ExpectedUtc);
     for n in [0, 1, 14, 16, 17, 255, 65_536] {
         let body = "0".repeat(n);
         assert_eq!(body.parse::<Instant>(), Err(basis.clone()));
@@ -75,8 +75,8 @@ fn utc_adapter_diagnostics() {
     for (text, err) in [
         ("20000229t235960Ｚ", basis),
         ("20000229t2359éz", syntax),
-        ("19000229T235960z", Error::Unsupported("leap second")),
-        ("19000229T235959Z", Error::Invalid("date or time")),
+        ("19000229T235960z", Error::Unsupported(Reason::LeapSecond)),
+        ("19000229T235959Z", Error::Invalid(Reason::DateOrTime)),
     ] {
         assert_eq!(text.parse::<Instant>(), Err(err), "{text}");
     }
@@ -685,4 +685,112 @@ fn counted_zone_skip_matches_generic_at_every_debit() {
             }
         }
     }
+}
+
+#[test]
+fn fragment_reasons_name_the_problem() {
+    let start = "DTSTART:20240105T090000Z\n";
+    // The property name decides before its value or parameters are read.
+    for line in [
+        "SUMMARY:x",
+        "EXRULE:FREQ=DAILY;COUNT=3",
+        "BEGIN:VEVENT",
+        "FOO:20240105T090000Z",
+        "FOO;X=\"a:b\":20240105T090000Z",
+    ] {
+        for text in [line.to_string(), format!("{start}{line}")] {
+            assert_eq!(
+                Schedule::parse(&text).unwrap_err(),
+                Error::Unsupported(Reason::Property),
+                "{text}"
+            );
+        }
+    }
+    for (line, error) in [
+        (":x", Error::Invalid(Reason::ContentLine)),
+        ("RRULE", Error::Invalid(Reason::ContentLine)),
+        (
+            "RRULE;X=1:FREQ=DAILY",
+            Error::Unsupported(Reason::Parameter),
+        ),
+        (
+            "RRULE:FREQ=DAILY;COUNT=2 ",
+            Error::Invalid(Reason::RuleWhitespace),
+        ),
+        (
+            "RRULE:FREQ=DAILY; COUNT=2",
+            Error::Unsupported(Reason::RulePart),
+        ),
+        ("RRULE:FREQ=DAILY;BYDAY=TU", Error::Unsynchronized),
+        (
+            "RDATE;VALUE=PERIOD:20240105T090000Z/PT1H",
+            Error::Unsupported(Reason::ValueType),
+        ),
+        (
+            "RRULE:FREQ=DAILY\nRRULE:FREQ=DAILY",
+            Error::Unsupported(Reason::MultipleRules),
+        ),
+    ] {
+        assert_eq!(
+            Schedule::parse(&format!("{start}{line}")).unwrap_err(),
+            error,
+            "{line}"
+        );
+    }
+    let rule = RRule::parse("FREQ=DAILY;BYDAY=TU").unwrap();
+    assert_eq!(
+        Schedule::from_rule(t("20240105T090000Z"), rule).unwrap_err(),
+        Error::Unsynchronized
+    );
+    assert_eq!(
+        Error::Invalid(Reason::RuleWhitespace).to_string(),
+        "invalid: whitespace in RECUR"
+    );
+}
+
+#[test]
+fn fragment_layout() {
+    // Only the empty string is the empty set.
+    assert_eq!(Schedule::parse("").unwrap().source(), "");
+    for blank in ["\n", "\r\n\r\n"] {
+        assert_eq!(
+            Schedule::parse(blank).unwrap_err(),
+            Error::Invalid(Reason::MissingStart)
+        );
+    }
+    let zoned = |name: &str| Basis::Zoned(name.into());
+    for (text, basis) in [
+        ("DTSTART:20240105T0900\n 00Z", Basis::Utc),
+        ("DTSTART:20240105T0900\n\t00Z\n\n", Basis::Utc),
+        ("\r\n\nDTSTART:20240105T0900\r\n\t00Z", Basis::Utc),
+        (
+            "DTSTART;TZID=\"America/New_York\":20240105T090000",
+            zoned("America/New_York"),
+        ),
+        (
+            "DTSTART;TZID=\"a:b;c,d e\";VALUE=DATE-TIME:20240105T090000\nRDATE;TZID=\"a:b;c,d e\":20240106T090000",
+            zoned("a:b;c,d e"),
+        ),
+        // Quoting does not change the identity.
+        (
+            "DTSTART;TZID=\"Test\":20240105T090000\nEXDATE;TZID=Test:20240105T090000",
+            zoned("Test"),
+        ),
+    ] {
+        let s = Schedule::parse(text).unwrap();
+        assert_eq!((s.basis(), s.source()), (&basis, text));
+    }
+    for (header, error) in [
+        ("TZID=\"\"", Error::Invalid(Reason::EmptyParameter)),
+        ("TZID=\"Test", Error::Invalid(Reason::ContentLine)),
+        ("TZID=Te\"st\"", Error::Invalid(Reason::ParameterQuotes)),
+        ("TZID=\"Te\"s\"t\"", Error::Invalid(Reason::ParameterQuotes)),
+        ("VALUE=\"DATE\"", Error::Unsupported(Reason::ValueType)),
+    ] {
+        let text = format!("DTSTART;{header}:20240105T090000");
+        assert_eq!(Schedule::parse(&text).unwrap_err(), error, "{text}");
+    }
+    // One fold removes one line break and one blank. Removing it must not
+    // create another fold.
+    assert!(Schedule::parse("DTSTART:20240105T0900\r\n\r\n \t00Z").is_err());
 }

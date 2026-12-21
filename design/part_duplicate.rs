@@ -1,13 +1,14 @@
 //! Check syntax's duplicate guard against an explicit mapping to PartScan tags.
 #![allow(dead_code)]
 mod rule {
+    include!("reason.rs");
     type Instant = i64;
     type String = u64;
     #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
     struct Vec<T>(u64, core::marker::PhantomData<T>);
     #[derive(PartialEq)]
     enum Error {
-        Invalid(&'static str),
+        Invalid(Reason),
     }
     type Selector<T> = Vec<T>;
     include!("assign.rs");
@@ -47,7 +48,7 @@ mod rule {
         }
         let repeated = (seen & (1 << tag(p))) != 0;
         let expected = if repeated {
-            Err(Error::Invalid("duplicate part"))
+            Err(Error::Invalid(Reason::DuplicateRulePart))
         } else {
             Ok(())
         };

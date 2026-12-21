@@ -239,9 +239,9 @@ fn clock_item_grammar() {
         let parse = |s: &str| RRule::parse(&format!("FREQ=DAILY;{part}={s}")).map(|_| ());
         for n in 0..100 {
             let expected = if n > limit {
-                Err(Error::Invalid("clock selector range"))
+                Err(Error::Invalid(Reason::ClockRange))
             } else if n == 60 {
-                Err(Error::Unsupported("leap second"))
+                Err(Error::Unsupported(Reason::LeapSecond))
             } else {
                 Ok(())
             };
@@ -249,11 +249,11 @@ fn clock_item_grammar() {
                 assert_eq!(parse(&spelling), expected, "{part}={spelling}");
             }
         }
-        assert_eq!(parse(""), Err(Error::Invalid("empty part")));
+        assert_eq!(parse(""), Err(Error::Invalid(Reason::EmptyRulePart)));
         for bad in ["000", "0060", "+1", "-0", "1x", "0,1x"] {
             assert_eq!(
                 parse(bad),
-                Err(Error::Invalid("clock selector syntax")),
+                Err(Error::Invalid(Reason::ClockSyntax)),
                 "{part}={bad}"
             );
         }
@@ -284,7 +284,11 @@ fn count_and_interval_numeric_domain() {
             let text = format!("{prefix}{bad}");
             assert_eq!(
                 RRule::parse(&text).unwrap_err(),
-                Error::Invalid("positive integer"),
+                Error::Invalid(if bad.contains(' ') {
+                    Reason::RuleWhitespace
+                } else {
+                    Reason::PositiveInteger
+                }),
                 "{text}"
             );
         }
@@ -549,7 +553,7 @@ fn date_ignores_second_sixty_in_either_property_order() {
         // Rebinding the preserved rule to a timed seed makes seconds relevant.
         assert!(matches!(
             Schedule::from_rule(t("20240228T000000Z"), schedule.rule().unwrap().clone()),
-            Err(Error::Unsupported("leap second"))
+            Err(Error::Unsupported(Reason::LeapSecond))
         ));
     }
     for suffix in ["61", "60,61", "60,", "060", "60;BYSECOND=1"] {
@@ -564,7 +568,7 @@ fn date_ignores_second_sixty_in_either_property_order() {
     for timed in ["20240228T000000Z", "20240228T000000"] {
         assert!(matches!(
             Schedule::parse(&format!("RRULE:{rule}\nDTSTART:{timed}")),
-            Err(Error::Unsupported("leap second"))
+            Err(Error::Unsupported(Reason::LeapSecond))
         ));
     }
 }
@@ -575,7 +579,7 @@ fn date_rule_rebound_to_utc_recovers_original_selectors() {
     let rule = s.rule().unwrap().clone();
     assert!(matches!(
         Schedule::from_rule(t("20240101T000000Z"), rule.clone()),
-        Err(Error::Invalid(_))
+        Err(Error::Unsynchronized)
     ));
     let timed = Schedule::from_rule(t("20240101T120000Z"), rule).unwrap();
     assert!(Schedule::parse(timed.source()).is_ok());
@@ -645,7 +649,7 @@ fn recur_part_order_and_cardinality() {
             assert!(
                 matches!(
                     RRule::parse(&duplicate),
-                    Err(Error::Invalid("duplicate part"))
+                    Err(Error::Invalid(Reason::DuplicateRulePart))
                 ),
                 "{duplicate}"
             );
@@ -693,17 +697,17 @@ fn recur_selector_combinations_preserve_diagnostic_order() {
                     .iter()
                     .any(|p| p.starts_with("BY") && !p.starts_with("BYSETPOS="));
                 let reason = if has("COUNT") && has("UNTIL") {
-                    Some("COUNT with UNTIL")
+                    Some(Reason::CountWithUntil)
                 } else if has("BYMONTHDAY") && freq == "WEEKLY" {
-                    Some("weekly BYMONTHDAY")
+                    Some(Reason::WeeklyMonthDay)
                 } else if numeric && (has("BYWEEKNO") || !matches!(freq, "MONTHLY" | "YEARLY")) {
-                    Some("ordinal BYDAY")
+                    Some(Reason::OrdinalWeekday)
                 } else if has("BYWEEKNO") && freq != "YEARLY" {
-                    Some("BYWEEKNO requires YEARLY")
+                    Some(Reason::WeekNumberFrequency)
                 } else if has("BYYEARDAY") && matches!(freq, "DAILY" | "WEEKLY" | "MONTHLY") {
-                    Some("BYYEARDAY frequency")
+                    Some(Reason::YearDayFrequency)
                 } else if has("BYSETPOS") && !another {
-                    Some("BYSETPOS requires another BY part")
+                    Some(Reason::PositionAlone)
                 } else {
                     None
                 };
@@ -753,13 +757,13 @@ fn recur_binding_matrix() {
                             "RRULE:FREQ={freq};UNTIL={end};BYHOUR=0;BYSETPOS=1{selector}\n{anchor}"
                         );
                         let expected = if kind != expected_type {
-                            Some(Error::Invalid("UNTIL type does not match DTSTART"))
+                            Some(Error::Invalid(Reason::UntilType))
                         } else if !zoned && i == 0 {
-                            Some(Error::Invalid("UNTIL before DTSTART"))
+                            Some(Error::Invalid(Reason::UntilBeforeStart))
                         } else if date && matches!(freq, "SECONDLY" | "MINUTELY" | "HOURLY") {
-                            Some(Error::Unsupported("subdaily DATE"))
+                            Some(Error::Unsupported(Reason::SubdailyDate))
                         } else if date && selector.is_empty() {
-                            Some(Error::Invalid("BYSETPOS without date selector"))
+                            Some(Error::Invalid(Reason::PositionWithoutDate))
                         } else {
                             None
                         };
@@ -772,7 +776,8 @@ fn recur_binding_matrix() {
                                 let z = Zone::new("Test", "fixed", offset, &[]).unwrap();
                                 assert_eq!(
                                     s.compile_in(z, PRE_TRANSITION).err(),
-                                    (offset < 0).then_some(Error::Invalid("UNTIL before DTSTART")),
+                                    (offset < 0)
+                                        .then_some(Error::Invalid(Reason::UntilBeforeStart)),
                                     "{source}, offset {offset}"
                                 );
                             }
@@ -818,7 +823,7 @@ fn weekly_start_rank_in_full_period() {
                     let accepted = selected(start) && (p == 0 || p == positive || p == negative);
                     assert_eq!(
                         Schedule::parse(&source).err(),
-                        (!accepted).then_some(Error::Invalid("DTSTART does not match rule")),
+                        (!accepted).then_some(Error::Unsynchronized),
                         "{source}"
                     );
                 }
@@ -846,7 +851,7 @@ fn dense_annual_start_membership() {
             );
             assert_eq!(
                 Schedule::parse(&source).err(),
-                omit.map(|_| Error::Invalid("DTSTART does not match rule")),
+                omit.map(|_| Error::Unsynchronized),
                 "{seed}"
             );
         }
@@ -913,7 +918,7 @@ fn position_guard_after_duplicate_selector_normalization() {
         ] {
             let source = format!("{anchor}\nRRULE:FREQ=YEARLY;BYSETPOS=1,1;{selector}");
             let expected = (clock && anchor.contains("VALUE=DATE"))
-                .then_some(Error::Invalid("BYSETPOS without date selector"));
+                .then_some(Error::Invalid(Reason::PositionWithoutDate));
             assert_eq!(Schedule::parse(&source).err(), expected, "{source}");
         }
     }

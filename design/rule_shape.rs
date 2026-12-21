@@ -18,8 +18,10 @@ struct RRule<'a> {
     seconds: &'a [u8],
     positions: &'a [i16],
 }
+mod reason;
+use reason::Reason;
 enum Error {
-    Invalid(&'static str),
+    Invalid(Reason),
 }
 include!("checks.rs");
 
