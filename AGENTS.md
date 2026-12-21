@@ -9,6 +9,9 @@ Run `cargo test --locked` for the library and
 `cargo test --locked --manifest-path design/Cargo.toml` for the API experiments.
 See [verification](docs/verification.md) for the Lean checks.
 
+Submit engine changes separately from verification and documentation changes.
+Keep each engine diff small enough to read in one sitting.
+
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
 
