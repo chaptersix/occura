@@ -723,7 +723,7 @@ fn reference_digit(value: u64, byte: u8) -> Option<u64> {
     }
 }
 
-// Shared by the Kani reference and the Anneal capture.
+// Shared by the Kani reference.
 #[cfg(occura_loop)]
 fn reference_fits(value: u64, d: u64) -> bool {
     value < 214_748_364 || (value == 214_748_364 && d <= 7)

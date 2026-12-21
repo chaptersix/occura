@@ -6,8 +6,7 @@ pub(super) const DAY: i64 = 86400;
 pub(super) const fn jan(y: i32) -> i64 {
     let n = y as i64 - 1;
     // For y <= 0 and positive d, trunc(y / d) - 1 = floor((y - 1) / d).
-    // The three leap terms need a net correction of -1. Using ordinary
-    // division keeps this calculation in the supported Anneal MIR subset.
+    // The three leap terms need a net correction of -1.
     let k = if y > 0 { n } else { y as i64 };
     let adjust = if y > 0 { 0 } else { 1 };
     365 * n + k / 4 - k / 100 + k / 400 - adjust
@@ -40,8 +39,7 @@ impl Instant {
     }
 
     // Check the mathematical domain before adding the epoch so even i64::MAX
-    // can be rejected without overflow. Keep the conversion independent of
-    // the public error payload, which Anneal cannot currently represent.
+    // can be rejected without overflow.
     const fn checked_unix(seconds: i64) -> Option<Self> {
         if seconds < -EPOCH || seconds >= END - EPOCH {
             return None;
@@ -179,7 +177,6 @@ pub(super) struct Date {
     pub day: i64,
 }
 pub(super) fn date(day: i64) -> Date {
-    // Keep the range test and month result explicit for Anneal MIR capture.
     debug_assert!(0 <= day && day < jan(10000));
     let (mut y, mut hi) = (1, 10000);
     while hi - y > 1 {
