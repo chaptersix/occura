@@ -23,6 +23,7 @@ fn count_precedes_query_clipping_even_when_local_candidates_reverse() {
             Policy {
                 gap: Gap::ShiftBackward,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -92,7 +93,11 @@ fn counted_clock_against_full_expansion() {
                     Overlap::Later,
                     Overlap::Both,
                 ] {
-                    let policy = Policy { gap, overlap };
+                    let policy = Policy {
+                        gap,
+                        overlap,
+                        ..PRE_TRANSITION
+                    };
                     for count in 1..=10 {
                         let src = format!(
                             "DTSTART;TZID=Test:{}\n\
@@ -227,6 +232,7 @@ fn gap_policy_determines_whether_count_reaches_fold_error() {
                 Policy {
                     gap,
                     overlap: Overlap::Error,
+                    ..PRE_TRANSITION
                 },
             )
             .unwrap();
@@ -248,6 +254,7 @@ fn overlap_error_uses_the_envelope_and_page_lookahead() {
             Policy {
                 gap: Gap::Skip,
                 overlap: Overlap::Error,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -419,6 +426,7 @@ fn charged_candidate_precedes_dst_error() {
             Policy {
                 gap: Gap::Error,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -444,6 +452,7 @@ fn backward_gap_shift_crosses_the_exclusive_window_end() {
     let policy = Policy {
         gap: Gap::ShiftBackward,
         overlap: Overlap::Earlier,
+        ..PRE_TRANSITION
     };
     for bound in ["", ";COUNT=2", ";UNTIL=20240310T014500Z"] {
         let s = Schedule::parse(&format!(
@@ -522,6 +531,7 @@ fn shifted_gap_displaces_both_retained_hits_inside_one_period() {
             Policy {
                 gap: Gap::ShiftBackward,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -575,6 +585,7 @@ fn budget_at_gap_depends_on_page_lookahead_and_exclusion() {
                 Policy {
                     gap: Gap::Error,
                     overlap: Overlap::Error,
+                    ..PRE_TRANSITION
                 },
             )
             .unwrap();
@@ -641,6 +652,7 @@ fn hidden_first_group_counts_before_visible_backward_shift() {
     let policy = Policy {
         gap: Gap::ShiftBackward,
         overlap: Overlap::Both,
+        ..PRE_TRANSITION
     };
     let window = t("20240310T000000Z")..t("20240310T013000Z");
     // 01:45 is hidden above the window. 02:00 and 02:15 map back
@@ -707,6 +719,7 @@ fn civil_until_excludes_gap_before_policy_and_keeps_later_addition() {
             Policy {
                 gap: Gap::Error,
                 overlap: Overlap::Error,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -864,6 +877,7 @@ fn capped_explicit_dates_are_charged_before_the_first_gap_error() {
             Policy {
                 gap: Gap::Error,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -1042,6 +1056,7 @@ fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
                 Policy {
                     gap: Gap::Skip,
                     overlap,
+                    ..PRE_TRANSITION
                 },
             )
             .unwrap();
@@ -1061,6 +1076,7 @@ fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
     let policy = Policy {
         gap: Gap::Error,
         overlap: Overlap::Both,
+        ..PRE_TRANSITION
     };
     for count in [2, 3] {
         let schedule = Schedule::parse(&format!(
@@ -1165,6 +1181,7 @@ fn tightened_lookahead_hides_gap_at_equality_until_resume() {
             Policy {
                 gap: Gap::Error,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
         )
         .unwrap();
@@ -1332,6 +1349,7 @@ fn gap_count_two_distinguishes_skips_duplicates_and_reordering() {
                     Policy {
                         gap,
                         overlap: Overlap::Both,
+                        ..PRE_TRANSITION
                     },
                 )
                 .unwrap();
@@ -1926,7 +1944,11 @@ fn counted_policy_and_civil_faults_follow_first_funded_visit() {
                 Overlap::Skip,
                 Overlap::Error,
             ] {
-                let policy = Policy { gap, overlap };
+                let policy = Policy {
+                    gap,
+                    overlap,
+                    ..PRE_TRANSITION
+                };
                 let p = s.compile_in(zone, policy).unwrap();
                 // The duplicate seed costs one preload. The excluded
                 // third day still consumes COUNT. A skipped gap does not.
@@ -2018,6 +2040,7 @@ fn utc_until_seeks_into_overlap_before_charging_rule_work() {
                             Policy {
                                 gap: Gap::Error,
                                 overlap,
+                                ..PRE_TRANSITION
                             },
                         )
                         .unwrap();
@@ -2296,7 +2319,11 @@ fn open_ended_window_matches_inclusive_last_second() {
                     Overlap::Skip,
                     Overlap::Error,
                 ] {
-                    let policy = Policy { gap, overlap };
+                    let policy = Policy {
+                        gap,
+                        overlap,
+                        ..PRE_TRANSITION
+                    };
                     check(
                         &open.compile_in(zone, policy).unwrap(),
                         &capped.compile_in(zone, policy).unwrap(),
@@ -2314,6 +2341,7 @@ fn civil_until_guards_midnight_before_policy_errors() {
     let reject = Policy {
         gap: Gap::Error,
         overlap: Overlap::Error,
+        ..PRE_TRANSITION
     };
     for (old, new, fault) in [
         (0, 3600, Error::MissingTime),
@@ -2393,7 +2421,11 @@ fn floating_secondly_seeks_to_last_transition_label() {
                             Overlap::Skip,
                             Overlap::Error,
                         ] {
-                            let policy = Policy { gap, overlap };
+                            let policy = Policy {
+                                gap,
+                                overlap,
+                                ..PRE_TRANSITION
+                            };
                             let plan = schedule.compile_in(zone, policy).unwrap();
                             let funded = if !included {
                                 Ok(Next::At(instant(width)))
@@ -2456,7 +2488,11 @@ fn floating_first_day_checks_every_affected_second() {
                     (Gap::Transition, Overlap::Both),
                     (Gap::Error, Overlap::Error),
                 ] {
-                    let policy = Policy { gap, overlap };
+                    let policy = Policy {
+                        gap,
+                        overlap,
+                        ..PRE_TRANSITION
+                    };
                     let plan = schedule.compile_in(zone, policy).unwrap();
                     let expected = if !included {
                         Ok(Next::At(extra))
@@ -2851,6 +2887,7 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
         let policy = Policy {
             gap: Gap::Error,
             overlap: Overlap::Error,
+            ..PRE_TRANSITION
         };
         for (start, end) in [
             (";TZID=Test:20250102T021500", ";COUNT=3"),
@@ -3244,7 +3281,11 @@ fn zoned_compilation_orders_errors_and_merges_explicit_images_before_paging() {
                 Overlap::Skip,
                 Overlap::Error,
             ] {
-                let policy = Policy { gap, overlap };
+                let policy = Policy {
+                    gap,
+                    overlap,
+                    ..PRE_TRANSITION
+                };
                 let plan = schedule.compile_in(zone, policy);
                 let fault = match (gap, overlap) {
                     (Gap::Error, Overlap::Error) if reverse => Some(Error::RepeatedTime),
@@ -3312,6 +3353,7 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
                     Policy {
                         gap: Gap::Error,
                         overlap: Overlap::Both,
+                        ..PRE_TRANSITION
                     },
                 )
                 .unwrap();
@@ -3400,7 +3442,11 @@ fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
                     Overlap::Skip,
                     Overlap::Error,
                 ] {
-                    let policy = Policy { gap, overlap };
+                    let policy = Policy {
+                        gap,
+                        overlap,
+                        ..PRE_TRANSITION
+                    };
                     let plan = schedule.compile_in(zone, policy);
                     // An excluded start is resolved first. Otherwise the repeated
                     // addition is resolved before the missing start.

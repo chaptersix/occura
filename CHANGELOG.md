@@ -23,9 +23,17 @@ which a query returns `BudgetExceeded`.
 - `Schedule::parse` accepts a quoted TZID, blank lines and lines folded with
   a bare LF. It remains a strict fragment parser, not an iCalendar reader
   (#7).
+- `Policy` has a new public field, `sub_daily`. Struct literals must set it,
+  for example with `..PRE_TRANSITION`. The named policies keep their
+  behaviour (#5).
 
 ### Added
 
+- `SubDaily::Elapsed`, selected with `Policy::elapsed` or
+  `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
+  real time, so a DST change neither merges nor omits occurrences.
+  `Reason::ElapsedSelector` and `Reason::ElapsedInstant` report the
+  combinations it refuses (#5).
 - Experimental RFC 5545 recurrence queries with work budgets, explicit
   gap and overlap policies and caller-supplied zones (#1).
 - Shortcuts for distant and counted recurrence queries, intended to keep

@@ -101,7 +101,9 @@ fn ranked_certificate() -> String {
 }
 
 fn explicit_certificate() -> String {
-    use occura::recurrence::{Error, Instant, Next, Policy, Schedule, Transition, Zone};
+    use occura::recurrence::{
+        Error, Instant, Next, Policy, Schedule, Transition, Zone, PRE_TRANSITION,
+    };
     use std::fmt::Write;
     let mut proof = String::from(
         "import ExplicitReplay\nnamespace Occura.ExplicitCertificate\nopen ExplicitReplay\n",
@@ -138,7 +140,14 @@ fn explicit_certificate() -> String {
                     let overlap = civil_oracle::policies(j).1;
                     let (g, f) = lean_policy(gap, overlap);
                     let mut check = "apply replay\n  with_unfolding_all rfl".to_owned();
-                    let observed = match schedule.compile_in(zone, Policy { gap, overlap }) {
+                    let observed = match schedule.compile_in(
+                        zone,
+                        Policy {
+                            gap,
+                            overlap,
+                            ..PRE_TRANSITION
+                        },
+                    ) {
                         Err(Error::MissingTime) => ".error (.projection .missing)".to_owned(),
                         Err(Error::RepeatedTime) => ".error (.projection .repeated)".to_owned(),
                         Err(e) => panic!("{text} {gap:?} {overlap:?}: {e:?}"),

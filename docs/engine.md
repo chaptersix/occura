@@ -84,6 +84,48 @@ refilled by exclusions. Deduplicate collisions and emit in UTC order.
 `RecurrenceSet` applies the same instant rule across RRULE and cron plans;
 see [the architecture](architecture.md).
 
+### Sub-daily rules in elapsed time
+
+`Policy::sub_daily` selects how SECONDLY, MINUTELY and HOURLY rules step in
+a zone. `SubDaily::LocalLabels` is the behaviour above and the default of
+every named policy and profile. Select `SubDaily::Elapsed` with
+`policy.elapsed()` or `Context::with_sub_daily`.
+
+In elapsed mode the candidates are the instants DTSTART + k × INTERVAL in
+real time, from the instant that DTSTART resolves to.
+
+* BY parts filter the local reading at each candidate. In a fold BYHOUR=1
+  selects both hours. A DTSTART in a gap is tested at its resolved reading,
+  so it can be left out of its own rule.
+* A BY part finer than FREQ expands a period of labels, which a change can
+  cut or repeat. HOURLY with BYMINUTE or BYSECOND and MINUTELY with BYSECOND
+  are Unsupported with `Reason::ElapsedSelector`. Use a faster FREQ, such as
+  MINUTELY;INTERVAL=30 for BYMINUTE=0,30.
+* Without finer parts each step has one candidate. BYSETPOS must select it
+  for DTSTART to be valid, so it has no further effect.
+* COUNT counts selected instants before exclusions. UNTIL is inclusive by
+  instant. A floating UNTIL resolves with the policy.
+* DTSTART and a floating UNTIL must each resolve to exactly one instant.
+  Otherwise compilation returns `Reason::ElapsedInstant`. LITERAL_CLOCK
+  thus refuses a DTSTART in a gap or fold. An error policy returns its own
+  error. An UNTIL before the DTSTART instant is Invalid.
+* A filtered rule returns OutOfRange when it inspects a candidate whose
+  local reading is outside years 1 through 9999.
+
+RDATE, EXDATE, DAILY through YEARLY rules, UTC plans, previews and cron
+plans ignore the field.
+
+LITERAL_CLOCK with local labels also returns every instant of an hourly or
+half-hourly rule across a one-hour change. There a repeated label spends one
+COUNT and yields two instants: HOURLY;COUNT=5 from 23:00 on 2 November 2024
+in New York returns six. Longer steps are not evenly spaced across a change.
+
+Each step visited costs one work unit. A rule without BY parts starts at the
+query by arithmetic, with or without COUNT, and the prefix is not charged. A
+filtered rule without COUNT starts at the query and charges the steps it
+rejects. With COUNT it is counted from DTSTART. The shortcuts for local
+labels described below are not used.
+
 ### Preview a local time
 
 Use `LocalDateTime::new(year, month, day, hour, minute, second)` for
@@ -122,8 +164,8 @@ are distinct error paths.
   charges the prefix from DTSTART again. Reading such a series in pages
   costs roughly pages × prefix in work units, and the budget must cover the
   history before the last page. Prefer large pages for these rules.
-  UTC rules from SECONDLY through WEEKLY without BY selectors are the
-  exception: their rank is computed directly and the prefix is not charged.
+  UTC rules from SECONDLY through WEEKLY and elapsed-time rules, both
+  without BY selectors, are the exception: their rank is computed directly and the prefix is not charged.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
@@ -180,7 +222,7 @@ Use `Schedule::from_rule` with an `Instant::utc` anchor or
 validated RRULE. For UTC, call methods directly on the schedule. For
 local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
 `Profile::LiteralClockV1` and optionally chain `with_gap` and
-`with_overlap`. These names version the resolution defaults only.
+`with_overlap`, or `with_sub_daily` for elapsed time. These names version the resolution defaults only.
 The context exposes the zone snapshot, base profile, explicit overrides
 and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another

@@ -175,6 +175,37 @@ mod period {
     }
     include!("grid.rs");
 }
+// These models use local labels only. Elapsed steps are tested, not modeled.
+mod elapsed {
+    use super::{Error, Policy, Rule, Zone};
+    pub struct Steps<'a> {
+        pub stop: i64,
+        zone: Zone<'a>,
+    }
+    impl<'a> Steps<'a> {
+        pub fn apply(_: &Rule, _: Policy) -> bool {
+            false
+        }
+        pub fn new(
+            _: &Rule,
+            _: Option<Zone<'a>>,
+            policy: Policy,
+            _: i64,
+        ) -> Result<Option<Self>, Error> {
+            assert!(policy.sub_daily == super::resolution::SubDaily::LocalLabels);
+            Ok(None)
+        }
+        pub fn at(&self, _: i64) -> i64 {
+            unreachable!()
+        }
+        pub fn seek(&self, _: i64) -> i64 {
+            unreachable!()
+        }
+        pub fn admits(&self, _: &Rule, _: i64) -> Result<bool, Error> {
+            unreachable!()
+        }
+    }
+}
 mod query {
     include!(env!("OCCURA_QUERY"));
     #[cfg(all(collector_ranked_model, collector_page_model))]
@@ -426,6 +457,7 @@ mod query {
             policy: Policy {
                 gap: Gap::Error,
                 overlap: Overlap::Error,
+                ..PRE_TRANSITION
             },
             extra: BTreeSet::new(),
             removed: BTreeSet::new(),
@@ -582,7 +614,11 @@ mod query {
         let p = Plan {
             schedule: &s,
             zone: Some(zone),
-            policy: Policy { gap, overlap },
+            policy: Policy {
+                gap,
+                overlap,
+                ..PRE_TRANSITION
+            },
             extra: dates,
             removed: BTreeSet::new(),
         };
@@ -912,6 +948,7 @@ mod query {
             policy: Policy {
                 gap,
                 overlap: Overlap::Both,
+                ..PRE_TRANSITION
             },
             extra: BTreeSet::new(),
             removed: BTreeSet::new(),

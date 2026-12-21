@@ -263,6 +263,7 @@ impl Schedule {
     }
 }
 
+mod elapsed;
 mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};
@@ -273,7 +274,7 @@ pub use set::{Occurrences, RecurrenceSet};
 mod transition;
 mod zone;
 pub use query::{Limits, Next, Page, Plan};
-pub use resolution::{Gap, Overlap, Policy, LITERAL_CLOCK, PRE_TRANSITION};
+pub use resolution::{Gap, Overlap, Policy, SubDaily, LITERAL_CLOCK, PRE_TRANSITION};
 #[cfg(feature = "iana")]
 pub use zone::IanaZone;
 pub use zone::{Transition, Zone};

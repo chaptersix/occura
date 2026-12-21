@@ -1,5 +1,6 @@
 use super::{
     calendar::{date, DAY, END},
+    elapsed::Steps,
     period::Grid,
     zone::hits,
     Error, Instant, Policy, Reason, Schedule, Zone, PRE_TRANSITION,
@@ -108,9 +109,10 @@ impl Schedule {
     ///
     /// # Sub-daily rules at DST changes
     ///
-    /// SECONDLY, MINUTELY and HOURLY rules step through local clock labels,
-    /// then resolve each label with the policy. They do not step in elapsed
-    /// time, so a DST change can merge or omit occurrences without an error.
+    /// By default, SECONDLY, MINUTELY and HOURLY rules step through local
+    /// clock labels, then resolve each label with the policy. They do not
+    /// step in elapsed time, so a DST change can merge or omit occurrences
+    /// without an error.
     /// Under [`PRE_TRANSITION`] in `America/New_York`:
     ///
     /// * `DTSTART;TZID=America/New_York:20240310T010000` with
@@ -122,8 +124,32 @@ impl Schedule {
     ///   `RRULE:FREQ=HOURLY` returns 03:00, 04:00, 05:00 and then 07:00 UTC
     ///   on 3 November. The second 01:00, at 06:00 UTC, is not produced.
     ///
-    /// For a schedule in elapsed time, such as "every 30 minutes", use a UTC
-    /// DTSTART and [`Schedule::compile`].
+    /// [`LITERAL_CLOCK`](super::LITERAL_CLOCK) returns every instant in both
+    /// examples. A repeated label still spends one COUNT and yields two
+    /// instants, so the hourly rule with `COUNT=5` returns six. Longer steps
+    /// are not evenly spaced across a change.
+    ///
+    /// # Elapsed time
+    ///
+    /// For "every 30 minutes" in real time, pass [`Policy::elapsed`], such as
+    /// `PRE_TRANSITION.elapsed()`. The examples then return 06:00, 06:30,
+    /// 07:00, 07:30, 08:00 and 08:30 UTC, and 03:00 through 07:00 UTC without
+    /// a gap. In this mode:
+    ///
+    /// * The rule steps from the instant that DTSTART resolves to. The BY
+    ///   parts test the local reading at each step, so `BYHOUR=1` selects
+    ///   both hours of a fold and `BYHOUR=2` nothing on the day of the gap.
+    ///   A DTSTART moved by a gap is tested at its new reading.
+    /// * COUNT counts the selected instants, and UNTIL includes its instant.
+    ///   A floating UNTIL resolves with the policy, as DTSTART does.
+    /// * RDATE, EXDATE and DAILY through YEARLY rules are unaffected.
+    ///
+    /// # Errors
+    ///
+    /// In elapsed time, [`Error::Unsupported`] with
+    /// [`Reason::ElapsedSelector`] for a BY part finer than FREQ, such as
+    /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
+    /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
     pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
         if matches!(self.basis, Basis::Utc)
             || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
@@ -152,6 +178,8 @@ impl<'a> Plan<'a> {
                         return Err(Error::Invalid(Reason::UntilBeforeStart));
                     }
                 }
+                // Refuse undefined combinations here instead of in queries.
+                Steps::new(r, zone, policy, start)?;
             } else {
                 extra.extend(first.into_iter().flatten())
             }
@@ -182,7 +210,8 @@ impl<'a> Plan<'a> {
         if let (Some(zone), Some(rule), Some(seed)) =
             (self.zone, &self.schedule.rule, self.schedule.start)
         {
-            if rule.until.is_none()
+            if !Steps::apply(rule, self.policy)
+                && rule.until.is_none()
                 && rule.plain()
                 && self.extra.is_empty()
                 && self.removed.is_empty()
@@ -247,8 +276,9 @@ impl<'a> Plan<'a> {
     /// number of pages times the prefix. Prefer large pages, with a work limit
     /// that covers the history before the last page.
     ///
-    /// The exception is a UTC rule from SECONDLY through WEEKLY without BY
-    /// selectors. Its rank is computed directly and the prefix is not charged.
+    /// The exceptions are a UTC rule from SECONDLY through WEEKLY and a rule
+    /// in elapsed time, both without BY selectors. Their rank is computed
+    /// directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,
@@ -301,6 +331,31 @@ impl<'a> Plan<'a> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
         };
+        let limit = rule.count.map_or(i64::MAX, i64::from);
+        if let Some(steps) = Steps::new(rule, self.zone, self.policy, seed)? {
+            let stop = hi.min(steps.stop);
+            // Every step of a plain rule spends one COUNT, so its index is
+            // its rank. Other counted rules inspect each step from DTSTART.
+            let plain = rule.plain();
+            let mut index = if plain || rule.count.is_none() {
+                steps.seek(lo)
+            } else {
+                0
+            };
+            let mut used = if plain { index } else { 0 };
+            while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
+                charge(1)?;
+                let t = steps.at(index);
+                index += 1;
+                if plain || steps.admits(rule, t)? {
+                    used += 1;
+                    if t >= lo && !self.removed.contains(&t) {
+                        out.insert(t, cap);
+                    }
+                }
+            }
+            return Ok(out);
+        }
         let (stop, local_stop) = match rule.until {
             Some(Until::Utc(t)) => (hi.min(t.0 + 1), END),
             Some(Until::Date(t) | Until::Floating(t)) => (hi, t + 1),
@@ -333,7 +388,6 @@ impl<'a> Plan<'a> {
             grid.seek(lo + min)
         };
         let mut used = if ranked { index } else { 0 };
-        let limit = rule.count.map_or(i64::MAX, i64::from);
         if let Some(mask) = cycle {
             // Only skip whole cycles strictly before the searched period.
             // Leave the COUNT-ending cycle for the normal debit guards.
@@ -835,7 +889,11 @@ fn civil_case<const COMPILE: bool>() {
         additions: alloc::vec![extra + new],
         ..Schedule::default()
     };
-    let policy = Policy { gap, overlap };
+    let policy = Policy {
+        gap,
+        overlap,
+        ..PRE_TRANSITION
+    };
     let mut dates = BTreeSet::new();
     dates.insert(extra);
     let plan = Plan {

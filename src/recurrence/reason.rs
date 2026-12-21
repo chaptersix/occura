@@ -76,6 +76,8 @@ reasons! {
     UntilType = "UNTIL type does not match DTSTART",
     UntilBeforeStart = "UNTIL before DTSTART",
     SubdailyDate = "subdaily DATE",
+    ElapsedSelector = "BY part finer than FREQ in elapsed time",
+    ElapsedInstant = "DTSTART or UNTIL without a single instant in elapsed time",
     CronPolicy = "EventBridge needs an explicit policy",
     CronBackwardChange = "three-hour backward change",
     CronReboot = "@reboot",

@@ -1,5 +1,5 @@
 use super::{
-    calendar::{jan, Date},
+    calendar::{date, jan, Date},
     Error, Instant, Reason,
 };
 use crate::days_in_month;
@@ -376,6 +376,16 @@ impl RRule {
         [0, (left / 7 + 1) as i8, -((right / 7 + 1) as i8)]
             .iter()
             .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
+    }
+    /// Whether one reading passes every BY part, for a rule whose BY parts
+    /// only filter. BYSETPOS is not considered.
+    pub(super) fn admits(&self, day: i64, second: i64) -> bool {
+        let date = date(day);
+        let clock = |values: &[u8], n: i64| values.is_empty() || values.contains(&(n as u8));
+        self.selects(date, date)
+            && clock(&self.hours, second / 3600)
+            && clock(&self.minutes, second / 60 % 60)
+            && clock(&self.seconds, second % 60)
     }
     pub(super) fn week(&self, d: i64) -> i64 {
         week_start(self.wkst, d)
