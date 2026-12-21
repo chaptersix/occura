@@ -1,5 +1,5 @@
 //! Query boundaries can be more precise than generated occurrences.
-use super::{Error, Instant, Limits, Next, Page, Plan};
+use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
 use core::ops::Range;
 
 /// An instant at nanosecond precision within Gregorian years 1 through 9999.
@@ -13,7 +13,7 @@ impl QueryTime {
     /// Unix epoch is represented by (-1, 500_000_000).
     pub fn from_unix(seconds: i64, nanos: u32) -> Result<Self, Error> {
         if nanos >= 1_000_000_000 {
-            return Err(Error::Invalid("nanosecond"));
+            return Err(Error::Invalid(Reason::Nanosecond));
         }
         Ok(Self {
             floor: Instant::from_unix(seconds)?,
@@ -39,7 +39,7 @@ impl TryFrom<QueryTime> for Instant {
     type Error = Error;
     fn try_from(t: QueryTime) -> Result<Self, Error> {
         if t.nanos != 0 {
-            return Err(Error::Unsupported("fractional instant"));
+            return Err(Error::Unsupported(Reason::FractionalInstant));
         }
         Ok(t.floor)
     }
@@ -97,7 +97,7 @@ impl Plan<'_> {
     ) -> Result<Page, Error> {
         let (lo, hi) = (range.start.into_query_time()?, range.end.into_query_time()?);
         if lo > hi {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         self.page(lo.ceil(), hi.ceil(), limits)
     }
@@ -110,7 +110,7 @@ impl Plan<'_> {
     ) -> Result<Page, Error> {
         let (lo, hi) = (range.start.into_query_time()?, range.end.into_query_time()?);
         if !(lo..hi).contains(&last.into()) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.page(last.0 + 1, hi.ceil(), limits)
     }
@@ -167,7 +167,7 @@ mod system {
             }
             .ok_or(Error::OutOfRange)?;
             if QueryTime::try_from(result)? != t {
-                return Err(Error::Unsupported("system clock precision"));
+                return Err(Error::Unsupported(Reason::ClockPrecision));
             }
             Ok(result)
         }

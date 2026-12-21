@@ -2,6 +2,7 @@
 #![feature(ascii_char)]
 #![allow(dead_code)]
 mod rule {
+    include!("reason.rs");
     type Instant = i64;
     type String = u64;
     #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
@@ -16,8 +17,8 @@ mod rule {
 
     #[derive(PartialEq)]
     enum Error {
-        Invalid(&'static str),
-        Unsupported(&'static str),
+        Invalid(Reason),
+        Unsupported(Reason),
         Decoder(u8, *const u8, usize),
     }
     fn failure(code: u8, value: &str) -> Error {
@@ -76,7 +77,7 @@ mod rule {
         };
         let actual = dispatch(name, value, date).err();
         let expected = if code == 3 && n != 2 {
-            Error::Invalid("week start")
+            Error::Invalid(Reason::WeekStart)
         } else {
             failure(code, value)
         };

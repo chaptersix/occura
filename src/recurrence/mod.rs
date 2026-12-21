@@ -14,23 +14,35 @@ mod preview;
 pub use preview::{LocalDateTime, LocalMapping, OffsetChange, Preview, Resolution, ZonedTime};
 mod rule;
 pub use calendar::Instant;
+mod reason;
+pub use reason::Reason;
 pub use rule::RRule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    Invalid(&'static str),
-    Unsupported(&'static str),
+    /// The input breaks the grammar or a range.
+    Invalid(Reason),
+    /// The input is outside the supported subset.
+    Unsupported(Reason),
     MissingZone,
     OutOfRange,
     InputLimit,
     BudgetExceeded,
     MissingTime,
     RepeatedTime,
+    /// DTSTART is not an instance of its RRULE. RFC 5545 section 3.8.5.3
+    /// leaves the recurrence set undefined.
+    Unsynchronized,
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::Invalid(reason) => write!(f, "invalid: {reason}"),
+            Self::Unsupported(reason) => write!(f, "unsupported: {reason}"),
+            Self::Unsynchronized => f.write_str("DTSTART does not match rule"),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 impl core::error::Error for Error {}
@@ -57,6 +69,35 @@ pub struct Schedule {
     additions: Vec<i64>,
     exceptions: Vec<i64>,
 }
+/// Remove each line break that is followed by a space or tab, and that blank.
+/// A single pass, so removing one fold cannot create another.
+fn unfold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('\n') {
+        let (line, next) = rest.split_at(i + 1);
+        if let Some(tail) = next.strip_prefix([' ', '\t']) {
+            let line = &line[..i];
+            out.push_str(line.strip_suffix('\r').unwrap_or(line));
+            rest = tail;
+        } else {
+            out.push_str(line);
+            rest = next;
+        }
+    }
+    out + rest
+}
+
+/// Split at the first separator outside a quoted parameter value.
+fn split_unquoted(text: &str, separator: char) -> Option<(&str, &str)> {
+    let mut quoted = false;
+    let at = text.find(|c| {
+        quoted ^= c == '"';
+        c == separator && !quoted
+    })?;
+    Some((&text[..at], &text[at + 1..]))
+}
+
 impl Schedule {
     pub fn basis(&self) -> &Basis {
         &self.basis
@@ -77,6 +118,28 @@ impl Schedule {
         s.validate()?;
         Ok(s)
     }
+    /// Parse a strict recurrence fragment. This is not an iCalendar reader.
+    ///
+    /// The fragment holds DTSTART, at most one RRULE and any number of RDATE
+    /// and EXDATE lines, in any order. Lines end with CRLF or LF. Folded
+    /// lines and blank lines are accepted, and so is a quoted TZID. The empty
+    /// string is the empty schedule. Other text without a DTSTART is an error.
+    ///
+    /// For data from a calendar file, the caller must first:
+    ///
+    /// * extract these four properties from one component and drop the rest,
+    ///   including `BEGIN` and `END` lines
+    /// * remove parameters other than TZID and VALUE
+    /// * supply UNTIL in UTC when DTSTART is in UTC or has a TZID, and
+    ///   otherwise with the same value type as DTSTART
+    /// * decide what to do with a second RRULE, an EXRULE or a PERIOD-valued
+    ///   RDATE
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsynchronized`] if DTSTART is not an instance of the rule.
+    /// [`Error::Unsupported`] with [`Reason::Property`] for any other property
+    /// name, whatever its value. The first problem found is reported.
     pub fn parse(text: &str) -> Result<Self, Error> {
         if text.len() > 65536 {
             return Err(Error::InputLimit);
@@ -90,41 +153,69 @@ impl Schedule {
         };
         let mut basis = None;
         let mut rule_text = None;
-        let unfolded = text.replace("\r\n ", "").replace("\r\n\t", "");
-        for line in unfolded.lines() {
-            let (name, value) = line.split_once(':').ok_or(Error::Invalid("content line"))?;
-            if name.eq_ignore_ascii_case("RRULE") {
-                if rule_text.is_some() {
-                    return Err(Error::Unsupported("multiple RRULEs"));
+        let unfolded = unfold(text);
+        for line in unfolded.lines().filter(|line| !line.is_empty()) {
+            let (header, value) =
+                split_unquoted(line, ':').ok_or(Error::Invalid(Reason::ContentLine))?;
+            let (name, mut parameters) = match split_unquoted(header, ';') {
+                Some((name, rest)) => (name, Some(rest)),
+                None => (header, None),
+            };
+            let kind = name.to_ascii_uppercase();
+            match kind.as_str() {
+                "DTSTART" | "RDATE" | "EXDATE" => {}
+                "RRULE" if parameters.is_some() => {
+                    return Err(Error::Unsupported(Reason::Parameter));
                 }
-                rule_text = Some(value);
-                continue;
+                "RRULE" => {
+                    if rule_text.replace(value).is_some() {
+                        return Err(Error::Unsupported(Reason::MultipleRules));
+                    }
+                    continue;
+                }
+                "" => return Err(Error::Invalid(Reason::ContentLine)),
+                _ => return Err(Error::Unsupported(Reason::Property)),
             }
-            let mut fields = name.split(';');
-            let kind = fields.next().unwrap().to_ascii_uppercase();
             let mut tz = None;
             let mut is_date = None;
-            for field in fields {
-                let (key, id) = field.split_once('=').ok_or(Error::Invalid("parameter"))?;
-                if id.is_empty() {
-                    return Err(Error::Invalid("empty parameter"));
+            while let Some(rest) = parameters {
+                let field = match split_unquoted(rest, ';') {
+                    Some((field, rest)) => {
+                        parameters = Some(rest);
+                        field
+                    }
+                    None => {
+                        parameters = None;
+                        rest
+                    }
+                };
+                let (key, id) = field
+                    .split_once('=')
+                    .ok_or(Error::Invalid(Reason::Parameter))?;
+                if matches!(id, "" | "\"\"") {
+                    return Err(Error::Invalid(Reason::EmptyParameter));
                 }
                 match key.to_ascii_uppercase().as_str() {
                     "VALUE" if is_date.is_none() => {
                         is_date = Some(match id.to_ascii_uppercase().as_str() {
                             "DATE" => true,
                             "DATE-TIME" => false,
-                            _ => return Err(Error::Unsupported("value type")),
+                            _ => return Err(Error::Unsupported(Reason::ValueType)),
                         })
                     }
                     "TZID" if tz.is_none() => {
+                        // Quotes delimit the value and are not part of it.
+                        let id = id
+                            .strip_prefix('"')
+                            .and_then(|id| id.strip_suffix('"'))
+                            .unwrap_or(id);
                         if id.contains('"') {
-                            return Err(Error::Unsupported("quoted zone"));
+                            return Err(Error::Invalid(Reason::ParameterQuotes));
                         }
                         tz = Some(id)
                     }
-                    "TZID" | "VALUE" => return Err(Error::Invalid("duplicate parameter")),
-                    _ => return Err(Error::Unsupported("parameter")),
+                    "TZID" | "VALUE" => return Err(Error::Invalid(Reason::DuplicateParameter)),
+                    _ => return Err(Error::Unsupported(Reason::Parameter)),
                 }
             }
             for item in value.split(',') {
@@ -135,21 +226,20 @@ impl Schedule {
                     }
                     (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
                     (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
-                    _ => return Err(Error::Invalid("date parameters")),
+                    _ => return Err(Error::Invalid(Reason::DateParameters)),
                 };
                 if basis.as_ref().is_some_and(|old| *old != ty) {
-                    return Err(Error::Unsupported("mixed time bases"));
+                    return Err(Error::Unsupported(Reason::MixedTimeBases));
                 }
                 basis = Some(ty);
                 match kind.as_str() {
                     "DTSTART" => {
                         if s.start.replace(t).is_some() {
-                            return Err(Error::Invalid("duplicate DTSTART"));
+                            return Err(Error::Invalid(Reason::DuplicateStart));
                         }
                     }
                     "RDATE" => s.additions.push(t),
-                    "EXDATE" => s.exceptions.push(t),
-                    _ => return Err(Error::Unsupported("property")),
+                    _ => s.exceptions.push(t),
                 }
             }
         }
@@ -162,11 +252,11 @@ impl Schedule {
         Ok(s)
     }
     fn validate(&mut self) -> Result<(), Error> {
-        let start = self.start.ok_or(Error::Invalid("missing DTSTART"))?;
+        let start = self.start.ok_or(Error::Invalid(Reason::MissingStart))?;
         if let Some(rule) = &mut self.rule {
             rule.bind(&self.basis, start)?;
             if !rule.synchronized(start) {
-                return Err(Error::Invalid("DTSTART does not match rule"));
+                return Err(Error::Unsynchronized);
             }
         }
         Ok(())

@@ -3,7 +3,7 @@ use super::transition::Shift;
 use super::{
     calendar::{DAY, END},
     resolution::{self, Hits, Mapping},
-    Error, Instant, Policy,
+    Error, Instant, Policy, Reason,
 };
 
 /// The offset around a query cursor: constant, or one isolated change.
@@ -74,7 +74,7 @@ impl<'a> Zone<'a> {
         if name.is_empty() || version.is_empty() {
             #[cfg(all(kani, occura_loop))]
             validation::record(validation::IDENTITY);
-            return Err(Error::Invalid("zone identity"));
+            return Err(Error::Invalid(Reason::ZoneIdentity));
         }
         let mut min = i64::from(initial);
         let mut max = min;
@@ -141,7 +141,7 @@ impl<'a> Zone<'a> {
                     "invalid final offset"
                 );
             }
-            return Err(Error::Unsupported("zone offset"));
+            return Err(Error::Unsupported(Reason::ZoneOffset));
         }
         // Kani 0.68 lacks a Windows model. Its indexed range supplies
         // the same adjacent slices and assumes valid Instant values.
@@ -168,7 +168,7 @@ impl<'a> Zone<'a> {
                     validation::record(validation::ORDER);
                     kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
                 }
-                return Err(Error::Invalid("transition order"));
+                return Err(Error::Invalid(Reason::TransitionOrder));
             }
             if w[1].at.0 - w[0].at.0 < 2 * DAY {
                 #[cfg(all(kani, occura_loop))]
@@ -178,7 +178,7 @@ impl<'a> Zone<'a> {
                     validation::record(validation::SPACING);
                     kani::cover!(delta == 172799, "one second short");
                 }
-                return Err(Error::Unsupported("closely spaced transitions"));
+                return Err(Error::Unsupported(Reason::TransitionSpacing));
             }
         }
         #[cfg(all(kani, occura_loop))]
@@ -380,7 +380,8 @@ impl IanaZone {
         let (canonical, data) = jiff_tzdb::get(name)
             .filter(|(id, _)| *id == name)
             .ok_or(Error::MissingZone)?;
-        let zone = jiff::tz::TimeZone::tzif(canonical, data).map_err(|_| Error::Invalid("TZif"))?;
+        let zone =
+            jiff::tz::TimeZone::tzif(canonical, data).map_err(|_| Error::Invalid(Reason::Tzif))?;
         Ok(Self {
             name: canonical,
             zone,
@@ -782,13 +783,13 @@ fn validated_offsets() {
         assert!(result.unwrap_err() == Error::InputLimit);
     } else if name.is_empty() || version.is_empty() {
         assert!(branch == IDENTITY);
-        assert!(result.unwrap_err() == Error::Invalid("zone identity"));
+        assert!(result.unwrap_err() == Error::Invalid(Reason::ZoneIdentity));
     } else {
         match branch {
-            OFFSET => assert!(result.unwrap_err() == Error::Unsupported("zone offset")),
-            ORDER => assert!(result.unwrap_err() == Error::Invalid("transition order")),
+            OFFSET => assert!(result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset)),
+            ORDER => assert!(result.unwrap_err() == Error::Invalid(Reason::TransitionOrder)),
             SPACING => {
-                assert!(result.unwrap_err() == Error::Unsupported("closely spaced transitions"))
+                assert!(result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing))
             }
             SUCCESS => {
                 let zone = result.unwrap();

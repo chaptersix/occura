@@ -22,16 +22,18 @@ pub mod vec {
     }
 }
 pub mod collections;
+mod reason;
+use reason::Reason;
 #[derive(Debug, PartialEq, Eq)]
 enum Error {
     MissingZone,
-    Invalid(&'static str),
+    Invalid(Reason),
     InputLimit,
     BudgetExceeded,
     MissingTime,
     RepeatedTime,
     OutOfRange,
-    Unsupported(&'static str),
+    Unsupported(Reason),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Instant(i64);

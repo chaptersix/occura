@@ -81,19 +81,19 @@ fn validated_offsets() {
             ("size precedes identity", "SATISFIED"),
             ("result.unwrap_err() == Error::InputLimit", "SUCCESS"),
             (
-                r#"result.unwrap_err() == Error::Invalid("zone identity")"#,
+                r#"result.unwrap_err() == Error::Invalid(Reason::ZoneIdentity)"#,
                 "SUCCESS",
             ),
             (
-                r#"result.unwrap_err() == Error::Unsupported("zone offset")"#,
+                r#"result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset)"#,
                 "SUCCESS",
             ),
             (
-                r#"result.unwrap_err() == Error::Invalid("transition order")"#,
+                r#"result.unwrap_err() == Error::Invalid(Reason::TransitionOrder)"#,
                 "SUCCESS",
             ),
             (
-                r#"result.unwrap_err() == Error::Unsupported("closely spaced transitions")"#,
+                r#"result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing)"#,
                 "SUCCESS",
             ),
             ("core::ptr::eq(zone.changes, changes)", "SUCCESS"),
@@ -115,9 +115,9 @@ fn query_windows() {
         "query_windows",
         &[
             ("previous == -1", "SUCCESS"),
-            (r#"error == Error::Invalid("cursor")"#, "SUCCESS"),
+            (r#"error == Error::Invalid(Reason::Cursor)"#, "SUCCESS"),
             (
-                r#"error == Error::Invalid("range or page size")"#,
+                r#"error == Error::Invalid(Reason::RangeOrPageSize)"#,
                 "SUCCESS",
             ),
             ("error == Error::InputLimit", "SUCCESS"),
@@ -368,7 +368,7 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .unwrap();
     }
-    for file in ["zone.rs", "resolution.rs"] {
+    for file in ["zone.rs", "resolution.rs", "reason.rs"] {
         std::fs::copy(
             root.parent().unwrap().join("src/recurrence").join(file),
             out.join(file),
@@ -961,6 +961,7 @@ fn rule_shape() {
     );
     std::fs::write(out.join("checks.rs"), generated).unwrap();
     std::fs::copy(root.join("rule_shape.rs"), out.join("rule_shape.rs")).unwrap();
+    copy_reasons(root, &out);
     let run = Command::new("kani")
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
@@ -1385,6 +1386,15 @@ fn part_duplicate() {
     );
 }
 
+// Standalone inputs name the production reasons.
+fn copy_reasons(root: &Path, out: &Path) {
+    std::fs::copy(
+        root.join("../src/recurrence/reason.rs"),
+        out.join("reason.rs"),
+    )
+    .unwrap();
+}
+
 fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1465,6 +1475,7 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     std::fs::write(out.join("assign.rs"), generated).unwrap();
     let file = format!("{harness}.rs");
     std::fs::copy(root.join(&file), out.join(&file)).unwrap();
+    copy_reasons(root, &out);
     let run = Command::new("kani")
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")

@@ -1,5 +1,5 @@
 //! Optional Kani checks of UTC input and Unix conversion.
-use super::{Error, Instant};
+use super::{Error, Instant, Reason};
 
 #[kani::proof]
 fn unix_public() {
@@ -142,15 +142,15 @@ fn utc_adapter() {
     let bytes = &storage[..len];
     let input = chars[..len].as_str();
     let expected = if !matches!(bytes.last(), Some(b'Z' | b'z')) {
-        Err(Error::Unsupported("expected UTC"))
+        Err(Error::Unsupported(Reason::ExpectedUtc))
     } else if len != 16 {
-        Err(Error::Invalid("expected YYYYMMDDTHHMMSS"))
+        Err(Error::Invalid(Reason::DateTimeSyntax))
     } else {
         let prefix = core::array::from_fn(|i| bytes[i]);
         match super::parse_basic(prefix) {
-            super::LocalResult::Malformed => Err(Error::Invalid("expected YYYYMMDDTHHMMSS")),
-            super::LocalResult::Invalid => Err(Error::Invalid("date or time")),
-            super::LocalResult::LeapSecond => Err(Error::Unsupported("leap second")),
+            super::LocalResult::Malformed => Err(Error::Invalid(Reason::DateTimeSyntax)),
+            super::LocalResult::Invalid => Err(Error::Invalid(Reason::DateOrTime)),
+            super::LocalResult::LeapSecond => Err(Error::Unsupported(Reason::LeapSecond)),
             super::LocalResult::Accepted(tick) => Ok(Instant(tick)),
         }
     };
@@ -168,8 +168,8 @@ fn non_ascii_utc() {
     kani::assume(!bytes.is_ascii());
     let result = input.parse::<Instant>();
     if matches!(bytes.last(), Some(b'Z' | b'z')) {
-        assert_eq!(result, Err(Error::Invalid("expected YYYYMMDDTHHMMSS")));
+        assert_eq!(result, Err(Error::Invalid(Reason::DateTimeSyntax)));
     } else {
-        assert_eq!(result, Err(Error::Unsupported("expected UTC")));
+        assert_eq!(result, Err(Error::Unsupported(Reason::ExpectedUtc)));
     }
 }

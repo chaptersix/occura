@@ -947,17 +947,17 @@ fn zone_constructor_checks_the_last_pair_and_preserves_error_order() {
     table[last].at = instant(boundary - 1);
     assert_eq!(
         check(&table),
-        Err(Error::Unsupported("closely spaced transitions"))
+        Err(Error::Unsupported(Reason::TransitionSpacing))
     );
     table[last].at = table[last - 1].at;
-    assert_eq!(check(&table), Err(Error::Invalid("transition order")));
+    assert_eq!(check(&table), Err(Error::Invalid(Reason::TransitionOrder)));
     for invalid in [-86400, 86400] {
         table[last].offset = invalid;
-        assert_eq!(check(&table), Err(Error::Unsupported("zone offset")));
+        assert_eq!(check(&table), Err(Error::Unsupported(Reason::ZoneOffset)));
     }
     assert_eq!(
         Zone::new("", "v", 0, &table).unwrap_err(),
-        Error::Invalid("zone identity")
+        Error::Invalid(Reason::ZoneIdentity)
     );
     table.push(table[last]);
     assert_eq!(
@@ -1141,7 +1141,7 @@ fn final_tick_and_cursor_validation_precede_collection() {
     };
     assert_eq!(
         plan.resume(prev..last, last, oversized),
-        Err(Error::Invalid("cursor"))
+        Err(Error::Invalid(Reason::Cursor))
     );
     assert_eq!(
         plan.resume(prev..last, prev, oversized),
@@ -2503,11 +2503,7 @@ fn explicit_dates_do_not_repair_a_filtered_start() {
                         if matches!(second, 0 | 2) {
                             parsed.unwrap().compile().unwrap();
                         } else {
-                            assert_eq!(
-                                parsed.unwrap_err(),
-                                Error::Invalid("DTSTART does not match rule"),
-                                "{source}"
-                            );
+                            assert_eq!(parsed.unwrap_err(), Error::Unsynchronized, "{source}");
                         }
                     }
                 }
@@ -2879,14 +2875,14 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
             // Enough work exposes the transition. Invalid cursors and
             // sizes must still fail before consulting the zone.
             for (items, expected) in [
-                (0, Error::Invalid("range or page size")),
+                (0, Error::Invalid(Reason::RangeOrPageSize)),
                 (65537, Error::InputLimit),
             ] {
                 for work in [0, 3] {
                     let limits = Limits { items, work };
                     assert_eq!(
                         p.resume(window.clone(), window.end, limits),
-                        Err(Error::Invalid("cursor")),
+                        Err(Error::Invalid(Reason::Cursor)),
                         "{source}"
                     );
                     assert_eq!(
@@ -3895,12 +3891,12 @@ fn ranked_public_window_guards_precede_work() {
     let plan = schedule.compile().unwrap();
     for items in [0, 1, 65536, 65537, usize::MAX] {
         let limits = Limits { items, work: 0 };
-        let invalid = Err(Error::Invalid("range or page size"));
+        let invalid = Err(Error::Invalid(Reason::RangeOrPageSize));
         assert_eq!(plan.between(at(9)..seed, limits), invalid);
         for last in [seed, at(9)] {
             assert_eq!(
                 plan.resume(at(1)..at(9), last, limits),
-                Err(Error::Invalid("cursor"))
+                Err(Error::Invalid(Reason::Cursor))
             );
         }
         // The last included second is a hit. Its strict suffix is empty.

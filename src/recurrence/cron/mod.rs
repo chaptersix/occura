@@ -24,8 +24,8 @@ use super::zone::relevant_mapped;
 #[cfg(feature = "iana")]
 use super::zone::Neighborhood;
 use super::{
-    Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Zone, LITERAL_CLOCK,
-    PRE_TRANSITION,
+    Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Reason, Zone,
+    LITERAL_CLOCK, PRE_TRANSITION,
 };
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -115,9 +115,7 @@ impl Cron {
                 overlap: Overlap::Later,
             }),
             (None, Dialect::Kubernetes) => Choice::Fixed(LITERAL_CLOCK),
-            (None, Dialect::EventBridge) => {
-                return Err(Error::Unsupported("EventBridge needs an explicit policy"))
-            }
+            (None, Dialect::EventBridge) => return Err(Error::Unsupported(Reason::CronPolicy)),
         };
         Ok(CronPlan {
             cron: self,
@@ -186,13 +184,13 @@ impl CronPlan<'_> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.page(last.0 + 1, window.end.0, limits)
     }
     fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
         if lo > hi || l.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if l.items > 65536 {
             return Err(Error::InputLimit);
@@ -313,9 +311,7 @@ impl CronPlan<'_> {
             let mapping = self.mapping(&near, label)?;
             let (policy, undefined) = self.policy(mapping);
             let candidate = relevant_mapped(mapping, policy, lo..upper).map_err(|e| match e {
-                Error::RepeatedTime if undefined => {
-                    Error::Unsupported("three-hour backward change")
-                }
+                Error::RepeatedTime if undefined => Error::Unsupported(Reason::CronBackwardChange),
                 e => e,
             })?;
             for t in candidate.hits.into_iter().flatten() {

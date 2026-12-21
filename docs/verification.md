@@ -722,7 +722,7 @@ compose token decoding, appending to the prefix and early return.
 [Rust tests](../design/properties.rs) check error precedence for all 14
 names and compare occurrences and source preservation for shuffled,
 lowercase 13-part rules with either bound. Concrete Rust dispatch and Rust
-error strings remain outside the model.
+error reasons remain outside the model.
 
 Given prebound FREQ and defaults, PartScan proves that folding distinct
 decoded parts writes each supplied payload, retains all absent fields and

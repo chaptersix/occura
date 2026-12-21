@@ -2,7 +2,7 @@ use super::{
     calendar::{civil_tick, date, days_before_month, jan, parse_local, DAY, END},
     resolution::{Hits, Mapping},
     zone::apply,
-    Error, Instant, Policy, Zone,
+    Error, Instant, Policy, Reason, Zone,
 };
 use core::{fmt, str::FromStr};
 
@@ -22,7 +22,7 @@ impl LocalDateTime {
         second: u8,
     ) -> Result<Self, Error> {
         if second == 60 {
-            return Err(Error::Unsupported("leap second"));
+            return Err(Error::Unsupported(Reason::LeapSecond));
         }
         if !(1..=9999).contains(&year)
             || !crate::is_valid_date(year, month, day)
@@ -30,7 +30,7 @@ impl LocalDateTime {
             || minute >= 60
             || second >= 60
         {
-            return Err(Error::Invalid("date or time"));
+            return Err(Error::Invalid(Reason::DateOrTime));
         }
         Ok(Self(civil_tick(
             jan(year),

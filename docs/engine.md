@@ -8,22 +8,29 @@ needs third-party runtime dependencies. No remote service is involved.
 
 Accept a recurrence fragment of at most 65,536 UTF-8 bytes. CRLF and LF
 lines are accepted, including a final line without a terminator. Unfold
-CRLF followed by a space or tab. Save the exact fragment with
+CRLF or LF followed by a space or tab, and skip blank lines. This is a
+[strict fragment](rfc5545.md#what-does-the-fragment-parser-accept), not an
+iCalendar reader. Save the exact fragment with
 `Schedule::source`. Syntax is validated using typed rule parts, then lowered
 to an immutable selector. A bare `RRule::parse` accepts the value without
 the property name. Bind it to a UTC start with `Schedule::from_rule`.
 
+* Refusals are `Error::Invalid` or `Error::Unsupported` with a `Reason` to
+  match on. The displayed text can change. An unknown property name is
+  Unsupported, whatever its value.
 * Empty input denotes the empty set. Otherwise require exactly one DTSTART,
   at most one RRULE and any number of RDATE and EXDATE lists. A standalone
   DTSTART is a single occurrence. All dates share a time basis.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
+  The TZID can be quoted. The quotes are not part of the name.
   Instant conversion uses Unix seconds without leap seconds.
   After lexical recognition, second 60 yields Unsupported even if another
   field is out of range. Other out-of-range fields yield Invalid.
 * All seven frequencies, INTERVAL, COUNT or inclusive UNTIL, WKST and the
   nine BY selectors are supported within the [documented subset](conformance.md).
-  COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
+  COUNT and UNTIL are mutually exclusive. A DTSTART that is not
+  an instance of the rule returns `Error::Unsynchronized`.
   Default to Monday week start. Skip invalid Gregorian dates.
   Only representable dates participate in BYSETPOS, including partial
   weeks at years 0001 and 9999. Apply DTSTART and UNTIL after positioning.
