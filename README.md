@@ -60,4 +60,10 @@ formats share.
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 
+## Stability
+
+Occura is alpha software. The API and recurrence behaviour may change
+between releases. The [changelog](CHANGELOG.md) lists changes, including
+those to observable behaviour. The minimum supported Rust version is 1.85.
+
 Licensed under Apache-2.0.
