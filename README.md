@@ -60,4 +60,10 @@ formats share.
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 
+Sub-daily rules in a zone step through local clock labels, so a DST change
+can merge or omit occurrences. In New York on 10 March 2024, "every 30
+minutes, six times" from 01:00 yields four instants under the default RFC
+policy. Use a UTC DTSTART for schedules in elapsed time. The
+`Schedule::compile_in` documentation has worked examples.
+
 Licensed under Apache-2.0.

@@ -36,6 +36,17 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   Floating and DATE bounds are compared locally before resolving instants.
   A TZID must match the supplied zone exactly.
 
+## Zone snapshots and stored results
+
+Results are a function of the fragment, the zone snapshot and the policy.
+Cursors and pages carry no snapshot identity, and resume does not check it.
+Under a different snapshot the same local label can resolve to another
+instant, and a COUNT rule can yield a different set. Callers who persist
+cursors or occurrences must store the zone version beside them and
+recompute when it changes. `Plan::snapshot` returns that version, or None
+for a plan without a zone. To use data newer than the bundled release,
+build a zone with `Zone::new`.
+
 ## Resolution and sets
 
 Use `compile()` for UTC. For local times supply `compile_in(zone, policy)`.
@@ -100,6 +111,10 @@ are distinct error paths.
   period, or explicit addition read
   from the compiled set. Compile cost is bounded separately by input limits.
   Insufficient work returns BudgetExceeded without a partial answer.
+* A cursor holds no COUNT rank, so each resume of a counted rule charges
+  the prefix from DTSTART again. Reading a series in pages costs roughly
+  pages × prefix in work units, and the budget must cover the history
+  before the last page. Prefer large pages for counted rules.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
