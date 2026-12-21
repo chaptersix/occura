@@ -26,7 +26,7 @@ impl QueryTime {
     pub fn subsec_nanos(self) -> u32 {
         self.nanos
     }
-    fn ceil(self) -> i64 {
+    pub(super) fn ceil(self) -> i64 {
         self.floor.0 + i64::from(self.nanos != 0)
     }
 }

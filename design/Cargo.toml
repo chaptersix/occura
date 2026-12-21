@@ -48,6 +48,10 @@ path = "kani.rs"
 name = "reference"
 path = "reference.rs"
 
+[[test]]
+name = "cursor"
+path = "cursor.rs"
+
 [[bench]]
 name = "performance"
 path = "performance.rs"

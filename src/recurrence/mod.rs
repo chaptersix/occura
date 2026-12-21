@@ -263,6 +263,8 @@ impl Schedule {
     }
 }
 
+mod cursor;
+pub use cursor::{Cursor, CursorPage};
 mod elapsed;
 mod query;
 mod query_time;

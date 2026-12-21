@@ -55,6 +55,16 @@ step and filters the reading. It compares pages, membership, successors and
 window minima on caller tables and bundled zones, over a gap and a fold in
 New York, London and Lord Howe. Work counts are checked by unit tests only.
 
+[cursor.rs](../design/cursor.rs) pages with `first_page` and `next_page`. The
+clock model lists each restart from which no later instant is lost, by
+resolving every earlier label. A generated daily rule next to a synthetic
+change must match the model's pages, and each cursor's restart must be on
+that list. A second property compares cursor pages, instant pages and one
+large page for bundled zones, seven frequencies and explicit dates, with
+each cursor saved and restored. Both default to a few hundred cases. Set
+PROPTEST_CASES for more. [Hand-written cases](../tests/cursor.rs) cover each
+kind of mismatch, damaged and forged text and exact work per page.
+
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
 against seven fixed UTC transition fixtures for New York, London, Lord
