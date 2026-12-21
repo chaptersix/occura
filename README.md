@@ -48,9 +48,9 @@ for an embedded timezone database and `std` for direct `SystemTime` queries. See
 for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
-The core Lean models run in CI. A separate [Anneal experiment](docs/verification.md#anneal-snapshot)
-checked selected Rust functions on a pinned compiler. Those results apply
-to the recorded captures. End-to-end verification of the recurrence
+The core Lean models run in CI. An earlier Anneal experiment, which checked
+selected Rust functions on a pinned compiler, is archived on the
+`archive/anneal-experiment` branch. End-to-end verification of the recurrence
 engine remains open.
 Cron expressions are evaluated under five versioned dialect profiles
 (POSIX, Vixie, Quartz, EventBridge and Kubernetes), described in

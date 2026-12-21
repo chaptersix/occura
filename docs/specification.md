@@ -59,9 +59,8 @@ See the [RFC 5545 cases](rfc5545.md) for the verified DST correction and rule bo
 1. Publish the tested calendar primitives. Keep one crate until distribution
    or dependency boundaries justify a split.
 2. Maintain Lean 4 models and record kernel, translation, compiler and data
-   assumptions. Preserve the [Anneal assessment](verification.md#anneal-snapshot)
-   as a historical experiment. Prioritize recurrence semantics, evaluator
-   checks and independent reference comparisons. Keep tests, bounded checks,
+   assumptions. Prioritize recurrence semantics, evaluator checks and
+   independent reference comparisons. Keep tests, bounded checks,
    mathematical proofs and Rust correspondence distinct.
 3. Model [RFC 5545 §§3.3.10 and 3.8.5](https://www.rfc-editor.org/rfc/rfc5545)
    before implementing rules. Separate local candidate generation from IANA
