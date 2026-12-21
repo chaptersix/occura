@@ -241,11 +241,14 @@ impl<'a> Plan<'a> {
     /// Continue a window strictly after `last`, the cursor from [`Page::more`].
     /// Use the same window and a plan with the same [`Plan::snapshot`].
     ///
-    /// A rule with COUNT is counted from DTSTART again, so every call charges
-    /// the prefix before the cursor to `limits.work`, even where the engine
-    /// skips the scan. Reading a series in pages costs roughly the number of
-    /// pages times the prefix. Prefer large pages for counted rules, with a
-    /// work limit that covers the history before the last page.
+    /// A rule with COUNT is generally counted from DTSTART again, so each call
+    /// charges the prefix before the cursor to `limits.work`, even where the
+    /// engine skips the scan. Reading such a series in pages costs roughly the
+    /// number of pages times the prefix. Prefer large pages, with a work limit
+    /// that covers the history before the last page.
+    ///
+    /// The exception is a UTC rule from SECONDLY through WEEKLY without BY
+    /// selectors. Its rank is computed directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,

@@ -111,10 +111,12 @@ are distinct error paths.
   period, or explicit addition read
   from the compiled set. Compile cost is bounded separately by input limits.
   Insufficient work returns BudgetExceeded without a partial answer.
-* A cursor holds no COUNT rank, so each resume of a counted rule charges
-  the prefix from DTSTART again. Reading a series in pages costs roughly
-  pages × prefix in work units, and the budget must cover the history
-  before the last page. Prefer large pages for counted rules.
+* A cursor holds no COUNT rank, so each resume of a counted rule generally
+  charges the prefix from DTSTART again. Reading such a series in pages
+  costs roughly pages × prefix in work units, and the budget must cover the
+  history before the last page. Prefer large pages for these rules.
+  UTC rules from SECONDLY through WEEKLY without BY selectors are the
+  exception: their rank is computed directly and the prefix is not charged.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
