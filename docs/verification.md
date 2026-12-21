@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 84 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 85 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-742 core theorems, 921 generated theorems and their dependencies through
+747 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3908,6 +3908,10 @@ the explicit-clock path across New York, Lord Howe and Apia, both
 PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
 
 ## Cron cycle and cross-format sets
+
+[Sources](../formal/Sources.lean) proves that clipping each member before
+merging preserves the bounded result after exclusion. It also covers
+projection, minimum selection, retry and exhaustion for lists of sources.
 
 [CronCycle](../formal/CronCycle.lean) proves the shared guarantees that
 cron search and `RecurrenceSet` rely on.

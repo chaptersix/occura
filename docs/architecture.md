@@ -76,7 +76,11 @@ makes this sound: two members may use different zones or policies, and
 only their UTC instants are comparable. The successor of a set is the
 least included instant above the cursor that no exclusion matches. Each
 member query receives the set's remaining budget, and the set charges one
-unit per member query.
+unit per member query. For a flat set, a budget of w allows up to w member
+queries and at most w(w−1)/2 units inside members. Nested sets apply the
+same rule at each level. Bounded queries ask each member for its first instant
+in the remaining half-open window, including during exclusion retries.
+Use `resume` with the original window and the cursor from `Page::more`.
 
 ```rust
 use occura::recurrence::cron::{Cron, Dialect};

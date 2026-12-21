@@ -160,6 +160,15 @@ impl CronPlan<'_> {
             .least()
             .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
     }
+    pub(super) fn first_in_window(
+        &self,
+        window: Range<Instant>,
+        work: usize,
+    ) -> Result<Option<Instant>, Error> {
+        let mut found = Found::Point(None);
+        self.collect(window.start.0, window.end.0, &mut found, work)?;
+        Ok(found.least().map(Instant))
+    }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         let mut found = Found::Point(None);
         self.collect(t.0, t.0 + 1, &mut found, work)?;

@@ -190,6 +190,16 @@ impl<'a> Plan<'a> {
             .point()
             .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
     }
+    pub(super) fn first_in_window(
+        &self,
+        window: Range<Instant>,
+        work: usize,
+    ) -> Result<Option<Instant>, Error> {
+        Ok(self
+            .collect(window.start.0, window.end.0, 1, work)?
+            .point()
+            .map(Instant))
+    }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         Ok(self.collect(t.0, t.0 + 1, 1, work)?.point().is_some())
     }

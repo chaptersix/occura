@@ -12,11 +12,16 @@ pub trait Occurrences {
     /// The least instant strictly after `after`.
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error>;
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error>;
+    /// Least occurrence inside a half-open window. Empty windows have no hit.
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error>;
 }
 
 impl Occurrences for Plan<'_> {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         Plan::next(self, after, work)
+    }
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error> {
+        self.first_in_window(window, work)
     }
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         Plan::matches(self, t, work)
@@ -26,6 +31,9 @@ impl Occurrences for Plan<'_> {
 impl Occurrences for CronPlan<'_> {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         CronPlan::next(self, after, work)
+    }
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error> {
+        self.first_in_window(window, work)
     }
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         CronPlan::matches(self, t, work)
@@ -105,6 +113,9 @@ impl<'a> RecurrenceSet<'a> {
 }
 
 impl Occurrences for RecurrenceSet<'_> {
+    fn first_in(&self, window: Range<Instant>, mut work: usize) -> Result<Option<Instant>, Error> {
+        self.bounded(window, &mut work)
+    }
     fn next(&self, after: Instant, mut work: usize) -> Result<Next, Error> {
         Ok(self
             .successor(after, &mut work)?
@@ -124,6 +135,40 @@ impl Occurrences for RecurrenceSet<'_> {
 }
 
 impl RecurrenceSet<'_> {
+    fn bounded(
+        &self,
+        mut window: Range<Instant>,
+        work: &mut usize,
+    ) -> Result<Option<Instant>, Error> {
+        while !window.is_empty() {
+            let mut best = None;
+            for member in &self.include {
+                Self::charge(work)?;
+                if let Some(t) = member.first_in(window.clone(), *work)? {
+                    best = Some(best.map_or(t, |b: Instant| b.min(t)));
+                }
+            }
+            let Some(t) = best else { break };
+            if !self.excluded(t, work)? {
+                return Ok(Some(t));
+            }
+            window.start = Instant(t.0 + 1);
+        }
+        Ok(None)
+    }
+
+    /// Continue a page strictly after its last item.
+    pub fn resume(
+        &self,
+        window: Range<Instant>,
+        last: Instant,
+        limits: Limits,
+    ) -> Result<Page, Error> {
+        if !window.contains(&last) {
+            return Err(Error::Invalid("cursor"));
+        }
+        self.between(Instant(last.0 + 1)..window.end, limits)
+    }
     /// Instants in the half-open window, at most `limits.items`.
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         if window.start > window.end || limits.items == 0 {
@@ -135,26 +180,14 @@ impl RecurrenceSet<'_> {
         let mut work = limits.work;
         let mut items = Vec::new();
         let mut more = None;
-        // The successor of the instant before the window is its first item.
-        let mut after = match window.start.0.checked_sub(1) {
-            Some(t) if t >= 0 => Instant(t),
-            _ => {
-                if self.matches(window.start, work)? && window.start < window.end {
-                    items.push(window.start);
-                }
-                window.start
-            }
-        };
-        while let Some(t) = self.successor(after, &mut work)? {
-            if t >= window.end {
-                break;
-            }
+        let mut remaining = window;
+        while let Some(t) = self.bounded(remaining.clone(), &mut work)? {
             if items.len() == limits.items {
                 more = items.last().copied();
                 break;
             }
             items.push(t);
-            after = t;
+            remaining.start = Instant(t.0 + 1);
         }
         Ok(Page { items, more })
     }
@@ -221,6 +254,32 @@ mod tests {
             .unwrap();
         assert_eq!(page.items.len(), 2);
         assert_eq!(page.more, Some(at("20250103T090000Z")));
+        let range = at("20250101T000000Z")..at("20250106T000000Z");
+        let tail = set
+            .resume(range.clone(), page.more.unwrap(), limits)
+            .unwrap();
+        assert_eq!(tail.items, [at("20250104T120000Z")]);
+        assert_eq!(tail.more, None);
+        assert_eq!(
+            set.resume(range.clone(), range.end, limits),
+            Err(Error::Invalid("cursor"))
+        );
+    }
+
+    #[test]
+    fn bounded_set_stops_exclusion_retries_at_end() {
+        let cron = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
+        let plan = cron.compile().unwrap();
+        let set = RecurrenceSet::new().include(&plan).exclude(&plan);
+        let start = at("20250101T000000Z");
+        let end = at("20250101T000100Z");
+        let limits = Limits { items: 1, work: 20 };
+        assert!(set.between(start..end, limits).unwrap().items.is_empty());
+        assert!(set
+            .between(start..start, Limits { items: 1, work: 0 })
+            .unwrap()
+            .items
+            .is_empty());
     }
 
     #[test]
