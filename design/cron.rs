@@ -2311,22 +2311,19 @@ mod props {
 
     fn five(d: r::Dialect, strict: bool) -> BoxedStrategy<String> {
         let mut o = base_opts(strict);
-        let dow;
-        match d {
-            r::Dialect::Posix => {
-                dow = Spec {
-                    lo: 0,
-                    hi: 6,
-                    names: NONE,
-                    base: 0,
-                }
-            }
+        let dow = match d {
+            r::Dialect::Posix => Spec {
+                lo: 0,
+                hi: 6,
+                names: NONE,
+                base: 0,
+            },
             r::Dialect::Vixie => {
                 o.names = true;
                 o.star_step_max = 7;
                 o.range_step = true;
                 o.step_by_end = true;
-                dow = DOW7;
+                DOW7
             }
             _ => {
                 o.names = true;
@@ -2335,9 +2332,9 @@ mod props {
                 o.range_step = true;
                 o.plus = d == r::Dialect::Kubernetes;
                 o.empty_items = d == r::Dialect::Kubernetes;
-                dow = DOW0;
+                DOW0
             }
-        }
+        };
         let no_names = Opts { names: false, ..o };
         let month = Spec {
             names: if o.names { MONTHS } else { NONE },
