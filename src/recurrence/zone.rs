@@ -34,6 +34,32 @@ pub struct Zone<'a> {
     pub(super) max: i64,
 }
 impl<'a> Zone<'a> {
+    /// Build a snapshot from caller-supplied transitions, for example to use
+    /// zone data newer than the bundled release. `initial` is the offset in
+    /// seconds east of UTC before the first transition. Choose a `version`
+    /// that changes whenever the data does.
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    ///
+    /// // New York in 2024 only. Supply every change your queries can reach.
+    /// let changes = [
+    ///     Transition { at: Instant::utc(2024, 3, 10, 7, 0, 0)?, offset: -4 * 3600 },
+    ///     Transition { at: Instant::utc(2024, 11, 3, 6, 0, 0)?, offset: -5 * 3600 },
+    /// ];
+    /// let zone = Zone::new("America/New_York", "my-data-1", -5 * 3600, &changes)?;
+    /// let schedule = Schedule::parse(
+    ///     "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT=2",
+    /// )?;
+    /// let plan = schedule.compile_in(zone, PRE_TRANSITION)?;
+    /// let page = plan.window(Instant::utc(2024, 3, 9, 0, 0, 0)?..Instant::utc(2024, 3, 12, 0, 0, 0)?)?;
+    /// assert_eq!(
+    ///     page.items,
+    ///     [Instant::utc(2024, 3, 9, 14, 0, 0)?, Instant::utc(2024, 3, 10, 13, 0, 0)?]
+    /// );
+    /// assert_eq!(plan.snapshot(), Some("my-data-1"));
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
     pub fn new(
         name: &'a str,
         version: &'a str,

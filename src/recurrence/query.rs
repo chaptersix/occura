@@ -81,6 +81,12 @@ impl Retained {
 
 /// Immutable validated query state. Explicit additions and exceptions are
 /// resolved once. Rule candidates are generated on demand.
+///
+/// Results are a function of the fragment, the zone snapshot and the policy.
+/// A cursor or stored occurrence does not record which snapshot produced it,
+/// and a different snapshot can map the same local time to another instant.
+/// Callers who persist either must store [`Plan::snapshot`] beside it and
+/// recompute when the version changes. [`Plan::resume`] does not check this.
 #[derive(Debug)]
 pub struct Plan<'a> {
     schedule: &'a Schedule,
@@ -98,6 +104,26 @@ impl Schedule {
         }
         Plan::new(self, None, PRE_TRANSITION)
     }
+    /// Compile a TZID, floating or DATE fragment in a zone.
+    ///
+    /// # Sub-daily rules at DST changes
+    ///
+    /// SECONDLY, MINUTELY and HOURLY rules step through local clock labels,
+    /// then resolve each label with the policy. They do not step in elapsed
+    /// time, so a DST change can merge or omit occurrences without an error.
+    /// Under [`PRE_TRANSITION`] in `America/New_York`:
+    ///
+    /// * `DTSTART;TZID=America/New_York:20240310T010000` with
+    ///   `RRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6` returns four instants:
+    ///   06:00, 06:30, 07:00 and 07:30 UTC. The missing labels 02:00 and
+    ///   02:30 resolve to the same instants as 03:00 and 03:30, and each
+    ///   still consumes one COUNT.
+    /// * `DTSTART;TZID=America/New_York:20241102T230000` with
+    ///   `RRULE:FREQ=HOURLY` returns 03:00, 04:00, 05:00 and then 07:00 UTC
+    ///   on 3 November. The second 01:00, at 06:00 UTC, is not produced.
+    ///
+    /// For a schedule in elapsed time, such as "every 30 minutes", use a UTC
+    /// DTSTART and [`Schedule::compile`].
     pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
         if matches!(self.basis, Basis::Utc)
             || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
@@ -138,6 +164,12 @@ impl<'a> Plan<'a> {
             extra,
             removed,
         })
+    }
+    /// The version of the zone snapshot this plan was compiled with, or
+    /// `None` without a zone. Store it beside persisted cursors and
+    /// occurrences, and recompute them when it changes.
+    pub fn snapshot(&self) -> Option<&str> {
+        self.zone.as_ref().map(Zone::version)
     }
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         self.successor(after.0 + 1, work)
@@ -206,6 +238,17 @@ impl<'a> Plan<'a> {
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
     }
+    /// Continue a window strictly after `last`, the cursor from [`Page::more`].
+    /// Use the same window and a plan with the same [`Plan::snapshot`].
+    ///
+    /// A rule with COUNT is generally counted from DTSTART again, so each call
+    /// charges the prefix before the cursor to `limits.work`, even where the
+    /// engine skips the scan. Reading such a series in pages costs roughly the
+    /// number of pages times the prefix. Prefer large pages, with a work limit
+    /// that covers the history before the last page.
+    ///
+    /// The exception is a UTC rule from SECONDLY through WEEKLY without BY
+    /// selectors. Its rank is computed directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,

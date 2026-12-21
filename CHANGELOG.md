@@ -1,0 +1,44 @@
+# Changelog
+
+## Unreleased
+
+### Observable behaviour changes
+
+List here any change to results, errors, defaults or the work budget at
+which a query returns `BudgetExceeded`.
+
+- The new default feature `recurrence` requires an allocator. Use
+  `default-features = false` to keep the allocation-free calendar API of
+  0.1.0-alpha.1. The results of that API are unchanged.
+- `Error::Invalid` and `Error::Unsupported` carry a `Reason` enum instead
+  of a string. Match on the variant. The displayed text can change (#13).
+- A DTSTART that is not an instance of its RRULE returns
+  `Error::Unsynchronized` instead of `Error::Invalid` (#6).
+- An unknown property name is reported as an unsupported property before
+  its parameters and value are parsed (#13).
+- Whitespace that makes an RRULE value invalid is reported as whitespace
+  (#13).
+- An RRULE with any parameter is `Unsupported`. A misplaced quote in a TZID
+  is `Invalid` instead of `Unsupported` (#7, #13).
+- `Schedule::parse` accepts a quoted TZID, blank lines and lines folded with
+  a bare LF. It remains a strict fragment parser, not an iCalendar reader
+  (#7).
+
+### Added
+
+- Experimental RFC 5545 recurrence queries with work budgets, explicit
+  gap and overlap policies and caller-supplied zones (#1).
+- Shortcuts for distant and counted recurrence queries, intended to keep
+  the same results and work debits (#2, #15, #16).
+- Local-time previews, zone snapshot comparison and queries from Rust time
+  types (#4).
+- Cron profiles for POSIX, Vixie, Quartz, EventBridge and Kubernetes, and
+  `RecurrenceSet` for combining RRULE and cron plans (#16).
+- Optional `iana` and `std` features.
+- `Plan::snapshot` returns the version of the zone snapshot a plan was
+  compiled with, or `None` without a zone (#19).
+- A declared minimum supported Rust version of 1.85.
+
+## 0.1.0-alpha.1
+
+- Proleptic Gregorian calendar utilities.
