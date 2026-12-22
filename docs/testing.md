@@ -76,10 +76,11 @@ compares ISO week numbers over a full Gregorian cycle.
 ```sh
 rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
 cargo install cargo-fuzz --version 0.13.2 --locked
-mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron
+mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal
 cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
 cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
 cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
+cargo +nightly-2026-09-30 fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256
 ```
 
 The first directory receives mutations. The second contains reviewed seeds.
@@ -89,7 +90,10 @@ the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
 rest. For every accepted expression it checks that the source is kept,
 that each label `next_local` returns matches, and that UTC and zoned
-successors lie after the cursor and are members. The workflow
+successors lie after the cursor and are members. The temporal
+target decodes bytes into a schedule spec, without a text form, and checks
+accessors, successors, membership and pages against the public pieces, in
+UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `cargo +nightly-2026-09-30 fuzz run TARGET PATH` and minimized
 with `cargo +nightly-2026-09-30 fuzz tmin TARGET PATH`. Fuzzing samples
