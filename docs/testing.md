@@ -91,7 +91,8 @@ target takes a dialect from the first byte and the expression from the
 rest. For every accepted expression it checks that the source is kept,
 that each label `next_local` returns matches, and that UTC and zoned
 successors lie after the cursor and are members. The temporal
-target decodes bytes into a schedule spec, without a text form, and checks
+target decodes bytes into a schedule spec, reads up to three cron strings
+from the bytes that remain, and checks
 accessors, successors, membership and pages against the public pieces, in
 UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
@@ -216,7 +217,21 @@ exclusions and bounds, and compare pages with `resume`, `next` chains,
 windows around real offset changes, 1970 and the end of 2100, with the
 default and with random explicit policies.
 
+[Cron strings](temporal.md#cron-strings) are modelled as text: the model
+has its own parser and never sees Occura's.
+[temporal_cron.rs](../design/temporal_cron.rs) holds 43 tests with 1,037
+hand-derived checks of that grammar: what each string selects, which
+class of error it gets, the zone name, the comment and the instants of
+whole specs. Each check runs through the model and through Occura. The
+properties in temporal.rs generate cron text from the grammar, with names,
+steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
+and mix the strings with calendars, intervals and exclusions in pages,
+`next` chains and `matches`. Two more compare the class of error and the
+selected labels for generated text, for mutations of it and for arbitrary
+strings.
+
 ```sh
+cargo test --locked --manifest-path design/Cargo.toml --test temporal_cron
 cargo test --locked --manifest-path design/Cargo.toml --test temporal
 TEMPORAL_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test temporal
 PROPTEST_CASES=2000 cargo test --locked --release --manifest-path design/Cargo.toml --test temporal -- --include-ignored
@@ -237,6 +252,21 @@ difference to fall under a class listed in
 requires the model to agree with Occura in each differing case, and pins
 the count per zone and class.
 
+Two more files cover cron strings. `temporal-server-1.33.0-cron.jsonl` has
+2,000 specs that mix cron strings with the other members, each with the
+calendars and intervals that the server compiled the strings to and the
+times it then returned. `temporal-server-1.33.0-cron-text.jsonl` has 3,528
+specs of cron strings alone, valid and invalid, with the server's error
+or its compiled form. For each accepted spec the test evaluates the text
+with Occura and the compiled form with Occura. The two must give the same
+times, or the difference must be the
+[dropped Sunday](temporal.md#differences-from-the-server), shown by
+putting Sunday back, or a wide step. Where they differ the model must
+side with the text. The model also reads 1,760 of the 2,000 mixed specs,
+those whose times span under 800 days, and classes every text case. The
+server's own search of its compiled form is classified as before. Counts
+are pinned per zone and class.
+
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test temporal_server
 (cd design/comparisons/temporal && GOTOOLCHAIN=go1.27.5 go run .)
@@ -246,6 +276,6 @@ The second command regenerates the recorded files. It needs Go and the
 server module, and is not run in CI.
 
 Not covered: work counts and `BudgetExceeded` thresholds, the error
-policies, random invalid inputs, zones beyond those eight, and windows
+policies, random invalid calendars and intervals, zones beyond those eight, and windows
 longer than 40 days. The model and Occura read the same bundled zone
 data, so an error in that data would not show.

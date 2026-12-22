@@ -44,8 +44,11 @@ A Temporal `ScheduleSpec` is a third format (see
 the conjunctive day rule and no special day forms, so they use the cron
 field search directly: the predicate is the same by definition, and the
 [independent model](../design/temporal_reference.rs) checks it. Its
-intervals are arithmetic on Unix seconds and bypass the label layer. The
-spec's own union, bounds and exclusions stay in its plan, since an
+intervals are arithmetic on Unix seconds and bypass the label layer. A
+`cron_string` stays text: `Dialect::Temporal` parses it into the same
+field sets, and the spec holds it as a member beside the calendars, never
+as calendar ranges. An `@every` string becomes an interval and keeps its
+text. The spec's own union, bounds and exclusions stay in its plan, since an
 exclusion calendar is a predicate and not a list of instants.
 
 ## Shared layers

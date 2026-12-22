@@ -52,11 +52,11 @@ The core Lean models run in CI. A separate [Anneal experiment](docs/verification
 checked selected Rust functions on a pinned compiler. Those results apply
 to the recorded captures. End-to-end verification of the recurrence
 engine remains open.
-Cron expressions are evaluated under five versioned dialect profiles
-(POSIX, Vixie, Quartz, EventBridge and Kubernetes), described in
+Cron expressions are evaluated under six versioned dialect profiles
+(POSIX, Vixie, Quartz, EventBridge, Kubernetes and Temporal), described in
 [cron profiles](docs/cron.md). `RecurrenceSet` combines RRULE and cron
 plans by instant. The nominal times of a Temporal `ScheduleSpec` (calendars,
-intervals, exclusions and bounds) are evaluated as described in
+intervals, cron strings, exclusions and bounds) are evaluated as described in
 [Temporal schedule specs](docs/temporal.md). See
 [the architecture](docs/architecture.md) for what the formats share.
 See [performance measurements](docs/performance.md) for query latency,
