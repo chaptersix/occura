@@ -80,3 +80,7 @@ path = "temporal_server.rs"
 [[test]]
 name = "temporal"
 path = "temporal.rs"
+
+[[test]]
+name = "temporal_cron"
+path = "temporal_cron.rs"

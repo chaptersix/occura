@@ -955,6 +955,7 @@ fn case() -> impl Strategy<Value = Case> {
                 spec: RefSpec {
                     calendars,
                     intervals,
+                    cron: Vec::new(),
                     excludes,
                     // Some probes are before the default lower bound.
                     start: start.or(Some(-2_000_000_000)),
@@ -1503,6 +1504,7 @@ mod props {
                             spec: RefSpec {
                                 calendars,
                                 intervals,
+                                cron: Vec::new(),
                                 excludes,
                                 start,
                                 end,

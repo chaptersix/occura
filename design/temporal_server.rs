@@ -184,6 +184,7 @@ fn model(case: &Case, times: &[i64]) -> Vec<i64> {
             .iter()
             .map(|x| (x[0] as i64, x[1] as i64))
             .collect(),
+        cron: Vec::new(),
         excludes: case.excludes.iter().map(cal).collect(),
         start: case.start,
         end: case.end,
