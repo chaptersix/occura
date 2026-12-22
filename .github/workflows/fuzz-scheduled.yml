@@ -19,10 +19,16 @@ jobs:
             max_len: 12
           - target: cron
             max_len: 256
+          - target: temporal
+            max_len: 256
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
-      - run: cargo +stable install cargo-fuzz --version 0.13.2 --locked
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
       # Cache entries are immutable, so each run saves a new one and restores the latest.
       - uses: actions/cache/restore@v6.1.0
         with:
@@ -30,7 +36,7 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - run: mkdir -p fuzz/corpus/${{ matrix.target }}
-      - run: cargo +nightly-2026-09-30 fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600 -max_len=${{ matrix.max_len }}
+      - run: mise run fuzz-target -- run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600 -max_len=${{ matrix.max_len }}
       # Keep new inputs even when the run finds a failure.
       - uses: actions/cache/save@v6.1.0
         if: always()

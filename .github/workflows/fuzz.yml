@@ -8,13 +8,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
-      - run: cargo +stable install cargo-fuzz --version 0.13.2 --locked
-      - run: mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal
-      - run: cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
-      - run: cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
-      - run: cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
-      - run: cargo +nightly-2026-09-30 fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      - run: mise run fuzz
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
