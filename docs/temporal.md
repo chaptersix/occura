@@ -21,7 +21,8 @@ Sources were read on 2026-12-21: `go.temporal.io/api` v1.64.6
 | `start_time`, `end_time` | `Spec::starting`, `Spec::ending` |
 | `timezone_name` | the `Zone` given to `Spec::compile_in` |
 | `timezone_data` | not yet: build a `Zone` from the transitions |
-| `cron_string`, `calendar`, `exclude_calendar` | not yet: text forms that the server compiles to the fields above |
+| `cron_string` | `CronString`, kept as text and evaluated by the cron engine |
+| `calendar`, `exclude_calendar` | not yet: text forms that the server compiles to the fields above |
 | `jitter` | not represented: it moves the execution, not the nominal time |
 
 The input is typed Rust values. Occura does not decode protobuf. An
@@ -33,10 +34,10 @@ carry.
 A spec denotes a set of UTC instants at whole seconds.
 
 ```
-occurrences = ((⋃ calendars ∪ ⋃ intervals) ∩ [lower, upper]) ∖ ⋃ exclusions
+occurrences = ((⋃ calendars ∪ ⋃ intervals ∪ ⋃ cron strings) ∩ [lower, upper]) ∖ ⋃ exclusions
 ```
 
-A spec without a calendar or an interval is empty.
+A spec without a calendar, an interval or a cron string is empty.
 
 ### Calendars
 
@@ -104,6 +105,199 @@ The server takes durations with nanoseconds, requires an interval of at
 least one second and a phase below the interval, and then truncates both
 to whole seconds. An adapter truncates first and reduces the phase modulo
 the period.
+
+### Cron strings
+
+A cron string is a member of the spec beside its calendars and intervals.
+Occura keeps the text. `CronString::source` returns it unchanged, and the
+string is never rewritten into `Calendar` ranges. It is parsed as
+`cron::Dialect::Temporal` and its labels are found by the cron engine.
+The server instead compiles each string to a structured calendar or an
+interval and discards the text. The two must select the same times, apart
+from the [differences](#differences-from-the-server) listed below.
+
+A string is at most 1,024 bytes (`InputLimit`, Occura's limit). It is read
+in this order.
+
+1. **Trim.** Unicode whitespace (the `White_Space` property) is removed
+   from both ends.
+2. **Zone prefix.** If the text now begins with `TZ=` or `CRON_TZ=`, the
+   prefix runs to the first space (U+0020). A prefix with no space after
+   it is `Invalid`. The zone name is the text between the first `=` and
+   that space. An empty name is `Unsupported`: the server reads it as no
+   prefix. The rest of the text continues at step 3.
+3. **Comment.** The text is cut at its first `#`. What follows is the
+   comment. Both parts are trimmed as in step 1.
+4. **Interval form.** If the text begins with `@every`, it is an
+   [interval](#every). Otherwise it is the field form.
+5. **Names.** A text that is exactly one of these, in lower case, stands
+   for the fields beside it.
+
+   | Text | Fields |
+   |---|---|
+   | `@yearly`, `@annually` | `0 0 1 1 *` |
+   | `@monthly` | `0 0 1 * *` |
+   | `@weekly` | `0 0 * * 0` |
+   | `@daily`, `@midnight` | `0 0 * * *` |
+   | `@hourly` | `0 * * * *` |
+
+6. **Fields.** The text is split on runs of Unicode whitespace. There must
+   be five, six or seven fields, otherwise the string is `Invalid`.
+
+   | Count | Fields |
+   |---|---|
+   | 5 | minute, hour, day of month, month, day of week |
+   | 6 | minute, hour, day of month, month, day of week, year |
+   | 7 | second, minute, hour, day of month, month, day of week, year |
+
+   A missing second field is `0`. A missing year field is `*`. Note that
+   the sixth field is the year, not the second.
+7. **Comment length.** In the field form, a comment longer than 200 bytes
+   is `Invalid`.
+
+If a string has an `Invalid` part the result is `Invalid`, even when
+another part is `Unsupported`.
+
+#### Field grammar
+
+A field is a list of items separated by `,`. An empty item is `Invalid`.
+A year field that is exactly `*` selects every year, as an empty year list
+does in a calendar. Every other field selects the union of its items.
+
+```
+item  = body [ "/" step ]
+body  = "*" | value | value "-" value
+```
+
+| Item | Selects |
+|---|---|
+| `*` | `min`, `min + 1`, … `max` |
+| `a` | `a` |
+| `a-b` | `a`, `a + 1`, … `b` |
+| `*/n` | `min`, `min + n`, … up to `max` |
+| `a/n` | `a`, `a + n`, … up to `max` |
+| `a-b/n` | `a`, `a + n`, … up to `b` |
+
+| Field | `min`–`max` | Names |
+|---|---|---|
+| second, minute | 0–59 | |
+| hour | 0–23 | |
+| day of month | 1–31 | |
+| month | 1–12 | `january` … `december` |
+| day of week | 0–7 | `sunday` … `saturday` = 0 … 6 |
+| year | 2000–2100 | |
+
+* A **number** is one or more ASCII digits with an optional leading `+`.
+  Leading zeros are allowed. This is Go's `strconv.Atoi` without the `-`
+  sign, which the grammar reads as a range.
+* A **name** is any prefix of a month name of at least three letters
+  (`jan`, `sept`, `december`), or any prefix of a weekday name of at
+  least two letters (`mo`, `thurs`, `sunday`), in any ASCII case. Names
+  can be the ends of a range and can carry a step.
+* A value must lie in `min`–`max`. In `a-b`, `b` must also be at least
+  `a`. Anything else is `Invalid`: `60` for a minute, `fri-mon`, `5-`,
+  `-5`, a third value (`1-5-7`).
+* A step is a number from 1 through 2^63 − 1. A step of zero, a second
+  `/` and a missing step are `Invalid`.
+* Any other text is `Invalid`. That includes `?`, `L`, `W`, `*5`, names
+  in the other fields and names shorter than the minimum.
+* A `#` never reaches a field, because it starts the comment. `0 0 * * 5#3`
+  is `0 0 * * 5` with the comment `3`.
+* A name that is valid only once U+0130 (İ) is read as `i` is
+  `Unsupported`. The server lower-cases with Unicode rules and accepts
+  `FRİ`.
+
+**Day of week 7 is Sunday.** After the values of an item are selected, 7
+becomes 0. So `5-7` is Friday, Saturday and Sunday, `1-7` is every day,
+and `7/2` is Sunday.
+
+A label matches when every field matches, exactly as for a calendar:
+
+```
+second ∈ S ∧ minute ∈ M ∧ hour ∈ H ∧ day ∈ D ∧ month ∈ Mo ∧ weekday ∈ W ∧ year ∈ Y
+```
+
+**Day of month and day of week are conjoined.** `0 0 13 * fri` fires on
+Friday the 13th only. This is a rule of the Temporal dialect, stated in
+the API documentation of `cron_string`. `cron::Dialect::Vixie` reads the
+same text as the 13th of every month and every Friday, because classic
+cron takes the union when neither day field starts with `*`.
+
+Like a calendar, a field-form string matches no label in a local year
+after 2100 as an inclusion.
+
+#### `@every`
+
+```
+"@every" SP interval [ "/" [ phase ] ]
+```
+
+The word before the first space must be `@every`, and what follows that
+space, up to the end of the text, is cut at its first `/` into an interval
+and a phase. `@every` with no space after it is `Invalid`. A longer first
+word that begins with `@every`, such as `@everything 90m`, is
+`Unsupported`: the server accepts any such word. An empty phase means no
+phase.
+
+```
+duration  = [ "+" | "-" ] ( "0" | 1*( digits unit ) )
+unit      = "ns" | "us" | "µs" | "μs" | "ms" | "s" | "m" | "h" | "d"
+```
+
+`µ` is U+00B5 and `μ` is U+03BC. A day is 24 hours. The value is the sum
+of the components, in nanoseconds. A duration that does not fit the
+grammar, or whose value exceeds 2^63 − 1 nanoseconds, is `Invalid`. So is
+a duration with a `-` sign and a value other than zero.
+
+A component may also carry a decimal fraction: `1.5h`, `.5d`, `1.h`. A
+duration that fits the grammar once fractions are allowed is
+`Unsupported`, and its value is not examined. The API documents decimal
+integers only, and the server's result depends on Go's floating-point
+rounding.
+
+With both values known, the interval must be at least one second and the
+phase must be less than the interval, otherwise the string is `Invalid`.
+The comparison uses nanoseconds. Then both are truncated to whole seconds
+and the phase is reduced modulo the interval, which gives an
+[interval](#intervals). `@every 1500ms/1200ms` is every second.
+
+A zone prefix before `@every` is `Unsupported`. The server discards it,
+which then conflicts with the same prefix on a field-form string in the
+same spec. The comment of an `@every` string has no length limit.
+
+`CronString::interval` returns the interval. The text remains available
+from `CronString::source`.
+
+#### The zone prefix
+
+On the server a prefix names the zone of the whole spec, not of one
+string. The rule there is:
+
+* Every cron string of a spec must carry the same zone name, or none may
+  carry one. `@every` counts as carrying none.
+* If they carry one and the spec has a `timezone_name`, the two must be
+  equal as text. `timezone_data` must be absent.
+* If they carry one and the spec has no `timezone_name`, the name becomes
+  the spec's `timezone_name`.
+
+Occura follows this. `CronString::zone_name` reports the name and
+`Spec::zone_name` reports the name its cron strings agree on. Adding a
+cron string whose name differs from the others, or that has a name when
+the others have none, is `Invalid`. Occura does not load zones, so the
+caller resolves the name and passes the zone:
+
+* `Spec::compile_in(zone, …)` is `Invalid` unless `zone.name()` equals the
+  name.
+* `Spec::compile()` is `MissingZone` for a spec whose cron strings name a
+  zone.
+
+The zone is never applied to one member. An adapter that receives
+`timezone_data` with a prefixed cron string must reject the spec.
+
+`cron::Cron::parse(Dialect::Temporal, …)` gives the label set of a
+field-form string by itself, with the same two checks in `Cron::compile`
+and `Cron::compile_in`. The bounds of a spec, 1970 and 2100, do not apply
+there. An `@every` string has no fields and is `Unsupported` as a `Cron`.
 
 ### Bounds
 
