@@ -52,7 +52,7 @@ which a query returns `BudgetExceeded`.
   `@every` gives an interval. A `CRON_TZ=` or `TZ=` prefix names the zone
   of the whole spec: `Spec::compile` is then `MissingZone` and
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
-  includes Sunday, which Temporal server 1.33.0 drops (#26).
+  includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).
