@@ -12,7 +12,9 @@ mod kit;
 use cron_reference as r;
 use kit::instant as inst;
 use occura::recurrence::cron::{Cron, Dialect as OD};
-use occura::recurrence::{Error, Gap, IanaZone, Limits, LocalDateTime, Next, Overlap, Policy};
+use occura::recurrence::{
+    Error, Gap, IanaZone, Limits, LocalDateTime, Next, Overlap, Policy, PRE_TRANSITION,
+};
 
 type T = (i32, u32, u32, u32, u32, u32);
 
@@ -164,7 +166,11 @@ fn series(d: r::Dialect, text: &str, after: T, expected: &[T], ends: bool) {
 }
 
 fn policy(p: Option<(Gap, Overlap)>) -> Option<Policy> {
-    p.map(|(gap, overlap)| Policy { gap, overlap })
+    p.map(|(gap, overlap)| Policy {
+        gap,
+        overlap,
+        ..PRE_TRANSITION
+    })
 }
 fn rpolicy(p: Option<(Gap, Overlap)>) -> Option<r::RPolicy> {
     p.map(|(g, o)| r::RPolicy {

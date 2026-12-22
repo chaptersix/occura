@@ -1,7 +1,7 @@
 //! Shared oracle for proptest and structured fuzzing. Construct the reference
 //! list from Chrono dates and ordinary vector operations, never from a Plan.
 use chrono::{Datelike, Days, NaiveDate};
-use occura::recurrence::{Instant, Limits, Next, Schedule};
+use occura::recurrence::{Cursor, Instant, Limits, Next, Schedule};
 
 pub fn check(input: [u8; 12]) {
     let [kind, year, month, day, step, count, horizon, plus, minus, query, width, size] = input;
@@ -131,6 +131,26 @@ pub fn check(input: [u8; 12]) {
         Ok(expected.contains(&a)),
         "{source}"
     );
+    // Pages through a stored cursor must partition the same reference list.
+    let visible: Vec<_> = expected
+        .iter()
+        .filter(|s| (a..b).contains(s))
+        .map(|&s| instant(s))
+        .collect();
+    let mut seen = Vec::new();
+    let mut page = plan.first_page(window.clone(), limits).unwrap();
+    loop {
+        seen.extend(&page.items);
+        assert!(visible.starts_with(&seen), "{source}");
+        let Some(cursor) = page.more else { break };
+        assert_eq!(page.items.len(), limits.items, "{source}");
+        assert_eq!(page.items.last(), Some(&cursor.last()));
+        let stored: Cursor = cursor.to_string().parse().unwrap();
+        assert_eq!(stored, cursor);
+        page = plan.next_page(window.clone(), &stored, limits).unwrap();
+        assert!(!page.items.is_empty(), "{source}");
+    }
+    assert_eq!(seen, visible, "{source}");
     let mut rest = expected
         .into_iter()
         .filter(|s| (a..b).contains(s))

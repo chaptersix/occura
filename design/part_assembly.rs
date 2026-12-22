@@ -1,5 +1,6 @@
 //! Check parse_for from the syntax boundary to the applicability checks.
 mod rule {
+    include!("reason.rs");
     type Instant = i64;
     type String = u64;
     #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
@@ -11,7 +12,7 @@ mod rule {
     }
     #[derive(PartialEq)]
     enum Error {
-        Invalid(&'static str),
+        Invalid(Reason),
     }
     type Selector<T> = Vec<T>;
     include!("assign.rs");
@@ -64,7 +65,7 @@ mod rule {
             }
         }
         let expected = first
-            .ok_or(Error::Invalid("missing FREQ"))
+            .ok_or(Error::Invalid(Reason::MissingFrequency))
             .map(|freq| RRule {
                 original,
                 freq,

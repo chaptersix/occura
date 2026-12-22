@@ -16,18 +16,33 @@ pub enum Overlap {
     Skip,
     Error,
 }
+/// How a SECONDLY, MINUTELY or HOURLY rule steps in a zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubDaily {
+    /// Step through local clock labels, then resolve each label.
+    #[default]
+    LocalLabels,
+    /// Step in real time from the DTSTART instant. BY parts test the local
+    /// reading of each instant.
+    Elapsed,
+}
+/// How local times resolve to instants. `sub_daily` only affects RRULEs
+/// evaluated in a zone. Previews and cron plans ignore it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub gap: Gap,
     pub overlap: Overlap,
+    pub sub_daily: SubDaily,
 }
 pub const PRE_TRANSITION: Policy = Policy {
     gap: Gap::ShiftForward,
     overlap: Overlap::Earlier,
+    sub_daily: SubDaily::LocalLabels,
 };
 pub const LITERAL_CLOCK: Policy = Policy {
     gap: Gap::Skip,
     overlap: Overlap::Both,
+    sub_daily: SubDaily::LocalLabels,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +92,34 @@ pub fn classify(local: i64, at: i64, old: i32, new: i32) -> Result<Mapping, Erro
 }
 
 impl Policy {
+    /// This policy with [`SubDaily::Elapsed`].
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    ///
+    /// // New York, through the change of November 2024.
+    /// let changes = [Transition { at: Instant::utc(2024, 11, 3, 6, 0, 0)?, offset: -5 * 3600 }];
+    /// let zone = Zone::new("America/New_York", "example", -4 * 3600, &changes)?;
+    /// let schedule = Schedule::parse(
+    ///     "DTSTART;TZID=America/New_York:20241103T000000\nRRULE:FREQ=HOURLY;COUNT=4",
+    /// )?;
+    /// let hours = |policy| -> Result<Vec<i64>, occura::recurrence::Error> {
+    ///     let plan = schedule.compile_in(zone, policy)?;
+    ///     let day = Instant::utc(2024, 11, 3, 0, 0, 0)?..Instant::utc(2024, 11, 4, 0, 0, 0)?;
+    ///     let start = day.start.unix_seconds();
+    ///     Ok(plan.window(day)?.items.iter().map(|t| (t.unix_seconds() - start) / 3600).collect())
+    /// };
+    /// assert_eq!(hours(PRE_TRANSITION)?, [4, 5, 7, 8]);
+    /// assert_eq!(hours(PRE_TRANSITION.elapsed())?, [4, 5, 6, 7]);
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    #[must_use]
+    pub const fn elapsed(self) -> Self {
+        Self {
+            sub_daily: SubDaily::Elapsed,
+            ..self
+        }
+    }
     pub fn resolve(self, m: Mapping) -> Result<Hits, Error> {
         use Hits::*;
         Ok(match m {
@@ -125,7 +168,11 @@ mod tests {
                 (Overlap::Skip, Ok(Skipped)),
                 (Overlap::Error, Err(Error::RepeatedTime)),
             ] {
-                let policy = Policy { gap: g, overlap: o };
+                let policy = Policy {
+                    gap: g,
+                    overlap: o,
+                    ..PRE_TRANSITION
+                };
                 assert_eq!(policy.resolve(gap), expected_gap);
                 assert_eq!(policy.resolve(overlap), expected_overlap);
                 assert_eq!(policy.resolve(Mapping::Unique(42)), Ok(One(42)));

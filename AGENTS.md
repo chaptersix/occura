@@ -10,6 +10,9 @@ everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
 external tool. Add new tools and CI commands there. See
 [verification](docs/verification.md) for the Lean checks.
 
+Submit engine changes separately from verification and documentation changes.
+Keep each engine diff small enough to read in one sitting.
+
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
 

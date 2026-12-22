@@ -91,7 +91,8 @@ unit per member query. For a flat set, a budget of w allows up to w member
 queries and at most w(w−1)/2 units inside members. Nested sets apply the
 same rule at each level. Bounded queries ask each member for its first instant
 in the remaining half-open window, including during exclusion retries.
-Use `resume` with the original window and the cursor from `Page::more`.
+Use `resume` with the original window and the cursor from `Page::more`. A set
+has no `first_page` or `next_page`; those belong to `Plan`.
 
 ```rust
 use occura::recurrence::cron::{Cron, Dialect};

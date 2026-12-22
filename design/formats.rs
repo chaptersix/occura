@@ -334,6 +334,11 @@ fn artifact(repo: &Repo, format: &Table, key: &str, item: &str) -> Vec<String> {
                 task(repo, "fuzz").contains(&want),
                 format!("the fuzz task in mise.toml does not run {item}"),
             );
+            let nightly = repo.text(".github/workflows/fuzz-scheduled.yml");
+            need(
+                nightly.contains(&format!("- target: {item}\n")),
+                format!("the scheduled fuzz workflow does not run {item}"),
+            );
             let body = section(&repo.text("docs/testing.md"), "Fuzzing").unwrap_or_default();
             need(
                 body.contains(item),
@@ -504,6 +509,17 @@ fn workflows(repo: &Repo) -> Vec<String> {
             }
             runs.push(line.trim().trim_start_matches("- ").to_string());
         }
+    }
+    let manifest = repo.text("Cargo.toml");
+    let minimum = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("rust-version = "))
+        .and_then(string)
+        .unwrap_or_default();
+    if !task(repo, "msrv").contains(&format!("version = \"{minimum}.0\"")) {
+        out.push(format!(
+            "the msrv task in mise.toml does not use Rust {minimum}, the rust-version in Cargo.toml"
+        ));
     }
     let verify = task(repo, "verify");
     let tasks: Vec<&str> = verify
@@ -744,6 +760,14 @@ fn each_requirement_is_enforced() {
         &[("mise.toml", "fuzz run cron ", "fuzz run parse ")],
         &["[cron] fuzz: the fuzz task in mise.toml does not run cron"],
     );
+    case(
+        &[(
+            ".github/workflows/fuzz-scheduled.yml",
+            "- target: cron\n",
+            "- target: parse\n",
+        )],
+        &["[cron] fuzz: the scheduled fuzz workflow does not run cron"],
+    );
     let seeds: Vec<String> = Repo::new()
         .names("fuzz/seeds/cron")
         .iter()
@@ -798,6 +822,14 @@ fn each_requirement_is_enforced() {
     );
 
     // CI and local runs.
+    case(
+        &[(
+            "Cargo.toml",
+            "rust-version = \"1.85\"",
+            "rust-version = \"1.86\"",
+        )],
+        &["the msrv task in mise.toml does not use Rust 1.86, the rust-version in Cargo.toml"],
+    );
     case(
         &[(".github/workflows/formal.yml", "mise run proofs", "true")],
         &["no workflow runs `mise run proofs`"],

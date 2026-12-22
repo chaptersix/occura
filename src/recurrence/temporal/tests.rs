@@ -530,7 +530,7 @@ fn paging() {
         .unwrap();
     assert_eq!((page.items, page.more), (vec![], None));
 
-    let bad = Err(Error::Invalid("range or page size"));
+    let bad = Err(Error::Invalid(Reason::RangeOrPageSize));
     assert_eq!(plan.between(window.end..window.start, two), bad);
     let limits = |items| Limits { items, work: 99 };
     assert_eq!(plan.between(window.clone(), limits(0)), bad);
@@ -542,7 +542,7 @@ fn paging() {
     for cursor in [window.end, unix(0)] {
         assert_eq!(
             plan.resume(window.clone(), cursor, two),
-            Err(Error::Invalid("cursor"))
+            Err(Error::Invalid(Reason::Cursor))
         );
     }
     let empty = window.start..window.start;

@@ -1,4 +1,4 @@
-use super::Error;
+use super::{Error, Reason};
 use crate::{days_in_month, is_valid_date};
 use core::{fmt, str::FromStr};
 
@@ -6,8 +6,7 @@ pub(super) const DAY: i64 = 86400;
 pub(super) const fn jan(y: i32) -> i64 {
     let n = y as i64 - 1;
     // For y <= 0 and positive d, trunc(y / d) - 1 = floor((y - 1) / d).
-    // The three leap terms need a net correction of -1. Using ordinary
-    // division keeps this calculation in the supported Anneal MIR subset.
+    // The three leap terms need a net correction of -1.
     let k = if y > 0 { n } else { y as i64 };
     let adjust = if y > 0 { 0 } else { 1 };
     365 * n + k / 4 - k / 100 + k / 400 - adjust
@@ -40,8 +39,7 @@ impl Instant {
     }
 
     // Check the mathematical domain before adding the epoch so even i64::MAX
-    // can be rejected without overflow. Keep the conversion independent of
-    // the public error payload, which Anneal cannot currently represent.
+    // can be rejected without overflow.
     const fn checked_unix(seconds: i64) -> Option<Self> {
         if seconds < -EPOCH || seconds >= END - EPOCH {
             return None;
@@ -57,7 +55,7 @@ impl FromStr for Instant {
     fn from_str(s: &str) -> Result<Self, Error> {
         parse_local(
             s.strip_suffix(['Z', 'z'])
-                .ok_or(Error::Unsupported("expected UTC"))?,
+                .ok_or(Error::Unsupported(Reason::ExpectedUtc))?,
         )
         .map(Self)
     }
@@ -119,19 +117,19 @@ fn local_status(year: i32, date_valid: bool, hour: u8, minute: u8, second: u8) -
 }
 
 pub(super) fn parse_local(s: &str) -> Result<i64, Error> {
-    let syntax = Error::Invalid("expected YYYYMMDDTHHMMSS");
+    let syntax = Error::Invalid(Reason::DateTimeSyntax);
     let Ok(bytes) = s.as_bytes().try_into() else {
         return Err(syntax);
     };
     match parse_basic(bytes) {
         LocalResult::Malformed => Err(syntax),
-        LocalResult::Invalid => Err(Error::Invalid("date or time")),
-        LocalResult::LeapSecond => Err(Error::Unsupported("leap second")),
+        LocalResult::Invalid => Err(Error::Invalid(Reason::DateOrTime)),
+        LocalResult::LeapSecond => Err(Error::Unsupported(Reason::LeapSecond)),
         LocalResult::Accepted(tick) => Ok(tick),
     }
 }
 
-// Keep the fixed-width parser independent of borrowed error strings.
+// Keep the fixed-width parser independent of error reasons.
 #[derive(Debug, PartialEq, Eq)]
 enum LocalResult {
     Malformed,
@@ -179,7 +177,6 @@ pub(super) struct Date {
     pub day: i64,
 }
 pub(super) fn date(day: i64) -> Date {
-    // Keep the range test and month result explicit for Anneal MIR capture.
     debug_assert!(0 <= day && day < jan(10000));
     let (mut y, mut hi) = (1, 10000);
     while hi - y > 1 {
@@ -212,7 +209,7 @@ pub(super) fn date(day: i64) -> Date {
 
 pub(super) fn parse_date(s: &str) -> Result<i64, Error> {
     if s.len() != 8 {
-        return Err(Error::Invalid("expected YYYYMMDD"));
+        return Err(Error::Invalid(Reason::DateSyntax));
     }
     parse_local(&alloc::format!("{s}T000000"))
 }
@@ -224,18 +221,18 @@ mod verification;
 mod tests {
     #[test]
     fn local_parser_preserves_diagnostics() {
-        use super::{parse_local, Error};
-        let syntax = Err(Error::Invalid("expected YYYYMMDDTHHMMSS"));
+        use super::{parse_local, Error, Reason};
+        let syntax = Err(Error::Invalid(Reason::DateTimeSyntax));
         assert_eq!(parse_local("00010101T00000"), syntax);
         assert_eq!(parse_local("00010101T0000000"), syntax);
         assert_eq!(parse_local("00010101X000060"), syntax);
         assert_eq!(
             parse_local("19000229T000000"),
-            Err(Error::Invalid("date or time"))
+            Err(Error::Invalid(Reason::DateOrTime))
         );
         assert_eq!(
             parse_local("19000229T000060"),
-            Err(Error::Unsupported("leap second"))
+            Err(Error::Unsupported(Reason::LeapSecond))
         );
         assert_eq!(parse_local("20000229t123456"), Ok(63_087_424_496));
         assert_eq!(

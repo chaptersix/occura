@@ -4,7 +4,7 @@
 //! compared by instant, as RDATE and EXDATE are within one fragment.
 use super::cron::CronPlan;
 use super::temporal::SpecPlan;
-use super::{Error, Instant, Limits, Next, Page, Plan};
+use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -178,14 +178,14 @@ impl RecurrenceSet<'_> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.between(Instant(last.0 + 1)..window.end, limits)
     }
     /// Instants in the half-open window, at most `limits.items`.
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         if window.start > window.end || limits.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if limits.items > 65536 {
             return Err(Error::InputLimit);
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(tail.more, None);
         assert_eq!(
             set.resume(range.clone(), range.end, limits),
-            Err(Error::Invalid("cursor"))
+            Err(Error::Invalid(Reason::Cursor))
         );
     }
 

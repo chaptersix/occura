@@ -1,0 +1,50 @@
+name: Scheduled fuzzing
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: parse
+            max_len: 1024
+          - target: model
+            max_len: 12
+          - target: cron
+            max_len: 256
+          - target: temporal
+            max_len: 256
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      # Cache entries are immutable, so each run saves a new one and restores the latest.
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - run: mkdir -p fuzz/corpus/${{ matrix.target }}
+      - run: mise run fuzz-target -- run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600 -max_len=${{ matrix.max_len }}
+      # Keep new inputs even when the run finds a failure.
+      - uses: actions/cache/save@v6.1.0
+        if: always()
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-failures-${{ matrix.target }}
+          path: fuzz/artifacts/

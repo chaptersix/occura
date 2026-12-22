@@ -17,6 +17,7 @@ source = [
   "src/recurrence/preview.rs",
   "src/recurrence/query_set.rs",
   "src/recurrence/query_time.rs",
+  "src/recurrence/reason.rs",
   "src/recurrence/resolution.rs",
   "src/recurrence/set.rs",
   "src/recurrence/zone.rs",
@@ -25,6 +26,8 @@ source = [
 [rrule]
 source = [
   "src/recurrence/civil_oracle.rs",
+  "src/recurrence/cursor.rs",
+  "src/recurrence/elapsed.rs",
   "src/recurrence/filtered_oracle.rs",
   "src/recurrence/period.rs",
   "src/recurrence/query.rs",
@@ -34,7 +37,7 @@ source = [
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
 model = ["design/enumeration.rs", "design/projection.rs"]
-tests = ["reference", "properties"]
+tests = ["reference", "properties", "cursor"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
 fuzz = ["parse", "model"]

@@ -160,7 +160,7 @@ Three independent pieces that can run in parallel.
 
 | | Owns | Contents | Done |
 |---|---|---|---|
-| Fuzz target | `fuzz/fuzz_targets/<format>.rs`, `fuzz/seeds/<format>/`, a `[[bin]]`, two lines in the fuzz task | Arbitrary bytes to an input. Assert no panic, strict successors that are members, pages equal to walks | `mise run fuzz` |
+| Fuzz target | `fuzz/fuzz_targets/<format>.rs`, `fuzz/seeds/<format>/`, a `[[bin]]`, two lines in the fuzz task, a row in `fuzz-scheduled.yml` | Arbitrary bytes to an input. Assert no panic, strict successors that are members, pages equal to walks | `mise run fuzz` |
 | Lean model | `formal/<Format>.lean`, its entry in `design/proof_audit.rs`, its section of `docs/verification.md` | The arithmetic and set algebra that is new. List what is not proved | `mise run proofs` |
 | Benchmarks | Rows in `design/performance.rs`, `design/results/*-time.csv` and `*-mem.csv`, its section of `docs/performance.md` | Hand-derived answers asserted for each row, and an allocation-free assertion for `next` and `matches` | `mise run bench`, then `mise run bench-time` on an idle host |
 

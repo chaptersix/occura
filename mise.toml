@@ -104,7 +104,7 @@ rust = { version = "{{ vars.nightly }}", profile = "minimal", components = "rust
 "cargo:cargo-fuzz" = "{{ vars.cargo_fuzz }}"
 
 [tasks.fuzz-target]
-description = "Any cargo-fuzz command: mise run fuzz-target run TARGET PATH"
+description = "Any cargo-fuzz command: mise run fuzz-target -- run TARGET PATH"
 run = "cargo fuzz"
 
 [tasks.fuzz-target.tools]
@@ -127,6 +127,27 @@ run = [
   "cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored",
 ]
 
+# Keep in step with rust-version in Cargo.toml. The format gate checks it.
+[tasks.msrv]
+description = "Build with the minimum supported Rust"
+tools = { rust = { version = "1.85.0", profile = "minimal" } }
+run = [
+  "cargo build --locked --lib --no-default-features",
+  "cargo build --locked --lib",
+  "cargo build --locked --lib --all-features",
+]
+
+# Armv6-M has no atomic compare-and-swap, so alloc::sync is unavailable.
+[tasks.no-std]
+description = "Build for targets without std"
+run = [
+  "rustup target add wasm32-unknown-unknown thumbv6m-none-eabi",
+  "cargo build --locked --lib --target wasm32-unknown-unknown --no-default-features",
+  "cargo build --locked --lib --target wasm32-unknown-unknown",
+  "cargo build --locked --lib --target thumbv6m-none-eabi --no-default-features",
+  "cargo build --locked --lib --target thumbv6m-none-eabi",
+]
+
 [tasks.verify]
-description = "Everything CI runs"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "proofs" }, { task = "fuzz" }]
+description = "Everything CI runs on a push"
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "fuzz" }]

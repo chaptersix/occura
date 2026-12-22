@@ -28,6 +28,8 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
+| `mise run msrv` | Builds with the minimum supported Rust |
+| `mise run no-std` | Builds for WebAssembly and Armv6-M |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
@@ -67,6 +69,22 @@ These checks assume validated inputs, isolated transitions and a sufficient
 civil horizon. They do not cover arbitrary TZif data, query-specific error
 precedence or every combination of selectors.
 
+The elapsed_sub_daily_rules property covers `SubDaily::Elapsed`. The model
+walks real time from the resolved start, reads the fixture clock at each
+step and filters the reading. It compares pages, membership, successors and
+window minima on caller tables and bundled zones, over a gap and a fold in
+New York, London and Lord Howe. Work counts are checked by unit tests only.
+
+[cursor.rs](../design/cursor.rs) pages with `first_page` and `next_page`. The
+clock model lists each restart from which no later instant is lost, by
+resolving every earlier label. A generated daily rule next to a synthetic
+change must match the model's pages, and each cursor's restart must be on
+that list. A second property compares cursor pages, instant pages and one
+large page for bundled zones, seven frequencies and explicit dates, with
+each cursor saved and restored. Both default to a few hundred cases. Set
+PROPTEST_CASES for more. [Hand-written cases](../tests/cursor.rs) cover each
+kind of mismatch, damaged and forged text and exact work per page.
+
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
 against seven fixed UTC transition fixtures for New York, London, Lord
@@ -105,8 +123,8 @@ target decodes bytes into a schedule spec, without a text form, and checks
 accessors, successors, membership and pages against the public pieces, in
 UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
-replayed with `mise run fuzz-target run TARGET PATH` and minimized
-with `mise run fuzz-target tmin TARGET PATH`. Fuzzing samples
+replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
+with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
 inputs and does not establish correctness over the full domain.
 
 ## Extended audit
