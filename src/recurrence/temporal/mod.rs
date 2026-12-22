@@ -33,7 +33,6 @@ use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::CronPlan;
 use super::{Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Zone, LITERAL_CLOCK};
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops;
@@ -454,7 +453,7 @@ impl SpecPlan<'_> {
         let want = limits.items + 1;
         let mut items: Vec<Instant> = Vec::new();
         let mut window = window.start.max(self.domain.start)..window.end.min(self.domain.end);
-        let mut batch = BTreeSet::new();
+        let mut batch: Vec<Instant> = Vec::new();
         while items.len() < want && !window.is_empty() {
             // Every inclusion reports its first hits in the window. Below
             // `known`, the batch then holds all of them.
@@ -478,15 +477,17 @@ impl SpecPlan<'_> {
                 let mut next = interval.first_in(&window);
                 for _ in 0..need {
                     let Some(t) = next else { break };
-                    batch.insert(t);
+                    batch.push(t);
                     next = interval.first_in(&(Instant(t.0 + 1)..window.end));
                 }
                 if let Some(t) = next {
                     known = known.min(t);
                 }
             }
-            for &t in batch.range(..known) {
-                if items.len() == want {
+            batch.sort_unstable();
+            batch.dedup();
+            for &t in &batch {
+                if t >= known || items.len() == want {
                     break;
                 }
                 if !self.excluded(t, &mut work)? {

@@ -419,7 +419,7 @@ and the clock row was 29 ns.
 | New York weekday 09:00, first candidate excluded | 875 ns | 918 ns | 0 |
 | 29 February, from 2049 to 2052 | 6.43 µs | 11.1 µs | 0 |
 | `matches` on a New York occurrence | 214 ns | 229 ns | 0 |
-| `between`, every 15 minutes over a New York day, 96 hits | 19.4 µs | 37.4 µs | 6 |
+| `between`, every 15 minutes over a New York day, 96 hits | 7.21 µs | 11.8 µs | 25 |
 | `compile_in` | 34 ns | 35 ns | 0 |
 
 A spec query makes one member query for each calendar, interval and
@@ -435,7 +435,9 @@ row is not comparable with the cron row of 13.4 µs, which searches from 2097
 to 2104. An interval is direct arithmetic. `matches` and `compile_in` have
 no cron row.
 
-`between` is the slow case. It finds each hit with a new search from the
-previous one, so the 96-hit page costs 97 member queries, each with its own
-zone probe, or about 200 ns per hit. A cron plan collects a page in one
-search. The six allocations grow the result vector to 1,024 bytes.
+`between` takes a page from each inclusion per pass, merges the pages and
+drops excluded instants, so the 96-hit page costs about 75 ns per hit. Its
+row was recorded in a later run than the others, after paging changed from
+one search per hit, which took 19.4 µs. New York daily read 224 ns in that
+run. The 25 allocations are the member page, the merge buffer and the
+result vector, which retains 1,024 bytes.

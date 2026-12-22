@@ -100,7 +100,10 @@ the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
 rest. For every accepted expression it checks that the source is kept,
 that each label `next_local` returns matches, and that UTC and zoned
-successors lie after the cursor and are members. The workflow
+successors lie after the cursor and are members. The temporal
+target decodes bytes into a schedule spec, without a text form, and checks
+accessors, successors, membership and pages against the public pieces, in
+UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `mise run fuzz-target run TARGET PATH` and minimized
 with `mise run fuzz-target tmin TARGET PATH`. Fuzzing samples
