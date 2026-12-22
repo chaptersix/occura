@@ -5,9 +5,10 @@ for formal proofs and the definitions they require. Other languages are
 permitted for comparisons against external implementations. Keep those
 comparisons separate from the engine.
 
-Run `cargo test --locked` for the library and
-`cargo test --locked --manifest-path design/Cargo.toml` for the API experiments.
-See [verification](docs/verification.md) for the Lean checks.
+Run `mise run check` before every commit and `mise run verify` for
+everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
+external tool. Add new tools and CI commands there. See
+[verification](docs/verification.md) for the Lean checks.
 
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
@@ -17,3 +18,16 @@ current implementation. Check the expected result against the relevant profile.
 Keep the smallest counterexample as a regression. Extend the independent
 model for new semantics before updating the evaluator. See docs/testing.md
 for shrink, replay, differential and fuzz commands.
+
+## Formats
+
+To add or extend a schedule format, follow [docs/formats.md](docs/formats.md).
+`mise run formats` lists what a format in `design/formats.toml` still lacks.
+
+* The profile document is the authority. Follow the documented meaning,
+  not an upstream bug. Record each deviation with evidence.
+* Never read `src/recurrence/<format>` while writing its model, and never
+  use Occura in a `*_reference.rs`.
+* Derive expected values by hand. Report disagreements. Do not edit the
+  other side, a generator or a pinned count to make a test pass.
+* A new format has every artifact in the manifest. A waiver needs a reason.

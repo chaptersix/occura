@@ -1,0 +1,849 @@
+//! Every schedule format must reach the same level of evidence.
+//!
+//! `formats.toml` lists each format's artifacts. This test checks that they
+//! exist and are wired into the build, CI and the documents, and prints one
+//! line per missing piece. A new entry with nothing behind it therefore
+//! prints the list of work to do. See docs/formats.md.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+/// Keys of `[<format>]` with what each must name.
+const KEYS: [(&str, &str); 13] = [
+    ("source", "its files or directories under src/recurrence"),
+    ("profile", "its profile document, docs/<format>.md"),
+    (
+        "model",
+        "its independent model, design/<format>_reference.rs",
+    ),
+    ("tests", "the test targets that compare it with the model"),
+    ("sweep", "the test targets whose ignored tests CI runs"),
+    ("upstream", "the test target that compares upstream results"),
+    ("fuzz", "its fuzz targets"),
+    ("bench", "the prefixes of its benchmark rows"),
+    ("proofs", "its Lean modules"),
+    ("testing", "its section of docs/testing.md"),
+    ("verification", "its section of docs/verification.md"),
+    ("performance", "its section of docs/performance.md"),
+    (
+        "architecture",
+        "the section of docs/architecture.md that links it",
+    ),
+];
+
+/// Keys of `[<format>.headings]`: sections that a profile must have.
+const HEADINGS: [(&str, &str); 6] = [
+    ("scope", "the section saying what input is accepted"),
+    ("model", "the section defining the set of occurrences"),
+    ("zones", "the section on zones and daylight saving time"),
+    ("queries", "the section on queries and work"),
+    ("differences", "the section on upstream differences"),
+    ("not_covered", "the section on what is not covered"),
+];
+
+// ---------------------------------------------------------------- repository
+
+/// The working tree, with edits laid over it so that the tests below can
+/// break a requirement without touching a file.
+struct Repo {
+    root: PathBuf,
+    edits: BTreeMap<String, Option<String>>,
+}
+
+impl Repo {
+    fn new() -> Repo {
+        Repo {
+            root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."),
+            edits: BTreeMap::new(),
+        }
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        match self.edits.get(path) {
+            Some(text) => text.clone(),
+            None => std::fs::read_to_string(self.root.join(path)).ok(),
+        }
+    }
+
+    fn text(&self, path: &str) -> String {
+        self.read(path).unwrap_or_default()
+    }
+
+    /// Names directly inside a directory. Empty if there is no such directory.
+    fn names(&self, dir: &str) -> BTreeSet<String> {
+        let entries = std::fs::read_dir(self.root.join(dir));
+        let mut names: BTreeSet<String> = entries
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        for (path, text) in &self.edits {
+            let Some(rest) = path.strip_prefix(&format!("{dir}/")) else {
+                continue;
+            };
+            match (rest.split_once('/'), text) {
+                (Some((name, _)), Some(_)) => names.insert(name.to_string()),
+                (None, Some(_)) => names.insert(rest.to_string()),
+                (None, None) => names.remove(rest),
+                (Some(_), None) => false,
+            };
+        }
+        names
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.read(path).is_some() || !self.names(path).is_empty()
+    }
+}
+
+// ---------------------------------------------------------------- manifest
+
+enum Value {
+    Listed(Vec<String>),
+    /// `{ missing = "reason" }`
+    Missing(String),
+}
+
+type Table = BTreeMap<String, Value>;
+
+fn string(text: &str) -> Option<String> {
+    let inner = text.trim().strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains(['"', '\\'])).then(|| inner.to_string())
+}
+
+fn value(text: &str) -> Option<Value> {
+    if let Some(inner) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
+        let (key, reason) = inner.split_once('=')?;
+        return (key.trim() == "missing").then_some(Value::Missing(string(reason)?));
+    }
+    let Some(inner) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) else {
+        return Some(Value::Listed(vec![string(text)?]));
+    };
+    let items = inner.split(',').map(str::trim).filter(|t| !t.is_empty());
+    items.map(string).collect::<Option<_>>().map(Value::Listed)
+}
+
+/// The subset of TOML that the manifest uses: tables, whole-line comments,
+/// strings, lists of strings over any number of lines, and `{ missing }`.
+fn parse(text: &str) -> Result<BTreeMap<String, Table>, String> {
+    let mut tables = BTreeMap::new();
+    let mut current = None;
+    let mut lines = text.lines().enumerate();
+    while let Some((i, line)) = lines.next() {
+        let bad = |what: &str| format!("design/formats.toml:{}: {what}", i + 1);
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            if tables.insert(name.to_string(), Table::new()).is_some() {
+                return Err(bad("the table is repeated"));
+            }
+            current = Some(name.to_string());
+            continue;
+        }
+        let (key, first) = line.split_once('=').ok_or_else(|| bad("not a key"))?;
+        let mut whole = first.trim().to_string();
+        while whole.starts_with('[') && !whole.ends_with(']') {
+            let (_, more) = lines.next().ok_or_else(|| bad("the list is not closed"))?;
+            if !more.trim().starts_with('#') {
+                whole.push_str(more.trim());
+            }
+        }
+        let value = value(&whole).ok_or_else(|| bad("not a string, a list or `missing`"))?;
+        let name = current
+            .as_ref()
+            .ok_or_else(|| bad("the key is in no table"))?;
+        let table: &mut Table = tables.get_mut(name).unwrap();
+        if table.insert(key.trim().to_string(), value).is_some() {
+            return Err(bad("the key is repeated"));
+        }
+    }
+    Ok(tables)
+}
+
+// ---------------------------------------------------------------- readers
+
+/// The body under a heading, including deeper headings, or None if there is
+/// no such heading outside a code block.
+fn section(text: &str, title: &str) -> Option<String> {
+    let mut fenced = false;
+    let mut found: Option<(usize, String)> = None;
+    for line in text.lines() {
+        fenced ^= line.starts_with("```");
+        let depth = line.bytes().take_while(|&b| b == b'#').count();
+        if !fenced && depth > 0 && line[depth..].starts_with(' ') {
+            match &found {
+                Some((level, _)) if depth <= *level => break,
+                None if line[depth..].trim() == title => {
+                    found = Some((depth, String::new()));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some((_, body)) = &mut found {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    found.map(|(_, body)| body)
+}
+
+/// `name` and `path` of each `[[kind]]` in a Cargo manifest.
+fn targets(manifest: &str, kind: &str) -> BTreeMap<String, String> {
+    let header = format!("[[{kind}]]");
+    let mut out = BTreeMap::new();
+    for block in manifest.split("\n[").map(|b| format!("[{b}")) {
+        let Some(body) = block.strip_prefix(&header) else {
+            continue;
+        };
+        let get = |key: &str| {
+            let mut pairs = body.lines().filter_map(|l| l.split_once('='));
+            pairs
+                .find(|(k, _)| k.trim() == key)
+                .and_then(|p| string(p.1))
+        };
+        if let (Some(name), Some(path)) = (get("name"), get("path")) {
+            out.insert(name, path);
+        }
+    }
+    out
+}
+
+/// The `[tasks.name]` table of mise.toml.
+fn task(repo: &Repo, name: &str) -> String {
+    let text = repo.text("mise.toml");
+    let header = format!("\n[tasks.{name}]\n");
+    let Some(start) = text.find(&header) else {
+        return String::new();
+    };
+    let body = &text[start + header.len()..];
+    body[..body.find("\n[").unwrap_or(body.len())].to_string()
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == word)
+}
+
+/// The rows of `performance.rs` that must not allocate, and the rest of it.
+fn bench_source(repo: &Repo) -> (String, String) {
+    let text = repo.text("design/performance.rs");
+    let span = text.find("assert_eq!(end - a, 0").and_then(|end| {
+        let start = text[..end].rfind("matches!(")?;
+        Some((start, end))
+    });
+    match span {
+        Some((a, b)) => (
+            text[a..b].to_string(),
+            format!("{}{}", &text[..a], &text[b..]),
+        ),
+        None => (String::new(), text),
+    }
+}
+
+// ---------------------------------------------------------------- checks
+
+/// Lines of a model that reach outside it, to Occura or to code that uses it.
+fn dependence(path: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let code = line.split("//").next().unwrap();
+        // An indented `use super::` is the model's own test module.
+        let parent = code.starts_with("use super::") || code.contains("super::super");
+        let word = ["occura", "kit"].into_iter().find(|w| has_word(code, w));
+        let reach = word
+            .or(code.contains("../src").then_some("../src"))
+            .or(code.contains("crate::").then_some("crate::"))
+            .or(parent.then_some("super::"));
+        if let Some(reach) = reach {
+            out.push(format!(
+                "{path}:{} uses `{reach}`. A model must not depend on Occura",
+                i + 1
+            ));
+        }
+    }
+    out
+}
+
+/// What is wrong with one item listed under `key`.
+fn artifact(repo: &Repo, format: &Table, key: &str, item: &str) -> Vec<String> {
+    let listed = |key: &str| match format.get(key) {
+        Some(Value::Listed(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    let base = |path: &str| path.rsplit('/').next().unwrap().to_string();
+    let mut out = Vec::new();
+    let mut need = |ok: bool, message: String| {
+        if !ok {
+            out.push(message);
+        }
+        ok
+    };
+    match key {
+        "source" | "profile" => {
+            need(repo.exists(item), format!("{item} does not exist"));
+        }
+        "model" => {
+            if need(repo.exists(item), format!("{item} does not exist")) {
+                let file = base(item);
+                let include = [
+                    format!("#[path = \"{file}\"]"),
+                    format!("mod {};", file.trim_end_matches(".rs")),
+                ];
+                let used = listed("tests").iter().any(|t| {
+                    let test = repo.text(&format!("design/{t}.rs"));
+                    include.iter().any(|i| test.contains(i))
+                });
+                need(used, format!("no target under `tests` includes {item}"));
+                out.extend(dependence(item, &repo.text(item)));
+            }
+        }
+        "tests" | "upstream" | "sweep" => {
+            let declared = targets(&repo.text("design/Cargo.toml"), "test");
+            match declared.get(item) {
+                None => out.push(format!("design/Cargo.toml has no [[test]] named {item}")),
+                Some(path) => {
+                    let path = format!("design/{path}");
+                    need(repo.exists(&path), format!("{path} does not exist"));
+                }
+            }
+            if key == "sweep" {
+                let run = task(repo, "sweeps");
+                let want = format!("--test {item} -- --include-ignored");
+                if !run.contains(&want) {
+                    out.push(format!("the sweeps task in mise.toml does not run {item}"));
+                }
+            }
+        }
+        "fuzz" => {
+            let path = format!("fuzz/fuzz_targets/{item}.rs");
+            need(repo.exists(&path), format!("{path} does not exist"));
+            let bins = targets(&repo.text("fuzz/Cargo.toml"), "bin");
+            need(
+                bins.get(item) == Some(&format!("fuzz_targets/{item}.rs")),
+                format!("fuzz/Cargo.toml has no [[bin]] for {item}"),
+            );
+            let seeds = format!("fuzz/seeds/{item}");
+            need(
+                !repo.names(&seeds).is_empty(),
+                format!("{seeds} has no seeds"),
+            );
+            let want = format!("fuzz run {item} fuzz/corpus/{item} {seeds} ");
+            need(
+                task(repo, "fuzz").contains(&want),
+                format!("the fuzz task in mise.toml does not run {item}"),
+            );
+            let body = section(&repo.text("docs/testing.md"), "Fuzzing").unwrap_or_default();
+            need(
+                body.contains(item),
+                format!("the Fuzzing section of docs/testing.md does not describe {item}"),
+            );
+        }
+        "bench" => {
+            let row = format!("\"{item}");
+            let (free, rest) = bench_source(repo);
+            need(
+                rest.contains(&row),
+                format!("design/performance.rs has no {item}* row"),
+            );
+            need(
+                free.contains(&row),
+                format!("no {item}* row is asserted to be allocation-free"),
+            );
+            for kind in ["-time.csv", "-mem.csv"] {
+                let recorded = repo.names("design/results").iter().any(|f| {
+                    f.ends_with(kind)
+                        && repo
+                            .text(&format!("design/results/{f}"))
+                            .lines()
+                            .any(|l| l.starts_with(item))
+                });
+                need(
+                    recorded,
+                    format!("no design/results/*{kind} records a {item}* row"),
+                );
+            }
+        }
+        "proofs" => {
+            let path = format!("formal/{item}.lean");
+            need(repo.exists(&path), format!("{path} does not exist"));
+            let audit = repo.text("design/proof_audit.rs");
+            need(
+                audit.lines().any(|l| l.trim() == format!("\"{item}\",")),
+                format!("the module list in design/proof_audit.rs omits {item}"),
+            );
+        }
+        "testing" | "verification" | "performance" | "architecture" => {
+            let doc = format!("docs/{key}.md");
+            let Some(body) = section(&repo.text(&doc), item) else {
+                return vec![format!("{doc} has no section \"{item}\"")];
+            };
+            need(
+                !body.trim().is_empty(),
+                format!("section \"{item}\" of {doc} is empty"),
+            );
+            let mentions: Vec<String> = match key {
+                "testing" => listed("model").iter().map(|m| base(m)).collect(),
+                "verification" => {
+                    let modules = listed("proofs");
+                    modules.iter().map(|m| format!("{m}.lean")).collect()
+                }
+                _ => Vec::new(),
+            };
+            for name in mentions {
+                need(
+                    body.contains(&name),
+                    format!("section \"{item}\" of {doc} does not mention {name}"),
+                );
+            }
+            if key == "architecture" {
+                let profiles = listed("profile");
+                need(
+                    profiles.is_empty()
+                        || profiles
+                            .iter()
+                            .any(|p| body.contains(&format!("({})", base(p)))),
+                    format!("section \"{item}\" of {doc} does not link the profile"),
+                );
+            }
+        }
+        _ => unreachable!("{key} is in KEYS"),
+    }
+    out
+}
+
+fn heading(repo: &Repo, profile: &[String], title: &str) -> Vec<String> {
+    let bodies: Vec<String> = profile
+        .iter()
+        .filter_map(|p| section(&repo.text(p), title))
+        .collect();
+    if bodies.is_empty() {
+        vec![format!("{} has no section \"{title}\"", profile.join(", "))]
+    } else if bodies.iter().all(|b| b.trim().is_empty()) {
+        vec![format!("section \"{title}\" of the profile is empty")]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Every key of `keys` is present, and either holds what it names or gives a
+/// reason why there is nothing.
+fn check_table(
+    name: &str,
+    table: &Table,
+    keys: &[(&str, &str)],
+    check: impl Fn(&str, &str) -> Vec<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for &(key, hint) in keys {
+        match table.get(key) {
+            None => out.push(format!("[{name}] {key}: not listed. Name {hint}")),
+            Some(Value::Missing(reason)) if reason.split_whitespace().count() < 5 => out.push(
+                format!("[{name}] {key}: \"{reason}\" does not explain why it is missing"),
+            ),
+            Some(Value::Missing(_)) => {}
+            Some(Value::Listed(items)) if items.is_empty() => {
+                out.push(format!("[{name}] {key}: the list is empty. Name {hint}"))
+            }
+            Some(Value::Listed(items)) => {
+                for item in items {
+                    let found = check(key, item).into_iter();
+                    out.extend(found.map(|m| format!("[{name}] {key}: {m}")));
+                }
+            }
+        }
+    }
+    for key in table.keys() {
+        if !keys.iter().any(|k| k.0 == key) {
+            out.push(format!("[{name}] {key}: unknown key"));
+        }
+    }
+    out
+}
+
+/// Files that exist but that no format lists under `key`.
+fn unclaimed(
+    tables: &BTreeMap<String, Table>,
+    key: &str,
+    found: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let mut owners: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (name, table) in tables {
+        if let Some(Value::Listed(items)) = table.get(key) {
+            for item in items {
+                owners.entry(item).or_default().push(name);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in found {
+        match owners.get(item.as_str()).map_or(&[][..], |o| &o[..]) {
+            [] => out.push(format!(
+                "{item} belongs to no format in design/formats.toml"
+            )),
+            [_] => {}
+            many => out.push(format!("{item} belongs to {}", many.join(" and "))),
+        }
+    }
+    out
+}
+
+/// `mise run verify` and the workflows must run the same tasks.
+fn workflows(repo: &Repo) -> Vec<String> {
+    let dir = ".github/workflows";
+    let mut runs = Vec::new();
+    let mut out = Vec::new();
+    for file in repo.names(dir) {
+        for (i, line) in repo.text(&format!("{dir}/{file}")).lines().enumerate() {
+            if has_word(line, "cargo") {
+                out.push(format!(
+                    "{dir}/{file}:{} calls cargo directly. Use a mise task",
+                    i + 1
+                ));
+            }
+            runs.push(line.trim().trim_start_matches("- ").to_string());
+        }
+    }
+    let verify = task(repo, "verify");
+    let tasks: Vec<&str> = verify
+        .split("task = \"")
+        .skip(1)
+        .filter_map(|t| t.split('"').next())
+        .collect();
+    if tasks.is_empty() {
+        out.push("mise.toml has no verify task that lists others".to_string());
+    }
+    for name in tasks {
+        if !runs.contains(&format!("run: mise run {name}")) {
+            out.push(format!("no workflow runs `mise run {name}`"));
+        }
+    }
+    out
+}
+
+/// One line for each thing that is missing or not wired in.
+fn check(repo: &Repo) -> Vec<String> {
+    let Some(text) = repo.read("design/formats.toml") else {
+        return vec!["design/formats.toml does not exist".to_string()];
+    };
+    let tables = match parse(&text) {
+        Ok(tables) => tables,
+        Err(message) => return vec![message],
+    };
+    let mut out = Vec::new();
+    for (name, table) in &tables {
+        if name == "shared" {
+            out.extend(check_table(name, table, &KEYS[..1], |key, item| {
+                artifact(repo, table, key, item)
+            }));
+        } else if let Some(format) = name.strip_suffix(".headings") {
+            let profile = match tables.get(format).and_then(|t| t.get("profile")) {
+                Some(Value::Listed(items)) => items.clone(),
+                _ => Vec::new(),
+            };
+            out.extend(check_table(name, table, &HEADINGS, |_, title| {
+                heading(repo, &profile, title)
+            }));
+        } else {
+            out.extend(check_table(name, table, &KEYS, |key, item| {
+                artifact(repo, table, key, item)
+            }));
+            if !tables.contains_key(&format!("{name}.headings")) {
+                out.push(format!("[{name}.headings]: no such table"));
+            }
+        }
+    }
+    let under = |dir: &'static str| {
+        let names = repo.names(dir).into_iter();
+        names.map(move |f| format!("{dir}/{f}"))
+    };
+    out.extend(unclaimed(&tables, "source", under("src/recurrence")));
+    let models = under("design").filter(|f| f.ends_with("_reference.rs"));
+    out.extend(unclaimed(&tables, "model", models));
+    let fuzz = repo.names("fuzz/fuzz_targets").into_iter();
+    let fuzz = fuzz.map(|f| f.trim_end_matches(".rs").to_string());
+    out.extend(
+        unclaimed(&tables, "fuzz", fuzz)
+            .into_iter()
+            .map(|m| format!("fuzz target {m}")),
+    );
+    out.extend(workflows(repo));
+    out
+}
+
+#[test]
+fn every_format_is_complete() {
+    let missing = check(&Repo::new());
+    assert!(missing.is_empty(), "\n{}\n", missing.join("\n"));
+}
+
+// ---------------------------------------------------------------- the gate itself
+
+fn edit(repo: &mut Repo, path: &str, from: &str, to: &str) {
+    let text = repo.text(path);
+    assert!(text.contains(from), "{path} has no {from:?}");
+    repo.edits
+        .insert(path.to_string(), Some(text.replace(from, to)));
+}
+
+/// What the edits add to the gate's output. A format that is still being
+/// built fails `every_format_is_complete` and nothing else.
+fn added(repo: &Repo) -> Vec<String> {
+    let before = check(&Repo::new());
+    let mut after = check(repo);
+    after.retain(|m| !before.contains(m));
+    // Line numbers depend on unrelated edits to the files.
+    let unnumbered = |m: String| {
+        let parts = m.split(':');
+        let parts = parts.map(|p| p.trim_start_matches(|c: char| c.is_ascii_digit()));
+        parts.collect::<Vec<_>>().join(":")
+    };
+    after.into_iter().map(unnumbered).collect()
+}
+
+/// Break one requirement at a time. The gate must report exactly that.
+#[test]
+fn each_requirement_is_enforced() {
+    let manifest = "design/formats.toml";
+    let case = |edits: &[(&str, &str, &str)], want: &[&str]| {
+        let mut repo = Repo::new();
+        for &(path, from, to) in edits {
+            edit(&mut repo, path, from, to);
+        }
+        assert_eq!(added(&repo), want, "{edits:?}");
+    };
+    let gone = |paths: &[&str], want: &[&str]| {
+        let mut repo = Repo::new();
+        for path in paths {
+            assert!(repo.exists(path), "{path}");
+            repo.edits.insert(path.to_string(), None);
+        }
+        assert_eq!(added(&repo), want, "{paths:?}");
+    };
+    let new = |path: &str, text: &str, want: &[&str]| {
+        let mut repo = Repo::new();
+        assert!(!repo.exists(path), "{path}");
+        repo.edits.insert(path.to_string(), Some(text.to_string()));
+        assert_eq!(added(&repo), want, "{path}");
+    };
+
+    // The manifest speaks for every format, and never by silence.
+    case(
+        &[(manifest, "fuzz = \"cron\"\n", "")],
+        &[
+            "[cron] fuzz: not listed. Name its fuzz targets",
+            "fuzz target cron belongs to no format in design/formats.toml",
+        ],
+    );
+    case(
+        &[(
+            manifest,
+            "proofs = \"CronCycle\"",
+            "proofs = { missing = \"todo\" }",
+        )],
+        &["[cron] proofs: \"todo\" does not explain why it is missing"],
+    );
+    case(
+        &[(manifest, "bench = \"cron_\"", "bench = []")],
+        &["[cron] bench: the list is empty. Name the prefixes of its benchmark rows"],
+    );
+    case(
+        &[(manifest, "sweep = \"cron\"", "sweeps = \"cron\"")],
+        &[
+            "[cron] sweep: not listed. Name the test targets whose ignored tests CI runs",
+            "[cron] sweeps: unknown key",
+        ],
+    );
+    new(
+        "src/recurrence/jscalendar/mod.rs",
+        "",
+        &["src/recurrence/jscalendar belongs to no format in design/formats.toml"],
+    );
+    case(
+        &[(
+            manifest,
+            "source = \"src/recurrence/cron\"",
+            "source = \"src/recurrence/temporal\"",
+        )],
+        &[
+            "src/recurrence/cron belongs to no format in design/formats.toml",
+            "src/recurrence/temporal belongs to cron and temporal",
+        ],
+    );
+
+    // Profile.
+    case(
+        &[("docs/temporal.md", "## Not covered\n", "## Limits\n")],
+        &["[temporal.headings] not_covered: docs/temporal.md has no section \"Not covered\""],
+    );
+
+    // Independent model.
+    gone(
+        &["design/temporal_reference.rs"],
+        &["[temporal] model: design/temporal_reference.rs does not exist"],
+    );
+    case(
+        &[(
+            "design/temporal_reference.rs",
+            "use std::ops::Range;",
+            "use occura::recurrence::Instant;",
+        )],
+        &["[temporal] model: design/temporal_reference.rs: uses `occura`. A model must not depend on Occura"],
+    );
+    case(
+        &[(
+            "design/temporal_reference.rs",
+            "use std::ops::Range;",
+            "use super::Instant;",
+        )],
+        &["[temporal] model: design/temporal_reference.rs: uses `super::`. A model must not depend on Occura"],
+    );
+    case(
+        &[(
+            "design/temporal.rs",
+            "#[path = \"temporal_reference.rs\"]",
+            "",
+        )],
+        &["[temporal] model: no target under `tests` includes design/temporal_reference.rs"],
+    );
+    new(
+        "design/iso_reference.rs",
+        "",
+        &["design/iso_reference.rs belongs to no format in design/formats.toml"],
+    );
+
+    // Test targets.
+    case(
+        &[(
+            "design/Cargo.toml",
+            "name = \"temporal_server\"",
+            "name = \"server\"",
+        )],
+        &["[temporal] upstream: design/Cargo.toml has no [[test]] named temporal_server"],
+    );
+    case(
+        &[(
+            "mise.toml",
+            "--test cron -- --include-ignored",
+            "--test cron",
+        )],
+        &["[cron] sweep: the sweeps task in mise.toml does not run cron"],
+    );
+
+    // Fuzzing.
+    gone(
+        &["fuzz/fuzz_targets/cron.rs"],
+        &["[cron] fuzz: fuzz/fuzz_targets/cron.rs does not exist"],
+    );
+    case(
+        &[("fuzz/Cargo.toml", "name = \"cron\"", "name = \"crons\"")],
+        &["[cron] fuzz: fuzz/Cargo.toml has no [[bin]] for cron"],
+    );
+    case(
+        &[("mise.toml", "fuzz run cron ", "fuzz run parse ")],
+        &["[cron] fuzz: the fuzz task in mise.toml does not run cron"],
+    );
+    let seeds: Vec<String> = Repo::new()
+        .names("fuzz/seeds/cron")
+        .iter()
+        .map(|f| format!("fuzz/seeds/cron/{f}"))
+        .collect();
+    gone(
+        &seeds.iter().map(String::as_str).collect::<Vec<_>>(),
+        &["[cron] fuzz: fuzz/seeds/cron has no seeds"],
+    );
+
+    // Benchmarks.
+    case(
+        &[("design/performance.rs", "| \"cron_", "| \"job_")],
+        &["[cron] bench: no cron_* row is asserted to be allocation-free"],
+    );
+    case(
+        &[(manifest, "bench = \"cron_\"", "bench = \"crontab_\"")],
+        &[
+            "[cron] bench: design/performance.rs has no crontab_* row",
+            "[cron] bench: no crontab_* row is asserted to be allocation-free",
+            "[cron] bench: no design/results/*-time.csv records a crontab_* row",
+            "[cron] bench: no design/results/*-mem.csv records a crontab_* row",
+        ],
+    );
+
+    // Proofs.
+    gone(
+        &["formal/Temporal.lean"],
+        &["[temporal] proofs: formal/Temporal.lean does not exist"],
+    );
+    case(
+        &[("design/proof_audit.rs", "\"CronCycle\",\n", "")],
+        &["[cron] proofs: the module list in design/proof_audit.rs omits CronCycle"],
+    );
+
+    // Documents.
+    case(
+        &[("docs/testing.md", "\n## Cron\n", "\n## Crontab\n")],
+        &["[cron] testing: docs/testing.md has no section \"Cron\""],
+    );
+    case(
+        &[("docs/performance.md", "\n## Temporal specs\n", "\n## T\n")],
+        &["[temporal] performance: docs/performance.md has no section \"Temporal specs\""],
+    );
+    case(
+        &[("docs/verification.md", "/CronCycle.lean", "/Cycle.lean")],
+        &["[cron] verification: section \"Cron cycle and cross-format sets\" of docs/verification.md does not mention CronCycle.lean"],
+    );
+    case(
+        &[("docs/architecture.md", "(cron.md)", "(engine.md)")],
+        &["[cron] architecture: section \"Formats keep their semantics\" of docs/architecture.md does not link the profile"],
+    );
+
+    // CI and local runs.
+    case(
+        &[(".github/workflows/formal.yml", "mise run proofs", "true")],
+        &["no workflow runs `mise run proofs`"],
+    );
+    case(
+        &[(
+            ".github/workflows/formal.yml",
+            "run: mise run proofs",
+            "run: mise run proofs\n      - run: cargo test",
+        )],
+        &[".github/workflows/formal.yml: calls cargo directly. Use a mise task"],
+    );
+}
+
+/// The entry that docs/formats.md gives to start from names everything a
+/// format needs, so the gate's output for it is the list of work.
+#[test]
+fn the_playbook_entry_is_a_checklist() {
+    let playbook = Repo::new().text("docs/formats.md");
+    let entry = playbook
+        .split("```toml\n")
+        .nth(1)
+        .and_then(|t| t.split("```").next())
+        .expect("docs/formats.md has a toml block");
+    let entry = entry
+        .replace("<format>", "jscalendar")
+        .replace("<Format>", "JSCalendar");
+    let mut repo = Repo::new();
+    let manifest = repo.text("design/formats.toml") + "\n" + &entry;
+    repo.edits
+        .insert("design/formats.toml".to_string(), Some(manifest));
+    let found = added(&repo);
+    assert!(
+        found
+            .iter()
+            .all(|m| m.starts_with("[jscalendar") && !m.contains("not listed")),
+        "{found:#?}"
+    );
+    // The shared architecture section exists, so it lacks only the link.
+    for (table, keys) in [
+        ("jscalendar", &KEYS[..]),
+        ("jscalendar.headings", &HEADINGS[..]),
+    ] {
+        for (key, _) in keys {
+            let start = format!("[{table}] {key}: ");
+            assert!(found.iter().any(|m| m.starts_with(&start)), "{start}");
+        }
+    }
+}

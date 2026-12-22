@@ -1,0 +1,100 @@
+# What each schedule format consists of. formats.rs checks every entry and
+# names whatever is missing. docs/formats.md explains the keys and how to add
+# a format.
+#
+# A key holds a string or a list of strings. A format that legitimately lacks
+# an artifact says so with `{ missing = "reason" }`. Leaving a key out fails.
+# Only the subset of TOML used in this file is read.
+
+# Code under src/recurrence that no single format owns. Every other entry in
+# that directory must belong to exactly one format.
+[shared]
+source = [
+  "src/recurrence/calendar",
+  "src/recurrence/calendar.rs",
+  "src/recurrence/context.rs",
+  "src/recurrence/mod.rs",
+  "src/recurrence/preview.rs",
+  "src/recurrence/query_set.rs",
+  "src/recurrence/query_time.rs",
+  "src/recurrence/resolution.rs",
+  "src/recurrence/set.rs",
+  "src/recurrence/zone.rs",
+]
+
+[rrule]
+source = [
+  "src/recurrence/civil_oracle.rs",
+  "src/recurrence/filtered_oracle.rs",
+  "src/recurrence/period.rs",
+  "src/recurrence/query.rs",
+  "src/recurrence/rule.rs",
+  "src/recurrence/transition.rs",
+  "src/recurrence/transition_tests.rs",
+]
+profile = ["docs/engine.md", "docs/rfc5545.md"]
+model = ["design/enumeration.rs", "design/projection.rs"]
+tests = ["reference", "properties"]
+sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
+upstream = "differential"
+fuzz = ["parse", "model"]
+bench = ["next_", "count_"]
+proofs = ["RuleDecoder", "RankedWindow", "Collector"]
+testing = "Local commands"
+verification = "From candidate periods to query results"
+performance = "Counted uniform periods"
+architecture = "Formats keep their semantics"
+
+[rrule.headings]
+scope = "Supported input"
+model = "Resolution and sets"
+zones = "Which clock reading counts?"
+queries = "Costs and outcomes"
+differences = { missing = "RFC 5545 is the specification, so there is no upstream implementation to deviate from. docs/rfc5545.md records its interpretations" }
+not_covered = { missing = "the profile predates this structure. docs/conformance.md lists the unsupported and unproved parts" }
+
+[cron]
+source = "src/recurrence/cron"
+profile = "docs/cron.md"
+model = "design/cron_reference.rs"
+tests = "cron"
+sweep = "cron"
+upstream = { missing = "the profile predates recorded results. Its vectors come from the pinned upstream texts and releases" }
+fuzz = "cron"
+bench = "cron_"
+proofs = "CronCycle"
+testing = "Cron"
+verification = "Cron cycle and cross-format sets"
+performance = "Phase 7.2 cron and sets"
+architecture = "Formats keep their semantics"
+
+[cron.headings]
+scope = "Common lexical rules"
+model = "Shared model"
+zones = "Shared model"
+queries = "Shared model"
+differences = { missing = "the profile predates this structure. Each dialect section states where Occura departs from its implementation" }
+not_covered = { missing = "the profile predates this structure. The Cron section of docs/testing.md lists what the model leaves out" }
+
+[temporal]
+source = "src/recurrence/temporal"
+profile = "docs/temporal.md"
+model = "design/temporal_reference.rs"
+tests = "temporal"
+sweep = "temporal"
+upstream = "temporal_server"
+fuzz = "temporal"
+bench = "temporal_"
+proofs = "Temporal"
+testing = "Temporal"
+verification = "Temporal specs"
+performance = "Temporal specs"
+architecture = "Formats keep their semantics"
+
+[temporal.headings]
+scope = "Scope"
+model = "Model"
+zones = "Zones and daylight saving time"
+queries = "Queries and work"
+differences = "Differences from the server"
+not_covered = "Not covered"
