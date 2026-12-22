@@ -109,8 +109,13 @@ impl Schedule {
         self.rule.as_ref()
     }
     pub fn from_rule(start: Instant, rule: RRule) -> Result<Self, Error> {
+        let source = alloc::format!("DTSTART:{start}\r\nRRULE:{}\r\n", rule.source());
+        // Schedule::parse must accept what source() returns.
+        if source.len() > 65536 {
+            return Err(Error::InputLimit);
+        }
         let mut s = Self {
-            source: alloc::format!("DTSTART:{start}\r\nRRULE:{}\r\n", rule.source()),
+            source,
             start: Some(start.0),
             rule: Some(rule),
             ..Self::default()
