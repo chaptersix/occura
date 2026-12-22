@@ -844,6 +844,187 @@ fn each_requirement_is_enforced() {
     );
 }
 
+// ---------------------------------------------------------------- ignored tests
+
+/// Ignored tests that no mise task runs, by file, the start of the `ignore`
+/// reason, and why. A waiver that excuses nothing fails.
+const MANUAL: [(&str, &str, &str); 2] = [
+    (
+        "design/kani.rs",
+        "requires Kani",
+        "Kani checks are run by hand, see docs/verification.md",
+    ),
+    (
+        "design/differential.rs",
+        "requires python3",
+        "mise does not manage python-dateutil, see docs/testing.md",
+    ),
+];
+
+struct Ignored {
+    file: String,
+    name: String,
+    reason: String,
+}
+
+/// Every test marked `#[ignore]` under `src/`, `tests/` and `design/`. The
+/// attribute must start its line, and the next `fn` names the test.
+fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
+    fn walk(repo: &Repo, dir: &str, out: &mut Vec<Ignored>) {
+        for name in repo.names(dir) {
+            let path = format!("{dir}/{name}");
+            if name == "target" {
+                continue;
+            }
+            if !name.ends_with(".rs") {
+                walk(repo, &path, out);
+                continue;
+            }
+            let mut pending = None;
+            for line in repo.text(&path).lines().map(str::trim) {
+                if let Some(rest) = line.strip_prefix("#[ignore") {
+                    pending = Some(rest.split('"').nth(1).unwrap_or_default().to_string());
+                }
+                let Some((_, after)) = line.split_once("fn ") else {
+                    continue;
+                };
+                if let Some(reason) = pending.take() {
+                    let end = after.find(|c: char| !c.is_alphanumeric() && c != '_');
+                    out.push(Ignored {
+                        file: path.clone(),
+                        name: after[..end.unwrap_or(after.len())].to_string(),
+                        reason,
+                    });
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for dir in ["src", "tests", "design"] {
+        walk(repo, dir, &mut out);
+    }
+    out
+}
+
+/// The matching rule. A quoted `cargo test` command in mise.toml runs an
+/// ignored test if all of these hold:
+///
+/// * it passes `--ignored` or `--include-ignored` after `--`;
+/// * its crate has the test's file: `--manifest-path design/Cargo.toml` for
+///   `design/`, and no manifest path for `src/` and `tests/`;
+/// * its target has the file: `--lib` is `src/`, `--test NAME` is
+///   `tests/NAME.rs` or the path of that target in design/Cargo.toml, and no
+///   target option is the whole crate;
+/// * it has no name filter, or the filter is part of the function name.
+///
+/// So a command without a filter runs every ignored test of its target.
+fn runs(repo: &Repo, command: &str, test: &Ignored) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let Some(("cargo", "test")) = words.first().copied().zip(words.get(1).copied()) else {
+        return false;
+    };
+    let dashes = words.iter().position(|w| *w == "--").unwrap_or(words.len());
+    let (cargo, harness) = words.split_at(dashes);
+    if !harness
+        .iter()
+        .any(|w| ["--ignored", "--include-ignored"].contains(w))
+    {
+        return false;
+    }
+    let (mut manifest, mut lib, mut target, mut filter) = (None, false, None, None);
+    let mut rest = cargo[2..].iter().copied();
+    while let Some(word) = rest.next() {
+        match word {
+            "--manifest-path" => manifest = rest.next(),
+            "--test" => target = rest.next(),
+            "--lib" => lib = true,
+            "--profile" | "--features" => {
+                rest.next();
+            }
+            w if !w.starts_with('-') => filter = Some(w),
+            _ => {}
+        }
+    }
+    let design = test.file.starts_with("design/");
+    if design != (manifest == Some("design/Cargo.toml")) {
+        return false;
+    }
+    let in_target = match target {
+        _ if lib => test.file.starts_with("src/"),
+        Some(t) if design => targets(&repo.text("design/Cargo.toml"), "test")
+            .get(t)
+            .is_some_and(|p| test.file == format!("design/{p}")),
+        Some(t) => test.file == format!("tests/{t}.rs"),
+        None => true,
+    };
+    in_target && filter.is_none_or(|f| test.name.contains(f))
+}
+
+fn orphans(repo: &Repo) -> Vec<String> {
+    let mise = repo.text("mise.toml");
+    let commands: Vec<&str> = mise
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| l.split('"'))
+        .collect();
+    let mut used = [false; MANUAL.len()];
+    let mut out = Vec::new();
+    for test in ignored_tests(repo) {
+        if commands.iter().any(|c| runs(repo, c, &test)) {
+            continue;
+        }
+        let waiver = MANUAL
+            .iter()
+            .position(|w| w.0 == test.file && test.reason.starts_with(w.1));
+        match waiver {
+            Some(i) => used[i] = true,
+            None => out.push(format!(
+                "{}: no mise task runs the ignored test {}",
+                test.file, test.name
+            )),
+        }
+    }
+    for (waiver, used) in MANUAL.iter().zip(used) {
+        if !used {
+            out.push(format!(
+                "the waiver for {} excuses nothing: {}",
+                waiver.0, waiver.2
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn every_ignored_test_is_run() {
+    let found = orphans(&Repo::new());
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn an_orphaned_ignored_test_is_reported() {
+    let mut repo = Repo::new();
+    // Split so that this file does not contain the attribute at a line start.
+    let text = concat!("#[test]\n#[", "ignore]\nfn nobody_runs_this() {}\n");
+    repo.edits
+        .insert("tests/orphan.rs".to_string(), Some(text.to_string()));
+    assert_eq!(
+        orphans(&repo),
+        ["tests/orphan.rs: no mise task runs the ignored test nobody_runs_this"]
+    );
+
+    let mut repo = Repo::new();
+    let mise = repo
+        .text("mise.toml")
+        .replace("--test audit -- --include-ignored", "--test audit");
+    repo.edits.insert("mise.toml".to_string(), Some(mise));
+    let found = orphans(&repo);
+    assert!(
+        found.iter().any(|m| m.ends_with("every_utc_midnight")),
+        "{found:#?}"
+    );
+}
+
 /// The entry that docs/formats.md gives to start from names everything a
 /// format needs, so the gate's output for it is the list of work.
 #[test]

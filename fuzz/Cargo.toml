@@ -11,6 +11,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 occura = { path = ".." }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+# The independent cron model reads its zones from jiff.
+jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
+jiff-tzdb = "=1.0.0"
 
 [[bin]]
 name = "parse"
@@ -36,6 +39,13 @@ bench = false
 [[bin]]
 name = "temporal"
 path = "fuzz_targets/temporal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cursor"
+path = "fuzz_targets/cursor.rs"
 test = false
 doc = false
 bench = false

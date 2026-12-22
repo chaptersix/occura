@@ -84,3 +84,9 @@ path = "temporal.rs"
 [[test]]
 name = "formats"
 path = "formats.rs"
+
+# Release speed with the checks left on, for the long sweeps in mise.toml.
+[profile.sweep]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
