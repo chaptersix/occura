@@ -7,6 +7,30 @@ use super::{
 };
 use alloc::boxed::Box;
 
+/// Seconds to subtract from a tick before asking jiff about it, and to add
+/// to every tick in the answer. It is zero or one Gregorian cycle.
+///
+/// jiff's largest timestamp is 9999-12-30T22:00:00Z, 26 hours before END.
+/// Ten days before END is early enough for the seven days that
+/// `neighborhood` looks ahead. A cycle of 400 years has whole weeks and the
+/// same calendar. The last explicit transition of a bundled zone is centuries
+/// before year 9599. After it the offset is fixed or follows an annual rule,
+/// so offsets and transitions repeat exactly one cycle later. The low end
+/// needs no shift, because jiff starts at year -9999.
+#[cfg(feature = "iana")]
+fn cycle(tick: i64) -> i64 {
+    if tick < END - 10 * DAY {
+        0
+    } else {
+        146_097 * DAY
+    }
+}
+
+#[cfg(feature = "iana")]
+fn stamp(tick: i64) -> Result<jiff::Timestamp, Error> {
+    jiff::Timestamp::from_second(Instant(tick).unix_seconds()).map_err(|_| Error::OutOfRange)
+}
+
 /// The offset around a query cursor: constant, or one isolated change.
 #[cfg(feature = "iana")]
 pub(super) enum Neighborhood {
@@ -247,10 +271,7 @@ impl Zone {
             }
             #[cfg(feature = "iana")]
             Source::Iana(zone) => {
-                let start = jiff::Timestamp::from_second(Instant(earlier).unix_seconds())
-                    .map_err(|_| Error::OutOfRange)?;
-                let change = zone.zone.following(start).next().ok_or(Error::OutOfRange)?;
-                let at = Instant::from_unix(change.timestamp().as_second())?;
+                let at = Instant(zone.change_after(earlier)?);
                 (at.0 <= later).then_some(at).ok_or(Error::OutOfRange)
             }
         }
@@ -282,7 +303,6 @@ impl Zone {
     /// determined by the two offsets on either side of it.
     #[cfg(feature = "iana")]
     pub(super) fn neighborhood(&self, lo: i64) -> Option<Neighborhood> {
-        use jiff::Timestamp;
         let Source::Iana(IanaZone { zone, .. }) = &self.source else {
             return None;
         };
@@ -292,9 +312,10 @@ impl Zone {
         if !(4 * DAY..END - 5 * DAY).contains(&lo) {
             return None;
         }
-        let start = Timestamp::from_second(Instant(lo - 3 * DAY).unix_seconds()).ok()?;
-        let near = Instant(lo + 4 * DAY).unix_seconds();
-        let far = Instant(lo + 5 * DAY).unix_seconds();
+        let cycle = cycle(lo - 3 * DAY);
+        let start = stamp(lo - 3 * DAY - cycle).ok()?;
+        let near = Instant(lo + 4 * DAY - cycle).unix_seconds();
+        let far = Instant(lo + 5 * DAY - cycle).unix_seconds();
         let before = i64::from(zone.to_offset(start).seconds());
         let mut changes = zone.following(start);
         let Some(change) = changes.next().filter(|c| c.timestamp().as_second() <= near) else {
@@ -307,7 +328,7 @@ impl Zone {
             return None;
         }
         Some(Neighborhood::Change(Shift {
-            at: Instant::from_unix(change.timestamp().as_second()).ok()?.0,
+            at: Instant::from_unix(change.timestamp().as_second()).ok()?.0 + cycle,
             before,
             after: i64::from(change.offset().seconds()),
         }))
@@ -321,11 +342,7 @@ impl Zone {
                     .map_or(table.initial, |i| table.changes[i].offset)
             }
             #[cfg(feature = "iana")]
-            Source::Iana(zone) => {
-                let stamp = jiff::Timestamp::from_second(Instant(t).unix_seconds())
-                    .map_err(|_| Error::OutOfRange)?;
-                zone.zone.to_offset(stamp).seconds()
-            }
+            Source::Iana(zone) => zone.zone.to_offset(stamp(t - cycle(t))?).seconds(),
         };
         Ok(t + i64::from(offset))
     }
@@ -383,6 +400,8 @@ pub(super) fn relevant_hits(
     needed: core::ops::Range<i64>,
 ) -> Result<Candidate, Error> {
     let mapping = match zone {
+        // Relevance and COUNT both need the mapping, so it comes first. It
+        // resolves every label in the civil range, so it cannot raise here.
         Some(z) => z.mapping(local)?,
         None => Mapping::Unique(local),
     };
@@ -455,14 +474,17 @@ impl IanaZone {
             max: DAY,
         }
     }
+    /// The first transition strictly after `t`.
+    fn change_after(&self, t: i64) -> Result<i64, Error> {
+        let cycle = cycle(t);
+        let start = stamp(t - cycle)?;
+        let change = self.zone.following(start).next().ok_or(Error::OutOfRange)?;
+        Ok(Instant::from_unix(change.timestamp().as_second())?.0 + cycle)
+    }
+    /// Succeeds for every local label in the civil range.
     fn mapping(&self, local: i64) -> Result<Mapping, Error> {
-        use jiff::{
-            tz::{AmbiguousOffset, TimeZone},
-            Timestamp,
-        };
-        let stamp =
-            |n| Timestamp::from_second(Instant(n).unix_seconds()).map_err(|_| Error::OutOfRange);
-        let wall = TimeZone::UTC.to_datetime(stamp(local)?);
+        use jiff::tz::{AmbiguousOffset, TimeZone};
+        let wall = TimeZone::UTC.to_datetime(stamp(local - cycle(local))?);
         let utc = |off: jiff::tz::Offset| local - i64::from(off.seconds());
         Ok(match self.zone.to_ambiguous_timestamp(wall).offset() {
             AmbiguousOffset::Unambiguous { offset } => Mapping::Unique(utc(offset)),
@@ -472,15 +494,10 @@ impl IanaZone {
             },
             AmbiguousOffset::Gap { before, after } => {
                 let backward = utc(after);
-                let transition = self
-                    .zone
-                    .following(stamp(backward)?)
-                    .next()
-                    .ok_or(Error::OutOfRange)?;
                 Mapping::Gap {
                     backward,
                     forward: utc(before),
-                    transition: Instant::from_unix(transition.timestamp().as_second())?.0,
+                    transition: self.change_after(backward)?,
                 }
             }
         })

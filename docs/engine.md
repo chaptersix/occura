@@ -73,7 +73,8 @@ strictly within ±24 hours, no more than 65,536 transitions and at least
 With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
-system zone files.
+system zone files. It covers years 0001–9999, like caller tables, although
+Jiff timestamps end earlier.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are

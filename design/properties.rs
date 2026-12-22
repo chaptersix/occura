@@ -1113,3 +1113,132 @@ proptest! {
         prop_assert_eq!(plan.between(start..end, Limits::default()).unwrap().items, expected);
     }
 }
+
+/// Whatever a public constructor accepts, `source` must parse back to an
+/// equal schedule. `Schedule` has no `PartialEq`, so compare every field
+/// through `Debug`.
+fn round_trip(built: Result<Schedule, Error>) -> Result<(), TestCaseError> {
+    if let Ok(schedule) = built {
+        let again = Schedule::parse(schedule.source());
+        prop_assert!(again.is_ok(), "{:?}", again.err());
+        prop_assert_eq!(format!("{:?}", again.unwrap()), format!("{schedule:?}"));
+    }
+    Ok(())
+}
+
+/// Rule text, padded at times to lengths around the fragment limit.
+fn any_rule() -> impl Strategy<Value = String> {
+    let frequency = prop::sample::select(vec![
+        "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    ]);
+    let part = prop::sample::select(vec![
+        "INTERVAL=2",
+        "COUNT=3",
+        "UNTIL=20300101",
+        "UNTIL=20300101T000000",
+        "UNTIL=20300101T000000Z",
+        "BYHOUR=9",
+        "BYMINUTE=30",
+        "BYSECOND=15",
+        "BYDAY=MO,TU",
+        "BYMONTH=1,3",
+        "BYMONTHDAY=1,-1",
+        "BYSETPOS=1",
+        "WKST=SU",
+    ]);
+    let padding = prop_oneof![8 => Just(0usize), 2 => 65_400usize..65_520];
+    (
+        frequency,
+        prop::collection::vec(part, 0..4),
+        padding,
+        any::<bool>(),
+    )
+        .prop_map(|(frequency, parts, padding, lower)| {
+            let mut text = format!("FREQ={frequency}");
+            for part in parts {
+                text.push(';');
+                text.push_str(part);
+            }
+            if padding > 0 {
+                text.push_str(";INTERVAL=");
+                text.push_str(&"0".repeat(padding));
+                text.push('1');
+            }
+            if lower {
+                text.make_ascii_lowercase();
+            }
+            text
+        })
+}
+
+/// A rule as a caller can hold one: parsed alone, or taken from a DATE
+/// schedule, which binds it differently.
+fn any_bound_rule() -> impl Strategy<Value = Option<RRule>> {
+    (any_rule(), any::<bool>()).prop_map(|(text, from_date)| {
+        if from_date {
+            let source = format!("DTSTART;VALUE=DATE:20240101\nRRULE:{text}");
+            Schedule::parse(&source).ok()?.rule().cloned()
+        } else {
+            RRule::parse(&text).ok()
+        }
+    })
+}
+
+fn any_start() -> impl Strategy<Value = Instant> {
+    prop_oneof![
+        Just("20240101T000000Z".parse().unwrap()),
+        Just("00010101T000000Z".parse().unwrap()),
+        Just("99991231T235959Z".parse().unwrap()),
+        (-62_135_596_800i64..=253_402_300_799).prop_map(|s| Instant::from_unix(s).unwrap()),
+    ]
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // The public constructors are parse, from_rule, from_local and Default.
+    #[test]
+    fn default_and_from_rule_round_trip(start in any_start(), rule in any_bound_rule()) {
+        round_trip(Ok(Schedule::default()))?;
+        if let Some(rule) = rule {
+            round_trip(Schedule::from_rule(start, rule))?;
+        }
+    }
+
+    #[test]
+    fn from_local_round_trip(
+        start in any_start(),
+        tzid in prop_oneof!["[A-Za-z0-9/_+=. -]{1,32}", "\\PC{0,32}", "Z{65400,65540}"],
+        rule in any_bound_rule(),
+    ) {
+        let label = start.to_string();
+        let digits = |a: usize, b: usize| label[a..b].parse::<u8>().unwrap();
+        let start = LocalDateTime::new(
+            label[..4].parse().unwrap(),
+            digits(4, 6),
+            digits(6, 8),
+            digits(9, 11),
+            digits(11, 13),
+            digits(13, 15),
+        )
+        .unwrap();
+        if let Some(rule) = rule {
+            round_trip(Schedule::from_local(start, &tzid, rule))?;
+        }
+    }
+
+    #[test]
+    fn parse_round_trip(
+        head in prop::sample::select(vec![
+            "DTSTART:20240101T000000Z",
+            "DTSTART:20240101T000000",
+            "DTSTART;VALUE=DATE:20240101",
+            "DTSTART;TZID=\"A/B\":20240101T000000",
+            "DTSTART:2024\r\n 0101T000000Z",
+        ]),
+        rule in any_rule(),
+        newline in prop::sample::select(vec!["\n", "\r\n", "\n\n"]),
+    ) {
+        round_trip(Schedule::parse(&format!("{head}{newline}RRULE:{rule}{newline}")))?;
+    }
+}

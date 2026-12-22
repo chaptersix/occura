@@ -46,7 +46,7 @@ division here. Both ranks fit in i8.
 The [full-domain comparison](../src/recurrence/rule.rs) checks the Rust
 week_numbers helper on all 3,652,059 dates and seven week starts, using
 a running year boundary and a search for the fourth weekday. It shares
-the Rust leap predicate. Run `cargo test --locked --release --lib
+the Rust leap predicate. Run `cargo test --locked --profile sweep --lib
 all_signed_week_numbers -- --ignored`. The separate 400-year comparison
 exercises five boundary positions per week start through public queries.
 

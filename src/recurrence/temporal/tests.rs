@@ -613,6 +613,97 @@ fn exclusion_retries_are_bounded_by_work() {
     }
 }
 
+/// The first `items` instants `n × every + phase` in `[from, to)` over all
+/// the intervals, without those that `skip` removes, and whether more follow.
+fn union_by_definition(
+    members: &[(u64, u64)],
+    (from, to): (i64, i64),
+    skip: impl Fn(i64) -> bool,
+    items: usize,
+) -> (Vec<Instant>, bool) {
+    let mut all = alloc::collections::BTreeSet::new();
+    for &(every, phase) in members {
+        let (every, phase) = (every as i64, phase as i64);
+        // Whole periods from one below the window to one above it.
+        for n in from / every - 2..=to / every + 2 {
+            let t = n * every + phase;
+            if from <= t && t < to && !skip(t) {
+                all.insert(t);
+            }
+        }
+    }
+    let more = all.len() > items;
+    (all.into_iter().take(items).map(unix).collect(), more)
+}
+
+#[test]
+fn pages_are_the_union_of_overlapping_intervals() {
+    let sets: [Vec<(u64, u64)>; 7] = [
+        vec![(1, 0); 40],
+        // Repeats, multiples and phases that share some instants.
+        vec![(6, 1), (4, 3), (12, 7), (6, 1), (2, 1), (3, 0), (9, 5)],
+        (0..60).map(|i| (60, i)).collect(),
+        (2..80).map(|e| (e, 0)).collect(),
+        (2..80).map(|e| (e, e - 1)).collect(),
+        (1..300).map(|i| (7 + i * i % 90, i % 7)).collect(),
+        // Most of these have no member in a short window.
+        (1..200).map(|i| (i * 997, i * 31)).collect(),
+    ];
+    // Seconds 0 to 19 of every minute.
+    let third = hourly()
+        .with(Field::Minute, &[Range::span(0, 59)])
+        .unwrap()
+        .with(Field::Second, &[Range::span(0, 19)])
+        .unwrap();
+    for members in &sets {
+        let plain = members.iter().fold(Spec::new(), |spec, &(e, p)| {
+            spec.interval(Interval::new(e, p).unwrap()).unwrap()
+        });
+        // A start before 1970 reaches negative Unix seconds.
+        let plain = plain.starting(unix(-5_000));
+        let less = plain.clone().exclude(third.clone()).unwrap();
+        for (spec, excluded) in [(&plain, false), (&less, true)] {
+            let plan = spec.compile().unwrap();
+            let skip = |t: i64| excluded && t.rem_euclid(60) < 20;
+            for (from, to) in [(0, 1), (-1_300, 700), (1_735_689_601, 1_735_692_000)] {
+                for items in [1, 2, 59, 5_000] {
+                    let limits = Limits {
+                        items,
+                        work: 1_000_000,
+                    };
+                    let (expected, more) = union_by_definition(members, (from, to), skip, items);
+                    let page = plan.between(unix(from)..unix(to), limits).unwrap();
+                    assert_eq!(page.items, expected, "{members:?} {from}..{to} {items}");
+                    let cursor = expected.last().copied().filter(|_| more);
+                    assert_eq!(page.more, cursor, "{members:?} {from}..{to} {items}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_charges_each_interval_once_per_round() {
+    // 65,536 is the most hits a round takes from one interval, so a full
+    // page and the look beyond it take a second round.
+    let window = unix(0)..unix(1 << 30);
+    let spec = every(1, 0).interval(Interval::new(1, 0).unwrap()).unwrap();
+    let plan = spec.compile().unwrap();
+    for (items, least) in [(1, 2), (65_535, 2), (65_536, 4)] {
+        let page = |work| plan.between(window.clone(), Limits { items, work });
+        assert_eq!(page(least - 1), Err(Error::BudgetExceeded));
+        assert_eq!(page(least).unwrap().items.len(), items);
+    }
+    // Here the two intervals fill the page in one round.
+    let spec = every(2, 0).interval(Interval::new(2, 1).unwrap()).unwrap();
+    let plan = spec.compile().unwrap();
+    let limits = Limits {
+        items: 65_536,
+        work: 2,
+    };
+    assert_eq!(plan.between(window, limits).unwrap().items.len(), 65_536);
+}
+
 #[test]
 fn empty_and_exhausted() {
     let spec = Spec::new().exclude(hourly()).unwrap();

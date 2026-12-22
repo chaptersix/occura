@@ -36,8 +36,10 @@ use super::{
     Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
 };
 use alloc::boxed::Box;
+use alloc::collections::binary_heap::{BinaryHeap, PeekMut};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::ops;
 
 /// Ranges per field, and calendars, intervals or exclusions per spec.
@@ -308,6 +310,28 @@ impl Interval {
     }
 }
 
+/// The next hit and the period of each interval in a merge, least first.
+type Hits = BinaryHeap<Reverse<(Instant, u64)>>;
+
+/// Move the intervals whose next hit is `t` past it. If two of them meet at
+/// `t` and one period divides the other, the longer one has no hits of its
+/// own from there on and leaves the merge. That covers repeated intervals.
+fn advance(hits: &mut Hits, t: Instant) {
+    let mut shortest = None;
+    while let Some(mut top) = hits.peek_mut() {
+        let Reverse((hit, every)) = *top;
+        if hit != t {
+            break;
+        }
+        if shortest.is_some_and(|s| every % s == 0) {
+            PeekMut::pop(top);
+        } else {
+            shortest = shortest.or(Some(every));
+            top.0 .0 = Instant(t.0 + every as i64);
+        }
+    }
+}
+
 /// The time-selection part of a `ScheduleSpec`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Spec {
@@ -466,13 +490,16 @@ impl SpecPlan {
         let want = limits.items + 1;
         let mut items: Vec<Instant> = Vec::new();
         let mut window = window.start.max(self.domain.start)..window.end.min(self.domain.end);
+        // Hits of the calendars, and the next hit of each interval.
         let mut batch: Vec<Instant> = Vec::new();
+        let mut hits = Hits::new();
         while items.len() < want && !window.is_empty() {
             // Every inclusion reports its first hits in the window. Below
-            // `known`, the batch then holds all of them.
+            // `known`, the batch and the intervals then hold all of them.
             let need = (want - items.len()).min(65536);
             let mut known = window.end;
             batch.clear();
+            let mut full = 2 * need;
             for calendar in &self.calendars {
                 Self::charge(&mut work)?;
                 let Some(plan) = self.member(calendar, HORIZON) else {
@@ -484,25 +511,41 @@ impl SpecPlan {
                     known = known.min(Instant(last.0 + 1));
                 }
                 batch.extend(page.items);
-            }
-            for interval in &self.intervals {
-                Self::charge(&mut work)?;
-                let mut next = interval.first_in(&window);
-                for _ in 0..need {
-                    let Some(t) = next else { break };
-                    batch.push(t);
-                    next = interval.first_in(&(Instant(t.0 + 1)..window.end));
-                }
-                if let Some(t) = next {
-                    known = known.min(t);
+                if batch.len() > full {
+                    batch.sort_unstable();
+                    batch.dedup();
+                    // The most candidates that this round can consume. Each
+                    // one costs at least a unit if there are exclusions.
+                    batch.truncate(if self.exclusions.is_empty() {
+                        want - items.len()
+                    } else {
+                        work.saturating_add(1)
+                    });
+                    full = 2 * batch.len().max(need);
                 }
             }
             batch.sort_unstable();
             batch.dedup();
-            for &t in &batch {
-                if t >= known || items.len() == want {
+            hits.clear();
+            for interval in &self.intervals {
+                Self::charge(&mut work)?;
+                if let Some(t) = interval.first_in(&window) {
+                    // The hit that follows the first `need` of them.
+                    known = known.min(Instant(t.0 + need as i64 * interval.every as i64));
+                    hits.push(Reverse((t, interval.every)));
+                }
+            }
+            let mut batch = batch.iter().copied().peekable();
+            while items.len() < want {
+                let interval = hits.peek().map(|&Reverse((t, _))| t);
+                let Some(t) = batch.peek().copied().into_iter().chain(interval).min() else {
+                    break;
+                };
+                if t >= known {
                     break;
                 }
+                batch.next_if_eq(&t);
+                advance(&mut hits, t);
                 if !self.excluded(t, &mut work)? {
                     items.push(t);
                 }

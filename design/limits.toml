@@ -1,0 +1,785 @@
+# Every documented limit and the tests at it and one past it. limits.rs
+# checks this file. docs/testing.md explains the keys.
+
+[scan]
+# Public types whose inherent `pub fn`s, `from_str` and `try_from` must each
+# be an entry point below or be exempt. See limits.rs for what this misses.
+types = [    "Schedule",
+    "RRule",
+    "Instant",
+    "LocalDateTime",
+    "QueryTime",
+    "Zone",
+    "IanaZone",
+    "Preview",
+    "Plan",
+    "Cron",
+    "CronPlan",
+    "Calendar",
+    "Range",
+    "Interval",
+    "Spec",
+    "SpecPlan",
+    "RecurrenceSet",
+    "Context",
+    "Cursor",
+]
+
+[exempt]
+# No documented limit can be reached through these.
+"Schedule::basis" = "accessor of a value that was already checked"
+"Schedule::source" = "accessor of a value that was already checked"
+"Schedule::rule" = "accessor of a value that was already checked"
+"RRule::source" = "accessor of a value that was already checked"
+"Instant::unix_seconds" = "accessor of a value that was already checked"
+"LocalDateTime::date" = "accessor of a value that was already checked"
+"LocalDateTime::time" = "accessor of a value that was already checked"
+"QueryTime::unix_seconds" = "accessor of a value that was already checked"
+"QueryTime::subsec_nanos" = "accessor of a value that was already checked"
+"Zone::version" = "accessor of a value that was already checked"
+"Zone::name" = "accessor of a value that was already checked"
+"Preview::requested" = "accessor of a value that was already checked"
+"Preview::mapping" = "accessor of a value that was already checked"
+"Plan::snapshot" = "accessor of a value that was already checked"
+"Cron::source" = "accessor of a value that was already checked"
+"Cron::dialect" = "accessor of a value that was already checked"
+"Calendar::ranges" = "accessor of a value that was already checked"
+"Calendar::comment" = "accessor of a value that was already checked"
+"Range::start" = "accessor of a value that was already checked"
+"Range::end" = "accessor of a value that was already checked"
+"Range::step" = "accessor of a value that was already checked"
+"Interval::every" = "accessor of a value that was already checked"
+"Interval::phase" = "accessor of a value that was already checked"
+"Spec::calendars" = "accessor of a value that was already checked"
+"Spec::intervals" = "accessor of a value that was already checked"
+"Spec::exclusions" = "accessor of a value that was already checked"
+"Spec::start" = "accessor of a value that was already checked"
+"Spec::end" = "accessor of a value that was already checked"
+"Cursor::last" = "accessor of a value that was already checked"
+"Context::zone" = "accessor of a value that was already checked"
+"Context::profile" = "accessor of a value that was already checked"
+"Context::overrides" = "accessor of a value that was already checked"
+"Context::policy" = "accessor of a value that was already checked"
+"Context::new" = "stores a choice without reading a bound"
+"Context::with_gap" = "stores a choice without reading a bound"
+"Context::with_overlap" = "stores a choice without reading a bound"
+"Context::with_sub_daily" = "stores a choice without reading a bound"
+"Calendar::new" = "an empty or fixed value"
+"Calendar::daily" = "an empty or fixed value"
+"Spec::new" = "an empty or fixed value"
+"RecurrenceSet::new" = "an empty or fixed value"
+"Range::new" = "unchecked storage, validated by Calendar::with"
+"Range::value" = "unchecked storage, validated by Calendar::with"
+"Range::span" = "unchecked storage, validated by Calendar::with"
+"RecurrenceSet::include" = "stores a reference and no count of members is documented"
+"RecurrenceSet::exclude" = "stores a reference and no count of members is documented"
+
+[[limit]]
+id = "fragment-bytes"
+doc = "docs/engine.md"
+phrase = "Accept a recurrence fragment of at most 65,536 UTF-8 bytes"
+constant = [
+    "src/recurrence/mod.rs::text.len() > 65536",
+    "src/recurrence/context.rs::source.len() > 65536",
+    "src/recurrence/rule.rs::text.len() > 65536",
+]
+
+[[limit.entry]]
+points = ["Schedule::parse"]
+at = "tests/limits.rs::fragment_bytes_parse_at"
+past = "tests/limits.rs::fragment_bytes_parse_past"
+
+[[limit.entry]]
+points = ["Schedule::from_local"]
+at = "tests/limits.rs::fragment_bytes_from_local_at"
+past = "tests/limits.rs::fragment_bytes_from_local_past"
+
+[[limit.entry]]
+points = ["Schedule::from_rule"]
+at = "tests/recurrence.rs::from_rule_source_limit"
+past = "tests/recurrence.rs::from_rule_source_limit"
+
+[[limit.entry]]
+points = ["RRule::parse"]
+at = "tests/periods.rs::count_and_interval_numeric_domain"
+past = "tests/periods.rs::count_and_interval_numeric_domain"
+
+[[limit]]
+id = "count-interval-max"
+doc = "docs/rfc5545.md"
+phrase = "positive range through 2,147,483,647"
+constant = [
+    "src/recurrence/rule.rs::n > 2_147_483_647",
+]
+
+[[limit.entry]]
+points = ["RRule::parse"]
+at = "tests/periods.rs::count_and_interval_numeric_domain"
+past = "tests/periods.rs::count_and_interval_numeric_domain"
+
+[[limit.entry]]
+points = ["Schedule::parse"]
+at = "tests/limits.rs::count_and_interval_maximum_in_a_fragment"
+past = "tests/limits.rs::count_and_interval_maximum_in_a_fragment"
+
+[[limit]]
+id = "instant-range"
+doc = "docs/engine.md"
+phrase = "Use Gregorian whole seconds, years 0001–9999"
+constant = [
+    "src/recurrence/calendar.rs::const END: i64 = jan(10000) * DAY",
+]
+
+[[limit.entry]]
+points = [
+    "Instant::from_unix",
+    "Instant::utc",
+    "LocalDateTime::new",
+    "QueryTime::from_unix",
+]
+at = "tests/limits.rs::instant_range_constructors"
+past = "tests/limits.rs::instant_range_constructors"
+
+[[limit.entry]]
+points = ["Instant::from_str", "LocalDateTime::from_str", "Schedule::parse"]
+at = "tests/limits.rs::instant_range_text"
+past = "tests/limits.rs::instant_range_text"
+
+[[limit.entry]]
+points = ["QueryTime::try_from", "Instant::try_from"]
+at = "tests/limits.rs::instant_range_system_time"
+past = "tests/limits.rs::instant_range_system_time"
+
+[[limit]]
+id = "nanoseconds"
+doc = "docs/engine.md"
+phrase = "0 through 999,999,999 nanoseconds"
+constant = [
+    "src/recurrence/query_time.rs::nanos >= 1_000_000_000",
+]
+
+[[limit.entry]]
+points = ["QueryTime::from_unix"]
+at = "tests/limits.rs::nanoseconds_at_and_past"
+past = "tests/limits.rs::nanoseconds_at_and_past"
+
+[[limit]]
+id = "last-occurrence"
+doc = "docs/engine.md"
+phrase = "Exhausted means no later representable occurrence in this domain"
+
+[[limit.entry]]
+points = [
+    "Schedule::compile",
+    "Plan::next",
+    "Plan::matches",
+    "Plan::between",
+    "Plan::window_with",
+    "Cron::compile",
+    "Cron::next_local",
+    "CronPlan::next",
+    "RecurrenceSet::next",
+]
+at = "tests/limits.rs::the_last_second_is_the_last_occurrence"
+past = "tests/limits.rs::the_last_second_is_the_last_occurrence"
+
+[[limit]]
+id = "local-image-range"
+doc = "docs/engine.md"
+phrase = "OutOfRange if either the instant or projected local time is outside them"
+
+[[limit.entry]]
+points = [
+    "Zone::preview",
+    "Preview::resolve",
+    "Schedule::compile_in",
+    "Context::compile",
+]
+at = "tests/limits.rs::local_images_past_the_last_second"
+past = "tests/limits.rs::local_images_past_the_last_second"
+
+[[limit]]
+id = "elapsed-local-year"
+doc = "docs/engine.md"
+phrase = "A filtered rule returns OutOfRange when it inspects a candidate"
+
+[[limit.entry]]
+points = ["Schedule::compile_in", "Plan::next"]
+at = "tests/limits.rs::elapsed_filter_at_the_last_local_year"
+past = "tests/limits.rs::elapsed_filter_at_the_last_local_year"
+
+[[limit]]
+id = "iana-year-ends"
+doc = "docs/engine.md"
+phrase = "A valid civil reading may map beyond the representable years"
+
+[[limit.entry]]
+points = [
+    "IanaZone::load",
+    "IanaZone::as_zone",
+    "Zone::preview",
+    "Preview::resolve",
+]
+at = "tests/limits_iana.rs::previews_of_three_zones_match_hand_offsets"
+past = "tests/limits_iana.rs::previews_of_three_zones_match_hand_offsets"
+
+[[limit.entry]]
+points = [
+    "Schedule::compile_in",
+    "Plan::next",
+    "Plan::matches",
+    "Plan::between",
+]
+at = "tests/limits_iana.rs::queries_reach_the_last_three_days"
+past = "tests/limits_iana.rs::labels_outside_the_window_do_not_raise"
+
+[[limit.entry]]
+points = [
+    "Cron::compile_in",
+    "CronPlan::next",
+    "CronPlan::matches",
+    "CronPlan::between",
+]
+at = "tests/limits.rs::cron_in_an_iana_zone_at_the_last_hour"
+past = "tests/limits.rs::cron_in_an_iana_zone_at_the_last_hour"
+
+[[limit]]
+id = "page-size-cap"
+doc = "docs/engine.md"
+phrase = "Pages hold at most 65,536 results"
+constant = [
+    "src/recurrence/query.rs::items > 65536",
+    "src/recurrence/cursor.rs::items > 65536",
+    "src/recurrence/cron/mod.rs::items > 65536",
+    "src/recurrence/temporal/mod.rs::items > 65536",
+    "src/recurrence/set.rs::items > 65536",
+]
+
+[[limit.entry]]
+points = [
+    "Plan::between",
+    "Plan::resume",
+    "Plan::window_with",
+    "Plan::resume_window",
+    "Plan::first_page",
+    "Plan::next_page",
+    "CronPlan::between",
+    "CronPlan::resume",
+    "SpecPlan::between",
+    "SpecPlan::resume",
+    "RecurrenceSet::between",
+    "RecurrenceSet::resume",
+]
+at = "tests/limits.rs::page_size_cap"
+past = "tests/limits.rs::page_size_cap"
+
+[[limit.entry]]
+points = ["Context::compare_zone"]
+at = "tests/limits.rs::compare_zone_page_bounds"
+past = "tests/limits.rs::compare_zone_page_bounds"
+
+[[limit]]
+id = "page-size-floor"
+doc = "docs/engine.md"
+phrase = "require a positive cap"
+constant = [
+    "src/recurrence/query.rs::l.items == 0",
+]
+
+[[limit.entry]]
+points = [
+    "Plan::between",
+    "Plan::resume",
+    "Plan::window_with",
+    "Plan::resume_window",
+    "Plan::first_page",
+    "Plan::next_page",
+    "CronPlan::between",
+    "CronPlan::resume",
+    "SpecPlan::between",
+    "SpecPlan::resume",
+    "RecurrenceSet::between",
+    "RecurrenceSet::resume",
+]
+at = "tests/limits.rs::page_size_floor"
+past = "tests/limits.rs::page_size_floor"
+
+[[limit.entry]]
+points = ["Context::compare_zone"]
+at = "tests/limits.rs::compare_zone_page_bounds"
+past = "tests/limits.rs::compare_zone_page_bounds"
+
+[[limit]]
+id = "default-work"
+doc = "docs/engine.md"
+phrase = "use 100,000 work units"
+constant = [
+    "src/recurrence/query.rs::work: 100_000",
+]
+
+[[limit.entry]]
+points = [
+    "Plan::next_after",
+    "Plan::next_at_or_after",
+    "Plan::contains",
+    "Plan::window",
+    "Schedule::next_after",
+    "Schedule::next_at_or_after",
+    "Schedule::contains",
+    "Schedule::window",
+    "Context::next_after",
+    "Context::next_at_or_after",
+    "Context::contains",
+    "Context::window",
+]
+at = "tests/limits.rs::default_work_is_one_hundred_thousand"
+past = "tests/limits.rs::default_work_is_one_hundred_thousand"
+
+[[limit]]
+id = "default-page"
+doc = "docs/engine.md"
+phrase = "a page size of 100"
+constant = [
+    "src/recurrence/query.rs::items: 100",
+]
+
+[[limit.entry]]
+points = ["Plan::window", "Schedule::window", "Context::window"]
+at = "tests/limits.rs::default_page_is_one_hundred_items"
+past = "tests/limits.rs::default_page_is_one_hundred_items"
+
+[[limit]]
+id = "work-rule-plans"
+doc = "docs/engine.md"
+phrase = "Insufficient work returns BudgetExceeded without a partial answer"
+
+[[limit.entry]]
+points = [
+    "Plan::next",
+    "Plan::matches",
+    "Plan::between",
+    "Plan::resume",
+    "Plan::next_after_with",
+    "Plan::next_at_or_after_with",
+    "Plan::contains_with",
+    "Plan::window_with",
+    "Plan::resume_window",
+    "Plan::first_page",
+    "Plan::next_page",
+]
+at = "tests/limits.rs::work_budget_rule_plans"
+past = "tests/limits.rs::work_budget_rule_plans"
+
+[[limit.entry]]
+points = ["Context::compare_zone"]
+at = "tests/limits.rs::work_budget_compare_zone"
+past = "tests/limits.rs::work_budget_compare_zone"
+
+[[limit]]
+id = "work-cron-plans"
+doc = "docs/cron.md"
+phrase = "One work unit is charged for each year or month the search skips"
+
+[[limit.entry]]
+points = [
+    "Cron::next_local",
+    "CronPlan::next",
+    "CronPlan::matches",
+    "CronPlan::between",
+    "CronPlan::resume",
+]
+at = "tests/limits.rs::work_budget_cron_plans"
+past = "tests/limits.rs::work_budget_cron_plans"
+
+[[limit]]
+id = "work-temporal-plans"
+doc = "docs/temporal.md"
+phrase = "The plan charges one unit for each query it makes"
+
+[[limit.entry]]
+points = [
+    "SpecPlan::next",
+    "SpecPlan::matches",
+    "SpecPlan::between",
+    "SpecPlan::resume",
+]
+at = "tests/limits.rs::work_budget_temporal_plans"
+past = "tests/limits.rs::work_budget_temporal_plans"
+
+[[limit]]
+id = "work-sets"
+doc = "docs/architecture.md"
+phrase = "one unit per member query"
+
+[[limit.entry]]
+points = [
+    "RecurrenceSet::next",
+    "RecurrenceSet::matches",
+    "RecurrenceSet::between",
+    "RecurrenceSet::resume",
+]
+at = "tests/limits.rs::work_budget_sets"
+past = "tests/limits.rs::work_budget_sets"
+
+[[limit]]
+id = "cursor-text"
+doc = "src/recurrence/cursor.rs"
+phrase = "at most 256 bytes"
+constant = [
+    "src/recurrence/cursor.rs::const LONGEST: usize = 256",
+]
+
+[[limit.entry]]
+points = ["Cursor::from_str"]
+at = "tests/limits.rs::cursor_text_length"
+past = "tests/limits.rs::cursor_text_length"
+
+[[limit.entry]]
+points = ["Cursor::to_string"]
+waiver = "no plan can write a cursor near 256 bytes. cursor_text_of_a_late_plan_fits checks a large one"
+
+[[limit]]
+id = "zone-offset"
+doc = "docs/engine.md"
+phrase = "offsets strictly within ±24 hours"
+constant = [
+    "src/recurrence/zone.rs::min <= -DAY || max >= DAY",
+]
+
+[[limit.entry]]
+points = ["Zone::new"]
+at = "tests/audit.rs::maximum_table_matches_utc_segments_at_partition_boundaries"
+past = "tests/audit.rs::zone_constructor_checks_the_last_pair_and_preserves_error_order"
+
+[[limit]]
+id = "zone-transitions"
+doc = "docs/engine.md"
+phrase = "no more than 65,536 transitions"
+constant = [
+    "src/recurrence/zone.rs::changes.len() > 65536",
+]
+
+[[limit.entry]]
+points = ["Zone::new"]
+at = "tests/audit.rs::zone_constructor_checks_the_last_pair_and_preserves_error_order"
+past = "tests/audit.rs::zone_constructor_checks_the_last_pair_and_preserves_error_order"
+
+[[limit]]
+id = "zone-spacing"
+doc = "docs/engine.md"
+phrase = "48 hours between changes"
+constant = [
+    "src/recurrence/zone.rs::< 2 * DAY",
+]
+
+[[limit.entry]]
+points = ["Zone::new"]
+at = "tests/audit.rs::zone_constructor_checks_the_last_pair_and_preserves_error_order"
+past = "tests/audit.rs::zone_constructor_checks_the_last_pair_and_preserves_error_order"
+
+[[limit]]
+id = "cron-bytes"
+doc = "docs/cron.md"
+phrase = "Input is limited to 1,024 bytes"
+constant = [
+    "src/recurrence/cron/parse.rs::text.len() > 1024",
+]
+
+[[limit.entry]]
+points = ["Cron::parse[Posix2017]"]
+at = "tests/limits.rs::cron_bytes_posix"
+past = "tests/limits.rs::cron_bytes_posix"
+
+[[limit.entry]]
+points = ["Cron::parse[Vixie]"]
+at = "tests/limits.rs::cron_bytes_vixie"
+past = "tests/limits.rs::cron_bytes_vixie"
+
+[[limit.entry]]
+points = ["Cron::parse[Quartz]"]
+at = "tests/limits.rs::cron_bytes_quartz"
+past = "tests/limits.rs::cron_bytes_quartz"
+
+[[limit.entry]]
+points = ["Cron::parse[EventBridge]"]
+at = "tests/limits.rs::cron_bytes_eventbridge"
+past = "tests/limits.rs::cron_bytes_eventbridge"
+
+[[limit.entry]]
+points = ["Cron::parse[Kubernetes]"]
+at = "tests/limits.rs::cron_bytes_kubernetes"
+past = "tests/limits.rs::cron_bytes_kubernetes"
+
+[[limit]]
+id = "cron-field-ranges"
+doc = "docs/cron.md"
+phrase = "| day of month | 1–31 |"
+
+[[limit.entry]]
+points = ["Cron::parse[Posix2017]"]
+at = "tests/limits.rs::cron_fields_posix"
+past = "tests/limits.rs::cron_fields_posix"
+
+[[limit.entry]]
+points = ["Cron::parse[Vixie]"]
+at = "tests/limits.rs::cron_fields_vixie"
+past = "tests/limits.rs::cron_fields_vixie"
+
+[[limit.entry]]
+points = ["Cron::parse[Quartz]"]
+at = "tests/limits.rs::cron_fields_quartz"
+past = "tests/limits.rs::cron_fields_quartz"
+
+[[limit.entry]]
+points = ["Cron::parse[EventBridge]"]
+at = "tests/limits.rs::cron_fields_eventbridge"
+past = "tests/limits.rs::cron_fields_eventbridge"
+
+[[limit.entry]]
+points = ["Cron::parse[Kubernetes]"]
+at = "tests/limits.rs::cron_fields_kubernetes"
+past = "tests/limits.rs::cron_fields_kubernetes"
+
+[[limit]]
+id = "cron-quartz-forms"
+doc = "docs/cron.md"
+phrase = "(day of month), 12 (month) or 7 (day of week) is `Invalid`"
+
+[[limit.entry]]
+points = ["Cron::parse[Quartz]"]
+at = "tests/limits.rs::cron_special_forms_quartz"
+past = "tests/limits.rs::cron_special_forms_quartz"
+
+[[limit]]
+id = "cron-eventbridge-forms"
+doc = "docs/cron.md"
+phrase = "A step of 0, or above the field maximum, is"
+
+[[limit.entry]]
+points = ["Cron::parse[EventBridge]"]
+at = "tests/limits.rs::cron_special_forms_eventbridge"
+past = "tests/limits.rs::cron_special_forms_eventbridge"
+
+[[limit]]
+id = "cron-vixie-tokens"
+doc = "docs/cron.md"
+phrase = "a token longer than ten characters, or a number above 2^31 − 1"
+
+[[limit.entry]]
+points = ["Cron::parse[Vixie]"]
+at = "tests/limits.rs::cron_numbers_vixie"
+past = "tests/limits.rs::cron_numbers_vixie"
+
+[[limit]]
+id = "cron-kubernetes-number"
+doc = "docs/cron.md"
+phrase = "a value of at most 2^63 − 1"
+
+[[limit.entry]]
+points = ["Cron::parse[Kubernetes]"]
+at = "tests/limits.rs::cron_numbers_kubernetes"
+past = "tests/limits.rs::cron_numbers_kubernetes"
+
+[[limit]]
+id = "cron-year-window"
+doc = "docs/cron.md"
+phrase = "Evaluation is confined to the years 1970–2199"
+constant = [
+    "src/recurrence/cron/fields.rs::const FIRST_YEAR: i32 = 1970",
+    "src/recurrence/cron/fields.rs::const LAST_YEAR: i32 = 2199",
+]
+
+[[limit.entry]]
+points = [
+    "Cron::matches_local[Quartz]",
+    "Cron::next_local[Quartz]",
+    "Cron::compile[Quartz]",
+    "CronPlan::next[Quartz]",
+    "CronPlan::matches[Quartz]",
+    "CronPlan::between[Quartz]",
+    "CronPlan::resume[Quartz]",
+]
+at = "tests/limits.rs::year_window_quartz"
+past = "tests/limits.rs::year_window_quartz"
+
+[[limit.entry]]
+points = [
+    "Cron::matches_local[EventBridge]",
+    "Cron::next_local[EventBridge]",
+    "Cron::compile[EventBridge]",
+    "CronPlan::next[EventBridge]",
+    "CronPlan::matches[EventBridge]",
+    "CronPlan::between[EventBridge]",
+    "CronPlan::resume[EventBridge]",
+]
+at = "tests/limits.rs::year_window_eventbridge"
+past = "tests/limits.rs::year_window_eventbridge"
+
+[[limit]]
+id = "cron-search-horizon"
+doc = "docs/cron.md"
+phrase = "inspects at most 400 years of civil"
+constant = [
+    "src/recurrence/cron/fields.rs::146_097 * DAY",
+]
+
+[[limit.entry]]
+points = ["Cron::next_local", "CronPlan::next"]
+waiver = "no expression has a gap near 400 years, so the edge cannot be observed. unsatisfiable_and_sparse covers an empty set"
+
+[[limit]]
+id = "vixie-three-hours"
+doc = "docs/cron.md"
+phrase = "For exactly three hours backward the"
+constant = [
+    "src/recurrence/cron/mod.rs::const THREE_HOURS: i64 = 3 * 3600",
+]
+
+[[limit.entry]]
+points = ["Cron::compile_in", "CronPlan::between"]
+at = "tests/limits.rs::vixie_three_hours_backward"
+past = "tests/limits.rs::vixie_three_hours_backward"
+
+[[limit.entry]]
+points = ["Cron::compile_in", "CronPlan::between"]
+at = "tests/limits.rs::vixie_three_hours_forward"
+past = "tests/limits.rs::vixie_three_hours_forward"
+
+[[limit]]
+id = "temporal-field-values"
+doc = "docs/temporal.md"
+phrase = "outside the field's values, when `end` is not zero"
+
+[[limit.entry]]
+points = ["Calendar::with"]
+at = "src/recurrence/temporal/tests.rs::ranges_are_validated_per_field"
+past = "src/recurrence/temporal/tests.rs::ranges_are_validated_per_field"
+
+[[limit]]
+id = "temporal-ranges-per-field"
+doc = "docs/temporal.md"
+phrase = "More than 1,024 ranges in one field"
+constant = [
+    "src/recurrence/temporal/mod.rs::const MAX_LEN: usize = 1024",
+]
+
+[[limit.entry]]
+points = ["Calendar::with"]
+at = "src/recurrence/temporal/tests.rs::input_limits"
+past = "src/recurrence/temporal/tests.rs::input_limits"
+
+[[limit]]
+id = "temporal-members"
+doc = "docs/temporal.md"
+phrase = "1,024 calendars, 1,024 intervals or 1,024 exclusions in a spec"
+constant = [
+    "src/recurrence/temporal/mod.rs::list.len() >= MAX_LEN",
+]
+
+[[limit.entry]]
+points = ["Spec::calendar", "Spec::interval", "Spec::exclude"]
+at = "src/recurrence/temporal/tests.rs::input_limits"
+past = "src/recurrence/temporal/tests.rs::input_limits"
+
+[[limit]]
+id = "temporal-members-page"
+doc = "docs/temporal.md"
+phrase = "1,024 calendars, 1,024 intervals or 1,024 exclusions in a spec"
+constant = [
+    "src/recurrence/temporal/mod.rs::const MAX_LEN: usize = 1024",
+]
+
+# design/temporal_memory.rs bounds the heap of the same page.
+[[limit.entry]]
+points = ["SpecPlan::between", "SpecPlan::resume"]
+at = "tests/limits.rs::temporal_largest_spec_fills_the_largest_page"
+past = "tests/limits.rs::temporal_largest_spec_fills_the_largest_page"
+
+[[limit]]
+id = "temporal-comment"
+doc = "docs/temporal.md"
+phrase = "A comment longer than 200 bytes is `Invalid`"
+constant = [
+    "src/recurrence/temporal/mod.rs::const MAX_COMMENT: usize = 200",
+]
+
+[[limit.entry]]
+points = ["Calendar::with_comment"]
+at = "tests/limits.rs::temporal_comment_bytes"
+past = "tests/limits.rs::temporal_comment_bytes"
+
+[[limit]]
+id = "temporal-interval"
+doc = "docs/temporal.md"
+phrase = "A period longer than Occura's time axis"
+constant = [
+    "src/recurrence/temporal/mod.rs::every > END as u64",
+]
+
+[[limit.entry]]
+points = ["Interval::new"]
+at = "tests/limits.rs::temporal_interval_period_and_phase"
+past = "tests/limits.rs::temporal_interval_period_and_phase"
+
+[[limit]]
+id = "temporal-horizon"
+doc = "docs/temporal.md"
+phrase = "a calendar matches no label in a local year after 2100"
+constant = [
+    "src/recurrence/temporal/mod.rs::const HORIZON: i64 = jan(2101) * DAY",
+]
+
+[[limit.entry]]
+points = [
+    "Spec::compile",
+    "Spec::ending",
+    "SpecPlan::next",
+    "SpecPlan::matches",
+    "SpecPlan::between",
+    "SpecPlan::resume",
+]
+at = "tests/limits.rs::temporal_stops_after_2100"
+past = "tests/limits.rs::temporal_stops_after_2100"
+
+[[limit.entry]]
+points = ["Spec::compile_in"]
+at = "src/recurrence/temporal/tests.rs::inclusions_stop_at_local_year_2100"
+past = "src/recurrence/temporal/tests.rs::inclusions_stop_at_local_year_2100"
+
+[[limit.entry]]
+points = ["Calendar::matches_local"]
+at = "tests/limits.rs::temporal_matches_local_has_no_2100_bound"
+past = "tests/limits.rs::temporal_matches_local_has_no_2100_bound"
+
+[[limit]]
+id = "temporal-bounds"
+doc = "docs/temporal.md"
+phrase = "Both bounds are inclusive"
+constant = [
+    "src/recurrence/temporal/mod.rs::const UNIX_EPOCH: i64 = jan(1970) * DAY",
+]
+
+[[limit.entry]]
+points = [
+    "Spec::starting",
+    "Spec::ending",
+    "SpecPlan::next",
+    "SpecPlan::matches",
+]
+at = "src/recurrence/temporal/tests.rs::bounds_are_inclusive"
+past = "src/recurrence/temporal/tests.rs::bounds_are_inclusive"
+
+[[limit.entry]]
+points = ["Spec::compile"]
+at = "src/recurrence/temporal/tests.rs::default_lower_bound_is_the_epoch"
+past = "src/recurrence/temporal/tests.rs::default_lower_bound_is_the_epoch"
+
+[[limit]]
+id = "calendar-primitives"
+doc = "docs/specification.md"
+phrase = "For every integer y representable as i32"
+
+[[limit.entry]]
+points = ["days_in_month", "is_valid_date"]
+at = "tests/limits.rs::calendar_months_and_extreme_years"
+past = "tests/limits.rs::calendar_months_and_extreme_years"

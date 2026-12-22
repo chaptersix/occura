@@ -10,9 +10,6 @@ everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
 external tool. Add new tools and CI commands there. See
 [verification](docs/verification.md) for the Lean checks.
 
-Submit engine changes separately from verification and documentation changes.
-Keep each engine diff small enough to read in one sitting.
-
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
 
@@ -21,6 +18,12 @@ current implementation. Check the expected result against the relevant profile.
 Keep the smallest counterexample as a regression. Extend the independent
 model for new semantics before updating the evaluator. See docs/testing.md
 for shrink, replay, differential and fuzz commands.
+
+## Limits
+
+* A new documented limit gets an entry in `design/limits.toml`, with a test at
+  it and one past it for each entry point. `mise run limits` lists what is
+  missing.
 
 ## Formats
 
