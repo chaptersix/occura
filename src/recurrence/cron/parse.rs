@@ -543,12 +543,16 @@ fn quartz_list(
         if step.is_some() && f.kind == Kind::DayOfWeek && flavor == Flavor::EventBridge {
             return invalid(Reason::CronWeekdayStep);
         }
+        // A special form is Unsupported, but an Invalid operand beside it
+        // still decides the result, so the operands are checked first.
+        let mut special_step = false;
         let step = match step {
             None => None,
             Some(s) if digits(s) => Some(number(s)),
             Some(s) if special_marker(s) && !s.contains('/') => {
                 verdict.unsupported(Reason::CronSpecialForm);
-                continue;
+                special_step = true;
+                None
             }
             Some(_) => return invalid(Reason::CronStep),
         };
@@ -563,6 +567,9 @@ fn quartz_list(
             if parts.next().is_some() {
                 if special_marker(range) {
                     verdict.unsupported(Reason::CronSpecialForm);
+                    for operand in range.split('-') {
+                        quartz_value(operand, f, flavor, verdict)?;
+                    }
                     continue;
                 }
                 return invalid(Reason::CronRange);
@@ -589,6 +596,12 @@ fn quartz_list(
                 _ => continue,
             }
         };
+        if special_step {
+            if f.kind == Kind::Year && flavor == Flavor::Quartz && a > b {
+                return invalid(Reason::CronDescendingYears);
+            }
+            continue;
+        }
         let n = match (flavor, step) {
             (_, None) => 1,
             (Flavor::EventBridge, Some(n)) if n == 0 || n > f.max => {
