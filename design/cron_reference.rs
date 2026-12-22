@@ -972,6 +972,10 @@ fn vixie_field(text: &str, f: &Fld, diag: &mut Diag) -> Set {
                 ends.push(atom(&t, diag));
             }
         }
+        // `a/n` is Invalid whatever the value and the step are.
+        if ends.len() == 1 && chars.get(pos) == Some(&'/') {
+            diag.inv();
+        }
         let mut step: Option<u32> = None;
         if chars.get(pos) == Some(&'/') {
             pos += 1;
@@ -1004,11 +1008,7 @@ fn vixie_field(text: &str, f: &Fld, diag: &mut Diag) -> Set {
                     set.extend(full(f));
                 }
             } else if v.len() == 1 {
-                if step.is_some() {
-                    diag.inv();
-                } else {
-                    set.insert(v[0]);
-                }
+                set.insert(v[0]);
             } else if v[0] > v[1] {
                 diag.uns();
             } else {
@@ -1134,10 +1134,6 @@ fn k8s_field(text: &str, f: &Fld, diag: &mut Diag) -> (Set, bool) {
             continue;
         }
         let range = halves[0];
-        if range.starts_with("*-") || range.starts_with("?-") {
-            diag.uns();
-            continue;
-        }
         let step = if halves.len() == 2 {
             match num(halves[1]) {
                 Some(n) if n >= 1 => Some(n.min(1 << 20) as u32),
@@ -1149,6 +1145,11 @@ fn k8s_field(text: &str, f: &Fld, diag: &mut Diag) -> (Set, bool) {
         } else {
             None
         };
+        // Only the rest of the range is ignored; the step is checked above.
+        if range.starts_with("*-") || range.starts_with("?-") {
+            diag.uns();
+            continue;
+        }
         let (a, b, star) = if range == "*" || range == "?" {
             (f.min, f.max, true)
         } else {
@@ -1769,6 +1770,80 @@ mod tests {
             Some(RefError::Unsupported)
         );
         assert!(RefCron::parse(EventBridge, "cron(0/30 20-2 ? * MON-FRI *)").is_ok());
+    }
+
+    #[track_caller]
+    fn class(d: Dialect, text: &str, want: RefError) {
+        assert_eq!(RefCron::parse(d, text).err(), Some(want), "{d:?} `{text}`");
+    }
+
+    /// Vixie `a/n` is Invalid whatever else is wrong with the value or the
+    /// step, because Invalid outranks Unsupported.
+    #[test]
+    fn vixie_step_on_single_value_is_invalid() {
+        use RefError::{Invalid, Unsupported};
+        // A step above 2^31 - 1 or longer than ten characters, in each field.
+        for step in ["2147483648", "00000000001", "abcdefghijk"] {
+            for e in [
+                format!("9/{step} * * * *"),
+                format!("* 9/{step} * * *"),
+                format!("* * 9/{step} * *"),
+                format!("* * * 9/{step} *"),
+                format!("* * * JAN/{step} *"),
+                format!("* * * * 5/{step}"),
+                format!("* * * * MON/{step}"),
+                format!("1,9/{step} * * * *"),
+            ] {
+                class(Dialect::Vixie, &e, Invalid);
+            }
+        }
+        // The value is the Unsupported part.
+        for e in [
+            "2147483648/5 * * * *",
+            "* 00000000009/5 * * *",
+            "* * 2147483648/2147483648 * *",
+        ] {
+            class(Dialect::Vixie, e, Invalid);
+        }
+        // Without the step on a single value these stay Unsupported.
+        for e in [
+            "* 2147483648 * * *",
+            "*/2147483648 * * * *",
+            "1-9/2147483648 * * * *",
+            "9-2147483648/2 * * * *",
+        ] {
+            class(Dialect::Vixie, e, Unsupported);
+        }
+    }
+
+    /// robfig ignores the rest of a range after `*-`, not the step.
+    #[test]
+    fn kubernetes_step_after_open_range_is_checked() {
+        use RefError::{Invalid, Unsupported};
+        for item in [
+            "*-/0",
+            "?-/0",
+            "*-5/0",
+            "?-x/+0",
+            "*-/",
+            "*-/x",
+            "?-1/-1",
+            "*-/9223372036854775808",
+            "1,*-/0",
+        ] {
+            for i in 0..5 {
+                let mut f = ["*"; 5];
+                f[i] = item;
+                class(Dialect::Kubernetes, &f.join(" "), Invalid);
+            }
+        }
+        for item in ["*-", "?-", "*-/1", "?-9/5", "*-x/9223372036854775807"] {
+            for i in 0..5 {
+                let mut f = ["*"; 5];
+                f[i] = item;
+                class(Dialect::Kubernetes, &f.join(" "), Unsupported);
+            }
+        }
     }
 
     #[test]
