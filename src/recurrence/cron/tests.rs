@@ -699,6 +699,7 @@ fn equal_instants_collapse() {
     let policy = Policy {
         gap: Gap::Transition,
         overlap: Overlap::Earlier,
+        ..PRE_TRANSITION
     };
     assert_eq!(
         items(

@@ -175,13 +175,13 @@ proptest! {
 #[test]
 fn clock_list_first_error() {
     for (items, expected) in [
-        ("00,60,61", Error::Unsupported("leap second")),
-        ("00,61,60", Error::Invalid("clock selector range")),
-        ("00,,60", Error::Invalid("clock selector range")),
-        ("00,x,60", Error::Invalid("clock selector syntax")),
-        ("00,60,", Error::Unsupported("leap second")),
-        (",00", Error::Invalid("clock selector range")),
-        ("00,", Error::Invalid("clock selector range")),
+        ("00,60,61", Error::Unsupported(Reason::LeapSecond)),
+        ("00,61,60", Error::Invalid(Reason::ClockRange)),
+        ("00,,60", Error::Invalid(Reason::ClockRange)),
+        ("00,x,60", Error::Invalid(Reason::ClockSyntax)),
+        ("00,60,", Error::Unsupported(Reason::LeapSecond)),
+        (",00", Error::Invalid(Reason::ClockRange)),
+        ("00,", Error::Invalid(Reason::ClockRange)),
     ] {
         assert_eq!(
             RRule::parse(&format!("FREQ=DAILY;BYSECOND={items}")).unwrap_err(),
@@ -529,37 +529,61 @@ fn date_list_first_error() {
             "BYMONTH",
             "12,01,12",
             ["", "-1", "13"],
-            ["selector range", "selector syntax", "selector range"],
+            [
+                Reason::SelectorRange,
+                Reason::SelectorSyntax,
+                Reason::SelectorRange,
+            ],
         ),
         (
             "BYMONTHDAY",
             "-31,+01,1",
             ["", "001", "-32"],
-            ["selector range", "selector syntax", "selector range"],
+            [
+                Reason::SelectorRange,
+                Reason::SelectorSyntax,
+                Reason::SelectorRange,
+            ],
         ),
         (
             "BYWEEKNO",
             "53,-01,+53",
             ["", "--1", "54"],
-            ["selector range", "selector syntax", "selector range"],
+            [
+                Reason::SelectorRange,
+                Reason::SelectorSyntax,
+                Reason::SelectorRange,
+            ],
         ),
         (
             "BYYEARDAY",
             "-366,+001,1",
             ["", "0001", "367"],
-            ["ordinal range", "ordinal syntax", "ordinal range"],
+            [
+                Reason::OrdinalRange,
+                Reason::OrdinalSyntax,
+                Reason::OrdinalRange,
+            ],
         ),
         (
             "BYSETPOS",
             "366,-1,+366",
             ["", "++1", "-367"],
-            ["ordinal range", "ordinal syntax", "ordinal range"],
+            [
+                Reason::OrdinalRange,
+                Reason::OrdinalSyntax,
+                Reason::OrdinalRange,
+            ],
         ),
         (
             "BYDAY",
             "-53su,+01Mo,MO",
             ["", "001MO", "0TU"],
-            ["weekday", "selector syntax", "selector range"],
+            [
+                Reason::Weekday,
+                Reason::SelectorSyntax,
+                Reason::SelectorRange,
+            ],
         ),
     ] {
         let parse = |value: &str| RRule::parse(&format!("FREQ=YEARLY;BYHOUR=0;{part}={value}"));
@@ -616,26 +640,38 @@ proptest! {
 fn rule_part_failure_order() {
     use Error::{Invalid, Unsupported};
     let fields = [
-        ("FREQ", "YEARLY", "WEEKLY", "BAD", Invalid("frequency")),
-        ("INTERVAL", "1", "2", "0", Invalid("positive integer")),
-        ("COUNT", "3", "4", "-1", Invalid("positive integer")),
+        (
+            "FREQ",
+            "YEARLY",
+            "WEEKLY",
+            "BAD",
+            Invalid(Reason::Frequency),
+        ),
+        ("INTERVAL", "1", "2", "0", Invalid(Reason::PositiveInteger)),
+        ("COUNT", "3", "4", "-1", Invalid(Reason::PositiveInteger)),
         (
             "UNTIL",
             "20250101",
             "20260101",
             "X",
-            Invalid("expected YYYYMMDDTHHMMSS"),
+            Invalid(Reason::DateTimeSyntax),
         ),
-        ("BYMONTH", "1", "3", "13", Invalid("selector range")),
-        ("BYMONTHDAY", "2", "-5", "0", Invalid("selector range")),
-        ("BYDAY", "MO", "SU", "XY", Invalid("weekday")),
-        ("BYHOUR", "2", "23", "24", Invalid("clock selector range")),
-        ("BYMINUTE", "0", "59", "60", Invalid("clock selector range")),
-        ("BYSECOND", "1", "2", "60", Unsupported("leap second")),
-        ("BYYEARDAY", "-1", "366", "367", Invalid("ordinal range")),
-        ("BYWEEKNO", "2", "52", "54", Invalid("selector range")),
-        ("BYSETPOS", "3", "10", "0", Invalid("ordinal range")),
-        ("WKST", "TU", "FR", "1MO", Invalid("week start")),
+        ("BYMONTH", "1", "3", "13", Invalid(Reason::SelectorRange)),
+        ("BYMONTHDAY", "2", "-5", "0", Invalid(Reason::SelectorRange)),
+        ("BYDAY", "MO", "SU", "XY", Invalid(Reason::Weekday)),
+        ("BYHOUR", "2", "23", "24", Invalid(Reason::ClockRange)),
+        ("BYMINUTE", "0", "59", "60", Invalid(Reason::ClockRange)),
+        ("BYSECOND", "1", "2", "60", Unsupported(Reason::LeapSecond)),
+        (
+            "BYYEARDAY",
+            "-1",
+            "366",
+            "367",
+            Invalid(Reason::OrdinalRange),
+        ),
+        ("BYWEEKNO", "2", "52", "54", Invalid(Reason::SelectorRange)),
+        ("BYSETPOS", "3", "10", "0", Invalid(Reason::OrdinalRange)),
+        ("WKST", "TU", "FR", "1MO", Invalid(Reason::WeekStart)),
     ];
     let all = fields
         .iter()
@@ -643,13 +679,16 @@ fn rule_part_failure_order() {
         .collect::<Vec<_>>()
         .join(";");
     // Even when a semantic conflict is waiting, syntax must complete first.
-    assert_eq!(RRule::parse(&all).unwrap_err(), Invalid("COUNT with UNTIL"));
+    assert_eq!(
+        RRule::parse(&all).unwrap_err(),
+        Invalid(Reason::CountWithUntil)
+    );
     for (name, _, second, bad, expected) in fields {
         let key = name.to_ascii_lowercase();
         for (value, error) in [
-            (second, Invalid("duplicate part")),
+            (second, Invalid(Reason::DuplicateRulePart)),
             (bad, expected),
-            ("", Invalid("empty part")),
+            ("", Invalid(Reason::EmptyRulePart)),
         ] {
             let text = format!("{all};{key}={value};UNKNOWN=x");
             assert_eq!(RRule::parse(&text).unwrap_err(), error, "{text}");
@@ -690,20 +729,20 @@ fn rule_part_decoder_failures_reach_public_parser() {
     // A later invalid token must not mask an earlier decoder error.
     // The second '=' belongs to the value. Lists fail at their first bad item.
     for (part, error) in [
-        ("freq=daily=x", Invalid("frequency")),
-        ("interval=1=x", Invalid("positive integer")),
-        ("count=2147483648", Invalid("positive integer")),
-        ("until=20240230t010203z", Invalid("date or time")),
-        ("wkst=xx", Invalid("weekday")),
-        ("bymonth=1,2=,13", Invalid("selector syntax")),
-        ("bymonthday=-1,32,x", Invalid("selector range")),
-        ("byday=mo,0tu,xx", Invalid("selector range")),
-        ("byweekno=-1,54,x", Invalid("selector range")),
-        ("byyearday=1,=,367", Invalid("ordinal syntax")),
-        ("bysetpos=-2,0,x", Invalid("ordinal range")),
-        ("byhour=0,24,x", Invalid("clock selector range")),
-        ("byminute=1,2=,60", Invalid("clock selector syntax")),
-        ("bysecond=2,60,x", Unsupported("leap second")),
+        ("freq=daily=x", Invalid(Reason::Frequency)),
+        ("interval=1=x", Invalid(Reason::PositiveInteger)),
+        ("count=2147483648", Invalid(Reason::PositiveInteger)),
+        ("until=20240230t010203z", Invalid(Reason::DateOrTime)),
+        ("wkst=xx", Invalid(Reason::Weekday)),
+        ("bymonth=1,2=,13", Invalid(Reason::SelectorSyntax)),
+        ("bymonthday=-1,32,x", Invalid(Reason::SelectorRange)),
+        ("byday=mo,0tu,xx", Invalid(Reason::SelectorRange)),
+        ("byweekno=-1,54,x", Invalid(Reason::SelectorRange)),
+        ("byyearday=1,=,367", Invalid(Reason::OrdinalSyntax)),
+        ("bysetpos=-2,0,x", Invalid(Reason::OrdinalRange)),
+        ("byhour=0,24,x", Invalid(Reason::ClockRange)),
+        ("byminute=1,2=,60", Invalid(Reason::ClockSyntax)),
+        ("bysecond=2,60,x", Unsupported(Reason::LeapSecond)),
     ] {
         let rule = format!("{part};unknown=x");
         assert_eq!(RRule::parse(&rule).unwrap_err(), error, "{rule}");
@@ -714,7 +753,7 @@ fn rule_part_decoder_failures_reach_public_parser() {
     let date = "DTSTART;VALUE=DATE:20240101\nRRULE:bysecond=2,60,x;unknown=x";
     assert_eq!(
         Schedule::parse(date).unwrap_err(),
-        Invalid("clock selector syntax")
+        Invalid(Reason::ClockSyntax)
     );
 }
 
@@ -724,10 +763,10 @@ fn rule_part_scan_horizon() {
     let prefix = "FREQ=YEARLY;COUNT=1;UNTIL=20270101;INTERVAL=2;WKST=SU;BYMONTH=1;BYMONTHDAY=1;BYDAY=MO;BYHOUR=1;BYMINUTE=2;BYSECOND=3;BYWEEKNO=1;BYYEARDAY=1;BYSETPOS=1";
     assert_eq!(prefix.split(';').count(), 14);
     for (token, expected) in [
-        ("freq=daily", Invalid("duplicate part")),
-        ("bysecond=60", Unsupported("leap second")),
-        ("new=x", Unsupported("rule part")),
-        ("", Invalid("rule part")),
+        ("freq=daily", Invalid(Reason::DuplicateRulePart)),
+        ("bysecond=60", Unsupported(Reason::LeapSecond)),
+        ("new=x", Unsupported(Reason::RulePart)),
+        ("", Invalid(Reason::RulePart)),
     ] {
         let mut text = format!("{prefix};{token};");
         // Maximal ASCII suffix with empty tokens cannot mask the first failure.
@@ -736,7 +775,10 @@ fn rule_part_scan_horizon() {
         // The global checks precede every decoded-token decision.
         text.truncate(65534);
         text.push('é');
-        assert_eq!(RRule::parse(&text).unwrap_err(), Invalid("non-ASCII RECUR"));
+        assert_eq!(
+            RRule::parse(&text).unwrap_err(),
+            Invalid(Reason::NonAsciiRule)
+        );
         text.push(';');
         assert_eq!(RRule::parse(&text).unwrap_err(), InputLimit);
     }
@@ -754,16 +796,16 @@ fn rule_part_raw_scan() {
         ("COUNT=2", Ok(2)),
         ("wkst=mo", Ok(4)),
         ("byhour=2,1", Ok(8)),
-        ("", Err(Invalid("rule part"))),
-        ("COUNT", Err(Invalid("rule part"))),
-        ("=1", Err(Invalid("empty part"))),
-        ("=", Err(Invalid("empty part"))),
-        ("count=", Err(Invalid("empty part"))),
-        ("count=1=2", Err(Invalid("positive integer"))),
-        ("byhour=1,,2", Err(Invalid("clock selector range"))),
-        ("wkst=mo=", Err(Invalid("week start"))),
-        ("freq=daily=", Err(Invalid("frequency"))),
-        ("x==", Err(Unsupported("rule part"))),
+        ("", Err(Invalid(Reason::RulePart))),
+        ("COUNT", Err(Invalid(Reason::RulePart))),
+        ("=1", Err(Invalid(Reason::EmptyRulePart))),
+        ("=", Err(Invalid(Reason::EmptyRulePart))),
+        ("count=", Err(Invalid(Reason::EmptyRulePart))),
+        ("count=1=2", Err(Invalid(Reason::PositiveInteger))),
+        ("byhour=1,,2", Err(Invalid(Reason::ClockRange))),
+        ("wkst=mo=", Err(Invalid(Reason::WeekStart))),
+        ("freq=daily=", Err(Invalid(Reason::Frequency))),
+        ("x==", Err(Unsupported(Reason::RulePart))),
     ];
     for mut code in 0..tokens.len().pow(4) {
         let parts: [_; 4] = std::array::from_fn(|_| {
@@ -773,7 +815,7 @@ fn rule_part_raw_scan() {
         });
         let text = parts.map(|(s, _)| *s).join(";");
         let mut seen = 0;
-        let mut expected = Err(Invalid("missing FREQ"));
+        let mut expected = Err(Invalid(Reason::MissingFrequency));
         for (_, parsed) in parts {
             match parsed {
                 Err(e) => {
@@ -781,7 +823,7 @@ fn rule_part_raw_scan() {
                     break;
                 }
                 Ok(bit) if seen & bit != 0 => {
-                    expected = Err(Invalid("duplicate part"));
+                    expected = Err(Invalid(Reason::DuplicateRulePart));
                     break;
                 }
                 Ok(bit) => {
@@ -820,7 +862,7 @@ fn weekly_start_positions() {
                             assert!(expected, "{text}");
                             assert_eq!(s.rule().unwrap().source(), rule);
                         }
-                        Err(Error::Invalid("DTSTART does not match rule")) => {
+                        Err(Error::Unsynchronized) => {
                             assert!(!expected, "{text}")
                         }
                         other => panic!("{text} {other:?}"),
@@ -1020,5 +1062,54 @@ fn calendar_seek_every_month() {
                 }
             }
         }
+    }
+}
+
+// Render a fragment from its decoded parts, so the expected result never
+// passes through a reader. Every layout must denote the same schedule.
+proptest! {
+    #![proptest_config(config())]
+    #[test]
+    fn fragment_layout(
+        name in "[A-Za-z/_:;, é-]{1,12}",
+        days in 1usize..5,
+        quote in any::<[bool; 3]>(),
+        layout in prop::collection::vec((any::<bool>(), 0usize..3, prop::collection::vec((1usize..30, 0u8..4), 0..6)), 4),
+    ) {
+        let special = name.contains([':', ';', ',']);
+        let zone = |i: usize| if special || quote[i] { format!("\"{name}\"") } else { name.clone() };
+        let rule = format!("FREQ=DAILY;COUNT={days}");
+        let lines = [
+            format!("DTSTART;TZID={}:20240101T090000", zone(0)),
+            format!("RDATE;TZID={}:20240201T090000", zone(1)),
+            format!("RRULE:{rule}"),
+            format!("EXDATE;TZID={}:20240101T090000", zone(2)),
+        ];
+        let mut text = String::new();
+        for (line, (crlf, blanks, folds)) in lines.iter().zip(layout) {
+            for (i, c) in line.chars().enumerate() {
+                // A fold can fall between any two characters.
+                for &(at, kind) in &folds {
+                    if at == i {
+                        text.push_str(["\r\n ", "\r\n\t", "\n ", "\n\t"][usize::from(kind)]);
+                    }
+                }
+                text.push(c);
+            }
+            text.push_str(&(if crlf { "\r\n" } else { "\n" }).repeat(blanks + 1));
+        }
+        let schedule = Schedule::parse(&text).unwrap();
+        prop_assert_eq!(schedule.source(), &text);
+        prop_assert_eq!(schedule.basis(), &Basis::Zoned(name.clone()));
+        prop_assert_eq!(schedule.rule().unwrap().source(), rule);
+        let zone = Zone::new(&name, "1", 0, &[]).unwrap();
+        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let start = Instant::from_unix(1_704_067_200).unwrap();
+        let end = Instant::from_unix(1_735_689_600).unwrap();
+        let expected: Vec<_> = (1..days as i64)
+            .chain([31])
+            .map(|d| Instant::from_unix(1_704_099_600 + 86400 * d).unwrap())
+            .collect();
+        prop_assert_eq!(plan.between(start..end, Limits::default()).unwrap().items, expected);
     }
 }

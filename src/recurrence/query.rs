@@ -1,8 +1,9 @@
 use super::{
     calendar::{date, DAY, END},
+    elapsed::Steps,
     period::Grid,
     zone::hits,
-    Error, Instant, Policy, Schedule, Zone, PRE_TRANSITION,
+    Error, Instant, Policy, Reason, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
@@ -49,7 +50,7 @@ pub struct Page {
 // Point queries retain just the minimum, even if a later local label
 // projects to an earlier instant. Pages need the entire ordered prefix.
 #[cfg_attr(kani, derive(PartialEq))]
-enum Retained {
+pub(super) enum Retained {
     Point(Option<i64>),
     Page(BTreeSet<i64>),
 }
@@ -81,11 +82,18 @@ impl Retained {
 
 /// Immutable validated query state. Explicit additions and exceptions are
 /// resolved once. Rule candidates are generated on demand.
+///
+/// Results are a function of the fragment, the zone snapshot and the policy.
+/// A cursor or stored occurrence does not record which snapshot produced it,
+/// and a different snapshot can map the same local time to another instant.
+/// Callers who persist either must store [`Plan::snapshot`] beside it and
+/// recompute when the version changes. [`Plan::resume`] does not check this.
+/// [`Plan::next_page`] does, with a [`Cursor`](super::Cursor) that names it.
 #[derive(Debug)]
 pub struct Plan<'a> {
-    schedule: &'a Schedule,
-    zone: Option<Zone<'a>>,
-    policy: Policy,
+    pub(super) schedule: &'a Schedule,
+    pub(super) zone: Option<Zone<'a>>,
+    pub(super) policy: Policy,
     extra: BTreeSet<i64>,
     removed: BTreeSet<i64>,
 }
@@ -98,6 +106,51 @@ impl Schedule {
         }
         Plan::new(self, None, PRE_TRANSITION)
     }
+    /// Compile a TZID, floating or DATE fragment in a zone.
+    ///
+    /// # Sub-daily rules at DST changes
+    ///
+    /// By default, SECONDLY, MINUTELY and HOURLY rules step through local
+    /// clock labels, then resolve each label with the policy. They do not
+    /// step in elapsed time, so a DST change can merge or omit occurrences
+    /// without an error.
+    /// Under [`PRE_TRANSITION`] in `America/New_York`:
+    ///
+    /// * `DTSTART;TZID=America/New_York:20240310T010000` with
+    ///   `RRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6` returns four instants:
+    ///   06:00, 06:30, 07:00 and 07:30 UTC. The missing labels 02:00 and
+    ///   02:30 resolve to the same instants as 03:00 and 03:30, and each
+    ///   still consumes one COUNT.
+    /// * `DTSTART;TZID=America/New_York:20241102T230000` with
+    ///   `RRULE:FREQ=HOURLY` returns 03:00, 04:00, 05:00 and then 07:00 UTC
+    ///   on 3 November. The second 01:00, at 06:00 UTC, is not produced.
+    ///
+    /// [`LITERAL_CLOCK`](super::LITERAL_CLOCK) returns every instant in both
+    /// examples. A repeated label still spends one COUNT and yields two
+    /// instants, so the hourly rule with `COUNT=5` returns six. Longer steps
+    /// are not evenly spaced across a change.
+    ///
+    /// # Elapsed time
+    ///
+    /// For "every 30 minutes" in real time, pass [`Policy::elapsed`], such as
+    /// `PRE_TRANSITION.elapsed()`. The examples then return 06:00, 06:30,
+    /// 07:00, 07:30, 08:00 and 08:30 UTC, and 03:00 through 07:00 UTC without
+    /// a gap. In this mode:
+    ///
+    /// * The rule steps from the instant that DTSTART resolves to. The BY
+    ///   parts test the local reading at each step, so `BYHOUR=1` selects
+    ///   both hours of a fold and `BYHOUR=2` nothing on the day of the gap.
+    ///   A DTSTART moved by a gap is tested at its new reading.
+    /// * COUNT counts the selected instants, and UNTIL includes its instant.
+    ///   A floating UNTIL resolves with the policy, as DTSTART does.
+    /// * RDATE, EXDATE and DAILY through YEARLY rules are unaffected.
+    ///
+    /// # Errors
+    ///
+    /// In elapsed time, [`Error::Unsupported`] with
+    /// [`Reason::ElapsedSelector`] for a BY part finer than FREQ, such as
+    /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
+    /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
     pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
         if matches!(self.basis, Basis::Utc)
             || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
@@ -123,9 +176,11 @@ impl<'a> Plan<'a> {
             if let Some(r) = &s.rule {
                 if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
                     if end.0 < t {
-                        return Err(Error::Invalid("UNTIL before DTSTART"));
+                        return Err(Error::Invalid(Reason::UntilBeforeStart));
                     }
                 }
+                // Refuse undefined combinations here instead of in queries.
+                Steps::new(r, zone, policy, start)?;
             } else {
                 extra.extend(first.into_iter().flatten())
             }
@@ -139,6 +194,12 @@ impl<'a> Plan<'a> {
             removed,
         })
     }
+    /// The version of the zone snapshot this plan was compiled with, or
+    /// `None` without a zone. Store it beside persisted cursors and
+    /// occurrences, and recompute them when it changes.
+    pub fn snapshot(&self) -> Option<&str> {
+        self.zone.as_ref().map(Zone::version)
+    }
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         self.successor(after.0 + 1, work)
     }
@@ -150,7 +211,8 @@ impl<'a> Plan<'a> {
         if let (Some(zone), Some(rule), Some(seed)) =
             (self.zone, &self.schedule.rule, self.schedule.start)
         {
-            if rule.until.is_none()
+            if !Steps::apply(rule, self.policy)
+                && rule.until.is_none()
                 && rule.plain()
                 && self.extra.is_empty()
                 && self.removed.is_empty()
@@ -206,6 +268,20 @@ impl<'a> Plan<'a> {
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
     }
+    /// Continue a window strictly after `last`, the cursor from [`Page::more`].
+    /// Use the same window and a plan with the same [`Plan::snapshot`].
+    ///
+    /// A rule with COUNT is generally counted from DTSTART again, so each call
+    /// charges the prefix before the cursor to `limits.work`, even where the
+    /// engine skips the scan. Reading such a series in pages costs roughly the
+    /// number of pages times the prefix. To avoid this, page with
+    /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
+    /// in elapsed time. Otherwise prefer large pages, with a work limit that
+    /// covers the history before the last page.
+    ///
+    /// The exceptions are a UTC rule from SECONDLY through WEEKLY and a rule
+    /// in elapsed time, both without BY selectors. Their rank is computed
+    /// directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,
@@ -213,13 +289,13 @@ impl<'a> Plan<'a> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.page(last.0 + 1, window.end.0, limits)
     }
     pub(crate) fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
         if lo > hi || l.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if l.items > 65536 {
             return Err(Error::InputLimit);
@@ -238,7 +314,21 @@ impl<'a> Plan<'a> {
             more,
         })
     }
-    fn collect(&self, lo: i64, hi: i64, cap: usize, mut work: usize) -> Result<Retained, Error> {
+    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
+        self.collect_from((0, 0), |_, _, _, _| (), lo..hi, cap, work)
+    }
+    /// Start at a period index with the COUNT used before it, or (0, 0) to
+    /// choose as usual. Report the same pair and the local start of each
+    /// period reached, before the period is searched. Rules in elapsed time
+    /// have no such periods. They ignore the restart and report nothing.
+    pub(super) fn collect_from(
+        &self,
+        restart: (i64, i64),
+        mut reached: impl FnMut(i64, i64, i64, &Retained),
+        Range { start: lo, end: hi }: Range<i64>,
+        cap: usize,
+        mut work: usize,
+    ) -> Result<Retained, Error> {
         let mut out = if cap == 1 {
             Retained::Point(None)
         } else {
@@ -258,6 +348,31 @@ impl<'a> Plan<'a> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
         };
+        let limit = rule.count.map_or(i64::MAX, i64::from);
+        if let Some(steps) = Steps::new(rule, self.zone, self.policy, seed)? {
+            let stop = hi.min(steps.stop);
+            // Every step of a plain rule spends one COUNT, so its index is
+            // its rank. Other counted rules inspect each step from DTSTART.
+            let plain = rule.plain();
+            let mut index = if plain || rule.count.is_none() {
+                steps.seek(lo)
+            } else {
+                0
+            };
+            let mut used = if plain { index } else { 0 };
+            while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
+                charge(1)?;
+                let t = steps.at(index);
+                index += 1;
+                if plain || steps.admits(rule, t)? {
+                    used += 1;
+                    if t >= lo && !self.removed.contains(&t) {
+                        out.insert(t, cap);
+                    }
+                }
+            }
+            return Ok(out);
+        }
         let (stop, local_stop) = match rule.until {
             Some(Until::Utc(t)) => (hi.min(t.0 + 1), END),
             Some(Until::Date(t) | Until::Floating(t)) => (hi, t + 1),
@@ -290,8 +405,9 @@ impl<'a> Plan<'a> {
             grid.seek(lo + min)
         };
         let mut used = if ranked { index } else { 0 };
-        let limit = rule.count.map_or(i64::MAX, i64::from);
-        if let Some(mask) = cycle {
+        if restart.0 > 0 {
+            (index, used) = restart;
+        } else if let Some(mask) = cycle {
             // Only skip whole cycles strictly before the searched period.
             // Leave the COUNT-ending cycle for the normal debit guards.
             let hits = i64::from(mask.count_ones());
@@ -329,6 +445,7 @@ impl<'a> Plan<'a> {
             let Some(period) = grid.period(index) else {
                 break;
             };
+            reached(index, used, period.start, &out);
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
@@ -451,9 +568,9 @@ mod contracts {
         };
         let error = result.unwrap_err();
         if resume && (last < start || last >= end) {
-            assert!(error == Error::Invalid("cursor"));
+            assert!(error == Error::Invalid(Reason::Cursor));
         } else if start > end || limits.items == 0 {
-            assert!(error == Error::Invalid("range or page size"));
+            assert!(error == Error::Invalid(Reason::RangeOrPageSize));
         } else if limits.items >= 65537 {
             assert!(error == Error::InputLimit);
         } else {
@@ -792,7 +909,11 @@ fn civil_case<const COMPILE: bool>() {
         additions: alloc::vec![extra + new],
         ..Schedule::default()
     };
-    let policy = Policy { gap, overlap };
+    let policy = Policy {
+        gap,
+        overlap,
+        ..PRE_TRANSITION
+    };
     let mut dates = BTreeSet::new();
     dates.insert(extra);
     let plan = Plan {

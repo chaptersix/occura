@@ -9,11 +9,14 @@ use calendar_api::{days_in_month, is_valid_date};
 #[path = "../src/recurrence/calendar.rs"]
 mod calendar;
 use calendar::Instant;
+#[path = "../src/recurrence/reason.rs"]
+mod reason;
+use reason::Reason;
 
 #[derive(Debug)]
 pub enum Error {
-    Invalid(&'static str),
-    Unsupported(&'static str),
+    Invalid(Reason),
+    Unsupported(Reason),
     InputLimit,
     OutOfRange,
 }

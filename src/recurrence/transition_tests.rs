@@ -3,7 +3,7 @@
 //! with exactly the reported work, and one unit less must be insufficient.
 use super::super::{
     calendar::{parse_local, DAY},
-    resolution::{Gap, Overlap, Policy},
+    resolution::{Gap, Overlap, Policy, PRE_TRANSITION},
     zone::Neighborhood,
     Error, IanaZone, Instant, Schedule,
 };
@@ -167,7 +167,11 @@ fn sweep(zones: &[(&str, &str, usize)], rules: &[&str], seeds: &[&str], counts: 
                     for (q, schedule) in &variants {
                         for gap in GAPS {
                             for overlap in OVERLAPS {
-                                let policy = Policy { gap, overlap };
+                                let policy = Policy {
+                                    gap,
+                                    overlap,
+                                    ..PRE_TRANSITION
+                                };
                                 let plan = schedule.compile_in(zone.as_zone(), policy).unwrap();
                                 for lo in cursors(at, width) {
                                     compare(&plan, lo, &mut tally, &|| {

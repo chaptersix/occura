@@ -42,15 +42,22 @@ assert_eq!(plan.window(jan..feb)?.items, [jan]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+By default, sub-daily rules in a zone step through local clock labels, so a
+DST change can merge or omit occurrences. In New York on 10 March 2024,
+"every 30 minutes, six times" from 01:00 yields four instants under the
+default RFC policy. Compile with `PRE_TRANSITION.elapsed()` to step in real
+time instead, which yields six. The `Schedule::compile_in` documentation has
+worked examples.
+
 The default recurrence feature requires an allocator. Use
 `--no-default-features` for just the Gregorian functions. Enable `iana`
 for an embedded timezone database and `std` for direct `SystemTime` queries. See [the engine contract](docs/engine.md)
 for limitations, [the conformance matrix](docs/conformance.md) for coverage,
 [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
-The core Lean models run in CI. A separate [Anneal experiment](docs/verification.md#anneal-snapshot)
-checked selected Rust functions on a pinned compiler. Those results apply
-to the recorded captures. End-to-end verification of the recurrence
+The core Lean models run in CI. An earlier Anneal experiment, which checked
+selected Rust functions on a pinned compiler, is archived on the
+`archive/anneal-experiment` branch. End-to-end verification of the recurrence
 engine remains open.
 Cron expressions are evaluated under five versioned dialect profiles
 (POSIX, Vixie, Quartz, EventBridge and Kubernetes), described in
@@ -61,5 +68,11 @@ intervals, exclusions and bounds) are evaluated as described in
 [the architecture](docs/architecture.md) for what the formats share.
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
+
+## Stability
+
+Occura is alpha software. The API and recurrence behaviour may change
+between releases. The [changelog](CHANGELOG.md) lists changes, including
+those to observable behaviour. The minimum supported Rust version is 1.85.
 
 Licensed under Apache-2.0.

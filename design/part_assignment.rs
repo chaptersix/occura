@@ -1,6 +1,7 @@
 //! Extracted parse_for step. Treat moved collections and source as opaque identities.
 #![allow(dead_code)]
 mod rule {
+    include!("reason.rs");
     type String = u64;
     type Instant = i64;
     #[derive(Clone, Copy, PartialEq, kani::Arbitrary)]
@@ -21,8 +22,8 @@ mod rule {
     // Successful decoder stubs encode their arguments in the returned payload.
     #[derive(Clone, Copy, PartialEq)]
     enum Error {
-        Invalid(&'static str),
-        Unsupported(&'static str),
+        Invalid(Reason),
+        Unsupported(Reason),
     }
     fn positive(_: &str) -> Result<u32, Error> {
         Ok(7)
@@ -102,7 +103,7 @@ mod rule {
                     b"WEEKLY" => Ok(Part::Frequency(Freq::Weekly)),
                     b"MONTHLY" => Ok(Part::Frequency(Freq::Monthly)),
                     b"YEARLY" => Ok(Part::Frequency(Freq::Yearly)),
-                    _ => Err(Error::Invalid("frequency")),
+                    _ => Err(Error::Invalid(Reason::Frequency)),
                 },
             ),
             1 => ("COUNT", Ok(Part::Count(7))),
@@ -125,10 +126,10 @@ mod rule {
                 if value == "MO" {
                     Ok(Part::WeekStart(4))
                 } else {
-                    Err(Error::Invalid("week start"))
+                    Err(Error::Invalid(Reason::WeekStart))
                 },
             ),
-            _ => ("UNKNOWN", Err(Error::Unsupported("rule part"))),
+            _ => ("UNKNOWN", Err(Error::Unsupported(Reason::RulePart))),
         };
         let decoded = dispatch(name, value, date);
         assert!(decoded == requested);
@@ -151,7 +152,7 @@ mod rule {
         let len = kani::any::<usize>();
         kani::assume(len <= 14);
         let selected = frequency(&parts[..len]);
-        let mut expected_frequency = Err(Error::Invalid("missing FREQ"));
+        let mut expected_frequency = Err(Error::Invalid(Reason::MissingFrequency));
         let mut first = None;
         for i in (0..14).rev() {
             if i >= len {

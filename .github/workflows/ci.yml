@@ -23,3 +23,24 @@ jobs:
       - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored
       - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored
       - run: cargo +stable bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # Keep in step with rust-version in Cargo.toml.
+      - run: rustup toolchain install 1.85.0 --profile minimal
+      - run: cargo +1.85.0 build --locked --lib --no-default-features
+      - run: cargo +1.85.0 build --locked --lib
+      - run: cargo +1.85.0 build --locked --lib --all-features
+  no-std:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Armv6-M has no atomic compare-and-swap, so alloc::sync is unavailable.
+        target: [wasm32-unknown-unknown, thumbv6m-none-eabi]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: cargo +stable build --locked --lib --target ${{ matrix.target }} --no-default-features
+      - run: cargo +stable build --locked --lib --target ${{ matrix.target }}

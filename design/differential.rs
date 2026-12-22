@@ -158,6 +158,7 @@ for (const rruleString of process.argv.slice(1)) {
         let skip = Policy {
             gap: Gap::Skip,
             overlap: Overlap::Earlier,
+            ..PRE_TRANSITION
         };
         assert_eq!(evaluate(skip), expected, "{source}");
         assert_eq!(evaluate(PRE_TRANSITION) != expected, gap, "{source}");

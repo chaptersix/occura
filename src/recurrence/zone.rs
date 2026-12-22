@@ -3,7 +3,7 @@ use super::transition::Shift;
 use super::{
     calendar::{DAY, END},
     resolution::{self, Hits, Mapping},
-    Error, Instant, Policy,
+    Error, Instant, Policy, Reason,
 };
 
 /// The offset around a query cursor: constant, or one isolated change.
@@ -34,6 +34,32 @@ pub struct Zone<'a> {
     pub(super) max: i64,
 }
 impl<'a> Zone<'a> {
+    /// Build a snapshot from caller-supplied transitions, for example to use
+    /// zone data newer than the bundled release. `initial` is the offset in
+    /// seconds east of UTC before the first transition. Choose a `version`
+    /// that changes whenever the data does.
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    ///
+    /// // New York in 2024 only. Supply every change your queries can reach.
+    /// let changes = [
+    ///     Transition { at: Instant::utc(2024, 3, 10, 7, 0, 0)?, offset: -4 * 3600 },
+    ///     Transition { at: Instant::utc(2024, 11, 3, 6, 0, 0)?, offset: -5 * 3600 },
+    /// ];
+    /// let zone = Zone::new("America/New_York", "my-data-1", -5 * 3600, &changes)?;
+    /// let schedule = Schedule::parse(
+    ///     "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT=2",
+    /// )?;
+    /// let plan = schedule.compile_in(zone, PRE_TRANSITION)?;
+    /// let page = plan.window(Instant::utc(2024, 3, 9, 0, 0, 0)?..Instant::utc(2024, 3, 12, 0, 0, 0)?)?;
+    /// assert_eq!(
+    ///     page.items,
+    ///     [Instant::utc(2024, 3, 9, 14, 0, 0)?, Instant::utc(2024, 3, 10, 13, 0, 0)?]
+    /// );
+    /// assert_eq!(plan.snapshot(), Some("my-data-1"));
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
     pub fn new(
         name: &'a str,
         version: &'a str,
@@ -48,7 +74,7 @@ impl<'a> Zone<'a> {
         if name.is_empty() || version.is_empty() {
             #[cfg(all(kani, occura_loop))]
             validation::record(validation::IDENTITY);
-            return Err(Error::Invalid("zone identity"));
+            return Err(Error::Invalid(Reason::ZoneIdentity));
         }
         let mut min = i64::from(initial);
         let mut max = min;
@@ -115,7 +141,7 @@ impl<'a> Zone<'a> {
                     "invalid final offset"
                 );
             }
-            return Err(Error::Unsupported("zone offset"));
+            return Err(Error::Unsupported(Reason::ZoneOffset));
         }
         // Kani 0.68 lacks a Windows model. Its indexed range supplies
         // the same adjacent slices and assumes valid Instant values.
@@ -142,7 +168,7 @@ impl<'a> Zone<'a> {
                     validation::record(validation::ORDER);
                     kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
                 }
-                return Err(Error::Invalid("transition order"));
+                return Err(Error::Invalid(Reason::TransitionOrder));
             }
             if w[1].at.0 - w[0].at.0 < 2 * DAY {
                 #[cfg(all(kani, occura_loop))]
@@ -152,7 +178,7 @@ impl<'a> Zone<'a> {
                     validation::record(validation::SPACING);
                     kani::cover!(delta == 172799, "one second short");
                 }
-                return Err(Error::Unsupported("closely spaced transitions"));
+                return Err(Error::Unsupported(Reason::TransitionSpacing));
             }
         }
         #[cfg(all(kani, occura_loop))]
@@ -249,6 +275,20 @@ impl<'a> Zone<'a> {
             before,
             after: i64::from(change.offset().seconds()),
         }))
+    }
+    /// The local reading at an instant, which can leave the civil range.
+    pub(super) fn reading(self, t: i64) -> Result<i64, Error> {
+        #[cfg(feature = "iana")]
+        if let Some(zone) = self.iana {
+            let stamp = jiff::Timestamp::from_second(Instant(t).unix_seconds())
+                .map_err(|_| Error::OutOfRange)?;
+            return Ok(t + i64::from(zone.zone.to_offset(stamp).seconds()));
+        }
+        let i = self.changes.partition_point(|c| c.at.0 <= t);
+        let offset = i
+            .checked_sub(1)
+            .map_or(self.initial, |i| self.changes[i].offset);
+        Ok(t + i64::from(offset))
     }
     pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
@@ -354,7 +394,8 @@ impl IanaZone {
         let (canonical, data) = jiff_tzdb::get(name)
             .filter(|(id, _)| *id == name)
             .ok_or(Error::MissingZone)?;
-        let zone = jiff::tz::TimeZone::tzif(canonical, data).map_err(|_| Error::Invalid("TZif"))?;
+        let zone =
+            jiff::tz::TimeZone::tzif(canonical, data).map_err(|_| Error::Invalid(Reason::Tzif))?;
         Ok(Self {
             name: canonical,
             zone,
@@ -438,7 +479,16 @@ fn counted_transition_image() {
     let lo: i64 = kani::any();
     let hi: i64 = kani::any();
     kani::assume(lo < hi);
-    let actual = relevant_hits(Some(zone), Policy { gap, overlap }, local, lo..hi);
+    let actual = relevant_hits(
+        Some(zone),
+        Policy {
+            gap,
+            overlap,
+            ..resolution::PRE_TRANSITION
+        },
+        local,
+        lo..hi,
+    );
     let a = i64::from(old);
     let b = i64::from(new);
     let start = at + a.min(b);
@@ -756,13 +806,13 @@ fn validated_offsets() {
         assert!(result.unwrap_err() == Error::InputLimit);
     } else if name.is_empty() || version.is_empty() {
         assert!(branch == IDENTITY);
-        assert!(result.unwrap_err() == Error::Invalid("zone identity"));
+        assert!(result.unwrap_err() == Error::Invalid(Reason::ZoneIdentity));
     } else {
         match branch {
-            OFFSET => assert!(result.unwrap_err() == Error::Unsupported("zone offset")),
-            ORDER => assert!(result.unwrap_err() == Error::Invalid("transition order")),
+            OFFSET => assert!(result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset)),
+            ORDER => assert!(result.unwrap_err() == Error::Invalid(Reason::TransitionOrder)),
             SPACING => {
-                assert!(result.unwrap_err() == Error::Unsupported("closely spaced transitions"))
+                assert!(result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing))
             }
             SUCCESS => {
                 let zone = result.unwrap();

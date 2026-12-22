@@ -36,9 +36,10 @@ Labels become instants exactly as RFC 5545 local times do. In UTC the
 label is the instant. In a zone, a label in a gap or overlap resolves by a
 [policy](engine.md): `Gap` ∈ {Skip, ShiftForward, ShiftBackward,
 Transition, Error} and `Overlap` ∈ {Earlier, Later, Both, Skip, Error}.
-Callers can override profile defaults. EventBridge requires an explicit
-policy in a zone. Distinct labels resolving to one instant produce one
-occurrence.
+Callers can override profile defaults. `Policy::sub_daily` is ignored,
+because an expression matches labels and has no steps. EventBridge
+requires an explicit policy in a zone. Distinct labels resolving to one
+instant produce one occurrence.
 
 Evaluation answers the same queries as RRULE plans: strict successor,
 membership, and pages over half-open UTC windows, with a work budget.

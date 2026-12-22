@@ -14,6 +14,7 @@ use occura::recurrence::temporal::{
 };
 use occura::recurrence::{
     Error, Gap, IanaZone, Instant, Limits, LocalDateTime, Next, Overlap, Policy as OccuraPolicy,
+    SubDaily,
 };
 use proptest::prelude::*;
 use reference as r;
@@ -186,6 +187,7 @@ fn production_policy(policy: Policy) -> Option<OccuraPolicy> {
             RefOverlap::Both => Overlap::Both,
             RefOverlap::Skip => Overlap::Skip,
         },
+        sub_daily: SubDaily::LocalLabels,
     })
 }
 

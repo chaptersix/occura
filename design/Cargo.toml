@@ -41,16 +41,16 @@ name = "proof_audit"
 path = "proof_audit.rs"
 
 [[test]]
-name = "anneal"
-path = "anneal.rs"
-
-[[test]]
 name = "kani"
 path = "kani.rs"
 
 [[test]]
 name = "reference"
 path = "reference.rs"
+
+[[test]]
+name = "cursor"
+path = "cursor.rs"
 
 [[bench]]
 name = "performance"
