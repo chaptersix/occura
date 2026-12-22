@@ -15,20 +15,40 @@
 
 ## Local commands
 
-Run at the repo root. The main crate has no property or fuzz dependencies.
+External tools and the checks that use them are declared in
+[mise.toml](../mise.toml). Install [mise](https://mise.jdx.dev) 2026.12.15
+or later, run `mise trust` once, and run a task from anywhere in the
+repository. mise installs the pinned tools that the task needs, and
+updates the stable Rust toolchain through rustup when it first installs it.
+
+| Task | What it runs |
+|---|---|
+| `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests and packaging |
+| `mise run sweeps` | The ignored long tests in release. Set `PROPTEST_CASES` for more cases |
+| `mise run bench` | Benchmark answers and allocation assertions |
+| `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
+| `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
+| `mise run msrv` | Builds with the minimum supported Rust |
+| `mise run no-std` | Builds for WebAssembly and Armv6-M |
+| `mise run verify` | All of the above, which is what CI runs |
+| `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
+| `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
+| `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+`mise tasks info TASK` prints the commands. They are plain cargo commands
+and run without mise if the tools are installed. The main crate has no
+property or fuzz dependencies. For one part of the design tests, name it:
 
 ```sh
-cargo test --locked --no-default-features
-cargo test --locked --all-features
-cargo test --locked --manifest-path design/Cargo.toml
 PROPTEST_CASES=4096 cargo test --locked --manifest-path design/Cargo.toml --test properties
 cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored
 ```
 
 The last command requires python-dateutil solely as a comparison target.
-It checks 105 UTC rules with 20 occurrences each. CI runs Rust properties
-with automatic shrinking and replay. To repeat an exploratory run, set
-PROPTEST_RNG_SEED to a fixed unsigned integer before invoking Cargo.
+mise does not manage it. The test checks 105 UTC rules with 20 occurrences
+each. CI runs Rust properties with automatic shrinking and replay. To repeat
+an exploratory run, set PROPTEST_RNG_SEED to a fixed unsigned integer before
+invoking Cargo.
 
 [enumeration.rs](../design/enumeration.rs) expands typed rules in small
 calendar periods using Chrono and ordinary vectors. It enumerates dates
@@ -48,6 +68,22 @@ policy pair and bound. Explicit dates also test rejection at compilation.
 These checks assume validated inputs, isolated transitions and a sufficient
 civil horizon. They do not cover arbitrary TZif data, query-specific error
 precedence or every combination of selectors.
+
+The elapsed_sub_daily_rules property covers `SubDaily::Elapsed`. The model
+walks real time from the resolved start, reads the fixture clock at each
+step and filters the reading. It compares pages, membership, successors and
+window minima on caller tables and bundled zones, over a gap and a fold in
+New York, London and Lord Howe. Work counts are checked by unit tests only.
+
+[cursor.rs](../design/cursor.rs) pages with `first_page` and `next_page`. The
+clock model lists each restart from which no later instant is lost, by
+resolving every earlier label. A generated daily rule next to a synthetic
+change must match the model's pages, and each cursor's restart must be on
+that list. A second property compares cursor pages, instant pages and one
+large page for bundled zones, seven frequencies and explicit dates, with
+each cursor saved and restored. Both default to a few hundred cases. Set
+PROPTEST_CASES for more. [Hand-written cases](../tests/cursor.rs) cover each
+kind of mismatch, damaged and forged text and exact work per page.
 
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
@@ -73,19 +109,11 @@ compares ISO week numbers over a full Gregorian cycle.
 
 ## Fuzzing
 
-```sh
-rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
-cargo install cargo-fuzz --version 0.13.2 --locked
-mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal
-cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
-cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
-cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
-cargo +nightly-2026-09-30 fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256
-```
-
-The first directory receives mutations. The second contains reviewed seeds.
+`mise run fuzz` runs every target with a bounded number of inputs. It
+installs the pinned nightly toolchain and cargo-fuzz. For each target,
+`fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
-structured target drives the same independent oracle as proptest, avoiding
+structured model target drives the same independent oracle as proptest, avoiding
 the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
 rest. For every accepted expression it checks that the source is kept,
@@ -96,8 +124,8 @@ from the bytes that remain, and checks
 accessors, successors, membership and pages against the public pieces, in
 UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
-replayed with `cargo +nightly-2026-09-30 fuzz run TARGET PATH` and minimized
-with `cargo +nightly-2026-09-30 fuzz tmin TARGET PATH`. Fuzzing samples
+replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
+with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
 inputs and does not establish correctness over the full domain.
 
 ## Extended audit
@@ -140,13 +168,8 @@ file, shrinking cases and fuzzing add no independent draws to this estimate.
 
 ## Zoned JavaScript comparison
 
-Use Node 24 with a temporary installation outside the Rust workspace.
-
-```sh
-oracle=$(mktemp -d)
-npm install --prefix "$oracle" --ignore-scripts --no-audit --no-fund rrule-temporal@2.3.2
-NODE_PATH="$oracle/node_modules" cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored
-```
+`mise run compare-js` runs this comparison with Node 24.22.3 and
+rrule-temporal 2.3.2, installed under `design/target`. CI does not run it.
 
 The 21 cases compare 12 instants each in New York, London and Lord Howe.
 With Node 24.22.3 (tzdata 2026e) and Occura (2026f), all matched with
@@ -269,11 +292,27 @@ are pinned per zone and class.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test temporal_server
-(cd design/comparisons/temporal && GOTOOLCHAIN=go1.27.5 go run .)
+mise run record-temporal
 ```
 
-The second command regenerates the recorded files. It needs Go and the
-server module, and is not run in CI.
+The second command regenerates the recorded files with Go 1.27.5 and the
+server module. CI does not run it. The files must come out unchanged.
+
+## Shared test kit
+
+[kit.rs](../design/kit.rs) holds what the format targets have in common:
+real offset changes read from jiff, pages through `between` and `resume`,
+walks over `next`, membership at the instants where it tends to go wrong,
+and the comparison with recorded upstream results. The models do not use
+it, because it calls Occura.
+
+## Format gate
+
+[formats.rs](../design/formats.rs) checks [formats.toml](../design/formats.toml),
+which lists the evidence behind each format, and prints one line for each
+missing piece. Its own tests break every requirement in turn and compare
+the message. It checks that artifacts exist and are wired in. It cannot
+judge whether they are any good.
 
 Not covered: work counts and `BudgetExceeded` thresholds, the error
 policies, random invalid calendars and intervals, zones beyond those eight, and windows

@@ -16,6 +16,9 @@ impl BTreeSet<i64> {
             .chain(&self.second)
             .filter(move |t| r.contains(t))
     }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &i64> {
+        self.first.iter().chain(&self.second)
+    }
     pub fn first(&self) -> Option<&i64> {
         self.first.as_ref()
     }

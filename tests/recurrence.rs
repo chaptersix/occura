@@ -60,8 +60,8 @@ fn instants() {
 
 #[test]
 fn utc_adapter_diagnostics() {
-    let syntax = Error::Invalid("expected YYYYMMDDTHHMMSS");
-    let basis = Error::Unsupported("expected UTC");
+    let syntax = Error::Invalid(Reason::DateTimeSyntax);
+    let basis = Error::Unsupported(Reason::ExpectedUtc);
     for n in [0, 1, 14, 16, 17, 255, 65_536] {
         let body = "0".repeat(n);
         assert_eq!(body.parse::<Instant>(), Err(basis.clone()));
@@ -75,8 +75,8 @@ fn utc_adapter_diagnostics() {
     for (text, err) in [
         ("20000229t235960Ｚ", basis),
         ("20000229t2359éz", syntax),
-        ("19000229T235960z", Error::Unsupported("leap second")),
-        ("19000229T235959Z", Error::Invalid("date or time")),
+        ("19000229T235960z", Error::Unsupported(Reason::LeapSecond)),
+        ("19000229T235959Z", Error::Invalid(Reason::DateOrTime)),
     ] {
         assert_eq!(text.parse::<Instant>(), Err(err), "{text}");
     }
@@ -439,6 +439,7 @@ fn a_future_gap_must_not_hide_an_earlier_hit() {
     let policy = Policy {
         gap: Gap::Error,
         overlap: Overlap::Earlier,
+        ..PRE_TRANSITION
     };
     let plan = schedule.compile_in(ny.as_zone(), policy).unwrap();
     let before = t("20240309T070000Z");
@@ -496,6 +497,7 @@ fn plain_grid_matches_explicit_clock_through_zone_transitions() {
                 Policy {
                     gap: Gap::Error,
                     overlap: Overlap::Error,
+                    ..PRE_TRANSITION
                 },
             ] {
                 let a = direct.compile_in(zone.as_zone(), policy).unwrap();
@@ -684,5 +686,442 @@ fn counted_zone_skip_matches_generic_at_every_debit() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn fragment_reasons_name_the_problem() {
+    let start = "DTSTART:20240105T090000Z\n";
+    // The property name decides before its value or parameters are read.
+    for line in [
+        "SUMMARY:x",
+        "EXRULE:FREQ=DAILY;COUNT=3",
+        "BEGIN:VEVENT",
+        "FOO:20240105T090000Z",
+        "FOO;X=\"a:b\":20240105T090000Z",
+    ] {
+        for text in [line.to_string(), format!("{start}{line}")] {
+            assert_eq!(
+                Schedule::parse(&text).unwrap_err(),
+                Error::Unsupported(Reason::Property),
+                "{text}"
+            );
+        }
+    }
+    for (line, error) in [
+        (":x", Error::Invalid(Reason::ContentLine)),
+        ("RRULE", Error::Invalid(Reason::ContentLine)),
+        (
+            "RRULE;X=1:FREQ=DAILY",
+            Error::Unsupported(Reason::Parameter),
+        ),
+        (
+            "RRULE:FREQ=DAILY;COUNT=2 ",
+            Error::Invalid(Reason::RuleWhitespace),
+        ),
+        (
+            "RRULE:FREQ=DAILY; COUNT=2",
+            Error::Unsupported(Reason::RulePart),
+        ),
+        ("RRULE:FREQ=DAILY;BYDAY=TU", Error::Unsynchronized),
+        (
+            "RDATE;VALUE=PERIOD:20240105T090000Z/PT1H",
+            Error::Unsupported(Reason::ValueType),
+        ),
+        (
+            "RRULE:FREQ=DAILY\nRRULE:FREQ=DAILY",
+            Error::Unsupported(Reason::MultipleRules),
+        ),
+    ] {
+        assert_eq!(
+            Schedule::parse(&format!("{start}{line}")).unwrap_err(),
+            error,
+            "{line}"
+        );
+    }
+    let rule = RRule::parse("FREQ=DAILY;BYDAY=TU").unwrap();
+    assert_eq!(
+        Schedule::from_rule(t("20240105T090000Z"), rule).unwrap_err(),
+        Error::Unsynchronized
+    );
+    assert_eq!(
+        Error::Invalid(Reason::RuleWhitespace).to_string(),
+        "invalid: whitespace in RECUR"
+    );
+}
+
+#[test]
+fn fragment_layout() {
+    // Only the empty string is the empty set.
+    assert_eq!(Schedule::parse("").unwrap().source(), "");
+    for blank in ["\n", "\r\n\r\n"] {
+        assert_eq!(
+            Schedule::parse(blank).unwrap_err(),
+            Error::Invalid(Reason::MissingStart)
+        );
+    }
+    let zoned = |name: &str| Basis::Zoned(name.into());
+    for (text, basis) in [
+        ("DTSTART:20240105T0900\n 00Z", Basis::Utc),
+        ("DTSTART:20240105T0900\n\t00Z\n\n", Basis::Utc),
+        ("\r\n\nDTSTART:20240105T0900\r\n\t00Z", Basis::Utc),
+        (
+            "DTSTART;TZID=\"America/New_York\":20240105T090000",
+            zoned("America/New_York"),
+        ),
+        (
+            "DTSTART;TZID=\"a:b;c,d e\";VALUE=DATE-TIME:20240105T090000\nRDATE;TZID=\"a:b;c,d e\":20240106T090000",
+            zoned("a:b;c,d e"),
+        ),
+        // Quoting does not change the identity.
+        (
+            "DTSTART;TZID=\"Test\":20240105T090000\nEXDATE;TZID=Test:20240105T090000",
+            zoned("Test"),
+        ),
+    ] {
+        let s = Schedule::parse(text).unwrap();
+        assert_eq!((s.basis(), s.source()), (&basis, text));
+    }
+    for (header, error) in [
+        ("TZID=\"\"", Error::Invalid(Reason::EmptyParameter)),
+        ("TZID=\"Test", Error::Invalid(Reason::ContentLine)),
+        ("TZID=Te\"st\"", Error::Invalid(Reason::ParameterQuotes)),
+        ("TZID=\"Te\"s\"t\"", Error::Invalid(Reason::ParameterQuotes)),
+        ("VALUE=\"DATE\"", Error::Unsupported(Reason::ValueType)),
+    ] {
+        let text = format!("DTSTART;{header}:20240105T090000");
+        assert_eq!(Schedule::parse(&text).unwrap_err(), error, "{text}");
+    }
+    // One fold removes one line break and one blank. Removing it must not
+    // create another fold.
+    assert!(Schedule::parse("DTSTART:20240105T0900\r\n\r\n \t00Z").is_err());
+}
+
+#[test]
+fn sub_daily_labels_merge_or_vanish_at_dst_changes() {
+    let changes = [
+        Transition {
+            at: t("20240310T070000Z"),
+            offset: -4 * 3600,
+        },
+        Transition {
+            at: t("20241103T060000Z"),
+            offset: -5 * 3600,
+        },
+    ];
+    #[cfg_attr(not(feature = "iana"), allow(unused_mut))]
+    let mut zones = vec![Zone::new("America/New_York", "table", -5 * 3600, &changes).unwrap()];
+    #[cfg(feature = "iana")]
+    let iana = IanaZone::load("America/New_York").unwrap();
+    #[cfg(feature = "iana")]
+    zones.push(iana.as_zone());
+    for (source, end, expected) in [
+        (
+            "DTSTART;TZID=America/New_York:20240310T010000\nRRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6",
+            "20240311T000000Z",
+            ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z"],
+        ),
+        (
+            "DTSTART;TZID=America/New_York:20241102T230000\nRRULE:FREQ=HOURLY",
+            "20241103T080000Z",
+            ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T070000Z"],
+        ),
+    ] {
+        let schedule = Schedule::parse(source).unwrap();
+        for zone in &zones {
+            let plan = schedule.compile_in(*zone, PRE_TRANSITION).unwrap();
+            let page = plan
+                .between(t("20240310T000000Z")..t(end), Limits::default())
+                .unwrap();
+            assert_eq!(page.items, expected.map(t), "{source}");
+            assert_eq!(page.more, None);
+        }
+    }
+}
+
+fn new_york_2024() -> [Transition; 2] {
+    [("20240310T070000Z", -4), ("20241103T060000Z", -5)].map(|(at, hours)| Transition {
+        at: t(at),
+        offset: hours * 3600,
+    })
+}
+
+fn new_york(rule: &str) -> Schedule {
+    Schedule::parse(&format!("DTSTART;TZID=America/New_York:{rule}")).unwrap()
+}
+
+/// Run a check against the caller table and, if enabled, the IANA zone.
+fn in_new_york(check: impl Fn(Zone<'_>)) {
+    let changes = new_york_2024();
+    check(Zone::new("America/New_York", "table", -5 * 3600, &changes).unwrap());
+    #[cfg(feature = "iana")]
+    check(IanaZone::load("America/New_York").unwrap().as_zone());
+}
+
+#[test]
+fn elapsed_sub_daily_rules_keep_every_instant() {
+    for (source, expected) in [
+        (
+            "20240310T010000\nRRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6",
+            "0310T06 0310T0630 0310T07 0310T0730 0310T08 0310T0830",
+        ),
+        (
+            "20241102T230000\nRRULE:FREQ=HOURLY;COUNT=5",
+            "1103T03 1103T04 1103T05 1103T06 1103T07",
+        ),
+        (
+            "20241102T230000\nRRULE:FREQ=HOURLY;UNTIL=20241103T070000Z",
+            "1103T03 1103T04 1103T05 1103T06 1103T07",
+        ),
+        // The start may be a label the change skips or repeats.
+        ("20240310T023000\nRRULE:FREQ=HOURLY;COUNT=2", "0310T0730 0310T0830"),
+        ("20241103T013000\nRRULE:FREQ=HOURLY;COUNT=2", "1103T0530 1103T0630"),
+        // BY parts test the reading at each instant.
+        ("20241103T010000\nRRULE:FREQ=HOURLY;BYHOUR=1;COUNT=3", "1103T05 1103T06 1104T06"),
+        (
+            "20240309T020000\nRRULE:FREQ=HOURLY;BYHOUR=2,3;BYSETPOS=-1;COUNT=4",
+            "0309T07 0309T08 0310T07 0311T06",
+        ),
+        // The reading at the start is 03:30, so the start is not selected.
+        ("20240310T023000\nRRULE:FREQ=HOURLY;BYHOUR=2;COUNT=1", "0311T0630"),
+        // Explicit dates resolve as before.
+        (
+            "20241103T000000\nRRULE:FREQ=HOURLY;COUNT=4\nRDATE;TZID=America/New_York:20241103T013000\nEXDATE;TZID=America/New_York:20241103T010000",
+            "1103T04 1103T0530 1103T06 1103T07",
+        ),
+    ] {
+        let expected: Vec<_> = expected
+            .split(' ')
+            .map(|s| t(&format!("2024{s:0<11}Z")))
+            .collect();
+        let schedule = new_york(source);
+        in_new_york(|zone| {
+            let plan = schedule.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+            let window = t("20240101T000000Z")..t("20250101T000000Z");
+            let page = plan.between(window.clone(), Limits::default()).unwrap();
+            assert_eq!((page.items, page.more), (expected.clone(), None), "{source}");
+            let mut cursor = window.start;
+            for (i, &x) in expected.iter().enumerate() {
+                assert_eq!(plan.next(cursor, 1000), Ok(Next::At(x)), "{source}");
+                assert_eq!(plan.matches(x, 1000), Ok(true), "{source}");
+                let one = Limits { items: 1, work: 1000 };
+                let page = plan.resume(window.clone(), cursor, one).unwrap();
+                let more = (i + 1 < expected.len()).then_some(x);
+                assert_eq!((page.items, page.more), (vec![x], more), "{source}");
+                cursor = x;
+            }
+            assert_eq!(plan.next(cursor, 1000), Ok(Next::Exhausted), "{source}");
+            assert_eq!(plan.matches(t("20241103T064500Z"), 1000), Ok(false));
+            let context = Context::new(zone, Profile::Rfc5545V1).with_sub_daily(SubDaily::Elapsed);
+            assert_eq!(context.policy(), PRE_TRANSITION.elapsed());
+            assert_eq!(context.window(&schedule, window.clone()).unwrap().items, expected);
+            let set = RecurrenceSet::new().include(&plan);
+            assert_eq!(set.between(window, Limits::default()).unwrap().items, expected);
+        });
+    }
+}
+
+#[test]
+fn elapsed_steps_stay_even_across_both_changes() {
+    let schedule = new_york("20240101T000000\nRRULE:FREQ=HOURLY;INTERVAL=2");
+    in_new_york(|zone| {
+        let plan = schedule.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+        let limits = Limits {
+            items: 5000,
+            work: 5000,
+        };
+        let page = plan
+            .between(t("20240101T000000Z")..t("20250101T000000Z"), limits)
+            .unwrap();
+        assert_eq!(page.items.len(), (366 * 24 - 5usize).div_ceil(2));
+        assert!(page
+            .items
+            .windows(2)
+            .all(|w| w[1].unix_seconds() - w[0].unix_seconds() == 7200));
+    });
+}
+
+#[test]
+fn literal_clock_keeps_every_instant_but_counts_labels() {
+    for (source, count, end) in [
+        (
+            "20240310T010000\nRRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6",
+            6,
+            "20240310T083000Z",
+        ),
+        (
+            "20241102T230000\nRRULE:FREQ=HOURLY;COUNT=5",
+            6,
+            "20241103T080000Z",
+        ),
+    ] {
+        let schedule = new_york(source);
+        in_new_york(|zone| {
+            let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+            let page = plan
+                .between(
+                    t("20240101T000000Z")..t("20250101T000000Z"),
+                    Limits::default(),
+                )
+                .unwrap();
+            assert_eq!(page.items.len(), count);
+            assert_eq!(page.items.last(), Some(&t(end)));
+        });
+    }
+}
+
+#[test]
+fn elapsed_mode_refuses_undefined_combinations() {
+    let finer = Error::Unsupported(Reason::ElapsedSelector);
+    let instant = Error::Unsupported(Reason::ElapsedInstant);
+    let elapsed = PRE_TRANSITION.elapsed();
+    let literal = LITERAL_CLOCK.elapsed();
+    in_new_york(|zone| {
+        for (source, policy, error) in [
+            (
+                "20240309T010000\nRRULE:FREQ=HOURLY;BYMINUTE=0,30",
+                elapsed,
+                &finer,
+            ),
+            (
+                "20240309T010000\nRRULE:FREQ=HOURLY;BYSECOND=0",
+                elapsed,
+                &finer,
+            ),
+            (
+                "20240309T010000\nRRULE:FREQ=MINUTELY;BYSECOND=0,30",
+                elapsed,
+                &finer,
+            ),
+            // LITERAL_CLOCK gives these starts no instant and two instants.
+            ("20240310T023000\nRRULE:FREQ=HOURLY", literal, &instant),
+            ("20241103T013000\nRRULE:FREQ=HOURLY", literal, &instant),
+        ] {
+            let schedule = new_york(source);
+            assert_eq!(
+                schedule.compile_in(zone, policy).unwrap_err(),
+                *error,
+                "{source}"
+            );
+        }
+        for source in [
+            "20240309T010000\nRRULE:FREQ=SECONDLY;INTERVAL=1800;BYMINUTE=0,30;BYSECOND=0",
+            "20240309T010000\nRRULE:FREQ=MINUTELY;INTERVAL=30;BYMINUTE=0,30",
+            "20240309T010000\nRRULE:FREQ=HOURLY",
+        ] {
+            assert!(
+                new_york(source).compile_in(zone, literal).is_ok(),
+                "{source}"
+            );
+        }
+        // Slower rules keep their labels, including finer BY parts.
+        let daily = new_york("20240309T023000\nRRULE:FREQ=DAILY;BYMINUTE=0,30;COUNT=6");
+        let all = |policy| {
+            let plan = daily.compile_in(zone, policy).unwrap();
+            plan.between(
+                t("20240101T000000Z")..t("20250101T000000Z"),
+                Limits::default(),
+            )
+        };
+        assert_eq!(all(elapsed), all(PRE_TRANSITION));
+        assert_eq!(all(literal), all(LITERAL_CLOCK));
+    });
+}
+
+#[test]
+fn elapsed_floating_until_is_an_instant() {
+    // 01:30 names 05:30 UTC here, so the repeated hour is past the bound.
+    let schedule = |until| {
+        let text =
+            format!("DTSTART:20241103T000000\nRRULE:FREQ=MINUTELY;INTERVAL=30;UNTIL={until}");
+        Schedule::parse(&text).unwrap()
+    };
+    let bounded = schedule("20241103T013000");
+    let gap = Schedule::parse("DTSTART:20240310T010000\nRRULE:FREQ=HOURLY;UNTIL=20240310T023000");
+    let gap = gap.unwrap();
+    in_new_york(|zone| {
+        let plan = bounded.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+        let last = t("20241103T053000Z");
+        assert_eq!(plan.matches(last, 10), Ok(true));
+        assert_eq!(plan.next(last, 10), Ok(Next::Exhausted));
+        let plan = gap.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+        assert_eq!(
+            plan.next(t("20240310T060000Z"), 10),
+            Ok(Next::At(t("20240310T070000Z")))
+        );
+        assert_eq!(plan.next(t("20240310T070000Z"), 10), Ok(Next::Exhausted));
+        for schedule in [&bounded, &gap] {
+            assert_eq!(
+                schedule
+                    .compile_in(zone, LITERAL_CLOCK.elapsed())
+                    .unwrap_err(),
+                Error::Unsupported(Reason::ElapsedInstant)
+            );
+        }
+    });
+}
+
+#[test]
+fn elapsed_queries_stay_within_the_work_budget() {
+    let after = t("20340101T000000Z");
+    let far = t("90000101T000000Z");
+    let elapsed = PRE_TRANSITION.elapsed();
+    in_new_york(|zone| {
+        // A plain rule computes its rank, also with COUNT and a late page.
+        for rule in [
+            "SECONDLY",
+            "SECONDLY;COUNT=2147483647",
+            "HOURLY;COUNT=99999999",
+        ] {
+            let schedule = new_york(&format!("20240310T010000\nRRULE:FREQ={rule}"));
+            let plan = schedule.compile_in(zone, elapsed).unwrap();
+            assert_eq!(plan.next(after, 0), Err(Error::BudgetExceeded));
+            assert!(matches!(plan.next(after, 1), Ok(Next::At(_))));
+            let page = plan
+                .between(after..far, Limits { items: 3, work: 4 })
+                .unwrap();
+            assert_eq!(page.items.len(), 3);
+            assert!(page.more.is_some());
+        }
+        // Filtered rules charge every step they inspect.
+        let schedule = new_york("20240310T010000\nRRULE:FREQ=SECONDLY;BYMONTH=3");
+        let plan = schedule.compile_in(zone, elapsed).unwrap();
+        assert_eq!(
+            plan.next(t("20240501T000000Z"), 100_000),
+            Err(Error::BudgetExceeded)
+        );
+        assert_eq!(plan.matches(t("20250301T120000Z"), 1), Ok(true));
+        // The ninth 01:00 is 191 hours after the first.
+        let schedule = new_york("20240310T010000\nRRULE:FREQ=HOURLY;BYHOUR=1;COUNT=9");
+        let plan = schedule.compile_in(zone, elapsed).unwrap();
+        assert_eq!(plan.next(far, 192), Ok(Next::Exhausted));
+        assert_eq!(plan.next(far, 191), Err(Error::BudgetExceeded));
+    });
+}
+
+#[test]
+fn cron_ignores_the_sub_daily_mode() {
+    use occura::recurrence::cron::{Cron, Dialect};
+    let cron = Cron::parse(Dialect::Vixie, "*/30 * * * *").unwrap();
+    in_new_york(|zone| {
+        let window = t("20241103T040000Z")..t("20241103T080000Z");
+        let all = |policy| {
+            let plan = cron.compile_in(zone, Some(policy)).unwrap();
+            plan.between(window.clone(), Limits::default()).unwrap()
+        };
+        assert_eq!(all(PRE_TRANSITION.elapsed()), all(PRE_TRANSITION));
+        assert_eq!(all(LITERAL_CLOCK.elapsed()), all(LITERAL_CLOCK));
+    });
+}
+
+#[test]
+fn a_plan_reports_its_zone_snapshot() {
+    let utc = Schedule::parse("DTSTART:20250101T000000Z").unwrap();
+    assert_eq!(utc.compile().unwrap().snapshot(), None);
+    let local = Schedule::parse("DTSTART;TZID=Test:20250101T000000").unwrap();
+    for version in ["v1", "v2"] {
+        let zone = Zone::new("Test", version, 0, &[]).unwrap();
+        let plan = local.compile_in(zone, PRE_TRANSITION).unwrap();
+        assert_eq!(plan.snapshot(), Some(version));
     }
 }

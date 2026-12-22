@@ -1,6 +1,6 @@
 use super::{
-    calendar::{jan, Date},
-    Error, Instant,
+    calendar::{date, jan, Date},
+    Error, Instant, Reason,
 };
 use crate::days_in_month;
 use alloc::{string::String, vec::Vec};
@@ -90,7 +90,7 @@ fn positive(raw: &str) -> Result<u32, Error> {
 }
 
 fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
-    positive_scan(raw).ok_or(Error::Invalid("positive integer"))
+    positive_scan(raw).ok_or(Error::Invalid(Reason::PositiveInteger))
 }
 
 fn positive_scan(raw: &[u8]) -> Option<u32> {
@@ -143,22 +143,22 @@ fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
         raw
     };
     if digits.len() > 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(Error::Invalid("selector syntax"));
+        return Err(Error::Invalid(Reason::SelectorSyntax));
     }
     raw.parse::<i8>()
         .ok()
         .filter(|&n| n != 0 && n >= -max && n <= max)
-        .ok_or(Error::Invalid("selector range"))
+        .ok_or(Error::Invalid(Reason::SelectorRange))
 }
 fn weekday(s: &str) -> Result<(i8, i8), Error> {
     if s.len() < 2 {
-        return Err(Error::Invalid("weekday"));
+        return Err(Error::Invalid(Reason::Weekday));
     }
     let (n, w) = s.split_at(s.len() - 2);
     let i = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
         .iter()
         .position(|&d| d == w)
-        .ok_or(Error::Invalid("weekday"))?;
+        .ok_or(Error::Invalid(Reason::Weekday))?;
     Ok((
         if n.is_empty() {
             0
@@ -179,14 +179,24 @@ fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
         return Err(Error::InputLimit);
     }
     if !text.is_ascii() {
-        return Err(Error::Invalid("non-ASCII RECUR"));
+        return Err(Error::Invalid(Reason::NonAsciiRule));
     }
+    let parts = decode(text, date);
+    // No part may contain whitespace. Name it instead of the part it spoils.
+    if matches!(parts, Err(Error::Invalid(_))) && text.contains(|c: char| c.is_ascii_whitespace()) {
+        return Err(Error::Invalid(Reason::RuleWhitespace));
+    }
+    parts
+}
+fn decode(text: &str, date: bool) -> Result<Vec<Part>, Error> {
     let upper = text.to_ascii_uppercase();
     let mut parts = Vec::new();
     for token in upper.split(';') {
-        let (name, v) = token.split_once('=').ok_or(Error::Invalid("rule part"))?;
+        let (name, v) = token
+            .split_once('=')
+            .ok_or(Error::Invalid(Reason::RulePart))?;
         if v.is_empty() || name.is_empty() {
-            return Err(Error::Invalid("empty part"));
+            return Err(Error::Invalid(Reason::EmptyRulePart));
         }
         let p = match name {
             "FREQ" => Part::Frequency(match v {
@@ -197,7 +207,7 @@ fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
                 "SECONDLY" => Secondly,
                 "MINUTELY" => Minutely,
                 "HOURLY" => Hourly,
-                _ => return Err(Error::Invalid("frequency")),
+                _ => return Err(Error::Invalid(Reason::Frequency)),
             }),
             "INTERVAL" => Part::Interval(positive(v)?),
             "COUNT" => Part::Count(positive(v)?),
@@ -212,14 +222,14 @@ fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
             "BYYEARDAY" => Part::YearDays(list(v, ordinal)?),
             "BYSETPOS" => Part::Positions(list(v, ordinal)?),
             "WKST" if v.len() == 2 => Part::WeekStart(weekday(v)?.1),
-            "WKST" => return Err(Error::Invalid("week start")),
-            _ => return Err(Error::Unsupported("rule part")),
+            "WKST" => return Err(Error::Invalid(Reason::WeekStart)),
+            _ => return Err(Error::Unsupported(Reason::RulePart)),
         };
         if parts
             .iter()
             .any(|prev| core::mem::discriminant(prev) == core::mem::discriminant(&p))
         {
-            return Err(Error::Invalid("duplicate part"));
+            return Err(Error::Invalid(Reason::DuplicateRulePart));
         }
         parts.push(p);
     }
@@ -243,7 +253,7 @@ impl RRule {
                     None
                 }
             })
-            .ok_or(Error::Invalid("missing FREQ"))?;
+            .ok_or(Error::Invalid(Reason::MissingFrequency))?;
         let mut r = Self {
             original: text.into(),
             date_clocks_ignored: false,
@@ -281,24 +291,24 @@ impl RRule {
             }
         }
         if r.until.is_some() && r.count.is_some() {
-            return Err(Error::Invalid("COUNT with UNTIL"));
+            return Err(Error::Invalid(Reason::CountWithUntil));
         }
         if freq == Weekly && !r.days.is_empty() {
-            return Err(Error::Invalid("weekly BYMONTHDAY"));
+            return Err(Error::Invalid(Reason::WeeklyMonthDay));
         }
         if (!matches!(freq, Monthly | Yearly) || !r.weeks.is_empty())
             && r.weekdays.iter().any(|(n, _)| *n != 0)
         {
-            return Err(Error::Invalid("ordinal BYDAY"));
+            return Err(Error::Invalid(Reason::OrdinalWeekday));
         }
         if freq != Yearly && !r.weeks.is_empty() {
-            return Err(Error::Invalid("BYWEEKNO requires YEARLY"));
+            return Err(Error::Invalid(Reason::WeekNumberFrequency));
         }
         if matches!(freq, Daily | Weekly | Monthly) && !r.year_days.is_empty() {
-            return Err(Error::Invalid("BYYEARDAY frequency"));
+            return Err(Error::Invalid(Reason::YearDayFrequency));
         }
         if !r.positions.is_empty() && r.plain() {
-            return Err(Error::Invalid("BYSETPOS requires another BY part"));
+            return Err(Error::Invalid(Reason::PositionAlone));
         }
         Ok(r)
     }
@@ -366,6 +376,16 @@ impl RRule {
         [0, (left / 7 + 1) as i8, -((right / 7 + 1) as i8)]
             .iter()
             .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
+    }
+    /// Whether one reading passes every BY part, for a rule whose BY parts
+    /// only filter. BYSETPOS is not considered.
+    pub(super) fn admits(&self, day: i64, second: i64) -> bool {
+        let date = date(day);
+        let clock = |values: &[u8], n: i64| values.is_empty() || values.contains(&(n as u8));
+        self.selects(date, date)
+            && clock(&self.hours, second / 3600)
+            && clock(&self.minutes, second / 60 % 60)
+            && clock(&self.seconds, second % 60)
     }
     pub(super) fn week(&self, d: i64) -> i64 {
         week_start(self.wkst, d)
@@ -449,12 +469,12 @@ fn week_numbers(wkst: i8, civil_year: i32, day: i64) -> (i8, i8) {
 fn ordinal(s: &str) -> Result<i16, Error> {
     let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
     if digits.len() > 3 || !digits.bytes().all(|c| c.is_ascii_digit()) {
-        return Err(Error::Invalid("ordinal syntax"));
+        return Err(Error::Invalid(Reason::OrdinalSyntax));
     }
     s.parse()
         .ok()
         .filter(|n| *n != 0 && (-366..=366).contains(n))
-        .ok_or(Error::Invalid("ordinal range"))
+        .ok_or(Error::Invalid(Reason::OrdinalRange))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -476,17 +496,17 @@ fn clock_status(n: u8, max: u8) -> ClockStatus {
 
 fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
     let (a, b) = match *s.as_bytes() {
-        [] => return Err(Error::Invalid("clock selector range")),
+        [] => return Err(Error::Invalid(Reason::ClockRange)),
         [b] => (b'0', b),
         [a, b] => (a, b),
-        _ => return Err(Error::Invalid("clock selector syntax")),
+        _ => return Err(Error::Invalid(Reason::ClockSyntax)),
     };
-    let n = super::calendar::decimal_pair(a, b).ok_or(Error::Invalid("clock selector syntax"))?;
+    let n = super::calendar::decimal_pair(a, b).ok_or(Error::Invalid(Reason::ClockSyntax))?;
     match clock_status(n, max) {
         ClockStatus::Valid => Ok(n),
-        ClockStatus::OutOfRange => Err(Error::Invalid("clock selector range")),
+        ClockStatus::OutOfRange => Err(Error::Invalid(Reason::ClockRange)),
         ClockStatus::LeapSecond if date => Ok(n),
-        ClockStatus::LeapSecond => Err(Error::Unsupported("leap second")),
+        ClockStatus::LeapSecond => Err(Error::Unsupported(Reason::LeapSecond)),
     }
 }
 
@@ -520,15 +540,15 @@ impl RRule {
                 (Basis::Utc, Until::Utc(t)) => Some(t.0),
                 (Basis::Zoned(_), Until::Utc(_)) => None,
                 (Basis::Floating, Until::Floating(t)) | (Basis::Date, Until::Date(t)) => Some(t),
-                _ => return Err(Error::Invalid("UNTIL type does not match DTSTART")),
+                _ => return Err(Error::Invalid(Reason::UntilType)),
             };
             if end.is_some_and(|t| t < start) {
-                return Err(Error::Invalid("UNTIL before DTSTART"));
+                return Err(Error::Invalid(Reason::UntilBeforeStart));
             }
         }
         if matches!(basis, Basis::Date) {
             if matches!(self.freq, Secondly | Minutely | Hourly) {
-                return Err(Error::Unsupported("subdaily DATE"));
+                return Err(Error::Unsupported(Reason::SubdailyDate));
             }
             // RFC 5545 section 3.3.10 requires readers to ignore these.
             self.date_clocks_ignored =
@@ -537,7 +557,7 @@ impl RRule {
             self.minutes = Default::default();
             self.seconds = Default::default();
             if !self.positions.is_empty() && self.plain() {
-                return Err(Error::Invalid("BYSETPOS without date selector"));
+                return Err(Error::Invalid(Reason::PositionWithoutDate));
             }
         }
         Ok(())
@@ -563,18 +583,18 @@ fn clock_item() {
     let result = clock(chars[..len].as_str(), max, date);
     let digit = |b: u8| (48..=57).contains(&b);
     if len == 0 {
-        assert_eq!(result, Err(Error::Invalid("clock selector range")));
+        assert_eq!(result, Err(Error::Invalid(Reason::ClockRange)));
     } else if len > 2 || !digit(bytes[0]) || (len == 2 && !digit(bytes[1])) {
-        assert_eq!(result, Err(Error::Invalid("clock selector syntax")));
+        assert_eq!(result, Err(Error::Invalid(Reason::ClockSyntax)));
     } else {
         let mut n = bytes[0] - 48;
         if len == 2 {
             n = 10 * n + (bytes[1] - 48);
         }
         if n > max {
-            assert_eq!(result, Err(Error::Invalid("clock selector range")));
+            assert_eq!(result, Err(Error::Invalid(Reason::ClockRange)));
         } else if n == 60 && !date {
-            assert_eq!(result, Err(Error::Unsupported("leap second")));
+            assert_eq!(result, Err(Error::Unsupported(Reason::LeapSecond)));
         } else {
             assert_eq!(result, Ok(n));
         }
@@ -635,7 +655,7 @@ fn positive_result() {
     let len: usize = kani::any();
     kani::assume(len <= bytes.len());
     match positive(chars[..len].as_str()) {
-        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+        Err(e) => assert_eq!(e, Error::Invalid(Reason::PositiveInteger)),
         Ok(n) => {
             let mut acc = 0u32;
             for &b in &bytes[..len] {
@@ -693,7 +713,7 @@ fn numeric_loop() {
     let result = positive_bytes(raw);
     match result {
         Ok(n) => assert!((1..=2_147_483_647).contains(&n)),
-        Err(e) => assert_eq!(e, Error::Invalid("positive integer")),
+        Err(e) => assert_eq!(e, Error::Invalid(Reason::PositiveInteger)),
     }
 }
 
@@ -713,7 +733,7 @@ fn reference_digit(value: u64, byte: u8) -> Option<u64> {
     }
 }
 
-// Shared by the Kani reference and the Anneal capture.
+// Shared by the Kani reference.
 #[cfg(occura_loop)]
 fn reference_fits(value: u64, d: u64) -> bool {
     value < 214_748_364 || (value == 214_748_364 && d <= 7)
@@ -1414,10 +1434,7 @@ fn yearly_field_assembly() {
                 fields.remove(slot);
                 let parsed = RRule::parse(&text);
                 if has(10) && !(2..10).any(has) {
-                    assert_eq!(
-                        parsed.unwrap_err(),
-                        Error::Invalid("BYSETPOS requires another BY part")
-                    );
+                    assert_eq!(parsed.unwrap_err(), Error::Invalid(Reason::PositionAlone));
                     continue;
                 }
                 let r = parsed.unwrap();

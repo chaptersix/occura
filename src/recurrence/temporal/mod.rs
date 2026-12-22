@@ -50,7 +50,9 @@ mod tests;
 use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::{Cron, CronPlan, TemporalCron};
-use super::{Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Zone, LITERAL_CLOCK};
+use super::{
+    Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
+};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::hash::{Hash, Hasher};
@@ -104,12 +106,13 @@ impl Range {
     fn values(self, field: Field) -> Result<impl Iterator<Item = i32>, Error> {
         let allowed = field.values();
         if !allowed.contains(&self.start) {
-            return Err(Error::Invalid("range start"));
+            return Err(Error::Invalid(Reason::TemporalRangeStart));
         }
         if self.end != 0 && !(self.start..=*allowed.end()).contains(&self.end) {
-            return Err(Error::Invalid("range end"));
+            return Err(Error::Invalid(Reason::TemporalRangeEnd));
         }
-        let step = usize::try_from(self.step).map_err(|_| Error::Invalid("range step"))?;
+        let step =
+            usize::try_from(self.step).map_err(|_| Error::Invalid(Reason::TemporalRangeStep))?;
         Ok((self.start..=self.end.max(self.start)).step_by(step.max(1)))
     }
 }
@@ -238,7 +241,7 @@ impl Calendar {
     /// `Invalid` for a comment longer than 200 bytes.
     pub fn with_comment(mut self, comment: &str) -> Result<Self, Error> {
         if comment.len() > MAX_COMMENT {
-            return Err(Error::Invalid("comment too long"));
+            return Err(Error::Invalid(Reason::TemporalComment));
         }
         self.comment = comment.into();
         Ok(self)
@@ -291,10 +294,10 @@ impl Interval {
     /// period longer than the time axis, years 0001 through 9999.
     pub fn new(every: u64, phase: u64) -> Result<Self, Error> {
         if every == 0 {
-            return Err(Error::Invalid("zero interval"));
+            return Err(Error::Invalid(Reason::TemporalZeroInterval));
         }
         if phase >= every {
-            return Err(Error::Invalid("interval phase"));
+            return Err(Error::Invalid(Reason::TemporalIntervalPhase));
         }
         if every > END as u64 {
             return Err(Error::OutOfRange);
@@ -456,7 +459,7 @@ impl Spec {
     pub fn cron_string(mut self, c: CronString) -> Result<Self, Error> {
         if let Some(first) = self.cron_strings.first() {
             if first.zone_name() != c.zone_name() {
-                return Err(Error::Invalid("conflicting time zone names"));
+                return Err(Error::Invalid(Reason::TemporalZoneConflict));
             }
         }
         push(&mut self.cron_strings, c)?;
@@ -522,6 +525,8 @@ impl Spec {
     /// Evaluate calendar and cron labels in a zone. `None` selects
     /// `LITERAL_CLOCK`. The policy applies to inclusions and exclusions
     /// alike. Intervals and bounds do not depend on the zone.
+    /// Calendars and cron strings match labels and intervals count seconds,
+    /// so `Policy::sub_daily` is ignored.
     ///
     /// # Errors
     ///
@@ -533,7 +538,7 @@ impl Spec {
         policy: Option<Policy>,
     ) -> Result<SpecPlan<'a>, Error> {
         if self.zone_name().is_some_and(|name| name != zone.name()) {
-            return Err(Error::Invalid("conflicting time zone names"));
+            return Err(Error::Invalid(Reason::TemporalZoneConflict));
         }
         Ok(self.plan(Some(zone), policy.unwrap_or(LITERAL_CLOCK)))
     }
@@ -613,7 +618,7 @@ impl SpecPlan<'_> {
     /// Occurrences in the half-open window, at most `limits.items`.
     pub fn between(&self, window: ops::Range<Instant>, limits: Limits) -> Result<Page, Error> {
         if window.start > window.end || limits.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if limits.items > 65536 {
             return Err(Error::InputLimit);
@@ -684,7 +689,7 @@ impl SpecPlan<'_> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.between(Instant(last.0 + 1)..window.end, limits)
     }

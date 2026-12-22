@@ -129,6 +129,17 @@ impl Rule {
         })
     }
 
+    /// Whether one clock reading passes every BY part. For a sub-daily
+    /// rule without finer parts, whose period holds this reading alone.
+    pub fn admits(&self, x: NaiveDateTime) -> bool {
+        let clock = |values: &[u32], v| values.is_empty() || values.contains(&v);
+        self.day(x.date(), x.date())
+            && clock(&self.hours, x.hour())
+            && clock(&self.minutes, x.minute())
+            && clock(&self.seconds, x.second())
+            && signed(&self.positions, 1, 1)
+    }
+
     fn start(&self, seed: NaiveDateTime) -> NaiveDateTime {
         let d = seed.date();
         let date = match self.freq {

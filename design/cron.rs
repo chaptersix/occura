@@ -6,11 +6,14 @@
 #[path = "cron_reference.rs"]
 #[allow(dead_code)]
 mod cron_reference;
+#[allow(dead_code)]
+mod kit;
 
 use cron_reference as r;
+use kit::instant as inst;
 use occura::recurrence::cron::{Cron, Dialect as OD};
 use occura::recurrence::{
-    Error, Gap, IanaZone, Instant, Limits, LocalDateTime, Next, Overlap, Policy,
+    Error, Gap, IanaZone, Limits, LocalDateTime, Next, Overlap, Policy, PRE_TRANSITION,
 };
 
 type T = (i32, u32, u32, u32, u32, u32);
@@ -85,10 +88,6 @@ fn nd_tuple(t: chrono::NaiveDateTime) -> T {
 fn secs(t: T) -> i64 {
     r::utc_secs(t.0, t.1, t.2, t.3, t.4, t.5)
 }
-fn inst(s: i64) -> Instant {
-    Instant::from_unix(s).unwrap()
-}
-
 // ------------------------------------------------------------------ vectors
 
 /// Both the model and Occura must classify `text` as `want`.
@@ -167,7 +166,11 @@ fn series(d: r::Dialect, text: &str, after: T, expected: &[T], ends: bool) {
 }
 
 fn policy(p: Option<(Gap, Overlap)>) -> Option<Policy> {
-    p.map(|(gap, overlap)| Policy { gap, overlap })
+    p.map(|(gap, overlap)| Policy {
+        gap,
+        overlap,
+        ..PRE_TRANSITION
+    })
 }
 fn rpolicy(p: Option<(Gap, Overlap)>) -> Option<r::RPolicy> {
     p.map(|(g, o)| r::RPolicy {
@@ -213,29 +216,25 @@ fn zoned(
     let c = Cron::parse(od(d), text).unwrap();
     let z = IanaZone::load(zone).unwrap();
     let plan = c.compile_in(z.as_zone(), policy(pol)).unwrap();
-    let page = plan
-        .between(
-            inst(lo)..inst(hi),
-            Limits {
-                work: WORK,
-                items: 1000,
-            },
-        )
-        .unwrap();
-    let items: Vec<i64> = page.items.iter().map(|i| i.unix_seconds()).collect();
-    assert_eq!(items, want, "occura {text:?} in {zone}");
-    assert_eq!(page.more, None);
-    let mut cur = inst(lo - 1);
-    for w in &want {
-        match plan.next(cur, WORK).unwrap() {
-            Next::At(i) => {
-                assert_eq!(i.unix_seconds(), *w, "occura next {text:?} in {zone}");
-                cur = i;
-            }
-            other => panic!("occura next {text:?}: {other:?}"),
-        }
-        assert!(plan.matches(cur, WORK).unwrap());
-    }
+    let limits = Limits {
+        work: WORK,
+        items: 1000,
+    };
+    assert_eq!(
+        kit::pages(&plan, &(lo..hi), limits),
+        want,
+        "occura {text:?} in {zone}"
+    );
+    let (got, _) = kit::walk(&plan, lo - 1, i64::MAX, want.len(), WORK);
+    assert_eq!(got, want, "occura next {text:?} in {zone}");
+    kit::membership(
+        &plan,
+        &(lo..hi),
+        want.iter().copied(),
+        |_| true,
+        WORK,
+        &format!("occura {text:?} in {zone}"),
+    );
 }
 
 const SKIP_BOTH: Option<(Gap, Overlap)> = Some((Gap::Skip, Overlap::Both));
@@ -2029,22 +2028,9 @@ fn reference_zone_inversion() {
 mod props {
     use super::*;
     use proptest::prelude::*;
-    use proptest::test_runner::{FileFailurePersistence, RngSeed};
 
     fn config(default_cases: u32) -> ProptestConfig {
-        let mut c = ProptestConfig {
-            failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
-                "proptest-regressions",
-            ))),
-            ..ProptestConfig::default()
-        };
-        if std::env::var_os("PROPTEST_CASES").is_none() {
-            c.cases = default_cases;
-        }
-        if std::env::var_os("PROPTEST_RNG_SEED").is_none() {
-            c.rng_seed = RngSeed::Fixed(0x0CC0_2026_1218);
-        }
-        c
+        kit::config(default_cases, 0x0CC0_2026_1218)
     }
 
     // ---------------------------------------------------------- generators
@@ -2664,6 +2650,12 @@ mod props {
 
     // ----------------------------------------------------------- checks
 
+    /// Larger than any list compared here, so a query must fit one page.
+    const PAGE: Limits = Limits {
+        work: WORK,
+        items: 60_000,
+    };
+
     pub fn check_class(d: r::Dialect, text: &str) -> bool {
         let want = ref_class(d, text);
         let got = occ_class(d, text);
@@ -2757,33 +2749,15 @@ mod props {
                 return;
             }
         }
-        let page = plan
-            .between(
-                inst(lo)..inst(lo + len),
-                Limits {
-                    work: WORK,
-                    items: 60_000,
-                },
-            )
-            .unwrap();
-        let got: Vec<i64> = page.items.iter().map(|i| i.unix_seconds()).collect();
-        assert_eq!(got, items, "{d:?} {text:?} between {lo}+{len}");
-        assert_eq!(page.more, None);
+        let window = lo..lo + len;
+        let what = format!("{d:?} {text:?} between {lo}+{len}");
+        assert_eq!(kit::pages(&plan, &window, PAGE), items, "{what}");
         // Membership of each item (sampled) and of its neighbours.
         let set: std::collections::BTreeSet<i64> = items.iter().copied().collect();
-        for (i, x) in items.iter().enumerate().take(40) {
-            if i % 3 == 0 || items.len() < 10 {
-                for p in [*x, *x - 1, *x + 1, *x + 60] {
-                    if p >= lo && p < lo + len {
-                        assert_eq!(
-                            plan.matches(inst(p), WORK).unwrap(),
-                            set.contains(&p),
-                            "{d:?} {text:?} matches {p}"
-                        );
-                    }
-                }
-            }
-        }
+        let sampled = items.iter().enumerate().take(40);
+        let sampled = sampled.filter(|(i, _)| i % 3 == 0 || items.len() < 10);
+        let probes = sampled.flat_map(|(_, x)| [*x, *x - 1, *x + 1, *x + 60]);
+        kit::membership(&plan, &window, probes, |p| set.contains(&p), WORK, &what);
     }
 
     pub fn check_zoned(
@@ -2802,8 +2776,7 @@ mod props {
         let (name, year, idx) = zc;
         let y0 = secs((year, 1, 1, 0, 0, 0));
         let y1 = secs((year + 1, 1, 1, 0, 0, 0));
-        let probe = r::RefZone::load(name, y0, y1);
-        let trs = probe.transitions(y0, y1);
+        let trs = kit::changes(name, y0, y1);
         let (t, _, _) = trs[idx % trs.len()];
         // Window around the transition, narrower for dense expressions.
         let dense = rc.time_count() > 2000;
@@ -2836,18 +2809,9 @@ mod props {
         if want.len() > 20_000 {
             return;
         }
-        let page = plan
-            .between(
-                inst(lo)..inst(hi),
-                Limits {
-                    work: WORK,
-                    items: 60_000,
-                },
-            )
-            .unwrap();
-        let got: Vec<i64> = page.items.iter().map(|i| i.unix_seconds()).collect();
-        assert_eq!(got, want, "{d:?} {text:?} {name} {pol:?} [{lo},{hi})");
-        assert_eq!(page.more, None);
+        let window = lo..hi;
+        let what = format!("{d:?} {text:?} {name} {pol:?} [{lo},{hi})");
+        assert_eq!(kit::pages(&plan, &window, PAGE), want, "{what}");
         // Strict successor from a point inside the window.
         let from = lo + i64::from(pick) % (hi - lo);
         let span = 40 * 86400;
@@ -2863,17 +2827,8 @@ mod props {
         );
         // Membership around items.
         let set: std::collections::BTreeSet<i64> = want.iter().copied().collect();
-        for x in want.iter().take(24) {
-            for p in [*x, *x - 1, *x + 1] {
-                if p >= lo && p < hi {
-                    assert_eq!(
-                        plan.matches(inst(p), WORK).unwrap(),
-                        set.contains(&p),
-                        "{d:?} {text:?} {name} matches {p}"
-                    );
-                }
-            }
-        }
+        let probes = want.iter().take(24).flat_map(|x| [*x, *x - 1, *x + 1]);
+        kit::membership(&plan, &window, probes, |p| set.contains(&p), WORK, &what);
     }
 
     fn rz_for(name: &str, lo: i64, hi: i64) -> r::RefZone {

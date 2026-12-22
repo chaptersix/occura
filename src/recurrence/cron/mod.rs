@@ -24,8 +24,8 @@ use super::zone::relevant_mapped;
 #[cfg(feature = "iana")]
 use super::zone::Neighborhood;
 use super::{
-    Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Zone, LITERAL_CLOCK,
-    PRE_TRANSITION,
+    Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Reason, Zone,
+    LITERAL_CLOCK, PRE_TRANSITION,
 };
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -80,7 +80,7 @@ impl Cron {
         if dialect == Dialect::Temporal {
             return match Self::parse_temporal(text)? {
                 TemporalCron::Fields(cron) => Ok(cron),
-                TemporalCron::Every { .. } => Err(Error::Unsupported("@every has no fields")),
+                TemporalCron::Every { .. } => Err(Error::Unsupported(Reason::CronEvery)),
             };
         }
         let parsed = parse::parse(dialect, text)?;
@@ -169,6 +169,8 @@ impl Cron {
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
     /// policy. EventBridge has none and requires an explicit policy.
+    /// Cron matches labels and has no steps, so `Policy::sub_daily` is
+    /// ignored.
     ///
     /// # Errors
     ///
@@ -180,7 +182,7 @@ impl Cron {
         policy: Option<Policy>,
     ) -> Result<CronPlan<'a>, Error> {
         if self.zone_name().is_some_and(|name| name != zone.name()) {
-            return Err(Error::Invalid("conflicting time zone names"));
+            return Err(Error::Invalid(Reason::CronZoneConflict));
         }
         let choice = match (policy, self.dialect) {
             (Some(p), _) => Choice::Fixed(p),
@@ -191,11 +193,10 @@ impl Cron {
             (None, Dialect::Quartz) => Choice::Fixed(Policy {
                 gap: Gap::Skip,
                 overlap: Overlap::Later,
+                ..PRE_TRANSITION
             }),
             (None, Dialect::Kubernetes | Dialect::Temporal) => Choice::Fixed(LITERAL_CLOCK),
-            (None, Dialect::EventBridge) => {
-                return Err(Error::Unsupported("EventBridge needs an explicit policy"))
-            }
+            (None, Dialect::EventBridge) => return Err(Error::Unsupported(Reason::CronPolicy)),
         };
         Ok(CronPlan {
             fields: &self.fields,
@@ -220,6 +221,7 @@ const THREE_HOURS: i64 = 3 * 3600;
 const FIXED_TIME: Policy = Policy {
     gap: Gap::Transition,
     overlap: Overlap::Earlier,
+    ..PRE_TRANSITION
 };
 
 /// Immutable query state for one expression, zone and policy.
@@ -285,13 +287,13 @@ impl CronPlan<'_> {
         limits: Limits,
     ) -> Result<Page, Error> {
         if !window.contains(&last) {
-            return Err(Error::Invalid("cursor"));
+            return Err(Error::Invalid(Reason::Cursor));
         }
         self.page(last.0 + 1, window.end.0, limits)
     }
     fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
         if lo > hi || l.items == 0 {
-            return Err(Error::Invalid("range or page size"));
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         if l.items > 65536 {
             return Err(Error::InputLimit);
@@ -338,6 +340,7 @@ impl CronPlan<'_> {
                     let undefined = Policy {
                         gap: Gap::Skip,
                         overlap: Overlap::Error,
+                        ..PRE_TRANSITION
                     };
                     (undefined, true)
                 } else if wildcard || width > THREE_HOURS {
@@ -412,9 +415,7 @@ impl CronPlan<'_> {
             let mapping = self.mapping(&near, label)?;
             let (policy, undefined) = self.policy(mapping);
             let candidate = relevant_mapped(mapping, policy, lo..upper).map_err(|e| match e {
-                Error::RepeatedTime if undefined => {
-                    Error::Unsupported("three-hour backward change")
-                }
+                Error::RepeatedTime if undefined => Error::Unsupported(Reason::CronBackwardChange),
                 e => e,
             })?;
             for t in candidate.hits.into_iter().flatten() {

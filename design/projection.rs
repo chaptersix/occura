@@ -80,6 +80,32 @@ impl Clock {
         }
     }
 
+    pub fn reading(&self, utc: i64) -> i64 {
+        let change = self.changes.iter().rev().find(|&&(at, _)| at <= utc);
+        utc + change.map_or(self.initial, |&(_, offset)| offset)
+    }
+
+    /// Walk real time from a resolved start through an inclusive instant,
+    /// reading the clock at every step. COUNT is spent on selected instants.
+    pub fn elapsed(
+        &self,
+        start: i64,
+        step: i64,
+        through: i64,
+        count: Option<usize>,
+        admits: impl Fn(i64) -> bool,
+    ) -> Vec<i64> {
+        let mut result = Vec::new();
+        let mut t = start;
+        while t <= through && count != Some(result.len()) {
+            if admits(self.reading(t)) {
+                result.push(t);
+            }
+            t += step;
+        }
+        result
+    }
+
     /// The caller enumerates through the civil bound or the UTC bound
     /// plus the largest offset. COUNT requires enough nonempty groups.
     pub fn expand(
@@ -118,6 +144,37 @@ impl Clock {
         result.retain(|x| !removed.contains(x));
         result.sort_unstable();
         result.dedup();
+        Ok(result)
+    }
+
+    /// Model of a paging restart. `periods` holds the labels of each nominal
+    /// period from the first. Entry i is the COUNT used before period i, for
+    /// each i from which a scan still finds every instant after `last`. That
+    /// holds exactly while no label of an earlier period has a later image.
+    /// A rank within a period is deliberately absent. A later label can have
+    /// an earlier image, and one label can have two images or none.
+    #[allow(dead_code)]
+    pub fn restarts(
+        &self,
+        periods: &[Vec<i64>],
+        count: usize,
+        last: i64,
+    ) -> Result<Vec<usize>, Problem> {
+        let mut used = 0;
+        let mut result = vec![0];
+        for labels in periods {
+            for &x in labels {
+                if used == count {
+                    break;
+                }
+                let hits = self.resolve(x)?;
+                if hits.iter().any(|&t| t > last) {
+                    return Ok(result);
+                }
+                used += usize::from(!hits.is_empty());
+            }
+            result.push(used);
+        }
         Ok(result)
     }
 }

@@ -359,6 +359,7 @@ fuzz_target!(|data: &[u8]| {
             Overlap::Skip,
             Overlap::Error,
         ][usize::from(b / 5 % 5)],
+        sub_daily: SubDaily::LocalLabels,
     });
     let query = Query {
         cursor: at(cursor),

@@ -26,7 +26,8 @@ Bracketed layers are not implemented.
 
 An RRULE and a cron expression can select the same labels, but they reach
 them differently. An RRULE expands periods from DTSTART, applies BY rules
-and BYSETPOS, and counts surviving candidates for COUNT. A cron profile
+and BYSETPOS, and counts surviving candidates for COUNT (see [the RRULE
+contract](engine.md)). A cron profile
 tests every label against independent field sets, combined by a
 dialect-specific day rule (see [cron profiles](cron.md)). Neither is
 lowered into the other:
@@ -93,7 +94,8 @@ unit per member query. For a flat set, a budget of w allows up to w member
 queries and at most w(w−1)/2 units inside members. Nested sets apply the
 same rule at each level. Bounded queries ask each member for its first instant
 in the remaining half-open window, including during exclusion retries.
-Use `resume` with the original window and the cursor from `Page::more`.
+Use `resume` with the original window and the cursor from `Page::more`. A set
+has no `first_page` or `next_page`; those belong to `Plan`.
 
 ```rust
 use occura::recurrence::cron::{Cron, Dialect};
@@ -124,10 +126,7 @@ assert_eq!(set.next(start, 1_000)?, Next::At("20250102T090000Z".parse()?));
 
 ## Adding a format
 
-1. Write its profile: grammar, validation classes, defaults, and the local
-   labels each input denotes.
-2. Write an independent reference model in `design/` before the
-   evaluator, and compare the two with properties and fuzzing.
-3. Lower the format to local labels and reuse zone resolution, the query
-   API and `Occurrences`. Share any other layer only after proving the
-   equivalence.
+Follow [the format playbook](formats.md). Two rules come from this page.
+Lower a format to local labels and reuse zone resolution, the query API
+and `Occurrences`. Share any other layer only after establishing the
+equivalence, by proof or by an independent model.

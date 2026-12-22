@@ -3,6 +3,7 @@ mod enumeration;
 use chrono::{NaiveDate, NaiveDateTime};
 use enumeration::{Frequency::*, Rule};
 use occura::recurrence::{Instant, Limits, Next, Schedule};
+use proptest::{prelude::*, test_runner::FileFailurePersistence};
 
 fn at(y: i32, m: u32, d: u32) -> NaiveDateTime {
     NaiveDate::from_ymd_opt(y, m, d)
@@ -214,7 +215,7 @@ fn oracle_counts_nominal_groups_and_clips_utc_branches() {
 
 #[test]
 fn daily_transitions_all_local_bases() {
-    use occura::recurrence::{Gap as G, Overlap as F, Policy, Transition, Zone};
+    use occura::recurrence::{Gap as G, Overlap as F, Policy, Transition, Zone, PRE_TRANSITION};
     const DAY: i64 = 86400;
     let instant = |s| Instant::from_unix(s).unwrap();
     let civil = |s| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
@@ -284,7 +285,14 @@ fn daily_transitions_all_local_bases() {
                             .collect();
                         let schedule = Schedule::parse(&source).unwrap();
                         let plan = schedule
-                            .compile_in(zone, Policy { gap: g, overlap: f })
+                            .compile_in(
+                                zone,
+                                Policy {
+                                    gap: g,
+                                    overlap: f,
+                                    ..PRE_TRANSITION
+                                },
+                            )
                             .unwrap();
                         compare(
                             &plan,
@@ -301,7 +309,7 @@ fn daily_transitions_all_local_bases() {
 
 #[test]
 fn explicit_dates_reject_missing_and_repeated_times() {
-    use occura::recurrence::{Error, Gap as G, Overlap, Policy, Transition, Zone};
+    use occura::recurrence::{Error, Gap as G, Overlap, Policy, Transition, Zone, PRE_TRANSITION};
     let instant = |s| Instant::from_unix(s).unwrap();
     let clock = Clock {
         initial: 0,
@@ -335,6 +343,7 @@ fn explicit_dates_reject_missing_and_repeated_times() {
                     Policy {
                         gap: G::Error,
                         overlap: Overlap::Error,
+                        ..PRE_TRANSITION
                     },
                 )
                 .unwrap_err();
@@ -347,7 +356,7 @@ fn explicit_dates_reject_missing_and_repeated_times() {
 /// clock never consults Jiff, TZif or the machine's zone database.
 #[test]
 fn iana_transition_series() {
-    use occura::recurrence::{Gap as G, IanaZone, Overlap as F, Policy};
+    use occura::recurrence::{Gap as G, IanaZone, Overlap as F, Policy, PRE_TRANSITION};
     let instant = |s| Instant::from_unix(s).unwrap();
     let civil = |s| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
     let label = |s| civil(s).format("%Y%m%dT%H%M%S").to_string();
@@ -411,7 +420,14 @@ fn iana_transition_series() {
                     .map(instant)
                     .collect();
                 let plan = schedule
-                    .compile_in(zone.as_zone(), Policy { gap: g, overlap: f })
+                    .compile_in(
+                        zone.as_zone(),
+                        Policy {
+                            gap: g,
+                            overlap: f,
+                            ..PRE_TRANSITION
+                        },
+                    )
                     .unwrap();
                 let context = format!("{source} {gap:?} {fold:?}");
                 compare(
@@ -653,7 +669,7 @@ fn yearly_weekday_scope_over_gregorian_cycle() {
 fn preview_matches_segment_inversion_and_explicit_dates() {
     use occura::recurrence::{
         Error, Gap as G, IanaZone, LocalMapping, OffsetChange, Overlap as F, Policy, Resolution,
-        Transition, Zone, ZonedTime,
+        Transition, Zone, ZonedTime, PRE_TRANSITION,
     };
     let instant = |s| Instant::from_unix(s).unwrap();
     let label = |s| {
@@ -721,7 +737,11 @@ fn preview_matches_segment_inversion_and_explicit_dates() {
                         (Fold::Skip, F::Skip),
                         (Fold::Reject, F::Error),
                     ] {
-                        let policy = Policy { gap: g, overlap: f };
+                        let policy = Policy {
+                            gap: g,
+                            overlap: f,
+                            ..PRE_TRANSITION
+                        };
                         let clock = Clock {
                             initial: old,
                             changes: vec![(at, new)],
@@ -768,6 +788,240 @@ fn preview_matches_segment_inversion_and_explicit_dates() {
                             want.map(|ts| ts.into_iter().map(instant).collect())
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Real clocks with a gap and a fold, as fixed fixtures. Each offset
+/// applies from its instant on.
+type Fixture = (&'static str, i64, [(&'static str, i64); 2]);
+const CLOCKS: [Fixture; 3] = [
+    (
+        "America/New_York",
+        -18000,
+        [("20240310T070000", -14400), ("20241103T060000", -18000)],
+    ),
+    (
+        "Europe/London",
+        0,
+        [("20240331T010000", 3600), ("20241027T010000", 0)],
+    ),
+    (
+        "Australia/Lord_Howe",
+        39600,
+        [("20240406T150000", 37800), ("20241005T153000", 39600)],
+    ),
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::default()
+    })]
+
+    // Walk real time in the model and compare every public query, on a
+    // caller table and on the bundled zone. Selectors always keep the
+    // DTSTART label, which a gap can still move to an unselected reading.
+    #[test]
+    fn elapsed_sub_daily_rules(
+        (clock, change, freq, stride) in (0usize..3, 0usize..2, 0usize..3, 0usize..6),
+        lead in -3 * 86400i64..7200,
+        aligned in any::<bool>(),
+        (gap, fold) in (0usize..4, 0usize..4),
+        parts in 0u32..128,
+        (extra, position) in (0u32..60, any::<bool>()),
+        bound in prop_oneof![
+            Just(None),
+            (1usize..40).prop_map(|n| Some(Bound::Count(n))),
+            (0i64..4 * 86400).prop_map(|n| Some(Bound::Utc(n))),
+            (0i64..4 * 86400).prop_map(|n| Some(Bound::Civil(n))),
+        ],
+        (explicit, addition, exclusion) in (any::<bool>(), 0i64..200, 0i64..60),
+        (skip, items) in (-20i64..60, 1usize..9),
+    ) {
+        use chrono::{Datelike, Timelike};
+        use occura::recurrence::{
+            Error, Gap as G, IanaZone, Occurrences, Overlap as F, Policy, Reason, Transition, Zone,
+            PRE_TRANSITION,
+        };
+        let instant = |s| Instant::from_unix(s).unwrap();
+        let civil = |s| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
+        let label = |s| civil(s).format("%Y%m%dT%H%M%S").to_string();
+
+        let (name, initial, changes) = CLOCKS[clock];
+        let changes = changes.map(|(utc, offset)| {
+            let at = NaiveDateTime::parse_from_str(utc, "%Y%m%dT%H%M%S").unwrap();
+            (at.and_utc().timestamp(), offset)
+        });
+        let (gap, g) = [
+            (Gap::Forward, G::ShiftForward),
+            (Gap::Backward, G::ShiftBackward),
+            (Gap::Boundary, G::Transition),
+            (Gap::Skip, G::Skip),
+        ][gap];
+        let (fold, f) = [
+            (Fold::Earlier, F::Earlier),
+            (Fold::Later, F::Later),
+            (Fold::Both, F::Both),
+            (Fold::Skip, F::Skip),
+        ][fold];
+        let clock = Clock { initial, changes: changes.to_vec(), gap, fold };
+        let (freq, unit, word, intervals) = [
+            (Secondly, 1, "SECONDLY", [1, 7, 600, 1800, 5400, 86400]),
+            (Minutely, 60, "MINUTELY", [1, 15, 30, 45, 90, 1440]),
+            (Hourly, 3600, "HOURLY", [1, 2, 3, 5, 24, 25]),
+        ][freq];
+        let interval = intervals[stride];
+        let step = unit * interval;
+
+        // Short steps start near the change, so that a few hundred reach it.
+        let at = changes[change].0;
+        let old = if change == 0 { initial } else { changes[0].1 };
+        let mut seed = at + old + lead.max(-100 * step);
+        if aligned {
+            seed = seed.div_euclid(1800) * 1800;
+        }
+        let first = civil(seed);
+        let mut rule = Rule::new(freq);
+        rule.interval = interval as u32;
+        let mut text = format!("FREQ={word};INTERVAL={interval}");
+        let mut part = |bit: u32, key: &str, target: &mut Vec<u32>, values: Vec<u32>| {
+            if parts & (1 << bit) != 0 {
+                let list: Vec<_> = values.iter().map(u32::to_string).collect();
+                text += &format!(";{key}={}", list.join(","));
+                *target = values;
+            }
+        };
+        part(0, "BYHOUR", &mut rule.hours, vec![first.hour(), extra % 24]);
+        part(1, "BYMONTH", &mut rule.months, vec![first.month()]);
+        if freq != Hourly {
+            part(2, "BYMINUTE", &mut rule.minutes, vec![first.minute(), extra]);
+        }
+        if freq == Secondly {
+            part(3, "BYSECOND", &mut rule.seconds, vec![first.second(), extra]);
+        }
+        let mut days = Vec::new();
+        part(4, "BYMONTHDAY", &mut days, vec![first.day(), 1 + extra % 28]);
+        rule.month_days = days.into_iter().map(|d| d as i32).collect();
+        if parts & 32 != 0 {
+            let day = first.weekday().num_days_from_monday();
+            rule.weekdays = vec![(0, day), (0, extra % 7)];
+            let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+            text += &format!(";BYDAY={},{}", names[day as usize], names[extra as usize % 7]);
+        }
+        if position && text.contains(";BY") {
+            rule.positions = vec![1, -1];
+            text += ";BYSETPOS=1,-1";
+        }
+
+        let start = clock.resolve(seed).unwrap();
+        let mut basis = format!(";TZID={name}");
+        let mut count = None;
+        let mut until = None;
+        match bound {
+            None => {}
+            Some(Bound::Count(n)) => {
+                count = Some(n);
+                text += &format!(";COUNT={n}");
+            }
+            Some(Bound::Utc(n)) => {
+                // Often the bound is a step, which it includes.
+                let end = match start.first() {
+                    Some(s) if aligned => s + n / step * step,
+                    _ => at - 7200 + n,
+                };
+                until = Some(vec![end]);
+                text += &format!(";UNTIL={}Z", label(end));
+            }
+            Some(Bound::Civil(n)) => {
+                let n = if aligned { n / step * step } else { n };
+                basis = String::new();
+                until = Some(clock.resolve(seed + n).unwrap());
+                text += &format!(";UNTIL={}", label(seed + n));
+            }
+        }
+        let (add, omit) = (seed + addition * 600, seed + exclusion * step);
+        let mut source = format!("DTSTART{basis}:{}\nRRULE:{text}", label(seed));
+        // Without explicit dates, successor queries can use shortcuts.
+        let (mut added, mut removed) = (vec![], vec![]);
+        if explicit {
+            source += &format!("\nRDATE{basis}:{}\nEXDATE{basis}:{}", label(add), label(omit));
+            added = clock.resolve(add).unwrap();
+            removed = clock.resolve(omit).unwrap();
+        }
+        let schedule = Schedule::parse(&source).unwrap();
+        let policy = Policy { gap: g, overlap: f, ..PRE_TRANSITION }.elapsed();
+        let table = changes.map(|(at, offset)| Transition {
+            at: instant(at),
+            offset: offset as i32,
+        });
+        let iana = IanaZone::load(name).unwrap();
+        for zone in [Zone::new(name, "table", initial as i32, &table).unwrap(), iana.as_zone()] {
+            let plan = schedule.compile_in(zone, policy);
+            // A UTC bound before the start is reported first.
+            let late = |end: &[i64]| start.first().is_some_and(|s| end[0] < *s);
+            let utc = matches!(bound, Some(Bound::Utc(_)));
+            let expected_error = match &until {
+                Some(end) if utc && late(end) => Some(Error::Invalid(Reason::UntilBeforeStart)),
+                _ if start.len() != 1 => Some(Error::Unsupported(Reason::ElapsedInstant)),
+                Some(end) if end.len() != 1 => Some(Error::Unsupported(Reason::ElapsedInstant)),
+                Some(end) if late(end) => Some(Error::Invalid(Reason::UntilBeforeStart)),
+                _ => None,
+            };
+            if let Some(error) = expected_error {
+                prop_assert_eq!(plan.unwrap_err(), error, "{}", source);
+                continue;
+            }
+            let plan = plan.unwrap();
+            // Results are complete through the horizon.
+            // The fixtures hold until the first change of 2025.
+            let horizon = start[0] + (400 * step).max(86400);
+            let horizon = horizon.min(1_735_689_600);
+            let last = until.as_ref().map_or(horizon, |end| end[0].min(horizon));
+            let walked = clock.elapsed(start[0], step, last, count, |s| rule.admits(civil(s)));
+            let complete = until.as_ref().is_some_and(|end| end[0] <= horizon)
+                || count == Some(walked.len());
+            let mut all: Vec<_> = walked.into_iter().chain(added.iter().copied())
+                .filter(|x| *x <= horizon && !removed.contains(x))
+                .collect();
+            all.sort_unstable();
+            all.dedup();
+            let far = added.iter().any(|&x| x > horizon);
+
+            let work = 100_000;
+            let lo = (start[0] + skip * step).min(horizon);
+            let window = instant(lo)..instant(horizon + 1);
+            let visible: Vec<_> = all.iter().copied().filter(|&x| x >= lo).map(instant).collect();
+            let limits = Limits { items, work };
+            let mut found = Vec::new();
+            let mut page = plan.between(window.clone(), limits).unwrap();
+            loop {
+                found.extend_from_slice(&page.items);
+                prop_assert!(page.items.len() <= items);
+                let Some(cursor) = page.more else { break };
+                prop_assert_eq!((page.items.len(), Some(&cursor)), (items, page.items.last()));
+                page = plan.resume(window.clone(), cursor, limits).unwrap();
+                prop_assert!(!page.items.is_empty());
+            }
+            prop_assert_eq!(&found, &visible, "{}", source);
+            prop_assert_eq!(plan.first_in(window, work).unwrap(), visible.first().copied());
+            let edges = [lo - 1, at - 1, at, at + 1, start[0] - 1, start[0]];
+            for x in all.iter().copied().take(60).chain(edges) {
+                if x > horizon {
+                    continue;
+                }
+                prop_assert_eq!(plan.matches(instant(x), work), Ok(all.contains(&x)));
+                let next = all.iter().copied().find(|&y| y > x).map(|y| Next::At(instant(y)));
+                match next {
+                    Some(next) => prop_assert_eq!(plan.next(instant(x), work), Ok(next), "{}", source),
+                    None if complete && !far => {
+                        prop_assert_eq!(plan.next(instant(x), work), Ok(Next::Exhausted))
+                    }
+                    None => {}
                 }
             }
         }

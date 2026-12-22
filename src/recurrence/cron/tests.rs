@@ -699,6 +699,7 @@ fn equal_instants_collapse() {
     let policy = Policy {
         gap: Gap::Transition,
         overlap: Overlap::Earlier,
+        ..PRE_TRANSITION
     };
     assert_eq!(
         items(
@@ -857,7 +858,7 @@ fn temporal_source_zone_and_comment() {
     let other = Zone::new("America/Los_Angeles", "1", -28_800, &[]).unwrap();
     assert_eq!(
         cron.compile_in(other, None).err(),
-        Some(Error::Invalid("conflicting time zone names"))
+        Some(Error::Invalid(Reason::CronZoneConflict))
     );
     // The name runs from the first `=` to the first space.
     let cron = Cron::parse(Dialect::Temporal, "TZ=a=b#c 0 0 * * *").unwrap();

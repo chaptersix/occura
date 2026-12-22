@@ -5,6 +5,8 @@
 //! calendar. Each vector checks the model and Occura against the same
 //! expectation, and the properties at the end compare the two on generated
 //! input. Set `TEMPORAL_MODEL_ONLY=1` to run the model alone.
+#[allow(dead_code)]
+mod kit;
 #[path = "temporal_production.rs"]
 mod production;
 #[path = "temporal_reference.rs"]
@@ -772,7 +774,7 @@ const PROBES: [(&str, i32, i32); 7] = [
 fn probe(zone: &str, from: i32, to: i32, pick: usize) -> (i64, i64) {
     let jan = |y: i32| at(&format!("{y}-01-01T00:00:00Z"));
     let (lo, hi) = (jan(from), jan(to));
-    let mut steps = RefZone::load(Some(zone), lo, hi).transitions(lo, hi);
+    let mut steps = kit::changes(zone, lo, hi);
     // Only the skipped day for Apia.
     if zone == "Pacific/Apia" {
         steps.retain(|s| s.2 - s.1 == 86_400);
@@ -1079,27 +1081,15 @@ fn mixed_faults_differ_in_precedence() {
 mod props {
     use super::*;
     use chrono::{Datelike, Timelike};
+    use kit::Stop;
     use proptest::strategy::Union;
-    use proptest::test_runner::{FileFailurePersistence, RngSeed};
 
     const DAY: i64 = 86_400;
     /// Occurrences beyond this many are cut off the end of a window.
     const MOST: usize = 1_500;
 
     fn config(default_cases: u32) -> ProptestConfig {
-        let mut c = ProptestConfig {
-            failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
-                "proptest-regressions",
-            ))),
-            ..ProptestConfig::default()
-        };
-        if std::env::var_os("PROPTEST_CASES").is_none() {
-            c.cases = default_cases;
-        }
-        if std::env::var_os("PROPTEST_RNG_SEED").is_none() {
-            c.rng_seed = RngSeed::Fixed(0x0CC0_2026_1221);
-        }
-        c
+        kit::config(default_cases, 0x0CC0_2026_1221)
     }
 
     // ---------------------------------------------------------- generators
@@ -1319,8 +1309,7 @@ mod props {
             Place::Epoch => 0,
             Place::Away(t) => t,
             Place::Change(pick) => {
-                let table = RefZone::load(zone, lo, hi);
-                let steps = table.transitions(lo, hi);
+                let steps = zone.map_or_else(Vec::new, |name| kit::changes(name, lo, hi));
                 // Half of Apia's picks are the skipped day.
                 if zone == APIA && pick % 2 == 0 {
                     probe("Pacific/Apia", 2011, 2012, 0).0
@@ -1331,13 +1320,8 @@ mod props {
                 }
             }
         };
-        let offset = zone.map_or(0, |name| {
-            let (canon, data) = jiff_tzdb::get(name).unwrap();
-            let tz = jiff::tz::TimeZone::tzif(canon, data).unwrap();
-            // Just before, so that a change is described by its old clock.
-            let before = jiff::Timestamp::from_second(t - 1).unwrap();
-            i64::from(tz.to_offset(before).seconds())
-        });
+        // Just before, so that a change is described by its old clock.
+        let offset = zone.map_or(0, |name| kit::offset(name, t - 1));
         (t, offset)
     }
 
@@ -1453,35 +1437,22 @@ mod props {
                 spec.end = Some(spec.end.map_or(end, |e| e.min(end)));
             }
             with_plan(&spec, c.zone, policy, |plan| {
-                let mut got = Vec::new();
-                let mut after = window.start - 1;
-                loop {
-                    match plan.next(inst(after), WORK).expect("next") {
-                        Next::At(i) => {
-                            let t = i.unix_seconds();
-                            assert!(t > after, "{policy:?}: {t} is not after {after}");
-                            if t >= window.end {
-                                assert!(
-                                    r::is_occurrence(&spec, c.zone, policy, t),
-                                    "{policy:?}: {t} past the window"
-                                );
-                                break;
-                            }
-                            got.push(t);
-                            after = t;
-                        }
-                        Next::Exhausted | Next::KnownEmpty => {
-                            let rest = window.end..window.end + 2 * DAY;
-                            assert_eq!(
-                                r::occurrences(&spec, c.zone, policy, rest),
-                                [],
-                                "{policy:?}: exhausted too early"
-                            );
-                            break;
-                        }
-                    }
-                }
+                let (got, stop) = kit::walk(plan, window.start - 1, window.end, usize::MAX, WORK);
                 assert_eq!(got, want, "{policy:?}");
+                match stop {
+                    Stop::Limit(t) => assert!(
+                        r::is_occurrence(&spec, c.zone, policy, t),
+                        "{policy:?}: {t} past the window"
+                    ),
+                    Stop::End => {
+                        let rest = window.end..window.end + 2 * DAY;
+                        assert!(
+                            r::occurrences(&spec, c.zone, policy, rest).is_empty(),
+                            "{policy:?}: exhausted too early"
+                        );
+                    }
+                    Stop::Steps => unreachable!("no step limit"),
+                }
             });
         }
     }
@@ -1490,29 +1461,16 @@ mod props {
         for policy in both(c) {
             let (window, want) = expected(c, policy);
             let member = r::Member::new(&c.spec, c.zone, policy, window.clone());
-            let table = RefZone::load(c.zone, window.start, window.end);
-            let changes = table.transitions(window.start, window.end);
+            let changes = c.zone.map_or_else(Vec::new, |name| {
+                kit::changes(name, window.start, window.end)
+            });
             let length = window.end - window.start;
-            let mut probes: Vec<i64> = random
-                .iter()
-                .map(|&x| window.start + i64::from(x) % length)
-                .collect();
-            for &(t, before, after) in &changes {
-                let step = after - before;
-                probes.extend([t - 1, t, t + 1, t - step, t + step]);
-            }
-            for &t in &want {
-                probes.extend([t - 1, t + 1]);
-            }
-            probes.retain(|t| window.contains(t));
+            let random = random.iter().map(|&x| window.start + i64::from(x) % length);
+            let probes = random.chain(kit::edges(&want, &changes));
+            let what = format!("{policy:?}");
             with_plan(&c.spec, c.zone, policy, |plan| {
-                let matches = |t| plan.matches(inst(t), WORK).expect("matches");
-                for &t in &want {
-                    assert!(matches(t), "{policy:?}: occurrence {t}");
-                }
-                for &t in &probes {
-                    assert_eq!(matches(t), member.contains(t), "{policy:?}: at {t}");
-                }
+                kit::membership(plan, &window, want.iter().copied(), |_| true, WORK, &what);
+                kit::membership(plan, &window, probes, |t| member.contains(t), WORK, &what);
             });
         }
     }

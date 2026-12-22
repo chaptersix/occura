@@ -8,22 +8,29 @@ needs third-party runtime dependencies. No remote service is involved.
 
 Accept a recurrence fragment of at most 65,536 UTF-8 bytes. CRLF and LF
 lines are accepted, including a final line without a terminator. Unfold
-CRLF followed by a space or tab. Save the exact fragment with
+CRLF or LF followed by a space or tab, and skip blank lines. This is a
+[strict fragment](rfc5545.md#what-does-the-fragment-parser-accept), not an
+iCalendar reader. Save the exact fragment with
 `Schedule::source`. Syntax is validated using typed rule parts, then lowered
 to an immutable selector. A bare `RRule::parse` accepts the value without
 the property name. Bind it to a UTC start with `Schedule::from_rule`.
 
+* Refusals are `Error::Invalid` or `Error::Unsupported` with a `Reason` to
+  match on. The displayed text can change. An unknown property name is
+  Unsupported, whatever its value.
 * Empty input denotes the empty set. Otherwise require exactly one DTSTART,
   at most one RRULE and any number of RDATE and EXDATE lists. A standalone
   DTSTART is a single occurrence. All dates share a time basis.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
+  The TZID can be quoted. The quotes are not part of the name.
   Instant conversion uses Unix seconds without leap seconds.
   After lexical recognition, second 60 yields Unsupported even if another
   field is out of range. Other out-of-range fields yield Invalid.
 * All seven frequencies, INTERVAL, COUNT or inclusive UNTIL, WKST and the
   nine BY selectors are supported within the [documented subset](conformance.md).
-  COUNT and UNTIL are mutually exclusive. Require a synchronized seed.
+  COUNT and UNTIL are mutually exclusive. A DTSTART that is not
+  an instance of the rule returns `Error::Unsynchronized`.
   Default to Monday week start. Skip invalid Gregorian dates.
   Only representable dates participate in BYSETPOS, including partial
   weeks at years 0001 and 9999. Apply DTSTART and UNTIL after positioning.
@@ -35,6 +42,25 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   local midnight. Missing or repeated projections use the chosen policy.
   Floating and DATE bounds are compared locally before resolving instants.
   A TZID must match the supplied zone exactly.
+
+## Zone snapshots and stored results
+
+Results are a function of the fragment, the zone snapshot and the policy.
+A `Page` and its `more` instant carry no snapshot identity, and resume does
+not check it.
+Under a different snapshot the same local label can resolve to another
+instant, and a COUNT rule can yield a different set. Callers who persist
+cursors or occurrences must store the zone version beside them and
+recompute when it changes. `Plan::snapshot` returns that version, or None
+for a plan without a zone. The `Cursor` from `first_page` and `next_page`
+does carry its binding: hashes of the schedule source and of the zone name
+and version, the policy and the window. `next_page` returns
+`Error::Invalid` with a reason for the first part that differs. It cannot
+see different transitions behind the same name and version, and it detects
+mistakes, not tampering. Save it as text with `to_string` and `parse`.
+[The type](../src/recurrence/cursor.rs) documents the versioned format.
+Stored occurrences still need the zone version beside them. To use data
+newer than the bundled release, build a zone with `Zone::new`.
 
 ## Resolution and sets
 
@@ -65,6 +91,48 @@ Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
 `RecurrenceSet` applies the same instant rule across RRULE, cron and Temporal plans;
 see [the architecture](architecture.md).
+
+### Sub-daily rules in elapsed time
+
+`Policy::sub_daily` selects how SECONDLY, MINUTELY and HOURLY rules step in
+a zone. `SubDaily::LocalLabels` is the behaviour above and the default of
+every named policy and profile. Select `SubDaily::Elapsed` with
+`policy.elapsed()` or `Context::with_sub_daily`.
+
+In elapsed mode the candidates are the instants DTSTART + k × INTERVAL in
+real time, from the instant that DTSTART resolves to.
+
+* BY parts filter the local reading at each candidate. In a fold BYHOUR=1
+  selects both hours. A DTSTART in a gap is tested at its resolved reading,
+  so it can be left out of its own rule.
+* A BY part finer than FREQ expands a period of labels, which a change can
+  cut or repeat. HOURLY with BYMINUTE or BYSECOND and MINUTELY with BYSECOND
+  are Unsupported with `Reason::ElapsedSelector`. Use a faster FREQ, such as
+  MINUTELY;INTERVAL=30 for BYMINUTE=0,30.
+* Without finer parts each step has one candidate. BYSETPOS must select it
+  for DTSTART to be valid, so it has no further effect.
+* COUNT counts selected instants before exclusions. UNTIL is inclusive by
+  instant. A floating UNTIL resolves with the policy.
+* DTSTART and a floating UNTIL must each resolve to exactly one instant.
+  Otherwise compilation returns `Reason::ElapsedInstant`. LITERAL_CLOCK
+  thus refuses a DTSTART in a gap or fold. An error policy returns its own
+  error. An UNTIL before the DTSTART instant is Invalid.
+* A filtered rule returns OutOfRange when it inspects a candidate whose
+  local reading is outside years 1 through 9999.
+
+RDATE, EXDATE, DAILY through YEARLY rules, UTC plans, previews and cron
+plans ignore the field.
+
+LITERAL_CLOCK with local labels also returns every instant of an hourly or
+half-hourly rule across a one-hour change. There a repeated label spends one
+COUNT and yields two instants: HOURLY;COUNT=5 from 23:00 on 2 November 2024
+in New York returns six. Longer steps are not evenly spaced across a change.
+
+Each step visited costs one work unit. A rule without BY parts starts at the
+query by arithmetic, with or without COUNT, and the prefix is not charged. A
+filtered rule without COUNT starts at the query and charges the steps it
+rejects. With COUNT it is counted from DTSTART. The shortcuts for local
+labels described below are not used.
 
 ### Preview a local time
 
@@ -100,6 +168,30 @@ are distinct error paths.
   period, or explicit addition read
   from the compiled set. Compile cost is bounded separately by input limits.
   Insufficient work returns BudgetExceeded without a partial answer.
+* `Page.more` is an instant and holds no COUNT, so each resume of a counted
+  rule generally charges the prefix from DTSTART again. Reading such a
+  series in pages costs roughly pages × prefix in work units, and the budget
+  must cover the history before the last page. Prefer large pages for these
+  rules, or use a cursor as below.
+  UTC rules from SECONDLY through WEEKLY and elapsed-time rules, both
+  without BY selectors, are the exception: their rank is computed directly
+  and the prefix is not charged.
+* `first_page` and `next_page` avoid that cost. Their `Cursor` also holds a
+  restart: a period index and the COUNT used before that period. The next
+  page is charged from there, so each page costs about the periods it spans.
+  It never costs more than resume. The restart is the last period that no
+  earlier label can outrun: a period with local start S is safe for a last
+  item L if S is at most L + 1 + the least zone offset. Labels from S on are
+  resolved again and filtered by L. An IANA zone uses an offset bound of one
+  day, so it repeats about one day, and at most 90 minutes more when periods
+  are shorter than that.
+  The cursor holds no rank of the last item, because a later label can have
+  an earlier instant and labels can merge, split or vanish at a DST change.
+  Uncounted rules, schedules without a rule, ranked UTC rules and
+  elapsed-time rules have no restart and cost the same as with resume. A
+  filtered elapsed-time rule with COUNT is therefore still counted from
+  DTSTART for every page, even with a cursor. Cron plans and `RecurrenceSet`
+  have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
@@ -156,7 +248,8 @@ Use `Schedule::from_rule` with an `Instant::utc` anchor or
 validated RRULE. For UTC, call methods directly on the schedule. For
 local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
 `Profile::LiteralClockV1` and optionally chain `with_gap` and
-`with_overlap`. These names version the resolution defaults only.
+`with_overlap`, or `with_sub_daily` for elapsed time. These names version
+the resolution defaults only.
 The context exposes the zone snapshot, base profile, explicit overrides
 and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another

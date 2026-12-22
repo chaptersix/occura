@@ -7,7 +7,9 @@ use super::reference::{RefCalendar, RefError, RefGap, RefOverlap, RefSpec};
 use occura::recurrence::temporal::{
     Calendar, CronString, Field, Interval, Range as OccuraRange, Spec, SpecPlan,
 };
-use occura::recurrence::{Error, Gap, IanaZone, Instant, Limits, Overlap, Policy as OccuraPolicy};
+use occura::recurrence::{
+    Error, Gap, IanaZone, Instant, Limits, Overlap, Policy as OccuraPolicy, SubDaily,
+};
 use std::ops::Range;
 
 pub type Policy = Option<(RefGap, RefOverlap)>;
@@ -48,6 +50,7 @@ pub fn production_policy(policy: Policy) -> Option<OccuraPolicy> {
             RefOverlap::Both => Overlap::Both,
             RefOverlap::Skip => Overlap::Skip,
         },
+        sub_daily: SubDaily::LocalLabels,
     })
 }
 

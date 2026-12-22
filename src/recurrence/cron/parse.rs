@@ -1,6 +1,6 @@
 //! Dialect grammars. Each parser lowers its input to the shared `Fields`.
 //! An `Invalid` part wins over an `Unsupported` part. See docs/cron.md.
-use super::super::Error;
+use super::super::{Error, Reason};
 use super::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR, LAST_YEAR};
 use super::Dialect;
 use alloc::vec::Vec;
@@ -25,9 +25,9 @@ pub(super) struct Parsed {
 /// Records the first unsupported construct while parsing continues, so
 /// that a later invalid part still decides the result.
 #[derive(Default)]
-struct Verdict(Option<&'static str>);
+struct Verdict(Option<Reason>);
 impl Verdict {
-    fn unsupported(&mut self, why: &'static str) {
+    fn unsupported(&mut self, why: Reason) {
         self.0.get_or_insert(why);
     }
     fn finish<T>(self, parsed: T) -> Result<T, Error> {
@@ -38,7 +38,7 @@ impl Verdict {
     }
 }
 
-fn invalid<T>(why: &'static str) -> Result<T, Error> {
+fn invalid<T>(why: Reason) -> Result<T, Error> {
     Err(Error::Invalid(why))
 }
 
@@ -91,7 +91,7 @@ pub(super) fn parse(dialect: Dialect, text: &str) -> Result<Parsed, Error> {
                 fields,
                 wildcard: false,
             }),
-            Temporal::Every { .. } => Err(Error::Unsupported("@every has no fields")),
+            Temporal::Every { .. } => Err(Error::Unsupported(Reason::CronEvery)),
         },
     }
 }
@@ -164,7 +164,7 @@ fn named_schedule(text: &str) -> Option<Fields> {
 fn posix(text: &str) -> Result<Parsed, Error> {
     let fs = blank_fields(text);
     if fs.len() != 5 {
-        return invalid("expected five fields");
+        return invalid(Reason::CronFiveFields);
     }
     let mut verdict = Verdict::default();
     let bounds = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 6)];
@@ -178,14 +178,14 @@ fn posix(text: &str) -> Result<Parsed, Error> {
         for item in f.split(',') {
             let (a, b) = item.split_once('-').unwrap_or((item, item));
             if !digits(a) || !digits(b) {
-                return invalid("POSIX item");
+                return invalid(Reason::CronPosixItem);
             }
             let (a, b) = (number(a), number(b));
             if !(lo..=hi).contains(&a) || !(lo..=hi).contains(&b) {
-                return invalid("value out of range");
+                return invalid(Reason::CronValueRange);
             }
             if a > b {
-                verdict.unsupported("descending range");
+                verdict.unsupported(Reason::CronDescendingRange);
                 continue;
             }
             bits[i] |= span(a, b, 1);
@@ -238,7 +238,7 @@ fn vixie_value(t: &str, f: &Bounds, names: bool) -> Result<Option<u64>, Error> {
     } else if let Some(i) = names.then(|| name_index(f.names, t)).flatten() {
         i + f.min
     } else {
-        return invalid("token");
+        return invalid(Reason::CronToken);
     };
     Ok((v <= i32::MAX as u64).then_some(v))
 }
@@ -247,9 +247,9 @@ fn vixie_value(t: &str, f: &Bounds, names: bool) -> Result<Option<u64>, Error> {
 fn vixie_end(t: &str, f: &Bounds, verdict: &mut Verdict) -> Result<Option<u64>, Error> {
     match vixie_value(t, f, true)? {
         Some(v) if (f.min..=f.max).contains(&v) => Ok(Some(v)),
-        Some(_) => invalid("value out of range"),
+        Some(_) => invalid(Reason::CronValueRange),
         None => {
-            verdict.unsupported("long token");
+            verdict.unsupported(Reason::CronLongToken);
             Ok(None)
         }
     }
@@ -259,10 +259,10 @@ fn vixie_end(t: &str, f: &Bounds, verdict: &mut Verdict) -> Result<Option<u64>, 
 /// cronie reads `~` as a random choice.
 fn no_item(b: &[u8], i: usize, verdict: &mut Verdict) -> Result<Option<(u64, usize)>, Error> {
     if b.get(i) == Some(&b'~') {
-        verdict.unsupported("random item");
+        verdict.unsupported(Reason::CronRandomItem);
         return Ok(None);
     }
-    invalid("missing token")
+    invalid(Reason::CronMissingToken)
 }
 
 /// One item from `i`. Returns its bits and the index after it, which is
@@ -289,7 +289,7 @@ fn vixie_item(
                 let s = e + 1;
                 let e = token(b, s);
                 if e == s {
-                    return invalid("missing range end");
+                    return invalid(Reason::CronMissingRangeEnd);
                 }
                 let z = vixie_end(&text[s..e], f, verdict)?;
                 match (a, z) {
@@ -297,7 +297,7 @@ fn vixie_item(
                     _ => (1, 0, e, false),
                 }
             }
-            Some(b'/') => return invalid("step on a single value"),
+            Some(b'/') => return invalid(Reason::CronStepOnValue),
             _ => {
                 let a = a.unwrap_or(0);
                 (a, a, e, true)
@@ -309,13 +309,13 @@ fn vixie_item(
         let s = j + 1;
         let e = token(b, s);
         if e == s {
-            return invalid("missing step");
+            return invalid(Reason::CronMissingStep);
         }
         step = match vixie_value(&text[s..e], f, false)? {
-            Some(0) => return invalid("zero step"),
+            Some(0) => return invalid(Reason::CronZeroStep),
             Some(n) => Some(n),
             None => {
-                verdict.unsupported("long token");
+                verdict.unsupported(Reason::CronLongToken);
                 None
             }
         };
@@ -323,18 +323,18 @@ fn vixie_item(
     }
     if j < b.len() && b[j] != b',' {
         // Debian ignores the rest of the field; other versions reject it.
-        verdict.unsupported("characters after an item");
+        verdict.unsupported(Reason::CronTrailingCharacters);
         return Ok(None);
     }
     let Some(step) = step else {
         return Ok(Some((0, j)));
     };
     if lo > hi {
-        verdict.unsupported("descending range");
+        verdict.unsupported(Reason::CronDescendingRange);
         return Ok(Some((0, j)));
     }
     if lo < hi && step > hi - f.min {
-        verdict.unsupported("step exceeds range");
+        verdict.unsupported(Reason::CronStepExceedsRange);
         return Ok(Some((0, j)));
     }
     Ok(Some((span(lo, hi, step), j)))
@@ -343,7 +343,7 @@ fn vixie_item(
 fn vixie_field(text: &str, f: &Bounds, verdict: &mut Verdict) -> Result<u64, Error> {
     if text == "$" && f.max == 31 {
         // Vixie master reads `$` as the last day of the month.
-        verdict.unsupported("$ day of month");
+        verdict.unsupported(Reason::CronDollarDay);
         return Ok(0);
     }
     let mut bits = 0;
@@ -362,19 +362,19 @@ fn vixie(text: &str) -> Result<Parsed, Error> {
     let trimmed = text.trim_matches([' ', '\t']);
     if trimmed.starts_with('@') {
         if trimmed == "@reboot" {
-            return Err(Error::Unsupported("@reboot"));
+            return Err(Error::Unsupported(Reason::CronReboot));
         }
         return match named_schedule(trimmed) {
             Some(fields) => Ok(Parsed {
                 fields,
                 wildcard: trimmed == "@hourly",
             }),
-            None => invalid("macro"),
+            None => invalid(Reason::CronMacro),
         };
     }
     let fs = blank_fields(text);
     if fs.len() != 5 {
-        return invalid("expected five fields");
+        return invalid(Reason::CronFiveFields);
     }
     let specs = [
         Bounds {
@@ -500,10 +500,10 @@ fn quartz_value(
             return Ok(Some(v));
         }
         if f.kind == Kind::Year && flavor == Flavor::Quartz {
-            verdict.unsupported("year outside 1970-2199");
+            verdict.unsupported(Reason::CronYearRange);
             return Ok(None);
         }
-        return invalid("value out of range");
+        return invalid(Reason::CronValueRange);
     }
     if !f.names.is_empty() && t.bytes().all(|b| b.is_ascii_alphabetic()) {
         if let Some(i) = name_index(f.names, t) {
@@ -512,15 +512,15 @@ fn quartz_value(
         // Quartz reads only the first three letters; EventBridge does not
         // document longer words.
         if t.len() > 3 && name_index(f.names, &t[..3]).is_some() {
-            verdict.unsupported("long name");
+            verdict.unsupported(Reason::CronLongName);
             return Ok(None);
         }
     }
     if special_marker(t) {
-        verdict.unsupported("L, W or #");
+        verdict.unsupported(Reason::CronSpecialForm);
         return Ok(None);
     }
-    invalid("token")
+    invalid(Reason::CronToken)
 }
 
 /// Largest step after `*` or a single value in Quartz.
@@ -539,26 +539,26 @@ fn quartz_list(
     let modulus = f.max - f.min + 1;
     for item in text.split(',') {
         if item.is_empty() {
-            return invalid("empty item");
+            return invalid(Reason::CronEmptyItem);
         }
         if item.contains('?') {
-            return invalid("? outside a day field");
+            return invalid(Reason::CronQuestionMark);
         }
         let (range, step) = match item.split_once('/') {
             Some((r, s)) => (r, Some(s)),
             None => (item, None),
         };
         if step.is_some() && f.kind == Kind::DayOfWeek && flavor == Flavor::EventBridge {
-            return invalid("day-of-week step");
+            return invalid(Reason::CronWeekdayStep);
         }
         let step = match step {
             None => None,
             Some(s) if digits(s) => Some(number(s)),
             Some(s) if special_marker(s) && !s.contains('/') => {
-                verdict.unsupported("L, W or #");
+                verdict.unsupported(Reason::CronSpecialForm);
                 continue;
             }
-            Some(_) => return invalid("step"),
+            Some(_) => return invalid(Reason::CronStep),
         };
         let star = range == "*";
         let single = !star && !range.contains('-');
@@ -570,21 +570,21 @@ fn quartz_list(
             let b = parts.next();
             if parts.next().is_some() {
                 if special_marker(range) {
-                    verdict.unsupported("L, W or #");
+                    verdict.unsupported(Reason::CronSpecialForm);
                     continue;
                 }
-                return invalid("range");
+                return invalid(Reason::CronRange);
             }
             if flavor == Flavor::Quartz {
                 let named = name_index(f.names, a).is_some();
                 if let Some(end) = b {
                     if (named && digits(end)) || (digits(a) && name_index(f.names, end).is_some()) {
-                        return invalid("mixed named and numeric range");
+                        return invalid(Reason::CronMixedRange);
                     }
                 }
                 if named && step.is_some() {
                     // Quartz silently ignores the step on a name or named range.
-                    verdict.unsupported("step on a name");
+                    verdict.unsupported(Reason::CronStepOnName);
                 }
             }
             let a = quartz_value(a, f, flavor, verdict)?;
@@ -600,17 +600,17 @@ fn quartz_list(
         let n = match (flavor, step) {
             (_, None) => 1,
             (Flavor::EventBridge, Some(n)) if n == 0 || n > f.max => {
-                verdict.unsupported("step");
+                verdict.unsupported(Reason::CronStep);
                 continue;
             }
             (Flavor::Quartz, Some(0)) if f.kind == Kind::Year || !(star || single) => {
-                verdict.unsupported("zero step");
+                verdict.unsupported(Reason::CronZeroStep);
                 continue;
             }
             (Flavor::Quartz, Some(n))
                 if (star || single) && f.kind != Kind::Year && n > step_limit(f) =>
             {
-                return invalid("step too large");
+                return invalid(Reason::CronStepTooLarge);
             }
             (_, Some(n)) => n,
         };
@@ -634,18 +634,18 @@ fn quartz_list(
             continue;
         }
         if f.kind == Kind::Year && flavor == Flavor::Quartz {
-            return invalid("descending year range");
+            return invalid(Reason::CronDescendingYears);
         }
         let wraps = match flavor {
             Flavor::Quartz => true,
             Flavor::EventBridge => f.kind == Kind::Hour,
         };
         if !wraps {
-            verdict.unsupported("wrapping range");
+            verdict.unsupported(Reason::CronWrappingRange);
             continue;
         }
         if step.is_some() {
-            verdict.unsupported("step on a wrapping range");
+            verdict.unsupported(Reason::CronStepOnWrap);
             continue;
         }
         // a, a+1, … modulo the field size, through b.
@@ -667,7 +667,7 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
     }
     if text == "LW" {
         if flavor == Flavor::EventBridge {
-            verdict.unsupported("LW");
+            verdict.unsupported(Reason::CronLastWeekday);
             return Ok(Some(none));
         }
         return Ok(Some(Dom {
@@ -677,7 +677,7 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
     }
     if let Some(n) = text.strip_prefix("L-").filter(|n| digits(n)) {
         if flavor == Flavor::EventBridge {
-            verdict.unsupported("L-n");
+            verdict.unsupported(Reason::CronLastOffset);
             return Ok(Some(none));
         }
         return match number(n) {
@@ -686,10 +686,10 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
                 ..none
             })),
             0 | 28..=30 => {
-                verdict.unsupported("L-n outside 1-27");
+                verdict.unsupported(Reason::CronLastOffsetSmall);
                 Ok(Some(none))
             }
-            _ => invalid("L-n beyond 30"),
+            _ => invalid(Reason::CronLastOffsetLarge),
         };
     }
     if let Some(n) = text.strip_suffix('W') {
@@ -699,16 +699,16 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
                     nearest: Some(v as u8),
                     ..none
                 })),
-                0 => invalid("nW day"),
+                0 => invalid(Reason::CronNearestDay),
                 29..=31 => {
-                    verdict.unsupported("nW beyond 28");
+                    verdict.unsupported(Reason::CronNearestLarge);
                     Ok(Some(none))
                 }
                 _ if flavor == Flavor::EventBridge => {
-                    verdict.unsupported("nW beyond 28");
+                    verdict.unsupported(Reason::CronNearestLarge);
                     Ok(Some(none))
                 }
-                _ => invalid("nW day"),
+                _ => invalid(Reason::CronNearestDay),
             };
         }
     }
@@ -743,7 +743,7 @@ fn quartz_dow(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
         let n = quartz_weekday(n, flavor, verdict)?;
         let k = number(k);
         if !(1..=5).contains(&k) {
-            return invalid("nth weekday");
+            return invalid(Reason::CronNthWeekday);
         }
         return Ok(Some(Dow {
             nth: n.map(|n| (n, k as u8)),
@@ -763,17 +763,17 @@ fn quartz_like(text: &str, flavor: Flavor) -> Result<Parsed, Error> {
             || matches!(b, b'*' | b'?' | b',' | b'-' | b'/' | b'#' | b' ' | b'\t')
     };
     if !text.bytes().all(allowed) {
-        return invalid("character");
+        return invalid(Reason::CronCharacter);
     }
     let fs = blank_fields(text);
     let mut verdict = Verdict::default();
     let specs: &[&QuartzField] = match flavor {
         Flavor::Quartz => {
             if fs.len() < 6 {
-                return invalid("expected six or seven fields");
+                return invalid(Reason::CronSixOrSevenFields);
             }
             if fs.len() > 7 {
-                verdict.unsupported("more than seven fields");
+                verdict.unsupported(Reason::CronExtraFields);
             }
             &[
                 &Q_SECOND, &Q_MINUTE, &Q_HOUR, &Q_DOM, &Q_MONTH, &Q_DOW, &Q_YEAR,
@@ -781,7 +781,7 @@ fn quartz_like(text: &str, flavor: Flavor) -> Result<Parsed, Error> {
         }
         Flavor::EventBridge => {
             if fs.len() != 6 {
-                return invalid("expected six fields");
+                return invalid(Reason::CronSixFields);
             }
             &[&Q_MINUTE, &Q_HOUR, &Q_DOM, &Q_MONTH, &Q_DOW, &Q_YEAR]
         }
@@ -818,9 +818,9 @@ fn quartz_like(text: &str, flavor: Flavor) -> Result<Parsed, Error> {
         }
     }
     match (dom_q, dow_q) {
-        (false, false) => return invalid("one day field must be ?"),
-        (true, true) if flavor == Flavor::Quartz => return invalid("both day fields are ?"),
-        (true, true) => verdict.unsupported("both day fields are ?"),
+        (false, false) => return invalid(Reason::CronOneQuestionMark),
+        (true, true) if flavor == Flavor::Quartz => return invalid(Reason::CronBothQuestionMarks),
+        (true, true) => verdict.unsupported(Reason::CronBothQuestionMarks),
         (true, false) => dom = dom_days(ALL_DAYS),
         (false, true) => dow.days = ALL_WEEKDAYS,
     }
@@ -841,7 +841,7 @@ fn eventbridge(text: &str) -> Result<Parsed, Error> {
     let inner = match text.strip_prefix("cron(") {
         Some(rest) => match rest.strip_suffix(')') {
             Some(inner) => inner,
-            None => return invalid("cron( without )"),
+            None => return invalid(Reason::CronParenthesis),
         },
         None => text,
     };
@@ -849,7 +849,7 @@ fn eventbridge(text: &str) -> Result<Parsed, Error> {
         // The guide spells every letter in uppercase.
         return match quartz_like(&inner.to_ascii_uppercase(), Flavor::EventBridge) {
             Err(Error::Invalid(why)) => Err(Error::Invalid(why)),
-            _ => Err(Error::Unsupported("lowercase letters")),
+            _ => Err(Error::Unsupported(Reason::CronLowercase)),
         };
     }
     quartz_like(inner, Flavor::EventBridge)
@@ -862,11 +862,11 @@ fn eventbridge(text: &str) -> Result<Parsed, Error> {
 fn go_int(s: &str) -> Result<u64, Error> {
     let d = s.strip_prefix('+').unwrap_or(s);
     if !digits(d) {
-        return invalid("number");
+        return invalid(Reason::CronNumber);
     }
     let v = number(d);
     if v > i64::MAX as u64 {
-        return invalid("number out of range");
+        return invalid(Reason::CronNumberRange);
     }
     Ok(v)
 }
@@ -896,7 +896,7 @@ fn robfig_field(
             starred = true;
             if !single {
                 // robfig ignores the rest of the range.
-                verdict.unsupported("* followed by -");
+                verdict.unsupported(Reason::CronStarRange);
             }
             (min, max)
         } else {
@@ -904,7 +904,7 @@ fn robfig_field(
             let b = match ends.len() {
                 1 => a,
                 2 => value(ends[1])?,
-                _ => return invalid("too many hyphens"),
+                _ => return invalid(Reason::CronHyphens),
             };
             (a, b)
         };
@@ -920,39 +920,39 @@ fn robfig_field(
                 }
                 n
             }
-            _ => return invalid("too many slashes"),
+            _ => return invalid(Reason::CronSlashes),
         };
         if start < min || end > max || start > end || step == 0 {
-            return invalid("range");
+            return invalid(Reason::CronRange);
         }
         bits |= span(start, end, step);
         star |= starred;
     }
     if !any {
-        verdict.unsupported("field without items");
+        verdict.unsupported(Reason::CronNoItems);
     }
     Ok((bits, star))
 }
 
 fn kubernetes(text: &str) -> Result<Parsed, Error> {
     if text.contains("TZ") {
-        return invalid("TZ in schedule");
+        return invalid(Reason::CronZoneInSchedule);
     }
     if text.starts_with('@') {
         if text.starts_with("@every ") {
-            return Err(Error::Unsupported("@every"));
+            return Err(Error::Unsupported(Reason::CronEvery));
         }
         return match named_schedule(text) {
             Some(fields) => Ok(Parsed {
                 fields,
                 wildcard: false,
             }),
-            None => invalid("descriptor"),
+            None => invalid(Reason::CronDescriptor),
         };
     }
     let fs: Vec<&str> = text.split_whitespace().collect();
     if fs.len() != 5 {
-        return invalid("expected five fields");
+        return invalid(Reason::CronFiveFields);
     }
     let mut verdict = Verdict::default();
     let (minutes, _) = robfig_field(fs[0], (0, 59), &[], 0, &mut verdict)?;
@@ -1056,7 +1056,7 @@ fn temporal_name(s: &str, slot: &Slot, verdict: &mut Verdict) -> Option<u64> {
         s.chars().all(|c| letters.next() == Some(lower(c)))
     })?;
     if !s.is_ascii() {
-        verdict.unsupported("U+0130 in a name");
+        verdict.unsupported(Reason::CronDottedI);
     }
     Some(i as u64 + first)
 }
@@ -1064,10 +1064,10 @@ fn temporal_name(s: &str, slot: &Slot, verdict: &mut Verdict) -> Option<u64> {
 fn temporal_value(s: &str, min: u64, slot: &Slot, verdict: &mut Verdict) -> Result<u64, Error> {
     let v = match temporal_name(s, slot, verdict) {
         Some(v) => v,
-        None => plus_number(s).ok_or(Error::Invalid("value"))?,
+        None => plus_number(s).ok_or(Error::Invalid(Reason::CronToken))?,
     };
     if !(min..=slot.max).contains(&v) {
-        return invalid("value out of range");
+        return invalid(Reason::CronValueRange);
     }
     Ok(v)
 }
@@ -1082,10 +1082,10 @@ fn temporal_field(
     for item in text.split(',') {
         let (body, step) = match item.split_once('/') {
             None => (item, None),
-            Some((_, s)) if s.contains('/') => return invalid("second step"),
+            Some((_, s)) if s.contains('/') => return invalid(Reason::CronSlashes),
             Some((body, s)) => match plus_number(s) {
                 Some(n) if (1..=i64::MAX as u64).contains(&n) => (body, Some(n)),
-                _ => return invalid("step"),
+                _ => return invalid(Reason::CronStep),
             },
         };
         let (lo, hi) = if body == "*" {
@@ -1118,7 +1118,7 @@ fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
         return Ok(Some(0));
     }
     if s.is_empty() {
-        return invalid("duration");
+        return invalid(Reason::CronDuration);
     }
     let is_number = |c: char| c == '.' || c.is_ascii_digit();
     let mut total: u128 = 0;
@@ -1136,7 +1136,7 @@ fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
             || !part_ok
             || whole.len() + part.map_or(0, str::len) == 0
         {
-            return invalid("duration");
+            return invalid(Reason::CronDuration);
         }
         fraction |= part.is_some();
         let end = tail.find(is_number).unwrap_or(tail.len());
@@ -1149,7 +1149,7 @@ fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
             "m" => 60 * SECOND_NS,
             "h" => 3_600 * SECOND_NS,
             "d" => 86_400 * SECOND_NS,
-            _ => return invalid("duration unit"),
+            _ => return invalid(Reason::CronDurationUnit),
         };
         total = total.saturating_add(u128::from(number(whole)).saturating_mul(ns));
         rest = tail;
@@ -1158,7 +1158,7 @@ fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
         return Ok(None);
     }
     if total > i64::MAX as u128 || (negative && total != 0) {
-        return invalid("duration out of range");
+        return invalid(Reason::CronDurationRange);
     }
     Ok(Some(total))
 }
@@ -1166,10 +1166,10 @@ fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
 /// `@every interval[/phase]`, as a period and phase in whole seconds.
 fn temporal_every(text: &str, verdict: &mut Verdict) -> Result<(u64, u64), Error> {
     let Some((word, rest)) = text.split_once(' ') else {
-        return invalid("@every without an interval");
+        return invalid(Reason::CronEveryInterval);
     };
     if word != "@every" {
-        verdict.unsupported("word beginning with @every");
+        verdict.unsupported(Reason::CronEveryWord);
     }
     let (interval, phase) = rest.split_once('/').unwrap_or((rest, ""));
     let interval = temporal_duration(interval)?;
@@ -1179,14 +1179,14 @@ fn temporal_every(text: &str, verdict: &mut Verdict) -> Result<(u64, u64), Error
         temporal_duration(phase)?
     };
     let (Some(interval), Some(phase)) = (interval, phase) else {
-        verdict.unsupported("fractional duration");
+        verdict.unsupported(Reason::CronFractionalDuration);
         return Ok((1, 0));
     };
     if interval < SECOND_NS {
-        return invalid("interval below one second");
+        return invalid(Reason::CronShortInterval);
     }
     if phase >= interval {
-        return invalid("interval phase");
+        return invalid(Reason::CronIntervalPhase);
     }
     let every = (interval / SECOND_NS) as u64;
     Ok((every, (phase / SECOND_NS) as u64 % every))
@@ -1203,11 +1203,11 @@ pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
     let prefixed = rest.starts_with("TZ=") || rest.starts_with("CRON_TZ=");
     if prefixed {
         let Some((prefix, tail)) = rest.split_once(' ') else {
-            return invalid("zone prefix without fields");
+            return invalid(Reason::CronZonePrefix);
         };
         let name = prefix.split_once('=').map_or("", |(_, name)| name);
         if name.is_empty() {
-            verdict.unsupported("empty zone name");
+            verdict.unsupported(Reason::CronEmptyZone);
         } else {
             zone = Some(offset(name)..offset(name) + name.len());
         }
@@ -1223,7 +1223,7 @@ pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
     let body = body.trim();
     if body.starts_with("@every") {
         if prefixed {
-            verdict.unsupported("zone prefix on @every");
+            verdict.unsupported(Reason::CronZoneOnEvery);
         }
         let (every, phase) = temporal_every(body, &mut verdict)?;
         return verdict.finish(Temporal::Every {
@@ -1244,7 +1244,7 @@ pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
     let mut n = 0;
     for token in body.split_whitespace() {
         if n == tokens.len() {
-            return invalid("expected five to seven fields");
+            return invalid(Reason::CronFiveToSevenFields);
         }
         tokens[n] = token;
         n += 1;
@@ -1257,7 +1257,7 @@ pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
             ["0", t[0], t[1], t[2], t[3], t[4], year]
         }
         7 => tokens,
-        _ => return invalid("expected five to seven fields"),
+        _ => return invalid(Reason::CronFiveToSevenFields),
     };
     let plain = |min, max| Slot {
         min,
@@ -1298,7 +1298,7 @@ pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
         Some(years)
     };
     if comment.len() > MAX_COMMENT {
-        return invalid("comment too long");
+        return invalid(Reason::CronComment);
     }
     let mut f = fields(
         [bits[0], bits[1], bits[2]],
