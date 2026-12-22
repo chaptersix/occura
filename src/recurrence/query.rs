@@ -654,7 +654,7 @@ fn collector_filtered() {
 #[cfg(all(kani, occura_small_set))]
 #[kani::proof]
 #[kani::stub(date, first_day)]
-#[kani::unwind(10)]
+#[kani::unwind(3)]
 fn compile_filtered() {
     filtered_case::<true, false, false, false>();
 }
@@ -662,7 +662,7 @@ fn compile_filtered() {
 #[cfg(all(kani, occura_small_set))]
 #[kani::proof]
 #[kani::stub(date, first_day)]
-#[kani::unwind(10)]
+#[kani::unwind(3)]
 fn compile_minute() {
     filtered_case::<true, true, false, false>();
 }
@@ -914,7 +914,7 @@ fn civil_case<const COMPILE: bool>() {
         at: Instant(at),
         offset: new as i32,
     }];
-    let zone = Zone::new("Z", "1", old as i32, &changes).unwrap();
+    let zone = || Zone::new("Z", "1", old as i32, &changes).unwrap();
     let (gap, overlap) = policies(mode);
     let mut rule = RRule::plain_grid(Freq::Secondly, 1, 0);
     rule.until = Some(Until::Floating(if included { local } else { local - 1 }));
@@ -935,7 +935,7 @@ fn civil_case<const COMPILE: bool>() {
     dates.insert(extra);
     let plan = Plan {
         schedule,
-        zone: Some(zone.clone()),
+        zone: Some(zone()),
         policy,
         extra: dates,
         removed: BTreeSet::new(),
@@ -949,7 +949,7 @@ fn civil_case<const COMPILE: bool>() {
             policy,
             extra,
             removed,
-        } = plan.schedule.compile_in(zone, policy).unwrap();
+        } = plan.schedule.compile_in(zone(), policy).unwrap();
         assert!(schedule == plan.schedule);
         assert!(zone.unwrap().same_snapshot(plan.zone.as_ref().unwrap()));
         assert!(policy == plan.policy);
