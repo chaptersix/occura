@@ -2,7 +2,7 @@
 //! so the timing binary can use the default allocator.
 mod native;
 use occura::recurrence::cron::{Cron, Dialect};
-use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec};
+use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::{
     Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, PRE_TRANSITION,
 };
@@ -98,6 +98,13 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_next_sparse_feb29"
                 | "temporal_matches_ny"
                 | "temporal_compile"
+                | "temporal_cron_next_utc_minutely"
+                | "temporal_cron_next_ny_daily"
+                | "temporal_cron_next_friday_13"
+                | "temporal_cron_next_every"
+                | "temporal_cron_next_mixed"
+                | "temporal_cron_matches_ny"
+                | "temporal_cron_compile"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -442,8 +449,9 @@ fn main() {
     temporal(&zone);
 }
 
-/// Temporal spec queries. `between` allocates its page. Every other row is
-/// asserted to be allocation-free.
+/// Temporal spec queries. `between` allocates its page and parsing a cron
+/// string copies its text. Every other row is asserted to be
+/// allocation-free.
 fn temporal(zone: &IanaZone) {
     let set = |c: Calendar, field, range| c.with(field, &[range]).unwrap();
     let at_hour = |h| set(Calendar::daily(), Field::Hour, Range::value(h));
@@ -587,4 +595,85 @@ fn temporal(zone: &IanaZone) {
         Ok(Next::At(hit))
     );
     bench("temporal_compile", compile);
+
+    // The same queries with cron strings as the members.
+    let cron = |text| Spec::new().cron_string(CronString::parse(text).unwrap());
+    let cron = |text| cron(text).unwrap();
+    next(
+        "temporal_cron_next_utc_minutely",
+        &cron("* * * * *"),
+        false,
+        "20500101T090000Z",
+        "20500101T090100Z",
+    );
+    // The prefix names the zone that the spec is compiled in.
+    let nine = cron("CRON_TZ=America/New_York 0 9 * * *");
+    assert_eq!(nine.zone_name(), Some("America/New_York"));
+    next(
+        "temporal_cron_next_ny_daily",
+        &nine,
+        true,
+        "20500101T090000Z",
+        "20500101T140000Z",
+    );
+    // Both day fields must match. 1 January 2050 is a Saturday, so the 13th
+    // is a Thursday in January, a Sunday in February and March, a Wednesday
+    // in April and a Friday in May.
+    next(
+        "temporal_cron_next_friday_13",
+        &cron("0 0 13 * fri"),
+        false,
+        "20500101T090000Z",
+        "20500513T000000Z",
+    );
+    // A day is sixteen periods of 90 minutes, so midnight UTC is a member.
+    // 09:00 is the sixth after it and the next is 10:30.
+    next(
+        "temporal_cron_next_every",
+        &cron("@every 90m"),
+        false,
+        "20500101T090000Z",
+        "20500101T103000Z",
+    );
+    // A cron string, a calendar and an exclusion. The cron string is at
+    // 09:00 EST on weekdays and the calendar at 17:00 EST on the 3rd. The
+    // exclusion removes 09:00 on Monday the 3rd, so 17:00 that day is next.
+    let third = |h| set(at_hour(h), Field::DayOfMonth, Range::value(3));
+    let mixed = cron("0 9 * * mon-fri")
+        .calendar(third(17))
+        .unwrap()
+        .exclude(third(9))
+        .unwrap();
+    next(
+        "temporal_cron_next_mixed",
+        &mixed,
+        true,
+        "20500101T090000Z",
+        "20500103T220000Z",
+    );
+
+    let plan = nine.compile_in(zone.as_zone(), None).unwrap();
+    let matches = || black_box(&plan).matches(black_box(hit), 100_000);
+    assert_eq!(matches(), Ok(true));
+    assert_eq!(plan.matches(tick("20500101T140001Z"), 100_000), Ok(false));
+    bench("temporal_cron_matches_ny", matches);
+
+    // Parsing keeps the text, so it allocates. The answer check reads the
+    // parts back.
+    let text = "CRON_TZ=America/New_York 0 9 * * mon-fri # weekdays";
+    let parse = || CronString::parse(black_box(text));
+    let parsed = parse().unwrap();
+    assert_eq!(parsed.source(), text);
+    assert_eq!(parsed.zone_name(), Some("America/New_York"));
+    assert_eq!(parsed.comment(), "weekdays");
+    bench("temporal_cron_parse", parse);
+
+    // Compiling checks the zone name against the prefix and stores
+    // references.
+    let compile = || black_box(&nine).compile_in(black_box(zone.as_zone()), None);
+    assert_eq!(
+        compile().unwrap().next(tick("20500101T090000Z"), 100_000),
+        Ok(Next::At(hit))
+    );
+    bench("temporal_cron_compile", compile);
 }

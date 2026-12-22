@@ -441,3 +441,35 @@ row was recorded in a later run than the others, after paging changed from
 one search per hit, which took 19.4 µs. New York daily read 224 ns in that
 run. The 25 allocations are the member page, the merge buffer and the
 result vector, which retains 1,024 bytes.
+
+### Cron strings
+
+[Timings](../design/results/temporal-cron-time.csv) and
+[allocations](../design/results/temporal-cron-mem.csv) on Linux x86-64,
+Intel Xeon at 2.10 GHz, four CPUs, rustc 1.97.0, optimized bench profile.
+This is a different and slower VM than the one above, so the files repeat
+the calendar rows from the same run for comparison. Nothing else was
+running. The timing file is the run with the lowest temporal medians of
+five, and the medians of the cron-string rows differed by at most 3% across
+the five. It is still a shared VM, so record again on an idle host before
+using these as a baseline.
+
+| Query | Median | p99 | Allocations | Calendar row, same run |
+|---|---:|---:|---:|---:|
+| `* * * * *` in UTC | 117 ns | 141 ns | 0 | 118 ns |
+| `CRON_TZ=America/New_York 0 9 * * *` | 263 ns | 291 ns | 0 | 263 ns |
+| `0 0 13 * fri`, from January to May 2050 | 6.81 µs | 12.3 µs | 0 | |
+| `@every 90m` | 46 ns | 49 ns | 0 | 46 ns |
+| `0 9 * * mon-fri`, a calendar and an exclusion that removes the first candidate | 1.64 µs | 1.72 µs | 0 | |
+| `matches` on a New York occurrence | 252 ns | 281 ns | 0 | 247 ns |
+| `CronString::parse` with a prefix and a comment | 311 ns | 355 ns | 1 | |
+| `compile_in` with a prefix | 42 ns | 44 ns | 0 | 40 ns |
+
+A cron string is searched by the same field search as a calendar, so the
+minutely, daily, `@every` and `matches` rows cost what the calendar and
+interval rows cost. Compiling adds the comparison of the zone name with
+the prefix. Friday the 13th searches 132 days ahead, about 50 ns for
+each day of the distance. The mixed row makes the cron and calendar queries, an
+exclusion test that removes the first candidate, and the queries again.
+Parsing makes one allocation of 51 bytes, the copy of the text, against
+three for `cron_parse_vixie`.
