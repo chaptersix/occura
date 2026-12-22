@@ -42,6 +42,10 @@ which a query returns `BudgetExceeded`.
   types (#4).
 - Cron profiles for POSIX, Vixie, Quartz, EventBridge and Kubernetes, and
   `RecurrenceSet` for combining RRULE and cron plans (#16).
+- The nominal times of a Temporal `ScheduleSpec`: structured calendars,
+  intervals, exclusions and bounds, usable in a `RecurrenceSet`. Cron
+  strings, string calendars and jitter are not covered. Results follow
+  literal clock matching where the Temporal server deviates from it (#22).
 - Optional `iana` and `std` features.
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).

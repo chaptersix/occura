@@ -13,7 +13,7 @@
 //! assert_eq!(next, Next::At("20250106T093000Z".parse()?));
 //! # Ok::<(), occura::recurrence::Error>(())
 //! ```
-mod fields;
+pub(super) mod fields;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -91,11 +91,12 @@ impl Cron {
     }
     /// Evaluate labels as UTC instants.
     pub fn compile(&self) -> Result<CronPlan<'_>, Error> {
-        Ok(CronPlan {
-            cron: self,
-            zone: None,
-            choice: Choice::Fixed(PRE_TRANSITION),
-        })
+        Ok(CronPlan::from_fields(
+            &self.fields,
+            None,
+            PRE_TRANSITION,
+            END,
+        ))
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
     /// policy. EventBridge has none and requires an explicit policy.
@@ -121,9 +122,10 @@ impl Cron {
             (None, Dialect::EventBridge) => return Err(Error::Unsupported(Reason::CronPolicy)),
         };
         Ok(CronPlan {
-            cron: self,
+            fields: &self.fields,
             zone: Some(zone),
             choice,
+            bound: END,
         })
     }
 }
@@ -148,9 +150,29 @@ const FIXED_TIME: Policy = Policy {
 /// Immutable query state for one expression, zone and policy.
 #[derive(Debug, Clone, Copy)]
 pub struct CronPlan<'a> {
-    cron: &'a Cron,
+    fields: &'a Fields,
     zone: Option<Zone<'a>>,
     choice: Choice,
+    /// No label at or above this one matches. `END` for cron.
+    bound: i64,
+}
+
+impl<'a> CronPlan<'a> {
+    /// A plan for another format that selects labels by the same fields,
+    /// restricted to labels below `bound`.
+    pub(super) fn from_fields(
+        fields: &'a Fields,
+        zone: Option<Zone<'a>>,
+        policy: Policy,
+        bound: i64,
+    ) -> Self {
+        Self {
+            fields,
+            zone,
+            choice: Choice::Fixed(policy),
+            bound,
+        }
+    }
 }
 
 impl CronPlan<'_> {
@@ -306,11 +328,11 @@ impl CronPlan<'_> {
             } else {
                 upper.saturating_add(max)
             }
-            .min(END);
+            .min(self.bound);
             if from >= limit {
                 break;
             }
-            let Some(label) = self.cron.fields.search(from, limit, &mut work)? else {
+            let Some(label) = self.fields.search(from, limit, &mut work)? else {
                 break;
             };
             let mapping = self.mapping(&near, label)?;

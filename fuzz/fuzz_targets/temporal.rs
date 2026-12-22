@@ -1,0 +1,390 @@
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec, SpecPlan};
+use occura::recurrence::*;
+
+const WORK: usize = 2_000;
+
+/// Fields in the order of the mask bits, with their valid values.
+const FIELDS: [(Field, i32, i32); 7] = [
+    (Field::Second, 0, 59),
+    (Field::Minute, 0, 59),
+    (Field::Hour, 0, 23),
+    (Field::DayOfMonth, 1, 31),
+    (Field::Month, 1, 12),
+    (Field::Year, 2000, 2100),
+    (Field::DayOfWeek, 0, 6),
+];
+
+/// The hand-built zone springs forward an hour here and falls back here.
+const FORWARD: i64 = 1_741_485_600;
+const BACK: i64 = 1_741_665_600;
+
+/// 1970-01-01T00:00:00Z and 2100-12-31T23:59:59Z.
+const EPOCH: i64 = 0;
+const LAST: i64 = 4_133_980_799;
+
+/// Mostly near the zone's changes, sometimes at the ends of the domain.
+const CURSORS: [i64; 16] = [
+    FORWARD - 3600,
+    FORWARD - 1,
+    FORWARD,
+    FORWARD + 1800,
+    BACK - 3601,
+    BACK - 1,
+    BACK,
+    BACK + 1800,
+    FORWARD - 86_400,
+    FORWARD - 3 * 86_400,
+    BACK - 86_400,
+    FORWARD - 3600,
+    LAST - 59,
+    LAST - 86_400,
+    EPOCH,
+    EPOCH - 1,
+];
+
+/// Reads zero once the input is used up.
+struct Bytes<'a>(&'a [u8]);
+
+impl Bytes<'_> {
+    fn next(&mut self) -> u8 {
+        let Some((&first, rest)) = self.0.split_first() else {
+            return 0;
+        };
+        self.0 = rest;
+        first
+    }
+    /// Up to about four days either side of `cursor`.
+    fn near(&mut self, cursor: i64) -> Instant {
+        let offset = i16::from_le_bytes([self.next(), self.next()]);
+        at(cursor + 11 * i64::from(offset))
+    }
+    /// A range that is usually, but not always, valid for `lo..=hi`.
+    fn range(&mut self, lo: i32, hi: i32) -> Range {
+        let n = hi - lo + 1;
+        let (s, e, t) = (self.next(), self.next(), i32::from(self.next()));
+        let start = match s {
+            0..=243 => lo + i32::from(s) % n,
+            _ if s % 2 == 0 => lo - 1 - i32::from(s) % 3,
+            _ => hi + 1 + i32::from(s) % 7,
+        };
+        let end = match e {
+            0..=127 => 0,
+            128..=243 => start + i32::from(e - 128) % (hi - start).max(0).saturating_add(1),
+            _ => lo - 2 + i32::from(e) % (n + 4),
+        };
+        let step = if t < 248 { t % 16 } else { -1 - t % 2 };
+        Range::new(start, end, step)
+    }
+    /// A byte selects the base and the fields to replace, each by up to three
+    /// ranges. `None` after a rejected range.
+    fn calendar(&mut self) -> Option<Calendar> {
+        let mask = self.next();
+        let mut calendar = if mask & 0x80 != 0 {
+            Calendar::daily()
+        } else {
+            Calendar::new()
+        };
+        let mut supplied = FIELDS.map(|(field, ..)| calendar.ranges(field).to_vec());
+        for (i, &(field, lo, hi)) in FIELDS.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let count = match self.next() {
+                0..=15 => 0,
+                b @ 16..=191 => 1 + usize::from(b >= 176),
+                b => 2 + usize::from(b % 2),
+            };
+            // Years are drawn a little beyond their valid values.
+            let (min, max) = if field == Field::Year {
+                (1995, 2105)
+            } else {
+                (lo, hi)
+            };
+            let ranges: Vec<Range> = (0..count).map(|_| self.range(min, max)).collect();
+            calendar = match calendar.with(field, &ranges) {
+                Ok(c) => c,
+                Err(e) => {
+                    assert!(matches!(e, Error::Invalid(_) | Error::InputLimit));
+                    return None;
+                }
+            };
+            supplied[i] = ranges;
+        }
+        for (i, &(field, ..)) in FIELDS.iter().enumerate() {
+            assert_eq!(calendar.ranges(field), supplied[i]);
+        }
+        Some(calendar)
+    }
+    fn interval(&mut self) -> Option<Interval> {
+        let (a, b) = (self.next(), self.next());
+        let every = match a {
+            0..=3 => 0,
+            4..=127 => u64::from(a - 3),
+            _ => u64::from(a - 127) * 900,
+        };
+        let phase = if every < 256 {
+            u64::from(b) % (every + 2)
+        } else {
+            u64::from(b) * (every / 250)
+        };
+        match Interval::new(every, phase) {
+            Ok(i) => {
+                assert!(every >= 1 && phase < every);
+                assert_eq!((i.every(), i.phase()), (every, phase));
+                Some(i)
+            }
+            Err(e) => {
+                assert!(every == 0 || phase >= every);
+                assert!(matches!(e, Error::Invalid(_)));
+                None
+            }
+        }
+    }
+}
+
+fn at(unix: i64) -> Instant {
+    Instant::from_unix(unix).unwrap()
+}
+
+/// The wall clock `offset` seconds east of UTC.
+fn label(t: Instant, offset: i64) -> LocalDateTime {
+    let shifted = at(t.unix_seconds() + offset).to_string();
+    shifted.strip_suffix('Z').unwrap().parse().unwrap()
+}
+
+/// Membership from the public pieces, where each instant has the single label
+/// that `offset` gives: UTC, or any zone under `LITERAL_CLOCK`.
+fn member(spec: &Spec, t: Instant, offset: fn(Instant) -> i64) -> bool {
+    let lower = spec.start().unwrap_or(at(EPOCH));
+    let upper = spec.end().map_or(at(LAST), |e| e.min(at(LAST)));
+    if t < lower || t > upper {
+        return false;
+    }
+    let local = label(t, offset(t));
+    let included = local.date().0 <= 2100
+        && spec.calendars().iter().any(|c| c.matches_local(local))
+        || spec
+            .intervals()
+            .iter()
+            .any(|i| (t.unix_seconds() - i.phase() as i64).rem_euclid(i.every() as i64) == 0);
+    included && !spec.exclusions().iter().any(|c| c.matches_local(local))
+}
+
+/// An answer, or `None` when the query ran out of work, or met a gap or a
+/// repeat that the policy rejects.
+fn answer<T>(result: Result<T, Error>, policy: Policy) -> Option<T> {
+    match result {
+        Ok(v) => Some(v),
+        Err(Error::BudgetExceeded) => None,
+        Err(Error::MissingTime) if policy.gap == Gap::Error => None,
+        Err(Error::RepeatedTime) if policy.overlap == Overlap::Error => None,
+        Err(e) => panic!("unexpected {e:?}"),
+    }
+}
+
+struct Query {
+    cursor: Instant,
+    length: i64,
+    items: usize,
+}
+
+fn check(
+    spec: &Spec,
+    plan: &SpecPlan<'_>,
+    policy: Policy,
+    offset: Option<fn(Instant) -> i64>,
+    query: &Query,
+) {
+    let empty = spec.calendars().is_empty() && spec.intervals().is_empty();
+    let lower = spec.start().unwrap_or(at(EPOCH));
+    let upper = spec.end().map_or(at(LAST), |e| e.min(at(LAST)));
+    let agrees = |t: Instant| {
+        if let (Some(offset), Some(got)) = (offset, answer(plan.matches(t, WORK), policy)) {
+            assert_eq!(got, member(spec, t, offset), "matches {t}");
+        }
+    };
+    let next = |after: Instant| {
+        let next = answer(plan.next(after, WORK), policy);
+        if empty {
+            assert_eq!(next, Some(Next::KnownEmpty));
+        }
+        match next {
+            Some(Next::At(hit)) => {
+                assert!(hit > after);
+                assert!(hit >= lower && hit <= upper, "{hit} out of bounds");
+                if let Some(got) = answer(plan.matches(hit, WORK), policy) {
+                    assert!(got, "successor {hit} is not a member");
+                }
+                if let Some(offset) = offset {
+                    let local = label(hit, offset(hit));
+                    assert!(!spec.exclusions().iter().any(|c| c.matches_local(local)));
+                    assert!(member(spec, hit, offset), "successor {hit}");
+                    // Nothing just after the cursor or just before the hit.
+                    for t in [after.unix_seconds() + 1, hit.unix_seconds() - 1] {
+                        if t > after.unix_seconds() && t < hit.unix_seconds() {
+                            assert!(!member(spec, at(t), offset), "skipped {t}");
+                        }
+                    }
+                }
+            }
+            Some(Next::KnownEmpty) => assert!(empty),
+            _ => {}
+        }
+        next
+    };
+
+    let a = query.cursor;
+    agrees(a);
+    for t in [spec.start(), spec.end()].into_iter().flatten() {
+        agrees(t);
+    }
+    if let Some(Next::At(hit)) = next(a) {
+        agrees(hit);
+    }
+
+    let start = a.unix_seconds();
+    let window = a..at(start + query.length);
+    let limits = Limits {
+        work: WORK,
+        items: query.items,
+    };
+    let Some(page) = answer(plan.between(window.clone(), limits), policy) else {
+        return;
+    };
+    assert!(page.items.len() <= query.items);
+    assert!(page.items.iter().all(|t| window.contains(t)));
+    assert!(page.items.windows(2).all(|w| w[0] < w[1]));
+    if let Some(first) = next(at(start - 1)) {
+        match page.items.first() {
+            Some(&t) => assert_eq!(first, Next::At(t)),
+            None => match first {
+                Next::At(t) => assert!(t >= window.end, "page omits {t}"),
+                _ => {}
+            },
+        }
+    }
+    for w in page.items.windows(2) {
+        if let Some(n) = next(w[0]) {
+            assert_eq!(n, Next::At(w[1]));
+        }
+    }
+    let Some(more) = page.more else {
+        return;
+    };
+    assert_eq!(page.items.len(), query.items);
+    assert_eq!(page.items.last(), Some(&more));
+    if let Some(rest) = answer(plan.resume(window.clone(), more, limits), policy) {
+        assert!(!rest.items.is_empty());
+        assert!(rest.items.iter().all(|t| *t > more && window.contains(t)));
+        assert!(rest.items.windows(2).all(|w| w[0] < w[1]));
+        if let Some(n) = next(more) {
+            assert_eq!(n, Next::At(rest.items[0]));
+        }
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    let mut bytes = Bytes(data);
+    let counts = bytes.next();
+    let flags = bytes.next();
+    let selector = bytes.next();
+    let cursor = CURSORS[usize::from(bytes.next()) % CURSORS.len()];
+    let explicit = selector.checked_sub(1).map(|b| Policy {
+        gap: [
+            Gap::Skip,
+            Gap::ShiftForward,
+            Gap::ShiftBackward,
+            Gap::Transition,
+            Gap::Error,
+        ][usize::from(b % 5)],
+        overlap: [
+            Overlap::Both,
+            Overlap::Earlier,
+            Overlap::Later,
+            Overlap::Skip,
+            Overlap::Error,
+        ][usize::from(b / 5 % 5)],
+        sub_daily: SubDaily::LocalLabels,
+    });
+    let query = Query {
+        cursor: at(cursor),
+        length: 1 + i64::from(bytes.next()) * 338,
+        items: 1 + usize::from(flags >> 4) % 6,
+    };
+
+    let mut spec = Spec::new();
+    let mut start = None;
+    let mut end = None;
+    if flags & 1 != 0 {
+        start = Some(bytes.near(cursor));
+        spec = spec.starting(start.unwrap());
+    }
+    if flags & 2 != 0 {
+        end = Some(bytes.near(cursor));
+        spec = spec.ending(end.unwrap());
+    }
+    let mut calendars = Vec::new();
+    for _ in 0..counts % 4 {
+        let Some(c) = bytes.calendar() else {
+            return;
+        };
+        calendars.push(c.clone());
+        spec = spec.calendar(c).unwrap();
+    }
+    let mut intervals = Vec::new();
+    for _ in 0..counts / 4 % 3 {
+        let Some(i) = bytes.interval() else {
+            return;
+        };
+        intervals.push(i);
+        spec = spec.interval(i).unwrap();
+    }
+    let mut exclusions = Vec::new();
+    for _ in 0..counts / 12 % 3 {
+        let Some(c) = bytes.calendar() else {
+            return;
+        };
+        exclusions.push(c.clone());
+        spec = spec.exclude(c).unwrap();
+    }
+    assert_eq!(spec.calendars(), calendars);
+    assert_eq!(spec.intervals(), intervals);
+    assert_eq!(spec.exclusions(), exclusions);
+    assert_eq!(spec.start(), start);
+    assert_eq!(spec.end(), end);
+
+    let plan = spec.compile().unwrap();
+    check(&spec, &plan, LITERAL_CLOCK, Some(|_| 0), &query);
+    if flags & 4 == 0 {
+        return;
+    }
+
+    // One hour forward and, two days later, one hour back.
+    let changes = [
+        Transition {
+            at: at(FORWARD),
+            offset: 3600,
+        },
+        Transition {
+            at: at(BACK),
+            offset: 0,
+        },
+    ];
+    let zone = Zone::new("Fuzz/Zone", "1", 0, &changes).unwrap();
+    let literal: fn(Instant) -> i64 = |t| {
+        if (FORWARD..BACK).contains(&t.unix_seconds()) {
+            3600
+        } else {
+            0
+        }
+    };
+    let plan = spec.compile_in(zone, None).unwrap();
+    check(&spec, &plan, LITERAL_CLOCK, Some(literal), &query);
+    if let Some(policy) = explicit {
+        let plan = spec.compile_in(zone, Some(policy)).unwrap();
+        let offset = (policy == LITERAL_CLOCK).then_some(literal);
+        check(&spec, &plan, policy, offset, &query);
+    }
+});

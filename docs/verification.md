@@ -19,9 +19,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 85 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 86 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-747 core theorems, 921 generated theorems and their dependencies through
+770 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -3359,3 +3359,80 @@ cron search and `RecurrenceSet` rely on.
   only when none exists, and fuel exhaustion is reported separately. This
   models `RecurrenceSet::next` with the member plans as oracles; the
   plans' own correctness is covered by their models and tests.
+
+## Temporal specs
+
+[Temporal](../formal/Temporal.lean) models the set that a
+[Temporal spec](temporal.md) denotes and the search that `SpecPlan` makes.
+Instants, labels and field values are integers. The map from labels to
+field values and the relation from labels to instants are parameters.
+
+Intervals. `wait` is `(phase - t) mod every` with a nonnegative remainder,
+as in `Interval::wait`.
+
+* `member_mod`: an instant is `n × every + phase` for some integer `n`
+  exactly when its difference from the phase is a multiple of the period.
+* `wait_range`: the wait is at least zero and below the period.
+* `wait_member`: the instant after the wait is a member.
+* `wait_gap` and `wait_least`: no member lies before it, at or after the
+  start of the wait. It is therefore the least one.
+* `wait_zero`: the wait is zero exactly at the members.
+
+Ranges.
+
+* `last_max`: the normalized end is the larger of `start` and `end`.
+* `values_exact`: a range selects `start + k × step` for each `k ≥ 0` up to
+  the normalized end, with a step of zero read as one.
+* `start_selected`: `start` is always selected.
+* `values_bounds`: every selected value lies from `start` through the
+  larger of `start` and `end`.
+* `valid_within`: a range that passes validation selects only values of its
+  field.
+
+Calendars.
+
+* `selects_none`: a field selects nothing exactly when its list of ranges
+  is empty. `Calendar::never` tests the selected values, and the profile
+  speaks of the list.
+* `never_accepts`: a calendar with an empty field other than the year
+  matches no label.
+* `never_exact`: leaving such a calendar out of the search loses nothing,
+  for any zone relation and label bound.
+
+Spec and query. `Spec.occ` is the set in the profile. An `exact` search
+returns the least element of a half-open window, or none if there is none.
+
+* `no_inclusions`: a spec with no calendar and no interval is empty, which
+  justifies `KnownEmpty`.
+* `occ_window`: clipping a window to the bounds and then taking the union
+  minus the exclusions gives the occurrences in the window.
+* `interval_exact`: `Interval::first_in` is an exact search.
+* `exact_oracle`, `fold_oracle` and `included_oracle`: the least hit over
+  exact member searches is an exact successor of their union in the window.
+  This folds `CronCycle.union` over the list of members.
+* `first_found` and `first_none`: taking that hit and retrying strictly
+  after each excluded instant returns the least occurrence in the window.
+  It reports none only when the window has none. These instantiate
+  `CronCycle.loop_found` and `CronCycle.loop_none` for the clipped window.
+* `next_correct`: with the window that `SpecPlan::next` uses, the result is
+  the least occurrence strictly after the cursor, and `Exhausted` means
+  that none is later.
+
+The following is not proved.
+
+* The correspondence between the Rust code and these definitions. It is
+  argued from the code and tested, with properties against the
+  [independent model](../design/temporal_reference.rs) and recorded server
+  results. The bit sets that hold the selected values and the 64-bit
+  arithmetic are part of that argument.
+* The calendar searches and the exclusion test. The theorems assume that
+  each calendar search is exact and that the exclusion test is correct.
+  Calendars use the cron field search, which rests on `CronCycle.horizon`
+  and the tests of that search.
+* Zone resolution. Calendars share the code path of cron and RRULE labels,
+  and [Resolution](../formal/Resolution.lean) and
+  [Relevance](../formal/Relevance.lean) cover its model. Errors from the
+  Error policies are not modeled here.
+* Work accounting. The loop has fuel, and running out of it is reported
+  separately. The fuel is not the Rust budget, and no theorem bounds it.
+* `SpecPlan::matches` and paging. They are tested only.

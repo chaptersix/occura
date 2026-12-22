@@ -2,6 +2,7 @@
 //! so the timing binary can use the default allocator.
 mod native;
 use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec};
 use occura::recurrence::{
     Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, PRE_TRANSITION,
 };
@@ -88,6 +89,15 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "cron_next_quartz_lw"
                 | "cron_next_sparse_feb29"
                 | "set_next_excluded"
+                | "temporal_next_utc_minutely"
+                | "temporal_next_ny_daily"
+                | "temporal_next_ny_spring"
+                | "temporal_next_interval"
+                | "temporal_next_union"
+                | "temporal_next_excluded"
+                | "temporal_next_sparse_feb29"
+                | "temporal_matches_ny"
+                | "temporal_compile"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -428,4 +438,153 @@ fn main() {
     let excluded = || black_box(&set).next(black_box(eve), 1000);
     assert_eq!(excluded(), Ok(Next::At(tick("20500102T090000Z"))));
     bench("set_next_excluded", excluded);
+
+    temporal(&zone);
+}
+
+/// Temporal spec queries. `between` allocates its page. Every other row is
+/// asserted to be allocation-free.
+fn temporal(zone: &IanaZone) {
+    let set = |c: Calendar, field, range| c.with(field, &[range]).unwrap();
+    let at_hour = |h| set(Calendar::daily(), Field::Hour, Range::value(h));
+    let spec = |c| Spec::new().calendar(c).unwrap();
+    let every_hour = set(Calendar::daily(), Field::Hour, Range::span(0, 23));
+    let minutely = spec(set(every_hour.clone(), Field::Minute, Range::span(0, 59)));
+    let nine = spec(at_hour(9));
+    let next = |name, spec: &Spec, zoned: bool, after: &str, answer: &str| {
+        let plan = if zoned {
+            spec.compile_in(zone.as_zone(), None).unwrap()
+        } else {
+            spec.compile().unwrap()
+        };
+        let after = tick(after);
+        let call = || black_box(&plan).next(black_box(after), 100_000);
+        assert_eq!(call(), Ok(Next::At(tick(answer))), "{name}");
+        bench(name, call);
+    };
+
+    // Second 0 of every minute: the minute after 09:00:00.
+    next(
+        "temporal_next_utc_minutely",
+        &minutely,
+        false,
+        "20500101T090000Z",
+        "20500101T090100Z",
+    );
+    // The cursor is 04:00 EST on 1 January. 09:00 EST is 14:00 UTC.
+    next(
+        "temporal_next_ny_daily",
+        &nine,
+        true,
+        "20500101T090000Z",
+        "20500101T140000Z",
+    );
+    // The cursor is 01:59 EST on 9 March 2025. Labels 02:00 to 02:59 do not
+    // exist, and the next one, 03:00 EDT, is 07:00 UTC.
+    next(
+        "temporal_next_ny_spring",
+        &minutely,
+        true,
+        "20250309T065900Z",
+        "20250309T070000Z",
+    );
+    // Unix seconds of 09:00 UTC divide by 3,600, so the member that is 900
+    // seconds into the hour is 09:15.
+    let hourly = Spec::new()
+        .interval(Interval::new(3600, 900).unwrap())
+        .unwrap();
+    next(
+        "temporal_next_interval",
+        &hourly,
+        false,
+        "20500101T090000Z",
+        "20500101T091500Z",
+    );
+    // New York 09:00 is 14:00 UTC and 17:00 is 22:00 UTC. The daily interval
+    // is at 16:00 UTC. The least of the three is 14:00.
+    let union = spec(at_hour(9))
+        .calendar(at_hour(17))
+        .unwrap()
+        .interval(Interval::new(86400, 16 * 3600).unwrap())
+        .unwrap();
+    let day = tick("20500101T090000Z")..tick("20500102T090000Z");
+    let members = union
+        .compile_in(zone.as_zone(), None)
+        .unwrap()
+        .between(
+            day,
+            Limits {
+                items: 8,
+                work: 100,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        members.items,
+        ["20500101T140000Z", "20500101T160000Z", "20500101T220000Z"].map(tick)
+    );
+    next(
+        "temporal_next_union",
+        &union,
+        true,
+        "20500101T090000Z",
+        "20500101T140000Z",
+    );
+    // 1 January 2050 is a Saturday. The first weekday, Monday the 3rd, is
+    // excluded, so the answer is 09:00 EST on Tuesday the 4th.
+    let third = set(at_hour(9), Field::DayOfMonth, Range::value(3));
+    let third = set(third, Field::Month, Range::value(1));
+    let weekdays = spec(set(at_hour(9), Field::DayOfWeek, Range::span(1, 5)))
+        .exclude(third)
+        .unwrap();
+    next(
+        "temporal_next_excluded",
+        &weekdays,
+        true,
+        "20500101T090000Z",
+        "20500104T140000Z",
+    );
+    // The first leap year after 2049 is 2052.
+    let leap = set(Calendar::daily(), Field::DayOfMonth, Range::value(29));
+    let leap = spec(set(leap, Field::Month, Range::value(2)));
+    next(
+        "temporal_next_sparse_feb29",
+        &leap,
+        false,
+        "20490101T000000Z",
+        "20520229T000000Z",
+    );
+
+    let plan = nine.compile_in(zone.as_zone(), None).unwrap();
+    // 09:00 EST.
+    let hit = tick("20500101T140000Z");
+    let matches = || black_box(&plan).matches(black_box(hit), 100_000);
+    assert_eq!(matches(), Ok(true));
+    bench("temporal_matches_ny", matches);
+
+    // The local day 1 January is [05:00, 05:00 next day) UTC and holds
+    // 24 * 4 = 96 quarter hours, the last at 23:45 EST.
+    let quarters = spec(set(every_hour, Field::Minute, Range::new(0, 59, 15)));
+    let quarters = quarters.compile_in(zone.as_zone(), None).unwrap();
+    let day = tick("20500101T050000Z")..tick("20500102T050000Z");
+    let limits = Limits {
+        items: 100,
+        work: 1000,
+    };
+    let between = || black_box(&quarters).between(black_box(day.clone()), limits);
+    let page = between().unwrap();
+    assert_eq!(page.items.len(), 96);
+    assert_eq!(page.items[0], day.start);
+    assert_eq!(page.items[95], tick("20500102T044500Z"));
+    assert_eq!(page.more, None);
+    bench("temporal_between_ny_day", between);
+
+    // Compiling stores references and bounds. The answer check is the
+    // daily 09:00 one above.
+    let compile = || black_box(&nine).compile_in(black_box(zone.as_zone()), None);
+    assert_eq!(
+        compile().unwrap().next(tick("20500101T090000Z"), 100_000),
+        Ok(Next::At(hit))
+    );
+    bench("temporal_compile", compile);
 }

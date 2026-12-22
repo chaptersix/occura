@@ -92,10 +92,11 @@ compares ISO week numbers over a full Gregorian cycle.
 ```sh
 rustup toolchain install nightly-2026-09-30 --profile minimal --component rust-src
 cargo install cargo-fuzz --version 0.13.2 --locked
-mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron
+mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal
 cargo +nightly-2026-09-30 fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024
 cargo +nightly-2026-09-30 fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12
 cargo +nightly-2026-09-30 fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256
+cargo +nightly-2026-09-30 fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256
 ```
 
 The first directory receives mutations. The second contains reviewed seeds.
@@ -105,7 +106,10 @@ the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
 rest. For every accepted expression it checks that the source is kept,
 that each label `next_local` returns matches, and that UTC and zoned
-successors lie after the cursor and are members. The workflow
+successors lie after the cursor and are members. The temporal
+target decodes bytes into a schedule spec, without a text form, and checks
+accessors, successors, membership and pages against the public pieces, in
+UTC and in a zone with one forward and one backward change. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `cargo +nightly-2026-09-30 fuzz run TARGET PATH` and minimized
 with `cargo +nightly-2026-09-30 fuzz tmin TARGET PATH`. Fuzzing samples
@@ -209,3 +213,55 @@ work accounting, `KnownEmpty` against `Exhausted`, years outside 1970-2199 for
 Quartz and EventBridge, or searches beyond the generators' eight-year
 horizon. Zones are limited to five transition-rich years, and Vixie's
 exactly-three-hours-backward error is modelled but no tested zone has one.
+
+## Temporal
+
+[temporal_reference.rs](../design/temporal_reference.rs) is an independent
+model of [the Temporal profile](temporal.md). It was written from that
+document alone and shares no code with `src/recurrence/temporal`. Fields
+are plain sets of values over Chrono dates. Default-policy membership
+reads jiff's offset at the instant and tests the wall clock, and
+enumeration maps labels to instants through an offset table. The model
+checks the two against each other second by second around real changes.
+
+[temporal.rs](../design/temporal.rs) holds hand-written vectors and
+properties. Each vector states its expected instants and runs through both
+the model and Occura. The properties draw specs with calendars, intervals,
+exclusions and bounds, and compare pages with `resume`, `next` chains,
+`matches`, `matches_local` and `KnownEmpty`. They use eight zones in
+windows around real offset changes, 1970 and the end of 2100, with the
+default and with random explicit policies.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test temporal
+TEMPORAL_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test temporal
+PROPTEST_CASES=2000 cargo test --locked --release --manifest-path design/Cargo.toml --test temporal -- --include-ignored
+```
+
+The second command runs the vectors against the model alone. The third adds
+the ignored sweep over windows of up to 40 days. Runs use a fixed seed
+unless `PROPTEST_RNG_SEED` is set.
+
+[temporal_server.rs](../design/temporal_server.rs) compares Occura with
+nominal times recorded from Temporal server v1.33.0. The Go program in
+[comparisons/temporal](../design/comparisons/temporal/main.go) calls the
+server's own `GetNextTime` on generated specs and writes two files under
+`design/results`: 2,500 regular cases in six zones and 410 cases aimed at
+irregular zone changes and intervals near 1970. The test requires every
+difference to fall under a class listed in
+[Differences from the server](temporal.md#differences-from-the-server),
+requires the model to agree with Occura in each differing case, and pins
+the count per zone and class.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test temporal_server
+(cd design/comparisons/temporal && GOTOOLCHAIN=go1.27.5 go run .)
+```
+
+The second command regenerates the recorded files. It needs Go and the
+server module, and is not run in CI.
+
+Not covered: work counts and `BudgetExceeded` thresholds, the error
+policies, random invalid inputs, zones beyond those eight, and windows
+longer than 40 days. The model and Occura read the same bundled zone
+data, so an error in that data would not show.

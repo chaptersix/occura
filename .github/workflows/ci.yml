@@ -21,6 +21,7 @@ jobs:
       - run: cargo +stable clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings
       - run: cargo +stable test --manifest-path design/Cargo.toml --locked
       - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored
+      - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored
       - run: cargo +stable bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts
   msrv:
     runs-on: ubuntu-latest

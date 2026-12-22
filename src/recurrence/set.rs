@@ -3,6 +3,7 @@
 //! A set is the union of its inclusions minus the union of its exclusions,
 //! compared by instant, as RDATE and EXDATE are within one fragment.
 use super::cron::CronPlan;
+use super::temporal::SpecPlan;
 use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -37,6 +38,18 @@ impl Occurrences for CronPlan<'_> {
     }
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         CronPlan::matches(self, t, work)
+    }
+}
+
+impl Occurrences for SpecPlan<'_> {
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        SpecPlan::next(self, after, work)
+    }
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error> {
+        self.first_in_window(window, work)
+    }
+    fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        SpecPlan::matches(self, t, work)
     }
 }
 

@@ -72,3 +72,11 @@ path = "native.rs"
 [[test]]
 name = "cron"
 path = "cron.rs"
+
+[[test]]
+name = "temporal_server"
+path = "temporal_server.rs"
+
+[[test]]
+name = "temporal"
+path = "temporal.rs"

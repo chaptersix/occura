@@ -5,7 +5,8 @@ macro_rules! reasons {
     ($($name:ident = $text:literal,)*) => {
         /// The cause carried by `Error::Invalid` and `Error::Unsupported`.
         /// Match on the variant. The displayed text can change. Variants
-        /// that start with `Cron` come only from `cron`.
+        /// that start with `Cron` come only from `cron`, and those that
+        /// start with `Temporal` only from `temporal`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         pub enum Reason {
@@ -140,4 +141,10 @@ reasons! {
     CronNearestDay = "nW day",
     CronNearestLarge = "nW beyond 28",
     CronNthWeekday = "nth weekday",
+    TemporalRangeStart = "range start outside the field",
+    TemporalRangeEnd = "range end outside the field",
+    TemporalRangeStep = "range step",
+    TemporalComment = "comment too long",
+    TemporalZeroInterval = "zero interval",
+    TemporalIntervalPhase = "interval phase at or beyond the period",
 }
