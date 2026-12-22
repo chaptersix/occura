@@ -26,6 +26,9 @@ which a query returns `BudgetExceeded`.
 - `Policy` has a new public field, `sub_daily`. Struct literals must set it,
   for example with `..PRE_TRANSITION`. The named policies keep their
   behaviour (#5).
+- Bundled IANA zones cover the whole documented range. Labels and instants
+  after 9999-12-30T22:00:00Z returned `OutOfRange`, and an RDATE or EXDATE on
+  99991231 made the whole schedule fail to compile.
 
 ### Added
 
