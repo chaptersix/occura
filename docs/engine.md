@@ -46,13 +46,21 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
 ## Zone snapshots and stored results
 
 Results are a function of the fragment, the zone snapshot and the policy.
-Cursors and pages carry no snapshot identity, and resume does not check it.
+A `Page` and its `more` instant carry no snapshot identity, and resume does
+not check it.
 Under a different snapshot the same local label can resolve to another
 instant, and a COUNT rule can yield a different set. Callers who persist
 cursors or occurrences must store the zone version beside them and
 recompute when it changes. `Plan::snapshot` returns that version, or None
-for a plan without a zone. To use data newer than the bundled release,
-build a zone with `Zone::new`.
+for a plan without a zone. The `Cursor` from `first_page` and `next_page`
+does carry its binding: hashes of the schedule source and of the zone name
+and version, the policy and the window. `next_page` returns
+`Error::Invalid` with a reason for the first part that differs. It cannot
+see different transitions behind the same name and version, and it detects
+mistakes, not tampering. Save it as text with `to_string` and `parse`.
+[The type](../src/recurrence/cursor.rs) documents the versioned format.
+Stored occurrences still need the zone version beside them. To use data
+newer than the bundled release, build a zone with `Zone::new`.
 
 ## Resolution and sets
 
@@ -160,12 +168,30 @@ are distinct error paths.
   period, or explicit addition read
   from the compiled set. Compile cost is bounded separately by input limits.
   Insufficient work returns BudgetExceeded without a partial answer.
-* A cursor holds no COUNT rank, so each resume of a counted rule generally
-  charges the prefix from DTSTART again. Reading such a series in pages
-  costs roughly pages × prefix in work units, and the budget must cover the
-  history before the last page. Prefer large pages for these rules.
+* `Page.more` is an instant and holds no COUNT, so each resume of a counted
+  rule generally charges the prefix from DTSTART again. Reading such a
+  series in pages costs roughly pages × prefix in work units, and the budget
+  must cover the history before the last page. Prefer large pages for these
+  rules, or use a cursor as below.
   UTC rules from SECONDLY through WEEKLY and elapsed-time rules, both
-  without BY selectors, are the exception: their rank is computed directly and the prefix is not charged.
+  without BY selectors, are the exception: their rank is computed directly
+  and the prefix is not charged.
+* `first_page` and `next_page` avoid that cost. Their `Cursor` also holds a
+  restart: a period index and the COUNT used before that period. The next
+  page is charged from there, so each page costs about the periods it spans.
+  It never costs more than resume. The restart is the last period that no
+  earlier label can outrun: a period with local start S is safe for a last
+  item L if S is at most L + 1 + the least zone offset. Labels from S on are
+  resolved again and filtered by L. An IANA zone uses an offset bound of one
+  day, so it repeats about one day, and at most 90 minutes more when periods
+  are shorter than that.
+  The cursor holds no rank of the last item, because a later label can have
+  an earlier instant and labels can merge, split or vanish at a DST change.
+  Uncounted rules, schedules without a rule, ranked UTC rules and
+  elapsed-time rules have no restart and cost the same as with resume. A
+  filtered elapsed-time rule with COUNT is therefore still counted from
+  DTSTART for every page, even with a cursor. Cron plans and `RecurrenceSet`
+  have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
@@ -222,7 +248,8 @@ Use `Schedule::from_rule` with an `Instant::utc` anchor or
 validated RRULE. For UTC, call methods directly on the schedule. For
 local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
 `Profile::LiteralClockV1` and optionally chain `with_gap` and
-`with_overlap`, or `with_sub_daily` for elapsed time. These names version the resolution defaults only.
+`with_overlap`, or `with_sub_daily` for elapsed time. These names version
+the resolution defaults only.
 The context exposes the zone snapshot, base profile, explicit overrides
 and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another

@@ -23,6 +23,11 @@ macro_rules! reasons {
 
 reasons! {
     Cursor = "cursor",
+    CursorVersion = "cursor format version",
+    CursorSchedule = "cursor from another schedule",
+    CursorZone = "cursor from another zone or zone version",
+    CursorPolicy = "cursor from another policy",
+    CursorWindow = "cursor from another window",
     RangeOrPageSize = "range or page size",
     Nanosecond = "nanosecond",
     FractionalInstant = "fractional instant",

@@ -45,6 +45,12 @@ which a query returns `BudgetExceeded`.
 - Optional `iana` and `std` features.
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).
+- `Plan::first_page` and `Plan::next_page` page with a `Cursor` that keeps the
+  COUNT used before a restart period, so later pages of a counted rule are not
+  charged from DTSTART. Filtered elapsed-time rules with COUNT still are. The
+  cursor is bound to its schedule, zone version,
+  policy and window, and can be saved as text. `Page`, `resume` and their
+  work are unchanged (#10).
 - A declared minimum supported Rust version of 1.85.
 
 ## 0.1.0-alpha.1

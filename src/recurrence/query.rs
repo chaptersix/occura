@@ -50,7 +50,7 @@ pub struct Page {
 // Point queries retain just the minimum, even if a later local label
 // projects to an earlier instant. Pages need the entire ordered prefix.
 #[cfg_attr(kani, derive(PartialEq))]
-enum Retained {
+pub(super) enum Retained {
     Point(Option<i64>),
     Page(BTreeSet<i64>),
 }
@@ -88,11 +88,12 @@ impl Retained {
 /// and a different snapshot can map the same local time to another instant.
 /// Callers who persist either must store [`Plan::snapshot`] beside it and
 /// recompute when the version changes. [`Plan::resume`] does not check this.
+/// [`Plan::next_page`] does, with a [`Cursor`](super::Cursor) that names it.
 #[derive(Debug)]
 pub struct Plan<'a> {
-    schedule: &'a Schedule,
-    zone: Option<Zone<'a>>,
-    policy: Policy,
+    pub(super) schedule: &'a Schedule,
+    pub(super) zone: Option<Zone<'a>>,
+    pub(super) policy: Policy,
     extra: BTreeSet<i64>,
     removed: BTreeSet<i64>,
 }
@@ -273,8 +274,10 @@ impl<'a> Plan<'a> {
     /// A rule with COUNT is generally counted from DTSTART again, so each call
     /// charges the prefix before the cursor to `limits.work`, even where the
     /// engine skips the scan. Reading such a series in pages costs roughly the
-    /// number of pages times the prefix. Prefer large pages, with a work limit
-    /// that covers the history before the last page.
+    /// number of pages times the prefix. To avoid this, page with
+    /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
+    /// in elapsed time. Otherwise prefer large pages, with a work limit that
+    /// covers the history before the last page.
     ///
     /// The exceptions are a UTC rule from SECONDLY through WEEKLY and a rule
     /// in elapsed time, both without BY selectors. Their rank is computed
@@ -311,7 +314,21 @@ impl<'a> Plan<'a> {
             more,
         })
     }
-    fn collect(&self, lo: i64, hi: i64, cap: usize, mut work: usize) -> Result<Retained, Error> {
+    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
+        self.collect_from((0, 0), |_, _, _, _| (), lo..hi, cap, work)
+    }
+    /// Start at a period index with the COUNT used before it, or (0, 0) to
+    /// choose as usual. Report the same pair and the local start of each
+    /// period reached, before the period is searched. Rules in elapsed time
+    /// have no such periods. They ignore the restart and report nothing.
+    pub(super) fn collect_from(
+        &self,
+        restart: (i64, i64),
+        mut reached: impl FnMut(i64, i64, i64, &Retained),
+        Range { start: lo, end: hi }: Range<i64>,
+        cap: usize,
+        mut work: usize,
+    ) -> Result<Retained, Error> {
         let mut out = if cap == 1 {
             Retained::Point(None)
         } else {
@@ -388,7 +405,9 @@ impl<'a> Plan<'a> {
             grid.seek(lo + min)
         };
         let mut used = if ranked { index } else { 0 };
-        if let Some(mask) = cycle {
+        if restart.0 > 0 {
+            (index, used) = restart;
+        } else if let Some(mask) = cycle {
             // Only skip whole cycles strictly before the searched period.
             // Leave the COUNT-ending cycle for the normal debit guards.
             let hits = i64::from(mask.count_ones());
@@ -426,6 +445,7 @@ impl<'a> Plan<'a> {
             let Some(period) = grid.period(index) else {
                 break;
             };
+            reached(index, used, period.start, &out);
             if period.start >= local_stop || used >= limit || period.start - max >= cutoff(&out) {
                 break;
             }
