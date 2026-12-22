@@ -1,6 +1,9 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec, SpecPlan};
+use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::temporal::{
+    Calendar, CronString, Field, Interval, Range, Spec, SpecPlan,
+};
 use occura::recurrence::*;
 
 const WORK: usize = 2_000;
@@ -163,11 +166,16 @@ fn member(spec: &Spec, t: Instant, offset: fn(Instant) -> i64) -> bool {
         return false;
     }
     let local = label(t, offset(t));
+    let fields = spec.cron_strings().iter().filter_map(CronString::cron);
+    let every = spec.cron_strings().iter().filter_map(CronString::interval);
     let included = local.date().0 <= 2100
-        && spec.calendars().iter().any(|c| c.matches_local(local))
+        && (spec.calendars().iter().any(|c| c.matches_local(local))
+            || fields.into_iter().any(|c| c.matches_local(local)))
         || spec
             .intervals()
             .iter()
+            .copied()
+            .chain(every)
             .any(|i| (t.unix_seconds() - i.phase() as i64).rem_euclid(i.every() as i64) == 0);
     included && !spec.exclusions().iter().any(|c| c.matches_local(local))
 }
@@ -197,7 +205,9 @@ fn check(
     offset: Option<fn(Instant) -> i64>,
     query: &Query,
 ) {
-    let empty = spec.calendars().is_empty() && spec.intervals().is_empty();
+    let empty = spec.calendars().is_empty()
+        && spec.intervals().is_empty()
+        && spec.cron_strings().is_empty();
     let lower = spec.start().unwrap_or(at(EPOCH));
     let upper = spec.end().map_or(at(LAST), |e| e.min(at(LAST)));
     let agrees = |t: Instant| {
@@ -285,6 +295,49 @@ fn check(
     }
 }
 
+/// A cron string reads the same as a `Cron` of the Temporal dialect, and
+/// keeps its text.
+fn check_string(text: &str) -> Option<CronString> {
+    let alone = Cron::parse(Dialect::Temporal, text);
+    let parsed = match CronString::parse(text) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            assert!(matches!(
+                e,
+                Error::Invalid(_) | Error::Unsupported(_) | Error::InputLimit
+            ));
+            assert_eq!(alone.err(), Some(e));
+            return None;
+        }
+    };
+    assert_eq!(parsed.source(), text);
+    assert!(text.contains(parsed.comment()));
+    match (parsed.cron(), parsed.interval()) {
+        (Some(cron), None) => {
+            let alone = alone.unwrap();
+            assert_eq!(cron.source(), text);
+            assert_eq!(cron.dialect(), Dialect::Temporal);
+            assert_eq!(alone.zone_name(), parsed.zone_name());
+            assert_eq!(alone.comment(), parsed.comment());
+            assert!(parsed.comment().len() <= 200);
+            let start = LocalDateTime::new(2025, 3, 9, 1, 0, 0).unwrap();
+            if let Ok(Some(label)) = cron.next_local(start, 512) {
+                assert!(label > start);
+                assert!(cron.matches_local(label) && alone.matches_local(label));
+            }
+            assert_eq!(cron.compile().is_ok(), parsed.zone_name().is_none());
+        }
+        (None, Some(interval)) => {
+            assert!(text.contains("@every"));
+            assert!(matches!(alone, Err(Error::Unsupported(_))));
+            assert!(interval.every() >= 1 && interval.phase() < interval.every());
+            assert_eq!(parsed.zone_name(), None);
+        }
+        _ => panic!("neither fields nor an interval"),
+    }
+    Some(parsed)
+}
+
 fuzz_target!(|data: &[u8]| {
     let mut bytes = Bytes(data);
     let counts = bytes.next();
@@ -348,14 +401,52 @@ fuzz_target!(|data: &[u8]| {
         exclusions.push(c.clone());
         spec = spec.exclude(c).unwrap();
     }
+    // The rest of the input is up to three cron strings, one to a line.
+    let mut crons = Vec::new();
+    let wanted = usize::from(counts / 36 % 4);
+    if wanted > 0 {
+        let Ok(text) = core::str::from_utf8(bytes.0) else {
+            return;
+        };
+        for line in text.split('\n').take(wanted) {
+            let Some(c) = check_string(line) else {
+                return;
+            };
+            let named = spec.zone_name().map(str::to_owned);
+            spec = match spec.clone().cron_string(c.clone()) {
+                Ok(spec) => spec,
+                Err(e) => {
+                    assert!(matches!(e, Error::Invalid(_)));
+                    assert_ne!(named.as_deref(), c.zone_name());
+                    return;
+                }
+            };
+            crons.push(c);
+        }
+    }
+    assert_eq!(spec.cron_strings(), crons);
     assert_eq!(spec.calendars(), calendars);
     assert_eq!(spec.intervals(), intervals);
     assert_eq!(spec.exclusions(), exclusions);
     assert_eq!(spec.start(), start);
     assert_eq!(spec.end(), end);
 
-    let plan = spec.compile().unwrap();
-    check(&spec, &plan, LITERAL_CLOCK, Some(|_| 0), &query);
+    // A prefix names the zone of the spec, which must then be supplied.
+    let name = spec.zone_name().unwrap_or("Fuzz/Zone").to_owned();
+    if spec.zone_name().is_some() {
+        assert_eq!(spec.compile().err(), Some(Error::MissingZone));
+        let other = Zone::new("Fuzz/Other Zone", "1", 0, &[]).unwrap();
+        assert!(matches!(
+            spec.compile_in(other, None),
+            Err(Error::Invalid(_))
+        ));
+        let utc = Zone::new(&name, "1", 0, &[]).unwrap();
+        let plan = spec.compile_in(utc, None).unwrap();
+        check(&spec, &plan, LITERAL_CLOCK, Some(|_| 0), &query);
+    } else {
+        let plan = spec.compile().unwrap();
+        check(&spec, &plan, LITERAL_CLOCK, Some(|_| 0), &query);
+    }
     if flags & 4 == 0 {
         return;
     }
@@ -371,7 +462,7 @@ fuzz_target!(|data: &[u8]| {
             offset: 0,
         },
     ];
-    let zone = Zone::new("Fuzz/Zone", "1", 0, &changes).unwrap();
+    let zone = Zone::new(&name, "1", 0, &changes).unwrap();
     let literal: fn(Instant) -> i64 = |t| {
         if (FORWARD..BACK).contains(&t.unix_seconds()) {
             3600
