@@ -438,6 +438,6 @@ no cron row.
 `between` takes a page from each inclusion per pass, merges the pages and
 drops excluded instants, so the 96-hit page costs about 75 ns per hit. Its
 row was recorded in a later run than the others, after paging changed from
-one search per hit, which took 19.4 µs. New York daily read 224 ns in that
-run. The 25 allocations are the member page, the merge buffer and the
+one search per hit, which took 19.4 µs. That run used rustc 1.100.1, and
+New York daily read 224 ns in it. The 25 allocations are the member page, the merge buffer and the
 result vector, which retains 1,024 bytes.
