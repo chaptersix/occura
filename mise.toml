@@ -42,12 +42,16 @@ run = [
 ]
 
 [tasks.design]
-description = "Independent models, properties, recorded results and the format gate"
+description = "Independent models, properties, recorded results and the gates"
 run = "cargo test --manifest-path design/Cargo.toml --locked"
 
 [tasks.formats]
 description = "List what each format in design/formats.toml still lacks"
 run = "cargo test --manifest-path design/Cargo.toml --locked --test formats"
+
+[tasks.limits]
+description = "List documented limits that lack an edge test"
+run = "cargo test --manifest-path design/Cargo.toml --locked --test limits"
 
 [tasks.package]
 description = "Build the crate as it would be published"
