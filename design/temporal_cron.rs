@@ -4,11 +4,20 @@
 //! Every expectation was worked out from `docs/temporal.md` and a calendar,
 //! not by running code. Each is plain data handed to one of the helpers
 //! `check_parse`, `check_local`, `check_spec`, `check_times` and
-//! `check_absent`, which consult the independent model in
-//! `temporal_reference.rs`.
+//! `check_absent`. Each helper asks the independent model in
+//! `temporal_reference.rs` and then Occura for the same answer. Set
+//! `TEMPORAL_MODEL_ONLY=1` to run the model alone.
+#[path = "temporal_production.rs"]
+mod production;
 #[path = "temporal_reference.rs"]
 #[allow(dead_code)]
 mod reference;
+
+use chrono::{Datelike, NaiveDate};
+use occura::recurrence::cron::Dialect;
+use occura::recurrence::temporal::{CronString, Spec};
+use occura::recurrence::{Instant, LocalDateTime, Next};
+use production::{class, inst, model_only, pages, production_spec, with_plan, WORK};
 
 use reference as r;
 use reference::RefError::{InputLimit, Invalid, Unsupported};
@@ -166,6 +175,86 @@ fn check_parse(text: &str, want: Result<Want, RefError>) {
         }
     });
     assert_eq!(got, want, "{text:?}");
+    if !model_only() {
+        occura_parse(text, &want);
+    }
+}
+
+fn local(date: NaiveDate, h: u32, m: u32, s: u32) -> LocalDateTime {
+    let (y, mo, d) = (date.year(), date.month() as u8, date.day() as u8);
+    LocalDateTime::new(y, mo, d, h as u8, m as u8, s as u8).unwrap()
+}
+
+/// Occura keeps the text, so what a string selects is observed through
+/// `matches_local`: on every day from 1999 through 2101 at one matching
+/// time, and at every time of one matching day.
+#[track_caller]
+fn occura_parse(text: &str, want: &Result<Want, RefError>) {
+    let got = CronString::parse(text).map_err(class);
+    let (cron, want) = match (got, want) {
+        (Err(got), Err(want)) => return assert_eq!(got, *want, "occura {text:?}"),
+        (Ok(cron), Ok(want)) => (cron, want),
+        (got, want) => panic!("occura {text:?}: {got:?}, expected {want:?}"),
+    };
+    assert_eq!(cron.source(), text);
+    let fields = match want {
+        Want::Every(every, phase, comment) => {
+            let i = cron.interval().expect("an interval");
+            assert_eq!((i.every() as i64, i.phase() as i64), (*every, *phase));
+            assert_eq!(cron.comment(), *comment, "occura {text:?}");
+            assert_eq!(cron.zone_name(), None);
+            assert!(cron.cron().is_none());
+            return;
+        }
+        Want::Fields(fields) => fields,
+    };
+    assert_eq!(cron.interval(), None);
+    assert_eq!(cron.zone_name(), fields.zone, "occura {text:?}");
+    assert_eq!(cron.comment(), fields.comment, "occura {text:?}");
+    let cron = cron.cron().expect("fields");
+    assert_eq!(cron.dialect(), Dialect::Temporal);
+    assert_eq!(cron.source(), text);
+    let (h, m, sec) = (fields.hour[0], fields.minute[0], fields.second[0]);
+    let (h, m, sec) = (h as u32, m as u32, sec as u32);
+    let has = |set: &[i32], v: u32| set.contains(&(v as i32));
+    let mut day = NaiveDate::from_ymd_opt(1999, 1, 1).unwrap();
+    let mut probe = None;
+    while day.year() < 2102 {
+        let wanted = has(&fields.day_of_month, day.day())
+            && has(&fields.month, day.month())
+            && has(&fields.day_of_week, day.weekday().num_days_from_sunday())
+            && fields.year.as_ref().is_none_or(|y| y.contains(&day.year()));
+        assert_eq!(
+            cron.matches_local(local(day, h, m, sec)),
+            wanted,
+            "occura {text:?} on {day}"
+        );
+        if wanted {
+            probe = Some(day);
+        }
+        day = day.succ_opt().unwrap();
+    }
+    let Some(day) = probe else { return };
+    for v in 0..60 {
+        let at = |h, m, s| cron.matches_local(local(day, h, m, s));
+        assert_eq!(
+            at(h, m, v),
+            has(&fields.second, v),
+            "occura {text:?} second {v}"
+        );
+        assert_eq!(
+            at(h, v, sec),
+            has(&fields.minute, v),
+            "occura {text:?} minute {v}"
+        );
+        if v < 24 {
+            assert_eq!(
+                at(v, m, sec),
+                has(&fields.hour, v),
+                "occura {text:?} hour {v}"
+            );
+        }
+    }
 }
 
 /// Whether a field-form string matches a civil label.
@@ -177,6 +266,23 @@ fn check_local(text: &str, label: &str, want: bool) {
         want,
         "{text:?} at {label}"
     );
+    if model_only() {
+        return;
+    }
+    let parsed = CronString::parse(text).expect(text);
+    let label = chrono::NaiveDateTime::parse_from_str(label, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let (h, m, s) = {
+        use chrono::Timelike;
+        (label.hour(), label.minute(), label.second())
+    };
+    assert_eq!(
+        parsed
+            .cron()
+            .unwrap()
+            .matches_local(local(label.date(), h, m, s)),
+        want,
+        "occura {text:?} at {label}"
+    );
 }
 
 /// The class of a whole spec and, when it is valid, the zone it names.
@@ -185,6 +291,13 @@ fn check_spec(spec: &RefSpec, want: Result<Option<&str>, RefError>) {
     let got = r::validate(spec).map(|()| r::spec_zone_name(spec));
     let want = want.map(|zone| zone.map(str::to_string));
     assert_eq!(got, want, "{:?}", spec.cron);
+    if model_only() {
+        return;
+    }
+    let got = production_spec(spec)
+        .map(|s: Spec| s.zone_name().map(str::to_string))
+        .map_err(class);
+    assert_eq!(got, want, "occura {:?}", spec.cron);
 }
 
 /// Every occurrence in the half-open window, and membership at each of them
@@ -214,6 +327,33 @@ fn check_times(
             }
         }
     }
+    if model_only() {
+        return;
+    }
+    with_plan(spec, zone, policy, |plan| {
+        for items in [1, 3, 1000] {
+            assert_eq!(pages(plan, &window, items), want, "occura pages of {items}");
+        }
+        // The chain of successors from just before the window.
+        let mut cursor = inst(window.start - 1);
+        let mut chain = Vec::new();
+        while let Next::At(t) = plan.next(cursor, WORK).unwrap() {
+            if t.unix_seconds() >= window.end {
+                break;
+            }
+            chain.push(t.unix_seconds());
+            cursor = t;
+        }
+        assert_eq!(chain, want, "occura next");
+        for &w in &want {
+            for t in [w - 1, w, w + 1] {
+                if window.contains(&t) {
+                    let got = plan.matches(inst(t), WORK).unwrap();
+                    assert_eq!(got, want.contains(&t), "occura membership at {t}");
+                }
+            }
+        }
+    });
 }
 
 /// None of the instants is a member.
@@ -222,6 +362,15 @@ fn check_absent(spec: &RefSpec, zone: Option<&str>, policy: Policy, instants: &[
     for text in instants {
         assert!(!r::is_occurrence(spec, zone, policy, at(text)), "{text}");
     }
+    if model_only() {
+        return;
+    }
+    with_plan(spec, zone, policy, |plan| {
+        for text in instants {
+            let t: Instant = inst(at(text));
+            assert!(!plan.matches(t, WORK).unwrap(), "occura {text}");
+        }
+    });
 }
 
 // --------------------------------------------------------- shorthand tables

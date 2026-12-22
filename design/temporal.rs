@@ -5,16 +5,15 @@
 //! calendar. Each vector checks the model and Occura against the same
 //! expectation, and the properties at the end compare the two on generated
 //! input. Set `TEMPORAL_MODEL_ONLY=1` to run the model alone.
+#[path = "temporal_production.rs"]
+mod production;
 #[path = "temporal_reference.rs"]
 #[allow(dead_code)]
 mod reference;
 
-use occura::recurrence::temporal::{
-    Calendar, Field, Interval, Range as OccuraRange, Spec, SpecPlan,
-};
-use occura::recurrence::{
-    Error, Gap, IanaZone, Instant, Limits, LocalDateTime, Next, Overlap, Policy as OccuraPolicy,
-};
+use occura::recurrence::temporal::Interval;
+use occura::recurrence::{Error, Instant, LocalDateTime, Next};
+use production::{inst, pages, production_calendar, production_spec, with_plan, WORK};
 use proptest::prelude::*;
 use reference as r;
 use reference::{
@@ -160,112 +159,9 @@ fn absent(spec: &RefSpec, zone: Option<&str>, policy: Policy, instants: &[&str])
 
 // ------------------------------------------------------------------ production
 
-/// Far more than any query here needs. `BudgetExceeded` is a failure.
-const WORK: usize = 50_000_000;
-
 /// Set TEMPORAL_MODEL_ONLY=1 to run against the model alone.
 fn model_only() -> bool {
     std::env::var_os("TEMPORAL_MODEL_ONLY").is_some()
-}
-
-fn inst(t: i64) -> Instant {
-    Instant::from_unix(t).unwrap()
-}
-
-fn production_policy(policy: Policy) -> Option<OccuraPolicy> {
-    policy.map(|(gap, overlap)| OccuraPolicy {
-        gap: match gap {
-            RefGap::Skip => Gap::Skip,
-            RefGap::ShiftForward => Gap::ShiftForward,
-            RefGap::ShiftBackward => Gap::ShiftBackward,
-            RefGap::Transition => Gap::Transition,
-        },
-        overlap: match overlap {
-            RefOverlap::Earlier => Overlap::Earlier,
-            RefOverlap::Later => Overlap::Later,
-            RefOverlap::Both => Overlap::Both,
-            RefOverlap::Skip => Overlap::Skip,
-        },
-    })
-}
-
-/// Fields are set in the order second, minute, hour, day of month, month,
-/// year, day of week, then the comment.
-fn production_calendar(c: &RefCalendar) -> Result<Calendar, Error> {
-    let mut out = Calendar::new();
-    for (field, ranges) in [
-        (Field::Second, &c.second),
-        (Field::Minute, &c.minute),
-        (Field::Hour, &c.hour),
-        (Field::DayOfMonth, &c.day_of_month),
-        (Field::Month, &c.month),
-        (Field::Year, &c.year),
-        (Field::DayOfWeek, &c.day_of_week),
-    ] {
-        let ranges: Vec<OccuraRange> = ranges
-            .iter()
-            .map(|r| OccuraRange::new(r.start, r.end, r.step))
-            .collect();
-        out = out.with(field, &ranges)?;
-    }
-    out.with_comment(&c.comment)
-}
-
-/// The same spec through Occura's builders. Intervals must be non-negative
-/// and bounds within years 1 to 9999: Occura's types hold nothing else.
-fn production_spec(spec: &RefSpec) -> Result<Spec, Error> {
-    let unsigned = |v: i64| u64::try_from(v).expect("unrepresentable interval");
-    let mut out = Spec::new();
-    for c in &spec.calendars {
-        out = out.calendar(production_calendar(c)?)?;
-    }
-    for &(every, phase) in &spec.intervals {
-        out = out.interval(Interval::new(unsigned(every), unsigned(phase))?)?;
-    }
-    for c in &spec.excludes {
-        out = out.exclude(production_calendar(c)?)?;
-    }
-    if let Some(t) = spec.start {
-        out = out.starting(Instant::from_unix(t)?);
-    }
-    if let Some(t) = spec.end {
-        out = out.ending(Instant::from_unix(t)?);
-    }
-    Ok(out)
-}
-
-/// Run `f` on Occura's plan. Without a zone or a policy the plan is UTC.
-fn with_plan<T>(
-    spec: &RefSpec,
-    zone: Option<&str>,
-    policy: Policy,
-    f: impl FnOnce(&SpecPlan<'_>) -> T,
-) -> T {
-    let spec = production_spec(spec).expect("production rejects the spec");
-    if zone.is_none() && policy.is_none() {
-        f(&spec.compile().unwrap())
-    } else {
-        let zone = IanaZone::load(zone.unwrap_or("UTC")).unwrap();
-        f(&spec
-            .compile_in(zone.as_zone(), production_policy(policy))
-            .unwrap())
-    }
-}
-
-/// The window through `between` and `resume`, `items` at a time.
-fn pages(plan: &SpecPlan<'_>, window: &Range<i64>, items: usize) -> Vec<i64> {
-    let limits = Limits { work: WORK, items };
-    let window = inst(window.start)..inst(window.end);
-    let mut page = plan.between(window.clone(), limits).expect("between");
-    let mut out = Vec::new();
-    loop {
-        assert!(page.items.len() <= items);
-        out.extend(page.items.iter().map(|i| i.unix_seconds()));
-        let Some(last) = page.more else { return out };
-        assert_eq!(page.items.len(), items);
-        assert_eq!(page.items.last(), Some(&last));
-        page = plan.resume(window.clone(), last, limits).expect("resume");
-    }
 }
 
 /// Model and Occura must classify the spec as `want`.
