@@ -750,6 +750,28 @@ fn fragment_reasons_name_the_problem() {
     );
 }
 
+// docs/engine.md caps a fragment at 65,536 bytes. A constructor must not
+// return a schedule whose source() the parser then refuses.
+#[test]
+fn from_rule_source_limit() {
+    let start = t("20250101T090000Z");
+    // "DTSTART:20250101T090000Z\r\n" is 26 bytes, "RRULE:" 6 and the final
+    // CRLF 2, so the largest rule that fits has 65,536 - 34 = 65,502 bytes.
+    let rule = |len: usize| {
+        let head = "FREQ=DAILY;COUNT=";
+        let text = format!("{head}{}3", "0".repeat(len - head.len() - 1));
+        assert_eq!(text.len(), len);
+        RRule::parse(&text).unwrap()
+    };
+    let fits = Schedule::from_rule(start, rule(65_502)).unwrap();
+    assert_eq!(fits.source().len(), 65_536);
+    assert!(Schedule::parse(fits.source()).is_ok());
+    assert_eq!(
+        Schedule::from_rule(start, rule(65_503)).unwrap_err(),
+        Error::InputLimit
+    );
+}
+
 #[test]
 fn fragment_layout() {
     // Only the empty string is the empty set.

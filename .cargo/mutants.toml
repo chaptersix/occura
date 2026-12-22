@@ -1,0 +1,29 @@
+# Settings for `mise run mutants`. See docs/testing.md, "Mutation testing".
+
+# Files where preconditions have been relied on only by callers. --file adds
+# to this list and --re narrows it.
+examine_globs = [
+  "src/recurrence/cron/parse.rs",
+  "src/recurrence/cron/fields.rs",
+  "src/recurrence/period.rs",
+  "src/recurrence/calendar.rs",
+  "src/recurrence/zone.rs",
+  "src/recurrence/context.rs",
+  "src/recurrence/mod.rs",
+]
+# Keeps a wider --file off code that the crate's tests cannot reach.
+exclude_globs = ["design/**", "fuzz/**", "formal/**"]
+
+# Kani harnesses are not compiled by `cargo test`, so no test can catch these.
+exclude_re = [
+  'period\.rs:.*\b(calendar_day_arguments|calendar_grid_seek_month|calendar_grid_seek_year|calendar_month_key|calendar_period_probe|check|civil_day|clock_reads|compare_slot|day_identity|day_passes|field_selection|fixed_period_edges|fixed_seek_safety|grid_daily|grid_hourly|grid_minutely|grid_secondly|grid_weekly|mask_day|missed_position|month_argument|no_positions|observe_month|position_collection_pair|position_membership|positioned_product_iteration|product_annual_rank|product_block|product_field_decode|product_interior_decode|product_presence|product_projection|rank_search|read|record|record_probe|recorded_take|secondly_product|signed_position_domain|singleton_iteration|sort_pair|subday_product|three_slots|unfunded_product|valid_day)\b',
+  'zone\.rs:.*\b(boundary|counted_transition_image|indexed_mapping|record|same_snapshot|success|two_transition_inverse|validated_offsets|zone_constructor)\b',
+]
+
+all_features = true
+# Do not copy design/target, fuzz/target and the other ignored directories.
+gitignore = true
+
+# A mutant that loops is reported as a timeout.
+timeout_multiplier = 3.0
+minimum_test_timeout = 60.0
