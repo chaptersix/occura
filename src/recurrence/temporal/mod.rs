@@ -33,6 +33,7 @@ use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::CronPlan;
 use super::{Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Zone, LITERAL_CLOCK};
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops;
@@ -449,17 +450,57 @@ impl SpecPlan<'_> {
             return Err(Error::InputLimit);
         }
         let mut work = limits.work;
-        let mut items = Vec::new();
-        let mut more = None;
-        let mut remaining = window;
-        while let Some(t) = self.first(remaining.clone(), &mut work)? {
-            if items.len() == limits.items {
-                more = items.last().copied();
-                break;
+        // One more than the page holds, to learn whether more follow.
+        let want = limits.items + 1;
+        let mut items: Vec<Instant> = Vec::new();
+        let mut window = window.start.max(self.domain.start)..window.end.min(self.domain.end);
+        let mut batch = BTreeSet::new();
+        while items.len() < want && !window.is_empty() {
+            // Every inclusion reports its first hits in the window. Below
+            // `known`, the batch then holds all of them.
+            let need = (want - items.len()).min(65536);
+            let mut known = window.end;
+            batch.clear();
+            for calendar in &self.spec.calendars {
+                Self::charge(&mut work)?;
+                let Some(plan) = self.member(calendar, HORIZON) else {
+                    continue;
+                };
+                let limits = Limits { work, items: need };
+                let page = plan.between(window.clone(), limits)?;
+                if let Some(last) = page.more {
+                    known = known.min(Instant(last.0 + 1));
+                }
+                batch.extend(page.items);
             }
-            items.push(t);
-            remaining.start = Instant(t.0 + 1);
+            for interval in &self.spec.intervals {
+                Self::charge(&mut work)?;
+                let mut next = interval.first_in(&window);
+                for _ in 0..need {
+                    let Some(t) = next else { break };
+                    batch.insert(t);
+                    next = interval.first_in(&(Instant(t.0 + 1)..window.end));
+                }
+                if let Some(t) = next {
+                    known = known.min(t);
+                }
+            }
+            for &t in batch.range(..known) {
+                if items.len() == want {
+                    break;
+                }
+                if !self.excluded(t, &mut work)? {
+                    items.push(t);
+                }
+            }
+            window.start = known;
         }
+        let more = if items.len() > limits.items {
+            items.pop();
+            items.last().copied()
+        } else {
+            None
+        };
         Ok(Page { items, more })
     }
     /// Continue a page strictly after its last item.

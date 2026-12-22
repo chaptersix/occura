@@ -199,9 +199,18 @@ and Asia/Kolkata, and 2,471 of the 2,500 recorded regular cases.
 
 ## Not covered
 
-No Lean theorem and no Kani harness covers this module. Its evidence is
-the [independent model](../design/temporal_reference.rs), properties, and
-recorded results from the server. See [testing](testing.md#temporal).
+[Temporal.lean](../formal/Temporal.lean) proves the interval arithmetic,
+range normalization and the successor search over inclusions, bounds and
+exclusions, given exact calendar searches. See
+[verification](verification.md#temporal-specs) for its scope. The
+correspondence between the Rust code and that model is not proved, and
+paging, membership and work accounting are not modelled. No Kani harness
+covers this module.
+
+The other evidence is the
+[independent model](../design/temporal_reference.rs), properties, a fuzz
+target and recorded results from the server. See
+[testing](testing.md#temporal).
 
 The recorded results use Go 1.27.5 with IANA 2026c, and Occura's bundled
 zones are 2026f. A rule that differed between the two would appear as an

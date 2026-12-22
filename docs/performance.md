@@ -398,3 +398,44 @@ force. Without that narrowing, the IANA adapter's conservative bound of
 one day made the spring minutely query inspect about 1,440 labels
 (366 µs). It now inspects the 60 labels in the gap and the first label
 after it.
+
+## Temporal specs
+
+[Timings](../design/results/temporal-time.csv) and
+[allocations](../design/results/temporal-mem.csv) on Linux x86-64, Intel
+Xeon at 2.30 GHz, four CPUs, rustc 1.97.0, optimized bench profile. The
+machine was a shared VM, so record these again on an idle host before
+using them as a baseline. The timing file is the run with the lowest
+temporal medians of five. The cron rows were measured in the same run
+and the clock row was 29 ns.
+
+| Query | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| UTC minutely | 98 ns | 118 ns | 0 |
+| New York daily 09:00 | 221 ns | 240 ns | 0 |
+| New York minutely at the March 2025 spring change | 3.73 µs | 3.95 µs | 0 |
+| Hourly interval with a phase | 39 ns | 41 ns | 0 |
+| Two New York calendars and an interval | 417 ns | 445 ns | 0 |
+| New York weekday 09:00, first candidate excluded | 875 ns | 918 ns | 0 |
+| 29 February, from 2049 to 2052 | 6.43 µs | 11.1 µs | 0 |
+| `matches` on a New York occurrence | 214 ns | 229 ns | 0 |
+| `between`, every 15 minutes over a New York day, 96 hits | 19.4 µs | 37.4 µs | 6 |
+| `compile_in` | 34 ns | 35 ns | 0 |
+
+A spec query makes one member query for each calendar, interval and
+exclusion that it consults. `next` consults every inclusion, then the
+exclusions of the earliest candidate, and starts again if one removes it.
+So the union costs about two calendar queries, and the excluded row makes
+four: inclusion and exclusion, twice. UTC minutely takes 98 ns against 88 ns
+for cron, New York daily 221 ns against 209 ns and the spring change 3.73 µs
+against 3.53 µs for the 2050 cron fixture. The excluded row is about four
+times `set_next_excluded` at 201 ns, which is a different workload: a UTC
+RRULE with a cron exclusion that does not remove the candidate. The sparse
+row is not comparable with the cron row of 13.4 µs, which searches from 2097
+to 2104. An interval is direct arithmetic. `matches` and `compile_in` have
+no cron row.
+
+`between` is the slow case. It finds each hit with a new search from the
+previous one, so the 96-hit page costs 97 member queries, each with its own
+zone probe, or about 200 ns per hit. A cron plan collects a page in one
+search. The six allocations grow the result vector to 1,024 bytes.

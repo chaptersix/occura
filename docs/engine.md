@@ -63,7 +63,7 @@ UNTIL limits the RRULE only. Resolve explicit dates once, union
 inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
-`RecurrenceSet` applies the same instant rule across RRULE and cron plans;
+`RecurrenceSet` applies the same instant rule across RRULE, cron and Temporal plans;
 see [the architecture](architecture.md).
 
 ### Preview a local time

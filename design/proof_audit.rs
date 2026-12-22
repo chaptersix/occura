@@ -742,6 +742,7 @@ fn check_proofs() {
         "Relevance",
         "TransitionSeek",
         "CronCycle",
+        "Temporal",
         "Page",
         "Collector",
         "PointMinimum",
@@ -836,7 +837,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1668);
+    assert!(expected.len() >= 1691);
     assert!(tool("leanchecker")
         .args(modules)
         .status()
