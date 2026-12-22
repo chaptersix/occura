@@ -19,6 +19,7 @@ source = [
   "src/recurrence/query_time.rs",
   "src/recurrence/reason.rs",
   "src/recurrence/resolution.rs",
+  "src/recurrence/schedule_api.rs",
   "src/recurrence/set.rs",
   "src/recurrence/zone.rs",
 ]
@@ -32,6 +33,7 @@ source = [
   "src/recurrence/period.rs",
   "src/recurrence/query.rs",
   "src/recurrence/rule.rs",
+  "src/recurrence/rule_api.rs",
   "src/recurrence/transition.rs",
   "src/recurrence/transition_tests.rs",
 ]

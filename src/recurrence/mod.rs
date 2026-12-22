@@ -13,7 +13,11 @@ mod period;
 mod preview;
 pub use preview::{LocalDateTime, LocalMapping, OffsetChange, Preview, Resolution, ZonedTime};
 mod rule;
+mod rule_api;
+pub use rule_api::{ByDay, Frequency, RRuleBuilder, Until};
+mod schedule_api;
 pub use calendar::Instant;
+pub use schedule_api::{ScheduleBuilder, Weekday};
 mod reason;
 pub use reason::Reason;
 pub use rule::RRule;
@@ -48,7 +52,7 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 /// Time basis as supplied. Civil inputs require an explicit projection zone.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum Basis {
     #[default]
     Utc,
@@ -59,8 +63,10 @@ pub enum Basis {
 
 /// Preserves the source separately from validated selectors. An empty
 /// fragment is Occura's explicit empty set.
+///
+/// Equality and hashing use the validated content, not the source text.
+/// RDATE and EXDATE values compare as sets.
 #[derive(Debug, Clone, Default)]
-#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct Schedule {
     source: String,
     basis: Basis,
