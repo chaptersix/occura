@@ -84,3 +84,7 @@ path = "temporal.rs"
 [[test]]
 name = "formats"
 path = "formats.rs"
+
+[[test]]
+name = "temporal_memory"
+path = "temporal_memory.rs"
