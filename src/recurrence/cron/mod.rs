@@ -46,6 +46,10 @@ pub enum Dialect {
     EventBridge,
     /// Kubernetes `batch/v1` CronJob `schedule` (robfig/cron v3).
     Kubernetes,
+    /// The field form of a Temporal `ScheduleSpec.cron_string` (server
+    /// v1.33.0). Day of month and day of week are conjoined, where Vixie
+    /// takes their union. See docs/temporal.md.
+    Temporal,
 }
 
 /// A validated cron expression. The source text is kept verbatim.
@@ -56,20 +60,78 @@ pub struct Cron {
     fields: Fields,
     /// Vixie: the minute or hour field begins with `*`, or `@hourly`.
     wildcard: bool,
+    /// Temporal: where the source names a zone and holds its comment.
+    zone: Option<Range<usize>>,
+    comment: Range<usize>,
+}
+
+/// A Temporal cron string: fields, or the `@every` period and phase.
+pub(super) enum TemporalCron {
+    Fields(Cron),
+    Every {
+        every: u64,
+        phase: u64,
+        comment: Range<usize>,
+    },
 }
 
 impl Cron {
     pub fn parse(dialect: Dialect, text: &str) -> Result<Self, Error> {
+        if dialect == Dialect::Temporal {
+            return match Self::parse_temporal(text)? {
+                TemporalCron::Fields(cron) => Ok(cron),
+                TemporalCron::Every { .. } => Err(Error::Unsupported("@every has no fields")),
+            };
+        }
         let parsed = parse::parse(dialect, text)?;
         Ok(Self {
             source: text.to_string(),
             dialect,
             fields: parsed.fields,
             wildcard: parsed.wildcard,
+            zone: None,
+            comment: 0..0,
         })
+    }
+    pub(super) fn parse_temporal(text: &str) -> Result<TemporalCron, Error> {
+        Ok(match parse::temporal(text)? {
+            parse::Temporal::Fields {
+                fields,
+                zone,
+                comment,
+            } => TemporalCron::Fields(Self {
+                source: text.to_string(),
+                dialect: Dialect::Temporal,
+                fields,
+                wildcard: false,
+                zone,
+                comment,
+            }),
+            parse::Temporal::Every {
+                every,
+                phase,
+                comment,
+            } => TemporalCron::Every {
+                every,
+                phase,
+                comment,
+            },
+        })
+    }
+    pub(super) fn fields(&self) -> &Fields {
+        &self.fields
     }
     pub fn source(&self) -> &str {
         &self.source
+    }
+    /// The zone that a Temporal `CRON_TZ=` or `TZ=` prefix names. It is
+    /// the zone of the whole schedule, and `compile_in` requires it.
+    pub fn zone_name(&self) -> Option<&str> {
+        self.zone.clone().map(|r| &self.source[r])
+    }
+    /// The text after `#` in a Temporal cron string, trimmed.
+    pub fn comment(&self) -> &str {
+        &self.source[self.comment.clone()]
     }
     pub fn dialect(&self) -> Dialect {
         self.dialect
@@ -90,7 +152,14 @@ impl Cron {
             .map(LocalDateTime))
     }
     /// Evaluate labels as UTC instants.
+    ///
+    /// # Errors
+    ///
+    /// `MissingZone` when a Temporal prefix names a zone.
     pub fn compile(&self) -> Result<CronPlan<'_>, Error> {
+        if self.zone.is_some() {
+            return Err(Error::MissingZone);
+        }
         Ok(CronPlan::from_fields(
             &self.fields,
             None,
@@ -100,11 +169,19 @@ impl Cron {
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
     /// policy. EventBridge has none and requires an explicit policy.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` when a Temporal prefix names a zone other than
+    /// `zone.name()`.
     pub fn compile_in<'a>(
         &'a self,
         zone: Zone<'a>,
         policy: Option<Policy>,
     ) -> Result<CronPlan<'a>, Error> {
+        if self.zone_name().is_some_and(|name| name != zone.name()) {
+            return Err(Error::Invalid("conflicting time zone names"));
+        }
         let choice = match (policy, self.dialect) {
             (Some(p), _) => Choice::Fixed(p),
             (None, Dialect::Posix2017) => Choice::Fixed(PRE_TRANSITION),
@@ -115,7 +192,7 @@ impl Cron {
                 gap: Gap::Skip,
                 overlap: Overlap::Later,
             }),
-            (None, Dialect::Kubernetes) => Choice::Fixed(LITERAL_CLOCK),
+            (None, Dialect::Kubernetes | Dialect::Temporal) => Choice::Fixed(LITERAL_CLOCK),
             (None, Dialect::EventBridge) => {
                 return Err(Error::Unsupported("EventBridge needs an explicit policy"))
             }

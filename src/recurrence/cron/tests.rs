@@ -738,3 +738,273 @@ fn rejected_years_cost_one_unit_each_within_the_window() {
         Err(Error::BudgetExceeded)
     );
 }
+
+#[test]
+fn temporal_grammar() {
+    let long = |n: usize| alloc::format!("0 0 * * * # {}", "x".repeat(n));
+    assert_eq!(class(Dialect::Temporal, &long(200)), Ok);
+    assert_eq!(class(Dialect::Temporal, &long(201)), Invalid);
+    check(
+        Dialect::Temporal,
+        &[
+            // Field counts: five, with a year, with a second and a year.
+            ("0 0 * * *", Ok),
+            ("0 0 * * * *", Ok),
+            ("0 0 * * * 2030", Ok),
+            ("30 0 0 * * * 2030", Ok),
+            ("0 0 * *", Invalid),
+            ("0 0 0 * * * * *", Invalid),
+            ("", Invalid),
+            ("# only a comment", Invalid),
+            // Whitespace is Unicode whitespace.
+            ("\u{3000}0\t0 *\u{a0}* *\n", Ok),
+            // Items.
+            ("*/15 0 1,15 * 1-5", Ok),
+            ("5/15 0-23/2 1-31/7 */3 0/2", Ok),
+            ("05 +7 * * *", Ok),
+            ("*/+5 * * * *", Ok),
+            ("5-5 * * * *", Ok),
+            ("60 * * * *", Invalid),
+            ("* 24 * * *", Invalid),
+            ("* * 0 * *", Invalid),
+            ("* * 32 * *", Invalid),
+            ("* * * 0 *", Invalid),
+            ("* * * 13 *", Invalid),
+            ("* * * * 8", Invalid),
+            ("* * * * * 1999", Invalid),
+            ("* * * * * 2101", Invalid),
+            ("* * * * * 2000-2100/25", Ok),
+            ("5-1 * * * *", Invalid),
+            ("1-5-7 * * * *", Invalid),
+            ("-5 * * * *", Invalid),
+            ("5- * * * *", Invalid),
+            ("1,,2 * * * *", Invalid),
+            (", * * * *", Invalid),
+            ("*5 * * * *", Invalid),
+            ("*-5 * * * *", Invalid),
+            // Steps.
+            ("*/0 * * * *", Invalid),
+            ("*/ * * * *", Invalid),
+            ("/5 * * * *", Invalid),
+            ("*/5/2 * * * *", Invalid),
+            ("*/-5 * * * *", Invalid),
+            ("*/x * * * *", Invalid),
+            ("*/9223372036854775807 * * * *", Ok),
+            ("*/9223372036854775808 * * * *", Invalid),
+            ("*/99999999999999999999999 * * * *", Invalid),
+            // Names are prefixes: three letters of a month, two of a weekday.
+            ("0 0 * jan mo", Ok),
+            ("0 0 * SEPT Thurs", Ok),
+            ("0 0 * december-december sunday-saturday", Ok),
+            ("0 0 * mar/3 mon-fri/2", Ok),
+            ("0 0 * ja *", Invalid),
+            ("0 0 * * s", Invalid),
+            ("0 0 * * mondays", Invalid),
+            ("0 0 * * fri-mon", Invalid),
+            ("0 0 * dec-jan *", Invalid),
+            ("0 0 jan * *", Invalid),
+            ("0 0 * mon *", Invalid),
+            ("0 0 * * jan", Invalid),
+            // The server lower-cases U+0130 to `i`.
+            ("0 0 * * fr\u{130}", Unsupported),
+            ("0 0 * APR\u{130}L *", Unsupported),
+            ("0 0 * * fr\u{130}x", Invalid),
+            ("0 0 * * fr\u{131}", Invalid),
+            ("60 0 * * fr\u{130}", Invalid),
+            // Other cron syntax.
+            ("0 0 ? * *", Invalid),
+            ("0 0 L * *", Invalid),
+            ("0 0 15W * *", Invalid),
+            ("0 0 * * 5L", Invalid),
+            ("0 0 * * 5#3", Ok),
+            // Names of schedules, alone and in lower case.
+            ("@yearly", Ok),
+            ("@annually", Ok),
+            ("@monthly", Ok),
+            ("@weekly", Ok),
+            ("@daily", Ok),
+            ("@midnight", Ok),
+            ("  @hourly  # on the hour", Ok),
+            ("@HOURLY", Invalid),
+            ("@hourly x", Invalid),
+            ("@reboot", Invalid),
+            // Zone prefix.
+            ("CRON_TZ=Europe/London 0 0 * * *", Ok),
+            ("TZ=UTC   @daily", Ok),
+            ("TZ=UTC", Invalid),
+            ("TZ=UTC\t0 0 * * *", Invalid),
+            ("TZ= 0 0 * * *", Unsupported),
+            ("TZ= 0 0 * *", Invalid),
+            ("tz=UTC 0 0 * * *", Invalid),
+            // `@every` has no fields.
+            ("@every 1h", Unsupported),
+            ("@every", Invalid),
+            ("@every x", Invalid),
+        ],
+    );
+}
+
+#[test]
+fn temporal_source_zone_and_comment() {
+    let text = " CRON_TZ=US/Pacific 55 55,57 5 2/2 * wed-thurs *  # explanation ";
+    let cron = Cron::parse(Dialect::Temporal, text).unwrap();
+    assert_eq!(cron.source(), text);
+    assert_eq!(cron.zone_name(), Some("US/Pacific"));
+    assert_eq!(cron.comment(), "explanation");
+    assert_eq!(cron.compile().err(), Some(Error::MissingZone));
+    let pacific = Zone::new("US/Pacific", "1", -28_800, &[]).unwrap();
+    assert!(cron.compile_in(pacific, None).is_ok());
+    let other = Zone::new("America/Los_Angeles", "1", -28_800, &[]).unwrap();
+    assert_eq!(
+        cron.compile_in(other, None).err(),
+        Some(Error::Invalid("conflicting time zone names"))
+    );
+    // The name runs from the first `=` to the first space.
+    let cron = Cron::parse(Dialect::Temporal, "TZ=a=b#c 0 0 * * *").unwrap();
+    assert_eq!(cron.zone_name(), Some("a=b#c"));
+    assert_eq!(cron.comment(), "");
+    let cron = Cron::parse(Dialect::Temporal, "0 0 * * 5#3").unwrap();
+    assert_eq!((cron.zone_name(), cron.comment()), (None, "3"));
+    // Other dialects have neither.
+    let cron = Cron::parse(Dialect::Vixie, "0 0 * * 5").unwrap();
+    assert_eq!((cron.zone_name(), cron.comment()), (None, ""));
+}
+
+/// The values of one field that a Temporal string selects, observed
+/// through labels of January 2023, which starts on a Sunday.
+fn temporal_values(text: &str, field: usize) -> Vec<u32> {
+    let cron = Cron::parse(Dialect::Temporal, text).unwrap();
+    let label = |v: u32| match field {
+        0 => LocalDateTime::new(2023, 1, 1, 0, 0, v as u8),
+        1 => LocalDateTime::new(2023, 1, 1, 0, v as u8, 0),
+        2 => LocalDateTime::new(2023, 1, 1, v as u8, 0, 0),
+        3 => LocalDateTime::new(2023, 1, v as u8, 0, 0, 0),
+        4 => LocalDateTime::new(2023, v as u8, 1, 0, 0, 0),
+        5 => LocalDateTime::new(2023, 1, 1 + v as u8, 0, 0, 0),
+        _ => LocalDateTime::new(v as i32, 1, 1, 0, 0, 0),
+    };
+    let range = match field {
+        0 | 1 => 0..60,
+        2 => 0..24,
+        3 => 1..32,
+        4 => 1..13,
+        5 => 0..7,
+        _ => 1990..2111,
+    };
+    range
+        .filter(|&v| cron.matches_local(label(v).unwrap()))
+        .collect()
+}
+
+#[test]
+fn temporal_field_positions_and_items() {
+    // Five fields: minute first. Six: the last is the year, not a second.
+    assert_eq!(temporal_values("7 * * * *", 1), [7]);
+    assert_eq!(temporal_values("* * * * *", 0), [0]);
+    assert_eq!(temporal_values("7 * * * * 2023", 1), [7]);
+    assert_eq!(temporal_values("* * * * * 2023", 0), [0]);
+    assert_eq!(temporal_values("0 0 1 1 * 2023", 6), [2023]);
+    assert_eq!(
+        temporal_values("0 0 1 1 * 2020-2023", 6),
+        [2020, 2021, 2022, 2023]
+    );
+    // Seven fields: the first is the second.
+    assert_eq!(temporal_values("7 0 * * * * *", 0), [7]);
+    assert_eq!(temporal_values("* 7 * * * * *", 1), [7]);
+    // A year of `*` is every year. A stepped star is the years 2000-2100.
+    assert_eq!(temporal_values("0 0 1 1 * *", 6).len(), 121);
+    assert_eq!(temporal_values("0 0 1 1 *", 6).len(), 121);
+    assert_eq!(temporal_values("0 0 1 1 * */50", 6), [2000, 2050, 2100]);
+    assert_eq!(temporal_values("0 0 1 1 * *,2000", 6).len(), 101);
+    // Items.
+    assert_eq!(temporal_values("0 */6 * * *", 2), [0, 6, 12, 18]);
+    assert_eq!(temporal_values("0 5/6 * * *", 2), [5, 11, 17, 23]);
+    assert_eq!(temporal_values("0 5-17/6 * * *", 2), [5, 11, 17]);
+    assert_eq!(temporal_values("0 5 * * *", 2), [5]);
+    assert_eq!(
+        temporal_values("0 1-5/2,8-16/3,2 * * *", 2),
+        [1, 2, 3, 5, 8, 11, 14]
+    );
+    assert_eq!(temporal_values("0 0 */10 * *", 3), [1, 11, 21, 31]);
+    assert_eq!(temporal_values("0 0 1 */5 *", 4), [1, 6, 11]);
+    assert_eq!(temporal_values("0 0 1 feb-apr *", 4), [2, 3, 4]);
+    assert_eq!(temporal_values("0 0 1 oct/1 *", 4), [10, 11, 12]);
+    // A step above the range keeps the first value. The server keeps only
+    // the low 32 bits of a step, so it reads the first of these as `*`.
+    assert_eq!(temporal_values("*/4294967296 0 * * *", 1), [0]);
+    assert_eq!(temporal_values("5/4294967297 0 * * *", 1), [5]);
+    assert_eq!(temporal_values("*/2147483648 0 * * *", 1), [0]);
+    assert_eq!(temporal_values("*/9223372036854775807 0 * * *", 1), [0]);
+}
+
+#[test]
+fn temporal_weekday_seven_is_sunday() {
+    let days = |item: &str| temporal_values(&alloc::format!("0 0 * * {item}"), 5);
+    assert_eq!(days("7"), [0]);
+    assert_eq!(days("0"), [0]);
+    assert_eq!(days("sun"), [0]);
+    assert_eq!(days("5-7"), [0, 5, 6]);
+    assert_eq!(days("0-7"), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(days("*"), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(days("7/2"), [0]);
+    assert_eq!(days("5-7/2"), [0, 5]);
+    assert_eq!(days("6-7/2"), [6]);
+    assert_eq!(days("2-7/5"), [0, 2]);
+    assert_eq!(days("1-7/2"), [0, 1, 3, 5]);
+    assert_eq!(days("*/7"), [0]);
+    assert_eq!(days("3/2"), [0, 3, 5]);
+    assert_eq!(days("sa-7"), [0, 6]);
+    // Server v1.33.0 drops Sunday from these four, which all run from 1
+    // through 7 in steps of one.
+    assert_eq!(days("1-7"), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(days("1/1"), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(days("1-7/1"), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(days("mon-7"), [0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn temporal_conjoins_the_day_fields_where_vixie_does_not() {
+    // Friday the 13th under Temporal. The 13th and every Friday under Vixie.
+    let text = "0 0 13 * fri";
+    let after = "20250601T000000Z";
+    assert_eq!(next_at(Dialect::Temporal, text, after), "20250613T000000Z");
+    assert_eq!(next_at(Dialect::Vixie, text, after), "20250606T000000Z");
+    assert_eq!(
+        next_at(Dialect::Temporal, text, "20250613T000000Z"),
+        "20260213T000000Z"
+    );
+    // Names of schedules.
+    let after = "20250115T103000Z";
+    for (text, want) in [
+        ("@yearly", "20260101T000000Z"),
+        ("@annually", "20260101T000000Z"),
+        ("@monthly", "20250201T000000Z"),
+        ("@weekly", "20250119T000000Z"),
+        ("@daily", "20250116T000000Z"),
+        ("@midnight", "20250116T000000Z"),
+        ("@hourly", "20250115T110000Z"),
+    ] {
+        assert_eq!(next_at(Dialect::Temporal, text, after), want, "{text}");
+    }
+    // The default policy in a zone is the literal clock.
+    let changes = [
+        Transition {
+            at: at("20250309T070000Z"),
+            offset: -14_400,
+        },
+        Transition {
+            at: at("20251102T060000Z"),
+            offset: -18_000,
+        },
+    ];
+    let zone = Zone::new("America/New_York", "1", -18_000, &changes).unwrap();
+    let cron = Cron::parse(Dialect::Temporal, "30 1,2 * * *").unwrap();
+    assert_eq!(
+        items(&cron, zone, None, "20250309T000000Z", "20250310T000000Z"),
+        ["20250309T063000Z"]
+    );
+    assert_eq!(
+        items(&cron, zone, None, "20251102T000000Z", "20251103T000000Z"),
+        ["20251102T053000Z", "20251102T063000Z", "20251102T073000Z"]
+    );
+}

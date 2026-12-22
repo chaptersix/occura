@@ -4,6 +4,7 @@ use super::super::Error;
 use super::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR, LAST_YEAR};
 use super::Dialect;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -29,7 +30,7 @@ impl Verdict {
     fn unsupported(&mut self, why: &'static str) {
         self.0.get_or_insert(why);
     }
-    fn finish(self, parsed: Parsed) -> Result<Parsed, Error> {
+    fn finish<T>(self, parsed: T) -> Result<T, Error> {
         match self.0 {
             Some(why) => Err(Error::Unsupported(why)),
             None => Ok(parsed),
@@ -85,6 +86,13 @@ pub(super) fn parse(dialect: Dialect, text: &str) -> Result<Parsed, Error> {
         Dialect::Quartz => quartz(text),
         Dialect::EventBridge => eventbridge(text),
         Dialect::Kubernetes => kubernetes(text),
+        Dialect::Temporal => match temporal(text)? {
+            Temporal::Fields { fields, .. } => Ok(Parsed {
+                fields,
+                wildcard: false,
+            }),
+            Temporal::Every { .. } => Err(Error::Unsupported("@every has no fields")),
+        },
     }
 }
 
@@ -967,5 +975,345 @@ fn kubernetes(text: &str) -> Result<Parsed, Error> {
     verdict.finish(Parsed {
         fields: f,
         wildcard: false,
+    })
+}
+
+// ------------------------------------------------------------- Temporal
+
+/// A Temporal `cron_string`. Ranges are byte ranges of the input.
+#[derive(Debug)]
+pub(super) enum Temporal {
+    Fields {
+        fields: Fields,
+        zone: Option<Range<usize>>,
+        comment: Range<usize>,
+    },
+    /// `@every`: a period and a phase below it, in whole seconds.
+    Every {
+        every: u64,
+        phase: u64,
+        comment: Range<usize>,
+    },
+}
+
+const MONTH_NAMES: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+const WEEKDAY_NAMES: [&str; 7] = [
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+];
+const MAX_COMMENT: usize = 200;
+const SECOND_NS: u128 = 1_000_000_000;
+
+/// A field of a Temporal cron string.
+struct Slot {
+    min: u64,
+    max: u64,
+    /// Names, the least prefix length, and the value of the first name.
+    names: Option<(&'static [&'static str], usize, u64)>,
+}
+
+/// Go's `strconv.Atoi` for a value that cannot be negative: digits with an
+/// optional `+`. Saturates.
+fn plus_number(s: &str) -> Option<u64> {
+    let d = s.strip_prefix('+').unwrap_or(s);
+    digits(d).then(|| number(d))
+}
+
+/// The value of a name prefix. The server lower-cases with Unicode rules,
+/// under which U+0130 becomes `i`.
+fn temporal_name(s: &str, slot: &Slot, verdict: &mut Verdict) -> Option<u64> {
+    let (names, least, first) = slot.names?;
+    if s.len() < least {
+        return None;
+    }
+    let lower = |c: char| {
+        if c == '\u{130}' {
+            'i'
+        } else {
+            c.to_ascii_lowercase()
+        }
+    };
+    let i = names.iter().position(|name| {
+        let mut letters = name.chars();
+        s.chars().all(|c| letters.next() == Some(lower(c)))
+    })?;
+    if !s.is_ascii() {
+        verdict.unsupported("U+0130 in a name");
+    }
+    Some(i as u64 + first)
+}
+
+fn temporal_value(s: &str, min: u64, slot: &Slot, verdict: &mut Verdict) -> Result<u64, Error> {
+    let v = match temporal_name(s, slot, verdict) {
+        Some(v) => v,
+        None => plus_number(s).ok_or(Error::Invalid("value"))?,
+    };
+    if !(min..=slot.max).contains(&v) {
+        return invalid("value out of range");
+    }
+    Ok(v)
+}
+
+/// Calls `add` for every value of the field, before weekday 7 is folded.
+fn temporal_field(
+    text: &str,
+    slot: &Slot,
+    verdict: &mut Verdict,
+    mut add: impl FnMut(u64),
+) -> Result<(), Error> {
+    for item in text.split(',') {
+        let (body, step) = match item.split_once('/') {
+            None => (item, None),
+            Some((_, s)) if s.contains('/') => return invalid("second step"),
+            Some((body, s)) => match plus_number(s) {
+                Some(n) if (1..=i64::MAX as u64).contains(&n) => (body, Some(n)),
+                _ => return invalid("step"),
+            },
+        };
+        let (lo, hi) = if body == "*" {
+            (slot.min, slot.max)
+        } else if let Some((a, b)) = body.split_once('-') {
+            let a = temporal_value(a, slot.min, slot, verdict)?;
+            (a, temporal_value(b, a, slot, verdict)?)
+        } else {
+            let a = temporal_value(body, slot.min, slot, verdict)?;
+            (a, if step.is_some() { slot.max } else { a })
+        };
+        let step = step.unwrap_or(1);
+        let mut v = lo;
+        while v <= hi {
+            add(v);
+            v = v.saturating_add(step);
+        }
+    }
+    Ok(())
+}
+
+/// Nanoseconds of a duration, or `None` when a component has a fraction.
+fn temporal_duration(text: &str) -> Result<Option<u128>, Error> {
+    let (negative, s) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if s == "0" {
+        return Ok(Some(0));
+    }
+    if s.is_empty() {
+        return invalid("duration");
+    }
+    let is_number = |c: char| c == '.' || c.is_ascii_digit();
+    let mut total: u128 = 0;
+    let mut fraction = false;
+    let mut rest = s;
+    while !rest.is_empty() {
+        let end = rest.find(|c| !is_number(c)).unwrap_or(rest.len());
+        let (num, tail) = rest.split_at(end);
+        let (whole, part) = match num.split_once('.') {
+            Some((w, p)) => (w, Some(p)),
+            None => (num, None),
+        };
+        let part_ok = part.is_none_or(|p| p.bytes().all(|b| b.is_ascii_digit()));
+        if !whole.bytes().all(|b| b.is_ascii_digit())
+            || !part_ok
+            || whole.len() + part.map_or(0, str::len) == 0
+        {
+            return invalid("duration");
+        }
+        fraction |= part.is_some();
+        let end = tail.find(is_number).unwrap_or(tail.len());
+        let (unit, tail) = tail.split_at(end);
+        let ns: u128 = match unit {
+            "ns" => 1,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+            "ms" => 1_000_000,
+            "s" => SECOND_NS,
+            "m" => 60 * SECOND_NS,
+            "h" => 3_600 * SECOND_NS,
+            "d" => 86_400 * SECOND_NS,
+            _ => return invalid("duration unit"),
+        };
+        total = total.saturating_add(u128::from(number(whole)).saturating_mul(ns));
+        rest = tail;
+    }
+    if fraction {
+        return Ok(None);
+    }
+    if total > i64::MAX as u128 || (negative && total != 0) {
+        return invalid("duration out of range");
+    }
+    Ok(Some(total))
+}
+
+/// `@every interval[/phase]`, as a period and phase in whole seconds.
+fn temporal_every(text: &str, verdict: &mut Verdict) -> Result<(u64, u64), Error> {
+    let Some((word, rest)) = text.split_once(' ') else {
+        return invalid("@every without an interval");
+    };
+    if word != "@every" {
+        verdict.unsupported("word beginning with @every");
+    }
+    let (interval, phase) = rest.split_once('/').unwrap_or((rest, ""));
+    let interval = temporal_duration(interval)?;
+    let phase = if phase.is_empty() {
+        Some(0)
+    } else {
+        temporal_duration(phase)?
+    };
+    let (Some(interval), Some(phase)) = (interval, phase) else {
+        verdict.unsupported("fractional duration");
+        return Ok((1, 0));
+    };
+    if interval < SECOND_NS {
+        return invalid("interval below one second");
+    }
+    if phase >= interval {
+        return invalid("interval phase");
+    }
+    let every = (interval / SECOND_NS) as u64;
+    Ok((every, (phase / SECOND_NS) as u64 % every))
+}
+
+pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
+    if text.len() > 1024 {
+        return Err(Error::InputLimit);
+    }
+    let offset = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
+    let mut verdict = Verdict::default();
+    let mut rest = text.trim();
+    let mut zone = None;
+    let prefixed = rest.starts_with("TZ=") || rest.starts_with("CRON_TZ=");
+    if prefixed {
+        let Some((prefix, tail)) = rest.split_once(' ') else {
+            return invalid("zone prefix without fields");
+        };
+        let name = prefix.split_once('=').map_or("", |(_, name)| name);
+        if name.is_empty() {
+            verdict.unsupported("empty zone name");
+        } else {
+            zone = Some(offset(name)..offset(name) + name.len());
+        }
+        rest = tail;
+    }
+    let (body, comment) = match rest.split_once('#') {
+        Some((body, comment)) => {
+            let comment = comment.trim();
+            (body, offset(comment)..offset(comment) + comment.len())
+        }
+        None => (rest, 0..0),
+    };
+    let body = body.trim();
+    if body.starts_with("@every") {
+        if prefixed {
+            verdict.unsupported("zone prefix on @every");
+        }
+        let (every, phase) = temporal_every(body, &mut verdict)?;
+        return verdict.finish(Temporal::Every {
+            every,
+            phase,
+            comment,
+        });
+    }
+    let body = match body {
+        "@yearly" | "@annually" => "0 0 1 1 *",
+        "@monthly" => "0 0 1 * *",
+        "@weekly" => "0 0 * * 0",
+        "@daily" | "@midnight" => "0 0 * * *",
+        "@hourly" => "0 * * * *",
+        _ => body,
+    };
+    let mut tokens = [""; 7];
+    let mut n = 0;
+    for token in body.split_whitespace() {
+        if n == tokens.len() {
+            return invalid("expected five to seven fields");
+        }
+        tokens[n] = token;
+        n += 1;
+    }
+    // Second, minute, hour, day of month, month, day of week, year.
+    let texts: [&str; 7] = match n {
+        5 | 6 => {
+            let t = &tokens;
+            let year = if n == 6 { t[5] } else { "*" };
+            ["0", t[0], t[1], t[2], t[3], t[4], year]
+        }
+        7 => tokens,
+        _ => return invalid("expected five to seven fields"),
+    };
+    let plain = |min, max| Slot {
+        min,
+        max,
+        names: None,
+    };
+    let slots = [
+        plain(0, 59),
+        plain(0, 59),
+        plain(0, 23),
+        plain(1, 31),
+        Slot {
+            min: 1,
+            max: 12,
+            names: Some((&MONTH_NAMES, 3, 1)),
+        },
+        Slot {
+            min: 0,
+            max: 7,
+            names: Some((&WEEKDAY_NAMES, 2, 0)),
+        },
+    ];
+    let mut bits = [0u64; 6];
+    for (i, slot) in slots.iter().enumerate() {
+        // Weekday 7 is Sunday.
+        let fold = |v| if i == 5 && v == 7 { 0 } else { v };
+        temporal_field(texts[i], slot, &mut verdict, |v| bits[i] |= 1 << fold(v))?;
+    }
+    let years = if texts[6] == "*" {
+        None
+    } else {
+        let mut years = [0u64; 4];
+        let base = FIRST_YEAR as u64;
+        temporal_field(texts[6], &plain(2000, 2100), &mut verdict, |v| {
+            let i = (v - base) as usize;
+            years[i / 64] |= 1 << (i % 64);
+        })?;
+        Some(years)
+    };
+    if comment.len() > MAX_COMMENT {
+        return invalid("comment too long");
+    }
+    let mut f = fields(
+        [bits[0], bits[1], bits[2]],
+        dom_days(bits[3]),
+        bits[4],
+        Dow {
+            days: bits[5] as u8,
+            ..Dow::default()
+        },
+        DayRule::All,
+    );
+    f.years = years;
+    verdict.finish(Temporal::Fields {
+        fields: f,
+        zone,
+        comment,
     })
 }
