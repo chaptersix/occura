@@ -848,18 +848,11 @@ fn each_requirement_is_enforced() {
 
 /// Ignored tests that no mise task runs, by file, the start of the `ignore`
 /// reason, and why. A waiver that excuses nothing fails.
-const MANUAL: [(&str, &str, &str); 2] = [
-    (
-        "design/kani.rs",
-        "requires Kani",
-        "Kani checks are run by hand, see docs/verification.md",
-    ),
-    (
-        "design/differential.rs",
-        "requires python3",
-        "mise does not manage python-dateutil, see docs/testing.md",
-    ),
-];
+const MANUAL: [(&str, &str, &str); 1] = [(
+    "design/kani.rs",
+    "requires Kani",
+    "Kani checks are run by hand, see docs/verification.md",
+)];
 
 struct Ignored {
     file: String,

@@ -33,12 +33,12 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
+| `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani
-and python-dateutil comparisons are run by hand and are listed there as
-exceptions.
+checks are run by hand and are listed there as the exception.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
@@ -46,11 +46,11 @@ property or fuzz dependencies. For one part of the design tests, name it:
 
 ```sh
 PROPTEST_CASES=4096 cargo test --locked --manifest-path design/Cargo.toml --test properties
-cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored
+mise run compare-dateutil
 ```
 
-The last command requires python-dateutil solely as a comparison target.
-mise does not manage it. The test checks 105 UTC rules with 20 occurrences
+The last command compares with python-dateutil 2.9.0.post0. mise installs uv,
+which supplies Python 3.13 and the package for that command. The test checks 105 UTC rules with 20 occurrences
 each. CI runs Rust properties with automatic shrinking and replay. To repeat
 an exploratory run, set PROPTEST_RNG_SEED to a fixed unsigned integer before
 invoking Cargo.

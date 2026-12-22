@@ -130,6 +130,13 @@ env = { GOTOOLCHAIN = "local" }
 tools = { go = "1.27.5" }
 run = "go run ."
 
+# uv supplies Python and python-dateutil for this one command and puts its
+# python3 first on the PATH of the test.
+[tasks.compare-dateutil]
+description = "Compare UTC RRULEs with python-dateutil"
+tools = { uv = "0.14.0" }
+run = "uv run --no-project --python 3.13 --with python-dateutil==2.9.0.post0 -- cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored"
+
 [tasks.compare-js]
 description = "Compare zoned RRULEs with rrule-temporal"
 env = { NODE_PATH = "{{ config_root }}/design/target/js/node_modules" }
