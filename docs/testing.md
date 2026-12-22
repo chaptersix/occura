@@ -32,6 +32,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run no-std` | Builds for WebAssembly and Armv6-M |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
+| `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
@@ -126,6 +127,84 @@ uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
 with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
 inputs and does not establish correctness over the full domain.
+
+## Mutation testing
+
+`mise run mutants` uses cargo-mutants to make one small change to the code at
+a time and run the crate's tests in all features against each. A change that
+no test notices shows a condition that nothing checks.
+[.cargo/mutants.toml](../.cargo/mutants.toml) limits the default run to the
+cron parser and field sets and to the period, calendar, zone and context
+code, where preconditions have been relied on only by callers.
+
+```sh
+mise run mutants -- -j 2
+git diff origin/main... > /tmp/change.diff
+mise run mutants -- -j 2 --in-diff /tmp/change.diff
+mise run mutants -- -j 2 --file 'src/**' --in-diff /tmp/change.diff
+mise run mutants -- -j 2 --iterate
+```
+
+The first command runs the whole scope. `--in-diff` keeps only the mutants on
+changed lines of the scoped files, and `--file 'src/**'` widens it to every
+source file. Run the diff form before a pull request that changes guards,
+limits, arithmetic or indexing. After adding tests, `--iterate` skips the
+mutants that were already caught. `--list` shows what would run.
+`--re PATTERN` narrows by mutant name, but cargo-mutants 27.1.0 keeps the
+mutants that delete a struct field in other files.
+
+Results are written to `mutants.out/`. In `missed.txt`, each line names a
+file, a line and the change that survived. `timeout.txt` lists changes that
+made the tests run too long, usually a loop that stopped advancing. Unviable
+mutants did not compile and need nothing. The command exits with 2 if a
+mutant was missed and with 3 if one timed out.
+
+For a miss, find the input that tells the mutant from the original through
+the public API, derive the expected result from the profile and add the
+test. If no input can, the code may be redundant or the mutant equivalent.
+Say which in the pull request. Only the crate's own tests run, so the design
+tests may already cover a miss. A crate test is still the cheaper place to
+keep it.
+
+cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
+harness, so every mutant inside one survives. The `exclude_re` list in the
+settings names the harness functions of `period.rs` and `zone.rs`. Add a new
+harness there. A few mutants still get through: constants outside a function
+and deleted struct fields. A miss inside `cfg(kani)` code, or in code that
+all features compile out, needs no test.
+
+A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
+`-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two
+of the misses were in a Kani harness. The default scope has about 1,200
+mutants, which is hours of work. It is therefore in neither `check` nor
+`verify`. [A weekly workflow](../.github/workflows/mutants-scheduled.yml) runs
+it in eight shards, keeps `mutants.out` for each and fails while anything is
+missed.
+
+## Adversarial audit
+
+Run this before a release and as [stage E](formats.md#stage-e-adversarial-audit)
+of a format. Tests show that chosen inputs work. The audit looks for inputs
+that nobody chose.
+
+Use two reviewers with disjoint scope: the engine core and the format front
+ends. The [audit-reviewer](../.claude/agents/audit-reviewer.md) agent is one
+reviewer. Each one treats the following as obligations.
+
+* Every integer operation, index, slice, narrowing or sign-changing cast and
+  `unwrap` reachable from the public API. Name the guard and where it is
+  established, or give an input through the public API that breaks it. A
+  guard that only today's callers provide is worth reporting.
+* Every documented limit, at its edge and one past it, through every entry
+  point.
+* Every round trip, such as parse and format or save and restore.
+
+Run reproducers in debug and in release, because overflow panics in one and
+wraps in the other. A finding needs a minimal reproducer and the line of
+documentation that fixes the expected result. Without such a line, report a
+gap in the document. Scratch tests stay untracked and are removed
+afterwards. A confirmed finding becomes a failing regression test first and
+then the fix.
 
 ## Extended audit
 

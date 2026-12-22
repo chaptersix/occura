@@ -12,6 +12,7 @@ rust = { version = "stable", components = "clippy,rustfmt" }
 [vars]
 nightly = "nightly-2026-09-30"
 cargo_fuzz = "0.13.2"
+cargo_mutants = "27.1.0"
 
 [settings]
 # Build cargo tools from crates.io with their lock file, not from a binary.
@@ -110,6 +111,17 @@ run = "cargo fuzz"
 [tasks.fuzz-target.tools]
 rust = { version = "{{ vars.nightly }}", profile = "minimal", components = "rust-src" }
 "cargo:cargo-fuzz" = "{{ vars.cargo_fuzz }}"
+
+# Too slow for `check`. .cargo/mutants.toml holds the files and test settings.
+[tasks.mutants]
+description = "Mutation testing: mise run mutants, or -- --in-diff FILE for changed lines"
+# cargo-mutants builds each job in its own copy of the tree. A shared target
+# directory would let one mutant's build replace another's.
+env = { CARGO_TARGET_DIR = false }
+run = "cargo mutants"
+
+[tasks.mutants.tools]
+"cargo:cargo-mutants" = "{{ vars.cargo_mutants }}"
 
 [tasks.record-temporal]
 description = "Regenerate the recorded Temporal server results"
