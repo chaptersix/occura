@@ -49,6 +49,12 @@ These checks assume validated inputs, isolated transitions and a sufficient
 civil horizon. They do not cover arbitrary TZif data, query-specific error
 precedence or every combination of selectors.
 
+The elapsed_sub_daily_rules property covers `SubDaily::Elapsed`. The model
+walks real time from the resolved start, reads the fixture clock at each
+step and filters the reading. It compares pages, membership, successors and
+window minima on caller tables and bundled zones, over a gap and a fold in
+New York, London and Lord Howe. Work counts are checked by unit tests only.
+
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
 against seven fixed UTC transition fixtures for New York, London, Lord

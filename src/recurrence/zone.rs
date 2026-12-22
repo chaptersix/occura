@@ -276,6 +276,20 @@ impl<'a> Zone<'a> {
             after: i64::from(change.offset().seconds()),
         }))
     }
+    /// The local reading at an instant, which can leave the civil range.
+    pub(super) fn reading(self, t: i64) -> Result<i64, Error> {
+        #[cfg(feature = "iana")]
+        if let Some(zone) = self.iana {
+            let stamp = jiff::Timestamp::from_second(Instant(t).unix_seconds())
+                .map_err(|_| Error::OutOfRange)?;
+            return Ok(t + i64::from(zone.zone.to_offset(stamp).seconds()));
+        }
+        let i = self.changes.partition_point(|c| c.at.0 <= t);
+        let offset = i
+            .checked_sub(1)
+            .map_or(self.initial, |i| self.changes[i].offset);
+        Ok(t + i64::from(offset))
+    }
     pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
         #[cfg(feature = "iana")]
         if let Some(zone) = self.iana {
@@ -465,7 +479,16 @@ fn counted_transition_image() {
     let lo: i64 = kani::any();
     let hi: i64 = kani::any();
     kani::assume(lo < hi);
-    let actual = relevant_hits(Some(zone), Policy { gap, overlap }, local, lo..hi);
+    let actual = relevant_hits(
+        Some(zone),
+        Policy {
+            gap,
+            overlap,
+            ..resolution::PRE_TRANSITION
+        },
+        local,
+        lo..hi,
+    );
     let a = i64::from(old);
     let b = i64::from(new);
     let start = at + a.min(b);

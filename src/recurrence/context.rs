@@ -1,6 +1,6 @@
 use super::{
     Basis, Error, Gap, IntoQueryTime, LocalDateTime, Next, Overlap, Page, Plan, Policy, RRule,
-    Reason, Schedule, Zone, LITERAL_CLOCK, PRE_TRANSITION,
+    Reason, Schedule, SubDaily, Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use core::ops::Range;
 
@@ -45,6 +45,7 @@ pub struct Context<'a> {
     profile: Profile,
     gap: Option<Gap>,
     overlap: Option<Overlap>,
+    sub_daily: SubDaily,
 }
 
 impl<'a> Context<'a> {
@@ -54,6 +55,7 @@ impl<'a> Context<'a> {
             profile,
             gap: None,
             overlap: None,
+            sub_daily: SubDaily::LocalLabels,
         }
     }
     pub fn zone(&self) -> Zone<'a> {
@@ -62,7 +64,8 @@ impl<'a> Context<'a> {
     pub fn profile(&self) -> Profile {
         self.profile
     }
-    /// Explicit choices, even if equal to the profile defaults.
+    /// Explicit gap and overlap choices, even if equal to the profile
+    /// defaults. See [`Context::policy`] for the sub-daily mode.
     pub fn overrides(&self) -> (Option<Gap>, Option<Overlap>) {
         (self.gap, self.overlap)
     }
@@ -71,6 +74,7 @@ impl<'a> Context<'a> {
         Policy {
             gap: self.gap.unwrap_or(defaults.gap),
             overlap: self.overlap.unwrap_or(defaults.overlap),
+            sub_daily: self.sub_daily,
         }
     }
     #[must_use]
@@ -81,6 +85,13 @@ impl<'a> Context<'a> {
     #[must_use]
     pub fn with_overlap(mut self, overlap: Overlap) -> Self {
         self.overlap = Some(overlap);
+        self
+    }
+    /// Choose how SECONDLY, MINUTELY and HOURLY rules step. Every profile
+    /// starts with [`SubDaily::LocalLabels`].
+    #[must_use]
+    pub fn with_sub_daily(mut self, sub_daily: SubDaily) -> Self {
+        self.sub_daily = sub_daily;
         self
     }
     pub fn compile<'s>(&self, schedule: &'s Schedule) -> Result<Plan<'s>, Error>

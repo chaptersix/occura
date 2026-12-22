@@ -99,6 +99,8 @@ impl Cron {
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
     /// policy. EventBridge has none and requires an explicit policy.
+    /// Cron matches labels and has no steps, so `Policy::sub_daily` is
+    /// ignored.
     pub fn compile_in<'a>(
         &'a self,
         zone: Zone<'a>,
@@ -113,6 +115,7 @@ impl Cron {
             (None, Dialect::Quartz) => Choice::Fixed(Policy {
                 gap: Gap::Skip,
                 overlap: Overlap::Later,
+                ..PRE_TRANSITION
             }),
             (None, Dialect::Kubernetes) => Choice::Fixed(LITERAL_CLOCK),
             (None, Dialect::EventBridge) => return Err(Error::Unsupported(Reason::CronPolicy)),
@@ -139,6 +142,7 @@ const THREE_HOURS: i64 = 3 * 3600;
 const FIXED_TIME: Policy = Policy {
     gap: Gap::Transition,
     overlap: Overlap::Earlier,
+    ..PRE_TRANSITION
 };
 
 /// Immutable query state for one expression, zone and policy.
@@ -237,6 +241,7 @@ impl CronPlan<'_> {
                     let undefined = Policy {
                         gap: Gap::Skip,
                         overlap: Overlap::Error,
+                        ..PRE_TRANSITION
                     };
                     (undefined, true)
                 } else if wildcard || width > THREE_HOURS {
