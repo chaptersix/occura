@@ -1,0 +1,131 @@
+# External tools and the checks that use them. `mise run check` is the usual
+# entry point and `mise run verify` is everything CI runs. The workflows call
+# these tasks, so CI and a local run execute the same commands.
+#
+# A tool that only one task needs is declared on that task. mise installs it
+# on the first run of the task and leaves it off the PATH of the others.
+min_version = "2026.12.15"
+
+[tools]
+rust = { version = "stable", components = "clippy,rustfmt" }
+
+[vars]
+nightly = "nightly-2026-09-30"
+cargo_fuzz = "0.13.2"
+
+[settings]
+# Build cargo tools from crates.io with their lock file, not from a binary.
+cargo.binstall = false
+
+[tasks.check]
+description = "Formatting, lints, tests and packaging"
+run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "package" }]
+
+[tasks.fmt]
+description = "Check formatting"
+run = ["cargo fmt --check", "cargo fmt --manifest-path design/Cargo.toml --check"]
+
+[tasks.clippy]
+description = "Lint with warnings as errors"
+run = [
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo clippy --locked --all-targets --all-features -- -D warnings",
+  "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
+]
+
+[tasks.test]
+description = "Test the crate in its three feature modes"
+run = [
+  "cargo test --locked",
+  "cargo test --locked --no-default-features",
+  "cargo test --locked --all-features",
+]
+
+[tasks.design]
+description = "Independent models, properties, recorded results and the format gate"
+run = "cargo test --manifest-path design/Cargo.toml --locked"
+
+[tasks.formats]
+description = "List what each format in design/formats.toml still lacks"
+run = "cargo test --manifest-path design/Cargo.toml --locked --test formats"
+
+[tasks.package]
+description = "Build the crate as it would be published"
+run = "cargo package --locked"
+
+[tasks.sweeps]
+description = "Ignored long tests, in release"
+env = { PROPTEST_CASES = "{{ get_env(name='PROPTEST_CASES', default='2000') }}" }
+run = [
+  "cargo test --locked --release --lib all_signed_week_numbers -- --ignored",
+  "cargo test --locked --release --all-features --lib one_change -- --ignored",
+  "cargo test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
+  "cargo test --release --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
+]
+
+[tasks.bench]
+description = "Benchmark answers and allocation assertions"
+run = "cargo bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts"
+
+[tasks.bench-time]
+description = "Benchmark timings. Use an idle host"
+run = "cargo bench --locked --manifest-path design/Cargo.toml --bench performance"
+
+[tasks.proofs]
+description = "Compile, replay and independently check the Lean proofs"
+run = "cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture"
+
+# The archive holds elan-init, which acts as Elan's `lean` proxy under that
+# name. The proxy installs the toolchain that formal/lean-toolchain pins.
+[tasks.proofs.tools."http:elan"]
+version = "4.5.0"
+rename_exe = "lean"
+
+[tasks.proofs.tools."http:elan".platforms.linux-x64]
+url = "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4"
+
+[tasks.proofs.tools."http:elan".platforms.macos-arm64]
+url = "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6"
+
+[tasks.fuzz]
+description = "Bounded fuzz runs from the reviewed seeds"
+run = [
+  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron",
+  "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024",
+  "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12",
+  "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256",
+]
+
+[tasks.fuzz.tools]
+rust = { version = "{{ vars.nightly }}", profile = "minimal", components = "rust-src" }
+"cargo:cargo-fuzz" = "{{ vars.cargo_fuzz }}"
+
+[tasks.fuzz-target]
+description = "Any cargo-fuzz command: mise run fuzz-target run TARGET PATH"
+run = "cargo fuzz"
+
+[tasks.fuzz-target.tools]
+rust = { version = "{{ vars.nightly }}", profile = "minimal", components = "rust-src" }
+"cargo:cargo-fuzz" = "{{ vars.cargo_fuzz }}"
+
+[tasks.record-temporal]
+description = "Regenerate the recorded Temporal server results"
+dir = "design/comparisons/temporal"
+env = { GOTOOLCHAIN = "local" }
+tools = { go = "1.27.5" }
+run = "go run ."
+
+[tasks.compare-js]
+description = "Compare zoned RRULEs with rrule-temporal"
+env = { NODE_PATH = "{{ config_root }}/design/target/js/node_modules" }
+tools = { node = "24.22.3" }
+run = [
+  "npm install --prefix design/target/js --ignore-scripts --no-audit --no-fund rrule-temporal@2.3.2",
+  "cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored",
+]
+
+[tasks.verify]
+description = "Everything CI runs"
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "proofs" }, { task = "fuzz" }]

@@ -26,7 +26,10 @@ call graphs can be checked and replayed routinely.
 
 ## Core model checks
 
-With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repository root.
+Run `mise run proofs`. It installs [Elan](https://github.com/leanprover/elan)
+4.5.0 by checksum, and Elan installs the Lean toolchain that
+`formal/lean-toolchain` names. Elan does not verify that download against a
+recorded checksum. With Elan already on PATH, the task's command is
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture

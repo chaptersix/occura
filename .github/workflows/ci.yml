@@ -7,19 +7,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
-      - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - run: cargo +stable test --locked
-      - run: cargo +stable test --locked --release --lib all_signed_week_numbers -- --ignored
-      - run: cargo +stable test --locked --release --all-features --lib one_change -- --ignored
-      - run: cargo +stable test --locked --no-default-features
-      - run: cargo +stable test --locked --all-features
-      - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo +stable package --locked
-      - run: cargo +stable fmt --manifest-path design/Cargo.toml --check
-      - run: cargo +stable clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings
-      - run: cargo +stable test --manifest-path design/Cargo.toml --locked
-      - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored
-      - run: PROPTEST_CASES=2000 cargo +stable test --release --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored
-      - run: cargo +stable bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      - run: mise run check
+      - run: mise run sweeps
+      - run: mise run bench
