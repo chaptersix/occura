@@ -32,9 +32,9 @@ With [Elan](https://github.com/leanprover/elan) on PATH, run this from the repos
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 86 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 87 core modules and six generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-770 core theorems, 921 generated theorems and their dependencies through
+785 core theorems, 921 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -4031,6 +4031,38 @@ returns the least element of a half-open window, or none if there is none.
   the least occurrence strictly after the cursor, and `Exhausted` means
   that none is later.
 
+Cron strings. [TemporalCron](../formal/TemporalCron.lean) covers the
+members written as [cron strings](temporal.md#cron-strings), after
+parsing. A field is its list of items, an item is `lo`, `hi` and `step`,
+and `@every` is two numbers of nanoseconds. The theorems about weekday
+items assume `0 ≤ lo ≤ hi ≤ 7` and `step ≥ 1`.
+
+* `item_exact`: an item selects the values from `lo` through `hi` whose
+  distance from `lo` is a multiple of `step`.
+* `weekdays_exact`: a weekday item selects `d` exactly when `d ≤ 6` and
+  its progression holds `d`, or holds 7 and `d` is 0.
+* `weekdays_range`: the selected weekdays lie in 0 through 6.
+* `full_week`: `1-7` selects all seven.
+* `server_sunday`: Temporal server 1.33.0 makes the range 1 through 6 from
+  `1-7`. That range does not select Sunday, and the item does.
+* `server_exact` and `server_difference`: the server's ranges select the
+  same weekdays as the item for every other `lo`, `hi` and `step`, and
+  `1-7` with step 1 is the only exception. This compares single items. In
+  a list, another item can still supply Sunday.
+* `fields_calendar`: the field form accepts the labels that a structured
+  calendar accepts, with one range for each folded weekday.
+* `fields_times`: the two therefore have the same instants, for any zone
+  relation and label bound.
+* `every_valid`: an interval of at least one second truncates to a period
+  of at least one, and the reduced phase is at least zero and below it.
+* `member_phase` and `every_member`: reducing the phase modulo the period
+  leaves the set unchanged.
+* `every_exact`: `Interval::first_in` with the reduced phase is an exact
+  search for the period and the phase before reduction.
+* `cron_exact` and `cron_next`: cron members can be appended to any
+  members with exact searches, and the result of `next_correct` holds for
+  the whole spec. `cron_next` instantiates that theorem.
+
 The following is not proved.
 
 * The correspondence between the Rust code and these definitions. It is
@@ -4042,6 +4074,12 @@ The following is not proved.
   each calendar search is exact and that the exclusion test is correct.
   Calendars use the cron field search, which rests on `CronCycle.horizon`
   and the tests of that search.
+  The same is assumed of the search for each field-form cron string.
+* Reading a cron string. The grammar, the names, the zone prefix, the
+  comment and the checks on `@every` are tested only. A `@every` phase
+  below the interval is not a hypothesis, because no theorem needs it.
+* The server's code. `serverRanges` is transcribed by hand from
+  `makeRange` in the server's calendar.go, over unbounded integers.
 * Zone resolution. Calendars share the code path of cron and RRULE labels,
   and [Resolution](../formal/Resolution.lean) and
   [Relevance](../formal/Relevance.lean) cover its model. Errors from the
