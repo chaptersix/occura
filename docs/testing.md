@@ -24,7 +24,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | Task | What it runs |
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
-| `mise run sweeps` | The ignored long tests in release. Set `PROPTEST_CASES` for more cases |
+| `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
@@ -33,8 +33,14 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
+| `mise run limits` | Documented limits that lack an [edge test](#limits) |
+| `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+A design test fails if an `#[ignore]` test is run by no mise task. The Kani
+checks are run by hand and are listed there as the exception.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
@@ -42,11 +48,11 @@ property or fuzz dependencies. For one part of the design tests, name it:
 
 ```sh
 PROPTEST_CASES=4096 cargo test --locked --manifest-path design/Cargo.toml --test properties
-cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored
+mise run compare-dateutil
 ```
 
-The last command requires python-dateutil solely as a comparison target.
-mise does not manage it. The test checks 105 UTC rules with 20 occurrences
+The last command compares with python-dateutil 2.9.0.post0. mise installs uv,
+which supplies Python 3.13 and the package for that command. The test checks 105 UTC rules with 20 occurrences
 each. CI runs Rust properties with automatic shrinking and replay. To repeat
 an exploratory run, set PROPTEST_RNG_SEED to a fixed unsigned integer before
 invoking Cargo.
@@ -129,16 +135,102 @@ The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
 the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
-rest. For every accepted expression it checks that the source is kept,
-that each label `next_local` returns matches, and that UTC and zoned
-successors lie after the cursor and are members. The temporal
+rest. It compares the class of the answer, accepted, Invalid, Unsupported
+or InputLimit, with the independent cron model. For every accepted
+expression it checks that the source is kept, that each label `next_local`
+returns matches, and that UTC and zoned successors lie after the cursor and
+are members. It scans up to 128 minutes, or seconds in Quartz, from each end
+of the space before a successor for a skipped member. The cursor target
+takes a real cursor, replaces fields and computes its check again. It also
+compares pages walked by saved cursors with `next` and `resume`. The temporal
 target decodes bytes into a schedule spec, without a text form, and checks
 accessors, successors, membership and pages against the public pieces, in
-UTC and in a zone with one forward and one backward change. The workflow
+UTC and in a zone with one forward and one backward change. Inputs that
+start with `PAGE` build up to 1,024 intervals and pages of up to 65,536
+items. Every run limits memory to 1,024 MiB in all and 256 MiB in one
+allocation. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
 with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
 inputs and does not establish correctness over the full domain.
+
+## Mutation testing
+
+`mise run mutants` uses cargo-mutants to make one small change to the code at
+a time and run the crate's tests in all features against each. A change that
+no test notices shows a condition that nothing checks.
+[.cargo/mutants.toml](../.cargo/mutants.toml) limits the default run to the
+cron parser and field sets and to the period, calendar, zone and context
+code, where preconditions have been relied on only by callers.
+
+```sh
+mise run mutants -- -j 2
+git diff origin/main... > /tmp/change.diff
+mise run mutants -- -j 2 --in-diff /tmp/change.diff
+mise run mutants -- -j 2 --file 'src/**' --in-diff /tmp/change.diff
+mise run mutants -- -j 2 --iterate
+```
+
+The first command runs the whole scope. `--in-diff` keeps only the mutants on
+changed lines of the scoped files, and `--file 'src/**'` widens it to every
+source file. Run the diff form before a pull request that changes guards,
+limits, arithmetic or indexing. After adding tests, `--iterate` skips the
+mutants that were already caught. `--list` shows what would run.
+`--re PATTERN` narrows by mutant name, but cargo-mutants 27.1.0 keeps the
+mutants that delete a struct field in other files.
+
+Results are written to `mutants.out/`. In `missed.txt`, each line names a
+file, a line and the change that survived. `timeout.txt` lists changes that
+made the tests run too long, usually a loop that stopped advancing. Unviable
+mutants did not compile and need nothing. The command exits with 2 if a
+mutant was missed and with 3 if one timed out.
+
+For a miss, find the input that tells the mutant from the original through
+the public API, derive the expected result from the profile and add the
+test. If no input can, the code may be redundant or the mutant equivalent.
+Say which in the pull request. Only the crate's own tests run, so the design
+tests may already cover a miss. A crate test is still the cheaper place to
+keep it.
+
+cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
+harness, so every mutant inside one survives. The `exclude_re` list in the
+settings names the harness functions of `period.rs` and `zone.rs`. Add a new
+harness there. A few mutants still get through: constants outside a function
+and deleted struct fields. A miss inside `cfg(kani)` code, or in code that
+all features compile out, needs no test.
+
+A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
+`-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two
+of the misses were in a Kani harness. The default scope has about 1,200
+mutants, which is hours of work. It is therefore in neither `check` nor
+`verify`. [A weekly workflow](../.github/workflows/mutants-scheduled.yml) runs
+it in eight shards, keeps `mutants.out` for each and fails while anything is
+missed.
+
+## Adversarial audit
+
+Run this before a release and as [stage E](formats.md#stage-e-adversarial-audit)
+of a format. Tests show that chosen inputs work. The audit looks for inputs
+that nobody chose.
+
+Use two reviewers with disjoint scope: the engine core and the format front
+ends. The [audit-reviewer](../.claude/agents/audit-reviewer.md) agent is one
+reviewer. Each one treats the following as obligations.
+
+* Every integer operation, index, slice, narrowing or sign-changing cast and
+  `unwrap` reachable from the public API. Name the guard and where it is
+  established, or give an input through the public API that breaks it. A
+  guard that only today's callers provide is worth reporting.
+* Every documented limit, at its edge and one past it, through every entry
+  point.
+* Every round trip, such as parse and format or save and restore.
+
+Run reproducers in debug and in release, because overflow panics in one and
+wraps in the other. A finding needs a minimal reproducer and the line of
+documentation that fixes the expected result. Without such a line, report a
+gap in the document. Scratch tests stay untracked and are removed
+afterwards. A confirmed finding becomes a failing regression test first and
+then the fix.
 
 ## Extended audit
 
@@ -160,10 +252,11 @@ mkdir -p design/target
 export OCCURA_SAMPLE="$PWD/design/target/audit.bin"
 head -c 120000 /dev/urandom > "$OCCURA_SAMPLE"
 sha256sum "$OCCURA_SAMPLE"
-cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- --ignored
+cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test audit -- --ignored
 ```
 
-For replay, set OCCURA_SAMPLE to an existing file and run just the cargo
+`mise run sweeps` draws a new sample and leaves it in
+`design/target/utc-sample.bin`. For replay, set OCCURA_SAMPLE to an existing file and run just the cargo
 command. The first post-fix draw had SHA-256
 `85ef2b9917f0bffc81f6ba3dae35452484280413227d2febab812079691b173f`.
 All 10,000 cases agreed on next, membership and paged ranges. Assuming
@@ -221,7 +314,7 @@ random explicit policies. Work counts are not compared.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test cron
 CRON_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test cron
-PROPTEST_CASES=4000 cargo test --locked --release --manifest-path design/Cargo.toml --test cron -- --include-ignored
+PROPTEST_CASES=4000 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test cron -- --include-ignored
 ```
 
 The second command runs the vectors against the model alone, which checks
@@ -255,7 +348,7 @@ default and with random explicit policies.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test temporal
 TEMPORAL_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test temporal
-PROPTEST_CASES=2000 cargo test --locked --release --manifest-path design/Cargo.toml --test temporal -- --include-ignored
+PROPTEST_CASES=2000 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test temporal -- --include-ignored
 ```
 
 The second command runs the vectors against the model alone. The third adds
@@ -301,3 +394,20 @@ Not covered: work counts and `BudgetExceeded` thresholds, the error
 policies, random invalid inputs, zones beyond those eight, and windows
 longer than 40 days. The model and Occura read the same bundled zone
 data, so an error in that data would not show.
+
+## Limits
+
+A documented limit has a test at it and one past it for every public method
+that can reach it. [limits.toml](../design/limits.toml) lists them and
+[limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
+document, a phrase from it that states the limit, and any `constant` as
+`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`Type::method`, and either the tests `at` and `past` as `file::function`, a
+`waiver` with the reason, or `pending = true` for a test still being written.
+A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.
+
+The gate also fails when a type under `[scan]` gains a public method that is
+neither an entry point nor listed under `[exempt]`. It cannot tell whether a
+test reaches the edge, and the comment at the top of limits.rs says what its
+source scan misses. Derive expected values from the documents. New edge tests
+go in [tests/limits.rs](../tests/limits.rs).

@@ -166,7 +166,25 @@ Three independent pieces that can run in parallel.
 
 The audit pins the number of theorems. Raise it and never lower it.
 
-## Stage E: documents and pull request
+## Stage E: adversarial audit
+
+Two reviewers with disjoint scope, after the comparison passes: one takes the
+format's front end and one the engine code that the format changed or newly
+reaches. Each follows
+[the audit procedure](testing.md#adversarial-audit) and can be started as the
+[audit-reviewer](../.claude/agents/audit-reviewer.md) agent. A reviewer who
+reads the evaluator does not edit the model, and a reviewer of the model does
+not edit the evaluator. The evaluator's author fixes a confirmed finding,
+after its failing regression test.
+
+Also run `mise run mutants -- --file 'src/**' --in-diff <diff>` over the
+branch and account for each miss. See
+[mutation testing](testing.md#mutation-testing).
+
+Done when every finding has a regression test and a fix, or is recorded in
+the profile under Not covered.
+
+## Stage F: documents and pull request
 
 Write the format's sections of `docs/testing.md` and
 `docs/architecture.md`, update the README, give a format with a text form

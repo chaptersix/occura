@@ -73,7 +73,9 @@ strictly within ±24 hours, no more than 65,536 transitions and at least
 With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
-system zone files. Keep the zone alive while querying the borrowed plan.
+system zone files. It covers years 0001–9999, like caller tables, although
+Jiff timestamps end earlier. Keep the zone alive while querying the borrowed
+plan.
 
 PRE_TRANSITION follows the pre-transition offset. LITERAL_CLOCK skips
 missing times and emits both branches of overlaps. A custom Policy controls

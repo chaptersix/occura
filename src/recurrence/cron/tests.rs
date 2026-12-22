@@ -146,6 +146,23 @@ fn quartz_grammar() {
             ("* * 0 ? * 6#x", Unsupported),
             ("* * 0 ? * 1-2#3", Unsupported),
             ("* * 0 L-x * ?", Invalid),
+            // A special form beside an operand does not excuse the operand
+            // (docs/cron.md: any Invalid part makes the result Invalid).
+            // Hour 99 is outside 0-23.
+            ("0 0 99/L ? * 2", Invalid),
+            // Hours have no names, so FOO is neither a number nor a name.
+            ("0 0 FOO/L ? * 2", Invalid),
+            // Day of month 99 is outside 1-31.
+            ("0 0 12 99/W * ?", Invalid),
+            // Hour 99 is outside 0-23, in a range with too many ends.
+            ("0 0 99-5-3L ? * 2", Invalid),
+            // Year ranges must be ascending.
+            ("0 0 12 ? * 1 2030-2020/L", Invalid),
+            // Valid operands leave the special form Unsupported.
+            ("0 0 12/L ? * 2", Unsupported),
+            ("0 0 1-5/L ? * 2", Unsupported),
+            ("0 0 1-5-3L ? * 2", Unsupported),
+            ("0 0 */W ? * 2", Unsupported),
         ],
     );
 }
@@ -180,6 +197,11 @@ fn eventbridge_grammar() {
             ("cron(*/60 * * * ? *)", Unsupported),
             ("cron(0 22-2/2 * * ? *)", Unsupported),
             ("cron(0 12 ? * mon 2200)", Invalid),
+            // Hour 99 is outside 0-23.
+            ("0 99/L ? * 2 *", Invalid),
+            // EventBridge years outside 1970-2199 are Invalid.
+            ("0 0 ? * 2 1969/L", Invalid),
+            ("0 12/L ? * 2 *", Unsupported),
         ],
     );
 }

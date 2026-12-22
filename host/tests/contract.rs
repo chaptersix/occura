@@ -233,9 +233,14 @@ fn query_arguments() {
     };
     assert_eq!(handle.between(1, 2, 1, EFFORT), Ok(empty));
     // The last second of the domain can be found, but no window holds it.
-    let end = open(FRAGMENT, "DTSTART:99991231T235959Z", None, None, None).unwrap();
-    assert_eq!(end.next(0, EFFORT), Ok(253_402_300_799));
-    assert_eq!(end.matches(253_402_300_799, EFFORT), Ok(true));
+    // New York is five hours behind UTC in winter.
+    let utc = open(FRAGMENT, "DTSTART:99991231T235959Z", None, None, None);
+    let text = "DTSTART;TZID=America/New_York:99991231T185959";
+    let zoned = open(FRAGMENT, text, None, NEW_YORK, None);
+    for end in [utc.unwrap(), zoned.unwrap()] {
+        assert_eq!(end.next(0, EFFORT), Ok(253_402_300_799));
+        assert_eq!(end.matches(253_402_300_799, EFFORT), Ok(true));
+    }
     // The day of the last midnight that the domain holds.
     let last = at("99991231T000000Z");
     assert_eq!(Status::of(&handle.next(last, EFFORT)), Status::Exhausted);

@@ -1,0 +1,30 @@
+name: Scheduled mutation testing
+on:
+  schedule:
+    - cron: '43 2 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      # The job fails while any mutant is missed or times out.
+      - run: mise run mutants -- --shard ${{ matrix.shard }}/8 -j 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out/

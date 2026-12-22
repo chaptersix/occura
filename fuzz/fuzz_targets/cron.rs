@@ -1,6 +1,12 @@
 #![no_main]
+#[allow(dead_code)]
+#[path = "../../design/cron_reference.rs"]
+mod model;
+
+use chrono::{Datelike, NaiveDate, TimeDelta, Timelike};
 use libfuzzer_sys::fuzz_target;
-use occura::recurrence::cron::{Cron, Dialect};
+use model::{Dialect as Model, RefCron, RefError};
+use occura::recurrence::cron::{Cron, CronPlan, Dialect};
 use occura::recurrence::*;
 
 const DIALECTS: [Dialect; 5] = [
@@ -11,6 +17,94 @@ const DIALECTS: [Dialect; 5] = [
     Dialect::Kubernetes,
 ];
 
+/// How many steps to scan from each end of the space before a successor.
+const SCAN: i64 = 128;
+
+/// Accepted, or the class of the refusal.
+#[derive(Debug, PartialEq)]
+enum Class {
+    Ok,
+    Invalid,
+    Unsupported,
+    InputLimit,
+    Other,
+}
+
+fn class(dialect: Dialect, text: &str) -> (Class, Class) {
+    let model = match dialect {
+        Dialect::Posix2017 => Model::Posix,
+        Dialect::Vixie => Model::Vixie,
+        Dialect::Quartz => Model::Quartz,
+        Dialect::EventBridge => Model::EventBridge,
+        Dialect::Kubernetes => Model::Kubernetes,
+        other => unreachable!("{other:?} is not in DIALECTS"),
+    };
+    let occura = match Cron::parse(dialect, text) {
+        Ok(_) => Class::Ok,
+        Err(Error::Invalid(_)) => Class::Invalid,
+        Err(Error::Unsupported(_)) => Class::Unsupported,
+        Err(Error::InputLimit) => Class::InputLimit,
+        Err(_) => Class::Other,
+    };
+    let model = match RefCron::parse(model, text) {
+        Ok(_) => Class::Ok,
+        Err(RefError::Invalid) => Class::Invalid,
+        Err(RefError::Unsupported) => Class::Unsupported,
+        Err(RefError::InputLimit) => Class::InputLimit,
+        Err(_) => Class::Other,
+    };
+    (occura, model)
+}
+
+/// The offsets to test in `1..gap`, in steps: at most `SCAN` from each end.
+fn steps(gap: i64) -> impl Iterator<Item = i64> {
+    let head = 1..gap.min(SCAN + 1);
+    let tail = (gap - SCAN).max(SCAN + 1)..gap;
+    head.chain(tail)
+}
+
+/// No instant of the dialect's smallest unit between `after` and `hit` is a
+/// member.
+fn least(plan: &CronPlan, after: Instant, hit: Instant, unit: i64) {
+    let first = after.unix_seconds().div_euclid(unit);
+    let gap = (hit.unix_seconds() + unit - 1).div_euclid(unit) - first;
+    for k in steps(gap) {
+        let t = Instant::from_unix((first + k) * unit).unwrap();
+        if let Ok(member) = plan.matches(t, 512) {
+            assert!(!member, "next skipped {t} and returned {hit}");
+        }
+    }
+}
+
+/// The same for the labels of `next_local`.
+fn least_label(cron: &Cron, start: LocalDateTime, hit: LocalDateTime, unit: i64) {
+    let naive = |label: LocalDateTime| {
+        let ((y, mo, d), (h, mi, s)) = (label.date(), label.time());
+        NaiveDate::from_ymd_opt(y, mo.into(), d.into())
+            .and_then(|date| date.and_hms_opt(h.into(), mi.into(), s.into()))
+            .unwrap()
+    };
+    let start = naive(start);
+    let gap = (naive(hit) - start).num_seconds() / unit;
+    // `start` is a whole minute, so these are all the labels.
+    for k in steps(gap) {
+        let t = start + TimeDelta::seconds(k * unit);
+        let label = LocalDateTime::new(
+            t.year(),
+            t.month() as u8,
+            t.day() as u8,
+            t.hour() as u8,
+            t.minute() as u8,
+            t.second() as u8,
+        )
+        .unwrap();
+        assert!(
+            !cron.matches_local(label),
+            "next_local skipped {t} and returned {hit:?}"
+        );
+    }
+}
+
 fuzz_target!(|bytes: &[u8]| {
     let Some((&first, rest)) = bytes.split_first() else {
         return;
@@ -19,21 +113,26 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     let dialect = DIALECTS[usize::from(first) % DIALECTS.len()];
+    let (occura, model) = class(dialect, text);
+    assert_eq!(occura, model, "(occura, model) {dialect:?} {text:?}");
     let Ok(cron) = Cron::parse(dialect, text) else {
         return;
     };
     assert_eq!(cron.source(), text);
     assert_eq!(cron.dialect(), dialect);
+    let unit = if dialect == Dialect::Quartz { 1 } else { 60 };
     let start = LocalDateTime::new(2025, 3, 9, 1, 0, 0).unwrap();
     if let Ok(Some(label)) = cron.next_local(start, 512) {
         assert!(label > start);
         assert!(cron.matches_local(label));
+        least_label(&cron, start, label, unit);
     }
     let a = Instant::from_unix(1_741_482_000).unwrap();
     let plan = cron.compile().unwrap();
     if let Ok(Next::At(hit)) = plan.next(a, 512) {
         assert!(hit > a);
         assert_eq!(plan.matches(hit, 512), Ok(true));
+        least(&plan, a, hit, unit);
     }
     // One hour forward and, two days later, one hour back.
     let changes = [
@@ -52,6 +151,7 @@ fuzz_target!(|bytes: &[u8]| {
         if let Ok(Next::At(hit)) = plan.next(a, 512) {
             assert!(hit > a);
             assert_eq!(plan.matches(hit, 512), Ok(true));
+            least(&plan, a, hit, unit);
         }
     }
 });

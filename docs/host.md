@@ -23,8 +23,8 @@ status of either.
 
 Instants are signed Unix seconds, without leap seconds, in years 1 through
 9999. Any other number is `out-of-range`. The end of a window is an instant
-too, so no window contains the last second of year 9999. In UTC, `next` and
-`matches` do reach it.
+too, so no window contains the last second of year 9999. `next` and `matches`
+do reach it.
 
 ## Opening a schedule
 

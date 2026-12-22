@@ -4,3 +4,5 @@
 /host/target/
 /fuzz/artifacts/
 /fuzz/corpus/
+/mutants.out/
+/mutants.out.old/
