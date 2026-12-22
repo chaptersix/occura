@@ -12,6 +12,9 @@ rust = { version = "stable", components = "clippy,rustfmt" }
 [vars]
 nightly = "nightly-2026-09-30"
 cargo_fuzz = "0.13.2"
+# libFuzzer limits on peak memory and on one allocation. No valid input needs
+# near this much. The scheduled workflow passes the same two flags.
+fuzz_limits = "-rss_limit_mb=1024 -malloc_limit_mb=256"
 
 [settings]
 # Build cargo tools from crates.io with their lock file, not from a binary.
@@ -58,13 +61,17 @@ description = "Build the crate as it would be published"
 run = "cargo package --locked"
 
 [tasks.sweeps]
-description = "Ignored long tests, in release"
-env = { PROPTEST_CASES = "{{ get_env(name='PROPTEST_CASES', default='2000') }}" }
+description = "Ignored long tests, optimized with overflow checks and debug assertions"
+env = { PROPTEST_CASES = "{{ get_env(name='PROPTEST_CASES', default='2000') }}", OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin" }
 run = [
-  "cargo test --locked --release --lib all_signed_week_numbers -- --ignored",
-  "cargo test --locked --release --all-features --lib one_change -- --ignored",
-  "cargo test --release --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
-  "cargo test --release --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
+  "cargo test --locked --profile sweep --lib all_signed_week_numbers -- --ignored",
+  "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
+  "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
+  # fixed_size_utc_sample checks fresh random rows. The file stays for replay.
+  "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit -- --include-ignored",
 ]
 
 [tasks.bench]
@@ -96,11 +103,12 @@ checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61a
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
-  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal",
-  "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024",
-  "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12",
-  "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256",
-  "cargo fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256",
+  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor",
+  "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024 {{ vars.fuzz_limits }}",
+  "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12 {{ vars.fuzz_limits }}",
+  "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
+  "cargo fuzz run cursor fuzz/corpus/cursor fuzz/seeds/cursor -- -runs=50000 -max_len=256 {{ vars.fuzz_limits }}",
+  "cargo fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
 ]
 
 [tasks.fuzz.tools]

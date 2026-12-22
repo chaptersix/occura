@@ -24,7 +24,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | Task | What it runs |
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests and packaging |
-| `mise run sweeps` | The ignored long tests in release. Set `PROPTEST_CASES` for more cases |
+| `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
@@ -35,6 +35,10 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+A design test fails if an `#[ignore]` test is run by no mise task. The Kani
+and python-dateutil comparisons are run by hand and are listed there as
+exceptions.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
@@ -117,12 +121,20 @@ The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
 the low acceptance rate of randomly generated RRULE strings. The cron
 target takes a dialect from the first byte and the expression from the
-rest. For every accepted expression it checks that the source is kept,
-that each label `next_local` returns matches, and that UTC and zoned
-successors lie after the cursor and are members. The temporal
+rest. It compares the class of the answer, accepted, Invalid, Unsupported
+or InputLimit, with the independent cron model. For every accepted
+expression it checks that the source is kept, that each label `next_local`
+returns matches, and that UTC and zoned successors lie after the cursor and
+are members. It scans up to 128 minutes, or seconds in Quartz, from each end
+of the space before a successor for a skipped member. The cursor target
+takes a real cursor, replaces fields and computes its check again. It also
+compares pages walked by saved cursors with `next` and `resume`. The temporal
 target decodes bytes into a schedule spec, without a text form, and checks
 accessors, successors, membership and pages against the public pieces, in
-UTC and in a zone with one forward and one backward change. The workflow
+UTC and in a zone with one forward and one backward change. Inputs that
+start with `PAGE` build up to 1,024 intervals and pages of up to 65,536
+items. Every run limits memory to 1,024 MiB in all and 256 MiB in one
+allocation. The workflow
 uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
 replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
 with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
@@ -148,10 +160,11 @@ mkdir -p design/target
 export OCCURA_SAMPLE="$PWD/design/target/audit.bin"
 head -c 120000 /dev/urandom > "$OCCURA_SAMPLE"
 sha256sum "$OCCURA_SAMPLE"
-cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- --ignored
+cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test audit -- --ignored
 ```
 
-For replay, set OCCURA_SAMPLE to an existing file and run just the cargo
+`mise run sweeps` draws a new sample and leaves it in
+`design/target/utc-sample.bin`. For replay, set OCCURA_SAMPLE to an existing file and run just the cargo
 command. The first post-fix draw had SHA-256
 `85ef2b9917f0bffc81f6ba3dae35452484280413227d2febab812079691b173f`.
 All 10,000 cases agreed on next, membership and paged ranges. Assuming
@@ -209,7 +222,7 @@ random explicit policies. Work counts are not compared.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test cron
 CRON_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test cron
-PROPTEST_CASES=4000 cargo test --locked --release --manifest-path design/Cargo.toml --test cron -- --include-ignored
+PROPTEST_CASES=4000 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test cron -- --include-ignored
 ```
 
 The second command runs the vectors against the model alone, which checks
@@ -243,7 +256,7 @@ default and with random explicit policies.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test temporal
 TEMPORAL_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test temporal
-PROPTEST_CASES=2000 cargo test --locked --release --manifest-path design/Cargo.toml --test temporal -- --include-ignored
+PROPTEST_CASES=2000 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test temporal -- --include-ignored
 ```
 
 The second command runs the vectors against the model alone. The third adds
