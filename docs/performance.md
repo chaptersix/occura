@@ -178,7 +178,8 @@ allocator overhead still averages around 577 bytes per schedule.
 Later, plans came to own their schedule and zone. On x86-64 a Plan takes
 448 bytes including its 312-byte Schedule. With 51 bytes of text the simple
 UTC plan takes 499 bytes, and the original schedule can be dropped. Keeping
-both takes 862 bytes. Compiling that fixture makes two allocations.
+both takes 862 bytes. Compiling that fixture makes two allocations. The
+512-byte gate now measures the compiled plan alone.
 
 ## Cost and regression checks
 
