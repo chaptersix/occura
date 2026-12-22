@@ -911,8 +911,16 @@ fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
 /// * it has no name filter, or the filter is part of the function name.
 ///
 /// So a command without a filter runs every ignored test of its target.
+/// `uv run OPTIONS -- cargo test ..` counts as the cargo command it wraps.
 fn runs(repo: &Repo, command: &str, test: &Ignored) -> bool {
-    let words: Vec<&str> = command.split_whitespace().collect();
+    let mut words: Vec<&str> = command.split_whitespace().collect();
+    if words.starts_with(&["uv", "run"]) {
+        let wrapped = words
+            .iter()
+            .position(|w| *w == "--")
+            .map_or(words.len(), |i| i + 1);
+        words.drain(..wrapped);
+    }
     let Some(("cargo", "test")) = words.first().copied().zip(words.get(1).copied()) else {
         return false;
     };
