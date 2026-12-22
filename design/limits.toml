@@ -97,7 +97,6 @@ past = "tests/limits.rs::fragment_bytes_from_local_past"
 
 [[limit.entry]]
 points = ["Schedule::from_rule"]
-pending = true
 at = "tests/recurrence.rs::from_rule_source_limit"
 past = "tests/recurrence.rs::from_rule_source_limit"
 
@@ -222,7 +221,6 @@ points = [
     "Zone::preview",
     "Preview::resolve",
 ]
-pending = true
 at = "tests/limits_iana.rs::previews_of_three_zones_match_hand_offsets"
 past = "tests/limits_iana.rs::previews_of_three_zones_match_hand_offsets"
 
@@ -233,7 +231,6 @@ points = [
     "Plan::matches",
     "Plan::between",
 ]
-pending = true
 at = "tests/limits_iana.rs::queries_reach_the_last_three_days"
 past = "tests/limits_iana.rs::labels_outside_the_window_do_not_raise"
 
@@ -693,14 +690,11 @@ constant = [
     "src/recurrence/temporal/mod.rs::const MAX_LEN: usize = 1024",
 ]
 
-# No test combines 1,024 intervals with a full page yet. The page tests
-# pages_are_the_union_of_overlapping_intervals and
-# a_page_charges_each_interval_once_per_round stop short of 1,024.
+# design/temporal_memory.rs bounds the heap of the same page.
 [[limit.entry]]
 points = ["SpecPlan::between", "SpecPlan::resume"]
-pending = true
-at = "src/recurrence/temporal/tests.rs::TBD"
-past = "src/recurrence/temporal/tests.rs::TBD"
+at = "tests/limits.rs::temporal_largest_spec_fills_the_largest_page"
+past = "tests/limits.rs::temporal_largest_spec_fills_the_largest_page"
 
 [[limit]]
 id = "temporal-comment"

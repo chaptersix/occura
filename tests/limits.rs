@@ -890,7 +890,6 @@ fn temporal_matches_local_has_no_2100_bound() {
 /// is 23:00Z and 19:00 is year 10000.
 #[cfg(feature = "iana")]
 #[test]
-#[ignore = "bug: cron in an IANA zone returns OutOfRange near the end of year 9999"]
 fn cron_in_an_iana_zone_at_the_last_hour() {
     let zone = IanaZone::load("America/New_York").unwrap();
     let cron = Cron::parse(Dialect::Vixie, "0 * * * *").unwrap();
@@ -904,4 +903,39 @@ fn cron_in_an_iana_zone_at_the_last_hour() {
     let window = before..t("99991231T235959Z");
     let page = plan.between(window, limits(10, 1000)).unwrap();
     assert_eq!((page.items, page.more), (vec![before, last], None));
+}
+
+/// 1,024 intervals of period 1,024 s, one at each phase, together hit every
+/// second. So the largest page of the largest spec is the first 65,536
+/// seconds of the window, from `between` and from `resume` alike.
+/// design/temporal_memory.rs bounds the heap of the same page.
+#[test]
+fn temporal_largest_spec_fills_the_largest_page() {
+    const PAGE: usize = 65_536;
+    let spec = (0..1024u64).fold(Spec::new(), |spec, phase| {
+        spec.interval(Interval::new(1024, phase).unwrap()).unwrap()
+    });
+    let plan = spec.compile().unwrap();
+    let start = t("20250101T000000Z");
+    let window = start..plus(start, 2 * PAGE as i64);
+    let seconds = |from: i64| -> Vec<Instant> {
+        (from..from + PAGE as i64).map(|s| plus(start, s)).collect()
+    };
+
+    let page = plan.between(window.clone(), limits(PAGE, 100_000)).unwrap();
+    assert_eq!(page.items, seconds(0));
+    assert_eq!(page.more, page.items.last().copied());
+
+    let page = plan
+        .resume(window.clone(), start, limits(PAGE, 100_000))
+        .unwrap();
+    assert_eq!(page.items, seconds(1));
+
+    // One item past the page cap is refused whatever the spec.
+    assert!(plan
+        .between(window.clone(), limits(PAGE + 1, 100_000))
+        .is_err());
+    assert!(plan
+        .resume(window, start, limits(PAGE + 1, 100_000))
+        .is_err());
 }
