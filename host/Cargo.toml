@@ -1,0 +1,15 @@
+[package]
+name = "occura-host"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "One entry point with flat status codes for bindings to other languages"
+publish = false
+
+[dependencies]
+occura = { path = "..", features = ["iana"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

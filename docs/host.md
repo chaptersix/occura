@@ -1,0 +1,270 @@
+# Host API
+
+`occura-host`, in [host](../host), is the layer that bindings to other
+languages share. It has one entry point for every text format, an owned
+handle and flat status codes. It contains no recurrence logic and no unsafe
+code, and is not part of the published `occura` crate. Each format keeps
+[its own semantics](architecture.md#formats-keep-their-semantics): the crate
+selects the parser and translates the result.
+
+| Call | Value |
+|---|---|
+| `open(format, text, start, zone, policy)` | A handle |
+| `next(after, effort)` | The least occurrence strictly after `after` |
+| `matches(at, effort)` | Whether `at` is an occurrence |
+| `between(start, end, max_items, effort)` | A page: the first occurrences in `[start, end)` and a cursor if there are more |
+| `resume(start, end, last, max_items, effort)` | The page after the cursor `last` of the same window |
+| `versions()` | The versions below. It cannot fail |
+
+Every result is a [status code](#status-codes) and, for status 0 alone, a
+value. In Rust that is `Result<T, Stop>`, where `Ok` is status 0 and `Stop`
+holds the status and a [reason code](#reason-codes). `Status::of` gives the
+status of either.
+
+Instants are signed Unix seconds, without leap seconds, in years 1 through
+9999. Any other number is `out-of-range`. The end of a window is an instant
+too, so no window contains the last second of year 9999. In UTC, `next` and
+`matches` do reach it.
+
+## Opening a schedule
+
+A handle owns copies of what it needs, so the arguments can be freed. It is
+immutable and can be shared between threads. Every query compiles the
+schedule again.
+
+The text is read first, then the zone is loaded, then the two are combined.
+The first problem is reported.
+
+| Format | Text | Default policy | Profile |
+|---|---|---|---|
+| `rrule-fragment` | [DTSTART, RRULE, RDATE and EXDATE lines](engine.md#supported-input) | `pre-transition` | `rfc5545-v1` |
+| `rrule-value` | The value of an RRULE | `pre-transition` | `rfc5545-v1` |
+| `cron-posix-2017` | [POSIX](cron.md#dialectposix2017) | `pre-transition` | `cron-posix-2017-v1` |
+| `cron-vixie` | [Vixie](cron.md#dialectvixie) | The daemon's rule, which depends on the job and the change | `cron-vixie-v1` |
+| `cron-quartz` | [Quartz](cron.md#dialectquartz) | `skip-later` | `cron-quartz-v1` |
+| `cron-eventbridge` | [EventBridge](cron.md#dialecteventbridge) | None. A zone needs an explicit policy | `cron-eventbridge-v1` |
+| `cron-kubernetes` | [Kubernetes](cron.md#dialectkubernetes) | `literal-clock` | `cron-kubernetes-v1` |
+
+**Start.** Only `rrule-value` takes a start, and requires it. It is
+`YYYYMMDDTHHMMSSZ` in UTC, or `YYYYMMDDTHHMMSS` as local time in `zone`,
+which then has the meaning of a TZID. Use a fragment for DATE or floating
+starts.
+
+**Zone.** An exact, case-sensitive IANA name, or none for UTC. The status is
+`missing-zone` for an unknown name, for local or DATE input without a zone,
+for a TZID that differs from the zone, and for RRULE input in UTC with a
+zone. A TZID does not supply the zone by itself.
+
+**Policy.** One of these names, or none for the default of the format. It
+has no effect without a zone. [The engine contract](engine.md#resolution-and-sets)
+defines the choices.
+
+| Policy | Gap | Overlap |
+|---|---|---|
+| `pre-transition` | Forward by its length | Earlier |
+| `literal-clock` | Skip | Both |
+| `skip-later` | Skip | Later |
+| `reject` | `missing-time` | `repeated-time` |
+| `pre-transition-elapsed` | As `pre-transition` | As `pre-transition` |
+| `literal-clock-elapsed` | As `literal-clock` | As `literal-clock` |
+
+The last two step SECONDLY, MINUTELY and HOURLY rules
+[in elapsed time](engine.md#sub-daily-rules-in-elapsed-time). Cron ignores
+that part.
+
+An unknown format or policy name is `unsupported`.
+
+## Effort
+
+`effort` is an upper bound on the work of one query, from 0 through 2³² − 1.
+A query that would need more returns `budget-exceeded` and no partial answer.
+
+The bound is the whole promise. A larger limit never loses or changes an
+answer. The least limit that suffices is not specified: it depends on how
+the engine evaluates a rule and can change in any version
+([#9](https://github.com/chaptersix/occura/issues/9)). Do not tune a limit
+to the least value that works. Reading the text and compiling are not
+charged. The input limits bound them.
+
+## Pages
+
+`max_items` is 1 through 65,536. Zero is `invalid` and more is
+`input-limit`. A page is `ok` even if it has no items. Its cursor is its
+last item, and is present only if another occurrence follows in the window.
+
+The cursor is a plain instant and does not record where it came from.
+Resume with the same schedule, zone, policy and window. A rule with COUNT is
+generally charged from DTSTART for every page, so prefer large pages for it.
+
+## Versions
+
+`versions()` returns the version of the engine, the version of the bundled
+IANA data and the profile of each format. A profile changes when the
+documented meaning of an input that it accepts changes. Store the versions
+beside instants or cursors that you keep, and compute them again when one
+changes.
+
+## Status codes
+
+A number never changes its meaning. New numbers can be added, so a binding
+must pass on a number that it does not know. Names are stable as well.
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | `ok` | The call has a value: a handle, an instant, a truth value or a page |
+| 1 | `known-empty` | `next` only. The schedule has no rule and no dates left |
+| 2 | `exhausted` | `next` only. No later occurrence through year 9999 |
+| 3 | `invalid` | The input breaks the grammar or a range. See the reason |
+| 4 | `unsupported` | The input is outside the supported subset. See the reason |
+| 5 | `missing-zone` | The zone is absent, unknown or not the one that the text needs |
+| 6 | `out-of-range` | An instant or local time is outside years 1 through 9999 |
+| 7 | `input-limit` | The text or `max_items` is over its limit |
+| 8 | `budget-exceeded` | The effort limit ran out |
+| 9 | `unsynchronized` | DTSTART is not an instance of its rule |
+| 10 | `missing-time` | A local time falls in a gap and the policy rejects it |
+| 11 | `repeated-time` | A local time falls in an overlap and the policy rejects it |
+
+`missing-time` and `repeated-time` come from `open` for a DTSTART, an RDATE
+or an EXDATE, and otherwise from a query. The engine contract
+says [which queries they affect](engine.md#when-a-dst-error-affects-a-query).
+
+A binding needs its own number for a panic that it catches or a handle that
+it finds closed. Those conditions do not exist here.
+
+## Reason codes
+
+The secondary code says why an input is `invalid` or `unsupported`, and is 0
+for every other status. The same rules apply to these numbers. `Display`
+gives the text, which can change.
+
+| Code | Reason | Text |
+|---|---|---|
+| 0 | `None` | |
+| 1 | `Unlisted` | unlisted engine error |
+| 2 | `UnknownFormat` | unknown format name |
+| 3 | `UnknownPolicy` | unknown policy name |
+| 4 | `UnexpectedStart` | start with a format that takes none |
+| 100 | `Cursor` | cursor |
+| 101 | `CursorVersion` | cursor format version |
+| 102 | `CursorSchedule` | cursor from another schedule |
+| 103 | `CursorZone` | cursor from another zone or zone version |
+| 104 | `CursorPolicy` | cursor from another policy |
+| 105 | `CursorWindow` | cursor from another window |
+| 106 | `RangeOrPageSize` | range or page size |
+| 107 | `Nanosecond` | nanosecond |
+| 108 | `FractionalInstant` | fractional instant |
+| 109 | `ClockPrecision` | system clock precision |
+| 110 | `ExpectedUtc` | expected UTC |
+| 111 | `DateTimeSyntax` | expected YYYYMMDDTHHMMSS |
+| 112 | `DateSyntax` | expected YYYYMMDD |
+| 113 | `DateOrTime` | date or time |
+| 114 | `LeapSecond` | leap second |
+| 115 | `ZoneIdentity` | zone identity |
+| 116 | `ZoneOffset` | zone offset |
+| 117 | `TransitionOrder` | transition order |
+| 118 | `TransitionSpacing` | closely spaced transitions |
+| 119 | `Tzif` | TZif |
+| 120 | `Tzid` | TZID |
+| 121 | `ContentLine` | content line |
+| 122 | `Property` | property |
+| 123 | `MultipleRules` | multiple RRULEs |
+| 124 | `Parameter` | parameter |
+| 125 | `EmptyParameter` | empty parameter |
+| 126 | `DuplicateParameter` | duplicate parameter |
+| 127 | `ParameterQuotes` | parameter quotes |
+| 128 | `ValueType` | value type |
+| 129 | `DateParameters` | date parameters |
+| 130 | `MixedTimeBases` | mixed time bases |
+| 131 | `DuplicateStart` | duplicate DTSTART |
+| 132 | `MissingStart` | missing DTSTART |
+| 133 | `NonAsciiRule` | non-ASCII RECUR |
+| 134 | `RuleWhitespace` | whitespace in RECUR |
+| 135 | `RulePart` | rule part |
+| 136 | `EmptyRulePart` | empty part |
+| 137 | `DuplicateRulePart` | duplicate part |
+| 138 | `Frequency` | frequency |
+| 139 | `MissingFrequency` | missing FREQ |
+| 140 | `PositiveInteger` | positive integer |
+| 141 | `SelectorSyntax` | selector syntax |
+| 142 | `SelectorRange` | selector range |
+| 143 | `Weekday` | weekday |
+| 144 | `WeekStart` | week start |
+| 145 | `OrdinalSyntax` | ordinal syntax |
+| 146 | `OrdinalRange` | ordinal range |
+| 147 | `ClockSyntax` | clock selector syntax |
+| 148 | `ClockRange` | clock selector range |
+| 149 | `CountWithUntil` | COUNT with UNTIL |
+| 150 | `WeeklyMonthDay` | weekly BYMONTHDAY |
+| 151 | `OrdinalWeekday` | ordinal BYDAY |
+| 152 | `WeekNumberFrequency` | BYWEEKNO requires YEARLY |
+| 153 | `YearDayFrequency` | BYYEARDAY frequency |
+| 154 | `PositionAlone` | BYSETPOS requires another BY part |
+| 155 | `PositionWithoutDate` | BYSETPOS without date selector |
+| 156 | `UntilType` | UNTIL type does not match DTSTART |
+| 157 | `UntilBeforeStart` | UNTIL before DTSTART |
+| 158 | `SubdailyDate` | subdaily DATE |
+| 159 | `ElapsedSelector` | BY part finer than FREQ in elapsed time |
+| 160 | `ElapsedInstant` | DTSTART or UNTIL without a single instant in elapsed time |
+| 161 | `CronPolicy` | EventBridge needs an explicit policy |
+| 162 | `CronBackwardChange` | three-hour backward change |
+| 163 | `CronReboot` | @reboot |
+| 164 | `CronEvery` | @every |
+| 165 | `CronLowercase` | lowercase letters |
+| 166 | `CronFiveFields` | expected five fields |
+| 167 | `CronSixFields` | expected six fields |
+| 168 | `CronSixOrSevenFields` | expected six or seven fields |
+| 169 | `CronExtraFields` | more than seven fields |
+| 170 | `CronPosixItem` | POSIX item |
+| 171 | `CronValueRange` | value out of range |
+| 172 | `CronDescendingRange` | descending range |
+| 173 | `CronDescendingYears` | descending year range |
+| 174 | `CronToken` | token |
+| 175 | `CronLongToken` | long token |
+| 176 | `CronMissingToken` | missing token |
+| 177 | `CronRandomItem` | random item |
+| 178 | `CronMissingRangeEnd` | missing range end |
+| 179 | `CronStepOnValue` | step on a single value |
+| 180 | `CronMissingStep` | missing step |
+| 181 | `CronZeroStep` | zero step |
+| 182 | `CronStep` | step |
+| 183 | `CronStepTooLarge` | step too large |
+| 184 | `CronStepExceedsRange` | step exceeds range |
+| 185 | `CronStepOnName` | step on a name |
+| 186 | `CronStepOnWrap` | step on a wrapping range |
+| 187 | `CronWeekdayStep` | day-of-week step |
+| 188 | `CronTrailingCharacters` | characters after an item |
+| 189 | `CronDollarDay` | $ day of month |
+| 190 | `CronMacro` | macro |
+| 191 | `CronDescriptor` | descriptor |
+| 192 | `CronCharacter` | character |
+| 193 | `CronParenthesis` | cron( without ) |
+| 194 | `CronZoneInSchedule` | TZ in schedule |
+| 195 | `CronNumber` | number |
+| 196 | `CronNumberRange` | number out of range |
+| 197 | `CronRange` | range |
+| 198 | `CronWrappingRange` | wrapping range |
+| 199 | `CronMixedRange` | mixed named and numeric range |
+| 200 | `CronHyphens` | too many hyphens |
+| 201 | `CronSlashes` | too many slashes |
+| 202 | `CronStarRange` | * followed by - |
+| 203 | `CronNoItems` | field without items |
+| 204 | `CronEmptyItem` | empty item |
+| 205 | `CronQuestionMark` | ? outside a day field |
+| 206 | `CronOneQuestionMark` | one day field must be ? |
+| 207 | `CronBothQuestionMarks` | both day fields are ? |
+| 208 | `CronLongName` | long name |
+| 209 | `CronYearRange` | year outside 1970-2199 |
+| 210 | `CronSpecialForm` | L, W or # |
+| 211 | `CronLastWeekday` | LW |
+| 212 | `CronLastOffset` | L-n |
+| 213 | `CronLastOffsetSmall` | L-n outside 1-27 |
+| 214 | `CronLastOffsetLarge` | L-n beyond 30 |
+| 215 | `CronNearestDay` | nW day |
+| 216 | `CronNearestLarge` | nW beyond 28 |
+| 217 | `CronNthWeekday` | nth weekday |
+| 218 | `TemporalRangeStart` | range start outside the field |
+| 219 | `TemporalRangeEnd` | range end outside the field |
+| 220 | `TemporalRangeStep` | range step |
+| 221 | `TemporalComment` | comment too long |
+| 222 | `TemporalZeroInterval` | zero interval |
+| 223 | `TemporalIntervalPhase` | interval phase at or beyond the period |

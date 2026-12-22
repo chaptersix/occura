@@ -1,5 +1,6 @@
 /target/
 /design/target/
 /fuzz/target/
+/host/target/
 /fuzz/artifacts/
 /fuzz/corpus/

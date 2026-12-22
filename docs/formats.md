@@ -169,7 +169,8 @@ The audit pins the number of theorems. Raise it and never lower it.
 ## Stage E: documents and pull request
 
 Write the format's sections of `docs/testing.md` and
-`docs/architecture.md`, update the README, and run `mise run verify`. Use
+`docs/architecture.md`, update the README, give a format with a text form
+its name in [the host API](host.md), and run `mise run verify`. Use
 the sections of the pull request template. Say what each check covers,
 which differences are pinned by tests, and what remains unimplemented.
 

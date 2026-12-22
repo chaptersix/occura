@@ -19,11 +19,15 @@ cargo.binstall = false
 
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
-run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "package" }]
+run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "host" }, { task = "package" }]
 
 [tasks.fmt]
 description = "Check formatting"
-run = ["cargo fmt --check", "cargo fmt --manifest-path design/Cargo.toml --check"]
+run = [
+  "cargo fmt --check",
+  "cargo fmt --manifest-path design/Cargo.toml --check",
+  "cargo fmt --manifest-path host/Cargo.toml --check",
+]
 
 [tasks.clippy]
 description = "Lint with warnings as errors"
@@ -31,6 +35,7 @@ run = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
+  "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
 ]
 
 [tasks.test]
@@ -44,6 +49,10 @@ run = [
 [tasks.design]
 description = "Independent models, properties, recorded results and the format gate"
 run = "cargo test --manifest-path design/Cargo.toml --locked"
+
+[tasks.host]
+description = "The host API crate: status codes, dispatch and documented tables"
+run = "cargo test --manifest-path host/Cargo.toml --locked"
 
 [tasks.formats]
 description = "List what each format in design/formats.toml still lacks"
@@ -135,6 +144,7 @@ run = [
   "cargo build --locked --lib --no-default-features",
   "cargo build --locked --lib",
   "cargo build --locked --lib --all-features",
+  "cargo build --manifest-path host/Cargo.toml --locked --lib",
 ]
 
 # Armv6-M has no atomic compare-and-swap, so alloc::sync is unavailable.
@@ -146,6 +156,7 @@ run = [
   "cargo build --locked --lib --target wasm32-unknown-unknown",
   "cargo build --locked --lib --target thumbv6m-none-eabi --no-default-features",
   "cargo build --locked --lib --target thumbv6m-none-eabi",
+  "cargo build --manifest-path host/Cargo.toml --locked --lib --target wasm32-unknown-unknown",
 ]
 
 [tasks.verify]

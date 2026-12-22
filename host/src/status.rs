@@ -1,0 +1,397 @@
+use core::fmt;
+use occura::recurrence::{Error, Reason};
+
+/// The status of a call. The numbers are part of the contract: a number never
+/// changes its meaning, and new ones can be added. See docs/host.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[repr(u32)]
+pub enum Status {
+    /// The call has a value, which `Ok` holds.
+    Ok = 0,
+    /// No occurrence: the schedule has no rule and no dates.
+    KnownEmpty = 1,
+    /// No later occurrence through year 9999.
+    Exhausted = 2,
+    /// The input breaks the grammar or a range.
+    Invalid = 3,
+    /// The input is outside the supported subset.
+    Unsupported = 4,
+    /// A zone is needed, unknown, or not the one that the text names.
+    MissingZone = 5,
+    /// An instant or local time is outside years 1 through 9999.
+    OutOfRange = 6,
+    /// The text or the page size is over its limit.
+    InputLimit = 7,
+    /// The effort limit ran out before the answer was known.
+    BudgetExceeded = 8,
+    /// DTSTART is not an instance of its rule.
+    Unsynchronized = 9,
+    /// A local time in a gap, under a policy that rejects it.
+    MissingTime = 10,
+    /// A local time in an overlap, under a policy that rejects it.
+    RepeatedTime = 11,
+}
+
+impl Status {
+    /// Every status, in the order of its code.
+    pub const ALL: &'static [Self] = &[
+        Self::Ok,
+        Self::KnownEmpty,
+        Self::Exhausted,
+        Self::Invalid,
+        Self::Unsupported,
+        Self::MissingZone,
+        Self::OutOfRange,
+        Self::InputLimit,
+        Self::BudgetExceeded,
+        Self::Unsynchronized,
+        Self::MissingTime,
+        Self::RepeatedTime,
+    ];
+
+    /// The status of any result of this crate.
+    pub fn of<T>(result: &Result<T, Stop>) -> Self {
+        result
+            .as_ref()
+            .map_or_else(|stop| stop.status, |_| Self::Ok)
+    }
+
+    /// The fixed number.
+    pub const fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// A stable name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::KnownEmpty => "known-empty",
+            Self::Exhausted => "exhausted",
+            Self::Invalid => "invalid",
+            Self::Unsupported => "unsupported",
+            Self::MissingZone => "missing-zone",
+            Self::OutOfRange => "out-of-range",
+            Self::InputLimit => "input-limit",
+            Self::BudgetExceeded => "budget-exceeded",
+            Self::Unsynchronized => "unsynchronized",
+            Self::MissingTime => "missing-time",
+            Self::RepeatedTime => "repeated-time",
+        }
+    }
+}
+
+/// Why an input was refused. The displayed text can change, the code cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Detail {
+    /// The status says everything.
+    None,
+    /// The engine reported an error without a number here.
+    Unlisted,
+    /// No format has this name.
+    UnknownFormat,
+    /// No policy has this name.
+    UnknownPolicy,
+    /// A start was given to a format whose text has none or its own.
+    UnexpectedStart,
+    /// The engine's reason.
+    Engine(Reason),
+}
+
+impl Detail {
+    /// The fixed number.
+    pub fn code(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Unlisted => 1,
+            Self::UnknownFormat => 2,
+            Self::UnknownPolicy => 3,
+            Self::UnexpectedStart => 4,
+            Self::Engine(reason) => reason_code(reason).unwrap_or(1),
+        }
+    }
+}
+
+impl fmt::Display for Detail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => Ok(()),
+            Self::Unlisted => f.write_str("unlisted engine error"),
+            Self::UnknownFormat => f.write_str("unknown format name"),
+            Self::UnknownPolicy => f.write_str("unknown policy name"),
+            Self::UnexpectedStart => f.write_str("start with a format that takes none"),
+            Self::Engine(reason) => reason.fmt(f),
+        }
+    }
+}
+
+/// A result without a value: its status and the reason for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Stop {
+    /// Never [`Status::Ok`].
+    pub status: Status,
+    /// The secondary code. [`Detail::None`] unless the status is
+    /// [`Status::Invalid`] or [`Status::Unsupported`].
+    pub detail: Detail,
+}
+
+impl Stop {
+    pub(crate) const fn new(status: Status, detail: Detail) -> Self {
+        Self { status, detail }
+    }
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.status.name())?;
+        match self.detail {
+            Detail::None => Ok(()),
+            detail => write!(f, ": {detail}"),
+        }
+    }
+}
+impl core::error::Error for Stop {}
+
+impl From<Error> for Stop {
+    fn from(error: Error) -> Self {
+        let status = match error {
+            Error::Invalid(reason) => {
+                return Self::new(Status::Invalid, Detail::Engine(reason));
+            }
+            Error::Unsupported(reason) => {
+                return Self::new(Status::Unsupported, Detail::Engine(reason));
+            }
+            Error::MissingZone => Status::MissingZone,
+            Error::OutOfRange => Status::OutOfRange,
+            Error::InputLimit => Status::InputLimit,
+            Error::BudgetExceeded => Status::BudgetExceeded,
+            Error::MissingTime => Status::MissingTime,
+            Error::RepeatedTime => Status::RepeatedTime,
+            Error::Unsynchronized => Status::Unsynchronized,
+            // Error is non-exhaustive. A test finds a variant missing here.
+            _ => return Self::new(Status::Unsupported, Detail::Unlisted),
+        };
+        Self::new(status, Detail::None)
+    }
+}
+
+macro_rules! reason_codes {
+    ($($code:literal = $name:ident,)*) => {
+        fn reason_code(reason: Reason) -> Option<u32> {
+            match reason {
+                $(Reason::$name => Some($code),)*
+                // Reason is non-exhaustive. A test finds one missing here.
+                _ => None,
+            }
+        }
+        #[cfg(test)]
+        const REASONS: &[(u32, Reason)] = &[$(($code, Reason::$name),)*];
+    };
+}
+
+// Append a new reason with the next number, whatever its place in the engine.
+reason_codes! {
+    100 = Cursor,
+    101 = CursorVersion,
+    102 = CursorSchedule,
+    103 = CursorZone,
+    104 = CursorPolicy,
+    105 = CursorWindow,
+    106 = RangeOrPageSize,
+    107 = Nanosecond,
+    108 = FractionalInstant,
+    109 = ClockPrecision,
+    110 = ExpectedUtc,
+    111 = DateTimeSyntax,
+    112 = DateSyntax,
+    113 = DateOrTime,
+    114 = LeapSecond,
+    115 = ZoneIdentity,
+    116 = ZoneOffset,
+    117 = TransitionOrder,
+    118 = TransitionSpacing,
+    119 = Tzif,
+    120 = Tzid,
+    121 = ContentLine,
+    122 = Property,
+    123 = MultipleRules,
+    124 = Parameter,
+    125 = EmptyParameter,
+    126 = DuplicateParameter,
+    127 = ParameterQuotes,
+    128 = ValueType,
+    129 = DateParameters,
+    130 = MixedTimeBases,
+    131 = DuplicateStart,
+    132 = MissingStart,
+    133 = NonAsciiRule,
+    134 = RuleWhitespace,
+    135 = RulePart,
+    136 = EmptyRulePart,
+    137 = DuplicateRulePart,
+    138 = Frequency,
+    139 = MissingFrequency,
+    140 = PositiveInteger,
+    141 = SelectorSyntax,
+    142 = SelectorRange,
+    143 = Weekday,
+    144 = WeekStart,
+    145 = OrdinalSyntax,
+    146 = OrdinalRange,
+    147 = ClockSyntax,
+    148 = ClockRange,
+    149 = CountWithUntil,
+    150 = WeeklyMonthDay,
+    151 = OrdinalWeekday,
+    152 = WeekNumberFrequency,
+    153 = YearDayFrequency,
+    154 = PositionAlone,
+    155 = PositionWithoutDate,
+    156 = UntilType,
+    157 = UntilBeforeStart,
+    158 = SubdailyDate,
+    159 = ElapsedSelector,
+    160 = ElapsedInstant,
+    161 = CronPolicy,
+    162 = CronBackwardChange,
+    163 = CronReboot,
+    164 = CronEvery,
+    165 = CronLowercase,
+    166 = CronFiveFields,
+    167 = CronSixFields,
+    168 = CronSixOrSevenFields,
+    169 = CronExtraFields,
+    170 = CronPosixItem,
+    171 = CronValueRange,
+    172 = CronDescendingRange,
+    173 = CronDescendingYears,
+    174 = CronToken,
+    175 = CronLongToken,
+    176 = CronMissingToken,
+    177 = CronRandomItem,
+    178 = CronMissingRangeEnd,
+    179 = CronStepOnValue,
+    180 = CronMissingStep,
+    181 = CronZeroStep,
+    182 = CronStep,
+    183 = CronStepTooLarge,
+    184 = CronStepExceedsRange,
+    185 = CronStepOnName,
+    186 = CronStepOnWrap,
+    187 = CronWeekdayStep,
+    188 = CronTrailingCharacters,
+    189 = CronDollarDay,
+    190 = CronMacro,
+    191 = CronDescriptor,
+    192 = CronCharacter,
+    193 = CronParenthesis,
+    194 = CronZoneInSchedule,
+    195 = CronNumber,
+    196 = CronNumberRange,
+    197 = CronRange,
+    198 = CronWrappingRange,
+    199 = CronMixedRange,
+    200 = CronHyphens,
+    201 = CronSlashes,
+    202 = CronStarRange,
+    203 = CronNoItems,
+    204 = CronEmptyItem,
+    205 = CronQuestionMark,
+    206 = CronOneQuestionMark,
+    207 = CronBothQuestionMarks,
+    208 = CronLongName,
+    209 = CronYearRange,
+    210 = CronSpecialForm,
+    211 = CronLastWeekday,
+    212 = CronLastOffset,
+    213 = CronLastOffsetSmall,
+    214 = CronLastOffsetLarge,
+    215 = CronNearestDay,
+    216 = CronNearestLarge,
+    217 = CronNthWeekday,
+    218 = TemporalRangeStart,
+    219 = TemporalRangeEnd,
+    220 = TemporalRangeStep,
+    221 = TemporalComment,
+    222 = TemporalZeroInterval,
+    223 = TemporalIntervalPhase,
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::{collections::BTreeSet, format, string::String, vec::Vec};
+
+    const CONTRACT: &str = include_str!("../../docs/host.md");
+
+    /// The cells of each row of the table under a heading of docs/host.md.
+    fn rows(heading: &str) -> Vec<Vec<&'static str>> {
+        let (_, body) = CONTRACT.split_once(&format!("\n{heading}\n")).unwrap();
+        let body = body.split("\n#").next().unwrap();
+        let rows = body.lines().filter(|l| l.starts_with("| ")).skip(1);
+        rows.map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
+            .collect()
+    }
+
+    #[test]
+    fn documented_status_codes() {
+        let documented: Vec<_> = rows("## Status codes")
+            .iter()
+            .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`')))
+            .collect();
+        let actual: Vec<_> = Status::ALL.iter().map(|s| (s.code(), s.name())).collect();
+        assert_eq!(documented, actual);
+    }
+
+    #[test]
+    fn documented_reason_codes() {
+        let documented: Vec<(u32, String)> = rows("## Reason codes")
+            .iter()
+            .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`').into()))
+            .collect();
+        let own = [
+            Detail::None,
+            Detail::Unlisted,
+            Detail::UnknownFormat,
+            Detail::UnknownPolicy,
+            Detail::UnexpectedStart,
+        ];
+        let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
+        let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));
+        let actual: Vec<_> = own.chain(engine).collect();
+        assert_eq!(documented, actual);
+        let codes: BTreeSet<_> = actual.iter().map(|(n, _)| n).collect();
+        assert_eq!(codes.len(), actual.len(), "a code is used twice");
+    }
+
+    /// The engine's enums are non-exhaustive, so the compiler cannot say
+    /// that a variant has no number. Read their source instead.
+    #[test]
+    fn every_engine_error_and_reason_has_a_code() {
+        let source = include_str!("../../src/recurrence/reason.rs");
+        let list = source.split_once("\nreasons! {\n").unwrap().1;
+        let names: BTreeSet<String> = list
+            .lines()
+            .filter_map(|l| l.split_once(" = "))
+            .map(|(name, _)| name.trim().into())
+            .collect();
+        let listed = REASONS.iter().map(|(_, r)| format!("{r:?}")).collect();
+        assert_eq!(names, listed);
+
+        let source = include_str!("../../src/recurrence/mod.rs");
+        let body = source.split_once("pub enum Error {\n").unwrap().1;
+        let body = body.split("\n}").next().unwrap();
+        let variants = body.lines().map(str::trim).filter(|l| !l.starts_with("//"));
+        // Statuses 0, 1 and 2 are not errors.
+        let mut statuses: Vec<String> = Status::ALL[3..].iter().map(|s| format!("{s:?}")).collect();
+        let mut variants: Vec<String> = variants
+            .map(|l| l.split(['(', ',']).next().unwrap().into())
+            .collect();
+        statuses.sort();
+        variants.sort();
+        assert_eq!(variants, statuses);
+    }
+}
