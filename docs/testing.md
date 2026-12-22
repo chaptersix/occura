@@ -32,6 +32,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run no-std` | Builds for WebAssembly and Armv6-M |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
+| `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
@@ -288,3 +289,20 @@ Not covered: work counts and `BudgetExceeded` thresholds, the error
 policies, random invalid inputs, zones beyond those eight, and windows
 longer than 40 days. The model and Occura read the same bundled zone
 data, so an error in that data would not show.
+
+## Limits
+
+A documented limit has a test at it and one past it for every public method
+that can reach it. [limits.toml](../design/limits.toml) lists them and
+[limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
+document, a phrase from it that states the limit, and any `constant` as
+`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`Type::method`, and either the tests `at` and `past` as `file::function`, a
+`waiver` with the reason, or `pending = true` for a test still being written.
+A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.
+
+The gate also fails when a type under `[scan]` gains a public method that is
+neither an entry point nor listed under `[exempt]`. It cannot tell whether a
+test reaches the edge, and the comment at the top of limits.rs says what its
+source scan misses. Derive expected values from the documents. New edge tests
+go in [tests/limits.rs](../tests/limits.rs).

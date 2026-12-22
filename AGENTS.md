@@ -19,6 +19,12 @@ Keep the smallest counterexample as a regression. Extend the independent
 model for new semantics before updating the evaluator. See docs/testing.md
 for shrink, replay, differential and fuzz commands.
 
+## Limits
+
+* A new documented limit gets an entry in `design/limits.toml`, with a test at
+  it and one past it for each entry point. `mise run limits` lists what is
+  missing.
+
 ## Formats
 
 To add or extend a schedule format, follow [docs/formats.md](docs/formats.md).
