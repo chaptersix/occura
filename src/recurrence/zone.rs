@@ -5,6 +5,7 @@ use super::{
     resolution::{self, Hits, Mapping},
     Error, Instant, Policy, Reason,
 };
+use alloc::boxed::Box;
 
 /// The offset around a query cursor: constant, or one isolated change.
 #[cfg(feature = "iana")]
@@ -20,20 +21,33 @@ pub struct Transition {
     pub offset: i32,
 }
 
-/// A caller-supplied immutable zone snapshot. The caller asserts that all
-/// changes in the evaluation domain are supplied, including future changes.
-#[derive(Debug, Clone, Copy)]
-pub struct Zone<'a> {
-    pub(super) name: &'a str,
-    version: &'a str,
-    initial: i32,
-    #[cfg(feature = "iana")]
-    iana: Option<&'a IanaZone>,
-    changes: &'a [Transition],
+/// An immutable zone snapshot that owns its data. For a caller-supplied
+/// table, the caller asserts that all changes in the evaluation domain are
+/// supplied, including future changes.
+///
+/// Every plan compiled in a zone keeps its own snapshot. Cloning a zone from
+/// [`Zone::new`] copies its table. Cloning one from the bundled adapter does
+/// not allocate.
+#[derive(Debug, Clone)]
+pub struct Zone {
+    source: Source,
     pub(super) min: i64,
     pub(super) max: i64,
 }
-impl<'a> Zone<'a> {
+#[derive(Debug, Clone)]
+enum Source {
+    Table(Table),
+    #[cfg(feature = "iana")]
+    Iana(IanaZone),
+}
+#[derive(Debug, Clone)]
+struct Table {
+    name: Box<str>,
+    version: Box<str>,
+    initial: i32,
+    changes: Box<[Transition]>,
+}
+impl Zone {
     /// Build a snapshot from caller-supplied transitions, for example to use
     /// zone data newer than the bundled release. `initial` is the offset in
     /// seconds east of UTC before the first transition. Choose a `version`
@@ -61,11 +75,30 @@ impl<'a> Zone<'a> {
     /// # Ok::<(), occura::recurrence::Error>(())
     /// ```
     pub fn new(
-        name: &'a str,
-        version: &'a str,
+        name: &str,
+        version: &str,
         initial: i32,
-        changes: &'a [Transition],
+        changes: &[Transition],
     ) -> Result<Self, Error> {
+        let (min, max) = Self::validate(name, version, initial, changes)?;
+        Ok(Self {
+            source: Source::Table(Table {
+                name: name.into(),
+                version: version.into(),
+                initial,
+                changes: changes.into(),
+            }),
+            min,
+            max,
+        })
+    }
+    /// The least and greatest offsets of an acceptable table.
+    fn validate(
+        name: &str,
+        version: &str,
+        initial: i32,
+        changes: &[Transition],
+    ) -> Result<(i64, i64), Error> {
         if changes.len() > 65536 {
             #[cfg(all(kani, occura_loop))]
             validation::record(validation::SIZE);
@@ -199,46 +232,47 @@ impl<'a> Zone<'a> {
                 assert!(spaced);
             }
         }
-        Ok(Self {
-            name,
-            version,
-            initial,
-            #[cfg(feature = "iana")]
-            iana: None,
-            changes,
-            min,
-            max,
-        })
+        Ok((min, max))
     }
-    pub(super) fn overlap_transition(self, earlier: i64, later: i64) -> Result<Instant, Error> {
-        #[cfg(feature = "iana")]
-        if let Some(zone) = self.iana {
-            let start = jiff::Timestamp::from_second(Instant(earlier).unix_seconds())
-                .map_err(|_| Error::OutOfRange)?;
-            let change = zone.zone.following(start).next().ok_or(Error::OutOfRange)?;
-            let at = Instant::from_unix(change.timestamp().as_second())?;
-            return (at.0 <= later).then_some(at).ok_or(Error::OutOfRange);
+    pub(super) fn overlap_transition(&self, earlier: i64, later: i64) -> Result<Instant, Error> {
+        match &self.source {
+            Source::Table(table) => {
+                let i = table.changes.partition_point(|t| t.at.0 <= earlier);
+                table
+                    .changes
+                    .get(i)
+                    .filter(|t| t.at.0 <= later)
+                    .map(|t| t.at)
+                    .ok_or(Error::OutOfRange)
+            }
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => {
+                let start = jiff::Timestamp::from_second(Instant(earlier).unix_seconds())
+                    .map_err(|_| Error::OutOfRange)?;
+                let change = zone.zone.following(start).next().ok_or(Error::OutOfRange)?;
+                let at = Instant::from_unix(change.timestamp().as_second())?;
+                (at.0 <= later).then_some(at).ok_or(Error::OutOfRange)
+            }
         }
-        let i = self.changes.partition_point(|t| t.at.0 <= earlier);
-        self.changes
-            .get(i)
-            .filter(|t| t.at.0 <= later)
-            .map(|t| t.at)
-            .ok_or(Error::OutOfRange)
     }
     pub fn version(&self) -> &str {
-        self.version
+        match &self.source {
+            Source::Table(table) => &table.version,
+            #[cfg(feature = "iana")]
+            Source::Iana(_) => jiff_tzdb::VERSION,
+        }
     }
     pub fn name(&self) -> &str {
-        self.name
+        match &self.source {
+            Source::Table(table) => &table.name,
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => zone.name,
+        }
     }
     // Whether every local label from the second civil day on resolves.
     // Caller tables can place changes that the classifier rejects.
-    pub(super) fn total(self) -> bool {
-        #[cfg(feature = "iana")]
-        return self.iana.is_some();
-        #[cfg(not(feature = "iana"))]
-        false
+    pub(super) fn total(&self) -> bool {
+        !matches!(self.source, Source::Table(_))
     }
 
     /// The offset on the UTC interval (lo-3d, lo+4d], which holds every
@@ -247,9 +281,11 @@ impl<'a> Zone<'a> {
     /// has no other change, so that labels in (lo-2d, lo+4d) have images
     /// determined by the two offsets on either side of it.
     #[cfg(feature = "iana")]
-    pub(super) fn neighborhood(self, lo: i64) -> Option<Neighborhood> {
+    pub(super) fn neighborhood(&self, lo: i64) -> Option<Neighborhood> {
         use jiff::Timestamp;
-        let zone = &self.iana?.zone;
+        let Source::Iana(IanaZone { zone, .. }) = &self.source else {
+            return None;
+        };
         // For strides <= one day and a seed before the seek window,
         // visited local ticks fall strictly between lo-2d and lo+3d.
         // Include another day on both sides for every possible UTC image.
@@ -277,38 +313,47 @@ impl<'a> Zone<'a> {
         }))
     }
     /// The local reading at an instant, which can leave the civil range.
-    pub(super) fn reading(self, t: i64) -> Result<i64, Error> {
-        #[cfg(feature = "iana")]
-        if let Some(zone) = self.iana {
-            let stamp = jiff::Timestamp::from_second(Instant(t).unix_seconds())
-                .map_err(|_| Error::OutOfRange)?;
-            return Ok(t + i64::from(zone.zone.to_offset(stamp).seconds()));
-        }
-        let i = self.changes.partition_point(|c| c.at.0 <= t);
-        let offset = i
-            .checked_sub(1)
-            .map_or(self.initial, |i| self.changes[i].offset);
+    pub(super) fn reading(&self, t: i64) -> Result<i64, Error> {
+        let offset = match &self.source {
+            Source::Table(table) => {
+                let i = table.changes.partition_point(|c| c.at.0 <= t);
+                i.checked_sub(1)
+                    .map_or(table.initial, |i| table.changes[i].offset)
+            }
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => {
+                let stamp = jiff::Timestamp::from_second(Instant(t).unix_seconds())
+                    .map_err(|_| Error::OutOfRange)?;
+                zone.zone.to_offset(stamp).seconds()
+            }
+        };
         Ok(t + i64::from(offset))
     }
-    pub(super) fn mapping(self, local: i64) -> Result<Mapping, Error> {
-        #[cfg(feature = "iana")]
-        if let Some(zone) = self.iana {
-            return zone.mapping(local);
+    pub(super) fn mapping(&self, local: i64) -> Result<Mapping, Error> {
+        match &self.source {
+            Source::Table(table) => table_mapping(table.initial, &table.changes, local),
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => zone.mapping(local),
         }
-        // Every possible UTC image lies within one day of the nominal coordinate.
-        let i = self.changes.partition_point(|t| t.at.0 <= local - DAY);
-        let old = if i == 0 {
-            self.initial
-        } else {
-            self.changes[i - 1].offset
-        };
-        let mapping = if let Some(t) = self.changes.get(i) {
-            resolution::classify(local, t.at.0, old, t.offset).map_err(|_| Error::OutOfRange)?
-        } else {
-            Mapping::Unique(local - i64::from(old))
-        };
-        Ok(mapping)
     }
+}
+
+/// Classify a label by the last offset before it and the first change that
+/// can affect it.
+fn table_mapping(initial: i32, changes: &[Transition], local: i64) -> Result<Mapping, Error> {
+    // Every possible UTC image lies within one day of the nominal coordinate.
+    let i = changes.partition_point(|t| t.at.0 <= local - DAY);
+    let old = if i == 0 {
+        initial
+    } else {
+        changes[i - 1].offset
+    };
+    let mapping = if let Some(t) = changes.get(i) {
+        resolution::classify(local, t.at.0, old, t.offset).map_err(|_| Error::OutOfRange)?
+    } else {
+        Mapping::Unique(local - i64::from(old))
+    };
+    Ok(mapping)
 }
 pub(super) fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
     policy.resolve(mapping).map_err(|err| match err {
@@ -319,7 +364,7 @@ pub(super) fn apply(policy: Policy, mapping: Mapping) -> Result<Hits, Error> {
 }
 
 pub(super) fn hits(
-    zone: Option<Zone<'_>>,
+    zone: Option<&Zone>,
     policy: Policy,
     local: i64,
 ) -> Result<[Option<i64>; 2], Error> {
@@ -332,7 +377,7 @@ pub(super) struct Candidate {
 }
 
 pub(super) fn relevant_hits(
-    zone: Option<Zone<'_>>,
+    zone: Option<&Zone>,
     policy: Policy,
     local: i64,
     needed: core::ops::Range<i64>,
@@ -382,7 +427,7 @@ pub(super) fn relevant_mapped(
 
 /// Optional bundled IANA adapter. No filesystem, host clock or implicit zone.
 #[cfg(feature = "iana")]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct IanaZone {
     name: &'static str,
     zone: jiff::tz::TimeZone,
@@ -401,13 +446,11 @@ impl IanaZone {
             zone,
         })
     }
-    pub fn as_zone(&self) -> Zone<'_> {
+    /// A snapshot for compilation. It shares the loaded data, so repeated
+    /// calls neither parse nor allocate.
+    pub fn as_zone(&self) -> Zone {
         Zone {
-            name: self.name,
-            version: jiff_tzdb::VERSION,
-            initial: 0,
-            changes: &[],
-            iana: Some(self),
+            source: Source::Iana(self.clone()),
             min: -DAY,
             max: DAY,
         }
@@ -480,7 +523,7 @@ fn counted_transition_image() {
     let hi: i64 = kani::any();
     kani::assume(lo < hi);
     let actual = relevant_hits(
-        Some(zone),
+        Some(&zone),
         Policy {
             gap,
             overlap,
@@ -663,15 +706,7 @@ mod partition_check {
         let local: i64 = kani::any();
         kani::assume((0..END).contains(&local));
         let initial: i32 = kani::any();
-        let z = Zone {
-            name: "test",
-            version: "1",
-            initial,
-            changes,
-            min: -DAY,
-            max: DAY,
-        };
-        let actual = z.mapping(local);
+        let actual = table_mapping(initial, changes, local);
         let i = INDEX.load(Relaxed);
         assert!(i <= changes.len());
         if !changes.is_empty() {
@@ -741,7 +776,13 @@ fn zone_constructor() {
         }
     } else {
         let z = result.unwrap();
-        assert!(z.changes.len() == n && z.initial == offsets[0]);
+        let Source::Table(owned) = &z.source;
+        assert!(owned.changes.len() == n && owned.initial == offsets[0]);
+        assert!(z.name() == name && z.version() == version);
+        for j in 0..n {
+            let kept = owned.changes[j];
+            assert!(kept.at == table[j].at && kept.offset == table[j].offset);
+        }
         let mut minimum = false;
         let mut maximum = false;
         for j in 0..=n {
@@ -798,7 +839,7 @@ fn validated_offsets() {
     let name = if kani::any() { "test" } else { "" };
     let version = if kani::any() { "1" } else { "" };
     kani::cover!(changes.len() == 65536, "full constructor input");
-    let result = Zone::new(name, version, initial, changes);
+    let result = Zone::validate(name, version, initial, changes);
     let branch = BRANCH.load(Relaxed);
     if changes.len() > 65536 {
         assert!(branch == SIZE);
@@ -815,13 +856,9 @@ fn validated_offsets() {
                 assert!(result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing))
             }
             SUCCESS => {
-                let zone = result.unwrap();
-                assert!(core::ptr::eq(zone.changes, changes));
-                assert!(core::ptr::eq(zone.name(), name));
-                assert!(core::ptr::eq(zone.version(), version));
-                assert!(zone.initial == initial);
-                assert!(zone.min == LOW.load(Relaxed));
-                assert!(zone.max == HIGH.load(Relaxed));
+                let (min, max) = result.unwrap();
+                assert!(min == LOW.load(Relaxed));
+                assert!(max == HIGH.load(Relaxed));
             }
             _ => unreachable!(),
         }
@@ -829,27 +866,30 @@ fn validated_offsets() {
 }
 
 #[cfg(all(kani, occura_small_set))]
-impl Zone<'_> {
-    pub(super) fn same_snapshot(self, other: Self) -> bool {
-        let Self {
+impl Zone {
+    /// Whether both own equal tables. Exhaustive patterns force new fields
+    /// to be accounted for.
+    pub(super) fn same_snapshot(&self, other: &Self) -> bool {
+        let Self { source, min, max } = self;
+        #[allow(irrefutable_let_patterns)]
+        let (Source::Table(table), Source::Table(theirs)) = (source, &other.source) else {
+            return false;
+        };
+        let Table {
             name,
             version,
             initial,
             changes,
-            min,
-            max,
-            #[cfg(feature = "iana")]
-            iana,
-        } = self;
-        #[cfg(feature = "iana")]
-        if iana.is_some() || other.iana.is_some() {
-            return false;
-        }
-        initial == other.initial
-            && min == other.min
-            && max == other.max
-            && core::ptr::eq(changes, other.changes)
-            && core::ptr::eq(name, other.name)
-            && core::ptr::eq(version, other.version)
+        } = table;
+        *min == other.min
+            && *max == other.max
+            && *initial == theirs.initial
+            && *name == theirs.name
+            && *version == theirs.version
+            && changes.len() == theirs.changes.len()
+            && changes
+                .iter()
+                .zip(theirs.changes.iter())
+                .all(|(a, b)| a.at == b.at && a.offset == b.offset)
     }
 }

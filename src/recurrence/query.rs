@@ -89,10 +89,25 @@ impl Retained {
 /// Callers who persist either must store [`Plan::snapshot`] beside it and
 /// recompute when the version changes. [`Plan::resume`] does not check this.
 /// [`Plan::next_page`] does, with a [`Cursor`](super::Cursor) that names it.
-#[derive(Debug)]
-pub struct Plan<'a> {
-    pub(super) schedule: &'a Schedule,
-    pub(super) zone: Option<Zone<'a>>,
+///
+/// A plan owns its schedule and zone snapshot, so it can outlive the values
+/// it was compiled from. It is immutable, `Send` and `Sync`. Share one plan
+/// behind the pointer of your choice, such as `Arc`.
+///
+/// ```
+/// use occura::recurrence::{Error, Plan, Schedule};
+///
+/// fn load(text: &str) -> Result<Plan, Error> {
+///     Schedule::parse(text)?.compile()
+/// }
+/// let plan = load("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
+/// assert!(plan.contains(occura::recurrence::Instant::utc(2025, 1, 2, 9, 0, 0)?)?);
+/// # Ok::<(), Error>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub(super) schedule: Schedule,
+    pub(super) zone: Option<Zone>,
     pub(super) policy: Policy,
     extra: BTreeSet<i64>,
     removed: BTreeSet<i64>,
@@ -100,13 +115,15 @@ pub struct Plan<'a> {
 
 impl Schedule {
     /// Compile a UTC fragment. Use compile_in for a TZID fragment.
-    pub fn compile(&self) -> Result<Plan<'_>, Error> {
+    /// The plan keeps its own copy of the schedule.
+    pub fn compile(&self) -> Result<Plan, Error> {
         if self.basis != Basis::Utc {
             return Err(Error::MissingZone);
         }
         Plan::new(self, None, PRE_TRANSITION)
     }
     /// Compile a TZID, floating or DATE fragment in a zone.
+    /// The plan takes the zone and keeps its own copy of the schedule.
     ///
     /// # Sub-daily rules at DST changes
     ///
@@ -151,7 +168,7 @@ impl Schedule {
     /// [`Reason::ElapsedSelector`] for a BY part finer than FREQ, such as
     /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
     /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
-    pub fn compile_in<'a>(&'a self, zone: Zone<'a>, policy: Policy) -> Result<Plan<'a>, Error> {
+    pub fn compile_in(&self, zone: Zone, policy: Policy) -> Result<Plan, Error> {
         if matches!(self.basis, Basis::Utc)
             || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
         {
@@ -161,18 +178,19 @@ impl Schedule {
     }
 }
 
-impl<'a> Plan<'a> {
-    fn new(s: &'a Schedule, zone: Option<Zone<'a>>, policy: Policy) -> Result<Self, Error> {
+impl Plan {
+    fn new(s: &Schedule, zone: Option<Zone>, policy: Policy) -> Result<Self, Error> {
+        let borrowed = zone.as_ref();
         let mut extra = BTreeSet::new();
         let mut removed = BTreeSet::new();
         for &t in &s.exceptions {
-            removed.extend(hits(zone, policy, t)?.into_iter().flatten())
+            removed.extend(hits(borrowed, policy, t)?.into_iter().flatten())
         }
         for &t in &s.additions {
-            extra.extend(hits(zone, policy, t)?.into_iter().flatten())
+            extra.extend(hits(borrowed, policy, t)?.into_iter().flatten())
         }
         if let Some(start) = s.start {
-            let first = hits(zone, policy, start)?;
+            let first = hits(borrowed, policy, start)?;
             if let Some(r) = &s.rule {
                 if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
                     if end.0 < t {
@@ -180,14 +198,14 @@ impl<'a> Plan<'a> {
                     }
                 }
                 // Refuse undefined combinations here instead of in queries.
-                Steps::new(r, zone, policy, start)?;
+                Steps::new(r, borrowed, policy, start)?;
             } else {
                 extra.extend(first.into_iter().flatten())
             }
         }
         extra.retain(|t| !removed.contains(t));
         Ok(Self {
-            schedule: s,
+            schedule: s.clone(),
             zone,
             policy,
             extra,
@@ -209,7 +227,7 @@ impl<'a> Plan<'a> {
         }
         #[cfg(feature = "iana")]
         if let (Some(zone), Some(rule), Some(seed)) =
-            (self.zone, &self.schedule.rule, self.schedule.start)
+            (&self.zone, &self.schedule.rule, self.schedule.start)
         {
             if !Steps::apply(rule, self.policy)
                 && rule.until.is_none()
@@ -348,8 +366,9 @@ impl<'a> Plan<'a> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
         };
+        let zone = self.zone.as_ref();
         let limit = rule.count.map_or(i64::MAX, i64::from);
-        if let Some(steps) = Steps::new(rule, self.zone, self.policy, seed)? {
+        if let Some(steps) = Steps::new(rule, zone, self.policy, seed)? {
             let stop = hi.min(steps.stop);
             // Every step of a plain rule spends one COUNT, so its index is
             // its rank. Other counted rules inspect each step from DTSTART.
@@ -381,14 +400,12 @@ impl<'a> Plan<'a> {
         if lo >= stop {
             return Ok(out);
         }
-        let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
+        let (min, max) = zone.map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
         let plain = rule.plain() && grid.fixed();
         // A skipped prefix must spend one COUNT slot per label and never
         // fail. PRE_TRANSITION resolves every gap and fold to one instant.
-        let total = self
-            .zone
-            .is_none_or(|z| z.total() && self.policy == PRE_TRANSITION && seed >= DAY);
+        let total = zone.is_none_or(|z| z.total() && self.policy == PRE_TRANSITION && seed >= DAY);
         let counted = rule.count.is_some() && total;
         let cycle = if counted && !plain {
             rule.weekday_cycle(seed / DAY)
@@ -396,7 +413,7 @@ impl<'a> Plan<'a> {
             None
         };
         let anchor = (!plain && cycle.is_none()).then(|| date(seed / DAY));
-        let ranked = self.zone.is_none() && plain;
+        let ranked = zone.is_none() && plain;
         let mut index = if ranked {
             grid.first_grid_hit(seed, lo)
         } else if rule.count.is_some() {
@@ -473,8 +490,7 @@ impl<'a> Plan<'a> {
                     continue;
                 }
                 let from = if rule.count.is_some() { i64::MIN } else { lo };
-                let candidate =
-                    super::zone::relevant_hits(self.zone, self.policy, local, from..upper)?;
+                let candidate = super::zone::relevant_hits(zone, self.policy, local, from..upper)?;
                 if candidate.consumes {
                     used += 1
                 }
@@ -510,7 +526,7 @@ mod contracts {
         }
     }
 
-    impl<'a> Plan<'a> {
+    impl Plan {
         fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
             let previous = LO.load(Relaxed);
             assert!(previous == -1);
@@ -547,7 +563,7 @@ mod contracts {
             Schedule::default()
         };
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: None,
             policy: PRE_TRANSITION,
             extra: BTreeSet::new(),
@@ -599,7 +615,7 @@ mod contracts {
     fn query_points() {
         let s = Schedule::default();
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: None,
             policy: PRE_TRANSITION,
             extra: BTreeSet::new(),
@@ -638,7 +654,7 @@ fn collector_filtered() {
 #[cfg(all(kani, occura_small_set))]
 #[kani::proof]
 #[kani::stub(date, first_day)]
-#[kani::unwind(3)]
+#[kani::unwind(10)]
 fn compile_filtered() {
     filtered_case::<true, false, false, false>();
 }
@@ -646,7 +662,7 @@ fn compile_filtered() {
 #[cfg(all(kani, occura_small_set))]
 #[kani::proof]
 #[kani::stub(date, first_day)]
-#[kani::unwind(3)]
+#[kani::unwind(10)]
 fn compile_minute() {
     filtered_case::<true, true, false, false>();
 }
@@ -736,7 +752,7 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
         extra.insert(3);
     }
     let plan = Plan {
-        schedule: &s,
+        schedule: s,
         zone: None,
         policy: PRE_TRANSITION,
         extra,
@@ -749,8 +765,8 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
             policy,
             extra,
             removed,
-        } = s.compile().unwrap();
-        assert!(core::ptr::eq(schedule, plan.schedule));
+        } = plan.schedule.compile().unwrap();
+        assert!(schedule == plan.schedule);
         assert!(zone.is_none() && plan.zone.is_none());
         assert!(policy == plan.policy);
         assert!(extra == plan.extra);
@@ -869,9 +885,10 @@ fn civil_product() {
     civil_case::<false>();
 }
 
+// The bound covers a byte comparison of one i64 in the copied schedule.
 #[cfg(all(kani, occura_small_set))]
 #[kani::proof]
-#[kani::unwind(3)]
+#[kani::unwind(10)]
 fn civil_compile() {
     civil_case::<true>();
 }
@@ -897,7 +914,7 @@ fn civil_case<const COMPILE: bool>() {
         at: Instant(at),
         offset: new as i32,
     }];
-    let zone = Zone::new("test", "1", old as i32, &changes).unwrap();
+    let zone = Zone::new("Z", "1", old as i32, &changes).unwrap();
     let (gap, overlap) = policies(mode);
     let mut rule = RRule::plain_grid(Freq::Secondly, 1, 0);
     rule.until = Some(Until::Floating(if included { local } else { local - 1 }));
@@ -917,8 +934,8 @@ fn civil_case<const COMPILE: bool>() {
     let mut dates = BTreeSet::new();
     dates.insert(extra);
     let plan = Plan {
-        schedule: &schedule,
-        zone: Some(zone),
+        schedule,
+        zone: Some(zone.clone()),
         policy,
         extra: dates,
         removed: BTreeSet::new(),
@@ -932,9 +949,9 @@ fn civil_case<const COMPILE: bool>() {
             policy,
             extra,
             removed,
-        } = schedule.compile_in(zone, policy).unwrap();
-        assert!(core::ptr::eq(schedule, plan.schedule));
-        assert!(zone.unwrap().same_snapshot(plan.zone.unwrap()));
+        } = plan.schedule.compile_in(zone, policy).unwrap();
+        assert!(schedule == plan.schedule);
+        assert!(zone.unwrap().same_snapshot(plan.zone.as_ref().unwrap()));
         assert!(policy == plan.policy);
         assert!(extra == plan.extra);
         assert!(removed == plan.removed);
@@ -1003,7 +1020,7 @@ fn offset_case<const LAST: bool>() {
         ..Schedule::default()
     };
     let plan = Plan {
-        schedule: &s,
+        schedule: s,
         zone: None,
         policy: PRE_TRANSITION,
         extra: BTreeSet::new(),
@@ -1059,7 +1076,7 @@ fn collector_dispatch() {
         ..Schedule::default()
     };
     let plan = Plan {
-        schedule: &schedule,
+        schedule,
         zone: zoned.then(|| Zone::new("Z", "v", -17, &[]).unwrap()),
         policy: PRE_TRANSITION,
         extra: BTreeSet::new(),
@@ -1141,7 +1158,7 @@ mod ranked_next {
             removed.insert(third);
         }
         let plan = Plan {
-            schedule: &schedule,
+            schedule,
             zone: None,
             policy: PRE_TRANSITION,
             extra: BTreeSet::new(),
@@ -1198,7 +1215,7 @@ mod ranked_next {
 mod page_conversion {
     use super::*;
 
-    impl Plan<'_> {
+    impl Plan {
         fn supplied_hits(&self, lo: i64, hi: i64, cap: usize, _: usize) -> Result<Retained, Error> {
             assert!(cap >= 2 && self.extra.len() <= cap);
             if let Some(first) = self.extra.first() {
@@ -1225,7 +1242,7 @@ mod page_conversion {
         }
         let schedule = Schedule::default();
         let plan = Plan {
-            schedule: &schedule,
+            schedule,
             zone: None,
             policy: PRE_TRANSITION,
             extra,
@@ -1272,7 +1289,7 @@ mod point_conversion {
     // interferes with empty vector construction under Kani 0.68.0.
     static REPLY: AtomicI64 = AtomicI64::new(i64::MIN);
 
-    impl Plan<'_> {
+    impl Plan {
         fn point_reply(
             &self,
             lo: i64,
@@ -1328,7 +1345,7 @@ mod point_conversion {
             extra.insert(0);
         }
         let p = Plan {
-            schedule: &schedule,
+            schedule,
             zone: None,
             policy: PRE_TRANSITION,
             extra,

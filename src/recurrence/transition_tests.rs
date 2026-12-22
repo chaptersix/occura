@@ -48,9 +48,9 @@ struct Tally {
     exhausted: usize,
 }
 
-fn compare(plan: &Plan<'_>, lo: i64, tally: &mut Tally, label: &dyn Fn() -> String) {
+fn compare(plan: &Plan, lo: i64, tally: &mut Tally, label: &dyn Fn() -> String) {
     let (Some(zone), Some(rule), Some(seed)) =
-        (plan.zone, &plan.schedule.rule, plan.schedule.start)
+        (&plan.zone, &plan.schedule.rule, plan.schedule.start)
     else {
         unreachable!()
     };

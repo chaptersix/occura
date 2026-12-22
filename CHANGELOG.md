@@ -27,6 +27,17 @@ which a query returns `BudgetExceeded`.
   for example with `..PRE_TRANSITION`. The named policies keep their
   behaviour (#5).
 
+### API changes to the unreleased recurrence module
+
+- `Plan`, `CronPlan`, `SpecPlan`, `Zone`, `Context` and `Preview` have no
+  lifetime parameter. A plan owns its schedule and zone, is `Send` and
+  `Sync`, and can outlive the values it was compiled from. Compilation copies
+  the schedule or expression. Results and work are unchanged (#17).
+- `Zone`, `Context` and `CronPlan` are `Clone` but no longer `Copy`. Cloning a
+  `Zone::new` zone copies its transitions. `Plan` is now `Clone` (#17).
+- `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
+  `Preview::zone` is removed: a preview does not hold its zone (#17).
+
 ### Added
 
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or

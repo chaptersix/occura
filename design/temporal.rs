@@ -240,7 +240,7 @@ fn with_plan<T>(
     spec: &RefSpec,
     zone: Option<&str>,
     policy: Policy,
-    f: impl FnOnce(&SpecPlan<'_>) -> T,
+    f: impl FnOnce(&SpecPlan) -> T,
 ) -> T {
     let spec = production_spec(spec).expect("production rejects the spec");
     if zone.is_none() && policy.is_none() {
@@ -254,7 +254,7 @@ fn with_plan<T>(
 }
 
 /// The window through `between` and `resume`, `items` at a time.
-fn pages(plan: &SpecPlan<'_>, window: &Range<i64>, items: usize) -> Vec<i64> {
+fn pages(plan: &SpecPlan, window: &Range<i64>, items: usize) -> Vec<i64> {
     kit::pages(plan, window, Limits { work: WORK, items })
 }
 

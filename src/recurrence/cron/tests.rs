@@ -495,12 +495,12 @@ fn search_matches_scan() {
     }
 }
 
-fn zone_of<'a>(changes: &'a [Transition]) -> Zone<'a> {
+fn zone_of(changes: &[Transition]) -> Zone {
     Zone::new("Test/Zone", "1", 0, changes).unwrap()
 }
 
-fn items(cron: &Cron, zone: Zone<'_>, policy: Option<Policy>, from: &str, to: &str) -> Vec<String> {
-    cron.compile_in(zone, policy)
+fn items(cron: &Cron, zone: &Zone, policy: Option<Policy>, from: &str, to: &str) -> Vec<String> {
+    cron.compile_in(zone.clone(), policy)
         .unwrap()
         .between(at(from)..at(to), Limits::default())
         .unwrap()
@@ -520,14 +520,14 @@ fn vixie_changes_below_three_hours() {
     let zone = zone_of(&changes);
     let fixed = Cron::parse(Dialect::Vixie, "30 12 * * *").unwrap();
     assert_eq!(
-        items(&fixed, zone, None, "20250101T000000Z", "20250103T000000Z"),
+        items(&fixed, &zone, None, "20250101T000000Z", "20250103T000000Z"),
         ["20250101T120000Z", "20250102T103000Z"]
     );
     let wildcard = Cron::parse(Dialect::Vixie, "30 * * * *").unwrap();
     assert_eq!(
         items(
             &wildcard,
-            zone,
+            &zone,
             None,
             "20250101T110000Z",
             "20250101T150000Z"
@@ -547,14 +547,14 @@ fn vixie_changes_below_three_hours() {
     let zone = zone_of(&changes);
     let fixed = Cron::parse(Dialect::Vixie, "30 11 * * *").unwrap();
     assert_eq!(
-        items(&fixed, zone, None, "20250101T000000Z", "20250102T000000Z"),
+        items(&fixed, &zone, None, "20250101T000000Z", "20250102T000000Z"),
         ["20250101T113000Z"]
     );
     let wildcard = Cron::parse(Dialect::Vixie, "*/30 11 * * *").unwrap();
     assert_eq!(
         items(
             &wildcard,
-            zone,
+            &zone,
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -570,7 +570,7 @@ fn vixie_changes_below_three_hours() {
     assert_eq!(
         items(
             &fixed,
-            zone,
+            &zone,
             Some(LITERAL_CLOCK),
             "20250101T000000Z",
             "20250102T000000Z"
@@ -603,7 +603,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &fixed,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -616,7 +616,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &noon,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -628,7 +628,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &noon,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -656,8 +656,8 @@ fn default_policies() {
         let gap = Cron::parse(dialect, gap).unwrap();
         let fold = Cron::parse(dialect, fold).unwrap();
         (
-            items(&gap, zone, None, "20250101T000000Z", "20250102T000000Z"),
-            items(&fold, zone, None, "20250105T000000Z", "20250106T000000Z"),
+            items(&gap, &zone, None, "20250101T000000Z", "20250102T000000Z"),
+            items(&fold, &zone, None, "20250105T000000Z", "20250106T000000Z"),
         )
     };
     let (gap, fold) = run(Dialect::Posix2017, "30 12 * * *", "30 18 * * *");
@@ -671,13 +671,13 @@ fn default_policies() {
     assert_eq!(fold, ["20250105T173000Z", "20250105T183000Z"]);
     let eb = Cron::parse(Dialect::EventBridge, "cron(30 18 * * ? *)").unwrap();
     assert!(matches!(
-        eb.compile_in(zone, None),
+        eb.compile_in(zone.clone(), None),
         Err(Error::Unsupported(_))
     ));
     assert_eq!(
         items(
             &eb,
-            zone,
+            &zone,
             Some(LITERAL_CLOCK),
             "20250105T000000Z",
             "20250106T000000Z"
@@ -704,7 +704,7 @@ fn equal_instants_collapse() {
     assert_eq!(
         items(
             &cron,
-            zone_of(&changes),
+            &zone_of(&changes),
             Some(policy),
             "20250101T000000Z",
             "20250102T000000Z"

@@ -45,10 +45,10 @@ fn validated_offsets() {
         &[
             ("branch == SIZE", "SUCCESS"),
             ("branch == IDENTITY", "SUCCESS"),
-            ("new.loop_invariant_base.1", "SUCCESS"),
-            ("new.loop_invariant_step.1", "SUCCESS"),
-            ("new.loop_invariant_base.2", "SUCCESS"),
-            ("new.loop_invariant_step.2", "SUCCESS"),
+            ("validate.loop_invariant_base.1", "SUCCESS"),
+            ("validate.loop_invariant_step.1", "SUCCESS"),
+            ("validate.loop_invariant_base.2", "SUCCESS"),
+            ("validate.loop_invariant_step.2", "SUCCESS"),
             ("assertion failed: seen == changes.len()", "SUCCESS"),
             ("assertion failed: min == attained(low)", "SUCCESS"),
             ("assertion failed: max == attained(high)", "SUCCESS"),
@@ -96,12 +96,8 @@ fn validated_offsets() {
                 r#"result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing)"#,
                 "SUCCESS",
             ),
-            ("core::ptr::eq(zone.changes, changes)", "SUCCESS"),
-            ("core::ptr::eq(zone.name(), name)", "SUCCESS"),
-            ("core::ptr::eq(zone.version(), version)", "SUCCESS"),
-            ("zone.initial == initial", "SUCCESS"),
-            ("zone.min == LOW.load(Relaxed)", "SUCCESS"),
-            ("zone.max == HIGH.load(Relaxed)", "SUCCESS"),
+            ("min == LOW.load(Relaxed)", "SUCCESS"),
+            ("max == HIGH.load(Relaxed)", "SUCCESS"),
         ],
     );
 }
@@ -713,7 +709,7 @@ fn civil_compile() {
         "civil_compile",
         &[
             ("plan.schedule", "SUCCESS"),
-            ("same_snapshot(plan.zone.unwrap())", "SUCCESS"),
+            ("same_snapshot(plan.zone.as_ref().unwrap())", "SUCCESS"),
             ("policy == plan.policy", "SUCCESS"),
             ("extra == plan.extra", "SUCCESS"),
             ("removed == plan.removed", "SUCCESS"),
