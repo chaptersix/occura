@@ -149,6 +149,7 @@ fn row(r: &mut Random) -> Row {
         "0 0 */2 * 1",
         "0 30 2 ? * SUN",
         "30 1 ? * 1 *",
+        "TZ=America/New_York 0 9 * * *",
         "@reboot",
         "99 * * * *",
         "",
@@ -206,6 +207,7 @@ fn row(r: &mut Random) -> Row {
         "cron-quartz",
         "cron-eventbridge",
         "cron-kubernetes",
+        "cron-temporal",
         "cron-martian",
     ]);
     let (text, start) = match format {
