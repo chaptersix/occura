@@ -24,6 +24,8 @@ pub enum Format {
     CronEventBridge,
     /// `Dialect::Kubernetes`.
     CronKubernetes,
+    /// `Dialect::Temporal`.
+    CronTemporal,
 }
 
 impl Format {
@@ -36,6 +38,7 @@ impl Format {
         Self::CronQuartz,
         Self::CronEventBridge,
         Self::CronKubernetes,
+        Self::CronTemporal,
     ];
 
     /// The stable name.
@@ -48,6 +51,7 @@ impl Format {
             Self::CronQuartz => "cron-quartz",
             Self::CronEventBridge => "cron-eventbridge",
             Self::CronKubernetes => "cron-kubernetes",
+            Self::CronTemporal => "cron-temporal",
         }
     }
 
@@ -71,6 +75,7 @@ impl Format {
             Self::CronQuartz => "cron-quartz-v1",
             Self::CronEventBridge => "cron-eventbridge-v1",
             Self::CronKubernetes => "cron-kubernetes-v1",
+            Self::CronTemporal => "cron-temporal-v1",
         }
     }
 
@@ -82,6 +87,7 @@ impl Format {
             Self::CronQuartz => Some(Dialect::Quartz),
             Self::CronEventBridge => Some(Dialect::EventBridge),
             Self::CronKubernetes => Some(Dialect::Kubernetes),
+            Self::CronTemporal => Some(Dialect::Temporal),
         }
     }
 }

@@ -519,6 +519,10 @@ fn equal_crons() {
     // A day field that begins with `*` is starred, with or without a step.
     same(cron(Vixie, "0 9 * * 1"), cron(Vixie, "0 9 */1 * 1"));
     same(cron(Quartz, "0 0 9 ? * MON"), cron(Quartz, "0 0 9 ? * 2"));
+    same(
+        cron(Temporal, "CRON_TZ=Europe/Paris 0 9 * * mon # a"),
+        cron(Temporal, " TZ=Europe/Paris 00 9 * * 1  #a "),
+    );
     distinct(vec![
         cron(Vixie, "0 9 * * *"),
         cron(Vixie, "1 9 * * *"),
@@ -532,5 +536,10 @@ fn equal_crons() {
         cron(Vixie, "0-59 9 * * *"),
         // The same values, but a different day rule.
         cron(Vixie, "0 9 1-31 * 1"),
+        // The zone name and the comment are parts of a Temporal string.
+        cron(Temporal, "0 9 * * *"),
+        cron(Temporal, "TZ=Europe/Paris 0 9 * * *"),
+        cron(Temporal, "TZ=Europe/Rome 0 9 * * *"),
+        cron(Temporal, "0 9 * * * # a"),
     ]);
 }

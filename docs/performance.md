@@ -451,3 +451,41 @@ row was recorded in a later run than the others, after paging changed from
 one search per hit, which took 19.4 µs. That run used rustc 1.100.1, and
 New York daily read 224 ns in it. The 25 allocations are the member page, the merge buffer and the
 result vector, which retains 1,024 bytes.
+
+### Cron strings
+
+[Timings](../design/results/temporal-cron-time.csv) and
+[allocations](../design/results/temporal-cron-mem.csv) on Linux x86-64,
+Intel Xeon at 2.10 GHz, four CPUs, rustc 1.100.1, optimized bench profile,
+from `mise run bench-time` and `mise run bench`. This is a different VM and
+compiler than the section above, so the files repeat the calendar rows
+from the same run for comparison. Nothing else was running, but the VM is
+shared and was noisy: of ten runs, three agreed to within 3% on every
+cron-string median and the timing file is one of those. The other seven
+read higher, by up to 80% on a row. Record again on an idle host before
+using these as a baseline.
+
+| Query | Median | p99 | Allocations | Calendar row, same run |
+|---|---:|---:|---:|---:|
+| `* * * * *` in UTC | 125 ns | 148 ns | 0 | 128 ns |
+| `CRON_TZ=America/New_York 0 9 * * *` | 277 ns | 329 ns | 0 | 277 ns |
+| `0 0 13 * fri`, from January to May 2050 | 6.82 µs | 12.2 µs | 0 | |
+| `@every 90m` | 47 ns | 50 ns | 0 | 47 ns |
+| `0 9 * * mon-fri`, a calendar and an exclusion that removes the first candidate | 1.70 µs | 2.33 µs | 0 | |
+| `matches` on a New York occurrence | 260 ns | 275 ns | 0 | 264 ns |
+| `CronString::parse` with a prefix and a comment | 229 ns | 257 ns | 1 | |
+| `compile_in` with a prefix | 42 ns | 57 ns | 0, now 2 | 39 ns |
+
+A cron string is searched by the same field search as a calendar, so the
+minutely, daily, `@every` and `matches` rows cost what the calendar and
+interval rows cost. Compiling adds the comparison of the zone name with
+the prefix. Friday the 13th searches 132 days ahead, about 50 ns for
+each day of the distance. The mixed row makes the cron and calendar
+queries, an exclusion test that removes the first candidate, and the
+queries again. Parsing makes one allocation of 51 bytes, the copy of the
+text, against three for `cron_parse_vixie`.
+
+The timings and both files predate plans that own their data. `compile_in`
+then stored references. It now copies the fields, in two allocations of 440
+bytes that keep 88. The queries still allocate nothing. The `compile_in`
+timings have not been recorded again.

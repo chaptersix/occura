@@ -15,6 +15,7 @@ types = [    "Schedule",
     "Plan",
     "Cron",
     "CronPlan",
+    "CronString",
     "Calendar",
     "Range",
     "Interval",
@@ -44,6 +45,15 @@ types = [    "Schedule",
 "Preview::mapping" = "accessor of a value that was already checked"
 "Plan::snapshot" = "accessor of a value that was already checked"
 "Cron::source" = "accessor of a value that was already checked"
+"Cron::comment" = "accessor of a value that was already checked"
+"Cron::zone_name" = "accessor of a value that was already checked"
+"CronString::source" = "accessor of a value that was already checked"
+"CronString::zone_name" = "accessor of a value that was already checked"
+"CronString::comment" = "accessor of a value that was already checked"
+"CronString::cron" = "accessor of a value that was already checked"
+"CronString::interval" = "accessor of a value that was already checked"
+"Spec::cron_strings" = "accessor of a value that was already checked"
+"Spec::zone_name" = "accessor of a value that was already checked"
 "Cron::dialect" = "accessor of a value that was already checked"
 "Calendar::ranges" = "accessor of a value that was already checked"
 "Calendar::comment" = "accessor of a value that was already checked"
@@ -576,6 +586,11 @@ points = ["Cron::parse[Kubernetes]"]
 at = "tests/limits.rs::cron_bytes_kubernetes"
 past = "tests/limits.rs::cron_bytes_kubernetes"
 
+[[limit.entry]]
+points = ["Cron::parse[Temporal]", "CronString::parse"]
+at = "tests/limits.rs::cron_bytes_temporal"
+past = "tests/limits.rs::cron_bytes_temporal"
+
 [[limit]]
 id = "cron-field-ranges"
 doc = "docs/cron.md"
@@ -737,7 +752,7 @@ past = "src/recurrence/temporal/tests.rs::input_limits"
 [[limit]]
 id = "temporal-members"
 doc = "docs/temporal.md"
-phrase = "1,024 calendars, 1,024 intervals or 1,024 exclusions in a spec"
+phrase = "1,024 calendars, 1,024 intervals, 1,024 cron strings or 1,024 exclusions in a spec"
 constant = [
     "src/recurrence/temporal/mod.rs::list.len() >= MAX_LEN",
 ]
@@ -747,10 +762,15 @@ points = ["Spec::calendar", "Spec::interval", "Spec::exclude"]
 at = "src/recurrence/temporal/tests.rs::input_limits"
 past = "src/recurrence/temporal/tests.rs::input_limits"
 
+[[limit.entry]]
+points = ["Spec::cron_string"]
+at = "tests/limits.rs::temporal_cron_strings_per_spec"
+past = "tests/limits.rs::temporal_cron_strings_per_spec"
+
 [[limit]]
 id = "temporal-members-page"
 doc = "docs/temporal.md"
-phrase = "1,024 calendars, 1,024 intervals or 1,024 exclusions in a spec"
+phrase = "1,024 calendars, 1,024 intervals, 1,024 cron strings or 1,024 exclusions in a spec"
 constant = [
     "src/recurrence/temporal/mod.rs::const MAX_LEN: usize = 1024",
 ]
@@ -773,6 +793,72 @@ constant = [
 points = ["Calendar::with_comment"]
 at = "tests/limits.rs::temporal_comment_bytes"
 past = "tests/limits.rs::temporal_comment_bytes"
+
+[[limit]]
+id = "temporal-cron-comment"
+doc = "docs/temporal.md"
+phrase = "longer than 200 bytes after trimming is `Invalid`"
+constant = [
+    "src/recurrence/cron/parse.rs::const MAX_COMMENT: usize = 200",
+]
+
+[[limit.entry]]
+points = ["Cron::parse[Temporal]", "CronString::parse"]
+at = "tests/limits.rs::temporal_cron_comment_bytes"
+past = "tests/limits.rs::temporal_cron_comment_bytes"
+
+[[limit]]
+id = "temporal-cron-fields"
+doc = "docs/temporal.md"
+phrase = "| year | 2000–2100 | |"
+
+[[limit.entry]]
+points = ["Cron::parse[Temporal]", "CronString::parse"]
+at = "tests/limits.rs::temporal_cron_fields"
+past = "tests/limits.rs::temporal_cron_fields"
+
+[[limit]]
+id = "temporal-cron-step"
+doc = "docs/temporal.md"
+phrase = "A step is a number from 1 through 2^63 − 1"
+
+[[limit.entry]]
+points = ["Cron::parse[Temporal]", "CronString::parse"]
+at = "tests/limits.rs::temporal_cron_steps"
+past = "tests/limits.rs::temporal_cron_steps"
+
+[[limit]]
+id = "temporal-cron-duration"
+doc = "docs/temporal.md"
+phrase = "whose value exceeds 2^63 − 1 nanoseconds"
+
+[[limit.entry]]
+points = ["CronString::parse"]
+at = "tests/limits.rs::temporal_cron_durations"
+past = "tests/limits.rs::temporal_cron_durations"
+
+[[limit]]
+id = "temporal-cron-interval"
+doc = "docs/temporal.md"
+phrase = "the interval must be at least one second"
+constant = [
+    "src/recurrence/cron/parse.rs::interval < SECOND_NS",
+]
+
+[[limit.entry]]
+points = ["CronString::parse"]
+at = "tests/limits.rs::temporal_cron_every_bounds"
+past = "tests/limits.rs::temporal_cron_every_bounds"
+
+[[limit]]
+id = "temporal-cron-horizon"
+doc = "docs/temporal.md"
+phrase = "a field-form string matches no label in a local year after 2100"
+
+[[limit.entry]]
+points = ["SpecPlan::next", "SpecPlan::matches", "SpecPlan::between"]
+at = "tests/limits.rs::temporal_cron_horizon"
+past = "tests/limits.rs::temporal_cron_horizon"
 
 [[limit]]
 id = "temporal-interval"

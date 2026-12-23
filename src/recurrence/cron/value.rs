@@ -98,8 +98,9 @@ impl Cron {
     }
 }
 
-/// Equal expressions have the same dialect, selected values, [`DayRule`] and
-/// [`Cron::wildcard_time`]. Spelling does not matter. Expressions of one
+/// Equal expressions have the same dialect, selected values, [`DayRule`],
+/// [`Cron::wildcard_time`], zone name and comment. Other spelling does not
+/// matter. Expressions of one
 /// dialect that match the same labels through different fields, and equal
 /// fields under different dialects, are unequal.
 impl PartialEq for Cron {
@@ -109,8 +110,15 @@ impl PartialEq for Cron {
             dialect,
             fields,
             wildcard,
+            // Where the source holds these. The text itself is compared.
+            zone: _,
+            comment: _,
         } = self;
-        *dialect == other.dialect && *fields == other.fields && *wildcard == other.wildcard
+        *dialect == other.dialect
+            && *fields == other.fields
+            && *wildcard == other.wildcard
+            && self.zone_name() == other.zone_name()
+            && self.comment() == other.comment()
     }
 }
 impl Eq for Cron {}
@@ -121,9 +129,13 @@ impl Hash for Cron {
             dialect,
             fields,
             wildcard,
+            zone: _,
+            comment: _,
         } = self;
         dialect.hash(state);
         fields.hash(state);
         wildcard.hash(state);
+        self.zone_name().hash(state);
+        self.comment().hash(state);
     }
 }

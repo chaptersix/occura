@@ -1,7 +1,8 @@
 //! Nominal times of a Temporal `ScheduleSpec`. See docs/temporal.md.
 //!
-//! A spec is the union of its calendars and intervals, within its inclusive
-//! bounds, minus its exclusion calendars. Jitter is not represented.
+//! A spec is the union of its calendars, intervals and cron strings, within
+//! its inclusive bounds, minus its exclusion calendars. Jitter is not
+//! represented.
 //!
 //! ```
 //! use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec};
@@ -26,12 +27,29 @@
 //! assert_eq!(plan.next(after, 1_000)?, Next::At("20251226T000000Z".parse()?));
 //! # Ok::<(), occura::recurrence::Error>(())
 //! ```
+//!
+//! A cron string stays a string. It is a member of the spec and the cron
+//! engine evaluates it under `cron::Dialect::Temporal`.
+//!
+//! ```
+//! use occura::recurrence::temporal::{CronString, Spec};
+//! use occura::recurrence::{Instant, Next};
+//!
+//! // Day of month and day of week are conjoined: Friday the 13th.
+//! let friday = CronString::parse("30 9 13 * fri  # unlucky")?;
+//! assert_eq!(friday.source(), "30 9 13 * fri  # unlucky");
+//! let spec = Spec::new().cron_string(friday)?;
+//! let after: Instant = "20250101T000000Z".parse()?;
+//! let next = spec.compile()?.next(after, 100_000)?;
+//! assert_eq!(next, Next::At("20250613T093000Z".parse()?));
+//! # Ok::<(), occura::recurrence::Error>(())
+//! ```
 #[cfg(test)]
 mod tests;
 
 use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
-use super::cron::Labels;
+use super::cron::{Cron, Labels, TemporalCron};
 use super::{
     Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
 };
@@ -40,9 +58,11 @@ use alloc::collections::binary_heap::{BinaryHeap, PeekMut};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
+use core::hash::{Hash, Hasher};
 use core::ops;
 
-/// Ranges per field, and calendars, intervals or exclusions per spec.
+/// Ranges per field, and calendars, intervals, cron strings or exclusions
+/// per spec.
 const MAX_LEN: usize = 1024;
 const MAX_COMMENT: usize = 200;
 const UNIX_EPOCH: i64 = jan(1970) * DAY;
@@ -310,6 +330,95 @@ impl Interval {
     }
 }
 
+/// A `ScheduleSpec.cron_string`, kept as text.
+///
+/// The field form (five to seven fields, or a name such as `@daily`) is a
+/// [`Cron`] of [`Dialect::Temporal`](super::cron::Dialect::Temporal). The
+/// `@every` form is an [`Interval`]. Equality and hashing use the text.
+#[derive(Debug, Clone)]
+pub struct CronString(Form);
+
+#[derive(Debug, Clone)]
+enum Form {
+    Fields(Cron),
+    Every {
+        source: String,
+        interval: Interval,
+        comment: ops::Range<usize>,
+    },
+}
+
+impl CronString {
+    /// Read a cron string. See docs/temporal.md for the grammar.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for text the server rejects. `Unsupported` for text that
+    /// the server accepts without a documented meaning. `InputLimit` above
+    /// 1,024 bytes.
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        Ok(Self(match Cron::parse_temporal(text)? {
+            TemporalCron::Fields(cron) => Form::Fields(cron),
+            TemporalCron::Every {
+                every,
+                phase,
+                comment,
+            } => Form::Every {
+                source: text.into(),
+                interval: Interval::new(every, phase)?,
+                comment,
+            },
+        }))
+    }
+    /// The text as supplied.
+    pub fn source(&self) -> &str {
+        match &self.0 {
+            Form::Fields(cron) => cron.source(),
+            Form::Every { source, .. } => source,
+        }
+    }
+    /// The zone that a `CRON_TZ=` or `TZ=` prefix names. It is the zone of
+    /// the whole spec, not of this string.
+    pub fn zone_name(&self) -> Option<&str> {
+        self.cron().and_then(Cron::zone_name)
+    }
+    /// The text after `#`, trimmed.
+    pub fn comment(&self) -> &str {
+        match &self.0 {
+            Form::Fields(cron) => cron.comment(),
+            Form::Every {
+                source, comment, ..
+            } => &source[comment.clone()],
+        }
+    }
+    /// The fields, unless this is an `@every` string.
+    pub fn cron(&self) -> Option<&Cron> {
+        match &self.0 {
+            Form::Fields(cron) => Some(cron),
+            Form::Every { .. } => None,
+        }
+    }
+    /// The interval of an `@every` string.
+    pub fn interval(&self) -> Option<Interval> {
+        match &self.0 {
+            Form::Fields(_) => None,
+            Form::Every { interval, .. } => Some(*interval),
+        }
+    }
+}
+
+impl PartialEq for CronString {
+    fn eq(&self, other: &Self) -> bool {
+        self.source() == other.source()
+    }
+}
+impl Eq for CronString {}
+impl Hash for CronString {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.source().hash(state);
+    }
+}
+
 /// The next hit and the period of each interval in a merge, least first.
 type Hits = BinaryHeap<Reverse<(Instant, u64)>>;
 
@@ -337,6 +446,7 @@ fn advance(hits: &mut Hits, t: Instant) {
 pub struct Spec {
     calendars: Vec<Calendar>,
     intervals: Vec<Interval>,
+    cron_strings: Vec<CronString>,
     exclusions: Vec<Calendar>,
     start: Option<Instant>,
     end: Option<Instant>,
@@ -365,6 +475,21 @@ impl Spec {
         push(&mut self.intervals, i)?;
         Ok(self)
     }
+    /// Add a cron string. More than 1,024 is `InputLimit`.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` unless every cron string of the spec names the same zone,
+    /// or none names one. An `@every` string names none.
+    pub fn cron_string(mut self, c: CronString) -> Result<Self, Error> {
+        if let Some(first) = self.cron_strings.first() {
+            if first.zone_name() != c.zone_name() {
+                return Err(Error::Invalid(Reason::TemporalZoneConflict));
+            }
+        }
+        push(&mut self.cron_strings, c)?;
+        Ok(self)
+    }
     /// Remove the instants that a calendar matches. More than 1,024
     /// exclusions is `InputLimit`.
     pub fn exclude(mut self, c: Calendar) -> Result<Self, Error> {
@@ -390,6 +515,15 @@ impl Spec {
     pub fn intervals(&self) -> &[Interval] {
         &self.intervals
     }
+    /// The cron strings, in the order supplied.
+    pub fn cron_strings(&self) -> &[CronString] {
+        &self.cron_strings
+    }
+    /// The zone that the cron strings name. The server makes it the
+    /// `timezone_name` of the spec, so `compile_in` requires that zone.
+    pub fn zone_name(&self) -> Option<&str> {
+        self.cron_strings.first().and_then(CronString::zone_name)
+    }
     /// The excluded calendars, in the order supplied.
     pub fn exclusions(&self) -> &[Calendar] {
         &self.exclusions
@@ -402,17 +536,32 @@ impl Spec {
     pub fn end(&self) -> Option<Instant> {
         self.end
     }
-    /// Evaluate calendar labels as UTC instants. The plan keeps its own copy
-    /// of what it evaluates, here and in `compile_in`.
+    /// Evaluate calendar and cron labels as UTC instants. The plan keeps its
+    /// own copy of what it evaluates, here and in `compile_in`.
+    ///
+    /// # Errors
+    ///
+    /// `MissingZone` when the cron strings name a zone.
     pub fn compile(&self) -> Result<SpecPlan, Error> {
+        if self.zone_name().is_some() {
+            return Err(Error::MissingZone);
+        }
         Ok(self.plan(None, LITERAL_CLOCK))
     }
-    /// Evaluate calendar labels in a zone. `None` selects `LITERAL_CLOCK`.
-    /// The policy applies to inclusions and exclusions alike. Intervals and
-    /// bounds do not depend on the zone.
-    /// Calendars match labels and intervals count seconds, so
-    /// `Policy::sub_daily` is ignored.
+    /// Evaluate calendar and cron labels in a zone. `None` selects
+    /// `LITERAL_CLOCK`. The policy applies to inclusions and exclusions
+    /// alike. Intervals and bounds do not depend on the zone.
+    /// Calendars and cron strings match labels and intervals count seconds,
+    /// so `Policy::sub_daily` is ignored.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` when the cron strings name a zone other than
+    /// `zone.name()`.
     pub fn compile_in(&self, zone: Zone, policy: Option<Policy>) -> Result<SpecPlan, Error> {
+        if self.zone_name().is_some_and(|name| name != zone.name()) {
+            return Err(Error::Invalid(Reason::TemporalZoneConflict));
+        }
         Ok(self.plan(Some(zone), policy.unwrap_or(LITERAL_CLOCK)))
     }
     fn plan(&self, zone: Option<Zone>, policy: Policy) -> SpecPlan {
@@ -420,15 +569,20 @@ impl Spec {
         // A calendar that never matches would otherwise be searched day by
         // day up to the bound.
         let fields = |calendars: &[Calendar]| {
-            calendars
-                .iter()
-                .map(|c| (!c.never()).then(|| c.fields.clone()))
-                .collect()
+            let live = |c: &Calendar| (!c.never()).then(|| c.fields.clone());
+            calendars.iter().map(live).collect::<Vec<_>>()
         };
+        // A cron string is one more calendar or, for `@every`, one more
+        // interval.
+        let mut calendars = fields(&self.calendars);
+        let crons = self.cron_strings.iter().filter_map(CronString::cron);
+        calendars.extend(crons.map(|c| Some(c.fields().clone())));
+        let mut intervals = self.intervals.clone();
+        intervals.extend(self.cron_strings.iter().filter_map(CronString::interval));
         SpecPlan {
-            calendars: fields(&self.calendars),
-            intervals: self.intervals.as_slice().into(),
-            exclusions: fields(&self.exclusions),
+            calendars: calendars.into(),
+            intervals: intervals.into(),
+            exclusions: fields(&self.exclusions).into(),
             zone,
             policy,
             domain: self.start.unwrap_or(Instant(UNIX_EPOCH))..Instant(end),
@@ -439,13 +593,15 @@ impl Spec {
 /// Immutable query state for one spec, zone and policy. It owns its data and
 /// can outlive the spec.
 ///
-/// A query charges one work unit for every calendar, interval or exclusion
-/// that it queries, and passes its remaining budget to that query. It
-/// returns `BudgetExceeded` when the budget runs out.
+/// A query charges one work unit for every calendar, interval, cron string
+/// or exclusion that it queries, and passes its remaining budget to that
+/// query. It returns `BudgetExceeded` when the budget runs out.
 #[derive(Debug, Clone)]
 pub struct SpecPlan {
-    /// The fields of each calendar, or `None` for one that never matches.
+    /// The fields of each calendar, or `None` for one that never matches,
+    /// then those of each cron string.
     calendars: Box<[Option<Fields>]>,
+    /// The intervals, then those of each `@every` string.
     intervals: Box<[Interval]>,
     /// As `calendars`.
     exclusions: Box<[Option<Fields>]>,
@@ -461,8 +617,8 @@ impl SpecPlan {
         let fields = calendar.as_ref()?;
         Some(Labels::new(fields, self.zone.as_ref(), self.policy, bound))
     }
-    /// The least occurrence strictly after `after`. A spec with no calendar
-    /// and no interval is `KnownEmpty`.
+    /// The least occurrence strictly after `after`. A spec with no
+    /// calendar, interval or cron string is `KnownEmpty`.
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         if self.calendars.is_empty() && self.intervals.is_empty() {
             return Ok(Next::KnownEmpty);
