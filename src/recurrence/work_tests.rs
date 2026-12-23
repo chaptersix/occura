@@ -225,6 +225,34 @@ fn equal_rules_agree_wherever_both_answer() {
 
 /// A prefix that is skipped by arithmetic is not searched, so it costs
 /// nothing. Each query below answers sixty years after DTSTART.
+#[cfg(feature = "iana")]
+#[test]
+fn a_policy_a_rule_ignores_costs_nothing() {
+    // DAILY and slower rules ignore the elapsed field, so it must not switch
+    // off a shortcut and make them count from DTSTART.
+    let name = "America/New_York";
+    let zone = crate::recurrence::IanaZone::load(name).unwrap().as_zone();
+    for rule in [
+        "FREQ=DAILY;COUNT=30000;BYDAY=MO,TU",
+        "FREQ=MONTHLY;COUNT=5000",
+    ] {
+        let source = format!("DTSTART;TZID={name}:19900101T090000\nRRULE:{rule}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let window = Instant(at("20500101T000000Z"))..Instant(at("20500301T000000Z"));
+        let cost = |policy| {
+            let plan = schedule.compile_in(zone.clone(), policy).unwrap();
+            promises(rule, |work| {
+                plan.between(window.clone(), Limits { work, items: 1 })
+            })
+        };
+        assert_eq!(
+            cost(PRE_TRANSITION.elapsed()),
+            cost(PRE_TRANSITION),
+            "{rule}"
+        );
+    }
+}
+
 #[test]
 fn skipped_prefixes_are_not_charged() {
     for (rule, next) in [

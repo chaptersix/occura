@@ -23,12 +23,18 @@ mod transition_tests;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
-    /// The most units of effort one call may use. A unit is one explicit date
-    /// read, one period of the rule evaluated with its first label, one
-    /// further label in it, or one step in elapsed time. If that is not
-    /// enough, the call returns [`Error::BudgetExceeded`]. A larger budget
-    /// never loses or changes an answer. The least budget that suffices is
-    /// not specified and can change in any version.
+    /// The most units of effort one call on a [`Plan`] may use. Sets, cron
+    /// plans and Temporal plans have other units, and a set or Temporal plan
+    /// can use more in total: see "What work promises" in `docs/engine.md`.
+    ///
+    /// For a [`Plan`] a unit is one explicit date read, one period of the rule
+    /// evaluated with its first label, one further label in it, or one step in
+    /// elapsed time.
+    ///
+    /// If the budget is not enough, the call returns
+    /// [`Error::BudgetExceeded`]. A larger budget never loses or changes an
+    /// answer. The least budget that suffices is not specified and can change
+    /// in any version.
     pub work: usize,
     /// The most instants in a page, from 1 through 65,536.
     pub items: usize,
@@ -248,7 +254,7 @@ impl Plan {
                     Neighborhood::Stable(offset) => match quota {
                         None => grid.dense_next(seed, lo, offset).map(Reply::At),
                         // No historical gap or fold can error or skip a slot.
-                        Some(n) if self.policy == PRE_TRANSITION => grid
+                        Some(n) if one_instant(self.policy) => grid
                             .counted_next(seed, lo, offset, n)
                             .map(|t| t.map_or(Reply::Exhausted, Reply::At)),
                         _ => None,
@@ -409,8 +415,8 @@ impl Plan {
         let grid = Grid::new(rule, seed);
         let plain = rule.plain() && grid.fixed();
         // A skipped prefix must spend one COUNT slot per label and never
-        // fail. PRE_TRANSITION resolves every gap and fold to one instant.
-        let total = zone.is_none_or(|z| z.total() && self.policy == PRE_TRANSITION && seed >= DAY);
+        // fail.
+        let total = zone.is_none_or(|z| z.total() && one_instant(self.policy) && seed >= DAY);
         let counted = rule.count.is_some() && total;
         let cycle = if counted && !plain {
             rule.weekday_cycle(seed / DAY)
@@ -490,12 +496,12 @@ impl Plan {
                 }
                 if i > 0 {
                     charge()?;
-                    effort::spend();
                 }
                 if local < seed {
                     continue;
                 }
                 let from = if rule.count.is_some() { i64::MIN } else { lo };
+                effort::label();
                 let candidate = super::zone::relevant_hits(zone, self.policy, local, from..upper)?;
                 if candidate.consumes {
                     used += 1
@@ -511,23 +517,44 @@ impl Plan {
     }
 }
 
+/// Whether local labels resolve as under `PRE_TRANSITION`, which gives every
+/// gap and fold one instant. Rules that step in elapsed time do not get here,
+/// so `sub_daily` does not matter.
+fn one_instant(policy: Policy) -> bool {
+    policy.gap == PRE_TRANSITION.gap && policy.overlap == PRE_TRANSITION.overlap
+}
+
 /// Units of work done, counted where the work happens and not where it is
 /// charged, so that tests can compare the two.
 pub(super) mod effort {
+    /// One step other than resolving a label.
     #[cfg(not(test))]
     pub fn spend() {}
+    /// One label resolved. The first after a step belongs to that step.
+    #[cfg(not(test))]
+    pub fn label() {}
     #[cfg(test)]
-    pub use counted::{measure, spend};
+    pub use counted::{label, measure, spend};
     #[cfg(test)]
     mod counted {
         extern crate std;
         use core::cell::Cell;
-        std::thread_local!(static SPENT: Cell<usize> = const { Cell::new(0) });
+        std::thread_local! {
+            static SPENT: Cell<usize> = const { Cell::new(0) };
+            static FIRST: Cell<bool> = const { Cell::new(false) };
+        }
         pub fn spend() {
             SPENT.with(|n| n.set(n.get() + 1));
+            FIRST.with(|first| first.set(true));
+        }
+        pub fn label() {
+            if !FIRST.with(|first| first.replace(false)) {
+                SPENT.with(|n| n.set(n.get() + 1));
+            }
         }
         pub fn measure<T>(call: impl FnOnce() -> T) -> (T, usize) {
             SPENT.with(|n| n.set(0));
+            FIRST.with(|first| first.set(false));
             let out = call();
             (out, SPENT.with(Cell::get))
         }

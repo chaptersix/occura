@@ -95,8 +95,9 @@ kind of mismatch, damaged and forged text and a bound on the work per page.
 [work_tests.rs](../src/recurrence/work_tests.rs) checks the
 [two promises about work](engine.md#what-work-promises) for every query form
 over a table of rules, bounds, explicit dates, cursors, zones and policies.
-The test build counts a unit where the search performs the step and not where
-it charges for it, so a missing charge fails. Elsewhere, a test that knows a
+The test build counts evaluated periods and resolved labels at the calls that do
+them. For explicit dates, elapsed steps and arithmetic answers the counter
+stands beside the step. A missing charge fails. Elsewhere, a test that knows a
 sufficient budget asserts the answer from there on, and below it either that
 answer or `BudgetExceeded`. Do not assert `BudgetExceeded` one unit below a
 known cost unless the unit's definition implies it, as for a UTC page of n

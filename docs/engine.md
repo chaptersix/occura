@@ -265,8 +265,11 @@ label covers its lookup in the zone. A period that turns out to be empty still
 costs its unit, as does one that is evaluated only to learn how many labels it
 holds. Choosing where to start by arithmetic, looking at the next start or
 label to see that the search is over, and validating the arguments are not
-units. They take a bounded number of operations per call or per unit, however
-distant the window is. A unit is a step, not a duration.
+units. Their cost does not grow with the distance of the window. The arithmetic
+takes a bounded number of operations per call or per unit. A page with a cursor
+also hashes the schedule source and the zone name and version on every call.
+The source is at most 65,536 bytes, but a zone built with `Zone::new` can have a
+name and version of any length. A unit is a step, not a duration.
 
 Nothing else is promised. Two rules with the same occurrences can cost
 different amounts, and the least budget that suffices can change in any
