@@ -278,17 +278,6 @@ impl Trail {
             .map(|m| (m.period, m.used))
     }
 }
-impl Retained {
-    /// The last item of the page, once `cap` minus one instants are known.
-    /// The final instant of a full set is the lookahead.
-    fn last_item(&self, cap: usize) -> Option<i64> {
-        match self {
-            Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
-            Self::Point(_) => None,
-        }
-        .copied()
-    }
-}
 
 impl Plan {
     /// The grid that a restart indexes, or `None` to resume by instant.
@@ -439,27 +428,18 @@ impl Plan {
             cap,
             l.work,
         )?;
-        let Retained::Page(mut ts) = found else {
-            unreachable!()
-        };
-        let mut more = None;
-        if ts.len() > l.items {
-            ts.pop_last();
-            more = ts.last().map(|&last| {
-                // The previous restart stays sound for a later last item.
-                let (period, used) = trail.latest(last).unwrap_or(restart);
-                Cursor {
-                    last,
-                    period,
-                    used,
-                    ..from
-                }
-            });
-        }
-        Ok(CursorPage {
-            items: ts.into_iter().map(Instant).collect(),
-            more,
-        })
+        let (items, last) = found.page(l.items);
+        let more = last.map(|Instant(last)| {
+            // The previous restart stays sound for a later last item.
+            let (period, used) = trail.latest(last).unwrap_or(restart);
+            Cursor {
+                last,
+                period,
+                used,
+                ..from
+            }
+        });
+        Ok(CursorPage { items, more })
     }
 }
 

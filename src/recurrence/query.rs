@@ -60,8 +60,12 @@ impl Budget {
     }
 }
 
-// Point queries retain just the minimum, even if a later local label
-// projects to an earlier instant. Pages need the entire ordered prefix.
+/// The least `cap` instants found so far, without repetition.
+///
+/// A point query has a cap of one and retains just the minimum, even if a
+/// later local label projects to an earlier instant. A page needs the entire
+/// ordered prefix, plus one instant to tell whether more follow. Its cap is
+/// at least two. The collector reaches the set only through these methods.
 #[cfg_attr(kani, derive(PartialEq))]
 pub(super) enum Retained {
     Point(Option<i64>),
@@ -69,6 +73,15 @@ pub(super) enum Retained {
 }
 
 impl Retained {
+    /// Nothing found yet, in the form that `cap` calls for.
+    fn new(cap: usize) -> Self {
+        if cap == 1 {
+            Self::Point(None)
+        } else {
+            Self::Page(BTreeSet::new())
+        }
+    }
+    /// Add `t`, then drop the greatest instant if more than `cap` remain.
     fn insert(&mut self, t: i64, cap: usize) {
         match self {
             Self::Point(first) => *first = Some(first.map_or(t, |x| x.min(t))),
@@ -80,6 +93,30 @@ impl Retained {
             }
         }
     }
+    /// Insert `t` unless it is one of the `removed` instants.
+    fn offer(&mut self, t: i64, removed: &BTreeSet<i64>, cap: usize) {
+        if !removed.contains(&t) {
+            self.insert(t, cap);
+        }
+    }
+    /// Insert the first `cap` explicit additions in a nonempty window, in
+    /// order, for one unit each. No later one can be among the least `cap`.
+    fn preload(
+        &mut self,
+        extra: &BTreeSet<i64>,
+        window: Range<i64>,
+        cap: usize,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        for &t in extra.range(window).take(cap) {
+            budget.charge(1)?;
+            self.insert(t, cap);
+        }
+        Ok(())
+    }
+    /// The bound from which on an instant cannot change the result: `stop`,
+    /// or the greatest retained instant if `cap` are known and it is less.
+    /// It never increases as instants are added.
     fn cutoff(&self, cap: usize, stop: i64) -> i64 {
         match self {
             Self::Point(Some(t)) => stop.min(*t),
@@ -87,9 +124,33 @@ impl Retained {
             _ => stop,
         }
     }
+    /// The last item of the page, once `cap` minus one instants are known.
+    /// The final instant of a full set is the lookahead.
+    pub(super) fn last_item(&self, cap: usize) -> Option<i64> {
+        match self {
+            Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
+            Self::Point(_) => None,
+        }
+        .copied()
+    }
+    /// The answer to a point query. Only for a cap of one.
     fn point(self) -> Option<i64> {
         let Self::Point(t) = self else { unreachable!() };
         t
+    }
+    /// The final page of a query with a cap of `items` plus one: the first
+    /// `items` instants in order and, if another was found, the last of them.
+    pub(super) fn page(self, items: usize) -> (Vec<Instant>, Option<Instant>) {
+        let Self::Page(mut set) = self else {
+            unreachable!()
+        };
+        let more = if set.len() > items {
+            set.pop_last();
+            set.last().copied().map(Instant)
+        } else {
+            None
+        };
+        (set.into_iter().map(Instant).collect(), more)
     }
 }
 
@@ -331,19 +392,8 @@ impl Plan {
         if l.items > 65536 {
             return Err(Error::InputLimit);
         }
-        let Retained::Page(mut ts) = self.collect(lo, hi, l.items + 1, l.work)? else {
-            unreachable!()
-        };
-        let more = if ts.len() > l.items {
-            ts.pop_last();
-            ts.last().copied().map(Instant)
-        } else {
-            None
-        };
-        Ok(Page {
-            items: ts.into_iter().map(Instant).collect(),
-            more,
-        })
+        let (items, more) = self.collect(lo, hi, l.items + 1, l.work)?.page(l.items);
+        Ok(Page { items, more })
     }
     fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
         self.collect_from((0, 0), |_, _, _, _| (), lo..hi, cap, work)
@@ -360,19 +410,12 @@ impl Plan {
         cap: usize,
         work: usize,
     ) -> Result<Retained, Error> {
-        let mut out = if cap == 1 {
-            Retained::Point(None)
-        } else {
-            Retained::Page(BTreeSet::new())
-        };
+        let mut out = Retained::new(cap);
         if lo >= hi {
             return Ok(out);
         }
         let mut budget = Budget(work);
-        for &t in self.extra.range(lo..hi).take(cap) {
-            budget.charge(1)?;
-            out.insert(t, cap);
-        }
+        out.preload(&self.extra, lo..hi, cap, &mut budget)?;
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(out);
         };
@@ -395,8 +438,8 @@ impl Plan {
                 index += 1;
                 if plain || steps.admits(rule, t)? {
                     used += 1;
-                    if t >= lo && !self.removed.contains(&t) {
-                        out.insert(t, cap);
+                    if t >= lo {
+                        out.offer(t, &self.removed, cap);
                     }
                 }
             }
@@ -501,8 +544,8 @@ impl Plan {
                     used += 1
                 }
                 for t in candidate.hits.into_iter().flatten() {
-                    if t >= lo && t < stop && !self.removed.contains(&t) {
-                        out.insert(t, cap);
+                    if t >= lo && t < stop {
+                        out.offer(t, &self.removed, cap);
                     }
                 }
             }
