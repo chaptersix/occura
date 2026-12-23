@@ -15,6 +15,8 @@
 //! ```
 pub(super) mod fields;
 mod parse;
+mod value;
+pub use value::DayRule;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +55,9 @@ pub enum Dialect {
 }
 
 /// A validated cron expression. The source text is kept verbatim.
+///
+/// Equality and hashing use the dialect and the normalized fields, not the
+/// source text.
 #[derive(Debug, Clone)]
 pub struct Cron {
     source: String,
