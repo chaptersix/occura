@@ -3311,8 +3311,10 @@ The [collector](../src/recurrence/query.rs) separates seeking from
 scanning. `Seek::choose` picks one seek for a rule. Each seek returns a
 period index, the COUNT used before it and the work owed for the periods
 it skips. Its contract is stated at the method. `Scan::visit` then
-searches one period at a time in a single loop. The seek matters there
-only for a weekday cycle, whose mask replaces the calendar product.
+searches one period at a time in a single loop. It does not depend on
+the seek. `Candidates` says which labels a period can hold: one tick, a
+tick on the days of a weekday mask, or a calendar product. It is separate
+from the seek so that a model checker can fix it for a given rule.
 Rules in elapsed time step by instant and have a scan of their own,
 `Plan::step`.
 

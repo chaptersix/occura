@@ -508,13 +508,23 @@ enum Seek {
     Ranked,
     /// [`Scan::seek_window`]
     Window,
-    /// [`Scan::seek_cycle`]. Bit i is set if period i of every seven has a
-    /// candidate.
+    /// [`Scan::seek_cycle`], with the mask of [`Candidates::Cycle`]
     Cycle(u8),
     /// [`Scan::seek_uniform`], once the first period has been visited.
     Uniform,
     /// None. Start at DTSTART.
     First,
+}
+
+/// Which labels the periods of a rule can hold.
+#[derive(Clone, Copy)]
+enum Candidates {
+    /// One, at the seed's position in the period.
+    Tick,
+    /// The same, but only in period i of every seven if bit i is set.
+    Cycle(u8),
+    /// A calendar product, which needs the date of DTSTART.
+    Product(Date),
 }
 
 /// The candidate labels of one period, in order.
@@ -558,10 +568,7 @@ struct Scan<'a> {
     min: i64,
     max: i64,
     grid: Grid,
-    /// The date of DTSTART, which a calendar product needs. `None` for plain
-    /// rules of fixed periods and for weekday cycles, where the only possible
-    /// candidate of a period is at the seed's position in it.
-    anchor: Option<Date>,
+    candidates: Candidates,
     seek: Seek,
 }
 
@@ -580,8 +587,8 @@ impl<'a> Scan<'a> {
         let (min, max) = plan.zone.as_ref().map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
         let plain = rule.plain() && grid.fixed();
-        let seek = Seek::choose(plan, rule, seed, plain);
-        let single = plain || matches!(seek, Seek::Cycle(_));
+        let skippable = rule.count.is_some() && total(plan, seed);
+        let candidates = Candidates::of(rule, seed, plain, skippable);
         Self {
             plan,
             rule,
@@ -594,8 +601,8 @@ impl<'a> Scan<'a> {
             min,
             max,
             grid,
-            anchor: if single { None } else { Some(date(seed / DAY)) },
-            seek,
+            candidates,
+            seek: Seek::choose(plan, rule, seed, candidates, skippable),
         }
     }
 
@@ -741,17 +748,15 @@ impl<'a> Scan<'a> {
 
     /// The candidates of a period, which may precede DTSTART in the first.
     fn labels(&self, index: i64, period: Period) -> Labels<'a> {
-        if let Seek::Cycle(mask) = self.seek {
-            if mask & (1 << (index % 7)) == 0 {
-                return Labels::None;
+        match self.candidates {
+            Candidates::Cycle(mask) if mask & (1 << (index % 7)) == 0 => Labels::None,
+            Candidates::Tick | Candidates::Cycle(_) => {
+                match self.grid.plain_tick(self.seed, index) {
+                    Some(label) => Labels::One(label),
+                    None => Labels::None,
+                }
             }
-        }
-        match self.anchor {
-            None => match self.grid.plain_tick(self.seed, index) {
-                Some(label) => Labels::One(label),
-                None => Labels::None,
-            },
-            Some(anchor) => match self.rule.product(self.seed, anchor, period) {
+            Candidates::Product(anchor) => match self.rule.product(self.seed, anchor, period) {
                 Some(product) => Labels::Many(product),
                 None => Labels::None,
             },
@@ -831,32 +836,51 @@ impl<'a> Scan<'a> {
     }
 }
 
-impl Seek {
-    /// The seek that applies to a rule. `plain` rules have one label in each
-    /// period, at the seed's position in it.
-    fn choose(plan: &Plan, rule: &RRule, seed: i64, plain: bool) -> Self {
-        if plain && plan.zone.is_none() {
-            return Self::Ranked;
+/// Whether every label from DTSTART on resolves without an error and spends
+/// one COUNT. PRE_TRANSITION resolves every gap and fold to one instant.
+fn total(plan: &Plan, seed: i64) -> bool {
+    match &plan.zone {
+        Some(zone) => zone.total() && plan.policy == PRE_TRANSITION && seed >= DAY,
+        None => true,
+    }
+}
+
+impl Candidates {
+    /// `plain` rules have fixed periods and no selectors. A weekday cycle is
+    /// used only where its seek applies, which needs a `skippable` prefix.
+    fn of(rule: &RRule, seed: i64, plain: bool, skippable: bool) -> Self {
+        if plain {
+            return Self::Tick;
         }
-        if rule.count.is_none() {
-            return Self::Window;
-        }
-        // A skipped prefix must spend one COUNT slot per label and never
-        // fail. PRE_TRANSITION resolves every gap and fold to one instant.
-        let total = match &plan.zone {
-            Some(zone) => zone.total() && plan.policy == PRE_TRANSITION && seed >= DAY,
-            None => true,
+        let cycle = if skippable {
+            rule.weekday_cycle(seed / DAY)
+        } else {
+            None
         };
-        if !total {
-            return Self::First;
+        match cycle {
+            Some(mask) => Self::Cycle(mask),
+            None => Self::Product(date(seed / DAY)),
         }
-        if let Some(mask) = rule.weekday_cycle(seed / DAY) {
-            return Self::Cycle(mask);
+    }
+}
+
+impl Seek {
+    /// The seek that applies to a rule. The prefix of a counted rule is
+    /// `skippable` if its labels are [`total`].
+    fn choose(
+        plan: &Plan,
+        rule: &RRule,
+        seed: i64,
+        candidates: Candidates,
+        skippable: bool,
+    ) -> Self {
+        match candidates {
+            Candidates::Tick if plan.zone.is_none() => Self::Ranked,
+            _ if rule.count.is_none() => Self::Window,
+            Candidates::Cycle(mask) => Self::Cycle(mask),
+            _ if skippable && rule.uniform(date(seed / DAY)) => Self::Uniform,
+            _ => Self::First,
         }
-        if rule.uniform(date(seed / DAY)) {
-            return Self::Uniform;
-        }
-        Self::First
     }
 }
 
