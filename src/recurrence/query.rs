@@ -47,6 +47,19 @@ pub struct Page {
     pub more: Option<Instant>,
 }
 
+/// The work units a query may still spend.
+struct Budget(usize);
+
+impl Budget {
+    /// Spend `units`, or fail and spend nothing if fewer are left. A number
+    /// too large for the platform is more than any budget.
+    fn charge(&mut self, units: i64) -> Result<(), Error> {
+        let units = usize::try_from(units).map_err(|_| Error::BudgetExceeded)?;
+        self.0 = self.0.checked_sub(units).ok_or(Error::BudgetExceeded)?;
+        Ok(())
+    }
+}
+
 // Point queries retain just the minimum, even if a later local label
 // projects to an earlier instant. Pages need the entire ordered prefix.
 #[cfg_attr(kani, derive(PartialEq))]
@@ -345,7 +358,7 @@ impl Plan {
         mut reached: impl FnMut(i64, i64, i64, &Retained),
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
-        mut work: usize,
+        work: usize,
     ) -> Result<Retained, Error> {
         let mut out = if cap == 1 {
             Retained::Point(None)
@@ -355,12 +368,9 @@ impl Plan {
         if lo >= hi {
             return Ok(out);
         }
-        let mut charge = |units| {
-            work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
-            Ok::<(), Error>(())
-        };
+        let mut budget = Budget(work);
         for &t in self.extra.range(lo..hi).take(cap) {
-            charge(1)?;
+            budget.charge(1)?;
             out.insert(t, cap);
         }
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
@@ -380,7 +390,7 @@ impl Plan {
             };
             let mut used = if plain { index } else { 0 };
             while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
-                charge(1)?;
+                budget.charge(1)?;
                 let t = steps.at(index);
                 index += 1;
                 if plain || steps.admits(rule, t)? {
@@ -431,7 +441,7 @@ impl Plan {
             let cycles = (grid.seek(lo + min) / 7).min((limit - 1) / hits);
             index = cycles * 7;
             used = cycles * hits;
-            charge(usize::try_from(index).map_err(|_| Error::BudgetExceeded)?)?;
+            budget.charge(index)?;
         }
         let uniform = counted && !ranked && cycle.is_none() && rule.uniform(date(seed / DAY));
         let cutoff = |out: &Retained| out.cutoff(cap, stop);
@@ -450,12 +460,8 @@ impl Plan {
                 } else {
                     ahead.min((limit - used - 1) / each)
                 };
-                let debit = skipped.checked_mul(each.max(1));
-                charge(
-                    debit
-                        .and_then(|n| usize::try_from(n).ok())
-                        .ok_or(Error::BudgetExceeded)?,
-                )?;
+                // At most one unit per second of the era, so this fits.
+                budget.charge(skipped * each.max(1))?;
                 index += skipped;
                 used += skipped * each;
             }
@@ -467,7 +473,7 @@ impl Plan {
                 break;
             }
             index += 1;
-            charge(1)?;
+            budget.charge(1)?;
             if cycle.is_some_and(|mask| mask & (1 << ((index - 1) % 7)) == 0) {
                 continue;
             }
@@ -484,7 +490,7 @@ impl Plan {
                     break 'periods;
                 }
                 if i > 0 {
-                    charge(1)?
+                    budget.charge(1)?
                 }
                 if local < seed {
                     continue;
