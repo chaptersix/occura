@@ -1,6 +1,6 @@
 use super::*;
 use crate::recurrence::Transition;
-use alloc::vec::Vec;
+use alloc::{format, vec, vec::Vec};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum Class {
@@ -20,9 +20,15 @@ fn class(dialect: Dialect, text: &str) -> Class {
 }
 
 fn check(dialect: Dialect, cases: &[(&str, Class)]) {
-    for &(text, expected) in cases {
-        assert_eq!(class(dialect, text), expected, "{dialect:?} {text:?}");
-    }
+    let wrong: Vec<_> = cases
+        .iter()
+        .map(|&(text, expected)| (text, expected, class(dialect, text)))
+        .filter(|(_, expected, actual)| expected != actual)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{dialect:?} (text, expected, actual): {wrong:#?}"
+    );
 }
 
 #[test]
@@ -202,6 +208,344 @@ fn eventbridge_grammar() {
             // EventBridge years outside 1970-2199 are Invalid.
             ("0 0 ? * 2 1969/L", Invalid),
             ("0 12/L ? * 2 *", Unsupported),
+        ],
+    );
+}
+
+/// `shape` as one field of a valid expression, for every field of both
+/// guides. `~` in the shape stands for a number valid in that field.
+fn in_every_field(shape: &str) -> Vec<(Dialect, usize, String)> {
+    let quartz = ["0", "0", "0", "?", "1", "2", "2030"];
+    let mut out = Vec::new();
+    for (dialect, base) in [
+        (Dialect::Quartz, &quartz[..]),
+        (Dialect::EventBridge, &quartz[1..]),
+    ] {
+        for i in 0..base.len() {
+            // Fields counted from the end: 0 year, 1 weekday, 3 day.
+            let place = base.len() - 1 - i;
+            let mut fields = base.to_vec();
+            let field = shape.replace('~', if place == 0 { "2030" } else { "2" });
+            fields[i] = &field;
+            if place == 3 {
+                fields[i + 2] = "?";
+            }
+            out.push((dialect, place, fields.join(" ")));
+        }
+    }
+    out
+}
+
+/// Checks each of the shapes, separated by spaces, first and last in a
+/// list and, if `alone`, as the whole field. Lowercase letters never change
+/// a class other than `Ok`.
+fn check_shapes(shapes: &[&str], alone: bool, expected: impl Fn(Dialect, usize) -> Class) {
+    let mut wrong = Vec::new();
+    for shape in shapes.iter().flat_map(|group| group.split(' ')) {
+        let mut positions = vec![format!("{shape},~"), format!("~,{shape}")];
+        if alone {
+            positions.push(shape.to_string());
+        }
+        for (dialect, place, text) in positions.iter().flat_map(|p| in_every_field(p)) {
+            let expected = expected(dialect, place);
+            for text in [text.to_ascii_lowercase(), text] {
+                let actual = class(dialect, &text);
+                if actual != expected {
+                    wrong.push((dialect, text, expected, actual));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "(dialect, text, expected, actual): {wrong:#?}"
+    );
+}
+
+#[test]
+fn guide_shapes_invalid_in_every_field() {
+    check_shapes(
+        &[
+            // Runs that are not a number, name, long name or special token.
+            "XL LON L0 LL WL WW 0LL 1LW HW 1A MON1 MON1L",
+            // `*` joined to other text or as a range end.
+            "W* *L *XL *~ ~* ** *-~ *-W *-# ~-* L-* #-*",
+            // More than two ends without a special token or `#`.
+            "~-~-~ ~-~-~-~ ~-~-~/L",
+            // More than one `/`.
+            "~/2/2 ~/2/L ~/L/2 L/L/L #/#/# ~//",
+            // A missing value, range end or step.
+            "- / -~ ~- -L L- -# #- L-- ~--# /~ /L /# ~/ */ L/ #/ -L/2 ~-/#",
+            // Steps that are not a number, a special token or a `#` operand.
+            "~/XL ~/LL ~/WL */XL L/XL #/WL ~/* L/* #/* ~/JAN L/JAN #/MON",
+            "*/JANL */MONDAY ~/1-2 */L-1 L/1-2 #/1-2 ~/-L ~/L- ~/2#1-3",
+            // An Invalid operand beside an Unsupported one.
+            "XL-# #-XL XL-L L-XL ~-L-XL XL-#-~ ~-L-* XL/# XL/L CAL-# WW/#",
+            "FOO/2#2 LW*- L-W*",
+            // Empty items.
+            "~, ,~ ~,,L",
+        ],
+        true,
+        |_, _| Invalid,
+    );
+    // `?` is valid only as a whole day field.
+    check_shapes(&["? ~/? L-? #-?"], false, |_, _| Invalid);
+}
+
+#[test]
+fn guide_shapes_unsupported_in_every_list() {
+    check_shapes(
+        &[
+            // Special tokens, whatever number they hold.
+            "L W LW 2L 2W 0L 0W 99L 99W MONL SATW",
+            // Operands with `#` are not checked further.
+            "# #0 #99 2# 2#99 2#3#4 W#0 L#2 2L#2 XL#2 FOO# *# *#*",
+            // Ranges with such an end, of any length.
+            "L-~ ~-L L-W ~-# #-~ #-# *#-~ ~-L-~ ~-~-L ~-#-~ L-L-L-L",
+        ],
+        false,
+        |_, _| Unsupported,
+    );
+}
+
+#[test]
+fn guide_steps_beside_unsupported_operands() {
+    check_shapes(
+        &[
+            "~/L ~/W ~/2L ~/99W ~/MONL ~/# ~/2#2 ~/FOO# ~/*# */L */# ~-~/L ~-~/#",
+            // The step limit does not apply beside an Unsupported operand.
+            "L/~ L/0 L/99 L/9999 #/0 #/99 MONL/99 ~-L/99 ~-L-~/99 ~-#/99",
+            "L/L #/# L/# #/L",
+        ],
+        true,
+        |dialect, place| match (dialect, place) {
+            // EventBridge day of week accepts no step.
+            (Dialect::EventBridge, 1) => Invalid,
+            _ => Unsupported,
+        },
+    );
+}
+
+#[test]
+fn quartz_names_and_steps() {
+    check(
+        Dialect::Quartz,
+        &[
+            // A long name starts with a name of its own field.
+            ("0 0 0 ? * JULL", Invalid),
+            ("0 0 0 ? JULL 2", Unsupported),
+            ("0 0 0 ? JUL1 2", Invalid),
+            ("0 0 0 ? MONDAY 2", Invalid),
+            ("0 0 MONDAY ? * 2", Invalid),
+            ("0 0 0 ? JANUARY-L 2", Unsupported),
+            ("0 0 0 ? JANUARY-FOO 2", Invalid),
+            ("0 0 0 ? JAN-FEBRUARY-MAR 2", Invalid),
+            ("0 0 0 ? * MONDAYL", Unsupported),
+            ("0 0 0 ? * FOOL", Invalid),
+            ("0 0 0 ? * 1WL", Invalid),
+            ("0 0 0 ? * 8L", Invalid),
+            ("0 0 0 ? * MONW", Unsupported),
+            // Neither a name nor a long name is a step.
+            ("0 0 0 ? */JUL 2", Invalid),
+            ("0 0 0 ? * */JUL", Invalid),
+            ("0 0 0 ? * */MONL", Unsupported),
+            ("0 0 0 ? */JANL 2", Invalid),
+            // Mixed ends stay Invalid beside an Unsupported step.
+            ("0 0 0 ? 2-JAN/L 2", Invalid),
+            ("0 0 0 ? 2-JAN/# 2", Invalid),
+            ("0 0 0 ? JAN-2/2 2", Invalid),
+            // The limit applies after `*`, a number or a name.
+            ("0 0 0 ? 2/12 2", Ok),
+            ("0 0 0 ? 2/13 2", Invalid),
+            ("0 0 0 ? */13 2", Invalid),
+            ("0 0 0 ? JAN/12 2", Unsupported),
+            ("0 0 0 ? JAN/13 2", Invalid),
+            ("0 0 0 ? JAN/0 2", Unsupported),
+            ("0 0 0 ? JAN-MAR/13 2", Unsupported),
+            ("0 0 0 ? JANUARY/13 2", Unsupported),
+            ("0 0 0 ? 1-3/13 2", Ok),
+            ("0 0 0 ? * MONDAY/8", Unsupported),
+            ("0 0 0 ? * MON/8", Invalid),
+            // Year ranges must be ascending whatever the step.
+            ("0 0 0 ? * 2 2030-2020/0", Invalid),
+            ("0 0 0 ? * 2 2030-2020/2", Invalid),
+            ("0 0 0 ? * 2 2030-2020/#", Invalid),
+            ("0 0 0 ? * 2 2300-2020", Invalid),
+            ("0 0 0 ? * 2 2020-1969", Invalid),
+            (
+                "0 0 0 ? * 2 200000000000000000000-100000000000000000000",
+                Invalid,
+            ),
+            ("0 0 0 ? * 2 1960-02030", Unsupported),
+            ("0 0 0 ? * 2 1969/9999", Unsupported),
+            ("0 0 0 ? * 2 2020-2030/0", Unsupported),
+            ("0 0 0 ? * 2 2020/9999", Ok),
+        ],
+    );
+}
+
+#[test]
+fn nth_weekday_forms() {
+    // `n` and `k` of a whole day-of-week field, the same in both guides.
+    let cases = [
+        ("2#5", Ok),
+        ("MON#1", Ok),
+        ("02#01", Ok),
+        ("2#0", Invalid),
+        ("2#6", Invalid),
+        ("0#2", Invalid),
+        ("8#2", Invalid),
+        ("A#2", Invalid),
+        ("S#2", Invalid),
+        ("W6#3", Invalid),
+        ("XL#2", Invalid),
+        ("LL#2", Invalid),
+        ("1LW#2", Invalid),
+        ("3THU#3", Invalid),
+        ("71UU0#3", Invalid),
+        ("JAN#2", Invalid),
+        ("MONDAY#2", Unsupported),
+        ("MONDAY#6", Invalid),
+        ("MONDAYL#2", Unsupported),
+        ("MONDAYL#0", Invalid),
+        // A special token is not an `n`, so the field is a list.
+        ("W#0", Unsupported),
+        ("L#9", Unsupported),
+        ("LW#2", Unsupported),
+        ("0L#9", Unsupported),
+        ("MONL#9", Unsupported),
+        // Neither is anything but one run, nor `k` other than digits.
+        ("#2", Unsupported),
+        ("*#9", Unsupported),
+        ("2#", Unsupported),
+        ("2#X", Unsupported),
+        ("2#3#9", Unsupported),
+        ("1-2#9", Unsupported),
+        ("9-2#3", Invalid),
+        ("2#9,3", Unsupported),
+        ("2#1,8", Invalid),
+        ("2#1,", Invalid),
+        ("2#1/2/2", Invalid),
+    ];
+    for (field, expected) in cases {
+        check(
+            Dialect::Quartz,
+            &[(&format!("0 0 0 ? * {field}"), expected)],
+        );
+        check(
+            Dialect::EventBridge,
+            &[(&format!("0 0 ? * {field} *"), expected)],
+        );
+    }
+}
+
+#[test]
+fn eventbridge_names_and_steps() {
+    check(
+        Dialect::EventBridge,
+        &[
+            // Mixed ends and steps on names are defined here.
+            ("0 0 ? 1-MAR 2 *", Ok),
+            ("0 0 ? JAN/2 2 *", Ok),
+            ("0 0 ? JAN-JUN/2 2 *", Ok),
+            ("0 0 ? jan/2 2 *", Unsupported),
+            ("0 0 ? JAN/13 2 *", Unsupported),
+            ("0 0 ? JAN/0 2 *", Unsupported),
+            ("0 0 ? 13/0 2 *", Invalid),
+            ("0 0 ? 2-JAN/L 2 *", Unsupported),
+            ("0 0 ? JULL 2 *", Unsupported),
+            ("0 0 ? */JANL 2 *", Invalid),
+            ("0 0 ? */janl 2 *", Invalid),
+            // Every step in the day of week is Invalid.
+            ("0 0 ? * L/2 *", Invalid),
+            ("0 0 ? * MONDAY/2 *", Invalid),
+            ("0 0 ? * 2#1/2 *", Invalid),
+            ("0 0 ? * 2,#/# *", Invalid),
+            ("0 0 ? * mon/2 *", Invalid),
+            // Years outside 1970-2199 are Invalid beside anything.
+            ("0 0 ? * 2 1/1#1", Invalid),
+            ("0 0 ? * 2 2300-L", Invalid),
+            ("0 0 ? * 2 2030-2020/L", Unsupported),
+            ("0 0 ? * 2 2020/2200", Unsupported),
+            // `L-n` and `LW` are read only as the whole day of month.
+            ("0 0 L-2 * ? *", Unsupported),
+            ("0 0 1,L-99 * ? *", Invalid),
+            ("0 0 LW * ? *", Unsupported),
+            ("0 0 l * ? *", Unsupported),
+            ("0 0 lx * ? *", Invalid),
+        ],
+    );
+}
+
+/// Inputs on which an evaluator and a reader of docs/cron.md differed.
+#[test]
+fn guide_reported_inputs() {
+    check(
+        Dialect::Quartz,
+        &[
+            ("0 0 XL ? * 2", Invalid),
+            ("0 0 LON ? * 2", Invalid),
+            ("0 0 0 ? * JULL", Invalid),
+            ("0 0 0 ? * */XL", Invalid),
+            ("0 0 0 ? * */JUL", Invalid),
+            ("0 0 0 ? * MONDAYL#0", Invalid),
+            ("0 0 -# ? * 2", Invalid),
+            ("0 0 -L ? * 2", Invalid),
+            ("0 0 L/ ? * 2", Invalid),
+            ("0 0 /# ? * 2", Invalid),
+            ("0 0 FOO/2#2 ? * 2", Invalid),
+            ("0 0 0 ? L/* 2", Invalid),
+            ("0 0 0 ? L/JAN 2", Invalid),
+            ("0 0 0 ? 2-JAN/L 2", Invalid),
+            ("0 0 12 ? * 1 2030-2020/L", Invalid),
+            ("0 0 0 ? * MONDAY#6", Invalid),
+            ("0 0 0 ? L/0 2", Unsupported),
+            ("0 0 0 ? WL 2", Invalid),
+            ("0 0 0 ? WW 2", Invalid),
+            ("0 0 0 ? LL 2", Invalid),
+            ("0 0 0 ? * 0LL", Invalid),
+            ("0 0 0 1LW * ?", Invalid),
+            ("0 0 0 ? */JANL 2", Invalid),
+            ("0 0 0 ? */L-1 2", Invalid),
+            ("0 0 0 ? W* 2", Invalid),
+            ("0 0 0 ? *XL 2", Invalid),
+            ("0 0 0 ? *L 2", Invalid),
+            ("0 0 0 ? *-W 2", Invalid),
+            ("0 0 2-L-2 ? * 2", Unsupported),
+            ("0 0 2-2-2 ? * 2", Invalid),
+            ("0 0 2/2/L ? * 2", Invalid),
+            ("0 0 0 ? #0 2", Unsupported),
+            ("0 0 0 ? #99 2", Unsupported),
+            ("0 0 0 ? 2#99 2", Unsupported),
+            ("0 0 0 ? * S#2", Invalid),
+            ("0 0 0 ? * A#2", Invalid),
+            ("0 0 0 ? * W6#3", Invalid),
+            ("0 0 0 ? * XL#2", Invalid),
+            ("0 0 0 ? * W#0", Unsupported),
+            ("0 0 0 ? L/99 2", Unsupported),
+            ("0 0 0 ? * CAL-#", Invalid),
+            ("0 0 0 ? * WW/#", Invalid),
+            ("0 0 0 ? * #/WL", Invalid),
+            ("0 0 0 ? * 1/-L", Invalid),
+            ("0 30 1 LW*- * ?", Invalid),
+            ("0 30 L1 W * ?", Invalid),
+            ("0 30 1 HW * ?", Invalid),
+            ("5 0 12 ? * 3THU#3", Invalid),
+            ("0 30 1 aW * ?", Invalid),
+            ("L L L L0 4 ?", Invalid),
+            ("00   */7JUL #  ? * 1 71UU0#3", Invalid),
+        ],
+    );
+    check(
+        Dialect::EventBridge,
+        &[
+            ("0 0 ? * 2 1/1#1", Invalid),
+            ("0 0 ? L/99 2 *", Unsupported),
+            ("0 0 ? * 2 L/1", Unsupported),
+            ("0 0 ? * L/2 *", Invalid),
+            ("0 0 ? * MONDAY/2 *", Invalid),
+            ("0 0 ? * 2#1/2 *", Invalid),
+            ("0 0 3-L-8/15 * ? *", Unsupported),
         ],
     );
 }
@@ -1030,4 +1374,29 @@ fn temporal_conjoins_the_day_fields_where_vixie_does_not() {
         items(&cron, &zone, None, "20251102T000000Z", "20251103T000000Z"),
         ["20251102T053000Z", "20251102T063000Z", "20251102T073000Z"]
     );
+}
+
+#[test]
+fn question_mark_in_a_hash_operand_is_not_checked() {
+    for (item, want) in [
+        ("?#", Unsupported),
+        ("#?", Unsupported),
+        ("?#2", Unsupported),
+        ("2/?#", Unsupported),
+        ("1-?#", Unsupported),
+        ("?#,2", Unsupported),
+        // The rest of the item is still checked.
+        ("?-#", Invalid),
+        ("?/#", Invalid),
+        ("#/?", Invalid),
+        ("?#,?", Invalid),
+        ("?", Invalid),
+        ("2?", Invalid),
+    ] {
+        let hour = format!("0 0 {item} ? * 2");
+        let month = format!("0 0 0 ? {item} 2");
+        check(Dialect::Quartz, &[(&hour, want), (&month, want)]);
+        let hour = format!("0 {item} ? * 2 *");
+        check(Dialect::EventBridge, &[(&hour, want)]);
+    }
 }

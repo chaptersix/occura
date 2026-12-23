@@ -184,7 +184,8 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
 * A range `a-b` with `a > b` wraps: it denotes `a`, `a+1`, … taken
   modulo 60, 60, 24, 31, 12 or 7 for the six fields, mapping 0 to the
   maximum in fields that start at 1, through `b`. A step on a wrapping
-  range is `Unsupported`. Year ranges must be ascending.
+  range is `Unsupported`. Year ranges must be ascending. A descending one is
+  `Invalid`, even when an end is outside 1970–2199.
 * Ranges must use two numbers or two names. Mixed endpoints are
   `Invalid`. A step on a name or named range is `Unsupported`. Both
   Quartz 2.3.2 and main silently ignore the step, reading `JAN/2` as
@@ -229,8 +230,8 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
   is `Invalid`, unless one of its ends is a special token or contains `#`,
   when it is `Unsupported`.
 * Outside a whole-field `n#k`, an operand that contains `#` (the text between
-  `,`, `/` and `-`) is `Unsupported` and its text is not checked further. The
-  other operands of the item are still checked.
+  `,`, `/` and `-`) is `Unsupported` and its text is not checked further, even
+  if it contains `?`. The other operands of the item are still checked.
 * A day-of-week field is read as `n#k` when `k` is digits and `n` is one run
   of letters and digits other than a special token. `n` is then classified
   as it would be alone in a list, and `k` outside 1–5 is `Invalid`.
