@@ -108,7 +108,9 @@ fn every_status_from_text() {
         assert_eq!(got, want, "{input:?}");
         seen.insert(got.code());
     }
-    let all: BTreeSet<_> = Status::ALL.iter().map(|s| s.code()).collect();
+    // A single schedule is always attempted.
+    let all = Status::ALL.iter().filter(|s| **s != Status::NotAttempted);
+    let all: BTreeSet<_> = all.map(|s| s.code()).collect();
     assert_eq!(seen, all);
 }
 
@@ -223,6 +225,12 @@ fn query_arguments() {
     assert_eq!(code(handle.between(0, day, 65_536, EFFORT)), Status::Ok);
     assert_eq!(
         code(handle.between(0, day, 65_537, EFFORT)),
+        Status::InputLimit
+    );
+    assert_eq!(code(handle.resume(0, day, 0, 0, EFFORT)), Status::Invalid);
+    assert_eq!(code(handle.resume(0, day, 0, 65_536, EFFORT)), Status::Ok);
+    assert_eq!(
+        code(handle.resume(0, day, 0, 65_537, EFFORT)),
         Status::InputLimit
     );
     assert_eq!(code(handle.resume(0, day, day, 1, EFFORT)), Status::Invalid);
