@@ -23,14 +23,15 @@ updates the stable Rust toolchain through rustup when it first installs it.
 
 | Task | What it runs |
 |---|---|
-| `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests and packaging |
+| `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
-| `mise run no-std` | Builds for WebAssembly and Armv6-M |
+| `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
 | `mise run verify` | All of the above, which is what CI runs |
+| `mise run host` | The tests of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
@@ -112,6 +113,18 @@ first UTC day against domain enumeration, including duplicates, padded
 digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
+
+## Host API
+
+[The host crate's tests](../host/tests) run the README and
+`Schedule::compile_in` examples through [the host API](host.md) and through
+the API of the format. They also produce every status code from text, compare
+all cron dialects and named policies with `Cron`, and check that an effort
+limit above one that suffices gives the same answer. Unit tests compare the
+code tables with `docs/host.md` and read the engine's source to find an
+`Error` or `Reason` variant without a number. To add a reason, append it to
+the list in [status.rs](../host/src/status.rs) and to the document with the
+next free number, wherever it stands in the engine's enum.
 
 ## Fuzzing
 
