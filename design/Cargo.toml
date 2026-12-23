@@ -97,6 +97,10 @@ path = "temporal_memory.rs"
 name = "limits"
 path = "limits.rs"
 
+[[test]]
+name = "collector_diff"
+path = "collector_diff.rs"
+
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]
 inherits = "release"
