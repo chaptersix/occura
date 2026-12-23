@@ -739,6 +739,18 @@ fn quartz_wrapping_and_steps() {
         next_at(q, "0 0 0 ? * FRI-MON", "20250101T000000Z"),
         "20250103T000000Z"
     );
+    // A wrapping range selects the values of its list and nothing else.
+    for (range, list) in [
+        ("0 0 0 30-2 * ?", "0 0 0 1,2,30,31 * ?"),
+        ("0 0 0 ? 11-2 *", "0 0 0 ? 1,2,11,12 *"),
+        ("0 0 0 ? * 6-2", "0 0 0 ? * 1,2,6,7"),
+    ] {
+        assert_eq!(
+            Cron::parse(q, range).unwrap(),
+            Cron::parse(q, list).unwrap(),
+            "{range}"
+        );
+    }
 }
 
 #[test]
