@@ -1,4 +1,6 @@
 #![cfg(feature = "recurrence")]
+#[macro_use]
+mod support;
 use occura::recurrence::*;
 fn t(s: &str) -> Instant {
     s.parse().unwrap()
@@ -214,7 +216,7 @@ fn dense_product_and_limits() {
     let dec = t("20241231T235959Z");
     assert_eq!(p.next(jan, 2), Ok(Next::At(dec)));
     assert_eq!(p.next(dec, 3), Ok(Next::At(t("20250101T000000Z"))));
-    assert_eq!(p.next(jan, 1), Err(Error::BudgetExceeded));
+    assert_kept!(p.next(jan, 1), p.next(jan, usize::MAX));
 }
 #[test]
 fn hourly_overlap_is_sorted_before_paging() {
@@ -399,15 +401,13 @@ fn mid_period_cutoff_preserves_negative_positions_and_lookahead() {
         }
     );
     assert_eq!(plan.next(first, 2), Ok(Next::At(noon)));
-    assert_eq!(
-        plan.resume(window.clone(), first, limits),
-        Err(Error::BudgetExceeded)
-    );
+    let short = plan.resume(window.clone(), first, limits);
     let resumed = plan
         .resume(window.clone(), first, Limits { work: 3, ..limits })
         .unwrap();
     assert_eq!(resumed.items, [noon]);
     assert_eq!(resumed.more, Some(noon));
+    assert_kept!(short, Ok(resumed));
     assert_eq!(
         plan.resume(window, noon, Limits { work: 3, ..limits })
             .unwrap(),

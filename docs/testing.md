@@ -90,7 +90,17 @@ that list. A second property compares cursor pages, instant pages and one
 large page for bundled zones, seven frequencies and explicit dates, with
 each cursor saved and restored. Both default to a few hundred cases. Set
 PROPTEST_CASES for more. [Hand-written cases](../tests/cursor.rs) cover each
-kind of mismatch, damaged and forged text and exact work per page.
+kind of mismatch, damaged and forged text and a bound on the work per page.
+
+[work_tests.rs](../src/recurrence/work_tests.rs) checks the
+[two promises about work](engine.md#what-work-promises) for every query form
+over a table of rules, bounds, explicit dates, cursors, zones and policies.
+The test build counts a unit where the search performs the step and not where
+it charges for it, so a missing charge fails. Elsewhere, a test that knows a
+sufficient budget asserts the answer from there on, and below it either that
+answer or `BudgetExceeded`. Do not assert `BudgetExceeded` one unit below a
+known cost unless the unit's definition implies it, as for a UTC page of n
+instants with n − 1 units.
 
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f

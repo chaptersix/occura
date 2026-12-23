@@ -89,7 +89,9 @@ least included instant above the cursor that no exclusion matches. Each
 member query receives the set's remaining budget, and the set charges one
 unit per member query. For a flat set, a budget of w allows up to w member
 queries and at most w(w−1)/2 units inside members. Nested sets apply the
-same rule at each level. Bounded queries ask each member for its first instant
+same rule at each level. The [two promises about
+work](engine.md#what-work-promises) thus hold for each member query, while the
+total for a set can exceed w. Bounded queries ask each member for its first instant
 in the remaining half-open window, including during exclusion retries.
 Use `resume` with the original window and the cursor from `Page::more`. A set
 has no `first_page` or `next_page`; those belong to `Plan`.

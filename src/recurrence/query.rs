@@ -23,7 +23,14 @@ mod transition_tests;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
+    /// The most units of effort one call may use. A unit is one explicit date
+    /// read, one period of the rule evaluated with its first label, one
+    /// further label in it, or one step in elapsed time. If that is not
+    /// enough, the call returns [`Error::BudgetExceeded`]. A larger budget
+    /// never loses or changes an answer. The least budget that suffices is
+    /// not specified and can change in any version.
     pub work: usize,
+    /// The most instants in a page, from 1 through 65,536.
     pub items: usize,
 }
 impl Default for Limits {
@@ -239,28 +246,27 @@ impl Plan {
                 let quota = rule.count.map(i64::from);
                 let shortcut = zone.neighborhood(lo).and_then(|n| match n {
                     Neighborhood::Stable(offset) => match quota {
-                        None => grid
-                            .dense_next(seed, lo, offset)
-                            .map(|(t, n)| (Reply::At(t), n)),
+                        None => grid.dense_next(seed, lo, offset).map(Reply::At),
                         // No historical gap or fold can error or skip a slot.
                         Some(n) if self.policy == PRE_TRANSITION => grid
                             .counted_next(seed, lo, offset, n)
-                            .map(|(t, n)| (t.map_or(Reply::Exhausted, Reply::At), n)),
+                            .map(|t| t.map_or(Reply::Exhausted, Reply::At)),
                         _ => None,
                     },
                     Neighborhood::Change(shift) => {
                         grid.lattice(seed)?.successor(lo, shift, self.policy, quota)
                     }
                 });
-                if let Some((reply, cost)) = shortcut {
-                    return if work < cost {
-                        Err(Error::BudgetExceeded)
-                    } else {
-                        match reply {
-                            Reply::At(t) => Ok(Next::At(Instant(t))),
-                            Reply::Exhausted => Ok(Next::Exhausted),
-                            Reply::Fail(e) => Err(e),
-                        }
+                if let Some(reply) = shortcut {
+                    // Computing one period and its label is one unit.
+                    if work == 0 {
+                        return Err(Error::BudgetExceeded);
+                    }
+                    effort::spend();
+                    return match reply {
+                        Reply::At(t) => Ok(Next::At(Instant(t))),
+                        Reply::Exhausted => Ok(Next::Exhausted),
+                        Reply::Fail(e) => Err(e),
                     };
                 }
             }
@@ -289,17 +295,13 @@ impl Plan {
     /// Continue a window strictly after `last`, the cursor from [`Page::more`].
     /// Use the same window and a plan with the same [`Plan::snapshot`].
     ///
-    /// A rule with COUNT is generally counted from DTSTART again, so each call
-    /// charges the prefix before the cursor to `limits.work`, even where the
-    /// engine skips the scan. Reading such a series in pages costs roughly the
-    /// number of pages times the prefix. To avoid this, page with
+    /// A rule with COUNT is counted from DTSTART again. Where the engine cannot
+    /// skip the prefix before the cursor by arithmetic, each call spends
+    /// `limits.work` on it, and reading such a series in pages costs roughly
+    /// the number of pages times the prefix. To avoid this, page with
     /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
     /// in elapsed time. Otherwise prefer large pages, with a work limit that
     /// covers the history before the last page.
-    ///
-    /// The exceptions are a UTC rule from SECONDLY through WEEKLY and a rule
-    /// in elapsed time, both without BY selectors. Their rank is computed
-    /// directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,
@@ -355,12 +357,14 @@ impl Plan {
         if lo >= hi {
             return Ok(out);
         }
-        let mut charge = |units| {
-            work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
+        // Every charge directly precedes the step it pays for.
+        let mut charge = || {
+            work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
             Ok::<(), Error>(())
         };
         for &t in self.extra.range(lo..hi).take(cap) {
-            charge(1)?;
+            charge()?;
+            effort::spend();
             out.insert(t, cap);
         }
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
@@ -380,7 +384,8 @@ impl Plan {
             };
             let mut used = if plain { index } else { 0 };
             while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
-                charge(1)?;
+                charge()?;
+                effort::spend();
                 let t = steps.at(index);
                 index += 1;
                 if plain || steps.admits(rule, t)? {
@@ -426,38 +431,37 @@ impl Plan {
             (index, used) = restart;
         } else if let Some(mask) = cycle {
             // Only skip whole cycles strictly before the searched period.
-            // Leave the COUNT-ending cycle for the normal debit guards.
+            // Leave the COUNT-ending cycle for the loop.
             let hits = i64::from(mask.count_ones());
             let cycles = (grid.seek(lo + min) / 7).min((limit - 1) / hits);
             index = cycles * 7;
             used = cycles * hits;
-            charge(usize::try_from(index).map_err(|_| Error::BudgetExceeded)?)?;
         }
-        let uniform = counted && !ranked && cycle.is_none() && rule.uniform(date(seed / DAY));
+        let mut uniform = counted && !ranked && cycle.is_none() && rule.uniform(date(seed / DAY));
         let cutoff = |out: &Retained| out.cutoff(cap, stop);
         'periods: loop {
             // The first period is clipped by DTSTART. Later periods that
-            // end before the window repeat one debit and one COUNT step.
-            // Leave the COUNT-ending period for the normal guards.
-            let ahead = grid.seek(lo + min) - 1;
-            if uniform && index == 1 && ahead > 0 && used < limit {
-                let each = match (anchor, grid.period(1)) {
-                    (Some(a), Some(p)) => rule.product(seed, a, p).map_or(0, |p| p.len() as i64),
-                    _ => 1,
-                };
-                let skipped = if each == 0 {
-                    ahead
-                } else {
-                    ahead.min((limit - used - 1) / each)
-                };
-                let debit = skipped.checked_mul(each.max(1));
-                charge(
-                    debit
-                        .and_then(|n| usize::try_from(n).ok())
-                        .ok_or(Error::BudgetExceeded)?,
-                )?;
-                index += skipped;
-                used += skipped * each;
+            // end before the window all spend the same COUNT.
+            // Leave the COUNT-ending period for the loop.
+            if uniform && index > 0 {
+                uniform = false;
+                let ahead = grid.seek(lo + min) - index;
+                if ahead > 0 && used < limit {
+                    let each = match (anchor, grid.period(index)) {
+                        (Some(a), Some(p)) => {
+                            charge()?;
+                            rule.product(seed, a, p).map_or(0, |p| p.len() as i64)
+                        }
+                        _ => 1,
+                    };
+                    let skipped = if each == 0 {
+                        ahead
+                    } else {
+                        ahead.min((limit - used - 1) / each)
+                    };
+                    index += skipped;
+                    used += skipped * each;
+                }
             }
             let Some(period) = grid.period(index) else {
                 break;
@@ -467,8 +471,9 @@ impl Plan {
                 break;
             }
             index += 1;
-            charge(1)?;
+            charge()?;
             if cycle.is_some_and(|mask| mask & (1 << ((index - 1) % 7)) == 0) {
+                effort::spend();
                 continue;
             }
             let (single, product) = match anchor {
@@ -484,7 +489,8 @@ impl Plan {
                     break 'periods;
                 }
                 if i > 0 {
-                    charge(1)?
+                    charge()?;
+                    effort::spend();
                 }
                 if local < seed {
                     continue;
@@ -504,6 +510,33 @@ impl Plan {
         Ok(out)
     }
 }
+
+/// Units of work done, counted where the work happens and not where it is
+/// charged, so that tests can compare the two.
+pub(super) mod effort {
+    #[cfg(not(test))]
+    pub fn spend() {}
+    #[cfg(test)]
+    pub use counted::{measure, spend};
+    #[cfg(test)]
+    mod counted {
+        extern crate std;
+        use core::cell::Cell;
+        std::thread_local!(static SPENT: Cell<usize> = const { Cell::new(0) });
+        pub fn spend() {
+            SPENT.with(|n| n.set(n.get() + 1));
+        }
+        pub fn measure<T>(call: impl FnOnce() -> T) -> (T, usize) {
+            SPENT.with(|n| n.set(0));
+            let out = call();
+            (out, SPENT.with(Cell::get))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "work_tests.rs"]
+mod work_tests;
 
 #[cfg(all(kani, occura_partition, not(feature = "iana")))]
 mod contracts {

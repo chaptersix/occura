@@ -80,8 +80,8 @@ const LONGEST: usize = 256;
 /// [`Plan::first_page`] and [`Plan::next_page`].
 ///
 /// Besides the last returned instant it holds a restart period and the COUNT
-/// used before that period. The next page of a counted rule is evaluated and
-/// charged from there instead of from DTSTART.
+/// used before that period. The next page of a counted rule is evaluated from
+/// there instead of from DTSTART.
 ///
 /// # Binding
 ///
@@ -344,12 +344,12 @@ impl Plan {
     /// policy and window.
     ///
     /// The items are those of [`Plan::resume`] after [`Cursor::last`]. A rule
-    /// with COUNT is charged from the restart period, which is about the
+    /// with COUNT is searched from the restart period, which is about the
     /// period of the last item, or up to two days earlier in an IANA zone.
-    /// The work never exceeds that of [`Plan::resume`]. Uncounted rules,
-    /// schedules without a rule and rules in
-    /// [elapsed time](super::SubDaily::Elapsed) cost the same in both. With
-    /// BY parts and COUNT, the latter are counted from DTSTART every time.
+    /// Uncounted rules, schedules without a rule and rules in
+    /// [elapsed time](super::SubDaily::Elapsed) are searched as in
+    /// [`Plan::resume`]. With BY parts and COUNT, the latter are counted from
+    /// DTSTART every time.
     ///
     /// # Errors
     ///

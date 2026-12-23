@@ -37,6 +37,13 @@ which a query returns `BudgetExceeded`.
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.
+- `work` is an upper bound only. A query on a plan never does more than `work`
+  units of effort, and an answer under one budget is the answer under any
+  larger one. The least budget that suffices is no longer specified. Queries
+  that skip a prefix by arithmetic no longer charge for it, so counted rules
+  and plain rules in an IANA zone answer for far less. A counted rule whose
+  second period is evaluated only to size a skip is charged one unit for it,
+  which it was not before (#9).
 
 ### API changes to the unreleased recurrence module
 

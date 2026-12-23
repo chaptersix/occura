@@ -36,6 +36,7 @@ source = [
   "src/recurrence/rule_api.rs",
   "src/recurrence/transition.rs",
   "src/recurrence/transition_tests.rs",
+  "src/recurrence/work_tests.rs",
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
 model = ["design/enumeration.rs", "design/projection.rs"]
