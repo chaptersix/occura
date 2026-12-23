@@ -58,6 +58,9 @@ path = "performance.rs"
 harness = false
 
 [features]
+# zone_data compiles the engine's zone.rs, whose adapter has this condition.
+default = ["iana"]
+iana = []
 allocation-counts = []
 
 [[bench]]
@@ -96,6 +99,14 @@ path = "temporal_memory.rs"
 [[test]]
 name = "limits"
 path = "limits.rs"
+
+[[test]]
+name = "zone_data"
+path = "zone_data.rs"
+
+# zone_data compiles engine sources that carry the Kani conditions.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)'] }
 
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]

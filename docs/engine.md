@@ -100,7 +100,8 @@ With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
 system zone files. It covers years 0001–9999, like caller tables, although
-Jiff timestamps end earlier.
+Jiff timestamps end earlier. In America/Nuuk the hour from 23:00 on
+2023-10-28 is [wrongly read as repeated](verification.md#zone-provider-contract).
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
