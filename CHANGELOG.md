@@ -34,6 +34,12 @@ which a query returns `BudgetExceeded`.
 - Quartz and EventBridge cron report an out-of-range or malformed operand
   beside an `L`, `W` or multi-ended special form as `Invalid`. They used to
   report `Unsupported`.
+- Quartz and EventBridge cron classify more refused inputs by the new rules in
+  [the profile](docs/cron.md#dialectquartz). Words that only contain `L` or
+  `W`, such as `XL` or `0LL`, and steps such as `*/JUL` are `Invalid` instead
+  of `Unsupported`, and so is a descending Quartz year range with an end
+  outside 1970-2199. `2-L-2`, `?#` and weekday `W#0` are `Unsupported`
+  instead of `Invalid`. No accepted input changes (#29).
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.
