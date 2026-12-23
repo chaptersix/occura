@@ -474,7 +474,7 @@ using these as a baseline.
 | `0 9 * * mon-fri`, a calendar and an exclusion that removes the first candidate | 1.70 µs | 2.33 µs | 0 | |
 | `matches` on a New York occurrence | 260 ns | 275 ns | 0 | 264 ns |
 | `CronString::parse` with a prefix and a comment | 229 ns | 257 ns | 1 | |
-| `compile_in` with a prefix | 42 ns | 57 ns | 0 | 39 ns |
+| `compile_in` with a prefix | 42 ns | 57 ns | 0, now 2 | 39 ns |
 
 A cron string is searched by the same field search as a calendar, so the
 minutely, daily, `@every` and `matches` rows cost what the calendar and
@@ -484,3 +484,8 @@ each day of the distance. The mixed row makes the cron and calendar
 queries, an exclusion test that removes the first candidate, and the
 queries again. Parsing makes one allocation of 51 bytes, the copy of the
 text, against three for `cron_parse_vixie`.
+
+The timings and both files predate plans that own their data. `compile_in`
+then stored references. It now copies the fields, in two allocations of 440
+bytes that keep 88. The queries still allocate nothing. The `compile_in`
+timings have not been recorded again.

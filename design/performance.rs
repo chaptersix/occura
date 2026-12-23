@@ -101,7 +101,6 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_cron_next_every"
                 | "temporal_cron_next_mixed"
                 | "temporal_cron_matches_ny"
-                | "temporal_cron_compile"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -665,8 +664,8 @@ fn temporal(zone: &IanaZone) {
     assert_eq!(parsed.comment(), "weekdays");
     bench("temporal_cron_parse", parse);
 
-    // Compiling checks the zone name against the prefix and stores
-    // references.
+    // Compiling checks the zone name against the prefix and copies the
+    // fields.
     let compile = || black_box(&nine).compile_in(black_box(zone.as_zone()), None);
     assert_eq!(
         compile().unwrap().next(tick("20500101T090000Z"), 100_000),
