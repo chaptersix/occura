@@ -46,12 +46,12 @@ fn every(period: u64, phase: u64) -> Spec {
         .interval(Interval::new(period, phase).unwrap())
         .unwrap()
 }
-fn items(plan: &SpecPlan<'_>, from: &str, to: &str) -> Vec<String> {
+fn items(plan: &SpecPlan, from: &str, to: &str) -> Vec<String> {
     let page = plan.between(at(from)..at(to), Limits::default()).unwrap();
     assert_eq!(page.more, None);
     page.items.iter().map(ToString::to_string).collect()
 }
-fn fixed(offset: i32) -> Zone<'static> {
+fn fixed(offset: i32) -> Zone {
     Zone::new("fixed", "1", offset, &[]).unwrap()
 }
 /// The values that one range selects in a field, observed through labels.
@@ -613,6 +613,97 @@ fn exclusion_retries_are_bounded_by_work() {
     }
 }
 
+/// The first `items` instants `n × every + phase` in `[from, to)` over all
+/// the intervals, without those that `skip` removes, and whether more follow.
+fn union_by_definition(
+    members: &[(u64, u64)],
+    (from, to): (i64, i64),
+    skip: impl Fn(i64) -> bool,
+    items: usize,
+) -> (Vec<Instant>, bool) {
+    let mut all = alloc::collections::BTreeSet::new();
+    for &(every, phase) in members {
+        let (every, phase) = (every as i64, phase as i64);
+        // Whole periods from one below the window to one above it.
+        for n in from / every - 2..=to / every + 2 {
+            let t = n * every + phase;
+            if from <= t && t < to && !skip(t) {
+                all.insert(t);
+            }
+        }
+    }
+    let more = all.len() > items;
+    (all.into_iter().take(items).map(unix).collect(), more)
+}
+
+#[test]
+fn pages_are_the_union_of_overlapping_intervals() {
+    let sets: [Vec<(u64, u64)>; 7] = [
+        vec![(1, 0); 40],
+        // Repeats, multiples and phases that share some instants.
+        vec![(6, 1), (4, 3), (12, 7), (6, 1), (2, 1), (3, 0), (9, 5)],
+        (0..60).map(|i| (60, i)).collect(),
+        (2..80).map(|e| (e, 0)).collect(),
+        (2..80).map(|e| (e, e - 1)).collect(),
+        (1..300).map(|i| (7 + i * i % 90, i % 7)).collect(),
+        // Most of these have no member in a short window.
+        (1..200).map(|i| (i * 997, i * 31)).collect(),
+    ];
+    // Seconds 0 to 19 of every minute.
+    let third = hourly()
+        .with(Field::Minute, &[Range::span(0, 59)])
+        .unwrap()
+        .with(Field::Second, &[Range::span(0, 19)])
+        .unwrap();
+    for members in &sets {
+        let plain = members.iter().fold(Spec::new(), |spec, &(e, p)| {
+            spec.interval(Interval::new(e, p).unwrap()).unwrap()
+        });
+        // A start before 1970 reaches negative Unix seconds.
+        let plain = plain.starting(unix(-5_000));
+        let less = plain.clone().exclude(third.clone()).unwrap();
+        for (spec, excluded) in [(&plain, false), (&less, true)] {
+            let plan = spec.compile().unwrap();
+            let skip = |t: i64| excluded && t.rem_euclid(60) < 20;
+            for (from, to) in [(0, 1), (-1_300, 700), (1_735_689_601, 1_735_692_000)] {
+                for items in [1, 2, 59, 5_000] {
+                    let limits = Limits {
+                        items,
+                        work: 1_000_000,
+                    };
+                    let (expected, more) = union_by_definition(members, (from, to), skip, items);
+                    let page = plan.between(unix(from)..unix(to), limits).unwrap();
+                    assert_eq!(page.items, expected, "{members:?} {from}..{to} {items}");
+                    let cursor = expected.last().copied().filter(|_| more);
+                    assert_eq!(page.more, cursor, "{members:?} {from}..{to} {items}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_charges_each_interval_once_per_round() {
+    // 65,536 is the most hits a round takes from one interval, so a full
+    // page and the look beyond it take a second round.
+    let window = unix(0)..unix(1 << 30);
+    let spec = every(1, 0).interval(Interval::new(1, 0).unwrap()).unwrap();
+    let plan = spec.compile().unwrap();
+    for (items, least) in [(1, 2), (65_535, 2), (65_536, 4)] {
+        let page = |work| plan.between(window.clone(), Limits { items, work });
+        assert_eq!(page(least - 1), Err(Error::BudgetExceeded));
+        assert_eq!(page(least).unwrap().items.len(), items);
+    }
+    // Here the two intervals fill the page in one round.
+    let spec = every(2, 0).interval(Interval::new(2, 1).unwrap()).unwrap();
+    let plan = spec.compile().unwrap();
+    let limits = Limits {
+        items: 65_536,
+        work: 2,
+    };
+    assert_eq!(plan.between(window, limits).unwrap().items.len(), 65_536);
+}
+
 #[test]
 fn empty_and_exhausted() {
     let spec = Spec::new().exclude(hourly()).unwrap();
@@ -684,7 +775,7 @@ fn labels_match_literally_across_changes() {
     let changes = half_hour_changes();
     let zone = Zone::new("half", "1", HALF_HOUR[1], &changes).unwrap();
     let spec = only(clock(1, 45));
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     // 6 January has two 01:45 readings.
     assert_eq!(
         items(&plan, "20250104T120000Z", "20250107T000000Z"),
@@ -701,7 +792,7 @@ fn labels_match_literally_across_changes() {
     );
     // 16 January has no 02:15 reading.
     let spec = only(clock(2, 15));
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         plan.next(at("20250114T161500Z"), WORK),
         hit("20250116T154500Z")
@@ -720,7 +811,7 @@ fn the_policy_applies_to_exclusions() {
     let zone = Zone::new("half", "1", HALF_HOUR[1], &changes).unwrap();
     let spec = every(900, 0).exclude(clock(1, 45)).unwrap();
     let window = ("20250105T150000Z", "20250105T160000Z");
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         items(&plan, window.0, window.1),
         ["20250105T150000Z", "20250105T153000Z"]
@@ -1198,7 +1289,7 @@ fn the_zone_prefix_names_the_zone_of_the_spec() {
     // The spec needs that zone, by name.
     assert_eq!(spec.compile().err(), Some(Error::MissingZone));
     let zone = Zone::new("Europe/London", "1", 3_600, &[]).unwrap();
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         plan.next(at("20250601T073000Z"), WORK),
         hit("20250601T080000Z")
@@ -1208,7 +1299,7 @@ fn the_zone_prefix_names_the_zone_of_the_spec() {
     assert_eq!(spec.compile_in(other, None).err(), conflict);
     // The zone applies to every member, including structured calendars.
     let spec = crons(&[london]).calendar(clock(12, 0)).unwrap();
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         items(&plan, "20250601T000000Z", "20250602T000000Z"),
         ["20250601T080000Z", "20250601T110000Z"]
@@ -1248,9 +1339,9 @@ fn cron_strings_resolve_labels_like_calendars() {
     let calendar = only(clock(1, 45));
     let window = (changes[0].at.0 - 3 * DAY, changes[1].at.0 + 3 * DAY);
     for policy in [None, Some(PRE_TRANSITION)] {
-        let from_text = spec.compile_in(zone, policy).unwrap();
-        let from_ranges = calendar.compile_in(zone, policy).unwrap();
-        let page = |plan: &SpecPlan<'_>| {
+        let from_text = spec.compile_in(zone.clone(), policy).unwrap();
+        let from_ranges = calendar.compile_in(zone.clone(), policy).unwrap();
+        let page = |plan: &SpecPlan| {
             plan.between(Instant(window.0)..Instant(window.1), Limits::default())
                 .unwrap()
                 .items

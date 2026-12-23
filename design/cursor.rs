@@ -127,7 +127,7 @@ proptest! {
 }
 
 /// Walk one window with both cursors. Every step must agree, errors included.
-fn walk(plan: &Plan<'_>, window: Range<Instant>, limits: Limits, context: &str) -> Vec<Instant> {
+fn walk(plan: &Plan, window: Range<Instant>, limits: Limits, context: &str) -> Vec<Instant> {
     let mut seen = Vec::new();
     let mut old = plan.between(window.clone(), limits);
     let mut new = plan.first_page(window.clone(), limits);

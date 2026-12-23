@@ -56,7 +56,7 @@ fn check(r: Rule, seed: NaiveDateTime, end: NaiveDateTime, text: &str) {
 }
 
 fn compare(
-    plan: &occura::recurrence::Plan<'_>,
+    plan: &occura::recurrence::Plan,
     window: std::ops::Range<Instant>,
     expected: &[Instant],
     source: &str,
@@ -286,7 +286,7 @@ fn daily_transitions_all_local_bases() {
                         let schedule = Schedule::parse(&source).unwrap();
                         let plan = schedule
                             .compile_in(
-                                zone,
+                                zone.clone(),
                                 Policy {
                                     gap: g,
                                     overlap: f,
@@ -339,7 +339,7 @@ fn explicit_dates_reject_missing_and_repeated_times() {
             let schedule = Schedule::parse(&source).unwrap();
             let err = schedule
                 .compile_in(
-                    zone,
+                    zone.clone(),
                     Policy {
                         gap: G::Error,
                         overlap: Overlap::Error,
@@ -558,7 +558,7 @@ fn date_projects_only_calendar_fields() {
         let fragment = format!("RRULE:{clocks};COUNT=7;FREQ=DAILY\nDTSTART;VALUE=DATE:20240226");
         let s = Schedule::parse(&fragment).unwrap();
         compare(
-            &s.compile_in(zone, PRE_TRANSITION).unwrap(),
+            &s.compile_in(zone.clone(), PRE_TRANSITION).unwrap(),
             utc(start)..utc(end),
             &expected,
             &fragment,
@@ -719,10 +719,9 @@ fn preview_matches_segment_inversion_and_explicit_dates() {
             } else {
                 LocalMapping::Overlap(change)
             };
-            for zone in [table, iana.as_zone()] {
+            for zone in [table.clone(), iana.as_zone()] {
                 let p = zone.preview(text.parse().unwrap()).unwrap();
                 assert_eq!(p.mapping(), mapping, "{name} {text}");
-                assert_eq!(p.zone().version(), zone.version());
                 for (gap, g) in [
                     (Gap::Skip, G::Skip),
                     (Gap::Forward, G::ShiftForward),
@@ -775,7 +774,7 @@ fn preview_matches_segment_inversion_and_explicit_dates() {
                             .map_err(Clone::clone);
                         assert_eq!(actual, expected, "{name} {text} {policy:?}");
                         let queried = schedule
-                            .compile_in(zone, policy)
+                            .compile_in(zone.clone(), policy)
                             .and_then(|plan| {
                                 plan.between(
                                     instant(at - 172800)..instant(at + 172800),

@@ -54,12 +54,10 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
         let (a, b, l) = memory::snapshot();
         let value = black_box(f());
         let (end, bytes, live) = memory::snapshot();
-        if name == "parse_daily" {
-            let state = std::mem::size_of::<Schedule>()
-                + std::mem::size_of::<occura::recurrence::Plan>()
-                + live
-                - l;
-            assert!(state < 512, "simple schedule and plan use {state} bytes");
+        if name == "compile_daily" {
+            // A plan owns its schedule, so it is all the state a query needs.
+            let state = std::mem::size_of_val(&value) + live - l;
+            assert!(state < 512, "simple plan uses {state} bytes");
         }
         if matches!(
             name,
@@ -97,7 +95,6 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_next_excluded"
                 | "temporal_next_sparse_feb29"
                 | "temporal_matches_ny"
-                | "temporal_compile"
                 | "temporal_cron_next_utc_minutely"
                 | "temporal_cron_next_ny_daily"
                 | "temporal_cron_next_friday_13"
@@ -449,9 +446,9 @@ fn main() {
     temporal(&zone);
 }
 
-/// Temporal spec queries. `between` allocates its page and parsing a cron
-/// string copies its text. Every other row is asserted to be
-/// allocation-free.
+/// Temporal spec queries. `between` allocates its page, compiling copies the
+/// fields and parsing a cron string copies its text. Every other row is
+/// asserted to be allocation-free.
 fn temporal(zone: &IanaZone) {
     let set = |c: Calendar, field, range| c.with(field, &[range]).unwrap();
     let at_hour = |h| set(Calendar::daily(), Field::Hour, Range::value(h));
@@ -587,8 +584,8 @@ fn temporal(zone: &IanaZone) {
     assert_eq!(page.more, None);
     bench("temporal_between_ny_day", between);
 
-    // Compiling stores references and bounds. The answer check is the
-    // daily 09:00 one above.
+    // Compiling copies the fields of each calendar. The answer check is
+    // the daily 09:00 one above.
     let compile = || black_box(&nine).compile_in(black_box(zone.as_zone()), None);
     assert_eq!(
         compile().unwrap().next(tick("20500101T090000Z"), 100_000),

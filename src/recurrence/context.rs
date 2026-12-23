@@ -39,17 +39,17 @@ impl Profile {
 /// # }
 /// # Ok::<(), occura::recurrence::Error>(())
 /// ```
-#[derive(Clone, Copy, Debug)]
-pub struct Context<'a> {
-    zone: Zone<'a>,
+#[derive(Clone, Debug)]
+pub struct Context {
+    zone: Zone,
     profile: Profile,
     gap: Option<Gap>,
     overlap: Option<Overlap>,
     sub_daily: SubDaily,
 }
 
-impl<'a> Context<'a> {
-    pub fn new(zone: Zone<'a>, profile: Profile) -> Self {
+impl Context {
+    pub fn new(zone: Zone, profile: Profile) -> Self {
         Self {
             zone,
             profile,
@@ -58,8 +58,8 @@ impl<'a> Context<'a> {
             sub_daily: SubDaily::LocalLabels,
         }
     }
-    pub fn zone(&self) -> Zone<'a> {
-        self.zone
+    pub fn zone(&self) -> &Zone {
+        &self.zone
     }
     pub fn profile(&self) -> Profile {
         self.profile
@@ -94,11 +94,10 @@ impl<'a> Context<'a> {
         self.sub_daily = sub_daily;
         self
     }
-    pub fn compile<'s>(&self, schedule: &'s Schedule) -> Result<Plan<'s>, Error>
-    where
-        'a: 's,
-    {
-        schedule.compile_in(self.zone, self.policy())
+    /// Compile a plan with its own copy of the schedule and zone. The query
+    /// methods below compile on every call, so keep the plan to repeat them.
+    pub fn compile(&self, schedule: &Schedule) -> Result<Plan, Error> {
+        schedule.compile_in(self.zone.clone(), self.policy())
     }
     pub fn next_after(&self, schedule: &Schedule, t: impl IntoQueryTime) -> Result<Next, Error> {
         self.compile(schedule)?.next_after(t)
@@ -172,14 +171,14 @@ pub struct ZoneDiff {
     pub removed: alloc::vec::Vec<super::Instant>,
 }
 
-impl Context<'_> {
+impl Context {
     /// Compare two snapshots of the same named zone with identical policies.
     /// Limits apply separately to each evaluation. If either page would be
     /// truncated, return InputLimit instead of comparing incomplete prefixes.
     pub fn compare_zone(
         &self,
         schedule: &Schedule,
-        replacement: Zone<'_>,
+        replacement: Zone,
         window: Range<super::Instant>,
         limits: super::Limits,
     ) -> Result<ZoneDiff, Error> {
@@ -195,7 +194,7 @@ impl Context<'_> {
             }
             Ok(page.items)
         };
-        let old = evaluate(self.zone)?;
+        let old = evaluate(self.zone.clone())?;
         let new = evaluate(replacement)?;
         let mut diff = ZoneDiff {
             added: alloc::vec::Vec::new(),

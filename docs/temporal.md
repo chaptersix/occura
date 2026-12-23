@@ -354,6 +354,12 @@ interval with the same values costs. A spec whose exclusions remove a long run o
 candidates pays for each candidate and ends with `BudgetExceeded`, where
 the server would keep searching up to its configured iteration limit.
 
+The heap that a page query uses is proportional to the page size, plus a
+few words for each interval. It does not grow with the page size times the
+number of members. A spec with both calendars and exclusions can also hold
+calendar candidates that an exclusion may remove, at most in proportion to
+the remaining work.
+
 `Next::KnownEmpty` is returned for a spec with no calendar, no interval
 and no cron string. `Next::Exhausted` means nothing later is in the set.
 

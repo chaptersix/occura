@@ -142,16 +142,14 @@ no new machine-checked correspondence proofs. See the ongoing
 
 The [Rust-only experiment](../design/native.rs) passes fixed-layout
 requests and replies by value. A private synchronous wrapper lends
-an opaque pointer to a shared plan. Its owner keeps the schedule and
-zone alive. A status accompanies each result, distinguishing an instant
+an opaque pointer to a shared plan, which owns its schedule and zone. A status accompanies each result, distinguishing an instant
 (including Unix zero), known empty, exhaustion, budget, range, gap,
 overlap and other failures. The test mixes statuses in one batch.
 The experiment catches unwinding panics at the call boundary. Abort
 builds and invalid pointers cannot be recovered this way.
 
-For a future binding, keep unsafe code outside the core. Prefer an
-owned immutable compiled representation before offering long-lived
-handles. A borrowed Rust plan cannot outlive its inputs. Use independent
+For a future binding, keep unsafe code outside the core. Plans are owned,
+immutable, Send and Sync, so a handle can hold one directly. Use independent
 ownership per handle, explicit close, and a reference held through every
 in-flight call. Validate handle lifetime and buffer sizes. Define a
 versioned ABI with fixed-width fields, documented error numbers and

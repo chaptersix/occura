@@ -26,6 +26,28 @@ which a query returns `BudgetExceeded`.
 - `Policy` has a new public field, `sub_daily`. Struct literals must set it,
   for example with `..PRE_TRANSITION`. The named policies keep their
   behaviour (#5).
+- Bundled IANA zones cover the whole documented range. Labels and instants
+  after 9999-12-30T22:00:00Z returned `OutOfRange`, and an RDATE or EXDATE on
+  99991231 made the whole schedule fail to compile.
+- `Schedule::from_rule` returns `InputLimit` when its source would exceed
+  65,536 bytes. It used to return a schedule whose `source()` did not parse.
+- Quartz and EventBridge cron report an out-of-range or malformed operand
+  beside an `L`, `W` or multi-ended special form as `Invalid`. They used to
+  report `Unsupported`.
+- A Temporal page holds heap in proportion to the page, not to the page
+  times the number of intervals or calendars. Results and work charges are
+  unchanged.
+
+### API changes to the unreleased recurrence module
+
+- `Plan`, `CronPlan`, `SpecPlan`, `Zone`, `Context` and `Preview` have no
+  lifetime parameter. A plan owns its schedule and zone, is `Send` and
+  `Sync`, and can outlive the values it was compiled from. Compilation copies
+  the schedule or expression. Results and work are unchanged (#17).
+- `Zone`, `Context` and `CronPlan` are `Clone` but no longer `Copy`. Cloning a
+  `Zone::new` zone copies its transitions. `Plan` is now `Clone` (#17).
+- `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
+  `Preview::zone` is removed: a preview does not hold its zone (#17).
 
 ### Added
 

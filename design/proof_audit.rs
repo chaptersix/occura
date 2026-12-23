@@ -141,7 +141,7 @@ fn explicit_certificate() -> String {
                     let (g, f) = lean_policy(gap, overlap);
                     let mut check = "apply replay\n  with_unfolding_all rfl".to_owned();
                     let observed = match schedule.compile_in(
-                        zone,
+                        zone.clone(),
                         Policy {
                             gap,
                             overlap,
@@ -312,7 +312,7 @@ fn collision_certificate() -> String {
                     write!(source, "\nEXDATE;TZID=Test:{list}").unwrap();
                 }
                 let schedule = Schedule::parse(&source).unwrap();
-                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
                 for resume in [false, true] {
                     for work in [count - 1, count, usize::MAX] {
                         let limits = Limits { items: 1, work };

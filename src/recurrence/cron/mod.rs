@@ -151,21 +151,21 @@ impl Cron {
             .search(after.0 + 1, END, &mut work)?
             .map(LocalDateTime))
     }
-    /// Evaluate labels as UTC instants.
+    /// Evaluate labels as UTC instants. The plan keeps its own copy of the
+    /// parsed fields, here and in `compile_in`.
     ///
     /// # Errors
     ///
     /// `MissingZone` when a Temporal prefix names a zone.
-    pub fn compile(&self) -> Result<CronPlan<'_>, Error> {
+    pub fn compile(&self) -> Result<CronPlan, Error> {
         if self.zone.is_some() {
             return Err(Error::MissingZone);
         }
-        Ok(CronPlan::from_fields(
-            &self.fields,
-            None,
-            PRE_TRANSITION,
-            END,
-        ))
+        Ok(CronPlan {
+            fields: self.fields.clone(),
+            zone: None,
+            choice: Choice::Fixed(PRE_TRANSITION),
+        })
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
     /// policy. EventBridge has none and requires an explicit policy.
@@ -176,11 +176,7 @@ impl Cron {
     ///
     /// `Invalid` when a Temporal prefix names a zone other than
     /// `zone.name()`.
-    pub fn compile_in<'a>(
-        &'a self,
-        zone: Zone<'a>,
-        policy: Option<Policy>,
-    ) -> Result<CronPlan<'a>, Error> {
+    pub fn compile_in(&self, zone: Zone, policy: Option<Policy>) -> Result<CronPlan, Error> {
         if self.zone_name().is_some_and(|name| name != zone.name()) {
             return Err(Error::Invalid(Reason::CronZoneConflict));
         }
@@ -199,10 +195,9 @@ impl Cron {
             (None, Dialect::EventBridge) => return Err(Error::Unsupported(Reason::CronPolicy)),
         };
         Ok(CronPlan {
-            fields: &self.fields,
+            fields: self.fields.clone(),
             zone: Some(zone),
             choice,
-            bound: END,
         })
     }
 }
@@ -224,22 +219,74 @@ const FIXED_TIME: Policy = Policy {
     ..PRE_TRANSITION
 };
 
-/// Immutable query state for one expression, zone and policy.
-#[derive(Debug, Clone, Copy)]
-pub struct CronPlan<'a> {
+/// Immutable query state for one expression, zone and policy. It owns its
+/// data and can outlive the expression.
+#[derive(Debug, Clone)]
+pub struct CronPlan {
+    fields: Fields,
+    zone: Option<Zone>,
+    choice: Choice,
+}
+
+impl CronPlan {
+    fn labels(&self) -> Labels<'_> {
+        Labels {
+            fields: &self.fields,
+            zone: self.zone.as_ref(),
+            choice: self.choice,
+            bound: END,
+        }
+    }
+    /// The least occurrence strictly after `after`.
+    pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        Ok(self
+            .first_in_window(Instant(after.0 + 1)..Instant(END), work)?
+            .map_or(Next::Exhausted, Next::At))
+    }
+    pub(super) fn first_in_window(
+        &self,
+        window: Range<Instant>,
+        work: usize,
+    ) -> Result<Option<Instant>, Error> {
+        self.labels().first_in_window(window, work)
+    }
+    pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        self.labels().matches(t, work)
+    }
+    /// Occurrences in the half-open window, at most `limits.items`.
+    pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
+        self.labels().between(window, limits)
+    }
+    /// Continue a page strictly after its last item.
+    pub fn resume(
+        &self,
+        window: Range<Instant>,
+        last: Instant,
+        limits: Limits,
+    ) -> Result<Page, Error> {
+        if !window.contains(&last) {
+            return Err(Error::Invalid(Reason::Cursor));
+        }
+        self.between(Instant(last.0 + 1)..window.end, limits)
+    }
+}
+
+/// The occurrences of the labels that some fields select. Plans of other
+/// formats search their own fields through this view without copying them.
+#[derive(Clone, Copy)]
+pub(super) struct Labels<'a> {
     fields: &'a Fields,
-    zone: Option<Zone<'a>>,
+    zone: Option<&'a Zone>,
     choice: Choice,
     /// No label at or above this one matches. `END` for cron.
     bound: i64,
 }
 
-impl<'a> CronPlan<'a> {
-    /// A plan for another format that selects labels by the same fields,
-    /// restricted to labels below `bound`.
-    pub(super) fn from_fields(
+impl<'a> Labels<'a> {
+    /// The labels below `bound`, resolved by one policy.
+    pub(super) fn new(
         fields: &'a Fields,
-        zone: Option<Zone<'a>>,
+        zone: Option<&'a Zone>,
         policy: Policy,
         bound: i64,
     ) -> Self {
@@ -252,15 +299,7 @@ impl<'a> CronPlan<'a> {
     }
 }
 
-impl CronPlan<'_> {
-    /// The least occurrence strictly after `after`.
-    pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
-        let mut found = Found::Point(None);
-        self.collect(after.0 + 1, END, &mut found, work)?;
-        Ok(found
-            .least()
-            .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
-    }
+impl Labels<'_> {
     pub(super) fn first_in_window(
         &self,
         window: Range<Instant>,
@@ -270,28 +309,13 @@ impl CronPlan<'_> {
         self.collect(window.start.0, window.end.0, &mut found, work)?;
         Ok(found.least().map(Instant))
     }
-    pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+    pub(super) fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         let mut found = Found::Point(None);
         self.collect(t.0, t.0 + 1, &mut found, work)?;
         Ok(found.least().is_some())
     }
-    /// Occurrences in the half-open window, at most `limits.items`.
-    pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
-        self.page(window.start.0, window.end.0, limits)
-    }
-    /// Continue a page strictly after its last item.
-    pub fn resume(
-        &self,
-        window: Range<Instant>,
-        last: Instant,
-        limits: Limits,
-    ) -> Result<Page, Error> {
-        if !window.contains(&last) {
-            return Err(Error::Invalid(Reason::Cursor));
-        }
-        self.page(last.0 + 1, window.end.0, limits)
-    }
-    fn page(&self, lo: i64, hi: i64, l: Limits) -> Result<Page, Error> {
+    pub(super) fn between(&self, window: Range<Instant>, l: Limits) -> Result<Page, Error> {
+        let (lo, hi) = (window.start.0, window.end.0);
         if lo > hi || l.items == 0 {
             return Err(Error::Invalid(Reason::RangeOrPageSize));
         }

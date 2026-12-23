@@ -180,6 +180,51 @@ fn member(spec: &Spec, t: Instant, offset: fn(Instant) -> i64) -> bool {
     included && !spec.exclusions().iter().any(|c| c.matches_local(local))
 }
 
+/// The documented caps on the intervals of a spec and the items of a page.
+const MAX_INTERVALS: usize = 1024;
+const MAX_ITEMS: usize = 65_536;
+/// Selects the large pages. They are slow, so few inputs reach them.
+const LARGE: &[u8] = b"PAGE";
+
+/// Many intervals and a long page. The fuzz task's memory limits are the
+/// check on resources: a page of `MAX_ITEMS` needs well under a megabyte.
+fn large_page(bytes: &mut Bytes) {
+    let mut word = || u16::from_le_bytes([bytes.next(), bytes.next()]);
+    let members = 1 + usize::from(word()) % MAX_INTERVALS;
+    let items = 1 + usize::from(word()) % MAX_ITEMS;
+    // Each interval fires often enough to fill a page, or nearly so.
+    let every = 1 + u64::from(word());
+    let stride = u64::from(word());
+    let mut spec = Spec::new();
+    for i in 0..members as u64 {
+        let phase = i * stride % every;
+        spec = spec.interval(Interval::new(every, phase).unwrap()).unwrap();
+    }
+    let plan = spec.compile().unwrap();
+    let window = at(EPOCH)..at(LAST);
+    let limits = Limits {
+        // Enough for a fix that charges each hit.
+        work: 2 * (members + items),
+        items,
+    };
+    let Some(page) = answer(plan.between(window.clone(), limits), LITERAL_CLOCK) else {
+        return;
+    };
+    assert!(page.items.len() <= items);
+    assert!(page.items.windows(2).all(|w| w[0] < w[1]));
+    assert!(page.items.iter().all(|t| window.contains(t)));
+    if page.more.is_some() {
+        assert_eq!(page.items.len(), items);
+        assert_eq!(page.items.last().copied(), page.more);
+    }
+    for &t in [page.items.first(), page.items.last()]
+        .into_iter()
+        .flatten()
+    {
+        assert_eq!(plan.matches(t, members), Ok(true), "{t}");
+    }
+}
+
 /// An answer, or `None` when the query ran out of work, or met a gap or a
 /// repeat that the policy rejects.
 fn answer<T>(result: Result<T, Error>, policy: Policy) -> Option<T> {
@@ -200,7 +245,7 @@ struct Query {
 
 fn check(
     spec: &Spec,
-    plan: &SpecPlan<'_>,
+    plan: &SpecPlan,
     policy: Policy,
     offset: Option<fn(Instant) -> i64>,
     query: &Query,
@@ -339,6 +384,10 @@ fn check_string(text: &str) -> Option<CronString> {
 }
 
 fuzz_target!(|data: &[u8]| {
+    if let Some(rest) = data.strip_prefix(LARGE) {
+        large_page(&mut Bytes(rest));
+        return;
+    }
     let mut bytes = Bytes(data);
     let counts = bytes.next();
     let flags = bytes.next();
@@ -471,7 +520,7 @@ fuzz_target!(|data: &[u8]| {
             0
         }
     };
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     check(&spec, &plan, LITERAL_CLOCK, Some(literal), &query);
     if let Some(policy) = explicit {
         let plan = spec.compile_in(zone, Some(policy)).unwrap();
