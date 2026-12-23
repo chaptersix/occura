@@ -149,10 +149,22 @@ impl Batch {
     }
 }
 
+/// Longer text and names are always refused, so reading them to find equal
+/// rows is a waste. `open` refuses them by their length.
+const TEXT_BYTES: usize = 65_536;
+const NAME_BYTES: usize = 255;
+
+fn sharable(&(text, format, start, zone, policy): &Key<'_>) -> bool {
+    let names = [Some(format), start, zone, policy];
+    text.len() <= TEXT_BYTES && names.iter().flatten().all(|n| n.len() <= NAME_BYTES)
+}
+
 /// For each row of a range, the position in it of the first equal row.
+/// A row that cannot be opened for its length stands for itself.
 fn firsts(rows: &Rows<'_>, range: Range<usize>) -> Vec<usize> {
     let key = |i: usize| rows.key(range.start + i);
-    let mut order: Vec<(u64, usize)> = (0..range.len()).map(|i| (hash(&key(i)), i)).collect();
+    let rows = (0..range.len()).filter(|&i| sharable(&key(i)));
+    let mut order: Vec<(u64, usize)> = rows.map(|i| (hash(&key(i)), i)).collect();
     // The hash only avoids most comparisons of text. Rows made to collide
     // cost comparisons, never more than a sort.
     order.sort_unstable_by(|a, b| {

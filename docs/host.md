@@ -109,7 +109,8 @@ values. Two values accept the same calls:
 
 * `Rows::new(format, text, start, zone, policy)` holds the columns. A call
   opens the schedules in chunks, answers and discards them. Its memory does
-  not grow with the number of rows, apart from the caller's own slices.
+  not grow with the number of rows, apart from the caller's own slices and,
+  for `earliest`, a copy of `best`.
 * `Rows::open()` opens every row and returns a `Batch`, which owns the
   compiled plans for repeated calls. It cannot fail: a row that does not open
   keeps its status. `Batch::get(row)` gives the handle of one row.
@@ -125,13 +126,14 @@ values. Two values accept the same calls:
 row of `range`: a status code, a reason code and, for `next`, an instant that
 is 0 unless the status is 0. For `due` it says instead whether the window holds
 more than the items written. No row can fail the call, and every row has the
-status that the single call would have. That includes a bad cursor, window or
+status that the single call would have if the call succeeds. That includes a bad cursor, window or
 `max_items`.
 
 **Shape.** A call fails only if its arguments do not fit together. It is then
 `invalid` with the reason `BatchShape` and has written nothing. That covers
-columns of different lengths, a range beyond the rows, a group beyond the
-columns of `best`, and pairs with less room than `max_items`.
+columns of different lengths, a range that is reversed or beyond the rows, a
+group or a `len` beyond the columns of `best`, and pairs with less room than
+`max_items`, even if `max_items` is itself over its limit.
 
 **Effort.** `effort` has two limits. `row` is the limit of each query. `call`
 is from 0 through 2⁶⁴ − 1, and every row that is attempted takes `row` from it,
@@ -145,7 +147,8 @@ room that is left, the call returns the row to continue from. That row and
 those after it are `not-attempted`, and no pair belongs to them. Call again
 with a range from that row and the matching part of each slice. The outputs
 together equal those of one call without the limit. A row whose pairs did not
-fit is evaluated again.
+fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
+16 rows, or as many as the call had passed.
 
 `due` writes at most `max_items` for a row in all. For a row with more, pass
 its last item to `resume` of its handle.
@@ -164,7 +167,10 @@ Any division into ranges gives the same results, so threads can share a
 **Sharing.** Equal rows are opened once, and equal rows with an equal cursor
 are answered once in a call. Each zone is loaded once. For `Rows` this holds
 within a chunk of at most 4,096 rows, which ends early once its text has 1 MiB,
-and zones are kept for the whole call. Sharing never changes a result or what
+and zones are kept for the whole call. The first chunks of a call are smaller:
+16 rows, then as many as the call has passed. Rows with text over 65,536 bytes
+or a name or start over 255 are refused one by one. A `Batch` call with
+repeated rows needs working memory in proportion to its range. Sharing never changes a result or what
 is taken from `call`.
 
 [Measurements](performance.md#batches) at a million rows compare the two.

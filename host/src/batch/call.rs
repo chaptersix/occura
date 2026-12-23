@@ -5,7 +5,10 @@ use crate::{Detail, Page, Status, Stop};
 use alloc::collections::BinaryHeap;
 use core::ops::Range;
 
-/// A chunk ends after this many rows, or once its text has this many bytes.
+/// A chunk has as many rows as the call has passed, from the first number to
+/// the second. A call that stops early then opens few rows in vain. A chunk
+/// also ends once its text has `CHUNK_BYTES`.
+pub(super) const CHUNK_FIRST: usize = 16;
 pub(super) const CHUNK_ROWS: usize = 4096;
 pub(super) const CHUNK_BYTES: usize = 1 << 20;
 
@@ -34,8 +37,9 @@ impl Source for Rows<'_> {
         let mut zones = Zones::new();
         let mut from = range.start;
         while from < range.end {
+            let most = (from - range.start).clamp(CHUNK_FIRST, CHUNK_ROWS);
             let (mut to, mut bytes) = (from, 0);
-            while to < range.end && to - from < CHUNK_ROWS && bytes < CHUNK_BYTES {
+            while to < range.end && to - from < most && bytes < CHUNK_BYTES {
                 bytes += self.text[to].len();
                 to += 1;
             }

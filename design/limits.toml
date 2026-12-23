@@ -990,6 +990,20 @@ at = "host/tests/batch.rs::effort_of_a_call"
 past = "host/tests/batch.rs::effort_of_a_call"
 
 [[limit]]
+id = "host-batch-shared-length"
+doc = "docs/host.md"
+phrase = "Rows with text over 65,536 bytes or a name or start over 255 are refused one by one."
+constant = [
+    "host/src/batch/open.rs::TEXT_BYTES: usize = 65_536",
+    "host/src/batch/open.rs::NAME_BYTES: usize = 255",
+]
+
+[[limit.entry]]
+points = ["Rows::next"]
+at = "host/src/batch/tests.rs::rows_too_long_are_not_shared"
+past = "host/src/batch/tests.rs::rows_too_long_are_not_shared"
+
+[[limit]]
 id = "host-batch-chunk"
 doc = "docs/host.md"
 phrase = "a chunk of at most 4,096 rows, which ends early once its text has 1 MiB"

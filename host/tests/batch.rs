@@ -435,6 +435,7 @@ fn parts_equal_one_call() {
                         let rest = Status::NotAttempted.code();
                         assert!(got.status[next..part.end].iter().all(|&s| s == rest));
                         assert!(got.unix[next..part.end].iter().all(|&t| t == 0));
+                        assert!(got.reason[next..part.end].iter().all(|&c| c == 0));
                         stops += 1;
                     }
                 }
@@ -788,6 +789,16 @@ fn shapes() {
                 unix: &mut unix,
             };
             let end = either!(&mode, s => s.due(1..3, 0..DAY, 1, effort, &mut out, &mut pairs));
+            refused(end.map(|e| e.1), &got);
+        }
+        for (rows, times) in [(2, 1), (1, 2)] {
+            let (mut row, mut unix) = (vec![7; rows], vec![7; times]);
+            let mut pairs = Pairs {
+                row: &mut row,
+                unix: &mut unix,
+            };
+            let out = &mut got.due(0..2);
+            let end = either!(&mode, s => s.due(1..3, 0..DAY, 1, effort, out, &mut pairs));
             refused(end.map(|e| e.1), &got);
         }
         for cursors in [&[0][..], &[0; 3]] {

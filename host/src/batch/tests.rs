@@ -3,6 +3,7 @@ extern crate std;
 use super::call::{due, next, Source, CHUNK_BYTES, CHUNK_ROWS};
 use super::open::Zones;
 use super::*;
+use crate::Status;
 use std::{string::String, vec, vec::Vec};
 
 const EFFORT: Effort = Effort {
@@ -103,6 +104,60 @@ fn repeats_need_an_equal_cursor() {
     });
 }
 
+/// Repeated rows in every chunk, with a cursor for each row, room that ends
+/// a call within a chunk, and no sharing to compare with.
+#[test]
+fn chunks_equal_one_batch() {
+    let n = 2 * CHUNK_ROWS + 100;
+    with_rows(&repeated(n), |rows| {
+        let apart = Batch::build(&rows, 0..n, &mut Zones::new(), false);
+        let cursors: Vec<i64> = (0..n as i64).map(|i| i * 7 % 3 * 86_400).collect();
+        for after in [After::All(-1), After::Each(&cursors)] {
+            let want = run_next(&apart, after, EFFORT);
+            assert_eq!(run_next(&rows, after, EFFORT), want);
+        }
+        for room in [3, 997, 9_000, 3 * n] {
+            let want = run_due(&apart, room, EFFORT);
+            assert_eq!(run_due(&rows, room, EFFORT), want);
+        }
+    });
+}
+
+/// A name that is absent and one that is empty hash alike.
+#[test]
+fn an_empty_zone_is_not_an_absent_one() {
+    let row = |zone| ("cron-vixie", "0 0 * * *", zone);
+    with_rows(&[row(None), row(Some("")), row(None)], |rows| {
+        assert_eq!(rows.open().entries(), 2);
+        let (_, status, ..) = run_next(&rows, After::All(0), EFFORT);
+        assert_eq!(status, [0, Status::MissingZone.code(), 0]);
+    });
+}
+
+/// Rows too long to open are not read to find equal ones.
+#[test]
+fn rows_too_long_are_not_shared() {
+    for (length, entries) in [(65_536, 1), (65_537, 2)] {
+        let text = " ".repeat(length);
+        with_rows(&[("cron-vixie", text.as_str(), None); 2], |rows| {
+            assert_eq!(rows.open().entries(), entries);
+            let (_, status, ..) = run_next(&rows, After::All(0), EFFORT);
+            assert_eq!(status, [Status::InputLimit.code(); 2]);
+        });
+    }
+    for (length, entries) in [(255, 1), (256, 2)] {
+        let zone = "x".repeat(length);
+        with_rows(
+            &[("cron-vixie", "* * * * *", Some(zone.as_str())); 2],
+            |rows| {
+                assert_eq!(rows.open().entries(), entries);
+                let (_, status, ..) = run_next(&rows, After::All(0), EFFORT);
+                assert_eq!(status, [Status::MissingZone.code(); 2]);
+            },
+        );
+    }
+}
+
 #[test]
 fn chunks_end_at_their_limits() {
     let chunks = |rows: Rows<'_>| {
@@ -113,22 +168,17 @@ fn chunks_end_at_their_limits() {
         });
         sizes
     };
+    // Chunks double from 16 rows, so the first 4,096 rows take nine.
+    let growing = vec![16, 16, 32, 64, 128, 256, 512, 1024, 2048];
+    let full = [&growing[..], &[CHUNK_ROWS]].concat();
+    let past = [&full[..], &[1]].concat();
     for (n, want) in [
         (0, vec![]),
-        (CHUNK_ROWS, vec![CHUNK_ROWS]),
-        (CHUNK_ROWS + 1, vec![CHUNK_ROWS, 1]),
+        (CHUNK_ROWS, growing),
+        (2 * CHUNK_ROWS, full),
+        (2 * CHUNK_ROWS + 1, past),
     ] {
-        with_rows(&repeated(n), |rows| {
-            assert_eq!(chunks(rows), want);
-            let batch = rows.open();
-            let after = After::All(-1);
-            let kept = run_next(&batch, after, EFFORT);
-            assert_eq!(run_next(&rows, after, EFFORT), kept);
-            // Room for about half of the items, so a call ends within a chunk.
-            for room in [n + 3, 3 * n + 3] {
-                assert_eq!(run_due(&rows, room, EFFORT), run_due(&batch, room, EFFORT));
-            }
-        });
+        with_rows(&repeated(n), |rows| assert_eq!(chunks(rows), want));
     }
     // Equal rows after the first chunk, with cursors a day apart.
     let n = CHUNK_ROWS + 2;
