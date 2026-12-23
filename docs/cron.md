@@ -52,6 +52,13 @@ time beyond its starting label for expressions without a year field,
 because the Gregorian calendar repeats every 146,097 days, a multiple
 of seven. If no label matches in that span, no label matches later.
 
+`Cron` reports the dialect and the selected values of each field. `Eq` and
+`Hash` cover the dialect, those values, the day rule and whether a Vixie job
+is a wildcard job, and not the source text. Expressions that match the same
+labels through different fields are unequal, and so are equal fields under
+different dialects. There is no cron builder, because each dialect has its
+own grammar.
+
 ## Common lexical rules
 
 Unless a profile says otherwise:

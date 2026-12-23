@@ -43,6 +43,32 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   Floating and DATE bounds are compared locally before resolving instants.
   A TZID must match the supplied zone exactly.
 
+## Reading, building and comparing
+
+`RRule`, `Schedule` and `Cron` report their validated parts, so an editor
+does not have to parse the text again. `Schedule::start`, `additions` and
+`exceptions` return civil readings, to be read as `Schedule::basis` says.
+
+`RRule::builder` and `Schedule::builder` write their parts as text and parse
+it. A builder therefore accepts what the parser accepts and returns the
+parser's errors. Two limits are its own: an empty list omits the part, and a
+TZID that holds a double quote or a line feed is refused with
+`Reason::Tzid`. The `source` of a built value is the written text.
+
+`Eq` and `Hash` cover the validated parts and not the source text:
+
+* Order, case, repeated list values, signs, folding and written defaults
+  such as `INTERVAL=1` or `WKST=MO` do not matter. RDATE and EXDATE values
+  compare as sets.
+* Equality is not equality of occurrences. An EXDATE that excludes nothing,
+  or a BY part that DTSTART already implies, makes a value unequal.
+* A rule of a DATE schedule compares without the clock parts that DATE
+  ignores. Binding a clone of it to a date-time start restores them from its
+  source text, so two equal rules can then differ.
+
+A `Cursor` is still bound to the source text. Equal schedules written
+differently do not share cursors.
+
 ## Zone snapshots and stored results
 
 Results are a function of the fragment, the zone snapshot and the policy.

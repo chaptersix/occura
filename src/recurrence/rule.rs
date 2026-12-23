@@ -38,23 +38,24 @@ enum Part {
 type Selector<T> = alloc::boxed::Box<[T]>;
 
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
+///
+/// Equality and hashing use the validated parts, not the source text.
 #[derive(Debug, Clone)]
-#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
 pub struct RRule {
-    original: String,
-    date_clocks_ignored: bool,
+    pub(super) original: String,
+    pub(super) date_clocks_ignored: bool,
     pub(super) freq: Freq,
     pub(super) interval: u32,
     pub(super) count: Option<u32>,
     pub(super) until: Option<Until>,
-    months: Selector<i8>,
-    days: Selector<i8>,
-    weekdays: Selector<(i8, i8)>,
+    pub(super) months: Selector<i8>,
+    pub(super) days: Selector<i8>,
+    pub(super) weekdays: Selector<(i8, i8)>,
     pub(super) hours: Selector<u8>,
     pub(super) minutes: Selector<u8>,
     pub(super) seconds: Selector<u8>,
-    year_days: Selector<i16>,
-    weeks: Selector<i8>,
+    pub(super) year_days: Selector<i16>,
+    pub(super) weeks: Selector<i8>,
     pub(super) positions: Selector<i16>,
     pub(super) wkst: i8,
 }
@@ -510,8 +511,7 @@ fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-#[cfg_attr(all(kani, occura_small_set), derive(PartialEq))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Until {
     Utc(Instant),
     Floating(i64),
