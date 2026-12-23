@@ -76,10 +76,15 @@ fn blank_fields(text: &str) -> Vec<&str> {
     text.split([' ', '\t']).filter(|f| !f.is_empty()).collect()
 }
 
-pub(super) fn parse(dialect: Dialect, text: &str) -> Result<Parsed, Error> {
+fn check_length(text: &str) -> Result<(), Error> {
     if text.len() > 1024 {
         return Err(Error::InputLimit);
     }
+    Ok(())
+}
+
+pub(super) fn parse(dialect: Dialect, text: &str) -> Result<Parsed, Error> {
+    check_length(text)?;
     match dialect {
         Dialect::Posix2017 => posix(text),
         Dialect::Vixie => vixie(text),
@@ -1206,9 +1211,7 @@ fn temporal_every(text: &str, verdict: &mut Verdict) -> Result<(u64, u64), Error
 }
 
 pub(super) fn temporal(text: &str) -> Result<Temporal, Error> {
-    if text.len() > 1024 {
-        return Err(Error::InputLimit);
-    }
+    check_length(text)?;
     let offset = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
     let mut verdict = Verdict::default();
     let mut rest = text.trim();
