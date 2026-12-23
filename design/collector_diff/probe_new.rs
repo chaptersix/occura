@@ -19,12 +19,20 @@ impl Plan {
                 Retained::Page(set) => to.extend(set),
             }
         }
-        let reached = |index, used, start, out: &Retained| {
-            read(out, items);
-            steps.push((index, used, start, items.len()));
-            assert!(steps.len() < most);
-        };
-        let found = self.collect_from(restart, reached, window, cap, work)?;
+        struct Trace<'a> {
+            most: usize,
+            steps: &'a mut Vec<(i64, i64, i64, usize)>,
+            items: &'a mut Vec<i64>,
+        }
+        impl Reached for Trace<'_> {
+            fn reached(&mut self, index: i64, used: i64, start: i64, out: &Retained) {
+                read(out, self.items);
+                self.steps.push((index, used, start, self.items.len()));
+                assert!(self.steps.len() < self.most);
+            }
+        }
+        let mut trace = Trace { most, steps, items };
+        let found = self.collect_from(restart, &mut trace, window, cap, work)?;
         let mut all = Vec::new();
         read(&found, &mut all);
         Ok(all)

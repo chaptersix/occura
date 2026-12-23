@@ -2,7 +2,7 @@
 use super::{
     elapsed::Steps,
     period::Grid,
-    query::Retained,
+    query::{Reached, Retained},
     resolution::{Gap, Overlap, Policy, SubDaily},
     Error, Instant, IntoQueryTime, Limits, Plan, Reason, Zone,
 };
@@ -278,6 +278,14 @@ impl Trail {
             .map(|m| (m.period, m.used))
     }
 }
+// Without a trail the plan has no restarts to remember.
+impl Reached for Option<Trail> {
+    fn reached(&mut self, period: i64, used: i64, start: i64, out: &Retained) {
+        if let Some(trail) = self {
+            trail.mark(period, used, start, out);
+        }
+    }
+}
 
 impl Plan {
     /// The grid that a restart indexes, or `None` to resume by instant.
@@ -409,29 +417,19 @@ impl Plan {
         }
         let (min, max) = self.offsets();
         let cap = l.items + 1;
-        let mut trail = Trail {
+        let mut trail = self.restart_grid().map(|_| Trail {
             marks: VecDeque::new(),
             min,
             max,
             cap,
-        };
-        let restarts = self.restart_grid().is_some();
+        });
         let restart = (from.period, from.used);
-        let found = self.collect_from(
-            restart,
-            |period, used, start, out| {
-                if restarts {
-                    trail.mark(period, used, start, out)
-                }
-            },
-            lo..from.end,
-            cap,
-            l.work,
-        )?;
+        let found = self.collect_from(restart, &mut trail, lo..from.end, cap, l.work)?;
         let (items, last) = found.page(l.items);
         let more = last.map(|Instant(last)| {
             // The previous restart stays sound for a later last item.
-            let (period, used) = trail.latest(last).unwrap_or(restart);
+            let latest = trail.as_ref().and_then(|t| t.latest(last));
+            let (period, used) = latest.unwrap_or(restart);
             Cursor {
                 last,
                 period,
