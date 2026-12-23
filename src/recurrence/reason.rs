@@ -10,6 +10,7 @@ macro_rules! reasons {
         /// `Temporal` only from `temporal`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
+        #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
         pub enum Reason {
             $(#[doc = $text] $name,)*
         }
