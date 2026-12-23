@@ -905,19 +905,19 @@ fn rule_bind() {
     };
     let [hour, minute, second, day, pos]: [bool; 5] = kani::any();
     if hour {
-        r.hours = alloc::vec![12];
+        r.hours = alloc::vec![12].into();
     }
     if minute {
-        r.minutes = alloc::vec![30];
+        r.minutes = alloc::vec![30].into();
     }
     if second {
-        r.seconds = alloc::vec![45];
+        r.seconds = alloc::vec![45].into();
     }
     if day {
-        r.weekdays = alloc::vec![(0, 0)];
+        r.weekdays = alloc::vec![(0, 0)].into();
     }
     if pos {
-        r.positions = alloc::vec![1];
+        r.positions = alloc::vec![1].into();
     }
     let date = kind == 3;
     let compatible = end == 0 || (end == kind.max(1) && (kind == 1 || start <= stop));

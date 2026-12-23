@@ -70,7 +70,7 @@ struct Batch([Request; WIDTH]);
 #[repr(C)]
 struct Results([Reply; WIDTH]);
 
-fn evaluate(plan: &Plan<'_>, q: Request) -> Reply {
+fn evaluate(plan: &Plan, q: Request) -> Reply {
     let code = match Instant::from_unix(q.after).and_then(|t| plan.next(t, q.work as usize)) {
         Ok(Next::At(t)) => {
             return Reply {
@@ -99,22 +99,22 @@ const FAILURE: Reply = Reply {
 #[inline(never)]
 unsafe extern "C" fn one(ptr: *const c_void, q: Request) -> Reply {
     // SAFETY: the caller lends an aligned Plan through the call.
-    let plan = unsafe { &*ptr.cast::<Plan<'_>>() };
+    let plan = unsafe { &*ptr.cast::<Plan>() };
     std::panic::catch_unwind(|| evaluate(plan, q)).unwrap_or(FAILURE)
 }
 #[inline(never)]
 unsafe extern "C" fn batch(ptr: *const c_void, req: Batch) -> Results {
     // SAFETY: same scoped borrow as one.
-    let plan = unsafe { &*ptr.cast::<Plan<'_>>() };
+    let plan = unsafe { &*ptr.cast::<Plan>() };
     Results(
         std::panic::catch_unwind(|| req.0.map(|q| evaluate(plan, q))).unwrap_or([FAILURE; WIDTH]),
     )
 }
-pub fn call(p: &Plan<'_>, q: Request) -> Reply {
-    // SAFETY: p and everything it borrows live through the synchronous call.
+pub fn call(p: &Plan, q: Request) -> Reply {
+    // SAFETY: p lives through the synchronous call.
     unsafe { one(core::ptr::from_ref(p).cast(), q) }
 }
-pub fn call_batch(p: &Plan<'_>, q: [Request; WIDTH]) -> [Reply; WIDTH] {
-    // SAFETY: p and everything it borrows live through the synchronous call.
+pub fn call_batch(p: &Plan, q: [Request; WIDTH]) -> [Reply; WIDTH] {
+    // SAFETY: p lives through the synchronous call.
     unsafe { batch(core::ptr::from_ref(p).cast(), Batch(q)).0 }
 }

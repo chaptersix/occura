@@ -42,7 +42,7 @@ model = ["design/enumeration.rs", "design/projection.rs"]
 tests = ["reference", "properties", "cursor"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
-fuzz = ["parse", "model"]
+fuzz = ["parse", "model", "cursor"]
 bench = ["next_", "count_"]
 proofs = ["RuleDecoder", "RankedWindow", "Collector"]
 testing = "Local commands"

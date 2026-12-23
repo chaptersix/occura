@@ -10,7 +10,12 @@ fuzz_target!(|bytes: &[u8]| {
         assert_eq!(t.to_string().parse::<Instant>(), Ok(t));
     }
     if let Ok(rule) = RRule::parse(s) {
-        assert_eq!(rule.source(), s)
+        assert_eq!(rule.source(), s);
+        let start = "20240101T000000Z".parse().unwrap();
+        if let Ok(built) = Schedule::from_rule(start, rule) {
+            let again = Schedule::parse(built.source()).unwrap();
+            assert_eq!(format!("{again:?}"), format!("{built:?}"));
+        }
     }
     if let Ok(schedule) = Schedule::parse(s) {
         assert_eq!(schedule.source(), s);

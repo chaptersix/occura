@@ -31,12 +31,15 @@ mod tests;
 
 use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
-use super::cron::CronPlan;
+use super::cron::Labels;
 use super::{
     Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
 };
+use alloc::boxed::Box;
+use alloc::collections::binary_heap::{BinaryHeap, PeekMut};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::ops;
 
 /// Ranges per field, and calendars, intervals or exclusions per spec.
@@ -307,6 +310,28 @@ impl Interval {
     }
 }
 
+/// The next hit and the period of each interval in a merge, least first.
+type Hits = BinaryHeap<Reverse<(Instant, u64)>>;
+
+/// Move the intervals whose next hit is `t` past it. If two of them meet at
+/// `t` and one period divides the other, the longer one has no hits of its
+/// own from there on and leaves the merge. That covers repeated intervals.
+fn advance(hits: &mut Hits, t: Instant) {
+    let mut shortest = None;
+    while let Some(mut top) = hits.peek_mut() {
+        let Reverse((hit, every)) = *top;
+        if hit != t {
+            break;
+        }
+        if shortest.is_some_and(|s| every % s == 0) {
+            PeekMut::pop(top);
+        } else {
+            shortest = shortest.or(Some(every));
+            top.0 .0 = Instant(t.0 + every as i64);
+        }
+    }
+}
+
 /// The time-selection part of a `ScheduleSpec`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Spec {
@@ -377,8 +402,9 @@ impl Spec {
     pub fn end(&self) -> Option<Instant> {
         self.end
     }
-    /// Evaluate calendar labels as UTC instants.
-    pub fn compile(&self) -> Result<SpecPlan<'_>, Error> {
+    /// Evaluate calendar labels as UTC instants. The plan keeps its own copy
+    /// of what it evaluates, here and in `compile_in`.
+    pub fn compile(&self) -> Result<SpecPlan, Error> {
         Ok(self.plan(None, LITERAL_CLOCK))
     }
     /// Evaluate calendar labels in a zone. `None` selects `LITERAL_CLOCK`.
@@ -386,17 +412,23 @@ impl Spec {
     /// bounds do not depend on the zone.
     /// Calendars match labels and intervals count seconds, so
     /// `Policy::sub_daily` is ignored.
-    pub fn compile_in<'a>(
-        &'a self,
-        zone: Zone<'a>,
-        policy: Option<Policy>,
-    ) -> Result<SpecPlan<'a>, Error> {
+    pub fn compile_in(&self, zone: Zone, policy: Option<Policy>) -> Result<SpecPlan, Error> {
         Ok(self.plan(Some(zone), policy.unwrap_or(LITERAL_CLOCK)))
     }
-    fn plan<'a>(&'a self, zone: Option<Zone<'a>>, policy: Policy) -> SpecPlan<'a> {
+    fn plan(&self, zone: Option<Zone>, policy: Policy) -> SpecPlan {
         let end = self.end.map_or(HORIZON, |t| HORIZON.min(t.0 + 1));
+        // A calendar that never matches would otherwise be searched day by
+        // day up to the bound.
+        let fields = |calendars: &[Calendar]| {
+            calendars
+                .iter()
+                .map(|c| (!c.never()).then(|| c.fields.clone()))
+                .collect()
+        };
         SpecPlan {
-            spec: self,
+            calendars: fields(&self.calendars),
+            intervals: self.intervals.as_slice().into(),
+            exclusions: fields(&self.exclusions),
             zone,
             policy,
             domain: self.start.unwrap_or(Instant(UNIX_EPOCH))..Instant(end),
@@ -404,35 +436,35 @@ impl Spec {
     }
 }
 
-/// Immutable query state for one spec, zone and policy.
+/// Immutable query state for one spec, zone and policy. It owns its data and
+/// can outlive the spec.
 ///
 /// A query charges one work unit for every calendar, interval or exclusion
 /// that it queries, and passes its remaining budget to that query. It
 /// returns `BudgetExceeded` when the budget runs out.
 #[derive(Debug, Clone)]
-pub struct SpecPlan<'a> {
-    spec: &'a Spec,
-    zone: Option<Zone<'a>>,
+pub struct SpecPlan {
+    /// The fields of each calendar, or `None` for one that never matches.
+    calendars: Box<[Option<Fields>]>,
+    intervals: Box<[Interval]>,
+    /// As `calendars`.
+    exclusions: Box<[Option<Fields>]>,
+    zone: Option<Zone>,
     policy: Policy,
     /// Half-open, and empty if the spec ends before it starts.
     domain: ops::Range<Instant>,
 }
 
-impl<'a> SpecPlan<'a> {
-    /// The plan of one calendar for labels below `bound`, unless the
-    /// calendar never matches. Such a calendar would otherwise be searched
-    /// day by day up to the bound.
-    fn member(&self, calendar: &'a Calendar, bound: i64) -> Option<CronPlan<'a>> {
-        (!calendar.never())
-            .then(|| CronPlan::from_fields(&calendar.fields, self.zone, self.policy, bound))
+impl SpecPlan {
+    /// The occurrences of one calendar for labels below `bound`.
+    fn member<'a>(&'a self, calendar: &'a Option<Fields>, bound: i64) -> Option<Labels<'a>> {
+        let fields = calendar.as_ref()?;
+        Some(Labels::new(fields, self.zone.as_ref(), self.policy, bound))
     }
-}
-
-impl SpecPlan<'_> {
     /// The least occurrence strictly after `after`. A spec with no calendar
     /// and no interval is `KnownEmpty`.
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
-        if self.spec.calendars.is_empty() && self.spec.intervals.is_empty() {
+        if self.calendars.is_empty() && self.intervals.is_empty() {
             return Ok(Next::KnownEmpty);
         }
         Ok(self
@@ -458,14 +490,17 @@ impl SpecPlan<'_> {
         let want = limits.items + 1;
         let mut items: Vec<Instant> = Vec::new();
         let mut window = window.start.max(self.domain.start)..window.end.min(self.domain.end);
+        // Hits of the calendars, and the next hit of each interval.
         let mut batch: Vec<Instant> = Vec::new();
+        let mut hits = Hits::new();
         while items.len() < want && !window.is_empty() {
             // Every inclusion reports its first hits in the window. Below
-            // `known`, the batch then holds all of them.
+            // `known`, the batch and the intervals then hold all of them.
             let need = (want - items.len()).min(65536);
             let mut known = window.end;
             batch.clear();
-            for calendar in &self.spec.calendars {
+            let mut full = 2 * need;
+            for calendar in &self.calendars {
                 Self::charge(&mut work)?;
                 let Some(plan) = self.member(calendar, HORIZON) else {
                     continue;
@@ -476,25 +511,41 @@ impl SpecPlan<'_> {
                     known = known.min(Instant(last.0 + 1));
                 }
                 batch.extend(page.items);
-            }
-            for interval in &self.spec.intervals {
-                Self::charge(&mut work)?;
-                let mut next = interval.first_in(&window);
-                for _ in 0..need {
-                    let Some(t) = next else { break };
-                    batch.push(t);
-                    next = interval.first_in(&(Instant(t.0 + 1)..window.end));
-                }
-                if let Some(t) = next {
-                    known = known.min(t);
+                if batch.len() > full {
+                    batch.sort_unstable();
+                    batch.dedup();
+                    // The most candidates that this round can consume. Each
+                    // one costs at least a unit if there are exclusions.
+                    batch.truncate(if self.exclusions.is_empty() {
+                        want - items.len()
+                    } else {
+                        work.saturating_add(1)
+                    });
+                    full = 2 * batch.len().max(need);
                 }
             }
             batch.sort_unstable();
             batch.dedup();
-            for &t in &batch {
-                if t >= known || items.len() == want {
+            hits.clear();
+            for interval in &self.intervals {
+                Self::charge(&mut work)?;
+                if let Some(t) = interval.first_in(&window) {
+                    // The hit that follows the first `need` of them.
+                    known = known.min(Instant(t.0 + need as i64 * interval.every as i64));
+                    hits.push(Reverse((t, interval.every)));
+                }
+            }
+            let mut batch = batch.iter().copied().peekable();
+            while items.len() < want {
+                let interval = hits.peek().map(|&Reverse((t, _))| t);
+                let Some(t) = batch.peek().copied().into_iter().chain(interval).min() else {
+                    break;
+                };
+                if t >= known {
                     break;
                 }
+                batch.next_if_eq(&t);
+                advance(&mut hits, t);
                 if !self.excluded(t, &mut work)? {
                     items.push(t);
                 }
@@ -563,23 +614,23 @@ impl SpecPlan<'_> {
                 best = Some(best.map_or(t, |b| b.min(t)));
             }
         };
-        for calendar in &self.spec.calendars {
+        for calendar in &self.calendars {
             Self::charge(work)?;
             if let Some(plan) = self.member(calendar, HORIZON) {
                 offer(plan.first_in_window(window.clone(), *work)?);
             }
         }
-        for interval in &self.spec.intervals {
+        for interval in &self.intervals {
             Self::charge(work)?;
             offer(interval.first_in(window));
         }
         Ok(best)
     }
     fn included(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
-        if self.any(&self.spec.calendars, HORIZON, t, work)? {
+        if self.any(&self.calendars, HORIZON, t, work)? {
             return Ok(true);
         }
-        for interval in &self.spec.intervals {
+        for interval in &self.intervals {
             Self::charge(work)?;
             if interval.matches(t) {
                 return Ok(true);
@@ -588,12 +639,12 @@ impl SpecPlan<'_> {
         Ok(false)
     }
     fn excluded(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
-        self.any(&self.spec.exclusions, END, t, work)
+        self.any(&self.exclusions, END, t, work)
     }
     /// Whether some calendar has a label below `bound` that resolves to `t`.
     fn any(
         &self,
-        calendars: &[Calendar],
+        calendars: &[Option<Fields>],
         bound: i64,
         t: Instant,
         work: &mut usize,

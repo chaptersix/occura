@@ -11,7 +11,7 @@ fn local_authoring_and_policies() -> Result<(), Error> {
     let start = LocalDateTime::new(1970, 1, 1, 0, 30, 0)?;
     let s = Schedule::from_local(start, "Test", RRule::parse("FREQ=DAILY;COUNT=2")?)?;
     assert_eq!(Schedule::parse(s.source())?.basis(), s.basis());
-    let context = Context::new(zone, Profile::Rfc5545V1);
+    let context = Context::new(zone.clone(), Profile::Rfc5545V1);
     assert_eq!(context.policy(), PRE_TRANSITION);
     assert_eq!(context.zone().version(), "before");
     let after = Instant::from_unix(-1)?;
@@ -19,7 +19,10 @@ fn local_authoring_and_policies() -> Result<(), Error> {
         context.next_after(&s, after)?,
         Next::At(Instant::from_unix(1800)?)
     );
-    let custom = context.with_gap(Gap::Skip).with_overlap(Overlap::Both);
+    let custom = context
+        .clone()
+        .with_gap(Gap::Skip)
+        .with_overlap(Overlap::Both);
     assert_eq!(custom.profile(), Profile::Rfc5545V1);
     assert_eq!(custom.overrides(), (Some(Gap::Skip), Some(Overlap::Both)));
     assert_eq!(custom.policy(), LITERAL_CLOCK);
@@ -69,7 +72,7 @@ fn upgrade_diff_is_complete_or_fails() -> Result<(), Error> {
     let s = Schedule::parse("DTSTART;TZID=Test:19700101T090000\nRRULE:FREQ=DAILY;COUNT=3")?;
     let old = context.compile(&s)?;
     let range = Instant::from_unix(0)?..Instant::from_unix(259200)?;
-    let diff = context.compare_zone(&s, b, range.clone(), Limits::default())?;
+    let diff = context.compare_zone(&s, b.clone(), range.clone(), Limits::default())?;
     assert_eq!(
         diff.added,
         [Instant::from_unix(115200)?, Instant::from_unix(201600)?]
@@ -85,7 +88,7 @@ fn upgrade_diff_is_complete_or_fails() -> Result<(), Error> {
     assert_eq!(
         context.compare_zone(
             &s,
-            b,
+            b.clone(),
             range.clone(),
             Limits {
                 work: 100,

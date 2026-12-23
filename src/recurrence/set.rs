@@ -17,7 +17,7 @@ pub trait Occurrences {
     fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error>;
 }
 
-impl Occurrences for Plan<'_> {
+impl Occurrences for Plan {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         Plan::next(self, after, work)
     }
@@ -29,7 +29,7 @@ impl Occurrences for Plan<'_> {
     }
 }
 
-impl Occurrences for CronPlan<'_> {
+impl Occurrences for CronPlan {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         CronPlan::next(self, after, work)
     }
@@ -41,7 +41,7 @@ impl Occurrences for CronPlan<'_> {
     }
 }
 
-impl Occurrences for SpecPlan<'_> {
+impl Occurrences for SpecPlan {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         SpecPlan::next(self, after, work)
     }

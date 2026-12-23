@@ -146,6 +146,23 @@ fn quartz_grammar() {
             ("* * 0 ? * 6#x", Unsupported),
             ("* * 0 ? * 1-2#3", Unsupported),
             ("* * 0 L-x * ?", Invalid),
+            // A special form beside an operand does not excuse the operand
+            // (docs/cron.md: any Invalid part makes the result Invalid).
+            // Hour 99 is outside 0-23.
+            ("0 0 99/L ? * 2", Invalid),
+            // Hours have no names, so FOO is neither a number nor a name.
+            ("0 0 FOO/L ? * 2", Invalid),
+            // Day of month 99 is outside 1-31.
+            ("0 0 12 99/W * ?", Invalid),
+            // Hour 99 is outside 0-23, in a range with too many ends.
+            ("0 0 99-5-3L ? * 2", Invalid),
+            // Year ranges must be ascending.
+            ("0 0 12 ? * 1 2030-2020/L", Invalid),
+            // Valid operands leave the special form Unsupported.
+            ("0 0 12/L ? * 2", Unsupported),
+            ("0 0 1-5/L ? * 2", Unsupported),
+            ("0 0 1-5-3L ? * 2", Unsupported),
+            ("0 0 */W ? * 2", Unsupported),
         ],
     );
 }
@@ -180,6 +197,11 @@ fn eventbridge_grammar() {
             ("cron(*/60 * * * ? *)", Unsupported),
             ("cron(0 22-2/2 * * ? *)", Unsupported),
             ("cron(0 12 ? * mon 2200)", Invalid),
+            // Hour 99 is outside 0-23.
+            ("0 99/L ? * 2 *", Invalid),
+            // EventBridge years outside 1970-2199 are Invalid.
+            ("0 0 ? * 2 1969/L", Invalid),
+            ("0 12/L ? * 2 *", Unsupported),
         ],
     );
 }
@@ -495,12 +517,12 @@ fn search_matches_scan() {
     }
 }
 
-fn zone_of<'a>(changes: &'a [Transition]) -> Zone<'a> {
+fn zone_of(changes: &[Transition]) -> Zone {
     Zone::new("Test/Zone", "1", 0, changes).unwrap()
 }
 
-fn items(cron: &Cron, zone: Zone<'_>, policy: Option<Policy>, from: &str, to: &str) -> Vec<String> {
-    cron.compile_in(zone, policy)
+fn items(cron: &Cron, zone: &Zone, policy: Option<Policy>, from: &str, to: &str) -> Vec<String> {
+    cron.compile_in(zone.clone(), policy)
         .unwrap()
         .between(at(from)..at(to), Limits::default())
         .unwrap()
@@ -520,14 +542,14 @@ fn vixie_changes_below_three_hours() {
     let zone = zone_of(&changes);
     let fixed = Cron::parse(Dialect::Vixie, "30 12 * * *").unwrap();
     assert_eq!(
-        items(&fixed, zone, None, "20250101T000000Z", "20250103T000000Z"),
+        items(&fixed, &zone, None, "20250101T000000Z", "20250103T000000Z"),
         ["20250101T120000Z", "20250102T103000Z"]
     );
     let wildcard = Cron::parse(Dialect::Vixie, "30 * * * *").unwrap();
     assert_eq!(
         items(
             &wildcard,
-            zone,
+            &zone,
             None,
             "20250101T110000Z",
             "20250101T150000Z"
@@ -547,14 +569,14 @@ fn vixie_changes_below_three_hours() {
     let zone = zone_of(&changes);
     let fixed = Cron::parse(Dialect::Vixie, "30 11 * * *").unwrap();
     assert_eq!(
-        items(&fixed, zone, None, "20250101T000000Z", "20250102T000000Z"),
+        items(&fixed, &zone, None, "20250101T000000Z", "20250102T000000Z"),
         ["20250101T113000Z"]
     );
     let wildcard = Cron::parse(Dialect::Vixie, "*/30 11 * * *").unwrap();
     assert_eq!(
         items(
             &wildcard,
-            zone,
+            &zone,
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -570,7 +592,7 @@ fn vixie_changes_below_three_hours() {
     assert_eq!(
         items(
             &fixed,
-            zone,
+            &zone,
             Some(LITERAL_CLOCK),
             "20250101T000000Z",
             "20250102T000000Z"
@@ -603,7 +625,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &fixed,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -616,7 +638,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &noon,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -628,7 +650,7 @@ fn vixie_changes_of_three_hours_or_more() {
     assert_eq!(
         items(
             &noon,
-            zone_of(&changes),
+            &zone_of(&changes),
             None,
             "20250101T000000Z",
             "20250102T000000Z"
@@ -656,8 +678,8 @@ fn default_policies() {
         let gap = Cron::parse(dialect, gap).unwrap();
         let fold = Cron::parse(dialect, fold).unwrap();
         (
-            items(&gap, zone, None, "20250101T000000Z", "20250102T000000Z"),
-            items(&fold, zone, None, "20250105T000000Z", "20250106T000000Z"),
+            items(&gap, &zone, None, "20250101T000000Z", "20250102T000000Z"),
+            items(&fold, &zone, None, "20250105T000000Z", "20250106T000000Z"),
         )
     };
     let (gap, fold) = run(Dialect::Posix2017, "30 12 * * *", "30 18 * * *");
@@ -671,13 +693,13 @@ fn default_policies() {
     assert_eq!(fold, ["20250105T173000Z", "20250105T183000Z"]);
     let eb = Cron::parse(Dialect::EventBridge, "cron(30 18 * * ? *)").unwrap();
     assert!(matches!(
-        eb.compile_in(zone, None),
+        eb.compile_in(zone.clone(), None),
         Err(Error::Unsupported(_))
     ));
     assert_eq!(
         items(
             &eb,
-            zone,
+            &zone,
             Some(LITERAL_CLOCK),
             "20250105T000000Z",
             "20250106T000000Z"
@@ -704,7 +726,7 @@ fn equal_instants_collapse() {
     assert_eq!(
         items(
             &cron,
-            zone_of(&changes),
+            &zone_of(&changes),
             Some(policy),
             "20250101T000000Z",
             "20250102T000000Z"
