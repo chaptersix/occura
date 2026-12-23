@@ -111,6 +111,11 @@ assert_eq!(set.next(start, 1_000)?, Next::At("20250102T090000Z".parse()?));
 # Ok::<(), occura::recurrence::Error>(())
 ```
 
+**Host API.** Bindings to other languages go through one crate outside the
+engine, which selects the format by name and reports flat status codes. See
+[the host API](host.md). It changes no semantics: a format's parser, default
+policy and errors are those described above.
+
 ## Not yet shared
 
 * **Business adjustments.** Holiday calendars and business-day shifts would
