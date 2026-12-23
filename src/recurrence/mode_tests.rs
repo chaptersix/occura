@@ -59,6 +59,14 @@ const UTC_ROWS: &[Row] = &[
     row("product blocks", UTC, PRE, NIGHT, "FREQ=YEARLY;COUNT=3"),
     row("product scan", UTC, PRE, MONTH_END, "FREQ=MONTHLY;COUNT=5"),
     row("product scan", UTC, PRE, NIGHT, "FREQ=DAILY;BYMONTH=2,4;COUNT=40"),
+    // Near misses of the two shortcuts. The years after 2027 tell them apart.
+    row("product scan", UTC, PRE, NIGHT, "FREQ=DAILY;BYDAY=TU,TH;BYHOUR=1,9;COUNT=12"),
+    row("product scan", UTC, PRE, NIGHT, "FREQ=DAILY;BYDAY=TU,TH;BYMINUTE=0,30;COUNT=12"),
+    row("product scan", UTC, PRE, "20240101T013000", "FREQ=YEARLY;BYYEARDAY=1,366;COUNT=12"),
+    row("product scan", UTC, PRE, "20201231T013000", "FREQ=YEARLY;BYWEEKNO=53;COUNT=4"),
+    row("product scan", UTC, PRE, "20240229T013000", "FREQ=YEARLY;COUNT=3"),
+    row("product scan", UTC, PRE, NIGHT, "FREQ=MONTHLY;BYDAY=3TH,5TH;COUNT=30"),
+    row("product scan", UTC, PRE, NIGHT, "FREQ=MONTHLY;BYMONTHDAY=15,29;COUNT=30"),
 ];
 
 #[rustfmt::skip]
@@ -96,9 +104,9 @@ const IANA_ROWS: &[Row] = &[
 #[cfg(not(feature = "iana"))]
 const IANA_ROWS: &[Row] = &[];
 
-fn name(search: &Search) -> &'static str {
+fn name(labels: Labels, seek: Seek) -> &'static str {
     // Without a wildcard, so that a new form does not compile without a name.
-    match (search.labels, search.seek) {
+    match (labels, seek) {
         (Labels::Steps, Seek::Rank) => "steps rank",
         (Labels::Steps, Seek::Direct) => "steps direct",
         (Labels::Steps, Seek::Scan) => "steps scan",
@@ -195,7 +203,7 @@ fn check(row: &Row, dates: bool) {
     let plan = plan(row, dates);
     let mode = plan.search().unwrap();
     let case = format!("{} {} dates={dates}", row.zone, row.rule);
-    assert_eq!(name(&mode), row.mode, "{case}");
+    assert_eq!(name(mode.labels, mode.seek), row.mode, "{case}");
     let mut general = plan.search().unwrap();
     general.seek = Seek::Scan;
     if !matches!(mode.labels, Labels::Steps) {
@@ -216,8 +224,11 @@ fn check(row: &Row, dates: bool) {
         at("20240401T000000Z").ceil(),
         at("20240712T000000Z").ceil(),
         at("20270301T000000Z").ceil(),
+        at("20300601T000000Z").ceil(),
+        at("20330101T000000Z").ceil(),
+        at("20350301T000000Z").ceil(),
     ] {
-        for (days, cap) in [(1, 1), (9, 2), (9, 100), (100, 7)] {
+        for (days, cap) in [(1, 1), (9, 2), (9, 100), (100, 7), (800, 50)] {
             let hi = lo + days * DAY;
             let (expected, marks) = run(&plan, &general, (0, 0), lo, hi, cap);
             let (got, _) = run(&plan, &mode, (0, 0), lo, hi, cap);
@@ -227,8 +238,10 @@ fn check(row: &Row, dates: bool) {
             }
             // Every period that a cursor may name for this lower bound.
             for (index, used, _) in marks.into_iter().filter(|m| m.2 <= lo + min) {
-                let (got, _) = run(&plan, &mode, (index, used), lo, hi, cap);
+                let (got, seen) = run(&plan, &mode, (index, used), lo, hi, cap);
                 assert_eq!(got, expected, "{case} lo={lo} cap={cap} from {index}");
+                let first = seen.first().map_or(index, |mark| mark.0);
+                assert!(first >= index, "{case} lo={lo} restarted at {first}");
             }
         }
     }
@@ -251,19 +264,31 @@ fn every_mode_has_a_row() {
         .chain(IANA_ROWS)
         .map(|row| row.mode)
         .collect();
-    let all: BTreeSet<_> = [
-        "steps rank",
-        "steps direct",
-        "steps scan",
-        "tick rank",
-        "tick direct",
-        "tick blocks",
-        "tick scan",
-        "days blocks",
-        "product direct",
-        "product blocks",
-        "product scan",
-    ]
-    .into();
-    assert_eq!(covered, all);
+    let mut named = BTreeSet::new();
+    let days = Labels::Days(1);
+    for labels in [Labels::Steps, Labels::Tick, days, Labels::Product(date(0))] {
+        for seek in [Seek::Direct, Seek::Rank, Seek::Blocks, Seek::Scan] {
+            named.insert(name(labels, seek));
+        }
+    }
+    named.remove("never chosen");
+    assert_eq!(covered, named);
+}
+
+/// The labels of the first period that DTSTART clips, for every DTSTART in it.
+#[test]
+fn the_rank_of_dtstart_matches_a_count_of_the_labels() {
+    for rule in [
+        "FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=1,9;BYMINUTE=0,30",
+        "FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=1,9;BYMINUTE=0,30;BYSETPOS=1,3,-1",
+    ] {
+        let rule = RRule::parse(rule).unwrap();
+        let day = 738_000 * DAY;
+        let period = Grid::new(&rule, day).period(0).unwrap();
+        let product = rule.product(day, date(day / DAY), period).unwrap();
+        for t in (period.start - 900..period.start + 7 * DAY + 900).step_by(900) {
+            let counted = product.iter().filter(|&label| label < t).count();
+            assert_eq!(product.below(t), counted, "{t}");
+        }
+    }
 }

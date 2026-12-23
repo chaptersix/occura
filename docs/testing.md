@@ -107,7 +107,8 @@ instants with n − 1 units.
 with the way of searching it must select. Each row runs against the general
 form of the same loop, which starts at DTSTART and expands every BY part, from
 several lower bounds and from every restart period that a cursor may name. A new
-way of searching needs a row, and does not compile without a name in the test.
+way of searching does not compile without a name in the test, and a named one
+without a row fails it.
 
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f

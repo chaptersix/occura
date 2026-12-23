@@ -216,6 +216,20 @@ impl Product<'_> {
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.size).map(|i| self.at(self.positions.get(i).copied().unwrap_or(i)))
     }
+    /// How many labels are below `t`, without visiting them all.
+    pub fn below(&self, t: i64) -> usize {
+        let (mut lo, mut hi) = (0, self.size);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let i = self.positions.get(mid).copied().unwrap_or(mid);
+            if self.at(i) < t {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
     // Binary search avoids enumerating an entire year's seconds at parse time.
     pub fn contains(&self, t: i64) -> bool {
         if !self.positions.is_empty() {

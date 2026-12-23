@@ -126,6 +126,9 @@ impl Product {
     fn len(&self) -> usize {
         1
     }
+    fn below(&self, t: i64) -> usize {
+        usize::from(self.0 < t)
+    }
     fn iter(&self) -> std::iter::Once<i64> {
         std::iter::once(self.0)
     }

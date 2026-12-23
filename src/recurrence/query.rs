@@ -618,19 +618,17 @@ impl Search<'_> {
                     return Ok(restart);
                 }
                 let mut product = |index| {
-                    budget.charge()?;
                     let period = self.grid.period(index);
+                    budget.charge()?;
                     Ok(period.and_then(|p| self.rule.product(self.seed, anchor, p)))
                 };
                 if index == 0 {
                     // DTSTART clips the first period, so count it alone.
-                    let first = product(0)?.map_or(0, |p| {
-                        p.iter().filter(|&local| local >= self.seed).count() as i64
-                    });
-                    if first >= self.limit {
-                        return Ok(restart);
+                    let first = product(0)?.map_or(0, |p| p.len() - p.below(self.seed));
+                    (index, used) = (1, self.limit.min(first as i64));
+                    if used == self.limit {
+                        return Ok((index, used));
                     }
-                    (index, used) = (1, first);
                 }
                 (1, product(index)?.map_or(0, |p| p.len() as i64))
             }
