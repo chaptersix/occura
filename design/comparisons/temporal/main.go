@@ -11,11 +11,33 @@
 //
 //	../../results/temporal-server-1.33.0.jsonl            regular cases
 //	../../results/temporal-server-1.33.0-irregular.jsonl  suspected deviations
+//	../../results/temporal-server-1.33.0-cron.jsonl       cron strings, evaluated
+//	../../results/temporal-server-1.33.0-cron-text.jsonl  cron strings, accepted or rejected
 //
 // Ranges are raw protobuf [start,end,step]; intervals are [interval,phase]
 // seconds; times are successive GetNextTime(...).Nominal values in Unix
 // seconds; "exhausted" means the server returned the zero time.
 // Jitter is never set. All randomness comes from fixed PCG seeds.
+//
+// The two cron files (cron.go, crontext.go) add:
+//
+//	"cron"       ScheduleSpec.cron_string as sent, one to three strings
+//	"canonical"  what CompiledSpec.CanonicalForm() holds after the server has
+//	             compiled those strings: "zone" is its timezone_name,
+//	             "calendars" every structured_calendar and "intervals" every
+//	             interval as [interval,phase] in NANOSECONDS. The structured
+//	             members that were sent come first, unchanged. A year field of
+//	             "*" is an empty list. Exclusions are not repeated.
+//
+// The server accepts every case of the first file. "zone" is the
+// timezone_name as sent, so it is empty when only a CRON_TZ= prefix names the
+// zone; canonical.zone is the zone used. "intervals" beside "cron" is still in
+// seconds.
+//
+// The second file has only cron strings and a zone. "note" names the generator
+// class. "error" is the text of the NewCompiledSpec error, or null. For a
+// rejected case "canonical" is null, "times" is empty and "exhausted" is false.
+// (zone, cron) pairs are unique in it.
 //
 // Regenerate (run from design/comparisons/temporal):
 //
@@ -92,10 +114,13 @@ func calendars(in []calendar) []*schedulepb.StructuredCalendarSpec {
 	return out
 }
 
-func (c *testCase) run() {
+// message builds the protobuf spec of a case, with cron strings beside its
+// structured members.
+func (c *testCase) message(cron []string) *schedulepb.ScheduleSpec {
 	spec := &schedulepb.ScheduleSpec{
 		StructuredCalendar:        calendars(c.Calendars),
 		ExcludeStructuredCalendar: calendars(c.Excludes),
+		CronString:                cron,
 		TimezoneName:              c.Zone,
 	}
 	for _, iv := range c.Intervals {
@@ -110,25 +135,34 @@ func (c *testCase) run() {
 	if c.End != nil {
 		spec.EndTime = timestamppb.New(time.Unix(*c.End, 0))
 	}
-	compiled, err := builder.NewCompiledSpec(spec)
-	if err != nil {
-		panic(fmt.Sprintf("invalid generated spec %+v: %v", *c, err))
-	}
-	c.Times = []int64{}
-	c.Exhausted = false
-	after := time.Unix(c.After, 0).UTC()
-	for len(c.Times) < maxTimes {
+	return spec
+}
+
+// nominal returns up to maxTimes successive nominal times after a cursor, and
+// whether the server then reported that there are no more.
+func nominal(compiled *scheduler.CompiledSpec, cursor int64) ([]int64, bool) {
+	times := []int64{}
+	after := time.Unix(cursor, 0).UTC()
+	for len(times) < maxTimes {
 		res, err := compiled.GetNextTime("", after)
 		if err != nil {
 			panic(err)
 		}
 		if res.Nominal.IsZero() {
-			c.Exhausted = true
-			break
+			return times, true
 		}
-		c.Times = append(c.Times, res.Nominal.Unix())
+		times = append(times, res.Nominal.Unix())
 		after = res.Nominal
 	}
+	return times, false
+}
+
+func (c *testCase) run() {
+	compiled, err := builder.NewCompiledSpec(c.message(nil))
+	if err != nil {
+		panic(fmt.Sprintf("invalid generated spec %+v: %v", *c, err))
+	}
+	c.Times, c.Exhausted = nominal(compiled, c.After)
 }
 
 // ---- generator ----
@@ -698,4 +732,6 @@ func main() {
 	fmt.Printf("%s, tzdata %s\n", runtime.Version(), version)
 	write("../../results/temporal-server-1.33.0.jsonl", regular())
 	write("../../results/temporal-server-1.33.0-irregular.jsonl", irregular())
+	writeCron("../../results/temporal-server-1.33.0-cron.jsonl", cronCases())
+	writeText("../../results/temporal-server-1.33.0-cron-text.jsonl", textCases())
 }

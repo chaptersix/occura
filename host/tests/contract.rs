@@ -259,6 +259,7 @@ fn formats_keep_their_meaning() {
         (Format::CronPosix2017, "20250106T000000Z"),
         (Format::CronVixie, "20250203T000000Z"),
         (Format::CronKubernetes, "20250203T000000Z"),
+        (Format::CronTemporal, "20250203T000000Z"),
     ] {
         assert_eq!(next(format, text, None, new_year), Ok(at(want)));
     }
@@ -270,6 +271,20 @@ fn formats_keep_their_meaning() {
     let kubernetes = next(Format::CronKubernetes, text, None, new_year);
     assert_eq!(kubernetes, Ok(at("20250103T000000Z")));
     assert!(next(Format::CronPosix2017, text, None, new_year).is_err());
+    // Temporal needs both day fields: Friday 13 June. Kubernetes takes
+    // either: Friday 3 January.
+    let text = "0 0 13 * 5";
+    let temporal = next(Format::CronTemporal, text, None, new_year);
+    assert_eq!(temporal, Ok(at("20250613T000000Z")));
+    let kubernetes = next(Format::CronKubernetes, text, None, new_year);
+    assert_eq!(kubernetes, Ok(at("20250103T000000Z")));
+    // A prefix requires its zone and does not supply it. 09:00 is UTC-5.
+    let text = "TZ=America/New_York 0 9 * * *";
+    let prefixed = |zone| next(Format::CronTemporal, text, zone, new_year);
+    assert_eq!(prefixed(NEW_YORK), Ok(at("20250101T140000Z")));
+    assert_eq!(prefixed(None).unwrap_err().status, Status::MissingZone);
+    let other = prefixed(Some("Europe/Paris")).unwrap_err();
+    assert_eq!(other.status, Status::Invalid);
     // Six fields start with the second in Quartz and end with the year in
     // EventBridge.
     let quartz = next(Format::CronQuartz, "5 10 1 ? * 2", None, new_year);
@@ -284,6 +299,7 @@ fn formats_keep_their_meaning() {
         (Format::CronPosix2017, "30 2 9 3 *", "20250309T073000Z"),
         (Format::CronVixie, "30 2 9 3 *", "20250309T070000Z"),
         (Format::CronKubernetes, "30 2 9 3 *", "20260309T063000Z"),
+        (Format::CronTemporal, "30 2 9 3 *", "20260309T063000Z"),
         (Format::CronQuartz, "0 30 2 9 3 ?", "20260309T063000Z"),
     ] {
         assert_eq!(
@@ -297,6 +313,7 @@ fn formats_keep_their_meaning() {
     for (format, text, want) in [
         (Format::CronPosix2017, "30 1 2 11 *", "20251102T053000Z"),
         (Format::CronKubernetes, "30 1 2 11 *", "20251102T053000Z"),
+        (Format::CronTemporal, "30 1 2 11 *", "20251102T053000Z"),
         (Format::CronQuartz, "0 30 1 2 11 ?", "20251102T063000Z"),
     ] {
         assert_eq!(
@@ -345,6 +362,7 @@ fn cron_agrees_with_the_format_api() {
         (Format::CronQuartz, Dialect::Quartz),
         (Format::CronEventBridge, Dialect::EventBridge),
         (Format::CronKubernetes, Dialect::Kubernetes),
+        (Format::CronTemporal, Dialect::Temporal),
     ];
     let texts = [
         "30 1 * * *",
@@ -358,6 +376,9 @@ fn cron_agrees_with_the_format_api() {
         "0 30 1 L * ?",
         "30 1 ? * 1 *",
         "cron(0 9 * * ? 2025)",
+        "TZ=America/New_York 0 9 * * 1-5",
+        "TZ=Europe/Paris 0 9 * * *",
+        "@every 1h",
         "",
         "99 * * * *",
     ];

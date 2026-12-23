@@ -5,8 +5,9 @@ macro_rules! reasons {
     ($($name:ident = $text:literal,)*) => {
         /// The cause carried by `Error::Invalid` and `Error::Unsupported`.
         /// Match on the variant. The displayed text can change. Variants
-        /// that start with `Cron` come only from `cron`, and those that
-        /// start with `Temporal` only from `temporal`.
+        /// that start with `Cron` come only from cron text, in `cron` or
+        /// in a `temporal::CronString`, and those that start with
+        /// `Temporal` only from `temporal`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         pub enum Reason {
@@ -141,10 +142,26 @@ reasons! {
     CronNearestDay = "nW day",
     CronNearestLarge = "nW beyond 28",
     CronNthWeekday = "nth weekday",
+    CronDottedI = "U+0130 in a name",
+    CronFiveToSevenFields = "expected five to seven fields",
+    CronComment = "comment too long",
+    CronZonePrefix = "zone prefix without fields",
+    CronEmptyZone = "empty zone name",
+    CronZoneOnEvery = "zone prefix on @every",
+    CronZoneConflict = "zone other than the one the prefix names",
+    CronEveryWord = "word beginning with @every",
+    CronEveryInterval = "@every without an interval",
+    CronDuration = "duration",
+    CronDurationUnit = "duration unit",
+    CronDurationRange = "duration out of range",
+    CronFractionalDuration = "fractional duration",
+    CronShortInterval = "interval below one second",
+    CronIntervalPhase = "phase at or beyond the interval",
     TemporalRangeStart = "range start outside the field",
     TemporalRangeEnd = "range end outside the field",
     TemporalRangeStep = "range step",
     TemporalComment = "comment too long",
     TemporalZeroInterval = "zero interval",
     TemporalIntervalPhase = "interval phase at or beyond the period",
+    TemporalZoneConflict = "conflicting time zone names",
 }
