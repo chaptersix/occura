@@ -330,6 +330,11 @@ emits invalid and unsupported tokens, and compare the parse class,
 queries in a window around a real transition with the default and with
 random explicit policies. Work counts are not compared.
 
+For Quartz and EventBridge a second generator puts one odd item in an
+otherwise valid expression: up to three range ends and up to two steps, each
+a value, a special token, a near miss of one, `*` joined to other text, text
+around `#` or nothing. Only that item can then decide the class.
+
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test cron
 CRON_MODEL_ONLY=1 cargo test --locked --manifest-path design/Cargo.toml --test cron

@@ -629,6 +629,99 @@ fn eventbridge_acceptance() {
     }
 }
 
+/// Special tokens, near misses of them, and values beside them (issue 29).
+/// Each class follows from the rules after the special forms in the profile.
+#[test]
+fn special_token_classes() {
+    let quartz_invalid = [
+        "0 0 XL ? * 2",
+        "0 0 LON ? * 2",
+        "0 0 0 ? * JULL",
+        "0 0 0 ? * */XL",
+        "0 0 0 ? * */JUL",
+        "0 0 0 ? * MONDAYL#0",
+        "0 0 -# ? * 2",
+        "0 0 -L ? * 2",
+        "0 0 L/ ? * 2",
+        "0 0 /# ? * 2",
+        "0 0 FOO/2#2 ? * 2",
+        "0 0 0 ? L/* 2",
+        "0 0 0 ? L/JAN 2",
+        "0 0 0 ? 2-JAN/L 2",
+        "0 0 12 ? * 1 2030-2020/L",
+        "0 0 0 ? * MONDAY#6",
+        "0 0 0 ? WL 2",
+        "0 0 0 ? WW 2",
+        "0 0 0 ? LL 2",
+        "0 0 0 ? * 0LL",
+        "0 0 0 1LW * ?",
+        "0 30 1 LW*- * ?",
+        "0 30 L1 W * ?",
+        "0 30 1 HW * ?",
+        "0 30 1 aW * ?",
+        "L L L L0 4 ?",
+        "0 0 0 ? */JANL 2",
+        "0 0 0 ? */L-1 2",
+        "0 0 0 ? * 1/-L",
+        "00   */7JUL #  ? * 1 71UU0#3",
+        "0 0 0 ? W* 2",
+        "0 0 0 ? *XL 2",
+        "0 0 0 ? *L 2",
+        "0 0 0 ? *-W 2",
+        "0 0 2-2-2 ? * 2",
+        "0 0 2/2/L ? * 2",
+        "0 0 0 ? * CAL-#",
+        "0 0 0 ? * WW/#",
+        "0 0 ?/# ? * 2",
+        "0 0 0 1 1 ? 2300-2020",
+        "0 0 0 1 1 ? 2020-1969",
+        "0 0 0 ? * #/WL",
+        "0 0 0 ? * S#2",
+        "0 0 0 ? * A#2",
+        "0 0 0 ? * W6#3",
+        "0 0 0 ? * XL#2",
+        "5 0 12 ? * 3THU#3",
+    ];
+    for s in quartz_invalid {
+        classify(r::Dialect::Quartz, s, Class::Inv);
+    }
+    let quartz_unsupported = [
+        "0 0 0 ? * MONDAY#2",
+        "0 0 2-L-2 ? * 2",
+        "0 0 0 ? #0 2",
+        "0 0 0 ? #99 2",
+        "0 0 0 ? 2#99 2",
+        "0 0 0 ? * W#0",
+        "0 0 0 ? L/0 2",
+        "0 0 ?# ? * 2",
+        "0 0 0 1 1 ? 2199-2200",
+        "0 0 0 ? L/99 2",
+    ];
+    for s in quartz_unsupported {
+        classify(r::Dialect::Quartz, s, Class::Uns);
+    }
+    let eventbridge_invalid = [
+        "0 0 ? * 2 1/1#1",
+        "0 0 ? * L/2 *",
+        "0 0 ? * MONDAY/2 *",
+        "0 0 ? * 2#1/2 *",
+        "0 0 ? WL 2 *",
+        "0 0 W* * ? *",
+    ];
+    for s in eventbridge_invalid {
+        classify(r::Dialect::EventBridge, s, Class::Inv);
+    }
+    let eventbridge_unsupported = [
+        "0 0 ? L/99 2 *",
+        "0 0 ? * 2 L/1",
+        "0 0 3-L-8/15 * ? *",
+        "0 0 ? * W#0 *",
+    ];
+    for s in eventbridge_unsupported {
+        classify(r::Dialect::EventBridge, s, Class::Uns);
+    }
+}
+
 #[test]
 fn kubernetes_acceptance() {
     use r::Dialect::Kubernetes as K;
@@ -2576,7 +2669,133 @@ mod props {
             .boxed()
     }
 
+    /// The text between `,`, `/` and `-` in a Quartz or EventBridge item:
+    /// valid values, special tokens, near misses of both, `*` beside other
+    /// text and text around `#`.
+    fn operand(s: Spec, eb: bool) -> BoxedStrategy<String> {
+        const TOKENS: &[&str] = &[
+            "L", "W", "LW", "WL", "WW", "LL", "XL", "HW", "aW", "LON", "CAL", "L1", "L0", "0LL",
+            "1LW", "7JUL", "3THU", "W6", "JANL", "JULL", "MONL", "MONW", "MONDAY", "MONDAYL",
+            "JANUARY", "A", "FOO",
+        ];
+        const HASHES: &[&str] = &[
+            "#",
+            "##",
+            "#0",
+            "#99",
+            "2#",
+            "2#2",
+            "2#6",
+            "2#99",
+            "99#2",
+            "L#",
+            "W#0",
+            "WL#",
+            "A#2",
+            "XL#2",
+            "W6#3",
+            "3THU#3",
+            "6L#2",
+            "2#L",
+            "2#2#2",
+            "MON#2",
+            "MON#0",
+            "MONDAY#2",
+            "MONDAY#6",
+            "MONDAYL#0",
+            "*#2",
+            "#*",
+            "?#",
+        ];
+        const STARS: &[&str] = &[
+            "*", "*", "**", "*L", "*XL", "L*", "W*", "2*", "*2", "?", "*?",
+        ];
+        let list = |l: &'static [&'static str]| prop::sample::select(l).prop_map(String::from);
+        prop_oneof![
+            6 => atom(s, true, eb),
+            2 => (0..=s.hi + 40).prop_map(|v| v.to_string()),
+            1 => (0..=s.hi + 2, prop::sample::select(vec!["L", "W"]))
+                .prop_map(|(v, l)| format!("{v}{l}")),
+            6 => list(TOKENS),
+            4 => list(HASHES),
+            1 => (0u32..=9, 0u32..=9).prop_map(|(n, k)| format!("{n}#{k}")),
+            2 => list(STARS),
+            1 => Just(String::new()),
+        ]
+        .boxed()
+    }
+
+    /// Up to three range ends and up to two steps, each any operand.
+    fn odd_item(s: Spec, eb: bool) -> BoxedStrategy<String> {
+        let part = || {
+            prop_oneof![
+                5 => prop::collection::vec(operand(s, eb), 1),
+                3 => prop::collection::vec(operand(s, eb), 2),
+                1 => prop::collection::vec(operand(s, eb), 3),
+            ]
+            .prop_map(|ends| ends.join("-"))
+        };
+        let step = prop_oneof![
+            2 => (0u32..=70).prop_map(|n| n.to_string()),
+            5 => operand(s, eb),
+            1 => part(),
+        ];
+        (
+            prop_oneof![1 => Just("*".to_string()), 5 => part()],
+            prop_oneof![
+                4 => Just(0usize),
+                5 => Just(1),
+                1 => Just(2),
+            ]
+            .prop_flat_map(move |n| prop::collection::vec(step.clone(), n)),
+        )
+            .prop_map(|(range, steps)| {
+                steps
+                    .iter()
+                    .fold(range, |item, step| format!("{item}/{step}"))
+            })
+            .boxed()
+    }
+
+    /// A valid expression in which one field holds an odd item, so that no
+    /// other field decides the class.
+    fn odd(eb: bool) -> BoxedStrategy<String> {
+        let specs = [MIN, MIN, HOUR, DOM, MONTH, DOW1, YEAR];
+        (usize::from(eb)..specs.len())
+            .prop_flat_map(move |at| {
+                let s = specs[at];
+                (
+                    Just(at),
+                    odd_item(s, eb),
+                    prop::option::weighted(0.2, (atom(s, true, eb), any::<bool>())),
+                )
+            })
+            .prop_map(move |(at, item, beside)| {
+                let text = match beside {
+                    Some((other, true)) => format!("{other},{item}"),
+                    Some((other, false)) => format!("{item},{other}"),
+                    None => item,
+                };
+                let mut v = ["0", "0", "0", "?", "*", "*", "*"].map(String::from);
+                if at == 3 {
+                    v[5] = "?".into();
+                }
+                v[at] = text;
+                v[usize::from(eb)..].join(" ")
+            })
+            .boxed()
+    }
+
     pub fn expr(d: r::Dialect, strict: bool) -> BoxedStrategy<String> {
+        let eb = d == r::Dialect::EventBridge;
+        if !strict && (eb || d == r::Dialect::Quartz) {
+            let whole = if eb {
+                eventbridge(false)
+            } else {
+                quartz(false)
+            };
+            return prop_oneof![whole, odd(eb)].boxed();
+        }
         match d {
             r::Dialect::Quartz => quartz(strict),
             r::Dialect::EventBridge => eventbridge(strict),
@@ -2591,6 +2810,15 @@ mod props {
 
     fn dialect() -> impl Strategy<Value = r::Dialect> {
         prop::sample::select(r::ALL_DIALECTS.to_vec())
+    }
+
+    /// One odd item in an otherwise valid Quartz or EventBridge input.
+    fn dt_odd() -> BoxedStrategy<(r::Dialect, String)> {
+        prop_oneof![
+            odd(false).prop_map(|t| (r::Dialect::Quartz, t)),
+            odd(true).prop_map(|t| (r::Dialect::EventBridge, t)),
+        ]
+        .boxed()
     }
 
     fn dt_any() -> BoxedStrategy<(r::Dialect, String)> {
@@ -2846,6 +3074,11 @@ mod props {
             check_class(dt.0, &dt.1);
         }
 
+        #[test]
+        fn classification_odd(dt in dt_odd()) {
+            check_class(dt.0, &dt.1);
+        }
+
         /// Arbitrary short strings from the cron alphabet.
         #[test]
         fn classification_fuzz(d in dialect(), text in "[0-9a-zA-Z*?,/#@()L \t$~;-]{0,40}") {
@@ -2911,6 +3144,12 @@ mod props {
             #[test]
             #[ignore]
             fn classification_sweep(dt in dt_any()) {
+                check_class(dt.0, &dt.1);
+            }
+
+            #[test]
+            #[ignore]
+            fn classification_odd_sweep(dt in dt_odd()) {
                 check_class(dt.0, &dt.1);
             }
 
