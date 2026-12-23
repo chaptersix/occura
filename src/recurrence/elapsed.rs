@@ -10,7 +10,7 @@ use super::{
 
 /// The instants `start + k * stride` below `stop`.
 pub(super) struct Steps<'a> {
-    zone: Zone<'a>,
+    zone: &'a Zone,
     start: i64,
     stride: i64,
     pub stop: i64,
@@ -25,7 +25,7 @@ impl<'a> Steps<'a> {
     /// the schedule, zone and policy, so compilation reports it first.
     pub fn new(
         rule: &RRule,
-        zone: Option<Zone<'a>>,
+        zone: Option<&'a Zone>,
         policy: Policy,
         seed: i64,
     ) -> Result<Option<Self>, Error> {

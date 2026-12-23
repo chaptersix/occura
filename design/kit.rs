@@ -82,10 +82,10 @@ pub trait Paged: Occurrences {
 }
 
 macro_rules! paged {
-    ($($plan:ident),*) => {$(
-        impl Paged for $plan<'_> {
+    ($($plan:ty),*) => {$(
+        impl Paged for $plan {
             fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
-                $plan::between(self, window, limits)
+                <$plan>::between(self, window, limits)
             }
             fn resume(
                 &self,
@@ -93,12 +93,12 @@ macro_rules! paged {
                 last: Instant,
                 limits: Limits,
             ) -> Result<Page, Error> {
-                $plan::resume(self, window, last, limits)
+                <$plan>::resume(self, window, last, limits)
             }
         }
     )*};
 }
-paged!(Plan, CronPlan, SpecPlan, RecurrenceSet);
+paged!(Plan, CronPlan, SpecPlan, RecurrenceSet<'_>);
 
 /// The window through `between` and `resume`, `limits.items` at a time.
 /// A page that reports more must be full and end at its cursor.

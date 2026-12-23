@@ -237,7 +237,7 @@ struct Query {
 
 fn check(
     spec: &Spec,
-    plan: &SpecPlan<'_>,
+    plan: &SpecPlan,
     policy: Policy,
     offset: Option<fn(Instant) -> i64>,
     query: &Query,
@@ -429,7 +429,7 @@ fuzz_target!(|data: &[u8]| {
             0
         }
     };
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     check(&spec, &plan, LITERAL_CLOCK, Some(literal), &query);
     if let Some(policy) = explicit {
         let plan = spec.compile_in(zone, Some(policy)).unwrap();

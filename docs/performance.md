@@ -175,13 +175,23 @@ fell to 563,952 KiB, saving 68.7 MiB. Sweeps took 114.8–152.5 ms
 Mixed resident memory including longer inputs, zone names, process and
 allocator overhead still averages around 577 bytes per schedule.
 
+Later, plans came to own their schedule and zone. On x86-64 a Plan takes
+448 bytes including its 312-byte Schedule. With 51 bytes of text the simple
+UTC plan takes 499 bytes, and the original schedule can be dropped. Keeping
+both takes 862 bytes. Compiling that fixture makes two allocations. The
+512-byte gate now measures the compiled plan alone.
+
 ## Cost and regression checks
 
 * For a fragment of B bytes, parsing uses O(B) space and at most
   O(B log B) sorting work for selector lists. B is capped at 65,536.
   Compiling A explicit dates builds two ordered sets in O(A log(A+1))
   work plus timezone lookups, with at most two projections per date.
-  The plan borrows the source schedule and zone data.
+  The plan owns a copy of the schedule, including its text and explicit
+  dates, and its zone. A bundled IANA zone shares its data. A caller
+  table of up to 65,536 transitions is copied with each clone of its zone.
+  A Temporal plan copies the fields of each calendar. One-shot calls on a
+  schedule or Context make these copies every time.
 * Plain UTC fixed-grid point queries without additions or exceptions
   use constant space and direct arithmetic. Stable IANA next uses one
   transition probe and one offset lookup plus constant arithmetic.

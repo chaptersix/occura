@@ -16,7 +16,7 @@ const RULE: &str = "DTSTART;TZID=Test:20240301T013000\nRRULE:FREQ=DAILY;COUNT=20
 fn window() -> Range<Instant> {
     t("20240301T000000Z")..t("20240401T000000Z")
 }
-fn zone(name: &'static str, version: &'static str) -> Zone<'static> {
+fn zone(name: &'static str, version: &'static str) -> Zone {
     Zone::new(name, version, -18000, &[]).unwrap()
 }
 
@@ -38,7 +38,7 @@ fn forge(cursor: &Cursor, changes: &[(usize, &str)]) -> String {
 }
 
 /// Least sufficient work for each page, and the items.
-fn costs(plan: &Plan<'_>, window: Range<Instant>, items: usize) -> (Vec<usize>, Vec<Instant>) {
+fn costs(plan: &Plan, window: Range<Instant>, items: usize) -> (Vec<usize>, Vec<Instant>) {
     let (mut costs, mut seen, mut cursor) = (vec![], vec![], None::<Cursor>);
     loop {
         let page = |work| {
@@ -223,7 +223,7 @@ fn elapsed_rules_page_without_a_restart() {
         ))
         .unwrap();
         for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
-            let plan = s.compile_in(zone, policy.elapsed()).unwrap();
+            let plan = s.compile_in(zone.clone(), policy.elapsed()).unwrap();
             let limits = |items| Limits {
                 work: 1_000_000,
                 items,
@@ -514,7 +514,7 @@ fn one_second_periods_restart_exactly_at_the_next_label() {
         let s = Schedule::parse("DTSTART;TZID=Test:20241103T005950\nRRULE:FREQ=SECONDLY;COUNT=25")
             .unwrap();
         for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
-            let plan = s.compile_in(zone, policy).unwrap();
+            let plan = s.compile_in(zone.clone(), policy).unwrap();
             let window = t("20241103T000000Z")..t("20241104T000000Z");
             let whole = plan.window(window.clone()).unwrap().items;
             for items in 1..10 {

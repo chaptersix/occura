@@ -273,9 +273,9 @@ fn zoned_count_and_overlap() {
         Schedule::parse("DTSTART;TZID=Test/NY:20070310T023000\nRRULE:FREQ=DAILY;COUNT=3").unwrap();
     assert!(matches!(s.compile(), Err(Error::MissingZone)));
     let a = t("20070310T073000Z");
-    let p = s.compile_in(z, PRE_TRANSITION).unwrap();
+    let p = s.compile_in(z.clone(), PRE_TRANSITION).unwrap();
     assert_eq!(p.next(a, 10), Ok(Next::At(t("20070311T073000Z"))));
-    let p = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    let p = s.compile_in(z.clone(), LITERAL_CLOCK).unwrap();
     assert_eq!(p.next(a, 10), Ok(Next::At(t("20070312T063000Z"))));
     assert_eq!(
         p.next(t("20070312T063000Z"), 10),
@@ -283,7 +283,7 @@ fn zoned_count_and_overlap() {
     );
     let s =
         Schedule::parse("DTSTART;TZID=Test/NY:20071103T013000\nRRULE:FREQ=DAILY;COUNT=2").unwrap();
-    let p = s.compile_in(z, LITERAL_CLOCK).unwrap();
+    let p = s.compile_in(z.clone(), LITERAL_CLOCK).unwrap();
     let earlier = t("20071104T053000Z");
     let later = t("20071104T063000Z");
     assert_eq!(p.next(earlier, 10), Ok(Next::At(later)));
@@ -851,7 +851,7 @@ fn sub_daily_labels_merge_or_vanish_at_dst_changes() {
     ] {
         let schedule = Schedule::parse(source).unwrap();
         for zone in &zones {
-            let plan = schedule.compile_in(*zone, PRE_TRANSITION).unwrap();
+            let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
             let page = plan
                 .between(t("20240310T000000Z")..t(end), Limits::default())
                 .unwrap();
@@ -873,7 +873,7 @@ fn new_york(rule: &str) -> Schedule {
 }
 
 /// Run a check against the caller table and, if enabled, the IANA zone.
-fn in_new_york(check: impl Fn(Zone<'_>)) {
+fn in_new_york(check: impl Fn(Zone)) {
     let changes = new_york_2024();
     check(Zone::new("America/New_York", "table", -5 * 3600, &changes).unwrap());
     #[cfg(feature = "iana")]
@@ -918,7 +918,7 @@ fn elapsed_sub_daily_rules_keep_every_instant() {
             .collect();
         let schedule = new_york(source);
         in_new_york(|zone| {
-            let plan = schedule.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+            let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION.elapsed()).unwrap();
             let window = t("20240101T000000Z")..t("20250101T000000Z");
             let page = plan.between(window.clone(), Limits::default()).unwrap();
             assert_eq!((page.items, page.more), (expected.clone(), None), "{source}");
@@ -1021,7 +1021,7 @@ fn elapsed_mode_refuses_undefined_combinations() {
         ] {
             let schedule = new_york(source);
             assert_eq!(
-                schedule.compile_in(zone, policy).unwrap_err(),
+                schedule.compile_in(zone.clone(), policy).unwrap_err(),
                 *error,
                 "{source}"
             );
@@ -1032,14 +1032,14 @@ fn elapsed_mode_refuses_undefined_combinations() {
             "20240309T010000\nRRULE:FREQ=HOURLY",
         ] {
             assert!(
-                new_york(source).compile_in(zone, literal).is_ok(),
+                new_york(source).compile_in(zone.clone(), literal).is_ok(),
                 "{source}"
             );
         }
         // Slower rules keep their labels, including finer BY parts.
         let daily = new_york("20240309T023000\nRRULE:FREQ=DAILY;BYMINUTE=0,30;COUNT=6");
         let all = |policy| {
-            let plan = daily.compile_in(zone, policy).unwrap();
+            let plan = daily.compile_in(zone.clone(), policy).unwrap();
             plan.between(
                 t("20240101T000000Z")..t("20250101T000000Z"),
                 Limits::default(),
@@ -1062,11 +1062,15 @@ fn elapsed_floating_until_is_an_instant() {
     let gap = Schedule::parse("DTSTART:20240310T010000\nRRULE:FREQ=HOURLY;UNTIL=20240310T023000");
     let gap = gap.unwrap();
     in_new_york(|zone| {
-        let plan = bounded.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+        let plan = bounded
+            .compile_in(zone.clone(), PRE_TRANSITION.elapsed())
+            .unwrap();
         let last = t("20241103T053000Z");
         assert_eq!(plan.matches(last, 10), Ok(true));
         assert_eq!(plan.next(last, 10), Ok(Next::Exhausted));
-        let plan = gap.compile_in(zone, PRE_TRANSITION.elapsed()).unwrap();
+        let plan = gap
+            .compile_in(zone.clone(), PRE_TRANSITION.elapsed())
+            .unwrap();
         assert_eq!(
             plan.next(t("20240310T060000Z"), 10),
             Ok(Next::At(t("20240310T070000Z")))
@@ -1075,7 +1079,7 @@ fn elapsed_floating_until_is_an_instant() {
         for schedule in [&bounded, &gap] {
             assert_eq!(
                 schedule
-                    .compile_in(zone, LITERAL_CLOCK.elapsed())
+                    .compile_in(zone.clone(), LITERAL_CLOCK.elapsed())
                     .unwrap_err(),
                 Error::Unsupported(Reason::ElapsedInstant)
             );
@@ -1096,7 +1100,7 @@ fn elapsed_queries_stay_within_the_work_budget() {
             "HOURLY;COUNT=99999999",
         ] {
             let schedule = new_york(&format!("20240310T010000\nRRULE:FREQ={rule}"));
-            let plan = schedule.compile_in(zone, elapsed).unwrap();
+            let plan = schedule.compile_in(zone.clone(), elapsed).unwrap();
             assert_eq!(plan.next(after, 0), Err(Error::BudgetExceeded));
             assert!(matches!(plan.next(after, 1), Ok(Next::At(_))));
             let page = plan
@@ -1107,7 +1111,7 @@ fn elapsed_queries_stay_within_the_work_budget() {
         }
         // Filtered rules charge every step they inspect.
         let schedule = new_york("20240310T010000\nRRULE:FREQ=SECONDLY;BYMONTH=3");
-        let plan = schedule.compile_in(zone, elapsed).unwrap();
+        let plan = schedule.compile_in(zone.clone(), elapsed).unwrap();
         assert_eq!(
             plan.next(t("20240501T000000Z"), 100_000),
             Err(Error::BudgetExceeded)
@@ -1128,7 +1132,7 @@ fn cron_ignores_the_sub_daily_mode() {
     in_new_york(|zone| {
         let window = t("20241103T040000Z")..t("20241103T080000Z");
         let all = |policy| {
-            let plan = cron.compile_in(zone, Some(policy)).unwrap();
+            let plan = cron.compile_in(zone.clone(), Some(policy)).unwrap();
             plan.between(window.clone(), Limits::default()).unwrap()
         };
         assert_eq!(all(PRE_TRANSITION.elapsed()), all(PRE_TRANSITION));

@@ -104,7 +104,7 @@ impl Policy {
     ///     "DTSTART;TZID=America/New_York:20241103T000000\nRRULE:FREQ=HOURLY;COUNT=4",
     /// )?;
     /// let hours = |policy| -> Result<Vec<i64>, occura::recurrence::Error> {
-    ///     let plan = schedule.compile_in(zone, policy)?;
+    ///     let plan = schedule.compile_in(zone.clone(), policy)?;
     ///     let day = Instant::utc(2024, 11, 3, 0, 0, 0)?..Instant::utc(2024, 11, 4, 0, 0, 0)?;
     ///     let start = day.start.unix_seconds();
     ///     Ok(plan.window(day)?.items.iter().map(|t| (t.unix_seconds() - start) / 3600).collect())

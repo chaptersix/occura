@@ -24,7 +24,7 @@ impl Digest {
         }
         self
     }
-    fn zone(zone: Option<&Zone<'_>>) -> u128 {
+    fn zone(zone: Option<&Zone>) -> u128 {
         // 0xff cannot occur in UTF-8, so the two names cannot run together.
         // A zone name is never empty, so no zone has a value of its own.
         zone.map_or(Self::NEW, |z| {
@@ -290,7 +290,7 @@ impl Retained {
     }
 }
 
-impl Plan<'_> {
+impl Plan {
     /// The grid that a restart indexes, or `None` to resume by instant.
     ///
     /// Uncounted rules seek directly and plain fixed UTC rules compute their
@@ -308,7 +308,7 @@ impl Plan<'_> {
         (!ranked).then_some((grid, limit))
     }
     fn offsets(&self) -> (i64, i64) {
-        self.zone.map_or((0, 0), |z| (z.min, z.max))
+        self.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
     }
     /// First page of a window, with a [`Cursor`] for [`Plan::next_page`].
     ///

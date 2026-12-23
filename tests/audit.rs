@@ -108,7 +108,7 @@ fn counted_clock_against_full_expansion() {
                             label(900)
                         );
                         let schedule = Schedule::parse(&src).unwrap();
-                        let plan = schedule.compile_in(zone, policy).unwrap();
+                        let plan = schedule.compile_in(zone.clone(), policy).unwrap();
                         let map = |l| oracle(l, old, new, policy);
                         let mut full: Vec<_> = (0..30)
                             .map(|n| map((n - 1) * 900))
@@ -228,7 +228,7 @@ fn gap_policy_determines_whether_count_reaches_fold_error() {
     ] {
         let p = s
             .compile_in(
-                zone,
+                zone.clone(),
                 Policy {
                     gap,
                     overlap: Overlap::Error,
@@ -250,7 +250,7 @@ fn overlap_error_uses_the_envelope_and_page_lookahead() {
     let s = Schedule::parse("DTSTART;TZID=Test:20250102T021500\nRRULE:FREQ=DAILY").unwrap();
     let p = s
         .compile_in(
-            z,
+            z.clone(),
             Policy {
                 gap: Gap::Skip,
                 overlap: Overlap::Error,
@@ -459,7 +459,7 @@ fn backward_gap_shift_crosses_the_exclusive_window_end() {
             "DTSTART;TZID=Test:20240310T014500\nRRULE:FREQ=MINUTELY;INTERVAL=15{bound}"
         ))
         .unwrap();
-        let plan = s.compile_in(zone, policy).unwrap();
+        let plan = s.compile_in(zone.clone(), policy).unwrap();
         let start = t("20240310T000000Z");
         let shifted = t("20240310T010000Z");
         let after = t("20240310T010001Z");
@@ -581,7 +581,7 @@ fn budget_at_gap_depends_on_page_lookahead_and_exclusion() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule
             .compile_in(
-                zone,
+                zone.clone(),
                 Policy {
                     gap: Gap::Error,
                     overlap: Overlap::Error,
@@ -765,9 +765,9 @@ fn month_seek_clamps_only_the_search_key() {
         .unwrap();
         let first = t("00010101T000000Z");
         // The westward offset places the lower search key before year one.
-        let plan = schedule.compile_in(west, LITERAL_CLOCK).unwrap();
+        let plan = schedule.compile_in(west.clone(), LITERAL_CLOCK).unwrap();
         assert_eq!(plan.next(first, 1), Ok(Next::At(t("00010101T020000Z"))));
-        let plan = schedule.compile_in(east, LITERAL_CLOCK).unwrap();
+        let plan = schedule.compile_in(east.clone(), LITERAL_CLOCK).unwrap();
         assert_eq!(plan.matches(t("99990101T000000Z"), 1), Ok(true));
         // The local key is in year 10000. Clamping to December must
         // neither wrap to January nor manufacture a final occurrence.
@@ -934,7 +934,7 @@ fn maximum_table_matches_utc_segments_at_partition_boundaries() {
                 expected.push(instant(local - offset));
             }
             let s = Schedule::parse(&format!("DTSTART;TZID=Test:{}", label(local))).unwrap();
-            let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+            let plan = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
             let page = plan
                 .between(
                     instant(local - DAY)..instant(local + DAY),
@@ -1036,7 +1036,7 @@ fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
     let early = t("99991231T231500Z");
     let source =
         Schedule::parse("DTSTART;TZID=Test:99991230T231500\nRRULE:FREQ=DAILY;COUNT=2").unwrap();
-    let plan = source.compile_in(zone, LITERAL_CLOCK).unwrap();
+    let plan = source.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
     // Local 23:15 resolves to 23:15 and 00:15 the following year.
     let before = t("99991231T231459Z");
     assert_eq!(plan.matches(before, 1), Err(Error::BudgetExceeded));
@@ -1052,7 +1052,7 @@ fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
     ] {
         let plan = source
             .compile_in(
-                zone,
+                zone.clone(),
                 Policy {
                     gap: Gap::Skip,
                     overlap,
@@ -1082,7 +1082,7 @@ fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
         let schedule = Schedule::parse(&format!(
             "DTSTART;TZID=Test:20250307T023000\nRRULE:FREQ=DAILY;COUNT={count}\nRDATE;TZID=Test:20250307T023000"
         )).unwrap();
-        let plan = schedule.compile_in(zone, policy).unwrap();
+        let plan = schedule.compile_in(zone.clone(), policy).unwrap();
         for work in 0..=5 {
             // A duplicate RDATE costs one debit, then two daily visits
             // suffice for a one-item page and its distinct lookahead.
@@ -1298,7 +1298,7 @@ fn interleaved_fold_successors_charge_per_local_group() {
                 label(0)
             );
             let schedule = Schedule::parse(&source).unwrap();
-            let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+            let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
             let ordered: &[i64] = if count == 1 {
                 &[-gap, 0]
             } else {
@@ -1345,7 +1345,7 @@ fn gap_count_two_distinguishes_skips_duplicates_and_reordering() {
         ] {
             let plan = schedule
                 .compile_in(
-                    zone,
+                    zone.clone(),
                     Policy {
                         gap,
                         overlap: Overlap::Both,
@@ -1433,7 +1433,7 @@ fn until_splits_utc_images_but_civil_midnight_keeps_both() {
     ] {
         let fragment = format!("DTSTART{start}\nRRULE:FREQ=DAILY;UNTIL={bound}\nRDATE{addition}");
         let s = Schedule::parse(&fragment).unwrap();
-        let p = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let p = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         let expected = if both {
             vec![early, late, extra]
         } else {
@@ -1449,7 +1449,7 @@ fn until_splits_utc_images_but_civil_midnight_keeps_both() {
             assert_eq!(p.next(last, 1), Ok(Next::At(extra)));
         }
         let excluded = Schedule::parse(&format!("{fragment}\nEXDATE{addition}")).unwrap();
-        let plan = excluded.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let plan = excluded.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         assert_eq!(plan.next(late, 10), Ok(Next::Exhausted));
     }
 }
@@ -1664,7 +1664,7 @@ fn explicit_projection_excludes_instants_across_transitions() {
     let before = t("20241103T052959Z");
     for (removed, cancelled) in [("013000", true), ("013001", false)] {
         let s = Schedule::parse(&format!("DTSTART;TZID=Test:20241103T013000\nRDATE;TZID=Test:20241103T013000\nEXDATE;TZID=Test:20241103T{removed}")).unwrap();
-        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let plan = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         if cancelled {
             assert_eq!(plan.next(before, 0), Ok(Next::KnownEmpty));
             assert!(!plan.matches(early, 0).unwrap());
@@ -1688,7 +1688,9 @@ fn explicit_projection_excludes_instants_across_transitions() {
         .unwrap();
     let before = t("20240310T070000Z");
     assert_eq!(
-        s.compile_in(zone, PRE_TRANSITION).unwrap().next(before, 0),
+        s.compile_in(zone.clone(), PRE_TRANSITION)
+            .unwrap()
+            .next(before, 0),
         Ok(Next::KnownEmpty)
     );
     assert_eq!(
@@ -1739,7 +1741,7 @@ fn literal_explicit_compilation_matches_forward_clock_across_changes() {
                     label(remove)
                 );
                 let schedule = Schedule::parse(&input).unwrap();
-                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                 let hits: Vec<_> = projected
                     .iter()
                     .filter_map(|&(u, l)| ((l == seed || l == add) && l != remove).then_some(u))
@@ -1785,7 +1787,9 @@ fn literal_compilation_rejects_out_of_range_even_when_cancelled() {
         ] {
             let schedule = Schedule::parse(&source).unwrap();
             assert_eq!(
-                schedule.compile_in(zone, LITERAL_CLOCK).unwrap_err(),
+                schedule
+                    .compile_in(zone.clone(), LITERAL_CLOCK)
+                    .unwrap_err(),
                 Error::OutOfRange,
                 "{source}"
             );
@@ -1828,7 +1832,7 @@ fn daily_count_uses_local_rank_across_multiple_transitions() {
                     label(add as i64*DAY),label(remove as i64*DAY)
                 );
                 let schedule = Schedule::parse(&input).unwrap();
-                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                 let expected: Vec<_> = by_day
                     .iter()
                     .enumerate()
@@ -1878,7 +1882,7 @@ fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
                         source.push_str("\nRDATE;TZID=Test:99991230T231500,99991230T231500");
                     }
                     let schedule = Schedule::parse(&source).unwrap();
-                    let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                     let filled = items == 1 && !exclude;
                     let fault = count == 3 && !filled;
                     // A preloaded second hit can fill lookahead as soon as
@@ -1949,7 +1953,7 @@ fn counted_policy_and_civil_faults_follow_first_funded_visit() {
                     overlap,
                     ..PRE_TRANSITION
                 };
-                let p = s.compile_in(zone, policy).unwrap();
+                let p = s.compile_in(zone.clone(), policy).unwrap();
                 // The duplicate seed costs one preload. The excluded
                 // third day still consumes COUNT. A skipped gap does not.
                 let reaches_fold = count == 4 || gap == Gap::Skip;
@@ -2036,7 +2040,7 @@ fn utc_until_seeks_into_overlap_before_charging_rule_work() {
                     let s = Schedule::parse(&input).unwrap();
                     let plan = s
                         .compile_in(
-                            zone,
+                            zone.clone(),
                             Policy {
                                 gap: Gap::Error,
                                 overlap,
@@ -2097,7 +2101,7 @@ fn clipped_first_week_stops_before_debit_at_negative_offset_boundary() {
             "DTSTART;TZID=Test:00010101T000000\nRRULE:FREQ=WEEKLY;WKST={wkst};COUNT=1"
         ))
         .unwrap();
-        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         // The guard is max(0, start) - maxOffset. Equality with the
         // exclusive upper bound stops before even the first period debit.
         assert_eq!(plan.matches(t("00010101T005959Z"), 0), Ok(false), "{wkst}");
@@ -2125,7 +2129,7 @@ fn distant_period_guard_stops_at_equality_across_frequencies() {
     ] {
         let source = format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA;COUNT=2\nEXDATE;TZID=Test:20000101T000000");
         let s = Schedule::parse(&source).unwrap();
-        let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let plan = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         let query = |end, work| plan.between(seed..end, Limits { items: 1, work });
         assert_eq!(query(target, 0), Err(Error::BudgetExceeded), "{freq}");
         assert!(query(target, 1).unwrap().items.is_empty(), "{freq}");
@@ -2151,7 +2155,7 @@ fn ranked_count_matches_zero_offset_traversal_at_civil_edges() {
                     ))
                     .unwrap();
                     let ranked = utc.compile().unwrap();
-                    let ordinary = local.compile_in(zone, LITERAL_CLOCK).unwrap();
+                    let ordinary = local.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                     for work in 0..=4 {
                         // The ordinary path pays for the seed that UTC skips after it.
                         let case = format!("{seed} {rule} work={work}");
@@ -2256,7 +2260,7 @@ fn ranked_until_charges_later_additions_independently() {
 fn open_ended_window_matches_inclusive_last_second() {
     // UTC epoch is the transition. Both explicit dates are outside the
     // affected labels so a rejection must originate in the query itself.
-    let check = |open: &Plan<'_>, capped: &Plan<'_>, end: i64, policy: Policy| {
+    let check = |open: &Plan, capped: &Plan, end: i64, policy: Policy| {
         let tick = instant(end - 1);
         for work in 0..=14 {
             assert_eq!(
@@ -2325,8 +2329,8 @@ fn open_ended_window_matches_inclusive_last_second() {
                         ..PRE_TRANSITION
                     };
                     check(
-                        &open.compile_in(zone, policy).unwrap(),
-                        &capped.compile_in(zone, policy).unwrap(),
+                        &open.compile_in(zone.clone(), policy).unwrap(),
+                        &capped.compile_in(zone.clone(), policy).unwrap(),
                         end,
                         policy,
                     );
@@ -2361,11 +2365,11 @@ fn civil_until_guards_midnight_before_policy_errors() {
                     let first_day =
                         Schedule::parse(&source.replace("00010102", "00010101")).unwrap();
                     assert_eq!(
-                        first_day.compile_in(zone, reject).unwrap_err(),
+                        first_day.compile_in(zone.clone(), reject).unwrap_err(),
                         Error::OutOfRange
                     );
                 }
-                let plan = schedule.compile_in(zone, reject).unwrap();
+                let plan = schedule.compile_in(zone.clone(), reject).unwrap();
                 // The addition is preloaded even after UNTIL. Only an inclusive
                 // bound permits charging and resolving the transition label.
                 let extra = instant(2 * 86400 - i64::from(new));
@@ -2426,7 +2430,7 @@ fn floating_secondly_seeks_to_last_transition_label() {
                                 overlap,
                                 ..PRE_TRANSITION
                             };
-                            let plan = schedule.compile_in(zone, policy).unwrap();
+                            let plan = schedule.compile_in(zone.clone(), policy).unwrap();
                             let funded = if !included {
                                 Ok(Next::At(instant(width)))
                             } else if new > old && gap == Gap::Error {
@@ -2493,7 +2497,7 @@ fn floating_first_day_checks_every_affected_second() {
                         overlap,
                         ..PRE_TRANSITION
                     };
-                    let plan = schedule.compile_in(zone, policy).unwrap();
+                    let plan = schedule.compile_in(zone.clone(), policy).unwrap();
                     let expected = if !included {
                         Ok(Next::At(extra))
                     } else if gap == Gap::Error {
@@ -2897,7 +2901,7 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
         ] {
             let source = format!("DTSTART{start}\nRRULE:FREQ=DAILY{end}");
             let schedule = Schedule::parse(&source).unwrap();
-            let p = schedule.compile_in(zone, policy).unwrap();
+            let p = schedule.compile_in(zone.clone(), policy).unwrap();
             assert_eq!(
                 p.between(window.clone(), Limits { items: 2, work: 2 }),
                 Err(Error::BudgetExceeded),
@@ -2977,7 +2981,7 @@ fn repeated_label_consumes_one_count_across_page_boundaries() {
                     label(local)
                 ))
                 .unwrap();
-                let plan = s.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let plan = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                 // A wide backward shift can put the next midnight before the
                 // cutoff even though its selected time is too late.
                 let guard = 86400 - i64::from(width);
@@ -3055,7 +3059,7 @@ fn daily_gap_costs_a_visit_but_preserves_the_remaining_count() {
                     label(clock - 86400)
                 ))
                 .unwrap();
-                let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+                let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
                 let cost = if count == 1 { 1 } else { 3 };
                 for work in [0, 1, 2, 3, usize::MAX] {
                     let limits = Limits { items: 1, work };
@@ -3113,7 +3117,7 @@ fn shifted_start_and_successor_share_a_hit_but_spend_two_counts() {
                     label(clock)
                 ))
                 .unwrap();
-                let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+                let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
                 let cost = count;
                 for work in [0, 1, 2, 3, usize::MAX] {
                     let limits = Limits { items: 1, work };
@@ -3172,7 +3176,7 @@ fn new_york_gap_exclusion_removes_both_images_without_refilling_count() {
         ),
     ] {
         let schedule = Schedule::parse(&format!("{rule}{suffix}")).unwrap();
-        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
         let page = plan
             .between(
                 t("20070311T070000Z")..t("20070311T110000Z"),
@@ -3213,7 +3217,7 @@ fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
             let schedule = Schedule::parse(&format!(
                 "DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=SECONDLY;INTERVAL=3600;COUNT={count}{suffix}"
             )).unwrap();
-            let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+            let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
             for after in [None, Some(shared)] {
                 let query = |work| {
                     let limits = Limits { items: 1, work };
@@ -3286,7 +3290,7 @@ fn zoned_compilation_orders_errors_and_merges_explicit_images_before_paging() {
                     overlap,
                     ..PRE_TRANSITION
                 };
-                let plan = schedule.compile_in(zone, policy);
+                let plan = schedule.compile_in(zone.clone(), policy);
                 let fault = match (gap, overlap) {
                     (Gap::Error, Overlap::Error) if reverse => Some(Error::RepeatedTime),
                     (Gap::Error, _) => Some(Error::MissingTime),
@@ -3349,7 +3353,7 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
             let s = Schedule::parse(&format!("DTSTART;TZID=Test:20000101T000000\nRRULE:FREQ={freq};INTERVAL={interval};WKST=SA{bound}\nRDATE;TZID=Test:20000101T000010")).unwrap();
             let plan = s
                 .compile_in(
-                    zone,
+                    zone.clone(),
                     Policy {
                         gap: Gap::Error,
                         overlap: Overlap::Both,
@@ -3447,7 +3451,7 @@ fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
                         overlap,
                         ..PRE_TRANSITION
                     };
-                    let plan = schedule.compile_in(zone, policy);
+                    let plan = schedule.compile_in(zone.clone(), policy);
                     // An excluded start is resolved first. Otherwise the repeated
                     // addition is resolved before the missing start.
                     if remove_start && gap == Gap::Error {

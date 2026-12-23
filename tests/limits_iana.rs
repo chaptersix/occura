@@ -39,7 +39,7 @@ fn local(s: &str) -> LocalDateTime {
     s.parse().unwrap()
 }
 /// Run once with the bundled zone and once with a constant-offset table.
-fn both(name: &str, offset: i32, check: impl Fn(Zone<'_>, &str)) {
+fn both(name: &str, offset: i32, check: impl Fn(Zone, &str)) {
     check(Zone::new(name, "table", offset, &[]).unwrap(), "table");
     check(IanaZone::load(name).unwrap().as_zone(), "iana");
 }
@@ -198,7 +198,7 @@ fn labels_outside_the_window_do_not_raise() {
         };
         both(name, case.last, |zone, kind| {
             for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
-                let plan = schedule.compile_in(zone, policy).unwrap();
+                let plan = schedule.compile_in(zone.clone(), policy).unwrap();
                 let before = Instant::from_unix(t(last).unix_seconds() - 1).unwrap();
                 assert_eq!(plan.next(before, WORK), Ok(Next::At(t(last))), "{kind}");
                 assert_eq!(plan.next(t(last), WORK), Ok(Next::Exhausted), "{kind}");

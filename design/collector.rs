@@ -21,6 +21,9 @@ pub mod vec {
         }
     }
 }
+pub mod boxed {
+    pub use std::boxed::Box;
+}
 pub mod collections;
 mod reason;
 use reason::Reason;
@@ -37,7 +40,7 @@ enum Error {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Instant(i64);
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Basis {
     Utc,
     Floating,
@@ -47,7 +50,7 @@ mod resolution;
 mod zone;
 use resolution::{Policy, PRE_TRANSITION};
 use zone::Zone;
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Schedule {
     basis: Basis,
     start: Option<i64>,
@@ -85,7 +88,7 @@ mod rule {
         Floating(i64),
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Rule {
     #[cfg(collector_ranked_model)]
     freq: rule::Freq,
@@ -180,7 +183,7 @@ mod elapsed {
     use super::{Error, Policy, Rule, Zone};
     pub struct Steps<'a> {
         pub stop: i64,
-        zone: Zone<'a>,
+        zone: &'a Zone,
     }
     impl<'a> Steps<'a> {
         pub fn apply(_: &Rule, _: Policy) -> bool {
@@ -188,7 +191,7 @@ mod elapsed {
         }
         pub fn new(
             _: &Rule,
-            _: Option<Zone<'a>>,
+            _: Option<&'a Zone>,
             policy: Policy,
             _: i64,
         ) -> Result<Option<Self>, Error> {
@@ -317,7 +320,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let plan = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: super::resolution::LITERAL_CLOCK,
             extra: BTreeSet::new(),
@@ -384,7 +387,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let plan = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: super::resolution::LITERAL_CLOCK,
             extra: BTreeSet::new(),
@@ -452,7 +455,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let plan = Plan {
-            schedule: &schedule,
+            schedule,
             zone: Some(zone),
             policy: Policy {
                 gap: Gap::Error,
@@ -514,7 +517,7 @@ mod query {
         let mut extra = BTreeSet::new();
         extra.insert(add);
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: None,
             policy: PRE_TRANSITION,
             extra,
@@ -612,7 +615,7 @@ mod query {
         let mut dates = BTreeSet::new();
         dates.insert(extra);
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: Policy {
                 gap,
@@ -690,7 +693,7 @@ mod query {
             removed.insert(hole);
         }
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: None,
             policy: PRE_TRANSITION,
             extra: BTreeSet::new(),
@@ -761,7 +764,7 @@ mod query {
             extra.insert(x);
         }
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: None,
             policy: PRE_TRANSITION,
             extra,
@@ -858,7 +861,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: super::resolution::LITERAL_CLOCK,
             extra: BTreeSet::new(),
@@ -943,7 +946,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: Policy {
                 gap,
@@ -1063,7 +1066,7 @@ mod query {
         let mut dates = BTreeSet::new();
         dates.insert(extra);
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: super::resolution::LITERAL_CLOCK,
             extra: dates,
@@ -1138,7 +1141,7 @@ mod query {
             exceptions: std::vec::Vec::new(),
         };
         let p = Plan {
-            schedule: &s,
+            schedule: s,
             zone: Some(zone),
             policy: super::resolution::LITERAL_CLOCK,
             extra: BTreeSet::new(),

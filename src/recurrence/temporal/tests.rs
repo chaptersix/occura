@@ -46,12 +46,12 @@ fn every(period: u64, phase: u64) -> Spec {
         .interval(Interval::new(period, phase).unwrap())
         .unwrap()
 }
-fn items(plan: &SpecPlan<'_>, from: &str, to: &str) -> Vec<String> {
+fn items(plan: &SpecPlan, from: &str, to: &str) -> Vec<String> {
     let page = plan.between(at(from)..at(to), Limits::default()).unwrap();
     assert_eq!(page.more, None);
     page.items.iter().map(ToString::to_string).collect()
 }
-fn fixed(offset: i32) -> Zone<'static> {
+fn fixed(offset: i32) -> Zone {
     Zone::new("fixed", "1", offset, &[]).unwrap()
 }
 /// The values that one range selects in a field, observed through labels.
@@ -775,7 +775,7 @@ fn labels_match_literally_across_changes() {
     let changes = half_hour_changes();
     let zone = Zone::new("half", "1", HALF_HOUR[1], &changes).unwrap();
     let spec = only(clock(1, 45));
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     // 6 January has two 01:45 readings.
     assert_eq!(
         items(&plan, "20250104T120000Z", "20250107T000000Z"),
@@ -792,7 +792,7 @@ fn labels_match_literally_across_changes() {
     );
     // 16 January has no 02:15 reading.
     let spec = only(clock(2, 15));
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         plan.next(at("20250114T161500Z"), WORK),
         hit("20250116T154500Z")
@@ -811,7 +811,7 @@ fn the_policy_applies_to_exclusions() {
     let zone = Zone::new("half", "1", HALF_HOUR[1], &changes).unwrap();
     let spec = every(900, 0).exclude(clock(1, 45)).unwrap();
     let window = ("20250105T150000Z", "20250105T160000Z");
-    let plan = spec.compile_in(zone, None).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
     assert_eq!(
         items(&plan, window.0, window.1),
         ["20250105T150000Z", "20250105T153000Z"]
