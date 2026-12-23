@@ -271,8 +271,15 @@ pub(in crate::recurrence) open spec fn readable(g: Lattice, lo: int, s: Shift, p
 }
 
 // ===== SPEC: when None =====
+/// The labels searched stay in the era, and no image is a day from its label.
+pub(in crate::recurrence) open spec fn searched(lo: int, s: Shift) -> bool {
+    &&& 4 * DAY <= lo < END - 5 * DAY
+    &&& -DAY < s.before < DAY
+    &&& -DAY < s.after < DAY
+}
 /// Premises the function checks itself (verification.md, "One-change").
-pub(in crate::recurrence) open spec fn premises(g: Lattice, lo: int, p: Policy, quota: Option<int>) -> bool {
+pub(in crate::recurrence) open spec fn premises(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<int>) -> bool {
+    &&& searched(lo, s)
     &&& g.stride <= DAY
     &&& g.seed <= lo - DAY
     // With COUNT: each label, in history too, spends one slot and stays in the era.
@@ -290,7 +297,7 @@ pub(in crate::recurrence) open spec fn far(g: Lattice, lo: int, s: Shift, p: Pol
             && #[trigger] image(g, s, p, i, u) ==> lo + 2 * DAY <= u
 }
 pub(in crate::recurrence) open spec fn declines(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<int>) -> bool {
-    !premises(g, lo, p, quota) || far(g, lo, s, p, quota)
+    !premises(g, lo, s, p, quota) || far(g, lo, s, p, quota)
 }
 
 pub(in crate::recurrence) open spec fn says(r: Reply, v: Verdict) -> bool {
@@ -306,7 +313,8 @@ pub(in crate::recurrence) open spec fn count(quota: Option<i64>) -> Option<int> 
     match quota { Some(q) => Some(q as int), None => None }
 }
 
-/// What the call site query.rs `Plan::successor` establishes.
+/// What the call site query.rs `Plan::successor` is assumed to establish.
+/// Verus does not check that call.
 pub(in crate::recurrence) open spec fn callable(g: Lattice, lo: int, s: Shift, quota: Option<i64>) -> bool {
     // Grid::new: the period holding the seed, widths and intervals positive.
     // Weekly bases can be negative, so no lower bound on base itself.
@@ -314,15 +322,10 @@ pub(in crate::recurrence) open spec fn callable(g: Lattice, lo: int, s: Shift, q
     &&& g.base <= g.seed < g.base + g.stride
     // DTSTART is a parsed civil time (calendar.rs, years 1 to 9999).
     &&& 0 <= g.seed < END
-    // Zone::neighborhood returns None outside this range.
-    &&& 4 * DAY <= lo < END - 5 * DAY
+    // Room for `lo - DAY`. Zone::neighborhood returns None below 4 * DAY.
+    &&& i64::MIN + DAY <= lo
     // Zone::neighborhood: first change after lo-3d, kept only up to lo+4d.
     &&& lo - 3 * DAY < s.at <= lo + 4 * DAY
-    // Data assumption for bundled IANA zones (verification.md, "Dense"), the
-    // same one as `min: -DAY, max: DAY` in IanaZone::as_zone. Not checked there.
-    // before == after is possible (a change of abbreviation only).
-    &&& -DAY < s.before < DAY
-    &&& -DAY < s.after < DAY
     // rule.count is Option<u32>, widened by i64::from. This also makes every
     // cost fit a 32-bit usize, so there is no None clause for that.
     &&& quota matches Some(q) ==> 0 <= q <= u32::MAX

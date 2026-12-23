@@ -178,7 +178,7 @@ proof fn far_example() {
     let lo = D10 + 19801;
     let s = Shift { at: 972000, before: -14400i64, after: -18000i64 };
     let p = pol(Gap::Skip, Overlap::Skip);
-    assert(callable(g, lo, s, None) && premises(g, lo, p, None));
+    assert(callable(g, lo, s, None) && premises(g, lo, s, p, None));
     assert(image(g, s, p, 12, D10 + 2 * 86400 + 23400));
     assert(far(g, lo, s, p, None));
 }

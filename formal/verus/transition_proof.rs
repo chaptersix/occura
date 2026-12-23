@@ -208,12 +208,15 @@ pub(in crate::recurrence) open spec fn refused(g: Lattice, lo: int, s: Shift, p:
 }
 
 // --- The least image ---
+pub(in crate::recurrence) open spec fn covered(g: Lattice, lo: int, s: Shift, quota: Option<i64>) -> bool {
+    callable(g, lo, s, quota) && searched(lo, s)
+}
 pub(in crate::recurrence) open spec fn env(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>) -> bool {
-    callable(g, lo, s, quota) && premises(g, lo, p, count(quota))
+    callable(g, lo, s, quota) && premises(g, lo, s, p, count(quota))
 }
 /// The three runs, and the labels before the first one searched.
 pub(super) proof fn runs(g: Lattice, lo: int, s: Shift, i: int)
-    requires callable(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY, 0 <= i,
+    requires covered(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY, 0 <= i,
     ensures
         0 <= g.first(lo, None),
         i < g.first(lo, None) ==> g.label(i) < lo - DAY,
@@ -234,7 +237,7 @@ pub(super) proof fn runs(g: Lattice, lo: int, s: Shift, i: int)
     g.below(s.at + high(s), i);
 }
 pub(super) proof fn turns(g: Lattice, lo: int, s: Shift)
-    requires callable(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
+    requires covered(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
     ensures
         0 <= g.first(lo, None) <= turn(g, lo, s, low(s)) <= turn(g, lo, s, high(s)),
         turn(g, lo, s, high(s)) < i64::MAX,
@@ -255,7 +258,7 @@ pub(super) proof fn turns(g: Lattice, lo: int, s: Shift)
     if n < m { runs(g, lo, s, n); }
 }
 pub(super) proof fn suspect_fits(g: Lattice, lo: int, s: Shift)
-    requires callable(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
+    requires covered(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
     ensures
         fits(g, suspect(g, lo, s), 0),
         g.first(lo, None) <= suspect(g, lo, s) <= END,
@@ -271,7 +274,7 @@ pub(super) proof fn suspect_fits(g: Lattice, lo: int, s: Shift)
 }
 /// Images read before the change precede it, so the cutoff is the image.
 pub(super) proof fn early_fits(g: Lattice, lo: int, s: Shift, quota: Option<i64>)
-    requires callable(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
+    requires covered(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
     ensures early(g, lo, s, quota) matches Some(h) ==> h < END,
 {
     let f = g.first(lo, None);
@@ -345,7 +348,7 @@ pub(super) proof fn hit_least(g: Lattice, lo: int, s: Shift, p: Policy, quota: O
 }
 /// Without COUNT the late run always has a hit.
 pub(super) proof fn always(g: Lattice, lo: int, s: Shift, quota: Option<i64>)
-    requires callable(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
+    requires covered(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
     ensures quota is None ==> late(g, lo, s, quota) is Some,
 {
     reveal(least);
@@ -461,7 +464,7 @@ pub(super) proof fn passes(g: Lattice, lo: int, s: Shift, p: Policy, quota: Opti
 /// Labels searched lie inside their period and well inside the era.
 pub(super) proof fn starts(g: Lattice, lo: int, s: Shift, quota: Option<i64>, i: int)
     requires
-        callable(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
+        covered(g, lo, s, quota), g.stride <= DAY, g.seed <= lo - DAY,
         quota is Some ==> g.seed >= DAY,
         g.first(lo, count(quota)) <= i,
     ensures
@@ -759,7 +762,7 @@ pub(in crate::recurrence) open spec fn answer(g: Lattice, lo: int, s: Shift, p: 
 pub(in crate::recurrence) open spec fn answered(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>,
     r: Option<(Reply, usize)>) -> bool
 {
-    if !premises(g, lo, p, count(quota)) { r is None }
+    if !premises(g, lo, s, p, count(quota)) { r is None }
     else {
         match (answer(g, lo, s, p, quota), r) {
             (Some((x, n)), Some((y, m))) => x == y && n == m,
@@ -778,7 +781,7 @@ pub(super) proof fn closed_form(g: Lattice, lo: int, s: Shift, p: Policy, quota:
         env(g, lo, s, p, quota) ==> bounded(g, lo, s, p, quota),
 {
     reveal(answer);
-    if premises(g, lo, p, count(quota)) { accepted(g, lo, s, p, quota); }
+    if premises(g, lo, s, p, count(quota)) { accepted(g, lo, s, p, quota); }
 }
 /// The cost fits, and only COUNT ends the rule.
 pub(in crate::recurrence) open spec fn bounded(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>) -> bool {
@@ -842,7 +845,7 @@ pub(super) proof fn accepted(g: Lattice, lo: int, s: Shift, p: Policy, quota: Op
 /// Labels up to a fault are few.
 pub(super) proof fn few(g: Lattice, lo: int, s: Shift, j: int)
     requires
-        callable(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
+        covered(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
         g.first(lo, None) <= j < turn(g, lo, s, high(s)),
     ensures j - g.first(lo, None) + 1 <= 10 * DAY,
 {
@@ -851,6 +854,35 @@ pub(super) proof fn few(g: Lattice, lo: int, s: Shift, j: int)
     runs(g, lo, s, j);
     runs(g, lo, s, f);
     assert(j * g.stride - f * g.stride >= j - f) by (nonlinear_arith) requires f <= j, 1 <= g.stride;
+}
+
+/// The label of a reported policy error lies in the window with the one
+/// change. The counterpart of `checks::window`, which covers a hit.
+proof fn fault_window(g: Lattice, lo: int, s: Shift, p: Policy)
+    requires
+        env(g, lo, s, p, None),
+        refused(g, lo, s, p, None),
+    ensures lo - 2 * DAY < g.label(suspect(g, lo, s)) < lo + 4 * DAY,
+{
+    let f = g.first(lo, None);
+    let m = turn(g, lo, s, low(s));
+    let i = suspect(g, lo, s);
+    reveal(refused);
+    turns(g, lo, s);
+    suspect_fits(g, lo, s);
+    runs(g, lo, s, i);
+    index_bounds(g.seed as int, lo + low(s), g.stride as int);
+    index_bounds(g.seed as int, lo + s.before, g.stride as int);
+    index_bounds(g.seed as int, s.at + low(s), g.stride as int);
+    least_found(g, f, m, s.before as int, lo);
+    // A label that late would follow an earlier hit that hides the error.
+    if g.label(i) >= lo + 4 * DAY {
+        runs(g, lo, s, m - 1);
+        runs(g, lo, s, m);
+        g.rises(m - 1, m);
+        assert((m - 1) * g.stride + g.stride == m * g.stride) by (nonlinear_arith);
+        reveal(least);
+    }
 }
 
 } // verus!
