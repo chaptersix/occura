@@ -92,6 +92,50 @@ fn count_and_interval_maximum_in_a_fragment() {
     }
 }
 
+#[test]
+fn count_and_interval_maximum_in_a_builder() {
+    let daily = || RRule::builder(Frequency::Daily);
+    assert!(daily().count(2_147_483_647).build().is_ok());
+    assert!(daily().interval(2_147_483_647).build().is_ok());
+    for past in [
+        daily().count(2_147_483_648),
+        daily().interval(2_147_483_648),
+    ] {
+        assert_eq!(
+            past.build().map(|_| ()),
+            Err(Error::Invalid(Reason::PositiveInteger))
+        );
+    }
+}
+
+#[test]
+fn rule_bytes_builder() {
+    // "FREQ=DAILY;BYMONTH=" is 19 bytes and 32,759 values of one digit with
+    // their commas are 65,517, so the text has 65,536 bytes.
+    let mut months = [1; 32_759];
+    let build = |months: &[i8]| RRule::builder(Frequency::Daily).by_month(months).build();
+    assert_eq!(build(&months).unwrap().source().len(), 65_536);
+    // A second digit adds one byte.
+    months[0] = 12;
+    assert_eq!(build(&months).map(|_| ()), Err(Error::InputLimit));
+}
+
+#[test]
+fn fragment_bytes_builder() {
+    // "DTSTART:20250101T000000Z\r\n" is 26 bytes, "RRULE:" 6 and the final
+    // CRLF 2, which leaves 65,502 bytes for the rule.
+    let start = LocalDateTime::new(2025, 1, 1, 0, 0, 0).unwrap();
+    let build = |len: usize| {
+        let head = "FREQ=DAILY;COUNT=";
+        let rule = format!("{head}{}1", "0".repeat(len - head.len() - 1));
+        Schedule::builder(Basis::Utc, start)
+            .rule(RRule::parse(&rule).unwrap())
+            .build()
+    };
+    assert_eq!(build(65_502).unwrap().source().len(), 65_536);
+    assert_eq!(build(65_503).map(|_| ()), Err(Error::InputLimit));
+}
+
 // ---- the instant domain ----
 
 #[test]

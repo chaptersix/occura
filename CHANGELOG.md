@@ -78,6 +78,13 @@ which a query returns `BudgetExceeded`.
   policy and window, and can be saved as text. `Page`, `resume` and their
   work are unchanged (#10).
 - A declared minimum supported Rust version of 1.85.
+- Accessors for the validated parts of `RRule`, `Schedule` and `Cron`, with
+  the public types `Frequency`, `Weekday`, `ByDay`, `Until` and
+  `cron::DayRule` (#17).
+- `RRule::builder` and `Schedule::builder`, which accept what the parsers
+  accept (#17).
+- `Eq` and `Hash` on `RRule`, `Schedule`, `Cron` and `Basis`. They compare
+  the validated parts, not the source text (#17).
 
 ## 0.1.0-alpha.1
 
