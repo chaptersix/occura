@@ -88,6 +88,10 @@ name = "temporal"
 path = "temporal.rs"
 
 [[test]]
+name = "temporal_cron"
+path = "temporal_cron.rs"
+
+[[test]]
 name = "formats"
 path = "formats.rs"
 

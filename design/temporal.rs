@@ -7,18 +7,15 @@
 //! input. Set `TEMPORAL_MODEL_ONLY=1` to run the model alone.
 #[allow(dead_code)]
 mod kit;
+#[path = "temporal_production.rs"]
+mod production;
 #[path = "temporal_reference.rs"]
 #[allow(dead_code)]
 mod reference;
 
-use kit::instant as inst;
-use occura::recurrence::temporal::{
-    Calendar, Field, Interval, Range as OccuraRange, Spec, SpecPlan,
-};
-use occura::recurrence::{
-    Error, Gap, IanaZone, Instant, Limits, LocalDateTime, Next, Overlap, Policy as OccuraPolicy,
-    SubDaily,
-};
+use occura::recurrence::temporal::Interval;
+use occura::recurrence::{Error, Instant, LocalDateTime, Next};
+use production::{inst, pages, production_calendar, production_spec, with_plan, WORK};
 use proptest::prelude::*;
 use reference as r;
 use reference::{
@@ -164,98 +161,9 @@ fn absent(spec: &RefSpec, zone: Option<&str>, policy: Policy, instants: &[&str])
 
 // ------------------------------------------------------------------ production
 
-/// Far more than any query here needs. `BudgetExceeded` is a failure.
-const WORK: usize = 50_000_000;
-
 /// Set TEMPORAL_MODEL_ONLY=1 to run against the model alone.
 fn model_only() -> bool {
     std::env::var_os("TEMPORAL_MODEL_ONLY").is_some()
-}
-
-fn production_policy(policy: Policy) -> Option<OccuraPolicy> {
-    policy.map(|(gap, overlap)| OccuraPolicy {
-        gap: match gap {
-            RefGap::Skip => Gap::Skip,
-            RefGap::ShiftForward => Gap::ShiftForward,
-            RefGap::ShiftBackward => Gap::ShiftBackward,
-            RefGap::Transition => Gap::Transition,
-        },
-        overlap: match overlap {
-            RefOverlap::Earlier => Overlap::Earlier,
-            RefOverlap::Later => Overlap::Later,
-            RefOverlap::Both => Overlap::Both,
-            RefOverlap::Skip => Overlap::Skip,
-        },
-        sub_daily: SubDaily::LocalLabels,
-    })
-}
-
-/// Fields are set in the order second, minute, hour, day of month, month,
-/// year, day of week, then the comment.
-fn production_calendar(c: &RefCalendar) -> Result<Calendar, Error> {
-    let mut out = Calendar::new();
-    for (field, ranges) in [
-        (Field::Second, &c.second),
-        (Field::Minute, &c.minute),
-        (Field::Hour, &c.hour),
-        (Field::DayOfMonth, &c.day_of_month),
-        (Field::Month, &c.month),
-        (Field::Year, &c.year),
-        (Field::DayOfWeek, &c.day_of_week),
-    ] {
-        let ranges: Vec<OccuraRange> = ranges
-            .iter()
-            .map(|r| OccuraRange::new(r.start, r.end, r.step))
-            .collect();
-        out = out.with(field, &ranges)?;
-    }
-    out.with_comment(&c.comment)
-}
-
-/// The same spec through Occura's builders. Intervals must be non-negative
-/// and bounds within years 1 to 9999: Occura's types hold nothing else.
-fn production_spec(spec: &RefSpec) -> Result<Spec, Error> {
-    let unsigned = |v: i64| u64::try_from(v).expect("unrepresentable interval");
-    let mut out = Spec::new();
-    for c in &spec.calendars {
-        out = out.calendar(production_calendar(c)?)?;
-    }
-    for &(every, phase) in &spec.intervals {
-        out = out.interval(Interval::new(unsigned(every), unsigned(phase))?)?;
-    }
-    for c in &spec.excludes {
-        out = out.exclude(production_calendar(c)?)?;
-    }
-    if let Some(t) = spec.start {
-        out = out.starting(Instant::from_unix(t)?);
-    }
-    if let Some(t) = spec.end {
-        out = out.ending(Instant::from_unix(t)?);
-    }
-    Ok(out)
-}
-
-/// Run `f` on Occura's plan. Without a zone or a policy the plan is UTC.
-fn with_plan<T>(
-    spec: &RefSpec,
-    zone: Option<&str>,
-    policy: Policy,
-    f: impl FnOnce(&SpecPlan) -> T,
-) -> T {
-    let spec = production_spec(spec).expect("production rejects the spec");
-    if zone.is_none() && policy.is_none() {
-        f(&spec.compile().unwrap())
-    } else {
-        let zone = IanaZone::load(zone.unwrap_or("UTC")).unwrap();
-        f(&spec
-            .compile_in(zone.as_zone(), production_policy(policy))
-            .unwrap())
-    }
-}
-
-/// The window through `between` and `resume`, `items` at a time.
-fn pages(plan: &SpecPlan, window: &Range<i64>, items: usize) -> Vec<i64> {
-    kit::pages(plan, window, Limits { work: WORK, items })
 }
 
 /// Model and Occura must classify the spec as `want`.
@@ -945,6 +853,7 @@ fn case() -> impl Strategy<Value = Case> {
                 spec: RefSpec {
                     calendars,
                     intervals,
+                    cron: Vec::new(),
                     excludes,
                     // Some probes are before the default lower bound.
                     start: start.or(Some(-2_000_000_000)),
@@ -1475,6 +1384,7 @@ mod props {
                             spec: RefSpec {
                                 calendars,
                                 intervals,
+                                cron: Vec::new(),
                                 excludes,
                                 start,
                                 end,
@@ -1729,6 +1639,415 @@ mod props {
         }
     }
 
+    // -------------------------------------------------------- cron strings
+
+    /// Draws from a list of random words, and zero once they are used up.
+    struct Picks<'a>(&'a [u32], usize);
+
+    impl Picks<'_> {
+        fn word(&mut self) -> u32 {
+            self.1 += 1;
+            self.0.get(self.1 - 1).copied().unwrap_or(0)
+        }
+        fn below(&mut self, n: i32) -> i32 {
+            (self.word() % n.max(1) as u32) as i32
+        }
+        fn between(&mut self, lo: i32, hi: i32) -> i32 {
+            lo + self.below(hi - lo + 1)
+        }
+        fn chance(&mut self, percent: i32) -> bool {
+            self.below(100) < percent
+        }
+    }
+
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    const WEEKDAYS: [&str; 7] = [
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+    ];
+
+    /// A value as digits, sometimes padded or signed, or as a name prefix.
+    fn value(p: &mut Picks, v: i32, names: Option<(&[&str], usize, i32)>) -> String {
+        if let Some((names, least, first)) = names {
+            if v - first < names.len() as i32 && p.chance(40) {
+                let name = names[(v - first) as usize];
+                let n = p.between(least as i32, name.len() as i32) as usize;
+                return match p.below(3) {
+                    0 => name[..n].to_uppercase(),
+                    1 => name[..1].to_uppercase() + &name[1..n],
+                    _ => name[..n].to_string(),
+                };
+            }
+        }
+        match p.below(12) {
+            0 => format!("0{v}"),
+            1 => format!("+{v}"),
+            _ => v.to_string(),
+        }
+    }
+
+    /// One item whose values are drawn towards `near`.
+    fn item(
+        p: &mut Picks,
+        lo: i32,
+        hi: i32,
+        near: i32,
+        names: Option<(&[&str], usize, i32)>,
+    ) -> String {
+        let a = if p.chance(60) {
+            (near + p.between(-1, 1)).clamp(lo, hi)
+        } else {
+            p.between(lo, hi)
+        };
+        let b = p.between(a, hi);
+        let step = match p.below(4) {
+            0 => p.between(1, 3).to_string(),
+            1 => p.between(1, hi - lo + 2).to_string(),
+            2 => "+2".to_string(),
+            _ => ["4294967296", "2147483648", "9223372036854775807"][p.below(3) as usize].into(),
+        };
+        match p.below(12) {
+            0..=4 => value(p, a, names),
+            5 | 6 => format!("{}-{}", value(p, a, names), value(p, b, names)),
+            7 => format!("*/{step}"),
+            8 => format!("{}/{step}", value(p, a, names)),
+            9 => format!("{}-{}/{step}", value(p, a, names), value(p, b, names)),
+            _ => "*".to_string(),
+        }
+    }
+
+    /// A field: `*` with probability `star` percent, else one to three items.
+    fn field_text(
+        p: &mut Picks,
+        star: i32,
+        (lo, hi): (i32, i32),
+        near: i32,
+        names: Option<(&[&str], usize, i32)>,
+    ) -> String {
+        if p.chance(star) {
+            return "*".to_string();
+        }
+        let count = 1 + p.below(3) * p.below(2);
+        let items: Vec<String> = (0..count).map(|_| item(p, lo, hi, near, names)).collect();
+        items.join(",")
+    }
+
+    fn duration(p: &mut Picks, seconds: i64) -> String {
+        let (d, h, m, s) = (
+            seconds / DAY,
+            seconds / 3600 % 24,
+            seconds / 60 % 60,
+            seconds % 60,
+        );
+        let mut text = String::new();
+        match p.below(4) {
+            0 => text = format!("{seconds}s"),
+            1 => text = format!("{}m{}s", seconds / 60, s),
+            _ => {
+                for (v, unit) in [(d, "d"), (h, "h"), (m, "m"), (s, "s")] {
+                    if v > 0 {
+                        text += &format!("{v}{unit}");
+                    }
+                }
+            }
+        }
+        if text.is_empty() {
+            text = "0s".into();
+        }
+        if p.chance(25) {
+            let unit = ["ms", "us", "\u{b5}s", "\u{3bc}s", "ns"][p.below(5) as usize];
+            text += &format!("{}{unit}", p.between(1, 999));
+        }
+        text
+    }
+
+    /// A cron string that the profile accepts, drawn towards `near`.
+    fn cron_text(p: &mut Picks, near: Near) -> String {
+        let body = match p.below(20) {
+            0 | 1 => [
+                "@yearly",
+                "@annually",
+                "@monthly",
+                "@weekly",
+                "@daily",
+                "@midnight",
+                "@hourly",
+            ][p.below(7) as usize]
+                .to_string(),
+            2..=4 => {
+                let every = match p.below(4) {
+                    0 => i64::from(p.between(1, 120)),
+                    1 => i64::from(p.between(120, 7_200)),
+                    2 => i64::from(p.between(7_200, DAY as i32)),
+                    _ => i64::from(p.between(1, 40)) * DAY,
+                };
+                let phase = match p.below(4) {
+                    0 => String::new(),
+                    1 => "/".to_string(),
+                    2 => "/0".to_string(),
+                    _ => {
+                        let phase = i64::from(p.word()) % every;
+                        format!("/{}", duration(p, phase))
+                    }
+                };
+                format!("@every {}{phase}", duration(p, every))
+            }
+            _ => {
+                let mut fields = Vec::new();
+                let count = [5, 5, 5, 6, 7, 7][p.below(6) as usize];
+                if count == 7 {
+                    fields.push(field_text(p, 5, (0, 59), 0, None));
+                }
+                fields.push(field_text(p, 25, (0, 59), 0, None));
+                fields.push(field_text(p, 45, (0, 23), near.hour, None));
+                fields.push(field_text(p, 75, (1, 31), near.day, None));
+                fields.push(field_text(
+                    p,
+                    80,
+                    (1, 12),
+                    near.month,
+                    Some((&MONTHS, 3, 1)),
+                ));
+                // Weekday 7, and the full week that the server shortens.
+                fields.push(match p.below(12) {
+                    0 => ["1-7", "1/1", "mon-7", "7", "5-7", "0-7", "7/2", "sa-7"]
+                        [p.below(8) as usize]
+                        .to_string(),
+                    _ => field_text(p, 70, (0, 7), near.weekday, Some((&WEEKDAYS, 2, 0))),
+                });
+                if count > 5 {
+                    let year = near.year.clamp(2000, 2100);
+                    fields.push(match p.below(6) {
+                        0 => year.to_string(),
+                        1 => format!("{}-{}", (year - 1).max(2000), (year + 1).min(2100)),
+                        2 => format!("*/{}", p.between(1, 4)),
+                        3 => format!("{year},{}", p.between(2000, 2100)),
+                        _ => "*".to_string(),
+                    });
+                }
+                let gap = [" ", "  ", "\t", "\u{a0}", " \u{3000}"]
+                    [p.below(5) as usize * p.below(2) as usize];
+                fields.join(gap)
+            }
+        };
+        let comment = match p.below(6) {
+            0 => " # why",
+            1 => "#3",
+            _ => "",
+        };
+        let pad = ["", " ", "\t", "\u{2003}"][p.below(4) as usize * p.below(2) as usize];
+        format!("{pad}{body}{comment}{pad}")
+    }
+
+    /// A case with one to three cron strings beside its other members. In
+    /// a zone, the field-form strings sometimes name it with a prefix, and
+    /// then no `@every` string is kept.
+    fn cron_case(days: std::ops::RangeInclusive<i64>) -> impl Strategy<Value = Case> {
+        (
+            case(days),
+            prop::collection::vec(any::<u32>(), 96),
+            1..=3usize,
+        )
+            .prop_map(|(mut c, words, count)| {
+                let offset = c.zone.map_or(0, |name| {
+                    let (canon, data) = jiff_tzdb::get(name).unwrap();
+                    let tz = jiff::tz::TimeZone::tzif(canon, data).unwrap();
+                    let middle = (c.window.start + c.window.end) / 2;
+                    i64::from(
+                        tz.to_offset(jiff::Timestamp::from_second(middle).unwrap())
+                            .seconds(),
+                    )
+                });
+                let near = Near::new((c.window.start + c.window.end) / 2 + offset);
+                let mut p = Picks(&words, 0);
+                let mut texts: Vec<String> = (0..count).map(|_| cron_text(&mut p, near)).collect();
+                if let (Some(zone), true) = (c.zone, p.chance(30)) {
+                    texts.retain(|t| !t.contains("@every"));
+                    let prefix = if p.chance(50) { "CRON_TZ" } else { "TZ" };
+                    for t in &mut texts {
+                        *t = format!("{prefix}={zone} {}", t.trim_start());
+                    }
+                }
+                // A short `@every` would fill the window.
+                let shortest = texts
+                    .iter()
+                    .filter_map(|t| match r::parse_cron(t) {
+                        Ok(r::RefCron::Every { every, .. }) => Some(every),
+                        _ => None,
+                    })
+                    .min();
+                if let Some(every) = shortest {
+                    let length = (c.window.end - c.window.start).min(every * MOST as i64);
+                    c.window.end = c.window.start + length;
+                }
+                // Sometimes the cron strings are the only inclusions.
+                if p.chance(50) {
+                    c.spec.calendars.clear();
+                    c.spec.intervals.clear();
+                }
+                c.spec.cron = texts;
+                c
+            })
+    }
+
+    /// Text near the grammar: an accepted string with a few characters
+    /// inserted, removed or replaced.
+    fn mutated() -> impl Strategy<Value = String> {
+        const ALPHABET: &str =
+            "0123456789*,-/#@+.=?LW \tjfmasondJFMASONDeyurtihcbplgvEYURTI\u{130}\u{a0}:_";
+        (
+            prop::collection::vec(any::<u32>(), 64),
+            prop::collection::vec((any::<u32>(), 0..3u8, any::<u32>()), 0..4),
+        )
+            .prop_map(|(words, edits)| {
+                let near = Near::new(i64::from(words[0]));
+                let mut p = Picks(&words, 1);
+                let mut text: Vec<char> = cron_text(&mut p, near).chars().collect();
+                if p.chance(15) {
+                    let name = ["Europe/London", "UTC", ""][p.below(3) as usize];
+                    let prefix: String = format!("CRON_TZ={name} ");
+                    text.splice(0..0, prefix.chars());
+                }
+                let alphabet: Vec<char> = ALPHABET.chars().collect();
+                for (place, kind, pick) in edits {
+                    let i = place as usize % (text.len() + 1);
+                    let c = alphabet[pick as usize % alphabet.len()];
+                    match kind {
+                        0 => text.insert(i, c),
+                        1 if i < text.len() => {
+                            text.remove(i);
+                        }
+                        _ if i < text.len() => text[i] = c,
+                        _ => {}
+                    }
+                }
+                text.into_iter().collect()
+            })
+    }
+
+    /// The model and Occura must read a string alike: the same class and,
+    /// when it is accepted, the same zone, comment, interval and labels.
+    fn check_text(text: &str, labels: &[i64]) {
+        use occura::recurrence::temporal::CronString;
+        let want = r::parse_cron(text);
+        let got = CronString::parse(text).map_err(production::class);
+        let (want, got) = match (want, got) {
+            (Err(want), Err(got)) => return assert_eq!(got, want, "{text:?}"),
+            (Ok(want), Ok(got)) => (want, got),
+            (want, got) => panic!("{text:?}: model {want:?}, occura {got:?}"),
+        };
+        assert_eq!(got.source(), text);
+        match &want {
+            r::RefCron::Every {
+                every,
+                phase,
+                comment,
+            } => {
+                let i = got.interval().expect("an interval");
+                assert_eq!(
+                    (i.every() as i64, i.phase() as i64),
+                    (*every, *phase),
+                    "{text:?}"
+                );
+                assert_eq!(got.comment(), comment, "{text:?}");
+                assert_eq!(got.zone_name(), None, "{text:?}");
+            }
+            r::RefCron::Fields { zone, comment, .. } => {
+                assert_eq!(got.zone_name(), zone.as_deref(), "{text:?}");
+                assert_eq!(got.comment(), comment, "{text:?}");
+                let cron = got.cron().expect("fields");
+                for &l in labels {
+                    let t = chrono::DateTime::from_timestamp(l, 0).unwrap().naive_utc();
+                    let label = LocalDateTime::new(
+                        t.year(),
+                        t.month() as u8,
+                        t.day() as u8,
+                        t.hour() as u8,
+                        t.minute() as u8,
+                        t.second() as u8,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        cron.matches_local(label),
+                        r::cron_matches_local(&want, l),
+                        "{text:?} at {t}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Labels of 1995 through 2105, half of them on a whole minute.
+    fn cron_labels() -> impl Strategy<Value = Vec<i64>> {
+        let (lo, hi) = (at("1995-01-01T00:00:00Z"), at("2106-01-01T00:00:00Z"));
+        prop::collection::vec((lo..hi, any::<bool>()), 24).prop_map(|v| {
+            v.into_iter()
+                .map(|(t, whole)| if whole { t - t % 60 } else { t })
+                .collect()
+        })
+    }
+
+    proptest! {
+        #![proptest_config(config(160))]
+
+        #[test]
+        fn cron_pages_agree(c in cron_case(1..=4)) {
+            if !model_only() {
+                check_list(&c);
+            }
+        }
+
+        #[test]
+        fn cron_next_chain_agrees(c in cron_case(1..=4)) {
+            if !model_only() {
+                check_next(&c);
+            }
+        }
+
+        #[test]
+        fn cron_matches_agrees(c in cron_case(1..=4), random in prop::collection::vec(any::<u32>(), 16)) {
+            if !model_only() {
+                check_matches(&c, &random);
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(1024))]
+
+        #[test]
+        fn cron_text_agrees(text in mutated(), labels in cron_labels()) {
+            if !model_only() {
+                check_text(&text, &labels);
+            }
+        }
+
+        #[test]
+        fn cron_arbitrary_text_agrees(text in "[0-9*,/# @a-zA-Z+.=\\-\u{130}\t]{0,40}", labels in cron_labels()) {
+            if !model_only() {
+                check_text(&text, &labels);
+            }
+        }
+    }
+
     /// Heavy sweep: more cases and wider windows.
     mod heavy {
         use super::*;
@@ -1739,6 +2058,19 @@ mod props {
             #[ignore]
             fn wide_window_sweep(
                 c in case(1..=40),
+                random in prop::collection::vec(any::<u32>(), 64),
+            ) {
+                if !model_only() {
+                    check_list(&c);
+                    check_next(&c);
+                    check_matches(&c, &random);
+                }
+            }
+
+            #[test]
+            #[ignore]
+            fn cron_wide_window_sweep(
+                c in cron_case(1..=40),
                 random in prop::collection::vec(any::<u32>(), 64),
             ) {
                 if !model_only() {

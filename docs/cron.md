@@ -53,8 +53,9 @@ because the Gregorian calendar repeats every 146,097 days, a multiple
 of seven. If no label matches in that span, no label matches later.
 
 `Cron` reports the dialect and the selected values of each field. `Eq` and
-`Hash` cover the dialect, those values, the day rule and whether a Vixie job
-is a wildcard job, and not the source text. Expressions that match the same
+`Hash` cover the dialect, those values, the day rule, whether a Vixie job is
+a wildcard job, and the zone name and comment of a Temporal string. They do
+not cover the rest of the source text. Expressions that match the same
 labels through different fields are unequal, and so are equal fields under
 different dialects. There is no cron builder, because each dialect has its
 own grammar.
@@ -303,7 +304,33 @@ evaluates the full set, so a sparse schedule such as `0 0 29 2 *` has an
 occurrence after 2097 (on 2104-02-29, since 2100 is not a leap year) that
 robfig would not report.
 
+## `Dialect::Temporal`
+
+A field-form `cron_string` of a Temporal `ScheduleSpec`. The grammar, its
+sources and the differences from the server are in
+[Temporal schedule specs](temporal.md#cron-strings). In brief: five, six
+or seven fields (the sixth is the year, 2000–2100), items `*`, `a`, `a-b`
+and each with `/n`, name prefixes, day of week 0–7 with 7 read as Sunday,
+a `#` comment and a `TZ=` or `CRON_TZ=` prefix. There are no special day
+forms.
+
+Day rule: day of month ∧ day of week, always. `0 0 13 * fri` is Friday
+the 13th. Vixie, robfig and POSIX take the union when neither field is
+starred, and read the same text as every 13th and every Friday.
+
+`Cron::zone_name` and `Cron::comment` report the prefix and the comment.
+`Cron::compile` is `MissingZone` when a prefix is present, and
+`Cron::compile_in` is `Invalid` unless the zone has that name. `@every`
+denotes an interval and is `Unsupported` here; `temporal::CronString`
+accepts it.
+
+Default policy: gap Skip, overlap Both, as for a Temporal calendar.
+
 ## Sources
+
+* `go.temporal.io/server` v1.33.0 `service/worker/scheduler/calendar.go`
+  and `go.temporal.io/api` `schedule/v1/message.proto`, for
+  `Dialect::Temporal`.
 
 * POSIX.1-2017 `crontab` (manpages-posix 2017a).
 * `vixie/cron` master `entry.c`, `cron.c`; Debian cron 3.0pl1 as packaged
