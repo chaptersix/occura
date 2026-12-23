@@ -156,7 +156,7 @@ impl Handle {
         Ok(with_plan!(self, plan => plan.resume(window, last, limits)?).into())
     }
 
-    fn rule_plan<'a>(&'a self, schedule: &'a Schedule) -> Result<Plan<'a>, Error> {
+    fn rule_plan(&self, schedule: &Schedule) -> Result<Plan, Error> {
         match &self.zone {
             Some(zone) => {
                 schedule.compile_in(zone.as_zone(), self.policy.unwrap_or(PRE_TRANSITION))
@@ -165,7 +165,7 @@ impl Handle {
         }
     }
 
-    fn cron_plan<'a>(&'a self, cron: &'a Cron) -> Result<CronPlan<'a>, Error> {
+    fn cron_plan(&self, cron: &Cron) -> Result<CronPlan, Error> {
         match &self.zone {
             Some(zone) => cron.compile_in(zone.as_zone(), self.policy),
             None => cron.compile(),
