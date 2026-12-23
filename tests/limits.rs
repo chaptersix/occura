@@ -3,7 +3,7 @@
 //! entry point. Expected values come from the documents, not from the engine.
 //! design/limits.toml says which limit each test covers.
 use occura::recurrence::cron::{Cron, Dialect};
-use occura::recurrence::temporal::{Calendar, Field, Interval, Range, Spec};
+use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::*;
 use occura::{days_in_month, is_valid_date, CalendarError};
 
@@ -626,6 +626,25 @@ fn cron_bytes_eventbridge() {
 fn cron_bytes_kubernetes() {
     cron_bytes(Dialect::Kubernetes, "0 0 * * *");
 }
+#[test]
+fn cron_bytes_temporal() {
+    temporal_cron(&padded("0 0 * * *", 1024), "ok");
+    temporal_cron(&padded("0 0 * * *", 1025), "limit");
+}
+/// The class of a field-form Temporal string through both of its parsers.
+fn temporal_cron(text: &str, want: &str) {
+    assert_eq!(class(Dialect::Temporal, text), want, "{text:?}");
+    assert_eq!(cron_string(text), want, "{text:?}");
+}
+fn cron_string(text: &str) -> &'static str {
+    match CronString::parse(text) {
+        Ok(_) => "ok",
+        Err(Error::Invalid(_)) => "invalid",
+        Err(Error::Unsupported(_)) => "unsupported",
+        Err(Error::InputLimit) => "limit",
+        Err(e) => panic!("{text:?}: {e:?}"),
+    }
+}
 
 /// `template` with `#` replaced: both ends are accepted, one outside is `past`.
 fn bounds(dialect: Dialect, template: &str, min: i64, max: i64, past: &str) {
@@ -864,6 +883,81 @@ fn temporal_comment_bytes() {
         Calendar::new().with_comment(&"x".repeat(201)),
         Err(Error::Invalid(_))
     ));
+}
+
+#[test]
+fn temporal_cron_comment_bytes() {
+    let with = |n: usize| format!("0 0 * * * # {} ", "x".repeat(n));
+    temporal_cron(&with(200), "ok");
+    temporal_cron(&with(201), "invalid");
+}
+
+#[test]
+fn temporal_cron_fields() {
+    // Second, minute, hour, day of month, month, day of week, year.
+    for (template, min, max) in [
+        ("@ 0 0 * * * *", 0, 59),
+        ("@ 0 * * *", 0, 59),
+        ("0 @ * * *", 0, 23),
+        ("0 0 @ * *", 1, 31),
+        ("0 0 * @ *", 1, 12),
+        ("0 0 * * @", 0, 7),
+        ("0 0 * * * @", 2000, 2100),
+    ] {
+        let with = |v: i32| template.replace('@', &v.to_string());
+        temporal_cron(&with(min), "ok");
+        temporal_cron(&with(max), "ok");
+        temporal_cron(&with(min - 1), "invalid");
+        temporal_cron(&with(max + 1), "invalid");
+    }
+}
+
+#[test]
+fn temporal_cron_steps() {
+    temporal_cron("*/1 * * * *", "ok");
+    temporal_cron("*/0 * * * *", "invalid");
+    temporal_cron("*/9223372036854775807 * * * *", "ok");
+    temporal_cron("*/9223372036854775808 * * * *", "invalid");
+}
+
+#[test]
+fn temporal_cron_durations() {
+    assert_eq!(cron_string("@every 9223372036854775807ns"), "ok");
+    assert_eq!(cron_string("@every 9223372036854775808ns"), "invalid");
+}
+
+#[test]
+fn temporal_cron_every_bounds() {
+    assert_eq!(cron_string("@every 1s"), "ok");
+    assert_eq!(cron_string("@every 999999999ns"), "invalid");
+    assert_eq!(cron_string("@every 1s/999999999ns"), "ok");
+    assert_eq!(cron_string("@every 1s/1s"), "invalid");
+}
+
+#[test]
+fn temporal_cron_strings_per_spec() {
+    let daily = CronString::parse("@daily").unwrap();
+    let mut spec = Spec::new();
+    for _ in 0..1_024 {
+        spec = spec.cron_string(daily.clone()).unwrap();
+    }
+    assert_eq!(spec.cron_strings().len(), 1_024);
+    assert_eq!(spec.cron_string(daily).map(|_| ()), Err(Error::InputLimit));
+}
+
+#[test]
+fn temporal_cron_horizon() {
+    let text = CronString::parse("59 23 31 12 *").unwrap();
+    let plan = Spec::new().cron_string(text).unwrap().compile().unwrap();
+    let last = t("21001231T235900Z");
+    let past = t("21011231T235900Z");
+    assert_eq!(plan.next(t("21000101T000000Z"), 100), Ok(Next::At(last)));
+    assert_eq!(plan.next(last, 100), Ok(Next::Exhausted));
+    assert_eq!(plan.matches(last, 100), Ok(true));
+    assert_eq!(plan.matches(past, 100), Ok(false));
+    let page = |from, to| plan.between(from..to, limits(10, 100)).unwrap().items;
+    assert_eq!(page(last, plus(past, 1)), [last]);
+    assert!(page(plus(last, 1), plus(past, 1)).is_empty());
 }
 
 #[test]

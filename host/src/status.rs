@@ -317,6 +317,22 @@ reason_codes! {
     221 = TemporalComment,
     222 = TemporalZeroInterval,
     223 = TemporalIntervalPhase,
+    224 = CronDottedI,
+    225 = CronFiveToSevenFields,
+    226 = CronComment,
+    227 = CronZonePrefix,
+    228 = CronEmptyZone,
+    229 = CronZoneOnEvery,
+    230 = CronZoneConflict,
+    231 = CronEveryWord,
+    232 = CronEveryInterval,
+    233 = CronDuration,
+    234 = CronDurationUnit,
+    235 = CronDurationRange,
+    236 = CronFractionalDuration,
+    237 = CronShortInterval,
+    238 = CronIntervalPhase,
+    239 = TemporalZoneConflict,
 }
 
 #[cfg(test)]

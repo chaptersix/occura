@@ -72,9 +72,16 @@ which a query returns `BudgetExceeded`.
 - Cron profiles for POSIX, Vixie, Quartz, EventBridge and Kubernetes, and
   `RecurrenceSet` for combining RRULE and cron plans (#16).
 - The nominal times of a Temporal `ScheduleSpec`: structured calendars,
-  intervals, exclusions and bounds, usable in a `RecurrenceSet`. Cron
-  strings, string calendars and jitter are not covered. Results follow
+  intervals, exclusions and bounds, usable in a `RecurrenceSet`. String
+  calendars and jitter are not covered. Results follow
   literal clock matching where the Temporal server deviates from it (#22).
+- Temporal `cron_string` members. `temporal::CronString` keeps the text
+  and a `Spec` holds it beside the calendars, evaluated by the new
+  `cron::Dialect::Temporal`, which conjoins day of month and day of week.
+  `@every` gives an interval. A `CRON_TZ=` or `TZ=` prefix names the zone
+  of the whole spec: `Spec::compile` is then `MissingZone` and
+  `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
+  includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).

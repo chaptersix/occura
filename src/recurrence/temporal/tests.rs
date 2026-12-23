@@ -1010,3 +1010,403 @@ mod iana {
         assert_eq!(plan.next(at("21001231T140000Z"), WORK), Ok(Next::Exhausted));
     }
 }
+
+// ------------------------------------------------------------ cron strings
+
+fn cron(text: &str) -> CronString {
+    CronString::parse(text).unwrap()
+}
+fn crons(texts: &[&str]) -> Spec {
+    texts.iter().fold(Spec::new(), |spec, text| {
+        spec.cron_string(cron(text)).unwrap()
+    })
+}
+/// The period and phase of an `@every` string, or how it is rejected.
+fn every_of(text: &str) -> Result<(u64, u64), Error> {
+    let c = CronString::parse(text)?;
+    let i = c.interval().expect("an interval");
+    assert!(c.cron().is_none());
+    Ok((i.every(), i.phase()))
+}
+fn rejected(text: &str) -> &'static str {
+    match CronString::parse(text) {
+        Err(Error::Invalid(_)) => "invalid",
+        Err(Error::Unsupported(_)) => "unsupported",
+        other => panic!("{text:?}: {other:?}"),
+    }
+}
+
+#[test]
+fn cron_strings_keep_their_text() {
+    for text in [
+        "0 9 * * mon-fri",
+        "  CRON_TZ=Europe/Berlin  30 2 * * *   # nightly ",
+        "@every 90m/15m # drift",
+        "@hourly",
+        "5 0 0 1 jan * 2030-2040/5",
+    ] {
+        let c = cron(text);
+        assert_eq!(c.source(), text);
+        let spec = Spec::new().cron_string(c.clone()).unwrap();
+        // The spec holds the string itself, not calendars made from it.
+        assert_eq!(spec.cron_strings(), [c]);
+        assert_eq!(spec.cron_strings()[0].source(), text);
+        assert!(spec.calendars().is_empty());
+        assert!(spec.intervals().is_empty());
+    }
+    let c = cron("  CRON_TZ=Europe/Berlin  30 2 * * *   # nightly ");
+    assert_eq!(c.zone_name(), Some("Europe/Berlin"));
+    assert_eq!(c.comment(), "nightly");
+    assert_eq!(c.interval(), None);
+    assert_eq!(c.cron().unwrap().dialect(), Dialect::Temporal);
+    let c = cron("@every 90m/15m # drift");
+    assert_eq!(c.interval(), Some(Interval::new(5400, 900).unwrap()));
+    assert_eq!((c.zone_name(), c.comment()), (None, "drift"));
+    // Equality is equality of the text.
+    assert_eq!(cron("0 0 * * *"), cron("0 0 * * *"));
+    assert_ne!(cron("0 0 * * *"), cron("@daily"));
+    assert_eq!(CronString::parse(&" ".repeat(1025)), Err(Error::InputLimit));
+}
+
+#[test]
+fn every_durations() {
+    assert_eq!(every_of("@every 5d"), Ok((432_000, 0)));
+    assert_eq!(every_of("@every 5h/45m"), Ok((18_000, 2_700)));
+    assert_eq!(every_of("@every 1h30m"), Ok((5_400, 0)));
+    assert_eq!(every_of("@every 1h1d"), Ok((90_000, 0)));
+    assert_eq!(every_of("@every 1d1d"), Ok((172_800, 0)));
+    assert_eq!(every_of("@every +90s/+30s"), Ok((90, 30)));
+    assert_eq!(every_of("@every 007m"), Ok((420, 0)));
+    assert_eq!(every_of("  @every 1h#c"), Ok((3_600, 0)));
+    // An empty phase and a zero phase.
+    assert_eq!(every_of("@every 1h/"), Ok((3_600, 0)));
+    assert_eq!(every_of("@every 1h/0"), Ok((3_600, 0)));
+    assert_eq!(every_of("@every 1h/-0"), Ok((3_600, 0)));
+    assert_eq!(every_of("@every 1h/0s"), Ok((3_600, 0)));
+    // Parts of a second are compared, then dropped.
+    for unit in ["ns", "us", "\u{b5}s", "\u{3bc}s", "ms"] {
+        let text = alloc::format!("@every 2s1{unit}/1s999{unit}");
+        assert_eq!(every_of(&text), Ok((2, 1)), "{text}");
+    }
+    assert_eq!(every_of("@every 1500ms"), Ok((1, 0)));
+    assert_eq!(every_of("@every 2s/1500ms"), Ok((2, 1)));
+    assert_eq!(every_of("@every 1500ms/1200ms"), Ok((1, 0)));
+    assert_eq!(every_of("@every 1000000000ns"), Ok((1, 0)));
+    assert_eq!(rejected("@every 999999999ns"), "invalid");
+    assert_eq!(rejected("@every 1s/1s"), "invalid");
+    assert_eq!(rejected("@every 1s/1000ms"), "invalid");
+    assert_eq!(rejected("@every 0"), "invalid");
+    assert_eq!(rejected("@every 0s"), "invalid");
+    assert_eq!(rejected("@every -1h"), "invalid");
+    assert_eq!(rejected("@every 1d/-1h"), "invalid");
+    // Up to 2^63 - 1 nanoseconds.
+    assert_eq!(
+        every_of("@every 2562047h47m16s854ms775us807ns"),
+        Ok((9_223_372_036, 0))
+    );
+    assert_eq!(rejected("@every 2562047h47m16s854ms775us808ns"), "invalid");
+    assert_eq!(every_of("@every 106751d"), Ok((9_223_286_400, 0)));
+    assert_eq!(rejected("@every 106752d"), "invalid");
+    assert_eq!(
+        rejected("@every 99999999999999999999999999999999999999999d"),
+        "invalid"
+    );
+    // Grammar.
+    for text in [
+        "@every",
+        "@every ",
+        "@every\t1h",
+        "@every  1h",
+        "@every 1h 30m",
+        "@every 1",
+        "@every h",
+        "@every 1x",
+        "@every 1hh",
+        "@every 1H",
+        "@every 1h/30m/10m",
+        "@every 1h+30m",
+        "@every ++1h",
+        "@every 1e3s",
+        "@every 1.2.3s",
+        "@every .s",
+        "@everyday",
+        "@everything nothing",
+    ] {
+        assert_eq!(rejected(text), "invalid", "{text:?}");
+    }
+    // The server accepts these. Their meaning is not documented.
+    for text in [
+        "@every 1.5h",
+        "@every .5d",
+        "@every 1.h",
+        "@every 1h/0.5s",
+        "@every 0.5s",
+        "@every -1.5h",
+        "@everything 90m",
+        "@every\t1h 2h",
+        "CRON_TZ=UTC @every 1h",
+        "TZ= @every 1h",
+    ] {
+        assert_eq!(rejected(text), "unsupported", "{text:?}");
+    }
+    // An invalid part wins.
+    assert_eq!(rejected("@everything 0s"), "invalid");
+    assert_eq!(rejected("CRON_TZ=UTC @every 1h/2h"), "invalid");
+    assert_eq!(rejected("@every 1.5h/x"), "invalid");
+    assert_eq!(rejected("@every 1.5h/99999999999999999999h"), "invalid");
+    // Only the field form limits its comment.
+    let long = alloc::format!("@every 1h # {}", "x".repeat(300));
+    assert_eq!(every_of(&long), Ok((3_600, 0)));
+}
+
+#[test]
+fn cron_strings_are_members() {
+    // Fields, an interval form and a structured calendar in one spec.
+    let spec = crons(&["0 9 13 * fri", "@every 36h"])
+        .calendar(clock(12, 0))
+        .unwrap();
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        items(&plan, "20250612T000000Z", "20250615T000000Z"),
+        [
+            "20250612T120000Z",
+            "20250613T090000Z",
+            "20250613T120000Z",
+            "20250614T000000Z",
+            "20250614T120000Z",
+        ]
+    );
+    assert_eq!(
+        plan.next(at("20250613T000000Z"), WORK),
+        hit("20250613T090000Z")
+    );
+    assert_eq!(plan.matches(at("20250613T090000Z"), WORK), Ok(true));
+    assert_eq!(plan.matches(at("20250620T090000Z"), WORK), Ok(false));
+    assert_eq!(plan.matches(at("20250614T000000Z"), WORK), Ok(true));
+    // Pages resume across members.
+    let window = at("20250612T000000Z")..at("20250615T000000Z");
+    let limits = Limits {
+        items: 2,
+        ..Limits::default()
+    };
+    let first = plan.between(window.clone(), limits).unwrap();
+    assert_eq!(
+        first.items,
+        [at("20250612T120000Z"), at("20250613T090000Z")]
+    );
+    let rest = plan.resume(window, first.more.unwrap(), limits).unwrap();
+    assert_eq!(rest.items, [at("20250613T120000Z"), at("20250614T000000Z")]);
+    // Exclusions remove cron hits of both forms.
+    let thirteenth = Calendar::daily()
+        .with(Field::Hour, &[Range::span(0, 23)])
+        .unwrap()
+        .with(Field::DayOfMonth, &one(13))
+        .unwrap();
+    let spec = crons(&["0 9 13 * fri", "@every 36h"])
+        .exclude(thirteenth)
+        .unwrap();
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        items(&plan, "20250612T000000Z", "20250616T000000Z"),
+        ["20250612T120000Z", "20250614T000000Z", "20250615T120000Z"]
+    );
+    // A cron string alone makes a spec non-empty.
+    let plan_spec = crons(&["0 0 1 1 * 2030"]);
+    let plan = plan_spec.compile().unwrap();
+    assert_eq!(
+        plan.next(at("20250101T000000Z"), WORK),
+        hit("20300101T000000Z")
+    );
+    assert_eq!(plan.next(at("20300101T000000Z"), WORK), Ok(Next::Exhausted));
+    // As a member of a recurrence set.
+    let spec = crons(&["@daily"]);
+    let plan = spec.compile().unwrap();
+    let set = RecurrenceSet::new().include(&plan);
+    assert_eq!(
+        set.next(at("20250101T000000Z"), WORK),
+        hit("20250102T000000Z")
+    );
+}
+
+#[test]
+fn cron_strings_follow_the_spec_bounds() {
+    // The default lower bound is 1970, and a `*` year reaches before 2000.
+    let spec = crons(&["0 0 1 1 *"]);
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        plan.next(at("19000101T000000Z"), WORK),
+        hit("19700101T000000Z")
+    );
+    assert_eq!(
+        plan.next(at("19981231T000000Z"), WORK),
+        hit("19990101T000000Z")
+    );
+    let early = crons(&["0 0 1 1 *"]).starting(at("19000601T000000Z"));
+    let plan = early.compile().unwrap();
+    assert_eq!(
+        plan.next(at("18000101T000000Z"), WORK),
+        hit("19010101T000000Z")
+    );
+    // A year field is confined to 2000 through 2100.
+    let spec = crons(&["0 0 1 1 * */1"]).starting(at("19000601T000000Z"));
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        plan.next(at("18000101T000000Z"), WORK),
+        hit("20000101T000000Z")
+    );
+    // Nothing after 2100, in UTC or in the local year of a zone.
+    let spec = crons(&["0 0 1 1 *", "@every 1d"]);
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        plan.next(at("21000101T000000Z"), WORK),
+        hit("21000102T000000Z")
+    );
+    assert_eq!(plan.next(at("21001231T000000Z"), WORK), Ok(Next::Exhausted));
+    let spec = crons(&["0 * * * *"]);
+    let plan = spec.compile_in(fixed(-18_000), None).unwrap();
+    assert_eq!(
+        plan.next(at("21001231T180000Z"), WORK),
+        hit("21001231T190000Z")
+    );
+    assert_eq!(plan.matches(at("21001231T230000Z"), WORK), Ok(true));
+    let plan = spec.compile_in(fixed(18_000), None).unwrap();
+    assert_eq!(plan.next(at("21001231T180000Z"), WORK), Ok(Next::Exhausted));
+    assert_eq!(plan.matches(at("21001231T190000Z"), WORK), Ok(false));
+    // The end bound is inclusive.
+    let spec = crons(&["@hourly"]).ending(at("20250101T020000Z"));
+    let plan = spec.compile().unwrap();
+    assert_eq!(
+        items(&plan, "20250101T000000Z", "20250102T000000Z"),
+        ["20250101T000000Z", "20250101T010000Z", "20250101T020000Z"]
+    );
+}
+
+#[test]
+fn the_zone_prefix_names_the_zone_of_the_spec() {
+    let london = "CRON_TZ=Europe/London 0 9 * * *";
+    let spec = crons(&[london, "TZ=Europe/London @hourly"]);
+    assert_eq!(spec.zone_name(), Some("Europe/London"));
+    // The spec needs that zone, by name.
+    assert_eq!(spec.compile().err(), Some(Error::MissingZone));
+    let zone = Zone::new("Europe/London", "1", 3_600, &[]).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
+    assert_eq!(
+        plan.next(at("20250601T073000Z"), WORK),
+        hit("20250601T080000Z")
+    );
+    let conflict = Some(Error::Invalid(Reason::TemporalZoneConflict));
+    let other = Zone::new("Europe/Paris", "1", 3_600, &[]).unwrap();
+    assert_eq!(spec.compile_in(other, None).err(), conflict);
+    // The zone applies to every member, including structured calendars.
+    let spec = crons(&[london]).calendar(clock(12, 0)).unwrap();
+    let plan = spec.compile_in(zone.clone(), None).unwrap();
+    assert_eq!(
+        items(&plan, "20250601T000000Z", "20250602T000000Z"),
+        ["20250601T080000Z", "20250601T110000Z"]
+    );
+    // Every cron string must name the same zone, or none may name one.
+    let add = |first: &str, second: &str| {
+        crons(&[first])
+            .cron_string(cron(second))
+            .map(|spec| spec.zone_name().map(ToString::to_string))
+            .map_err(Some)
+    };
+    assert_eq!(
+        add(london, "TZ=Europe/Paris 0 0 * * *"),
+        Err(conflict.clone())
+    );
+    assert_eq!(add(london, "0 0 * * *"), Err(conflict.clone()));
+    assert_eq!(add("0 0 * * *", london), Err(conflict.clone()));
+    // `@every` names none.
+    assert_eq!(add(london, "@every 1h"), Err(conflict.clone()));
+    assert_eq!(add("@every 1h", london), Err(conflict));
+    assert_eq!(add("@every 1h", "0 0 * * *"), Ok(None));
+    assert_eq!(add(london, london), Ok(Some("Europe/London".to_string())));
+    // Without a prefix any zone will do.
+    let spec = crons(&["0 9 * * *"]);
+    assert_eq!(spec.zone_name(), None);
+    assert!(spec.compile().is_ok());
+    assert!(spec.compile_in(zone, None).is_ok());
+}
+
+#[test]
+fn cron_strings_resolve_labels_like_calendars() {
+    // 02:30 is missing after the first change and occurs twice before it.
+    let changes = half_hour_changes();
+    let zone = Zone::new("half", "1", HALF_HOUR[1], &changes).unwrap();
+    let text = "45 1 * * *";
+    let spec = crons(&[text]);
+    let calendar = only(clock(1, 45));
+    let window = (changes[0].at.0 - 3 * DAY, changes[1].at.0 + 3 * DAY);
+    for policy in [None, Some(PRE_TRANSITION)] {
+        let from_text = spec.compile_in(zone.clone(), policy).unwrap();
+        let from_ranges = calendar.compile_in(zone.clone(), policy).unwrap();
+        let page = |plan: &SpecPlan| {
+            plan.between(Instant(window.0)..Instant(window.1), Limits::default())
+                .unwrap()
+                .items
+        };
+        assert_eq!(page(&from_text), page(&from_ranges));
+        assert!(!page(&from_text).is_empty());
+    }
+}
+
+#[test]
+fn work_is_charged_per_cron_string() {
+    let t = unix(60);
+    // `@every` costs one unit, like an interval.
+    let spec = crons(&["@every 1m", "@every 1m/1s"]);
+    let plan = spec.compile().unwrap();
+    assert_eq!(plan.next(t, 1), Err(Error::BudgetExceeded));
+    assert_eq!(plan.next(t, 2), Ok(Next::At(unix(61))));
+    assert_eq!(plan.matches(t, 0), Err(Error::BudgetExceeded));
+    assert_eq!(plan.matches(t, 1), Ok(true));
+    // The field form costs what the same calendar costs.
+    let spec = crons(&["0 1 * * *"]);
+    let plan = spec.compile().unwrap();
+    assert_eq!(plan.next(t, 2), Err(Error::BudgetExceeded));
+    assert_eq!(plan.next(t, 3), Ok(Next::At(unix(3600))));
+    // More than 1,024 cron strings.
+    let mut spec = Spec::new();
+    for _ in 0..1024 {
+        spec = spec.cron_string(cron("@daily")).unwrap();
+    }
+    assert_eq!(
+        spec.cron_string(cron("@daily")).err(),
+        Some(Error::InputLimit)
+    );
+}
+
+/// Cases reported upstream as temporalio/temporal#13024, written as the
+/// cron strings of the report.
+#[test]
+fn reported_cron_strings() {
+    // Sundays at 09:00 in a zone whose spring change covers midnight.
+    let changes = [Transition {
+        at: at("20250907T040000Z"),
+        offset: -10_800,
+    }];
+    let zone = Zone::new("America/Santiago", "1", -14_400, &changes).unwrap();
+    let spec = crons(&["CRON_TZ=America/Santiago 0 9 * * 0"]);
+    let plan = spec.compile_in(zone, None).unwrap();
+    assert_eq!(
+        plan.next(at("20250901T000000Z"), WORK),
+        hit("20250907T120000Z")
+    );
+    assert_eq!(
+        plan.next(at("20250907T120000Z"), WORK),
+        hit("20250914T120000Z")
+    );
+    // Lord Howe: 02:15 and 02:45 where the clock repeats 01:30 to 02:00.
+    let changes = [Transition {
+        at: at("20250405T150000Z"),
+        offset: 37_800,
+    }];
+    let zone = Zone::new("Australia/Lord_Howe", "1", 39_600, &changes).unwrap();
+    let spec = crons(&["15,45 2 * * *"]);
+    let plan = spec.compile_in(zone, None).unwrap();
+    assert_eq!(
+        items(&plan, "20250405T120000Z", "20250406T120000Z"),
+        ["20250405T154500Z", "20250405T161500Z"]
+    );
+}

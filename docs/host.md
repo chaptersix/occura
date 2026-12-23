@@ -44,6 +44,7 @@ The first problem is reported.
 | `cron-quartz` | [Quartz](cron.md#dialectquartz) | `skip-later` | `cron-quartz-v1` |
 | `cron-eventbridge` | [EventBridge](cron.md#dialecteventbridge) | None. A zone needs an explicit policy | `cron-eventbridge-v1` |
 | `cron-kubernetes` | [Kubernetes](cron.md#dialectkubernetes) | `literal-clock` | `cron-kubernetes-v1` |
+| `cron-temporal` | [A Temporal `cron_string`](temporal.md#cron-strings) in its field form. `@every` is `unsupported` | `literal-clock` | `cron-temporal-v1` |
 
 **Start.** Only `rrule-value` takes a start, and requires it. It is
 `YYYYMMDDTHHMMSSZ` in UTC, or `YYYYMMDDTHHMMSS` as local time in `zone`,
@@ -54,6 +55,8 @@ starts.
 `missing-zone` for an unknown name, for local or DATE input without a zone,
 for a TZID that differs from the zone, and for RRULE input in UTC with a
 zone. A TZID does not supply the zone by itself.
+A `CRON_TZ=` or `TZ=` prefix of `cron-temporal` does not either: without a
+zone it is `missing-zone`, and with a different zone `invalid`.
 
 **Policy.** One of these names, or none for the default of the format. It
 has no effect without a zone. [The engine contract](engine.md#resolution-and-sets)
@@ -268,3 +271,19 @@ gives the text, which can change.
 | 221 | `TemporalComment` | comment too long |
 | 222 | `TemporalZeroInterval` | zero interval |
 | 223 | `TemporalIntervalPhase` | interval phase at or beyond the period |
+| 224 | `CronDottedI` | U+0130 in a name |
+| 225 | `CronFiveToSevenFields` | expected five to seven fields |
+| 226 | `CronComment` | comment too long |
+| 227 | `CronZonePrefix` | zone prefix without fields |
+| 228 | `CronEmptyZone` | empty zone name |
+| 229 | `CronZoneOnEvery` | zone prefix on @every |
+| 230 | `CronZoneConflict` | zone other than the one the prefix names |
+| 231 | `CronEveryWord` | word beginning with @every |
+| 232 | `CronEveryInterval` | @every without an interval |
+| 233 | `CronDuration` | duration |
+| 234 | `CronDurationUnit` | duration unit |
+| 235 | `CronDurationRange` | duration out of range |
+| 236 | `CronFractionalDuration` | fractional duration |
+| 237 | `CronShortInterval` | interval below one second |
+| 238 | `CronIntervalPhase` | phase at or beyond the interval |
+| 239 | `TemporalZoneConflict` | conflicting time zone names |

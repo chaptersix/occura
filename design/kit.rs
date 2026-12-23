@@ -236,8 +236,8 @@ pub mod recorded {
             .collect()
     }
 
-    /// None when the two sides agree.
-    fn difference<C: Case>(case: &C, place: &str) -> Option<C::Class> {
+    /// None when the two sides agree. `place` names the case in a failure.
+    pub fn difference<C: Case>(case: &C, place: &str) -> Option<C::Class> {
         let (upstream, occura) = (case.upstream(), case.occura());
         if upstream == occura {
             return None;
