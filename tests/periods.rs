@@ -162,7 +162,10 @@ fn civil_bounds() {
     let s =
         Schedule::parse("DTSTART:20250227T090000\nRRULE:FREQ=DAILY;UNTIL=20250301T090000").unwrap();
     assert!(matches!(s.compile(), Err(Error::MissingZone)));
-    for (z, last) in [(east, "20250301T070000Z"), (west, "20250301T140000Z")] {
+    for (z, last) in [
+        (east.clone(), "20250301T070000Z"),
+        (west, "20250301T140000Z"),
+    ] {
         let p = s.compile_in(z, PRE_TRANSITION).unwrap();
         assert_eq!(p.matches(t(last), 20), Ok(true));
         assert_eq!(p.next(t(last), 20), Ok(Next::Exhausted));
@@ -544,7 +547,7 @@ fn date_ignores_second_sixty_in_either_property_order() {
     ] {
         let schedule = Schedule::parse(&source).unwrap();
         assert_eq!(schedule.rule().unwrap().source(), rule);
-        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
         assert_eq!(
             plan.next(t("20240228T000000Z"), 2),
             Ok(Next::At(t("20240229T000000Z")))

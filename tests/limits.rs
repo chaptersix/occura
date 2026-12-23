@@ -25,7 +25,7 @@ fn limits(items: usize, work: usize) -> Limits {
 fn schedule(text: &str) -> Schedule {
     Schedule::parse(text).unwrap()
 }
-fn zone(offset: i32) -> Zone<'static> {
+fn zone(offset: i32) -> Zone {
     Zone::new("Test", "v", offset, &[]).unwrap()
 }
 const EVERY_SECOND: &str = "DTSTART:20250101T000000Z\nRRULE:FREQ=SECONDLY";
@@ -206,10 +206,10 @@ fn local_images_past_the_last_second() {
     assert_eq!(resolve(past), Err(Error::OutOfRange));
 
     let ok = schedule("DTSTART;TZID=Test:99991231T225959");
-    assert!(ok.compile_in(west, PRE_TRANSITION).is_ok());
+    assert!(ok.compile_in(west.clone(), PRE_TRANSITION).is_ok());
     let out = schedule("DTSTART;TZID=Test:99991231T230000");
     assert_eq!(
-        out.compile_in(west, PRE_TRANSITION).map(|_| ()),
+        out.compile_in(west.clone(), PRE_TRANSITION).map(|_| ()),
         Err(Error::OutOfRange)
     );
     let context = Context::new(west, Profile::Rfc5545V1);

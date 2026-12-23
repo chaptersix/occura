@@ -1603,7 +1603,7 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product 
 The [in-crate checks](../src/recurrence/query.rs) share a structured
 floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
 `compile_in`, including resolution of DTSTART and RDATE. It checks the
-schedule reference, explicit zone snapshot, policy, singleton addition
+copied schedule, explicit zone snapshot, policy, singleton addition
 and empty exclusions. `civil_product` starts with these fields and runs
 production seek, period generation, date selection, candidate iteration,
 timezone resolution, work charging and strict next. The offset changes
@@ -2176,13 +2176,15 @@ positive delta below 172,800 seconds means a spacing error.
 Run `cargo kani --harness zone_constructor` with default features for
 the actual constructor on zero through three changes, all civil instants
 and i32 offsets, and empty or single fixed nonempty metadata strings.
-It checks the first failing error category, the initial offset, table
-length and exact extrema on success. All three cover conditions were
+It checks the first failing error category and, on success, the exact
+extrema and that the owned metadata, initial offset and table equal the
+inputs. All three cover conditions were
 reached with unwind bound five. [Boundary tests](../tests/audit.rs)
 check error ordering at lengths 65,536 and 65,537.
 
 Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated_offsets -- --ignored`
-for the two inductive safety checks on all supported lengths. The
+for the two inductive safety checks on all supported lengths. It runs
+`Zone::validate`, which `Zone::new` calls before it copies its inputs. The
 [runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
 both entry and preservation checks for each loop. An arbitrary probe
 tracks one offset and one adjacent pair. Before the offset rejection
@@ -2197,10 +2199,10 @@ including oversized inputs, and civil Instant values at pair access.
 Single-threaded verification instrumentation records the branch and
 extrema before return. The harness checks separate branch markers for
 oversized input and missing identity, including their precedence. It checks
-all six returned fields,
-including slice and string pointer identity, and all five error values
-including diagnostic strings. The unwind bound of 32 accommodates the
-string comparisons. The two table loops use inductive contracts.
+both returned bounds and all five error values including diagnostic
+strings. The copies that `Zone::new` then makes are outside this check and
+are compared by `zone_constructor` for up to three changes. The unwind
+bound of 32 accommodates the string comparisons. The two table loops use inductive contracts.
 The loop contracts abstract iteration. Coverage in this abstraction is
 not a concrete witness for a complete traversal. The public boundary
 tests exercise actual traversal.
@@ -2231,7 +2233,8 @@ civil range. The
 with full UTC segment inversion on 65,536 changes at minimum spacing.
 
 Run `cargo test --locked --manifest-path design/Cargo.toml --test kani indexed_mapping -- --ignored`
-with Kani 0.68.0. The harness checks Rust `Zone::mapping` on arbitrary
+with Kani 0.68.0. The harness checks Rust `table_mapping`, which
+`Zone::mapping` calls for an explicit table, on arbitrary
 transition slices of length 0–65,536 and civil local seconds. Its library
 stub evaluates the actual predicate at an arbitrary element and returns
 any index from zero through the slice length, independent of that probe.

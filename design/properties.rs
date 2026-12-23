@@ -954,7 +954,7 @@ fn parsed_overlap_retry() {
     ] {
         let source = format!("DTSTART;TZID=Test:19700101T001500\nRRULE:FREQ=HOURLY;BYMINUTE=45,15,45;BYSETPOS=-1,1;{bound}\nRDATE;TZID=Test:19700101T020000,19700101T003000\nEXDATE;TZID=Test:19700101T003000");
         let schedule = Schedule::parse(&source).unwrap();
-        let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
+        let plan = schedule.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         let window = at(-3600)..at(10800);
         let mut cursor = None;
         let mut remaining = expected.as_slice();

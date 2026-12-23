@@ -38,7 +38,6 @@ types = [    "Schedule",
 "QueryTime::subsec_nanos" = "accessor of a value that was already checked"
 "Zone::version" = "accessor of a value that was already checked"
 "Zone::name" = "accessor of a value that was already checked"
-"Preview::zone" = "accessor of a value that was already checked"
 "Preview::requested" = "accessor of a value that was already checked"
 "Preview::mapping" = "accessor of a value that was already checked"
 "Plan::snapshot" = "accessor of a value that was already checked"

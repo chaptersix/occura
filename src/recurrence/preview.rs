@@ -125,15 +125,15 @@ pub enum Resolution {
 }
 
 /// Reusable classification of one reading in an immutable zone snapshot.
+/// It holds the result and not the snapshot.
 #[derive(Debug, Clone, Copy)]
-pub struct Preview<'a> {
-    zone: Zone<'a>,
+pub struct Preview {
     requested: LocalDateTime,
     mapping: LocalMapping,
     raw: Mapping,
 }
 
-impl<'a> Zone<'a> {
+impl Zone {
     /// Inspect a local clock reading without choosing a DST policy.
     ///
     /// With the `iana` feature, preview a missing time before saving a schedule.
@@ -155,7 +155,7 @@ impl<'a> Zone<'a> {
     /// # }
     /// # Ok::<(), occura::recurrence::Error>(())
     /// ```
-    pub fn preview(self, requested: LocalDateTime) -> Result<Preview<'a>, Error> {
+    pub fn preview(&self, requested: LocalDateTime) -> Result<Preview, Error> {
         let raw = self.mapping(requested.0)?;
         let offset = |utc| (requested.0 - utc) as i32;
         let mapping = match raw {
@@ -176,7 +176,6 @@ impl<'a> Zone<'a> {
             }),
         };
         Ok(Preview {
-            zone: self,
             requested,
             mapping,
             raw,
@@ -184,10 +183,7 @@ impl<'a> Zone<'a> {
     }
 }
 
-impl<'a> Preview<'a> {
-    pub fn zone(&self) -> Zone<'a> {
-        self.zone
-    }
+impl Preview {
     pub fn requested(&self) -> LocalDateTime {
         self.requested
     }

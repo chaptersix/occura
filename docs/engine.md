@@ -65,7 +65,7 @@ newer than the bundled release, build a zone with `Zone::new`.
 ## Resolution and sets
 
 Use `compile()` for UTC. For local times supply `compile_in(zone, policy)`.
-A Zone borrows a sorted table of UTC transitions, a name, a version and
+A Zone owns a sorted table of UTC transitions, a name, a version and
 an initial offset. The caller guarantees full coverage. Require offsets
 strictly within ±24 hours, no more than 65,536 transitions and at least
 48 hours between changes for this table adapter.
@@ -74,8 +74,16 @@ With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
 system zone files. It covers years 0001–9999, like caller tables, although
-Jiff timestamps end earlier. Keep the zone alive while querying the borrowed
-plan.
+Jiff timestamps end earlier.
+
+A compiled plan owns its schedule and zone, so it can be returned from a
+function, cached, moved to another thread or held behind a handle. Plans are
+Send and Sync. The crate does no reference counting of its own: wrap a plan
+in Arc, or whatever the target offers, to share it. Compilation copies the
+schedule and takes the zone. Clone a zone to compile several plans with it.
+That copies the whole table of a `Zone::new` zone, 16 bytes per transition,
+into each plan. Zones from `as_zone()` share the loaded data and clone
+without allocating.
 
 PRE_TRANSITION follows the pre-transition offset. LITERAL_CLOCK skips
 missing times and emits both branches of overlaps. A custom Policy controls
@@ -141,7 +149,7 @@ labels described below are not used.
 Use `LocalDateTime::new(year, month, day, hour, minute, second)` for
 a civil reading and `Instant::utc` for known UTC fields. Both validate
 Gregorian dates and whole seconds. Call `zone.preview(local)` once to
-inspect the requested label, snapshot and classification. A gap or
+inspect the requested label and its classification. A gap or
 overlap includes the UTC transition and offsets in seconds east of UTC.
 Try different policies on the same preview with `preview.resolve(policy)`.
 
@@ -257,7 +265,7 @@ and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another
 zone leaves the scheduling zone unchanged.
 
-One-shot calls compile first. For repeated calls reuse `schedule.compile()`
+One-shot calls compile first, which copies the schedule and zone. For repeated calls reuse `schedule.compile()`
 or `context.compile(&schedule)`. The methods `next_after`,
 `next_at_or_after`, `contains` and `window` use 100,000 work units and
 a page size of 100. The compiled plan's corresponding `_with` methods
@@ -290,4 +298,4 @@ and evaluated with the full supplied limits. A second page on either side
 returns InputLimit. Budget and resolution errors propagate. Otherwise the
 result contains sorted set differences by UTC instant, after exclusions.
 The comparison takes linear merge time and space in the page lengths.
-An existing plan continues to borrow its original snapshot.
+An existing plan keeps its original snapshot.

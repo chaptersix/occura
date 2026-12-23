@@ -60,7 +60,7 @@ impl IntoQueryTime for Instant {
     }
 }
 
-impl Plan<'_> {
+impl Plan {
     /// First occurrence strictly after the boundary, with the default work budget.
     pub fn next_after(&self, t: impl IntoQueryTime) -> Result<Next, Error> {
         self.next_after_with(t, Limits::default().work)
