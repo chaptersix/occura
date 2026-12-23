@@ -225,6 +225,9 @@ are distinct error paths.
   have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
+  This choice depends on the schedule, zone and policy, not on the query.
+  One function finds the first period and the COUNT used before it, and one
+  loop searches from there.
   Counted daily rules filtered only by weekday skip complete cycles.
   Counted rules whose later periods all hold the same number of
   candidates skip the periods that end before the window. This covers

@@ -103,6 +103,12 @@ answer or `BudgetExceeded`. Do not assert `BudgetExceeded` one unit below a
 known cost unless the unit's definition implies it, as for a UTC page of n
 instants with n − 1 units.
 
+[mode_tests.rs](../src/recurrence/mode_tests.rs) holds a table of rules, each
+with the way of searching it must select. Each row runs against the general
+form of the same loop, which starts at DTSTART and expands every BY part, from
+several lower bounds and from every restart period that a cursor may name. A new
+way of searching needs a row, and does not compile without a name in the test.
+
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
 against seven fixed UTC transition fixtures for New York, London, Lord

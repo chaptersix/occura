@@ -3315,13 +3315,13 @@ differential testing. Treat the argument below as a proof obligation.
 
 The collector skips whole periods of a counted rule when
 [RRule::uniform](../src/recurrence/rule.rs) holds. The first period
-runs normally because DTSTART clips it. The candidate count is read
-from the second period. Every later period that ends at or before the
+is counted alone because DTSTART clips it. The candidate count is read
+from the second period, or from the restart period of a cursor. Every later period that ends at or before the
 lower bound less the largest offset holds that many candidates, all at
-or after DTSTART and all before the window. The skip costs one unit if it
-has to evaluate the second period, and each skipped period spends one COUNT
-slot per candidate. The skip stops one slot short of COUNT so the ordinary
-guards handle exhaustion. Explicit exclusions do not affect COUNT and
+or after DTSTART and all before the window. The skip costs one unit
+for each period that it evaluates, at most two, and each skipped period
+spends one COUNT slot per candidate. The skip never uses more than COUNT. If
+it uses the last slot, the rule ends before the window. Explicit exclusions do not affect COUNT and
 skipped labels precede the window, so explicit sets do not disable it.
 
 The predicate rejects BYMONTH, BYYEARDAY and BYWEEKNO. It accepts

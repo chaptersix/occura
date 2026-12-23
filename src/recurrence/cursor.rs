@@ -1,8 +1,6 @@
 //! Paging cursors that keep the COUNT consumed before a restart period.
 use super::{
-    elapsed::Steps,
-    period::Grid,
-    query::Retained,
+    query::{Retained, Search},
     resolution::{Gap, Overlap, Policy, SubDaily},
     Error, Instant, IntoQueryTime, Limits, Plan, Reason, Zone,
 };
@@ -291,21 +289,10 @@ impl Retained {
 }
 
 impl Plan {
-    /// The grid that a restart indexes, or `None` to resume by instant.
-    ///
-    /// Uncounted rules seek directly and plain fixed UTC rules compute their
-    /// rank, so neither needs a restart. Elapsed-time rules step by instant,
-    /// not through [`Grid`] periods in local order, so a restart has no
-    /// meaning for them. Any other such mode must return `None` here too.
-    fn restart_grid(&self) -> Option<(Grid, i64)> {
-        let (rule, seed) = (self.schedule.rule.as_ref()?, self.schedule.start?);
-        let limit = i64::from(rule.count?);
-        if self.zone.is_some() && Steps::apply(rule, self.policy) {
-            return None;
-        }
-        let grid = Grid::new(rule, seed);
-        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
-        (!ranked).then_some((grid, limit))
+    /// The search whose periods a restart indexes, or `None` to resume by
+    /// instant.
+    fn restarts(&self) -> Option<Search<'_>> {
+        self.search().filter(Search::restarts)
     }
     fn offsets(&self) -> (i64, i64) {
         self.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
@@ -388,8 +375,9 @@ impl Plan {
             return true;
         }
         let reach = cursor.last + 1 + self.offsets().0;
-        self.restart_grid().is_some_and(|(grid, limit)| {
-            (1..=grid.seek(reach)).contains(&cursor.period) && (0..=limit).contains(&cursor.used)
+        self.restarts().is_some_and(|search| {
+            (1..=search.grid().seek(reach)).contains(&cursor.period)
+                && (0..=search.limit()).contains(&cursor.used)
         })
     }
     fn bind<T: IntoQueryTime>(&self, window: Range<T>) -> Result<Cursor, Error> {
@@ -426,7 +414,7 @@ impl Plan {
             max,
             cap,
         };
-        let restarts = self.restart_grid().is_some();
+        let restarts = self.restarts().is_some();
         let restart = (from.period, from.used);
         let found = self.collect_from(
             restart,

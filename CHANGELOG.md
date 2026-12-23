@@ -44,6 +44,8 @@ which a query returns `BudgetExceeded`.
   and plain rules in an IANA zone answer for far less. A counted rule whose
   second period is evaluated only to size a skip is charged one unit for it,
   which it was not before (#9).
+- Occurrences are unchanged by the split of seeking from scanning in the
+  evaluator. The work of some counted rules moves by up to one unit (#11).
 
 ### API changes to the unreleased recurrence module
 

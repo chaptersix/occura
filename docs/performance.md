@@ -337,7 +337,7 @@ p99 exceeds the 10 µs monthly threshold above on this host.
 
 When every period after the first holds the same number of candidates,
 the collector skips the periods that end before the window and spends the
-same COUNT as the scan. The skip costs at most one unit. The
+same COUNT as the scan. The skip costs at most two units. The
 [argument](verification.md#counted-uniform-periods) has differential
 test evidence only. No Lean theorem or Kani harness covers the skip.
 The in-repository tests compare each accepted shape with an equivalent

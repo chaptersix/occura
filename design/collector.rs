@@ -67,7 +67,8 @@ struct Schedule {
 mod calendar {
     pub const DAY: i64 = 86400;
     pub const END: i64 = 315537897600;
-    pub fn date(_: i64) {}
+    pub type Date = ();
+    pub fn date(_: i64) -> Date {}
 }
 mod rule {
     #[cfg(collector_ranked_model)]
@@ -119,6 +120,7 @@ impl Rule {
         Some(Product(p.start))
     }
 }
+type RRule = Rule;
 struct Product(i64);
 impl Product {
     fn len(&self) -> usize {
