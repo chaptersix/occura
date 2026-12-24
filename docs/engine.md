@@ -582,8 +582,17 @@ as N(g). The least start that can intersect the window is
 
 where V is 0 if N has no days, or in UTC. A cursor (c, k) raises the bound to c if c
 is later. For the master before the first range it raises it to the instant after c
-if k ≥ c, because the only item there that starts at c has the key c. Queries for
-starts use the same search with N = 0. The query has three sources.
+if k ≥ c, because the only item there that starts at c has the key c.
+
+A cursor that is one instant c, in a query for starts or for a series in a set,
+raises the bound of every source to the instant after c. (Choice) The alternative
+raises it to c, as for a pair, and can meet a rejected label that no later start
+needs. In [the series with 02:30 under gap Error](#errors-on-a-series), `next` after
+March 10 20:00:00Z is March 11 18:00Z. The search of the range begins at m =
+07:30:01Z, after the last projection of the missing 02:30. `next` after 19:59:59Z
+begins at 07:30:00Z and is `MissingTime`.
+
+Queries for starts use the same search with N = 0. The query has three sources.
 
 * **The master before the first range.** Its starts from lower(N) up to b, without
   those that are the key of an override.
@@ -593,15 +602,17 @@ starts use the same search with N = 0. The query has three sources.
   otherwise the largest minus the smallest UTC offset of the zone, whatever N(g)
   is. So only these m can count:
 
-      lower(N(g)) − D(g) − W  ≤  m  <  ceil(b) − D(g) + W
+      max(K(g) + 1, lower(N(g)) − D(g) − W)  ≤  m  <  min(K(h), ceil(b) − D(g) + W)
 
+  Here K(g) is the key of g and K(h) that of the next range, cancelled or not.
+  Without a next range the upper bound is the second term.
   D(g) is in seconds, 86,400 for each day of a DATE. The start of each m is
   computed and tested. Starts can be out of the order of m by less than 2W, so
   the search may stop for a start s only after m has passed s − D(g) + W.
 * **The overrides that are not cancelled**, by their own start and end. Both are
-  computed when the series is built. An override whose end is after the last
-  supported second is still built. A page that reports it fails with `OutOfRange`,
-  [as for a plan](#result). A daily UTC event from 99991229T230000Z with December 30 →
+  computed when the series is built. An override whose computed end is after the
+  last supported second is still built. A page that reports it fails with
+  `OutOfRange`, [as for a plan](#result). A daily UTC event from 99991229T230000Z with December 30 →
   December 31 23:00Z and `DURATION:PT2H` answers a window on December 29, and a window
   on December 31 that reaches this item fails. The keys play no part here.
 
@@ -660,6 +671,16 @@ intervals:
 
 * before the first range, from the bound above through s,
 * for a range, from the bound above through s − D(g) + W.
+
+The interval of a range begins after its key and ends before the key of the next
+range, cancelled or not, if these are tighter. (Choice) Take New York under gap
+Error, with `DTSTART;TZID=America/New_York:20240309T001000` and
+`FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift
+of 300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after
+March 10 05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative does
+not stop at the next key. The interval would run through 06:50Z and meet the missing
+02:10, whose first projection is 06:10Z, and the query would fail with `MissingTime`
+for a label that the cancelled range covers.
 
 Here s is the start of the first item of that source at or after T that intersects
 the window. If there is none, the interval ends where the search of the source ends.
