@@ -4,8 +4,11 @@
 //! exist and are wired into the build, CI and the documents, and prints one
 //! line per missing piece. A new entry with nothing behind it therefore
 //! prints the list of work to do. See docs/formats.md.
+mod unproved;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use unproved::{Cause, Unproved, UNPROVED};
 
 /// Keys of `[<format>]` with what each must name.
 const KEYS: [(&str, &str); 13] = [
@@ -1068,7 +1071,7 @@ fn harnesses(repo: &Repo) -> (Vec<(String, String)>, Vec<String>) {
 
 /// Harnesses that no ignored test of design/kani.rs passes to Kani, and names
 /// that two harnesses share, because one test cannot stand for both.
-fn unproved(repo: &Repo) -> Vec<String> {
+fn unrun(repo: &Repo) -> Vec<String> {
     let runner = repo.text("design/kani.rs");
     let (mut pending, mut inside) = (false, false);
     let mut bodies = String::new();
@@ -1114,7 +1117,7 @@ fn every_kani_harness_is_run() {
     for name in ["unix_public", "product_clock_hms", "part_assembly"] {
         assert!(names.iter().any(|(_, n)| n == name), "{name} is not found");
     }
-    let found = unproved(&repo);
+    let found = unrun(&repo);
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -1123,7 +1126,7 @@ fn a_kani_harness_without_a_runner_test_is_reported() {
     let case = |path: &str, text: String, expected: &[&str]| {
         let mut repo = Repo::new();
         repo.edits.insert(path.to_string(), Some(text));
-        assert_eq!(unproved(&repo), expected);
+        assert_eq!(unrun(&repo), expected);
     };
     let missing = "src/orphan.rs: no test in design/kani.rs runs the harness";
     case(
@@ -1183,6 +1186,168 @@ fn a_kani_harness_without_a_runner_test_is_reported() {
         runner("        \"product_clock_indices\",\n", ""),
         &["src/recurrence/period.rs: no test in design/kani.rs runs the harness product_clock_indices"],
     );
+}
+
+/// What docs/verification.md says of a harness in design/unproved.rs.
+const NOT_PROVED: &str = "not currently proved on the nightly runner";
+
+/// Entries of the list that name no harness or issue, and harnesses on which
+/// the list and docs/verification.md differ. The statement belongs in the
+/// section with the harness's command.
+fn misreported(repo: &Repo, list: &[Unproved]) -> Vec<String> {
+    let (found, _) = harnesses(repo);
+    let doc = repo.text("docs/verification.md");
+    // The harnesses that a paragraph says are not proved, by section.
+    let stated = |section: &str| -> Vec<(String, String)> {
+        section
+            .split("\n\n")
+            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|p| p.contains(NOT_PROVED))
+            .flat_map(|p| {
+                let quoted = p.split('`').skip(1).step_by(2);
+                let names: Vec<_> = quoted.map(|name| (name.to_string(), p.clone())).collect();
+                names
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for &Unproved { harness, issue, .. } in list {
+        if !seen.insert(harness) {
+            out.push(format!("{harness} is listed twice"));
+        }
+        if !found.iter().any(|(_, name)| name == harness) {
+            out.push(format!("{harness} is not a harness"));
+        }
+        if issue == 0 {
+            out.push(format!("{harness} has no issue"));
+        }
+        let command = format!("--test kani {harness} ");
+        let link = format!("[#{issue}](");
+        let said = doc
+            .split("\n#")
+            .filter(|section| section.contains(&command))
+            .flat_map(stated)
+            .any(|(name, paragraph)| name == harness && paragraph.contains(&link));
+        if !said {
+            out.push(format!(
+                "docs/verification.md does not say at {harness} that it is {NOT_PROVED}, with #{issue}"
+            ));
+        }
+    }
+    for (name, _) in stated(&doc) {
+        if found.iter().any(|(_, n)| *n == name) && !seen.contains(name.as_str()) {
+            out.push(format!(
+                "docs/verification.md says that {name} is {NOT_PROVED}, but it is not listed"
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn unproved_harnesses_are_reported_in_the_document() {
+    let found = misreported(&Repo::new(), UNPROVED);
+    assert!(found.is_empty(), "design/unproved.rs: {found:#?}");
+}
+
+#[test]
+fn a_wrong_entry_for_an_unproved_harness_is_reported() {
+    let mut repo = Repo::new();
+    let doc = |statement: &str| {
+        format!("### One\n\ncargo test --test kani unix_public -- --ignored\n\n{statement}\n\n### Two\n")
+    };
+    let entry = |harness, issue| Unproved {
+        harness,
+        issue,
+        cause: Cause::Memory,
+    };
+    let mut case = |text: String, list: &[Unproved], expected: &[&str]| {
+        repo.edits
+            .insert("docs/verification.md".to_string(), Some(text));
+        assert_eq!(misreported(&repo, list), expected);
+    };
+    let good = "`unix_public` is not currently\nproved on the nightly runner ([#7](x)).";
+    let unsaid =
+        format!("docs/verification.md does not say at unix_public that it is {NOT_PROVED}");
+    case(doc(good), &[entry("unix_public", 7)], &[]);
+    case(
+        doc(""),
+        &[entry("unix_public", 7)],
+        &[&format!("{unsaid}, with #7")],
+    );
+    // The statement in another section, and with another issue.
+    case(
+        doc("") + "\n" + good,
+        &[entry("unix_public", 7)],
+        &[&format!("{unsaid}, with #7")],
+    );
+    case(
+        doc(good),
+        &[entry("unix_public", 8)],
+        &[&format!("{unsaid}, with #8")],
+    );
+    case(
+        doc(&good.replace("#7", "#0")),
+        &[entry("unix_public", 0)],
+        &["unix_public has no issue"],
+    );
+    case(
+        doc(good).replace("unix_public", "no_such"),
+        &[entry("no_such", 7)],
+        &["no_such is not a harness"],
+    );
+    case(
+        doc(good),
+        &[entry("unix_public", 7), entry("unix_public", 7)],
+        &["unix_public is listed twice"],
+    );
+    case(
+        doc(good),
+        &[],
+        &[&format!(
+            "docs/verification.md says that unix_public is {NOT_PROVED}, but it is not listed"
+        )],
+    );
+}
+
+/// Name every unproved harness in the job summary, then ask GitHub for the
+/// issues. Only the answer `open` passes, so an API error does not.
+#[test]
+#[ignore = "needs gh and network access"]
+fn unproved_issues_are_open() {
+    let mut summary = String::from("### Kani harnesses that are not proved\n\n");
+    for e in UNPROVED {
+        summary += &format!(
+            "* `{}`: not proved, {} (#{})\n",
+            e.harness, e.cause, e.issue
+        );
+    }
+    if UNPROVED.is_empty() {
+        summary += "None is listed.\n";
+    }
+    eprintln!("{summary}");
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        std::fs::write(path, &summary).expect("write the job summary");
+    }
+    let issues: BTreeSet<u32> = UNPROVED.iter().map(|e| e.issue).collect();
+    let wrong: Vec<_> = issues.into_iter().filter_map(not_open).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Why an issue does not count as open.
+fn not_open(issue: u32) -> Option<String> {
+    let path = format!("repos/chaptersix/occura/issues/{issue}");
+    let output = std::process::Command::new("gh")
+        .args(["api", &path, "--jq", ".state"])
+        .output()
+        .expect("run gh");
+    let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if output.status.success() && state == "open" {
+        return None;
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    Some(format!("#{issue}: {state} {}", error.trim()))
 }
 
 /// The entry that docs/formats.md gives to start from names everything a

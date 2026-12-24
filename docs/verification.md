@@ -1529,6 +1529,12 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered 
 cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
 ```
 
+`compile_filtered` and `compile_minute` are not currently proved on the nightly
+runner ([#76](https://github.com/chaptersix/occura/issues/76)). `page_filtered` is
+not currently proved on the nightly runner
+([#77](https://github.com/chaptersix/occura/issues/77)). They run out of memory.
+What follows says what they check, not what is established.
+
 The checks share a structured schedule and a reference plan.
 `compile_filtered` and `compile_minute` verify that schedule validation preserves the
 valid input and rejects a seed at second one. For valid inputs each check
@@ -1603,6 +1609,9 @@ choices, including an explicit addition at the proposed start.
 cargo test --locked --manifest-path design/Cargo.toml --test kani civil_compile -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product -- --ignored
 ```
+
+`civil_compile` is not currently proved on the nightly runner
+([#76](https://github.com/chaptersix/occura/issues/76)). It runs out of memory.
 
 The [in-crate checks](../src/recurrence/query.rs) share a structured
 floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
@@ -2472,6 +2481,9 @@ The combined builder and iterator check remains open. Replay this experimental c
 cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
 ```
 
+`secondly_product` is not currently proved on the nightly runner
+([#78](https://github.com/chaptersix/occura/issues/78)). It runs out of time.
+
 For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
 constructs a plain SECONDLY rule with interval one, Monday week start
 and no limits. It exercises the production product builder, date predicate,
@@ -3115,26 +3127,41 @@ mise run kani -- numeric_loop product_clock_indices
 
 A name that matches no test runs nothing and still passes, so read the printed
 times. This also works for each command below that names a `--test kani` test.
-For `cargo kani --harness NAME`, use `mise run kani -- NAME`. The runner requires a successful
-verdict and the listed assertions and witnesses, prints the time and result of each
-harness and stops a harness after 60 minutes or before it uses the last GiB of
-free memory. The result tells a failed check from no verdict for lack of time or
-memory. All of them fail the test. A design test fails if no test
-in the runner names a `#[kani::proof]`.
+For `cargo kani --harness NAME`, use `mise run kani -- NAME`.
+
+The runner requires a successful verdict and the listed assertions and
+witnesses, and prints the time and result of each harness. It stops a harness
+after 60 minutes or before it uses the last GiB of free memory. The result
+tells a failed check from no verdict for lack of time or memory. All of them
+fail the test, except for the harnesses in the next paragraph. A design test
+fails if no test in the runner names a `#[kani::proof]`.
+
+[A list](../design/unproved.rs) names the harnesses that give no verdict on
+the nightly runner, each with its issue and the one cause that it may have.
+They still run, and the runner prints `not proved` with the issue. A failed
+check, another cause or a pass fails the test. After a pass, remove the entry.
+A design test compares the list with the harnesses and with this document,
+which says at each of them that it is not proved.
 
 [A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
 every night in shards. `OCCURA_KANI_SHARD=K/N` selects shard K of N, counted
 from 0. The harness name decides the shard, so a new harness needs no change
 to the workflow. In a sharded run, a test whose harness is in another shard
-passes without running it. Only the printed times show what ran. The job fails
-while any harness fails. [The recorded times](kani-times.md) are from the
-first full run.
+passes without running it. Only the printed times show what ran. The workflow
+also runs `mise run kani-unproved`, which names the unproved harnesses in the
+job summary and fails if one of their issues is not open.
+
+[The recorded times](../design/results/kani-time.csv), in seconds, are from
+the first run that reached every harness, on 24 December 2026 at commit
+`3970d97`. Each harness ran alone on a GitHub-hosted `ubuntu-latest` runner,
+which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, in
+79 minutes together, and five gave no verdict.
 
 mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
-against the crates.io index and its dependencies against its lock file. rustup installs
-nightly-2026-08-21, the compiler that the bundle needs, and checks it against
-the channel manifest. No checksum for kani-verifier or the nightly is recorded
-here. The Z3 build needs glibc 2.38 or later.
+against the crates.io index and its dependencies against its lock file. rustup
+installs nightly-2026-08-21, the compiler that the bundle needs, and checks it
+against the channel manifest. No checksum for kani-verifier or the nightly is
+recorded here. The Z3 build needs glibc 2.38 or later.
 
 ### Public Unix conversion with Kani
 

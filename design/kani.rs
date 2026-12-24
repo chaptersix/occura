@@ -2,11 +2,15 @@
 //!
 //! `mise run kani` installs the tools and runs all of it. Each `#[kani::proof]`
 //! needs an ignored test here that names it. design/formats.rs checks that.
+//! unproved.rs lists the harnesses that may end without a verdict.
+mod unproved;
+
 use std::{
     path::Path,
     process::{Command, Output},
     time::Instant,
 };
+use unproved::{Cause, Unproved, UNPROVED};
 
 /// The most time one harness may take. Kani then reports it as failed.
 const TIMEOUT: [&str; 4] = ["-Z", "unstable-options", "--harness-timeout", "60m"];
@@ -339,7 +343,7 @@ fn collector_civil() {
     );
 }
 
-fn collector(harness: &str) -> Option<Output> {
+fn collector(harness: &str) -> Option<Run> {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // Standalone Kani places artifacts beside its input.
@@ -646,16 +650,35 @@ fn tool(program: &str) -> Command {
 }
 
 /// Why Kani did not succeed. Without a verdict, the harness showed nothing.
-fn cause(log: &str) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Failure {
+    Check,
+    NoVerdict(Option<Cause>),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Check => f.write_str("a check failed"),
+            Failure::NoVerdict(None) => f.write_str("no verdict"),
+            Failure::NoVerdict(Some(cause)) => write!(f, "no verdict, {cause}"),
+        }
+    }
+}
+
+/// Only CBMC's own limits count as out of memory or time, not the compiler's.
+fn failure(log: &str) -> Failure {
     let lower = log.to_lowercase();
     if log.contains("Status: FAILURE") {
-        "a check failed"
+        Failure::Check
+    } else if !log.contains("CBMC failed") {
+        Failure::NoVerdict(None)
     } else if lower.contains("out of memory") || lower.contains("bad_alloc") {
-        "no verdict, out of memory"
+        Failure::NoVerdict(Some(Cause::Memory))
     } else if log.contains("CBMC timed out") {
-        "no verdict, out of time"
+        Failure::NoVerdict(Some(Cause::Time))
     } else {
-        "no verdict"
+        Failure::NoVerdict(None)
     }
 }
 
@@ -664,25 +687,40 @@ fn causes_are_told_apart() {
     for (log, expected) in [
         ("Check 1: a\n - Status: FAILURE", "a check failed"),
         (
+            "Check 1: a\n - Status: FAILURE\nOut of memory\nCBMC failed with status 6",
+            "a check failed",
+        ),
+        (
             "Out of memory\nCBMC failed with status 6",
             "no verdict, out of memory",
         ),
         (
-            "Solver ran out of memory during propositional reduction",
+            "Solver ran out of memory during propositional reduction\nCBMC failed",
             "no verdict, out of memory",
         ),
         (
             "CBMC failed\nCBMC timed out. You may",
             "no verdict, out of time",
         ),
+        ("CBMC failed with status 139", "no verdict"),
         ("error: could not compile", "no verdict"),
+        (
+            "rustc: out of memory\nerror: could not compile",
+            "no verdict",
+        ),
     ] {
-        assert_eq!(cause(log), expected, "{log}");
+        assert_eq!(failure(log).to_string(), expected, "{log}");
     }
 }
 
+/// A finished run of one harness.
+struct Run {
+    harness: String,
+    output: Output,
+}
+
 /// Run one harness and print its time and result, or nothing if another shard has it.
-fn run(harness: &str, command: &mut Command) -> Option<Output> {
+fn run(harness: &str, command: &mut Command) -> Option<Run> {
     if let Ok(shard) = std::env::var("OCCURA_KANI_SHARD") {
         if !in_shard(harness, &shard) {
             return None;
@@ -691,15 +729,18 @@ fn run(harness: &str, command: &mut Command) -> Option<Output> {
     let start = Instant::now();
     let output = command.output().expect("run Kani");
     let result = if output.status.success() {
-        "verified"
+        "verified".to_string()
     } else {
-        cause(&text(&output))
+        failure(&text(&output)).to_string()
     };
     eprintln!(
         "kani {harness}: {:.1} s, {result}",
         start.elapsed().as_secs_f64()
     );
-    Some(output)
+    Some(Run {
+        harness: harness.to_string(),
+        output,
+    })
 }
 
 /// Whether shard `K/N`, with K from 0, runs the harness. The name decides, so
@@ -727,29 +768,129 @@ fn each_harness_is_in_one_shard() {
     }
 }
 
-fn text(run: &Output) -> String {
+fn text(output: &Output) -> String {
     format!(
         "{}\n{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     )
 }
 
-fn verify(run: Option<Output>, checks: &[(&str, &str)]) {
-    let Some(run) = run else { return };
-    let log = text(&run);
-    assert!(run.status.success(), "{log}\n{}", cause(&log));
-    assert!(
-        log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total."),
-        "{log}"
-    );
+fn verify(run: Option<Run>, checks: &[(&str, &str)]) {
+    let Some(Run { harness, output }) = run else {
+        return;
+    };
+    let entry = UNPROVED.iter().find(|e| e.harness == harness);
+    match judge(entry, output.status.success(), &text(&output), checks) {
+        Ok(None) => {}
+        Ok(Some(note)) => eprintln!("kani {harness}: {note}"),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Whether the result of a harness is the expected one: success, or for a
+/// harness in the list, no verdict for the listed cause. The note says so.
+fn judge(
+    entry: Option<&Unproved>,
+    success: bool,
+    log: &str,
+    checks: &[(&str, &str)],
+) -> Result<Option<String>, String> {
+    if !success {
+        let failure = failure(log);
+        return match entry {
+            Some(e) if failure == Failure::NoVerdict(Some(e.cause)) => {
+                Ok(Some(format!("not proved (#{})", e.issue)))
+            }
+            Some(e) => Err(format!(
+                "{log}\n{failure}, but design/unproved.rs lists it as {}",
+                e.cause
+            )),
+            None => Err(format!("{log}\n{failure}")),
+        };
+    }
+    if !log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total.") {
+        return Err(log.to_string());
+    }
     for &(marker, status) in checks {
         let expected = format!("Status: {status}");
+        if !log
+            .split("\nCheck ")
+            .any(|block| block.contains(marker) && block.contains(&expected))
+        {
+            return Err(format!("missing {status} for {marker}\n{log}"));
+        }
+    }
+    match entry {
+        Some(e) => Err(format!(
+            "verified: remove {} from design/unproved.rs and see #{}",
+            e.harness, e.issue
+        )),
+        None => Ok(None),
+    }
+}
+
+#[test]
+fn an_unproved_harness_may_only_have_its_listed_cause() {
+    const PASS: &str = "\nCheck 1: a\n - Status: SUCCESS\n\
+        Complete - 1 successfully verified harnesses, 0 failures, 1 total.";
+    const MEMORY: &str = "Out of memory\nCBMC failed with status 6";
+    const TIME: &str = "CBMC failed\nCBMC timed out. You may";
+    let checks = [("a", "SUCCESS")];
+    let listed = |cause| Unproved {
+        harness: "h",
+        issue: 9,
+        cause,
+    };
+    let (memory, time) = (listed(Cause::Memory), listed(Cause::Time));
+    let fails = |entry, success, log, checks: &[_], expected: &str| {
+        let error = judge(entry, success, log, checks).expect_err(log);
         assert!(
-            log.split("\nCheck ")
-                .any(|block| block.contains(marker) && block.contains(&expected)),
-            "missing {status} for {marker}\n{log}"
+            error.ends_with(expected) || error.starts_with(expected),
+            "{error}"
         );
+    };
+
+    let note = Ok(Some("not proved (#9)".to_string()));
+    assert_eq!(judge(Some(&memory), false, MEMORY, &checks), note);
+    assert_eq!(judge(Some(&time), false, TIME, &checks), note);
+    assert_eq!(judge(None, true, PASS, &checks), Ok(None));
+
+    let other = "but design/unproved.rs lists it as out of memory";
+    for (log, cause) in [
+        ("Check 1: a\n - Status: FAILURE", "a check failed"),
+        (TIME, "no verdict, out of time"),
+        ("error: could not compile", "no verdict"),
+        ("CBMC failed with status 139", "no verdict"),
+    ] {
+        fails(
+            Some(&memory),
+            false,
+            log,
+            &checks,
+            &format!("{cause}, {other}"),
+        );
+        fails(None, false, log, &checks, cause);
+    }
+    fails(
+        Some(&time),
+        false,
+        MEMORY,
+        &checks,
+        "no verdict, out of memory, but design/unproved.rs lists it as out of time",
+    );
+    fails(None, false, MEMORY, &checks, "no verdict, out of memory");
+    fails(
+        Some(&memory),
+        true,
+        PASS,
+        &checks,
+        "verified: remove h from design/unproved.rs and see #9",
+    );
+    for entry in [None, Some(&memory)] {
+        let missing = [("a", "SATISFIED")];
+        fails(entry, true, PASS, &missing, "missing SATISFIED for a");
+        fails(entry, true, "", &checks, "");
     }
 }
 

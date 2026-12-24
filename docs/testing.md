@@ -40,12 +40,15 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run kani` | [Every Kani harness](verification.md#running-the-kani-harnesses), on Linux x64. Hours of work, so a nightly workflow runs it in shards. Not part of `verify` |
+| `mise run kani-unproved` | The Kani harnesses that are not proved, and whether their issues are open. Needs `GH_TOKEN`. Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
 A design test fails if an `#[ignore]` test is run by no mise task. Another
-fails if a Kani harness is run by no test in [the runner](../design/kani.rs).
+fails if a Kani harness is run by no test in [the runner](../design/kani.rs),
+or if [the list of unproved harnesses](../design/unproved.rs) and the
+verification document differ.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
