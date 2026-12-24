@@ -383,7 +383,8 @@ impl Pair {
                 .probe(restart, window, cap, work, self.longest, &mut spare)
         };
         // The old engine can be cut short in a scan that the new one skips.
-        let cut = self.ignored && old == Err(Fail::Cut);
+        let stopped = known.is_some_and(|p| p.1 == Err(Fail::Cut));
+        let cut = self.ignored && (old == Err(Fail::Cut) || stopped);
         let same = if cut {
             new != Err(Fail::Panic)
         } else {
