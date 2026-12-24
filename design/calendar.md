@@ -112,7 +112,7 @@ implementations whose recorded results count, by the
 
 | Feature | Authority | Model | Cases and properties | Fuzzing and limits | Proof | Refs |
 |---|---|---|---|---|---|---|
-| Lengths: DTEND, DURATION, attached lengths | §3.3.6, §3.6.1, §3.8.2.2, §3.8.2.5, §3.8.5.3. [The profile](../docs/rfc5545.md#event-ends-and-durations) is confirmed | `design/duration_reference.rs`, in progress | The profile's example tables. For generated plans, the end from the evaluator equals the end from the model, for all 25 policy pairs around real offset changes | The `model` fuzz target gains lengths. The limit of 315,537,897,599 seconds | Lean: in UTC the end is s + 86,400 d + t, and in a zone it differs from that by at most the zone's offset range V | ical4j, libical 4, ical-rs |
+| Lengths: DTEND, DURATION, attached lengths | §3.3.6, §3.6.1, §3.8.2.2, §3.8.2.5, §3.8.5.3. [The profile](../docs/rfc5545.md#event-ends-and-durations) is confirmed | `design/duration_reference.rs`, on its branch | The profile's example tables. For generated plans, the end from the evaluator equals the end from the model, for all 25 policy pairs around real offset changes | The `model` fuzz target gains lengths. The limit of 315,537,897,599 seconds | Lean: in UTC the end is s + 86,400 d + t, and in a zone it differs from that by at most the zone's offset range V | ical4j, libical 4, ical-rs |
 | Overlap query | [The engine contract](../docs/engine.md#occurrences-that-overlap-a-window). RFC 4791 §9.9 for the zero-length rows | The same file: filter a wide list of starts with their ends | The window table of the contract. Overlap equals the filter. Pages joined by `resume` equal one call. A larger budget never changes an answer. A planted fault in the lower bound is caught | A new `spans` fuzz target. Page and work limits | Lean: an occurrence in progress at a starts at a − N − V + 1 or later, so the search loses nothing | ical4j and ical-rs for the window test only |
 | Overrides: one instance replaced or cancelled | §3.8.4.4 for the key. RFC 4791 §4.1, §9.6.5 and RFC 5546 §2.1.5 for the meaning. Mostly Choices | `design/series_reference.rs`: enumerate the master, then apply a map from original start to instance | Each Choice with its alternative. The series equals the master where no override applies. An override outside the window that moves an instance into it is returned. Pages equal one call | A structured `series` fuzz target against the model. Limit on the number of overrides | Lean: the instances of a series are the master's, minus the replaced keys, plus the overrides, each once. The search before the window loses none of them | ical4j, ical-rs and ical.js, for the uncontested rule that an override replaces its instance. They split on every contested Choice, so there the hand-derived cases stand alone |
 | Overrides: RANGE=THISANDFUTURE | §3.2.13, §3.8.4.4. Exact or nominal shift is not stated: Choice | The same model: a piecewise shift by original start | A later single override is not shifted. A later range replaces the earlier one from its key. Shift across an offset change, both readings shown | The same target | Lean: the ranges split the original starts into segments, and each start is in exactly one | ical-rs and ical.js, on the three cases tried: five daily instances in June, without an offset change, a second range, or RDATE and EXDATE inside the range. Near an offset change ical.js is excluded, so ical-rs is the only reference there. Nothing on the JVM, in Go, C, PHP or .NET implements it |
@@ -188,8 +188,8 @@ vendored file merges.
 | Radicale, DAVx5, Nextcloud | GPL-3.0, AGPL-3.0 | Not used |
 
 No public corpus was found for interoperability of whole events, and none for
-JSCalendar that runs without a live server. A sweep task of package R13
-fetches the corpora that are not committed.
+JSCalendar that runs without a live server. A task of package R13,
+outside `verify`, fetches the corpora that are not committed.
 
 ### Published behaviour of products
 
@@ -378,7 +378,7 @@ enumerates the master.
 New code goes into new files: `length.rs`, `spans.rs`, `series.rs`,
 `busy.rs`. They are listed under `[shared]` in `design/formats.toml`, and
 their models and proofs under `[rrule]`, whose profile documents define
-them. The model of lengths already does that.
+them. The model of lengths does that on its branch.
 
 ### What this asks of issue 17
 
@@ -421,6 +421,8 @@ profile fixes them. The starting values:
 | Properties in one component | 4,096 |
 | Parameters of one property | 64 |
 | Overrides of one series | 65,536 |
+| Observances in one VTIMEZONE | 1,024 |
+| Onsets of one VTIMEZONE, after its rules and RDATE lines are expanded | 65,536, the limit of `Zone` |
 | Dates in the RDATE and EXDATE lines of one series | 65,536 |
 | The fragment of one component | 65,536 bytes, the fragment parser's present limit |
 
@@ -595,7 +597,7 @@ the earlier reasons were kept where they still hold.
 | PERIOD-valued RDATE | **In, before the reader, with its own profile and model** | The durations profile already kept room for it |
 | A second RRULE, EXRULE | **Stay `Unsupported`** | §3.8.5.3 calls a second rule undefined, and EXRULE was removed from RFC 5545. `RecurrenceSet` could express both later |
 | EXDATE as DATE on a timed event | **Stays `Unsupported`** | Reported erratum 6316 asks what it means and has no answer. Tested libraries split evenly |
-| A UTC EXDATE, RDATE or RECURRENCE-ID with a zoned DTSTART | **In, before the reader, in `Schedule::parse` itself.** Matched by instant | The RFC allows it, and it is common in real files. This relaxes "all dates share a time basis" for that one pair of bases |
+| A UTC EXDATE, RDATE or RECURRENCE-ID with a zoned DTSTART | **In, before the reader.** EXDATE and RDATE in `Schedule::parse` itself, RECURRENCE-ID in the key of a series. Matched by instant | The RFC allows it, and it is common in real files. This relaxes "all dates share a time basis" for that one pair of bases |
 | DTEND in another zone than DTSTART | **Stays `Unsupported`** | The durations profile refuses it, and the reader does not widen the profile. A flight written this way fails as one event, with its line. Lifting it is a change to that profile |
 | Windows zone names | **Out.** A caller's `Zones` can map them | The mapping is CLDR data, which the core does not carry |
 | jCal and xCal | **Out** | The same model in another syntax. No request |
@@ -658,18 +660,19 @@ Every issue below ends with the acceptance line "`mise run verify` passes,
 and the pull request uses the template's sections". It is not repeated.
 "Lists" in a file column means the list files named under
 [Documents and gates](#documents-and-gates), each for the package's own
-lines.
+lines. `docs/testing.md`, `docs/verification.md` and `docs/performance.md`
+count as lists too: a package adds or edits its own section.
 
 ### Phase 1: lengths and spans (issue 55)
 
 | # | Package | Depends on | Tier | Files |
 |---|---|---|---|---|
 | D1 | Independent model of lengths and overlap, its cases and its comparison with libraries | The profile | Semantics | `design/duration_reference.rs`, `design/duration_cases.rs`, `design/durations.rs`, `design/comparisons/ends/`, a section of `docs/testing.md`, lists |
-| D2 | Lengths in the engine | None. Rebases on issues 12 and 17 if they merge first | Semantics | `src/recurrence/length.rs` (new), `mod.rs`, `query.rs`, `cron/mod.rs`, `temporal/mod.rs`, `reason.rs`, `tests/durations.rs`, `fuzz/fuzz_targets/parse.rs` and its seeds, the reason rows of `host/src/status.rs` and `docs/host.md`, the note at "The length of a plan" in `docs/rfc5545.md`, lists |
+| D2 | Lengths in the engine | None. Rebases on issues 12 and 17 if they merge first | Semantics | `src/recurrence/length.rs` (new), `mod.rs`, `query.rs`, `cron/mod.rs`, `temporal/mod.rs`, `reason.rs`, `tests/durations.rs`, `fuzz/fuzz_targets/parse.rs` and its seeds, the reason rows of `host/src/status.rs` and `docs/host.md`, the note at "Event ends and durations" in `docs/rfc5545.md`, `docs/conformance.md`, lists |
 | D3 | The overlap query in the engine | D2, O1 confirmed | Semantics | `src/recurrence/spans.rs` (new), `set.rs`, a hook each in `query.rs`, `cron/mod.rs` and `temporal/mod.rs`, `tests/spans.rs`, the note in `docs/engine.md`, lists |
 | D4 | The comparison of ends uses the references of this plan | D1 | Semantics | `design/comparisons/ends/`, the pinned differences in `design/duration_cases.rs`, its task in `mise.toml` |
 | D5 | Comparison of model and evaluator | D1, D3 | Semantics, not the author of D1, D2 or D3 | `design/durations.rs`, `design/kit.rs`, the section of `docs/testing.md` |
-| D6 | Fuzz target and benchmark rows | D3 | Mechanical | `fuzz/fuzz_targets/spans.rs`, `fuzz/seeds/spans/`, `design/performance.rs`, the Fuzzing section, a section of `docs/performance.md`, lists |
+| D6 | Fuzz target and benchmark rows | D3 | Mechanical | `fuzz/fuzz_targets/spans.rs`, `fuzz/seeds/spans/`, `fuzz/fuzz_targets/model.rs`, `design/performance.rs`, `design/results/`, the Fuzzing section, a section of `docs/performance.md`, lists |
 | D7 | Lean: the end of an occurrence and the search bound | The profile | Semantics | `formal/Spans.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
 | D8 | Host API for lengths and spans | D3 | Mechanical | `host/src/`, `host/tests/`, `host/conformance.json`, `docs/host.md`, the host sections of `docs/testing.md`, `fuzz/fuzz_targets/batch.rs`, the call sites of `open` in `bindings/`, lists |
 | D9 | Python | D8 | Mechanical | `bindings/python/` |
@@ -679,7 +682,7 @@ lines.
 Problem: nothing checks an evaluator of lengths that does not exist yet.
 Scope: a model written from the profile alone, hand-derived cases, the
 properties of the model, a live comparison with calendar libraries. This
-package was started before the plan and is taken over as it stands.
+package was started before the plan.
 Acceptance: the model imports neither `occura` nor `kit.rs`; every case
 names the profile rule it follows; each difference from a library is pinned
 with the reason.
@@ -713,8 +716,10 @@ restored; limits entries as in D2; the note in `docs/engine.md` is changed.
 
 **D4. Compare ends with the references this plan chose.**
 Problem: the comparison of D1 uses recurring-ical-events, which reads DTEND
-as wall-clock time through dateutil. Scope: add ical-rs 0.7.3, keep ical4j
-and libical, remove recurring-ical-events, pin every difference again.
+as wall-clock time through dateutil, and it pins libical 4.0.5. Scope: add
+ical-rs 0.7.3, keep ical4j, move libical to the version of
+[the table](#outside-implementations), remove recurring-ical-events, pin
+every difference again.
 Acceptance: `mise run compare-ends` passes with pinned versions; each
 exclusion of [the table](#outside-implementations) has a case that shows
 it; no pinned difference lacks a reason.
@@ -729,7 +734,9 @@ report names both.
 
 **D6. Fuzz the overlap query and measure it.**
 Scope: a `spans` target that compares one call with joined pages and with
-the model on small plans; benchmark rows `spans_`. Acceptance: the target
+the model on small plans; lengths in the `model` target; benchmark rows
+`spans_` with their time and memory results, one of them asserted free of
+allocation as the gate requires. Acceptance: the target
 runs in `mise run fuzz` and in the scheduled workflow; `[rrule]` in
 `design/formats.toml` lists the target and the rows; the Fuzzing section
 names the target.
@@ -742,8 +749,8 @@ audit checks; the section of `docs/verification.md` says in words what is
 proved and what is not, the link from the theorem to the Rust code included.
 
 **D8. Offer lengths and spans through the host API.**
-Scope: the `length` argument of `open`; `overlapping`,
-`resume_overlapping`, `end_of`; batch `spans`; the `spans` list of
+Scope: the `length` argument of `open`, and a column of lengths in
+`Rows::new`; `overlapping`, `resume_overlapping`, `end_of`; batch `spans`; the `spans` list of
 `conformance.json`; the one-line change at each call of `open` in both
 bindings, with `None`. Acceptance: every existing case of `cases` and
 `batches` passes unchanged with `length` null; each new call has a case for
@@ -764,14 +771,14 @@ by at most the measured growth plus 1,000 bytes, in the same commit.
 
 | # | Package | Depends on | Tier | Files |
 |---|---|---|---|---|
-| O1 | Profile: overrides and the series queries | None | Semantics | A section "Overrides" in `docs/rfc5545.md`, a section "A series and its overrides" in `docs/engine.md` |
-| O2 | Independent model of a series | O1 confirmed | Semantics | `design/series_reference.rs`, a section of `docs/testing.md`, lists |
+| O1 | Profile: overrides and the series queries | None | Semantics | A section "Overrides" in `docs/rfc5545.md`, a section "A series and its overrides" and the Result paragraph of the overlap contract in `docs/engine.md` |
+| O2 | Independent model of a series | O1 confirmed | Semantics | `design/series_reference.rs`, `design/series.rs` with the model's own tests, the section "Local commands" of `docs/testing.md`, lists |
 | O3 | Hand-derived cases | O1 confirmed | Semantics, not the author of O2, O4 or O5 | `design/series_cases.rs`, `design/series_table.rs`, lists |
 | O4 | `Series` with single overrides and cancellation | O1 confirmed, D3 | Semantics | `src/recurrence/series.rs` (new), `mod.rs`, `set.rs`, `reason.rs`, `tests/series.rs`, the reason rows of the host, lists |
 | O5 | RANGE=THISANDFUTURE in the series | O4 | Semantics | `src/recurrence/series.rs`, `tests/series.rs`, `docs/conformance.md` |
 | O6 | Recorders for overrides | O3 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-series-*.jsonl`, lists |
 | O7 | Comparison | O2, O3, O5, O6 | Semantics, not the author of O2, O4 or O5 | `design/series.rs`, `design/series_recorded.rs`, `design/kit.rs`, the section of `docs/testing.md` |
-| O8 | Fuzz target and benchmark rows | O5 | Mechanical | `fuzz/fuzz_targets/series.rs`, `fuzz/seeds/series/`, `design/performance.rs`, lists |
+| O8 | Fuzz target and benchmark rows | O5 | Mechanical | `fuzz/fuzz_targets/series.rs`, `fuzz/seeds/series/`, `design/performance.rs`, `design/results/`, the Fuzzing section, lists |
 | O9 | Lean: the instances of a series | O1 confirmed | Semantics | `formal/Overrides.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
 
 **O1. Write the profile for overrides.**
@@ -779,7 +786,10 @@ Problem: RFC 5545 defines the key of an override and not its effect.
 Scope: every row of [the starting Choices](#choices-the-overrides-profile-starts-from);
 the three rules of [the series contract](#the-core-additions); the query on
 a series: items, order, the cursor, the search before the window, work; a
-table of observed product behaviour. Each rule is marked with its basis, as
+table of observed product behaviour; the Result paragraph of the confirmed
+overlap contract, amended to items of (key, start, end) and a cursor pair,
+with `Invalid` for a resumed call on a plan whose two cursor values
+differ. Each rule is marked with its basis, as
 `docs/rfc5545.md` does for lengths: **RFC 5545**, **RFC 4791**, **RFC 5546**
 or **Choice**, with the section. A rule from CalDAV or iTIP is not RFC 5545
 and says so. A Choice has its alternative and an example where the two
@@ -793,8 +803,7 @@ queries from the text alone and they match the author's.
 Scope: the instances of a series and its queries, from the profile. The
 master's starts come from the existing models in `design/`. Acceptance: no
 import of `occura` or `kit.rs`; the model's own tests cover each rule of
-the profile once; a question about the profile is reported and not
-answered by a guess.
+the profile once, and each test names its rule.
 
 **O3. Derive cases for overrides by hand.**
 Scope: at least one case per rule and per Choice, each with the derivation
@@ -811,7 +820,7 @@ every query of the existing tests, and its work counter exceeds the plan's
 by at most a constant that the test states; an override whose original
 start is outside the window and whose new time is inside is returned, and
 the reverse is not; with n overrides of which k are in reach of the window,
-the work counter exceeds the plan's by at most k plus a term in log n,
+the work counter exceeds the plan's by at most k + 2 ⌈log₂ n⌉ + 2,
 shown for n = 65,536; building a series spends no rule work; limits entries
 and reason rows as in D2.
 
@@ -849,28 +858,31 @@ Acceptance: as D7.
 | # | Package | Depends on | Tier | Files |
 |---|---|---|---|---|
 | F1 | Profile: PERIOD-valued RDATE, and UTC values on a zoned start | None | Semantics | Two sections of `docs/rfc5545.md` |
-| F2 | Model and cases for F1 | F1, D1 | Semantics | `design/duration_reference.rs`, `design/duration_cases.rs`, `design/enumeration.rs` |
-| F3 | Evaluator for F1 | F1, D3 | Semantics | `src/recurrence/mod.rs`, `length.rs`, `tests/durations.rs`, `docs/conformance.md` |
-| F4 | Comparison for F1 | F2, F3 | Semantics, not the author of F2 or F3 | `design/durations.rs` |
-| R1 | Profile of the format `ical`, its manifest entry with waivers | O1 confirmed | Semantics | `docs/icalendar.md`, `design/formats.toml` |
-| R2 | Independent model: lines, components, events | R1 | Semantics | `design/ical_reference.rs`, a section of `docs/testing.md`, lists |
-| R3 | Evaluator, part 1: content lines, parameters, components, limits | R1 | Semantics | `src/recurrence/ical/` (`mod.rs`, `lines.rs`, `component.rs`), the module line and exports in `src/recurrence/mod.rs`, `Zones` in `zone.rs`, the feature in `Cargo.toml`, `design/ical_outside.rs`, `tests/ical_lines.rs`, lists |
+| F2 | Model for F1 | F1 confirmed, D1 | Semantics | `design/duration_reference.rs`, `design/enumeration.rs` |
+| F3 | Evaluator for F1 | F1 confirmed, D3 | Semantics | `src/recurrence/mod.rs`, `length.rs`, `spans.rs`, `query.rs`, `tests/durations.rs`, `docs/conformance.md` |
+| F4 | Comparison for F1 | F2, F3 | Semantics, not the author of F2 or F3 | `design/durations.rs`, `design/duration_cases.rs` |
+| R1 | Profile of the format `ical`, its manifest entry with waivers | O1 confirmed | Semantics | `docs/icalendar.md`, `design/formats.toml`, the sentence on waivers in `docs/formats.md` |
+| R2 | Independent model: lines, components, events | R1 confirmed | Semantics | `design/ical_reference.rs`, `design/ical.rs` with the model's own tests, a section of `docs/testing.md`, lists |
+| R3 | Evaluator, part 1: content lines, parameters, components, limits | R1 confirmed | Semantics | `src/recurrence/ical/` (`mod.rs`, `lines.rs`, `component.rs`), the module line and exports in `src/recurrence/mod.rs`, `Zones` in `zone.rs`, the feature in `Cargo.toml`, `design/ical_outside.rs`, `tests/ical_lines.rs`, lists |
 | R4 | Evaluator, part 2: events to series | R3, R5, O5, F3 | Semantics | `src/recurrence/ical/event.rs`, `tests/ical.rs`, lists |
 | R5 | Hand-written files with expected values | R1 | Semantics, not the author of R2, R3 or R4 | `design/corpus/written/` |
 | R6 | Vendored corpus | R1 | Mechanical | `design/corpus/vendored/`, `design/corpus/NOTICE.md` |
 | R7 | Recorders for whole files | R5 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-files-*.jsonl`, lists |
 | R8 | Comparison | R2, R4, R6, R7 | Semantics, not the author of R2, R3 or R4 | `design/ical.rs`, `design/ical_recorded.rs`, the section of `docs/testing.md`, lists |
-| R9 | Fuzz targets and the byte-count tests | R4 | Mechanical | `fuzz/fuzz_targets/ical.rs`, `ical_events.rs`, their seeds, `tests/limits.rs`, lists |
-| R10 | Host API: `open_calendar` | R4, D8 | Mechanical | `host/`, `docs/host.md`, `fuzz/fuzz_targets/calendar.rs`, lists |
+| R9 | Fuzz targets and the byte-count tests | R4 | Mechanical | `fuzz/fuzz_targets/ical.rs`, `ical_events.rs`, their seeds, `tests/limits.rs`, the Fuzzing section, lists |
+| R10 | Host API: `open_calendar` | R4, D8 | Mechanical | `host/`, `docs/host.md`, `fuzz/fuzz_targets/calendar.rs`, the Fuzzing section, the host dependency line of `bindings/wasm/Cargo.toml`, lists |
 | R11 | Python | R10 | Mechanical | `bindings/python/` |
 | R12 | Lean: content lines | R1 | Semantics | `formal/ContentLines.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
-| R13 | Benchmarks and the corpus sweep | R4, R6 | Mechanical | `design/performance.rs`, `design/ical_sweep.rs`, a section of `docs/performance.md`, lists |
+| R13 | Benchmarks and the corpus sweep | R4, R6 | Mechanical | `design/performance.rs`, `design/results/`, `design/ical_sweep.rs`, a section of `docs/performance.md`, lists |
 | R14 | The second WebAssembly module | R10 | Mechanical | `bindings/wasm/`, `docs/wasm.md`, `mise.toml` |
 | R15 | Documents | R8 | Mechanical | `docs/architecture.md`, `README.md`, `docs/conformance.md` |
 | R16 | Adversarial audit | R8, R9 | Two audit reviewers: the reader, and the engine code it reaches | Regression tests only |
-| Z1 | VTIMEZONE: profile, model and cases | R1 | Semantics | A section of `docs/icalendar.md`, `design/vtimezone_reference.rs`, `design/vtimezone_cases.rs`, lists |
-| Z2 | VTIMEZONE to a zone | Z1, R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, `design/vtimezone.rs`, lists |
-| Z3 | Host: the `zones` argument | Z2, R10 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
+| Z1 | VTIMEZONE: profile | R1 confirmed | Semantics | A section of `docs/icalendar.md` |
+| Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, lists |
+| Z3 | VTIMEZONE: hand-derived cases | Z1 confirmed | Semantics, not the author of Z2 or Z4 | `design/vtimezone_cases.rs`, `design/corpus/written/zones/` |
+| Z4 | VTIMEZONE to a zone | Z1 confirmed, R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
+| Z5 | VTIMEZONE: comparison | Z2, Z3, Z4, R7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, lists |
+| Z6 | Host: the `zones` argument | Z4, R10, R11, R14 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
 
 **F1. Specify PERIOD-valued RDATE and UTC values on a zoned start.**
 Problem: real files contain both, and the fragment profile refuses them.
@@ -880,11 +892,13 @@ the time-basis rule changes. Acceptance: each rule has a basis and an
 example; the document says that DTEND in another zone stays `Unsupported`.
 
 **F2, F3, F4. Model, implement and compare F1.**
-Acceptance for F2: as O2 and O3 together, and the case author is the model
-author, as in D1, because the additions are a few rows. For F3: each
-example of F1 is a test that fails before the change; inputs that the
-profile refused before and still refuses return the same error. For F4: as
-D5.
+The vectors are the examples of F1, which a judge recomputed. F2 writes no
+cases. Acceptance for F2: as O2. For F3: each example of F1 is a test that
+fails before the change; inputs that the profile refused before and still
+refuses return the same error; the search before a window uses the largest
+length of any member, and the pull request says whether the statement of
+`formal/Spans.lean` covers a length per start or names what is unproved.
+For F4: as D5, with the examples of F1 entered in `duration_cases.rs`.
 
 **R1. Write the profile for reading calendar files.**
 Scope: every production of RFC 5545 §3.1 to §3.6 and every property of
@@ -895,7 +909,8 @@ what `METHOD` means for a reader that does not act on it; the rows of
 [the scope table](#3-scope) that concern syntax; the observed product
 behaviour. Acceptance: `mise run formats` passes with `[ical]` present;
 every waiver names the package that removes it; each limit has a number
-and each fault an error and a line rule.
+and each fault an error and a line rule; `docs/formats.md` says that a
+waiver may name the package that will remove it.
 
 **R2. Model the reader independently.**
 Scope: from text to the list of series with their keys, starts and lengths,
@@ -904,7 +919,7 @@ or the error. Acceptance: as O2; the model replaces its waiver.
 **R3. Read content lines and components.**
 Scope: unfolding on octets, the content-line grammar, parameter quoting and
 RFC 6868, the component tree with an explicit stack, the limits, `Stream`
-in the scan list of the limits gate. Acceptance: the grammar cases of the
+and its event type in the scan list of the limits gate. Acceptance: the grammar cases of the
 profile are tests; for a 16 MiB line, 100,000 nested BEGIN lines and a text
 one byte over each limit, the count of bytes examined is at most four times
 the length of the input; each limit has a test at it and one past it;
@@ -932,7 +947,8 @@ search for `@` finds only `example.com` addresses; the published crate
 contains none of it.
 
 **R7. Record what three implementations return for whole files.**
-Scope and acceptance: as O6, on the files of R5 and R6.
+Scope and acceptance: as O6, on the files of R5 and R6. They include files
+with PERIOD-valued RDATE and files that carry their own VTIMEZONE.
 
 **R8. Compare the reader with its model and the recorded results.**
 Acceptance: as D5; the model and the reader agree on every file of the
@@ -947,7 +963,9 @@ that broke other libraries are seeds.
 Scope: `open_calendar` with `zones` fixed to the bundled data, `uid`,
 `line`, the `calendars` list, a `calendar` fuzz target on the host call.
 Acceptance: each status has a case; a stream with one bad event gives a
-batch whose other rows work; limits entries for the new methods.
+batch whose other rows work; limits entries for the new methods; the
+WebAssembly crate takes the host without its default features, and its
+module is unchanged to the byte.
 
 **R11, R14. Python, and the second WebAssembly module.**
 Acceptance: each runs the `calendars` list. R14: the present module's size
@@ -959,10 +977,13 @@ Scope: unfolding undoes any folding; a content line splits in one way into
 name, parameters and value. Acceptance: as D7.
 
 **R13. Measure the reader and sweep the corpora.**
-Scope: rows `ical_` for reading and compiling; an ignored test that reads
-every file of the vendored and the fetched corpora and classes the result.
-Acceptance: the sweep is in the sweeps task and not in CI's check job; no
-file makes the reader exceed its byte bound; the classes are pinned.
+Scope: rows `ical_` for reading, compiling and a query on a compiled
+series, with their time and memory results; an ignored test in the sweeps
+task that reads every vendored file and classes the result; a task outside
+`verify` that fetches the LGPL and MPL corpora and runs the same test on
+them. Acceptance: the query row is asserted free of allocation, as the gate
+requires of one row; no file makes the reader exceed its byte bound; the
+classes of the vendored files are pinned; CI fetches nothing.
 
 **R15. Bring the documents up to date.**
 Acceptance: `[ical]` has no waiver for `architecture`; the conformance
@@ -972,7 +993,7 @@ matrix lists what the reader refuses, with the reason.
 Acceptance: each finding is a failing regression test or a written reason
 why it is none. Fixes are packages of their own.
 
-**Z1. Specify and model VTIMEZONE.**
+**Z1. Specify VTIMEZONE.**
 Scope: from the observances of a definition to offsets. Before the first
 onset the first TZOFFSETFROM holds. After the last onset the last offset
 holds. An observance contributes its offset and no name. Two definitions
@@ -980,18 +1001,27 @@ with equal observances are the same zone: the version text that `Zone`
 needs is a hash of the canonical observances. A definition with two changes
 less than 48 hours apart is `Unsupported`, because `Zone` requires that
 distance. When the definition is used: never by default; for unknown names;
-or always. Acceptance: as O1 for the text, as O2 and O3 for the model and
-cases, and the case author is another session than the model author.
+or always. The two limits of [Reading files](#reading-files). Acceptance:
+as O1.
 
-**Z2. Build a zone from a VTIMEZONE.**
-Acceptance: the cases of Z1; for each vendored definition of an IANA zone,
-the offsets from 2000 through 2025 equal the bundled data's or the
-difference is pinned with its reason; an RRULE in an observance spends from
-a budget.
+**Z2, Z3. Model VTIMEZONE, and derive cases by hand.**
+Acceptance: as O2 and O3. Z3 includes definitions as Outlook writes them
+and one with a change of rules.
 
-**Z3. Let a host caller choose where zones come from.**
-Acceptance: the three values of `zones` each have a case; the default
-returns what R10 returned.
+**Z4. Build a zone from a VTIMEZONE.**
+Acceptance: the cases of Z3 are tests that fail before the change; an RRULE
+in an observance spends from a budget; each limit has a test at it and one
+past it.
+
+**Z5. Compare zones built from definitions.**
+Scope: model against evaluator; the results that R7 recorded for files with
+their own VTIMEZONE. Acceptance: as D5; for each vendored definition of an
+IANA zone, the offsets from 2000 through 2025 equal the bundled data's or
+the difference is pinned with its reason.
+
+**Z6. Let a host caller choose where zones come from.**
+Acceptance: the three values of `zones` each have a case in `calendars`;
+the default returns what R10 returned; both bindings pass the argument.
 
 ### Phase 4: after the checkpoint
 
@@ -1019,17 +1049,18 @@ packages share a file other than the list files.
 | 6 | O7, O8, F3, R2 | F3, O7, O8, R2 |
 | 7 | R3, R5, R6, R12 | R3, R5, R6, R12 |
 | 8 | R4, Z1, F4, R7 | R4, F4, R7, Z1 |
-| 9 | R8, R9, R10, Z2 | R8, R9, R10, Z2 |
-| 10 | R11, R13, R14, Z3 | Z3, R11, R14, R13 |
-| 11 | R15, R16 | R15, R16 |
+| 9 | R8, R9, Z2, Z3 | R8, R9, Z3, Z2 |
+| 10 | R10, R13, R15, Z4 | R10, Z4, R13, R15 |
+| 11 | R11, R14, R16, Z5 | R11, R14, Z5, R16 |
+| 12 | Z6 | Z6 |
 
-D2, D3, O4 and F3 are the packages that change files of the existing
+D2, D3, O4, F3 and R3 are the packages that change files of the existing
 engine. No two of them are in one wave. The merge queue is the head's: the
 lead gives the order and the head merges one at a time.
 
 ### The checkpoint
 
-After wave 11 the lead writes a report on issue 40: what was built, what
+After wave 12 the lead writes a report on issue 40: what was built, what
 the audits found, the sizes and work counts, which Choices were contested,
 and any use or request that is known. `design/formats.toml` holds no waiver
 that names a package by then. The report proposes the order of phase 4. The
