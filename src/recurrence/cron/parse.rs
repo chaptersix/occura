@@ -487,50 +487,228 @@ impl Values {
     }
 }
 
-/// A token that uses `L`, `W` or `#` as an operator.
-fn special_marker(t: &str) -> bool {
-    t.starts_with('L') || t.ends_with('L') || t.ends_with('W') || t.contains('#')
+/// `L`, `W`, `LW`, or `nL` or `nW` with digits or a weekday name as `n`.
+/// The number is not checked.
+fn special_token(t: &str) -> bool {
+    matches!(t, "L" | "W" | "LW")
+        || t.strip_suffix(['L', 'W'])
+            .is_some_and(|n| digits(n) || name_index(&WEEKDAYS, n).is_some())
 }
 
-/// One number or name. `Ok(None)` marks an unsupported token.
-fn quartz_value(
+/// A word that Quartz would read as the name in its first three letters.
+/// EventBridge does not document longer words.
+fn long_name(t: &str, names: &[&str]) -> bool {
+    t.len() > 3
+        && t.bytes().all(|b| b.is_ascii_alphabetic())
+        && name_index(names, &t[..3]).is_some()
+}
+
+/// The text between `,`, `/` and `-` in the range part of an item.
+#[derive(Clone, Copy)]
+enum Operand {
+    Number(u64),
+    Name(u64),
+    Unsupported,
+}
+impl Operand {
+    fn value(self) -> Option<u64> {
+        match self {
+            Operand::Number(v) | Operand::Name(v) => Some(v),
+            Operand::Unsupported => None,
+        }
+    }
+}
+
+fn quartz_operand(
     t: &str,
     f: &QuartzField,
     flavor: Flavor,
     verdict: &mut Verdict,
-) -> Result<Option<u64>, Error> {
-    if digits(t) {
+) -> Result<Operand, Error> {
+    let why = if t.contains('#') || special_token(t) {
+        Reason::CronSpecialForm
+    } else if digits(t) {
         let v = number(t);
         if (f.min..=f.max).contains(&v) {
-            return Ok(Some(v));
+            return Ok(Operand::Number(v));
         }
-        if f.kind == Kind::Year && flavor == Flavor::Quartz {
-            verdict.unsupported(Reason::CronYearRange);
-            return Ok(None);
+        if f.kind != Kind::Year || flavor == Flavor::EventBridge {
+            return invalid(Reason::CronValueRange);
         }
-        return invalid(Reason::CronValueRange);
+        Reason::CronYearRange
+    } else if let Some(i) = name_index(f.names, t) {
+        return Ok(Operand::Name(i + f.min));
+    } else if long_name(t, f.names) {
+        Reason::CronLongName
+    } else {
+        // Also a missing operand, and `*` joined to other text.
+        return invalid(Reason::CronToken);
+    };
+    verdict.unsupported(why);
+    Ok(Operand::Unsupported)
+}
+
+/// The step of an item, or `None` if unsupported.
+fn quartz_step(t: &str, verdict: &mut Verdict) -> Result<Option<u64>, Error> {
+    if digits(t) {
+        return Ok(Some(number(t)));
     }
-    if !f.names.is_empty() && t.bytes().all(|b| b.is_ascii_alphabetic()) {
-        if let Some(i) = name_index(f.names, t) {
-            return Ok(Some(i + f.min));
-        }
-        // Quartz reads only the first three letters; EventBridge does not
-        // document longer words.
-        if t.len() > 3 && name_index(f.names, &t[..3]).is_some() {
-            verdict.unsupported(Reason::CronLongName);
-            return Ok(None);
-        }
-    }
-    if special_marker(t) {
+    // A step is one operand, so a range is not a step.
+    if !t.contains('-') && (t.contains('#') || special_token(t)) {
         verdict.unsupported(Reason::CronSpecialForm);
         return Ok(None);
     }
-    invalid(Reason::CronToken)
+    invalid(Reason::CronStep)
 }
 
-/// Largest step after `*` or a single value in Quartz.
-fn step_limit(f: &QuartzField) -> u64 {
-    f.max
+/// The part of an item before its step.
+enum QuartzRange {
+    All,
+    One(Operand),
+    Ends(Operand, Operand),
+    /// More than two ends, one of them a special form.
+    Unsupported,
+}
+
+fn quartz_range(
+    text: &str,
+    f: &QuartzField,
+    flavor: Flavor,
+    verdict: &mut Verdict,
+) -> Result<QuartzRange, Error> {
+    if text == "*" {
+        return Ok(QuartzRange::All);
+    }
+    let ends: Vec<&str> = text.split('-').collect();
+    if ends.len() > 2 && !ends.iter().any(|t| t.contains('#') || special_token(t)) {
+        return invalid(Reason::CronRange);
+    }
+    let mut operands = Vec::with_capacity(ends.len());
+    for t in &ends {
+        operands.push(quartz_operand(t, f, flavor, verdict)?);
+    }
+    let (a, b) = match operands[..] {
+        [a] => return Ok(QuartzRange::One(a)),
+        [a, b] => (a, b),
+        _ => return Ok(QuartzRange::Unsupported),
+    };
+    if flavor == Flavor::Quartz {
+        if matches!(
+            (a, b),
+            (Operand::Number(_), Operand::Name(_)) | (Operand::Name(_), Operand::Number(_))
+        ) {
+            return invalid(Reason::CronMixedRange);
+        }
+        // Years outside the field are unsupported, but still have an order.
+        if f.kind == Kind::Year && digits(ends[0]) && digits(ends[1]) && above(ends[0], ends[1]) {
+            return invalid(Reason::CronDescendingYears);
+        }
+    }
+    Ok(QuartzRange::Ends(a, b))
+}
+
+/// `a > b` for ASCII digits of any length.
+fn above(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+    (a.len(), a) > (b.len(), b)
+}
+
+/// One item of a list. Every operand is checked before the item is found
+/// unsupported, because an invalid one decides the result.
+fn quartz_item(
+    item: &str,
+    f: &QuartzField,
+    flavor: Flavor,
+    verdict: &mut Verdict,
+    out: &mut Values,
+) -> Result<(), Error> {
+    if item.is_empty() {
+        return invalid(Reason::CronEmptyItem);
+    }
+    // The text of an operand with `#` is not checked, so `?` may be there.
+    if item
+        .split(['/', '-'])
+        .any(|t| t.contains('?') && !t.contains('#'))
+    {
+        return invalid(Reason::CronQuestionMark);
+    }
+    let (range, step) = match item.split_once('/') {
+        Some((r, s)) => (r, Some(s)),
+        None => (item, None),
+    };
+    if step.is_some_and(|s| s.contains('/')) {
+        return invalid(Reason::CronSlashes);
+    }
+    if step.is_some() && f.kind == Kind::DayOfWeek && flavor == Flavor::EventBridge {
+        return invalid(Reason::CronWeekdayStep);
+    }
+    let range = quartz_range(range, f, flavor, verdict)?;
+    let stepped = step.is_some();
+    let step = match step {
+        Some(s) => quartz_step(s, verdict)?,
+        None => Some(1),
+    };
+    if stepped
+        && flavor == Flavor::Quartz
+        && matches!(
+            range,
+            QuartzRange::One(Operand::Name(_)) | QuartzRange::Ends(Operand::Name(_), _)
+        )
+    {
+        // Quartz silently ignores the step on a name or named range.
+        verdict.unsupported(Reason::CronStepOnName);
+    }
+    let ranged = matches!(range, QuartzRange::Ends(..));
+    let ends = match range {
+        QuartzRange::All => Some((f.min, f.max)),
+        // `a/n` means `a-max/n`, and in Quartz `a/0` means `a`.
+        QuartzRange::One(a) => a
+            .value()
+            .map(|a| (a, if stepped && step != Some(0) { f.max } else { a })),
+        QuartzRange::Ends(a, b) => a.value().zip(b.value()),
+        QuartzRange::Unsupported => None,
+    };
+    let (Some((a, b)), Some(step)) = (ends, step) else {
+        return Ok(());
+    };
+    match flavor {
+        Flavor::EventBridge if step == 0 || step > f.max => {
+            verdict.unsupported(Reason::CronStep);
+            return Ok(());
+        }
+        Flavor::Quartz if step == 0 && (ranged || f.kind == Kind::Year) => {
+            verdict.unsupported(Reason::CronZeroStep);
+            return Ok(());
+        }
+        Flavor::Quartz if step > f.max && !ranged && f.kind != Kind::Year => {
+            return invalid(Reason::CronStepTooLarge);
+        }
+        _ => {}
+    }
+    if a <= b {
+        // Quartz reads `*/0` as `*`.
+        let step = step.max(1);
+        let mut v = a;
+        while v <= b {
+            out.set(f, v);
+            v = v.saturating_add(step);
+        }
+        return Ok(());
+    }
+    if flavor == Flavor::EventBridge && f.kind != Kind::Hour {
+        verdict.unsupported(Reason::CronWrappingRange);
+        return Ok(());
+    }
+    if stepped {
+        verdict.unsupported(Reason::CronStepOnWrap);
+        return Ok(());
+    }
+    // a, a+1, … modulo the field size, through b.
+    let modulus = f.max - f.min + 1;
+    for v in a..=b + modulus {
+        out.set(f, (v - f.min) % modulus + f.min);
+    }
+    Ok(())
 }
 
 /// A general item list.
@@ -541,135 +719,8 @@ fn quartz_list(
     verdict: &mut Verdict,
 ) -> Result<Values, Error> {
     let mut out = Values::default();
-    let modulus = f.max - f.min + 1;
     for item in text.split(',') {
-        if item.is_empty() {
-            return invalid(Reason::CronEmptyItem);
-        }
-        if item.contains('?') {
-            return invalid(Reason::CronQuestionMark);
-        }
-        let (range, step) = match item.split_once('/') {
-            Some((r, s)) => (r, Some(s)),
-            None => (item, None),
-        };
-        if step.is_some() && f.kind == Kind::DayOfWeek && flavor == Flavor::EventBridge {
-            return invalid(Reason::CronWeekdayStep);
-        }
-        // A special form is Unsupported, but an Invalid operand beside it
-        // still decides the result, so the operands are checked first.
-        let mut special_step = false;
-        let step = match step {
-            None => None,
-            Some(s) if digits(s) => Some(number(s)),
-            Some(s) if special_marker(s) && !s.contains('/') => {
-                verdict.unsupported(Reason::CronSpecialForm);
-                special_step = true;
-                None
-            }
-            Some(_) => return invalid(Reason::CronStep),
-        };
-        let star = range == "*";
-        let single = !star && !range.contains('-');
-        let (a, b) = if star {
-            (f.min, f.max)
-        } else {
-            let mut parts = range.split('-');
-            let a = parts.next().unwrap_or("");
-            let b = parts.next();
-            if parts.next().is_some() {
-                if special_marker(range) {
-                    verdict.unsupported(Reason::CronSpecialForm);
-                    for operand in range.split('-') {
-                        quartz_value(operand, f, flavor, verdict)?;
-                    }
-                    continue;
-                }
-                return invalid(Reason::CronRange);
-            }
-            if flavor == Flavor::Quartz {
-                let named = name_index(f.names, a).is_some();
-                if let Some(end) = b {
-                    if (named && digits(end)) || (digits(a) && name_index(f.names, end).is_some()) {
-                        return invalid(Reason::CronMixedRange);
-                    }
-                }
-                if named && step.is_some() {
-                    // Quartz silently ignores the step on a name or named range.
-                    verdict.unsupported(Reason::CronStepOnName);
-                }
-            }
-            let a = quartz_value(a, f, flavor, verdict)?;
-            let b = match b {
-                Some(b) => quartz_value(b, f, flavor, verdict)?,
-                None => a,
-            };
-            match (a, b) {
-                (Some(a), Some(b)) => (a, b),
-                _ => continue,
-            }
-        };
-        if special_step {
-            if f.kind == Kind::Year && flavor == Flavor::Quartz && a > b {
-                return invalid(Reason::CronDescendingYears);
-            }
-            continue;
-        }
-        let n = match (flavor, step) {
-            (_, None) => 1,
-            (Flavor::EventBridge, Some(n)) if n == 0 || n > f.max => {
-                verdict.unsupported(Reason::CronStep);
-                continue;
-            }
-            (Flavor::Quartz, Some(0)) if f.kind == Kind::Year || !(star || single) => {
-                verdict.unsupported(Reason::CronZeroStep);
-                continue;
-            }
-            (Flavor::Quartz, Some(n))
-                if (star || single) && f.kind != Kind::Year && n > step_limit(f) =>
-            {
-                return invalid(Reason::CronStepTooLarge);
-            }
-            (_, Some(n)) => n,
-        };
-        if n == 0 {
-            // Quartz reads `*/0` as `*` and `a/0` as `a`.
-            if star {
-                (f.min..=f.max).for_each(|v| out.set(f, v));
-            } else {
-                out.set(f, a);
-            }
-            continue;
-        }
-        // `a/n` means `a-max/n`.
-        let b = if single && step.is_some() { f.max } else { b };
-        if a <= b {
-            let mut v = a;
-            while v <= b {
-                out.set(f, v);
-                v = v.saturating_add(n);
-            }
-            continue;
-        }
-        if f.kind == Kind::Year && flavor == Flavor::Quartz {
-            return invalid(Reason::CronDescendingYears);
-        }
-        let wraps = match flavor {
-            Flavor::Quartz => true,
-            Flavor::EventBridge => f.kind == Kind::Hour,
-        };
-        if !wraps {
-            verdict.unsupported(Reason::CronWrappingRange);
-            continue;
-        }
-        if step.is_some() {
-            verdict.unsupported(Reason::CronStepOnWrap);
-            continue;
-        }
-        // a, a+1, … modulo the field size, through b.
-        for v in a..=b + modulus {
-            out.set(f, (v - f.min) % modulus + f.min);
-        }
+        quartz_item(item, f, flavor, verdict, &mut out)?;
     }
     Ok(out)
 }
@@ -733,14 +784,10 @@ fn quartz_dom(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
     Ok(None)
 }
 
-/// Whether `t` is a single number or word, the operand of `nL` or `n#k`.
-fn operand(t: &str) -> bool {
-    !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric()) && !t.contains('L')
-}
-
 /// The weekday of `nL` or `n#k`, as 0 = Sunday.
 fn quartz_weekday(t: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Option<u8>, Error> {
-    Ok(quartz_value(t, &Q_DOW, flavor, verdict)?.map(|v| (v - 1) as u8))
+    let n = quartz_operand(t, &Q_DOW, flavor, verdict)?;
+    Ok(n.value().map(|v| (v - 1) as u8))
 }
 
 /// Day-of-week special forms as the whole field.
@@ -754,9 +801,10 @@ fn quartz_dow(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
     }
     // Anything else that uses `L` or `#` is read as a list, so that every
     // item is checked and an invalid item decides the result.
+    let run = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric());
     if let Some((n, k)) = text
         .split_once('#')
-        .filter(|(n, k)| operand(n) && digits(k))
+        .filter(|(n, k)| run(n) && !special_token(n) && digits(k))
     {
         let n = quartz_weekday(n, flavor, verdict)?;
         let k = number(k);
@@ -768,7 +816,7 @@ fn quartz_dow(text: &str, flavor: Flavor, verdict: &mut Verdict) -> Result<Optio
             ..none
         }));
     }
-    if let Some(n) = text.strip_suffix('L').filter(|n| operand(n)) {
+    if let Some(n) = text.strip_suffix('L').filter(|_| special_token(text)) {
         let n = quartz_weekday(n, flavor, verdict)?;
         return Ok(Some(Dow { last: n, ..none }));
     }
