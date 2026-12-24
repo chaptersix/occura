@@ -238,15 +238,16 @@ installs the pinned nightly toolchain and cargo-fuzz. For each target,
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
 the low acceptance rate of randomly generated RRULE strings. The cron
-target takes a dialect from the first byte and the expression from the
-rest. It compares the class of the answer, accepted, Invalid, Unsupported
-or InputLimit, with the independent cron model. For every accepted
-expression it checks that the source is kept, that each label `next_local`
-returns matches, and that UTC and zoned successors lie after the cursor and
-are members. It scans up to 128 minutes, or seconds in Quartz, from each end
-of the space before a successor for a skipped member. The cursor target
-takes a real cursor, replaces fields and computes its check again. It also
-compares pages walked by saved cursors with `next` and `resume`. The temporal
+target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
+and the expression from the rest. It compares the class of the answer,
+accepted, Invalid, Unsupported or InputLimit, with the independent cron model,
+or the Temporal one. For every accepted expression it checks that the source is
+kept, that each label `next_local` returns matches, and that UTC and zoned
+successors lie after the cursor and are members, and the same for `previous`,
+which must also undo `next`. It scans up to 128 minutes, or seconds in Quartz,
+from each end of the space before a successor for a skipped member. The
+cursor target takes a real cursor, replaces fields and computes its check again.
+It also compares pages walked by saved cursors with `next` and `resume`. The temporal
 target decodes bytes into a schedule spec, reads up to three cron strings
 from the bytes that remain, and checks
 accessors, successors, membership and pages against the public pieces, in
@@ -435,6 +436,16 @@ emits invalid and unsupported tokens, and compare the parse class,
 `matches_local`, `next_local`, UTC `next`, `between` and `matches`, and zoned
 queries in a window around a real transition with the default and with
 random explicit policies. Work counts are not compared.
+
+`previous` is compared as [the profile](cron.md#previous-occurrence) defines
+it: the vectors are its table and the two New York changes of 2025, and the
+properties cover UTC, real transitions and random caller tables with offsets
+up to a day and changes as close as two days, under every policy including
+the rejecting ones. Errors are compared too. Each answer is also checked
+against the round trips with `next` and the last item of `between`. Where the
+model found nothing in its lookback of 40 days, or three years in UTC, only
+an instant inside that span is a failure. The model has no Temporal dialect,
+so that one has hand vectors alone.
 
 For Quartz and EventBridge a second generator puts one odd item in an
 otherwise valid expression: up to three range ends and up to two steps, each

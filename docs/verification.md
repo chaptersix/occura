@@ -3594,6 +3594,12 @@ cron search and `RecurrenceSet` rely on.
   search may stop one cycle after its start. The correspondence between
   the Rust field predicate and this invariance is argued from the code and
   tested, not proved.
+* `horizon_back`: the same before a cursor. It lets the search of
+  `CronPlan::previous` stop one cycle before its start.
+* `least_greatest`, `least_greatest_gap`, `greatest_least` and
+  `greatest_least_gap`: the [round trips](cron.md#previous-occurrence) of
+  `next` and `previous`, for any set of instants. That `previous` returns the
+  greatest member is tested against the model, not proved.
 * `union`: the least of two exact successor oracles is an exact successor
   oracle for the union. `loop_found` and `loop_none` show that taking the
   union's successor and skipping excluded instants returns exactly the

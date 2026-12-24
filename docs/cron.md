@@ -42,7 +42,8 @@ requires an explicit policy in a zone. Distinct labels resolving to one
 instant produce one occurrence.
 
 Evaluation answers the same queries as RRULE plans: strict successor,
-membership, and pages over half-open UTC windows, with a work budget.
+membership, and pages over half-open UTC windows, with a work budget. It also
+answers [the previous occurrence](#previous-occurrence).
 One work unit is charged for each year or month the search skips, for
 each civil day it inspects, and for each day whose clock fields it
 inspects. A jump across several rejected years charges once per year
@@ -59,6 +60,101 @@ not cover the rest of the source text. Expressions that match the same
 labels through different fields are unequal, and so are equal fields under
 different dialects. There is no cron builder, because each dialect has its
 own grammar.
+
+## Previous occurrence
+
+`previous` is the mirror of `next`: the greatest occurrence strictly before
+a cursor. It holds for every dialect, because it is defined on instants. Let
+O be the set of occurrences of a plan in years 0001–9999, resolved by the
+plan's policy as [above](#shared-model). For a cursor t, itself an instant
+of those years:
+
+```
+previous(t) = max { o ∈ O : o < t }
+```
+
+**Outcomes.** An instant, or `Exhausted` if O has nothing before t. Then no
+earlier occurrence exists from 0001-01-01T00:00:00Z on, and for Quartz and
+EventBridge none with a local label from 1970 on. `next` uses the same word
+for the other direction. The outcome is never `KnownEmpty`, which
+[the engine](engine.md#costs-and-outcomes) reserves for a plan without a
+rule, even if the expression matches no date at all, as `0 0 31 2 *`. The
+first second of year 1 has no predecessor. The last second of year 9999 is
+the predecessor of no cursor, just as `next` never returns the first second
+of year 1.
+
+**Repeated and skipped times.** The order is that of instants and not of
+labels.
+
+* A repeated label has the instants that the policy selects. With Both, a
+  cursor after the overlap gives the later one first and the earlier one next.
+* A label in a gap has no instant with Skip. A shift or Transition gives it
+  one, which can be later than the instant of a later label, or equal to it.
+  Equal instants are one occurrence.
+* The Vixie default chooses per label, by the job and the change, as in its
+  [table](#dialectvixie).
+
+**Round trips.** For every instant t, when neither query fails:
+
+* `next(previous(t))` is t if t is an occurrence, and otherwise `next(t)`.
+* `previous(next(t))` is t if t is an occurrence, and otherwise `previous(t)`.
+* If the window [s, t) has an occurrence, `previous(t)` is the last item of
+  its last page. If it has none, `previous(t)` is before s or `Exhausted`.
+
+The first holds only if `previous(t)` is an instant, and the second only if
+`next(t)` is.
+
+**Errors.** A matching label that the policy rejects fails the query only if
+it could change the answer. This is
+[the rule of the other queries](engine.md#when-a-dst-error-affects-a-query)
+with the needed interval at the other end. Let e ≤ l be the two UTC
+projections of the label, and r the greatest occurrence before t among the
+labels that are not rejected. The label fails the query if e < t and l > r,
+or if e < t and l ≥ 0001-01-01T00:00:00Z when there is no r. Only e, l and r
+decide, even if no whole second lies between r and t. The error is
+`MissingTime` or `RepeatedTime`, and `Unsupported` for a change of exactly
+three hours backward under the Vixie default. If several labels qualify, the
+greatest one gives the error. A label that the policy resolves to an instant
+outside years 1 through 9999 is `OutOfRange` under the same condition, as
+[elsewhere](engine.md#civil-range-errors-at-a-transition). Only the instant
+is checked, not its local reading. Such a label counts as rejected as a whole,
+so with Both its other instant is not r. At 0001-01-01T00:00:00Z nothing can
+change the answer, so the outcome there is `Exhausted` and no label fails.
+
+**Work.** The units are those of the other queries: one for each year or
+month skipped, each day inspected and each day whose clock fields are
+inspected, and one per year for a jump across rejected years. Each search for
+a matching label inspects at most 400 years of civil time before its starting
+label for an expression without a year field. Insufficient work is
+`BudgetExceeded`, without a partial answer. In a zone, a query can go on
+through up to about a day of further labels after it has a candidate, because
+an earlier label can have a later instant. This matters for expressions that
+match every second. `previous` allocates nothing.
+
+**Examples.** New York changes at 2025-03-09T07:00Z (02:00 EST to 03:00 EDT)
+and 2025-11-02T06:00Z (02:00 EDT to 01:00 EST). Lord Howe changes at
+2025-10-04T15:30Z, from +10:30 at 02:00 to +11 at 02:30.
+
+| Fields (minute first) | Zone and policy | Cursor | Previous |
+|---|---|---|---|
+| `30 9 * * 1-5` | UTC | 2025-01-06T09:30Z, a Monday | 2025-01-03T09:30Z |
+| `0 0 29 2 *` | UTC | 2104-02-29T00:00Z | 2096-02-29T00:00Z |
+| `0 0 1 1 *` | UTC | 0001-01-01T00:00:01Z | 0001-01-01T00:00Z |
+| `0 0 1 1 *` | UTC | 0001-01-01T00:00Z | `Exhausted` |
+| `30 2 * * *` | New York, gap Skip | 2025-03-09T12:00Z | 2025-03-08T07:30Z |
+| `30 2 * * *` | New York, gap ShiftForward | 2025-03-09T12:00Z | 2025-03-09T07:30Z |
+| `30 2 * * *` | New York, gap ShiftBackward | 2025-03-09T12:00Z | 2025-03-09T06:30Z |
+| `30 2 * * *` | New York, gap Transition | 2025-03-09T12:00Z | 2025-03-09T07:00Z |
+| `30 2 * * *` | New York, gap Error | 2025-03-09T12:00Z | `MissingTime`: e = 06:30Z, l = 07:30Z, r is the day before |
+| `30 2 * * *` | New York, gap Error | 2025-03-09T06:30Z | 2025-03-08T07:30Z, since e is not before the cursor |
+| `30 2,3 * * *` | New York, gap Error | 2025-03-09T07:30:01Z | 2025-03-09T07:30Z from the label 03:30, since l = r for 02:30. One second earlier it is `MissingTime` |
+| `30 1 * * *` | New York, overlap Both | 2025-11-02T12:00Z | 2025-11-02T06:30Z, and 05:30Z before that |
+| `30 1 * * *` | New York, overlap Earlier | 2025-11-02T12:00Z | 2025-11-02T05:30Z |
+| `30 1 * * *` | New York, overlap Later | 2025-11-02T06:30Z | 2025-11-01T05:30Z |
+| `15,30 2 * * *` | Lord Howe, gap ShiftForward | 2025-10-04T16:00Z | 2025-10-04T15:45Z from the label 02:15, and 15:30Z from 02:30 before that |
+
+There is no local counterpart of `Cron::next_local` and no backward paging.
+RRULE plans, `temporal::SpecPlan` and `RecurrenceSet` have no `previous`.
 
 ## Common lexical rules
 

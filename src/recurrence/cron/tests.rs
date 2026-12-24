@@ -1442,3 +1442,916 @@ fn question_mark_in_a_hash_operand_is_not_checked() {
         check(Dialect::EventBridge, &[(&hour, want)]);
     }
 }
+
+// `previous`. Expected values come from docs/cron.md, "Previous occurrence",
+// and a calendar.
+
+const WORK: usize = 100_000;
+
+/// The answer as text, or the error. Budgets are ample unless a test says so.
+fn before(plan: &CronPlan, cursor: &str) -> Result<Option<String>, Error> {
+    plan.previous(at(cursor), WORK).map(|found| match found {
+        Next::At(t) => Some(t.to_string()),
+        Next::Exhausted => None,
+        Next::KnownEmpty => panic!("cron plans always have a rule"),
+    })
+}
+
+fn at_text(s: &str) -> Result<Option<String>, Error> {
+    core::result::Result::Ok(Some(s.to_string()))
+}
+
+const NONE: Result<Option<String>, Error> = core::result::Result::Ok(None);
+
+/// Each answer is the cursor of the next query.
+fn chain(plan: &CronPlan, cursor: &str, expected: &[&str]) {
+    let mut cursor = cursor;
+    for &want in expected {
+        assert_eq!(before(plan, cursor), at_text(want), "before {cursor}");
+        cursor = want;
+    }
+}
+
+fn utc(dialect: Dialect, text: &str) -> CronPlan {
+    Cron::parse(dialect, text).unwrap().compile().unwrap()
+}
+
+fn zoned(dialect: Dialect, text: &str, zone: &Zone, policy: Option<Policy>) -> CronPlan {
+    let cron = Cron::parse(dialect, text).unwrap();
+    cron.compile_in(zone.clone(), policy).unwrap()
+}
+
+fn gap(gap: Gap) -> Option<Policy> {
+    Some(Policy {
+        gap,
+        ..PRE_TRANSITION
+    })
+}
+
+fn overlap(overlap: Overlap) -> Option<Policy> {
+    Some(Policy {
+        overlap,
+        ..PRE_TRANSITION
+    })
+}
+
+fn change(at_: &str, offset: i32) -> Transition {
+    Transition {
+        at: at(at_),
+        offset,
+    }
+}
+
+fn new_york_2025() -> Zone {
+    let changes = [
+        change("20250309T070000Z", -14_400),
+        change("20251102T060000Z", -18_000),
+    ];
+    Zone::new("America/New_York", "1", -18_000, &changes).unwrap()
+}
+
+fn lord_howe_2025() -> Zone {
+    let changes = [change("20251004T153000Z", 39_600)];
+    Zone::new("Australia/Lord_Howe", "1", 37_800, &changes).unwrap()
+}
+
+/// "Shared model": the clock fields backward, across minutes and hours. From
+/// 10:00:15 the second 30 is in the hour before.
+#[test]
+fn previous_crosses_minutes_and_hours() {
+    let plan = utc(Dialect::Quartz, "30 0,20 * ? * *");
+    chain(
+        &plan,
+        "20250101T100015Z",
+        &["20250101T092030Z", "20250101T090030Z", "20250101T082030Z"],
+    );
+    chain(&plan, "20250101T000030Z", &["20241231T232030Z"]);
+}
+
+/// docs/cron.md, "Previous occurrence", Examples: the rows in UTC.
+#[test]
+fn previous_examples_in_utc() {
+    for (text, cursor, want) in [
+        (
+            "30 9 * * 1-5",
+            "20250106T093000Z",
+            at_text("20250103T093000Z"),
+        ),
+        (
+            "0 0 29 2 *",
+            "21040229T000000Z",
+            at_text("20960229T000000Z"),
+        ),
+        ("0 0 1 1 *", "00010101T000001Z", at_text("00010101T000000Z")),
+        ("0 0 1 1 *", "00010101T000000Z", NONE),
+    ] {
+        let plan = utc(Dialect::Posix2017, text);
+        assert_eq!(before(&plan, cursor), want, "{text} before {cursor}");
+    }
+}
+
+/// The zoned rows of the same table.
+fn zoned_examples(ny: &Zone, lord_howe: &Zone) {
+    let posix = Dialect::Posix2017;
+    let noon = "20250309T120000Z";
+    for (choice, cursor, want) in [
+        (Gap::Skip, noon, at_text("20250308T073000Z")),
+        (Gap::ShiftForward, noon, at_text("20250309T073000Z")),
+        (Gap::ShiftBackward, noon, at_text("20250309T063000Z")),
+        (Gap::Transition, noon, at_text("20250309T070000Z")),
+        (Gap::Error, noon, Err(Error::MissingTime)),
+        (Gap::Error, "20250309T063000Z", at_text("20250308T073000Z")),
+    ] {
+        let plan = zoned(posix, "30 2 * * *", ny, gap(choice));
+        assert_eq!(before(&plan, cursor), want, "{choice:?} before {cursor}");
+    }
+    // 03:30 EDT is 07:30Z, which is l of the missing label 02:30.
+    let plan = zoned(posix, "30 2,3 * * *", ny, gap(Gap::Error));
+    chain(&plan, "20250309T073001Z", &["20250309T073000Z"]);
+    assert_eq!(before(&plan, "20250309T073000Z"), Err(Error::MissingTime));
+    let one = |choice| zoned(posix, "30 1 * * *", ny, overlap(choice));
+    chain(
+        &one(Overlap::Both),
+        "20251102T120000Z",
+        &["20251102T063000Z", "20251102T053000Z"],
+    );
+    chain(
+        &one(Overlap::Earlier),
+        "20251102T120000Z",
+        &["20251102T053000Z"],
+    );
+    chain(
+        &one(Overlap::Later),
+        "20251102T063000Z",
+        &["20251101T053000Z"],
+    );
+    // The lower label 02:15 has the later instant.
+    let plan = zoned(posix, "15,30 2 * * *", lord_howe, gap(Gap::ShiftForward));
+    chain(
+        &plan,
+        "20251004T160000Z",
+        &["20251004T154500Z", "20251004T153000Z"],
+    );
+}
+
+#[test]
+fn previous_examples_in_caller_tables() {
+    zoned_examples(&new_york_2025(), &lord_howe_2025());
+}
+
+#[cfg(feature = "iana")]
+fn iana(name: &str) -> Zone {
+    crate::recurrence::IanaZone::load(name).unwrap().as_zone()
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn previous_examples_in_iana_zones() {
+    zoned_examples(&iana("America/New_York"), &iana("Australia/Lord_Howe"));
+}
+
+/// "Repeated and skipped times": the Lord Howe labels 02:15 and 02:30 of
+/// 5 October, 15:45Z and 15:30Z, from cursors where the change is and is not
+/// among the days around the cursor.
+#[cfg(feature = "iana")]
+#[test]
+fn previous_long_after_a_change() {
+    let text = "15,30 2 5 10 *";
+    let zone = iana("Australia/Lord_Howe");
+    let plan = zoned(Dialect::Posix2017, text, &zone, gap(Gap::ShiftForward));
+    for day in 5..=20 {
+        let cursor = format!("202510{day:02}T000000Z");
+        chain(&plan, &cursor, &["20251004T154500Z", "20251004T153000Z"]);
+    }
+}
+
+/// docs/cron.md, `Dialect::Vixie`: a fixed job runs at a gap and in the first
+/// pass of an overlap. A wildcard job skips a gap and runs in both passes.
+fn vixie_default_in_new_york(ny: &Zone) {
+    let vixie = |text| zoned(Dialect::Vixie, text, ny, None);
+    chain(
+        &vixie("30 2 * * *"),
+        "20250309T120000Z",
+        &["20250309T070000Z", "20250308T073000Z"],
+    );
+    chain(
+        &vixie("30 1 * * *"),
+        "20251102T120000Z",
+        &["20251102T053000Z", "20251101T053000Z"],
+    );
+    // 03:30 EDT, then 01:30 and 00:30 EST.
+    chain(
+        &vixie("30 * * * *"),
+        "20250309T080000Z",
+        &["20250309T073000Z", "20250309T063000Z", "20250309T053000Z"],
+    );
+    // 01:30 EST, then 01:30 and 00:30 EDT.
+    chain(
+        &vixie("30 * * * *"),
+        "20251102T070000Z",
+        &["20251102T063000Z", "20251102T053000Z", "20251102T043000Z"],
+    );
+    // Labels and instants interleave: 01:00 and 01:30 each occur twice.
+    chain(
+        &vixie("*/30 1 * * *"),
+        "20251102T120000Z",
+        &[
+            "20251102T063000Z",
+            "20251102T060000Z",
+            "20251102T053000Z",
+            "20251102T050000Z",
+            "20251101T053000Z",
+        ],
+    );
+}
+
+#[test]
+fn previous_with_the_vixie_default() {
+    vixie_default_in_new_york(&new_york_2025());
+    #[cfg(feature = "iana")]
+    vixie_default_in_new_york(&iana("America/New_York"));
+}
+
+/// "Errors": a change of exactly three hours backward is `Unsupported`. At
+/// 12:00Z the clock goes back from 12:00 to 09:00, so the label 10:30 has
+/// e = 10:30Z and l = 13:30Z.
+#[test]
+fn previous_with_three_hours_backward() {
+    let undefined = Err(Error::Unsupported(Reason::CronBackwardChange));
+    let zone = zone_of(&[change("20250101T120000Z", -10_800)]);
+    for text in ["30 10 * * *", "*/30 10 * * *"] {
+        let plan = zoned(Dialect::Vixie, text, &zone, None);
+        assert_eq!(before(&plan, "20250101T130000Z"), undefined, "{text}");
+    }
+    let plan = zoned(Dialect::Vixie, "30 10 * * *", &zone, None);
+    // e < t starts one second after e.
+    assert_eq!(
+        before(&plan, "20250101T103000Z"),
+        at_text("20241231T103000Z")
+    );
+    assert_eq!(before(&plan, "20250101T103001Z"), undefined);
+    // The next day 10:30 is 13:30Z. Until it is before t it is not r.
+    assert_eq!(before(&plan, "20250102T133000Z"), undefined);
+    assert_eq!(
+        before(&plan, "20250102T133001Z"),
+        at_text("20250102T133000Z")
+    );
+    // 12:30 is 15:30Z, above l.
+    let plan = zoned(Dialect::Vixie, "30 10,12 * * *", &zone, None);
+    assert_eq!(before(&plan, "20250101T153000Z"), undefined);
+    assert_eq!(
+        before(&plan, "20250101T153001Z"),
+        at_text("20250101T153000Z")
+    );
+    // Four hours backward, to 08:00: every job uses both passes.
+    let zone = zone_of(&[change("20250101T120000Z", -14_400)]);
+    let plan = zoned(Dialect::Vixie, "30 10 * * *", &zone, None);
+    chain(
+        &plan,
+        "20250102T000000Z",
+        &["20250101T143000Z", "20250101T103000Z", "20241231T103000Z"],
+    );
+    // A caller policy replaces the rule: 10:30 at the new offset.
+    let zone = zone_of(&[change("20250101T120000Z", -10_800)]);
+    let plan = zoned(
+        Dialect::Vixie,
+        "30 10 * * *",
+        &zone,
+        overlap(Overlap::Later),
+    );
+    chain(&plan, "20250102T000000Z", &["20250101T133000Z"]);
+}
+
+/// "Errors": e < t and l > r. In New York 02:30 on 9 March has e = 06:30Z
+/// and l = 07:30Z, and 03:30 is 07:30Z too.
+#[test]
+fn previous_error_rule_at_its_edges() {
+    let ny = new_york_2025();
+    let missing = Err(Error::MissingTime);
+    let plan = |text| zoned(Dialect::Posix2017, text, &ny, gap(Gap::Error));
+    let two = plan("30 2 * * *");
+    assert_eq!(before(&two, "20250309T063001Z"), missing);
+    // 10 March 02:30 EDT is 06:30Z.
+    assert_eq!(before(&two, "20250310T063000Z"), missing);
+    assert_eq!(
+        before(&two, "20250310T063001Z"),
+        at_text("20250310T063000Z")
+    );
+    // l = r does not fail.
+    let both = plan("30 2,3 * * *");
+    assert_eq!(before(&both, "20250309T073000Z"), missing);
+    assert_eq!(
+        before(&both, "20250309T073001Z"),
+        at_text("20250309T073000Z")
+    );
+    // The same where an older offset, ten hours west, widens the search.
+    let west = [
+        change("20250201T000000Z", -18_000),
+        change("20250309T070000Z", -14_400),
+    ];
+    let west = Zone::new("Test/Zone", "1", -36_000, &west).unwrap();
+    let policy = gap(Gap::Error);
+    let plan_west = zoned(Dialect::Posix2017, "30 2,3 * * *", &west, policy);
+    assert_eq!(before(&plan_west, "20250309T073000Z"), missing);
+    assert_eq!(
+        before(&plan_west, "20250309T073001Z"),
+        at_text("20250309T073000Z")
+    );
+    // r = 07:29Z is below l, even when no instant lies between r and t.
+    let minutes = plan("29,30 2,3 * * *");
+    for cursor in ["20250309T073000Z", "20250309T072901Z"] {
+        assert_eq!(before(&minutes, cursor), missing, "{cursor}");
+    }
+    // The greatest qualifying label gives the error. 12:30 is missing on
+    // 1 January and repeated on 3 January (11:30Z and 12:30Z).
+    let zone = zone_of(&[
+        change("20250101T120000Z", 3600),
+        change("20250103T120000Z", 0),
+    ]);
+    let policy = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+        ..PRE_TRANSITION
+    };
+    let plan = zoned(Dialect::Posix2017, "30 12 1,3 1 *", &zone, Some(policy));
+    assert_eq!(before(&plan, "20250104T000000Z"), Err(Error::RepeatedTime));
+    assert_eq!(before(&plan, "20250103T113000Z"), missing);
+    assert_eq!(
+        before(&plan, "20250101T113000Z"),
+        at_text("20240103T123000Z")
+    );
+}
+
+/// "Errors": `OutOfRange` under the same condition, at both ends of the era.
+#[test]
+fn previous_civil_range_errors() {
+    // The clock goes back from 01:00 to 00:00 at the first instant, so 00:30
+    // is 30 minutes before year 1 and 0001-01-01T00:30Z.
+    let zone = Zone::new("Test/Zone", "1", 3600, &[change("00010101T000000Z", 0)]).unwrap();
+    let first = |choice| {
+        let plan = zoned(
+            Dialect::Posix2017,
+            "30 0 1 1 *",
+            &zone,
+            Some(Policy {
+                overlap: choice,
+                ..PRE_TRANSITION
+            }),
+        );
+        before(&plan, "00010101T120000Z")
+    };
+    // 00:30Z is not r, or l = r would hide the error.
+    assert_eq!(first(Overlap::Both), Err(Error::OutOfRange));
+    assert_eq!(first(Overlap::Earlier), Err(Error::OutOfRange));
+    assert_eq!(first(Overlap::Error), Err(Error::RepeatedTime));
+    assert_eq!(first(Overlap::Later), at_text("00010101T003000Z"));
+    assert_eq!(first(Overlap::Skip), NONE);
+    // The clock goes back from 23:30 to 22:30, so 23:15 is 23:15Z and 00:15Z
+    // of year 10000.
+    let zone = zone_of(&[change("99991231T233000Z", -3600)]);
+    let last = |choice| zoned(Dialect::Posix2017, "15 23 31 12 *", &zone, overlap(choice));
+    let end = "99991231T235959Z";
+    assert_eq!(before(&last(Overlap::Both), end), Err(Error::OutOfRange));
+    chain(
+        &last(Overlap::Both),
+        "99991231T231500Z",
+        &["99981231T231500Z"],
+    );
+    chain(&last(Overlap::Earlier), end, &["99991231T231500Z"]);
+}
+
+/// "Errors": no label fails at the first instant, whatever its projections.
+/// Offsets change there by an hour, so 00:30 has one projection 30 minutes
+/// before year 1 and one at 00:30Z.
+#[test]
+fn previous_at_the_first_instant_never_fails() {
+    let strict = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+        ..PRE_TRANSITION
+    };
+    let shifts = Policy {
+        gap: Gap::ShiftBackward,
+        overlap: Overlap::Both,
+        ..PRE_TRANSITION
+    };
+    for (old, new, error) in [
+        (0, 3600, Error::MissingTime),
+        (3600, 0, Error::RepeatedTime),
+    ] {
+        let changes = [change("00010101T000000Z", new)];
+        let zone = Zone::new("Test/Zone", "1", old, &changes).unwrap();
+        for (policy, error) in [(strict, error), (shifts, Error::OutOfRange)] {
+            let plan = zoned(Dialect::Posix2017, "30 0 1 1 *", &zone, Some(policy));
+            let first = at("00010101T000000Z");
+            assert_eq!(plan.previous(first, 0).unwrap(), Next::Exhausted);
+            assert_eq!(before(&plan, "00010101T000001Z"), Err(error));
+        }
+    }
+}
+
+/// "Errors": only the instant is checked, not its local reading. The clock
+/// jumps from 30 minutes before year 1 to 00:30 at 01:30Z, two hours and then
+/// one hour behind. Backward, the label 00:15 is 01:15Z, which reads 45
+/// minutes before year 1.
+#[test]
+fn previous_ignores_the_reading_of_a_shifted_time() {
+    let changes = [change("00010101T013000Z", -3600)];
+    let zone = Zone::new("Test/Zone", "1", -7200, &changes).unwrap();
+    let policy = gap(Gap::ShiftBackward);
+    let plan = zoned(Dialect::Posix2017, "15 0 1 1 *", &zone, policy);
+    chain(&plan, "00010101T120000Z", &["00010101T011500Z"]);
+}
+
+/// "Outcomes": the edges of years 0001 through 9999.
+#[test]
+fn previous_at_the_edges_of_the_era() {
+    let every = utc(Dialect::Vixie, "* * * * *");
+    assert_eq!(before(&every, "00010101T000000Z"), NONE);
+    chain(&every, "00010101T000001Z", &["00010101T000000Z"]);
+    chain(
+        &every,
+        "99991231T235959Z",
+        &["99991231T235900Z", "99991231T235800Z"],
+    );
+    // The last label is 23:59, at 14:59Z nine hours east. Nine hours west,
+    // the first label is 00:00, at 09:00Z.
+    let fixed = |offset| Zone::new("Test/Zone", "1", offset, &[]).unwrap();
+    let east = zoned(Dialect::Vixie, "* * * * *", &fixed(32_400), None);
+    chain(&east, "99991231T235959Z", &["99991231T145900Z"]);
+    let west = zoned(Dialect::Vixie, "* * * * *", &fixed(-32_400), None);
+    chain(&west, "00010101T090001Z", &["00010101T090000Z"]);
+    assert_eq!(before(&west, "00010101T090000Z"), NONE);
+    // The widest offsets of a caller table.
+    for offset in [86_399, -86_399] {
+        let plan = zoned(Dialect::Vixie, "* * * * *", &fixed(offset), None);
+        for cursor in ["00010101T000000Z", "99991231T235959Z"] {
+            assert!(before(&plan, cursor).is_ok(), "{offset} {cursor}");
+        }
+    }
+    // An expression without any date is Exhausted, never KnownEmpty.
+    let never = utc(Dialect::Vixie, "0 0 31 2 *");
+    for cursor in ["00010101T000000Z", "20250101T000000Z", "99991231T235959Z"] {
+        assert_eq!(before(&never, cursor), NONE);
+    }
+}
+
+#[cfg(feature = "iana")]
+#[test]
+fn previous_at_the_edges_of_the_era_in_iana_zones() {
+    // Local mean time in New York was 4:56:02 behind UTC.
+    let ny = iana("America/New_York");
+    let plan = zoned(Dialect::Posix2017, "0 0 1 1 *", &ny, None);
+    chain(&plan, "00010101T045603Z", &["00010101T045602Z"]);
+    for cursor in ["00010101T000000Z", "00010101T045602Z"] {
+        assert_eq!(before(&plan, cursor), NONE);
+    }
+    let plan = zoned(Dialect::Posix2017, "0 * * * *", &ny, None);
+    chain(&plan, "99991231T235959Z", &["99991231T230000Z"]);
+    let tokyo = zoned(Dialect::Posix2017, "* * * * *", &iana("Asia/Tokyo"), None);
+    chain(&tokyo, "99991231T235959Z", &["99991231T145900Z"]);
+}
+
+/// "Outcomes" and "Shared model": Quartz and EventBridge cover 1970 through
+/// 2199, by local label.
+#[test]
+fn previous_with_restricted_years() {
+    for (dialect, text) in [
+        (Dialect::Quartz, "0 0 0 1 1 ?"),
+        (Dialect::EventBridge, "cron(0 0 1 1 ? *)"),
+    ] {
+        let plan = utc(dialect, text);
+        for cursor in ["99991231T235959Z", "22000101T000000Z", "21990101T000001Z"] {
+            assert_eq!(before(&plan, cursor), at_text("21990101T000000Z"));
+        }
+        chain(&plan, "19700101T000001Z", &["19700101T000000Z"]);
+        for cursor in ["19700101T000000Z", "19690615T000000Z", "00010101T000000Z"] {
+            assert_eq!(before(&plan, cursor), NONE);
+        }
+    }
+    // 2030, 2080, 2130 and 2180.
+    let plan = utc(Dialect::Quartz, "0 0 0 1 1 ? 2030/50");
+    chain(
+        &plan,
+        "25000101T000000Z",
+        &[
+            "21800101T000000Z",
+            "21300101T000000Z",
+            "20800101T000000Z",
+            "20300101T000000Z",
+        ],
+    );
+    assert_eq!(before(&plan, "20300101T000000Z"), NONE);
+    // Nine hours east the first label of 1970 is an instant of 1969.
+    let zone = Zone::new("Test/Zone", "1", 32_400, &[]).unwrap();
+    let plan = zoned(Dialect::Quartz, "0 0 0 1 1 ?", &zone, None);
+    chain(&plan, "19691231T150001Z", &["19691231T150000Z"]);
+    assert_eq!(before(&plan, "19691231T150000Z"), NONE);
+}
+
+/// `Dialect::Temporal`: conjoined day fields, a year field and a zone prefix.
+#[test]
+fn previous_with_temporal_strings() {
+    // Friday the 13th: September and December 2024, then June 2025.
+    let plan = utc(Dialect::Temporal, "0 0 13 * fri");
+    chain(
+        &plan,
+        "20250613T000000Z",
+        &["20241213T000000Z", "20240913T000000Z"],
+    );
+    let plan = utc(Dialect::Temporal, "15 0 12 1 6 * 2050");
+    chain(&plan, "99990101T000000Z", &["20500601T120015Z"]);
+    assert_eq!(before(&plan, "20500601T120015Z"), NONE);
+    let ny = new_york_2025();
+    let text = "CRON_TZ=America/New_York 30 2 * * *";
+    let plan = zoned(Dialect::Temporal, text, &ny, None);
+    chain(&plan, "20250309T120000Z", &["20250308T073000Z"]);
+}
+
+/// `Dialect::Quartz`, the special day forms.
+#[test]
+fn previous_with_quartz_day_forms() {
+    for (days, cursor, want) in [
+        // 2025-08-31 is a Sunday.
+        ("LW * ?", "20250901T000000Z", "20250829T120000Z"),
+        // 1 March and 1 February 2025 are Saturdays.
+        ("1W * ?", "20250315T000000Z", "20250303T120000Z"),
+        ("1W * ?", "20250303T120000Z", "20250203T120000Z"),
+        // 2025-02-15 is a Saturday.
+        ("15W * ?", "20250220T000000Z", "20250214T120000Z"),
+        // 2027-02-28 is a Sunday and the last day.
+        ("28W * ?", "20270301T000000Z", "20270226T120000Z"),
+        ("L * ?", "20240301T000000Z", "20240229T120000Z"),
+        ("L-3 * ?", "20250301T000000Z", "20250225T120000Z"),
+        ("? * 2L", "20250127T120000Z", "20241230T120000Z"),
+        // The third Friday of December 2024.
+        ("? * 6#3", "20250117T120000Z", "20241220T120000Z"),
+        // January and February 2025 have four Mondays.
+        ("? * 2#5", "20250301T000000Z", "20241230T120000Z"),
+        // 29 February is a Thursday every 28 years.
+        ("? 2 5#5", "20520229T120000Z", "20240229T120000Z"),
+    ] {
+        let plan = utc(Dialect::Quartz, &format!("0 0 12 {days}"));
+        assert_eq!(before(&plan, cursor), at_text(want), "{days}");
+    }
+}
+
+/// `Dialect::Posix2017`, day rule: a weekday matches outside the months.
+#[test]
+fn previous_with_day_unions() {
+    // 1 February 2025 is a Saturday. Mondays: 27 January, 30 December.
+    let posix = utc(Dialect::Posix2017, "0 0 1 2 1");
+    chain(
+        &posix,
+        "20250202T000000Z",
+        &["20250201T000000Z", "20250127T000000Z", "20250120T000000Z"],
+    );
+    chain(&posix, "20250106T000000Z", &["20241230T000000Z"]);
+    // Vixie keeps the month: Monday 26 February 2024.
+    let vixie = utc(Dialect::Vixie, "0 0 1 2 1");
+    chain(
+        &vixie,
+        "20250202T000000Z",
+        &["20250201T000000Z", "20240226T000000Z"],
+    );
+}
+
+/// "Work": the units of each case, counted by hand.
+#[test]
+fn previous_budget_thresholds() {
+    for (dialect, text, cursor, want, units) in [
+        // May, April, then 31 March and its clock.
+        (
+            Dialect::Vixie,
+            "0 0 31 3 *",
+            "20250502T000000Z",
+            Some("20250331T000000Z"),
+            4,
+        ),
+        // 2 January and its clock, then 1 January and its clock.
+        (
+            Dialect::Vixie,
+            "0 12 * * *",
+            "20250102T120000Z",
+            Some("20250101T120000Z"),
+            4,
+        ),
+        // POSIX skips no months: 1 May, then Wednesday 30 April and its clock.
+        (
+            Dialect::Posix2017,
+            "0 0 31 3 3",
+            "20250502T000000Z",
+            Some("20250430T000000Z"),
+            3,
+        ),
+        // Part of 2025, 2024 and 2023, then 31 December 2022 and its clock.
+        (
+            Dialect::Quartz,
+            "0 0 0 31 12 ? 2022",
+            "20250615T000000Z",
+            Some("20221231T000000Z"),
+            5,
+        ),
+        // The years 1 through 2026.
+        (
+            Dialect::Quartz,
+            "0 0 0 1 1 ? 2027",
+            "20260615T000000Z",
+            None,
+            2026,
+        ),
+        // The 400 years 2001 through 2400: 11 months in each, and the days
+        // of February, 400 * 28 + 97.
+        (
+            Dialect::Vixie,
+            "0 0 30 2 *",
+            "24010101T000000Z",
+            None,
+            4400 + 11_297,
+        ),
+        // Nothing precedes the first instant, so nothing is inspected.
+        (Dialect::Vixie, "* * * * *", "00010101T000000Z", None, 0),
+    ] {
+        let plan = utc(dialect, text);
+        let want = want.map_or(Next::Exhausted, |t| Next::At(at(t)));
+        assert_eq!(plan.previous(at(cursor), units).unwrap(), want, "{text}");
+        if units > 0 {
+            assert_eq!(
+                plan.previous(at(cursor), units - 1),
+                Err(Error::BudgetExceeded),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// "Work": just after local midnight one day and its clock are enough, as
+/// for `next` just before it.
+#[cfg(feature = "iana")]
+#[test]
+fn previous_near_midnight_costs_as_much_as_next() {
+    let plan = zoned(Dialect::Vixie, "0 0 * * *", &iana("America/New_York"), None);
+    let midnight = Next::At(at("20250106T050000Z"));
+    assert_eq!(plan.previous(at("20250106T050001Z"), 2).unwrap(), midnight);
+    assert_eq!(plan.next(at("20250106T045959Z"), 2).unwrap(), midnight);
+    assert_eq!(
+        plan.previous(at("20250106T050001Z"), 1),
+        Err(Error::BudgetExceeded)
+    );
+}
+
+/// A fixed sequence for the properties below.
+fn random(state: &mut u64) -> i64 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    (*state >> 33) as i64
+}
+
+/// The backward field search is a downward scan through `Fields::matches`.
+#[test]
+fn backward_search_matches_scan() {
+    let cases = [
+        (Dialect::Vixie, "*/7 3-5 13 * fri", 60),
+        (Dialect::Vixie, "0 0 */2 * 6", 60),
+        (Dialect::Kubernetes, "15 */5 */3 * 1-2", 60),
+        (Dialect::Posix2017, "0 12 1,31 1,3 0", 60),
+        (Dialect::Quartz, "0 */20 1 LW * ?", 60),
+        (Dialect::Quartz, "0 0 0 L-2 * ?", 60),
+        (Dialect::EventBridge, "cron(10 22-2 1W * ? 2024-2025)", 60),
+        (Dialect::Quartz, "7/13 8,59 */6 ? * 2#1", 1),
+        (Dialect::Quartz, "30 0 * ? * *", 1),
+    ];
+    let mut state = 1;
+    for (dialect, text, step) in cases {
+        let cron = Cron::parse(dialect, text).unwrap();
+        for start in ["20240305T000000Z", "20260110T120000Z", "20250601T000000Z"] {
+            for _ in 0..4 {
+                let below = at(start).0 - random(&mut state) % (3 * DAY);
+                let floor = below - random(&mut state) % (if step == 1 { 2 } else { 21 } * DAY);
+                let top = (below - 1).div_euclid(step) * step;
+                let scan = (0..)
+                    .map(|i| top - i * step)
+                    .take_while(|&t| t >= floor)
+                    .find(|&t| cron.fields.matches(t));
+                let mut work = 1_000_000;
+                let found = cron.fields.search_back(floor, below, &mut work);
+                assert_eq!(found.unwrap(), scan, "{text} in {floor}..{below}");
+            }
+        }
+    }
+}
+
+/// The definition in "Errors", over every label whose instants can fall
+/// within `span` before `t`: r first, then the greatest label that fails.
+/// None when that span does not settle r.
+fn by_definition(plan: &CronPlan, t: i64, span: i64) -> Option<Result<Next, Error>> {
+    let labels = plan.labels();
+    let mut r = None;
+    let mut rejected = Vec::new();
+    let first = (t - span).div_euclid(60) * 60;
+    for label in (first..t + DAY)
+        .step_by(60)
+        .filter(|&l| plan.fields.matches(l))
+    {
+        let mapping = plan.zone.as_ref().unwrap().mapping(label).unwrap();
+        let (e, l) = match mapping {
+            Mapping::Unique(t) => (t, t),
+            Mapping::Gap {
+                backward, forward, ..
+            } => (backward, forward),
+            Mapping::Overlap { earlier, later } => (earlier, later),
+        };
+        let (policy, undefined) = labels.policy(mapping);
+        use super::super::resolution::{Error as Rejected, Hits};
+        let hits = match policy.resolve(mapping) {
+            core::result::Result::Ok(Hits::Skipped) => [None, None],
+            core::result::Result::Ok(Hits::One(a)) => [Some(a), None],
+            core::result::Result::Ok(Hits::Two(a, b)) => [Some(a), Some(b)],
+            Err(why) => {
+                let error = match why {
+                    Rejected::MissingTime => Error::MissingTime,
+                    _ if undefined => Error::Unsupported(Reason::CronBackwardChange),
+                    _ => Error::RepeatedTime,
+                };
+                rejected.push((e, l, error));
+                continue;
+            }
+        };
+        r = r.max(hits.into_iter().flatten().filter(|&h| h < t).max());
+    }
+    // Labels below the span have instants before `t - span + DAY`.
+    let r = r.filter(|&r| r >= t - span + DAY)?;
+    let failure = rejected
+        .into_iter()
+        .rev()
+        .find(|&(e, l, _)| e < t && l > r)
+        .map(|(_, _, error)| error);
+    Some(failure.map_or_else(|| core::result::Result::Ok(Next::At(Instant(r))), Err))
+}
+
+const POLICIES: [(Gap, Overlap); 8] = [
+    (Gap::Skip, Overlap::Both),
+    (Gap::ShiftForward, Overlap::Earlier),
+    (Gap::ShiftBackward, Overlap::Later),
+    (Gap::Transition, Overlap::Skip),
+    (Gap::Error, Overlap::Both),
+    (Gap::ShiftForward, Overlap::Error),
+    (Gap::Transition, Overlap::Error),
+    (Gap::Error, Overlap::Error),
+];
+
+/// Every policy and the Vixie default, at random cursors near `centre`.
+/// Returns how many answers were instants and errors.
+fn check_definition(zone: &Zone, centre: i64, state: &mut u64) -> [usize; 2] {
+    let mut seen = [0, 0];
+    let policies = POLICIES.iter().map(|&(gap, overlap)| {
+        Some(Policy {
+            gap,
+            overlap,
+            ..PRE_TRANSITION
+        })
+    });
+    for policy in policies.chain([None]) {
+        for text in ["30 2 * * *", "*/20 0,9-11,23 * * *", "7 */5 */2 * *"] {
+            let plan = zoned(Dialect::Vixie, text, zone, policy);
+            // Half of the cursors are next to an occurrence.
+            let mut t = centre + random(state) % (6 * DAY) - 3 * DAY;
+            if random(state) % 2 == 0 {
+                if let core::result::Result::Ok(Next::At(near)) = plan.next(Instant(t), WORK) {
+                    t = near.0 + random(state) % 2;
+                }
+            }
+            let Some(want) = by_definition(&plan, t, 5 * DAY) else {
+                continue;
+            };
+            let found = plan.previous(Instant(t), WORK);
+            assert_eq!(found, want, "{text} {policy:?} before {}", Instant(t));
+            seen[usize::from(found.is_err())] += 1;
+            round_trips(&plan, t);
+        }
+    }
+    seen
+}
+
+/// "Round trips", when neither query fails.
+fn round_trips(plan: &CronPlan, t: i64) {
+    use core::result::Result::Ok;
+    let t = Instant(t);
+    let (Ok(before), Ok(after), Ok(hit)) = (
+        plan.previous(t, WORK),
+        plan.next(t, WORK),
+        plan.matches(t, WORK),
+    ) else {
+        return;
+    };
+    let here = Next::At(t);
+    if let Next::At(p) = before {
+        if let Ok(back) = plan.next(p, WORK) {
+            assert_eq!(&back, if hit { &here } else { &after }, "after {p}");
+        }
+    }
+    if let Next::At(n) = after {
+        if let Ok(back) = plan.previous(n, WORK) {
+            assert_eq!(&back, if hit { &here } else { &before }, "before {n}");
+        }
+    }
+    let limits = Limits {
+        items: 1000,
+        work: WORK,
+    };
+    if let Ok(page) = plan.between(Instant(t.0 - 2 * DAY)..t, limits) {
+        assert!(page.more.is_none());
+        match (page.items.last(), &before) {
+            (Some(&last), found) => assert_eq!(found, &Next::At(last)),
+            (None, Next::At(p)) => assert!(p.0 < t.0 - 2 * DAY),
+            (None, _) => {}
+        }
+    }
+}
+
+/// "Previous occurrence" against its definition, in tables with offsets up to
+/// a day either way and changes as little as 48 hours apart.
+#[test]
+fn previous_matches_its_definition_in_caller_tables() {
+    let mut state = 7;
+    let mut seen = [0, 0];
+    let middle = at("20250601T000000Z").0;
+    for round in 0..60 {
+        let mut offset = |narrow: bool| {
+            let bound = if narrow { 4 * 3600 } else { DAY - 60 };
+            ((random(&mut state) % (2 * bound + 1) - bound) / 60 * 60) as i32
+        };
+        let narrow = round % 3 == 0;
+        let initial = offset(narrow);
+        let mut when = middle - 2 * DAY;
+        let mut changes = Vec::new();
+        for _ in 0..3 {
+            let to = offset(narrow);
+            changes.push(Transition {
+                at: Instant(when),
+                offset: to,
+            });
+            when += 2 * DAY + i64::from(offset(true).max(0));
+        }
+        if narrow {
+            // The change that the Vixie default leaves undefined.
+            changes[1].offset = changes[0].offset - 10_800;
+        }
+        let zone = Zone::new("Test/Zone", "1", initial, &changes).unwrap();
+        let found = check_definition(&zone, middle, &mut state);
+        seen = [seen[0] + found[0], seen[1] + found[1]];
+    }
+    assert!(seen[0] > 100 && seen[1] > 100, "{seen:?}");
+}
+
+/// The same around changes of bundled zones, where the fast path applies.
+#[cfg(feature = "iana")]
+#[test]
+fn previous_matches_its_definition_in_iana_zones() {
+    let mut state = 11;
+    for (name, change) in [
+        ("America/New_York", "20250309T070000Z"),
+        ("America/New_York", "20251102T060000Z"),
+        ("Australia/Lord_Howe", "20251004T153000Z"),
+        ("Antarctica/Troll", "20250330T010000Z"),
+        // A whole day skipped.
+        ("Pacific/Apia", "20111230T100000Z"),
+        // No change nearby.
+        ("Asia/Tokyo", "20250601T000000Z"),
+    ] {
+        for days in [0, 2, 5] {
+            check_definition(&iana(name), at(change).0 + days * DAY, &mut state);
+        }
+    }
+}
+
+/// The proof at `Labels::last_before` needs changes of offset at least 48
+/// hours apart. `Zone::new` enforces that for tables, and this checks the
+/// bundled zones.
+#[cfg(feature = "iana")]
+#[test]
+fn bundled_changes_are_two_days_apart() {
+    let from = jiff::Timestamp::from_second(-6_000_000_000).unwrap();
+    // The annual rules in force in 2100 repeat after it.
+    let to = jiff::Timestamp::from_second(at("21000101T000000Z").unix_seconds()).unwrap();
+    let mut close = Vec::new();
+    for name in jiff_tzdb::available() {
+        let (_, data) = jiff_tzdb::get(name).unwrap();
+        let zone = jiff::tz::TimeZone::tzif(name, data).unwrap();
+        let mut offset = zone.to_offset(from);
+        let mut last = i64::MIN / 2;
+        for t in zone.following(from).take_while(|t| t.timestamp() < to) {
+            if t.offset() == offset {
+                continue;
+            }
+            offset = t.offset();
+            let now = t.timestamp().as_second();
+            if now - last < 2 * DAY {
+                close.push((name, now - last, now));
+            }
+            last = now;
+        }
+    }
+    assert_eq!(close, []);
+}

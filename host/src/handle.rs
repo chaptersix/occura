@@ -113,10 +113,21 @@ impl Handle {
     /// report that there is none.
     pub fn next(&self, after: i64, effort: u32) -> Result<i64, Stop> {
         let after = Instant::from_unix(after)?;
-        match with_plan!(self, plan => plan.next(after, effort as usize)?) {
-            Next::At(t) => Ok(t.unix_seconds()),
-            Next::KnownEmpty => Err(Stop::new(Status::KnownEmpty, Detail::None)),
-            Next::Exhausted => Err(Stop::new(Status::Exhausted, Detail::None)),
+        found(with_plan!(self, plan => plan.next(after, effort as usize)?))
+    }
+
+    /// The greatest occurrence strictly before `before`. The cron formats
+    /// alone define it.
+    ///
+    /// # Errors
+    ///
+    /// Besides faults, [`Status::Exhausted`] reports that there is none, and
+    /// [`Status::Unsupported`] with [`Detail::PreviousQuery`] an RRULE format.
+    pub fn previous(&self, before: i64, effort: u32) -> Result<i64, Stop> {
+        let before = Instant::from_unix(before)?;
+        match &self.0 {
+            Query::Rule(_) => Err(Stop::new(Status::Unsupported, Detail::PreviousQuery)),
+            Query::Cron(plan) => found(plan.previous(before, effort as usize)?),
         }
     }
 
@@ -160,6 +171,14 @@ impl Handle {
         let last = Instant::from_unix(last)?;
         let limits = limits(max_items, effort);
         Ok(with_plan!(self, plan => plan.resume(window, last, limits)?).into())
+    }
+}
+
+fn found(next: Next) -> Result<i64, Stop> {
+    match next {
+        Next::At(t) => Ok(t.unix_seconds()),
+        Next::KnownEmpty => Err(Stop::new(Status::KnownEmpty, Detail::None)),
+        Next::Exhausted => Err(Stop::new(Status::Exhausted, Detail::None)),
     }
 }
 
