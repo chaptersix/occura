@@ -347,6 +347,15 @@ reason_codes! {
     237 = CronShortInterval,
     238 = CronIntervalPhase,
     239 = TemporalZoneConflict,
+    240 = DuplicateEnd,
+    241 = DuplicateDuration,
+    242 = EndWithDuration,
+    243 = EndNotLater,
+    244 = DurationSyntax,
+    245 = NegativeDuration,
+    246 = ZeroLength,
+    247 = DateLength,
+    248 = ExistingLength,
 }
 
 #[cfg(test)]

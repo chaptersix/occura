@@ -1449,19 +1449,20 @@ Only a surviving second two followed by the addition at three yields a
 cursor. The proof requires one MINUTELY period or three SECONDLY periods,
 enough to exhaust both possible counts.
 
-`page_filtered` is not currently proved on the nightly runner
-([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
-record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
-
-The two page harnesses exercise `between` and `resume` on the shared plan.
-They compare the budget error, item count, first item and cursor for every
-work budget and require witnesses for lookahead, a resumed addition, an
-empty result and insufficient work on resume. The two-entry set model
-suffices here because the seed precedes the window. Its insertion assertion
-remains active. Native tests also compare the same window with resuming
-after the seed in [0, 4). The SECONDLY harness requires more than 4,096
-addressable objects during symbolic execution. Its runner uses 14 object
-bits and retains the unwinding assertions.
+The page harnesses exercise `between` and `resume` on the shared plan.
+`page_minute` leaves the query, COUNT, EXDATE and RDATE symbolic. SECONDLY runs
+out of memory that way, so 16 harnesses fix these values and leave the work
+budget symbolic. The runner test `page_filtered` runs them all, and a design test
+checks that they cover every combination. The page harnesses compare the budget
+error, item count, first item and cursor for every work budget and require
+witnesses for lookahead, a resumed addition, an empty result and insufficient
+work on resume. Each witness is required in a part that can reach it. The
+two-entry set model suffices here because the seed precedes the window. Its
+insertion assertion remains active. Native tests also compare the same window with resuming
+after the seed in [0, 4). The SECONDLY harnesses require more than 4,096
+addressable objects during symbolic execution. Their runner uses 14 object
+bits and nine loop iterations for the comparison of eight bytes, and retains
+the unwinding assertions.
 
 The [proof audit](../design/proof_audit.rs) also records 192 native page
 observations from the public Rust API. It parses the unsorted selector
@@ -1532,10 +1533,6 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani matches_minute
 cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
 ```
-
-`page_filtered` is not currently proved on the nightly runner
-([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
-record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
 
 The checks share a structured schedule and a reference plan.
 `compile_filtered` and `compile_minute` verify that schedule validation preserves
@@ -3221,7 +3218,8 @@ job summary and fails if one of their issues is not open.
 the first run that reached every harness, on 24 December 2026 at commit
 `3970d97`. Each harness ran alone on a GitHub-hosted `ubuntu-latest` runner,
 which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, in
-79 minutes together, and five gave no verdict.
+79 minutes together, and five gave no verdict. The file is a record of that run
+and does not follow later changes: the list above says what is not proved now.
 
 ### What a verification build changes
 
