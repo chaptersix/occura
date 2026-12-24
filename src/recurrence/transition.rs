@@ -1,6 +1,6 @@
 //! Constant-time successor on a plain fixed grid across one isolated
 //! offset change. The [model](../../formal/TransitionSeek.lean) proves
-//! the branch minimum, the first relevant policy error and the debit.
+//! the branch minimum and the first relevant policy error.
 //! Verus proves that the code below meets the
 //! [contract](../../formal/verus/transition_spec.rs).
 //!
@@ -129,8 +129,7 @@ impl Lattice {
     /// with an IANA zone (search envelope of one day on both sides), an
     /// unbounded plain rule without explicit dates, and the given change
     /// as the only one in (lo-3d, lo+5d]. `quota` is the rule COUNT.
-    /// Returns the reply and the work units spent before it, or None
-    /// where the premises of the model do not hold.
+    /// Returns None where the premises of the model do not hold.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         requires spec::callable(self, lo as int, shift, quota),
         ensures
@@ -144,7 +143,7 @@ impl Lattice {
         shift: Shift,
         policy: Policy,
         quota: Option<i64>,
-    ) -> Option<(Reply, usize)> {
+    ) -> Option<Reply> {
         #[cfg(verus_keep_ghost)]
         proof! {
             proof::closed_form(self, lo as int, shift, policy, quota);
@@ -235,7 +234,7 @@ impl Lattice {
                         reveal(proof::refused);
                     }
                 }
-                return Some((Reply::Fail(e), usize::try_from(j - first + 1).ok()?));
+                return Some(Reply::Fail(e));
             }
         }
         let hit = earlier(
@@ -259,17 +258,13 @@ impl Lattice {
                 reveal(proof::refused);
             }
         }
-        let start = if quota.is_some() { 0 } else { first };
         match hit {
             // Visited ticks precede h + 2d. Ticks at or beyond lo + 4d lie
             // outside the single-change window. Every image or branch value
             // of such a tick is at or after lo + 3d.
-            Some(h) if h < lo + 2 * DAY => {
-                let stop = first_index(base, h + DAY, stride).min(cap);
-                Some((Reply::At(h), usize::try_from(stop - start).ok()?))
-            }
-            Some(_) => None,
-            None => Some((Reply::Exhausted, usize::try_from(quota? - start).ok()?)),
+            Some(h) if h < lo + 2 * DAY => Some(Reply::At(h)),
+            None if quota.is_some() => Some(Reply::Exhausted),
+            _ => None,
         }
     }
 }

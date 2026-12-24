@@ -31,7 +31,7 @@ proof fn every_label_counts(p: Policy)
     }
 }
 
-/// The caller's budget test: the loop with a budget runs out iff work < cost.
+/// The loop with a budget runs out iff work < its cost.
 pub(in crate::recurrence) enum Outcome { BudgetExceeded, Done(Verdict) }
 spec fn run_within(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<int>,
     i: int, used: int, kept: Option<int>, work: nat) -> Outcome

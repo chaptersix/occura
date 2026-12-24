@@ -92,7 +92,18 @@ that list. A second property compares cursor pages, instant pages and one
 large page for bundled zones, seven frequencies and explicit dates, with
 each cursor saved and restored. Both default to a few hundred cases. Set
 PROPTEST_CASES for more. [Hand-written cases](../tests/cursor.rs) cover each
-kind of mismatch, damaged and forged text and exact work per page.
+kind of mismatch, damaged and forged text and a bound on the work per page.
+
+[work_tests.rs](../src/recurrence/work_tests.rs) checks the
+[two promises about work](engine.md#what-work-promises) for every query form
+over a table of rules, bounds, explicit dates, cursors, zones and policies.
+The test build counts evaluated periods and resolved labels at the calls that do
+them. For explicit dates, elapsed steps and arithmetic answers the counter
+stands beside the step. A missing charge fails. Elsewhere, a test that knows a
+sufficient budget asserts the answer from there on, and below it either that
+answer or `BudgetExceeded`. Do not assert `BudgetExceeded` one unit below a
+known cost unless the unit's definition implies it, as for a UTC page of n
+instants with n − 1 units.
 
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
@@ -342,7 +353,11 @@ The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 
 `mise run compare-collector` compares `Plan::collect_from` and the queries
 above it with the engine at commit 95ae3af. Use it for a refactoring that
-must not change results, errors, work or cursors. It copies both trees under
+must not change results, errors, visited periods or cursors. Work can differ,
+because the old engine charges for prefixes that it skips. Under any budget
+the new engine must give the outcome that the old one reaches with enough
+work, or `BudgetExceeded`. It may need at most one unit more than the old
+engine, which it spends to count the candidates of a uniform period. It copies both trees under
 `design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
 to each copy and links them into one [runner](../design/collector_diff/main.rs).
 If the signature of `collect_from` changes, edit the new probe only. A

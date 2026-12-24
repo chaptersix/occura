@@ -58,6 +58,28 @@ struct Found {
 }
 type Answer = Result<Found, Fail>;
 
+/// Whether the new outcome is allowed, given that of the old engine under the
+/// same budget and under a sufficient one, if that is known.
+///
+/// Work is an upper bound. The new engine does not charge for a prefix that it
+/// skips, so it can answer where the old one gives up, but only with the
+/// answer that the old one gives with enough work. `more` asks the new engine
+/// again with one unit more, the most that it may need beyond the old one.
+fn agrees<T: PartialEq>(
+    old: &Result<T, Fail>,
+    new: &Result<T, Fail>,
+    enough: Option<&Result<T, Fail>>,
+    more: impl FnOnce() -> Result<T, Fail>,
+) -> bool {
+    match (old, new) {
+        _ if old == new => true,
+        (Err(Fail::Budget), Err(Fail::Panic)) => false,
+        (Err(Fail::Budget), _) => enough.is_none_or(|e| e == new),
+        (_, Err(Fail::Budget)) => more() == *old,
+        _ => false,
+    }
+}
+
 /// Every `reached` call: index, used, start and the end of its part of
 /// `items`, which holds the instants retained at that call.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,8 +87,22 @@ struct Trace {
     steps: Vec<(i64, i64, i64, usize)>,
     items: Vec<i64>,
 }
+impl Trace {
+    /// Whether every call of `self` is in `all`, in the same order. If `whole`,
+    /// none may be left out but those after the last.
+    fn within(&self, all: &Self, whole: bool) -> bool {
+        let mut at = 0;
+        (0..self.steps.len()).all(|i| {
+            let found = (at..all.steps.len())
+                .take(if whole { 1 } else { usize::MAX })
+                .find(|&j| step(self, i) == step(all, j));
+            at = found.map_or(at, |j| j + 1);
+            found.is_some()
+        })
+    }
+}
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Call {
     Next(i64),
     AtOrAfter(i64),
@@ -275,6 +311,9 @@ macro_rules! engine {
 engine!(old, old_engine);
 engine!(new, new_engine);
 
+/// The restart, window and cap of a probe.
+type At = ((i64, i64), (i64, i64), usize);
+
 type Counts = BTreeMap<(&'static str, &'static str), u64>;
 
 struct Pair {
@@ -283,7 +322,13 @@ struct Pair {
     traces: [Trace; 2],
     counts: Counts,
     elapsed: bool,
+    /// The policy steps in elapsed time and the rule ignores that. Only the
+    /// new engine then takes the shortcuts of PRE_TRANSITION.
+    ignored: bool,
     longest: usize,
+    /// The last outcomes of the old engine with enough work.
+    probed: Option<(At, Result<Vec<i64>, Fail>, Trace)>,
+    called: Option<(Call, Answer)>,
 }
 
 /// The smallest budget that is enough, found or not, and a budget to use.
@@ -295,6 +340,18 @@ struct Budget {
 impl Pair {
     fn count(&mut self, group: &'static str, name: &'static str) {
         *self.counts.entry((group, name)).or_default() += 1;
+    }
+
+    /// Count the comparisons in which only one engine had enough work.
+    fn note(&mut self, cut: bool, sooner: bool, later: bool, checked: bool) {
+        let name = match (cut, sooner, later, checked) {
+            (true, ..) => "old scan cut short, ignored elapsed policy",
+            (_, true, _, true) => "only new answers, as old does with more",
+            (_, true, _, false) => "only new answers, not checked",
+            (_, _, true, _) => "new needs one unit more",
+            _ => return,
+        };
+        self.count("work", name);
     }
 
     /// Run a probe on both sides. The error describes a difference.
@@ -314,10 +371,39 @@ impl Pair {
             Ok(_) => "items",
             Err(e) => e.name(),
         };
-        let same = old == new && a == b;
+        let at = (restart, window, cap);
+        if old != Err(Fail::Budget) {
+            self.probed = Some((at, old.clone(), a.clone()));
+        }
+        let known = self.probed.as_ref().filter(|p| p.0 == at);
+        let mut spare = Trace::default();
+        let more = || {
+            let work = work.saturating_add(1);
+            self.new
+                .probe(restart, window, cap, work, self.longest, &mut spare)
+        };
+        // The old engine can be cut short in a scan that the new one skips.
+        let stopped = known.is_some_and(|p| p.1 == Err(Fail::Cut));
+        let cut = self.ignored && (old == Err(Fail::Cut) || stopped);
+        let same = if cut {
+            new != Err(Fail::Panic)
+        } else {
+            // A scan that ends for lack of work leaves the start of a trace.
+            let full = known.map_or(&*a, |p| &p.2);
+            let traced = match (&old, &new) {
+                _ if self.ignored => known.is_none() || b.within(full, false),
+                (Err(Fail::Budget), _) if known.is_none() => a.within(b, true) || b.within(a, true),
+                (_, Err(Fail::Budget)) => b.within(full, true),
+                _ => b == full,
+            };
+            traced && agrees(&old, &new, known.map(|p| &p.1), more)
+        };
+        let sooner = old == Err(Fail::Budget) && new != old;
+        let (later, checked) = (new == Err(Fail::Budget) && new != old, known.is_some());
         self.count("comparisons", kind);
         self.count("probe outcomes", name);
         if same {
+            self.note(cut, sooner, later, checked);
             return Ok(old.ok());
         }
         let [a, b] = &self.traces;
@@ -348,7 +434,15 @@ impl Pair {
         let old = self.old.call(call, work);
         let new = self.new.call(call, work);
         self.count("comparisons", call.name());
-        if old == new {
+        if old != Err(Fail::Budget) {
+            self.called = Some((call.clone(), old.clone()));
+        }
+        let known = self.called.as_ref().filter(|c| c.0 == *call);
+        let more = || self.new.call(call, work.saturating_add(1));
+        if agrees(&old, &new, known.map(|c| &c.1), more) {
+            let sooner = old == Err(Fail::Budget) && new != old;
+            let (later, checked) = (new == Err(Fail::Budget) && new != old, known.is_some());
+            self.note(false, sooner, later, checked);
             let name = old.as_ref().err().map_or("answer", Fail::name);
             self.count("public outcomes", name);
             return Ok(old.ok());
@@ -361,14 +455,14 @@ impl Pair {
     }
 
     /// Whether the old engine finds `work` too small. Leaves its trace.
-    fn short(&mut self, at: ((i64, i64), (i64, i64), usize), work: usize) -> bool {
+    fn short(&mut self, at: At, work: usize) -> bool {
         let answer = self
             .old
             .probe(at.0, at.1, at.2, work, self.longest, &mut self.traces[0]);
         answer == Err(Fail::Budget)
     }
 
-    fn settle(&mut self, at: ((i64, i64), (i64, i64), usize)) -> Budget {
+    fn settle(&mut self, at: At) -> Budget {
         let mut low = None;
         let mut high = 32;
         while self.short(at, high) {
@@ -428,7 +522,7 @@ impl Pair {
         &mut self,
         rng: &mut Rng,
         kind: &'static str,
-        at: ((i64, i64), (i64, i64), usize),
+        at: At,
     ) -> Result<(Budget, Vec<i64>, Trace), String> {
         let budget = self.settle(at);
         let (restart, window, cap) = at;
@@ -712,7 +806,10 @@ fn run_case(seed: u64, case: u64, counts: &mut Counts, show: bool) -> Result<(),
         traces: Default::default(),
         counts: std::mem::take(counts),
         elapsed: shape.elapsed,
+        ignored: draft.policy.elapsed && !shape.elapsed,
         longest,
+        probed: None,
+        called: None,
     };
     let windows = [3, 3, 3, 3, 3, 2, 1][draft.freq];
     let result = (0..windows).try_for_each(|_| compare(rng, &mut pair, &draft, &shape, &items));

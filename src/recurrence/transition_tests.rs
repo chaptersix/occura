@@ -1,6 +1,6 @@
 //! Compare the one-change successor with the generic collector. For every
-//! accepted case the shortcut's reply must be what the collector returns
-//! with exactly the reported work, and one unit less must be insufficient.
+//! accepted case the shortcut's reply must be what the collector returns, and
+//! the public query must give it for one unit of work.
 use super::super::{
     calendar::{parse_local, DAY},
     resolution::{Gap, Overlap, Policy, PRE_TRANSITION},
@@ -60,7 +60,7 @@ fn compare(plan: &Plan, lo: i64, tally: &mut Tally, label: &dyn Fn() -> String) 
     };
     let grid = Grid::new(rule, seed);
     let quota = rule.count.map(i64::from);
-    let Some((reply, cost)) = grid
+    let Some(reply) = grid
         .lattice(seed)
         .unwrap()
         .successor(lo, shift, plan.policy, quota)
@@ -69,7 +69,6 @@ fn compare(plan: &Plan, lo: i64, tally: &mut Tally, label: &dyn Fn() -> String) 
         return;
     };
     tally.accepted += 1;
-    let oracle = |work| plan.collect(lo, super::END, 1, work).map(|r| r.point());
     let expected = match reply {
         Reply::At(t) => Ok(Some(t)),
         Reply::Exhausted => {
@@ -81,26 +80,15 @@ fn compare(plan: &Plan, lo: i64, tally: &mut Tally, label: &dyn Fn() -> String) 
             Err(e)
         }
     };
-    assert_eq!(oracle(cost), expected, "{} cost {cost}", label());
-    if cost > 0 {
-        assert_eq!(
-            oracle(cost - 1),
-            Err(Error::BudgetExceeded),
-            "{} cost {cost}",
-            label()
-        );
-    }
-    // The public query takes the shortcut with the same accounting.
-    let public = plan.successor(lo, cost);
+    let found = plan.collect(lo, super::END, 1, usize::MAX);
+    assert_eq!(found.map(|r| r.point()), expected, "{}", label());
     let mapped = match expected {
         Ok(Some(t)) => Ok(super::Next::At(Instant(t))),
         Ok(None) => Ok(super::Next::Exhausted),
         Err(e) => Err(e),
     };
-    assert_eq!(public, mapped, "{} public", label());
-    if cost > 0 {
-        assert_eq!(plan.successor(lo, cost - 1), Err(Error::BudgetExceeded));
-    }
+    assert_eq!(plan.successor(lo, 1), mapped, "{} public", label());
+    assert_eq!(plan.successor(lo, 0), Err(Error::BudgetExceeded));
 }
 
 /// UTC cursors around a change at `at` whose offsets differ by `width`.
