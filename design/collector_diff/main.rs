@@ -329,6 +329,8 @@ struct Pair {
     /// The last outcomes of the old engine with enough work.
     probed: Option<(At, Result<Vec<i64>, Fail>, Trace)>,
     called: Option<(Call, Answer)>,
+    /// The cursor of the new engine's last page, if it is not the old one's.
+    fork: Option<String>,
 }
 
 /// The smallest budget that is enough, found or not, and a budget to use.
@@ -345,7 +347,7 @@ impl Pair {
     /// Count the comparisons in which only one engine had enough work.
     fn note(&mut self, cut: bool, sooner: bool, later: bool, checked: bool) {
         let name = match (cut, sooner, later, checked) {
-            (true, ..) => "old scan cut short, ignored elapsed policy",
+            (true, ..) => "old scan cut short where new skips",
             (_, true, _, true) => "only new answers, as old does with more",
             (_, true, _, false) => "only new answers, not checked",
             (_, _, true, _) => "new needs one unit more",
@@ -382,16 +384,19 @@ impl Pair {
             self.new
                 .probe(restart, window, cap, work, self.longest, &mut spare)
         };
-        // The old engine can be cut short in a scan that the new one skips.
+        // From a restart past period one only the new engine skips. The old
+        // one can be cut short in a scan that the new one skips.
+        let jumped = b.steps.first().is_some_and(|s| s.0 > restart.0);
+        let skips = self.ignored || (restart.0 > 1 && jumped);
         let stopped = known.is_some_and(|p| p.1 == Err(Fail::Cut));
-        let cut = self.ignored && (old == Err(Fail::Cut) || stopped);
+        let cut = skips && (old == Err(Fail::Cut) || stopped);
         let same = if cut {
             new != Err(Fail::Panic)
         } else {
             // A scan that ends for lack of work leaves the start of a trace.
             let full = known.map_or(&*a, |p| &p.2);
             let traced = match (&old, &new) {
-                _ if self.ignored => known.is_none() || b.within(full, false),
+                _ if skips => known.is_none() || b.within(full, false),
                 (Err(Fail::Budget), _) if known.is_none() => a.within(b, true) || b.within(a, true),
                 (_, Err(Fail::Budget)) => b.within(full, true),
                 _ => b == full,
@@ -432,7 +437,17 @@ impl Pair {
 
     fn call(&mut self, call: &Call, work: usize) -> Result<Option<Found>, String> {
         let old = self.old.call(call, work);
-        let new = self.new.call(call, work);
+        let mut new = self.new.call(call, work);
+        self.fork = None;
+        // The new engine skips from any restart, so its next cursor can name
+        // another one. `compare` checks that it leads to the same page.
+        let known = self.called.as_ref().filter(|c| c.0 == *call);
+        let full = old.as_ref().ok().or(known.and_then(|c| c.1.as_ref().ok()));
+        if let (Call::NextPage(..), Some(a), Ok(b)) = (call, full, &mut new) {
+            if a.more != b.more && unplaced(&a.more) == unplaced(&b.more) {
+                self.fork = Some(std::mem::replace(&mut b.more, a.more.clone()));
+            }
+        }
         self.count("comparisons", call.name());
         if old != Err(Fail::Budget) {
             self.called = Some((call.clone(), old.clone()));
@@ -634,6 +649,11 @@ fn restart_of(cursor: &str) -> ((i64, i64), i64) {
     ((hex(7), hex(8)), hex(6))
 }
 
+/// A cursor text without its restart and check field.
+fn unplaced(cursor: &str) -> Vec<&str> {
+    cursor.split('.').take(7).collect()
+}
+
 /// The same cursor with another restart and a correct check field.
 fn forge(cursor: &str, period: i64, used: i64) -> String {
     let fields: Vec<_> = cursor.split('.').collect();
@@ -810,6 +830,7 @@ fn run_case(seed: u64, case: u64, counts: &mut Counts, show: bool) -> Result<(),
         longest,
         probed: None,
         called: None,
+        fork: None,
     };
     let windows = [3, 3, 3, 3, 3, 2, 1][draft.freq];
     let result = (0..windows).try_for_each(|_| compare(rng, &mut pair, &draft, &shape, &items));
@@ -932,6 +953,7 @@ fn compare(
     let mut page = pair.call(&Call::FirstPage(lo, hi, n), enough)?;
     let work = near(rng);
     pair.call(&Call::FirstPage(lo, hi, n), work)?;
+    let mut fork: Option<String> = None;
     for turn in 0..12 {
         let cursor = match page {
             Some(Found { more, .. }) if !more.is_empty() => more,
@@ -962,6 +984,23 @@ fn compare(
             pair.call(&Call::NextPage(lo, hi, forged, n), work)?;
         }
         page = pair.call(&call, enough)?;
+        let next = pair.fork.take();
+        if let (Some(other), Some(page)) = (fork, &page) {
+            pair.count("coverage", "page from the new engine's own cursor");
+            let mine = pair
+                .new
+                .call(&Call::NextPage(lo, hi, other.clone(), n), enough);
+            let same = matches!(&mine, Ok(found) if found.items == page.items
+                && unplaced(&found.more) == unplaced(&page.more));
+            if !same {
+                return Err(format!(
+                    "{call:?} and the new cursor {other}\nold: {}\nnew: {}",
+                    brief(page),
+                    brief(&mine)
+                ));
+            }
+        }
+        fork = next;
     }
     Ok(())
 }

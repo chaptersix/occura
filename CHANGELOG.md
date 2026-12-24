@@ -40,6 +40,9 @@ which a query returns `BudgetExceeded`.
   of `Unsupported`, and so is a descending Quartz year range with an end
   outside 1970-2199. `2-L-2`, `?#` and weekday `W#0` are `Unsupported`
   instead of `Invalid`. No accepted input changes (#29).
+- EventBridge cron reports a year outside 1970-2199 with
+  `Reason::CronYearRange`, as Quartz does, instead of `Reason::CronValueRange`.
+  It is still `Invalid` (#58).
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.

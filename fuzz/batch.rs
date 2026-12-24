@@ -202,6 +202,7 @@ type Page = ((u32, u32), Vec<i64>, bool);
 
 /// A call that agreed with the model, and what it reached.
 #[derive(Debug)]
+#[allow(dead_code)] // Only host/tests/batch_seeds.rs reads the fields.
 pub struct Call {
     pub kind: Kind,
     /// Of the range. A misfit range need not lie in the table.
@@ -215,6 +216,7 @@ pub struct Call {
 
 /// What an input reached.
 #[derive(Debug)]
+#[allow(dead_code)] // Only host/tests/batch_seeds.rs reads the fields.
 pub struct Reached {
     pub rows: usize,
     /// The formats of the rows that opened.

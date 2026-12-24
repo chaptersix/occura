@@ -599,12 +599,14 @@ impl<'a> Scan<'a> {
         reached: &mut impl Reached,
     ) -> Result<(), Error> {
         let mut at = self.start(restart);
+        // DTSTART clips the first period, so its share of COUNT is known only
+        // after a visit, which can also end the scan or fail. The uniform seek
+        // is therefore a second seek, made once from the first later period: a
+        // restart, which can lie well before the window, or period one.
+        let mut uniform = matches!(self.seek, Seek::Uniform);
         loop {
-            // DTSTART clips the first period, so its share of COUNT is known
-            // only after a visit, which can also end the scan or fail. The
-            // uniform seek is therefore a second seek, made at period one: a
-            // scan that starts there or arrives there makes it once.
-            if at.index == 1 && matches!(self.seek, Seek::Uniform) {
+            if uniform && at.index > 0 {
+                uniform = false;
                 at = self.seek_uniform(at, budget)?;
             }
             if !self.visit(&mut at, budget, out, reached)? {
@@ -667,15 +669,15 @@ impl<'a> Scan<'a> {
             used: cycles * hits,
         }
     }
-    /// Skip periods from the second one, at `from`, to the one that holds
-    /// `lo + min`.
+    /// Skip periods from `from`, which is not the first one, to the one that
+    /// holds `lo + min`.
     ///
-    /// All of them have as many candidates as the second period, none before
+    /// All of them have as many candidates as that period, none before
     /// DTSTART. A scan spends one COUNT for each candidate, and this uses the
     /// same. At least one COUNT is left, so the scan would not have ended
     /// earlier. The period in which COUNT runs out is not skipped.
     ///
-    /// Evaluating the second period to count its candidates is one unit.
+    /// Evaluating that period to count its candidates is one unit.
     fn seek_uniform(&self, from: Place, budget: &mut Budget) -> Result<Place, Error> {
         let ahead = self.grid.seek(self.lo + self.min) - from.index;
         if ahead <= 0 || from.used >= self.limit {

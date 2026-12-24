@@ -9,9 +9,10 @@ use occura::recurrence::{Error, Reason};
 pub enum Status {
     /// The call has a value, which `Ok` holds.
     Ok = 0,
-    /// No occurrence: the schedule has no rule and no dates.
+    /// No occurrence: the schedule has no rule and holds no dates at all.
     KnownEmpty = 1,
-    /// No later occurrence through year 9999.
+    /// No later occurrence through year 9999. Also the answer after the last
+    /// date of a schedule without a rule.
     Exhausted = 2,
     /// The input breaks the grammar or a range.
     Invalid = 3,

@@ -129,6 +129,51 @@
       "utc": {"after": "20240101T000000Z"}
     },
     {
+      "name": "fragment-exhausted-after-the-last-date",
+      "source": "docs/host.md#status-codes",
+      "why": "The only date is at the cursor and next is strict. The schedule still holds that date, so it is not known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-exhausted-with-later-date-excluded",
+      "source": "docs/host.md#status-codes",
+      "why": "January 3 is excluded and January 1 is left, at the cursor. One date is left, so it is not known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRDATE:20250103T000000Z\nEXDATE:20250103T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-known-empty-after-the-excluded-date",
+      "source": "docs/host.md#status-codes",
+      "why": "The only date is excluded. The cursor is a day after it and makes no difference.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nEXDATE:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735776000, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20250102T000000Z"}
+    },
+    {
+      "name": "fragment-known-empty-when-skipped-in-a-gap",
+      "source": "docs/host.md#status-codes",
+      "why": "New York has no 02:30 on March 9, 2025, and the policy skips it. No date is left and there is no rule.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20250309T023000", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-exhausted-with-all-of-a-rule-excluded",
+      "source": "docs/engine.md#costs-and-outcomes",
+      "why": "The only occurrence of the rule is excluded. A schedule with a rule is never known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY;COUNT=1\nEXDATE:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1704067200, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20240101T000000Z"}
+    },
+    {
       "name": "fragment-count-zero",
       "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
       "why": "COUNT must be positive.",
@@ -1038,6 +1083,15 @@
       "utc": {"after": "21990101T000000Z"}
     },
     {
+      "name": "quartz-year-range",
+      "source": "docs/host.md#reason-codes",
+      "why": "1969 is before 1970. The reason is that of EventBridge, but the status is unsupported.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 1 1 ? 1969", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 209},
+      "utc": {}
+    },
+    {
       "name": "quartz-needs-a-question-mark",
       "source": "docs/cron.md#dialectquartz",
       "why": "One of the day fields must be ?.",
@@ -1111,11 +1165,20 @@
     },
     {
       "name": "eventbridge-year-range",
-      "source": "docs/cron.md#dialecteventbridge",
-      "why": "Years outside 1970 through 2199 are invalid.",
+      "source": "docs/host.md#reason-codes",
+      "why": "1969 is before 1970, the first year. The status is invalid.",
       "open": {"format": "cron-eventbridge", "text": "0 0 1 1 ? 1969", "start": null, "zone": null, "policy": null},
       "query": null,
-      "expect": {"status": 3},
+      "expect": {"status": 3, "reason": 209},
+      "utc": {}
+    },
+    {
+      "name": "eventbridge-year-after-the-range",
+      "source": "docs/host.md#reason-codes",
+      "why": "2200 is after 2199, the last year. The status is invalid.",
+      "open": {"format": "cron-eventbridge", "text": "0 0 1 1 ? 2200", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 209},
       "utc": {}
     },
     {

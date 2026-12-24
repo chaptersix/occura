@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#1d2327, #e4e7e9);
+  --soft: light-dark(#59646b, #9ca7ae);
+  --line: light-dark(#d5dadd, #3a4349);
+  --page: light-dark(#ffffff, #14181b);
+  --mark: light-dark(#0b5f4a, #7fd1b9);
+  --fault: light-dark(#a02c1c, #f19a8c);
+  font: 16px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--page);
+}
+body { margin: 0 auto; max-width: 72rem; padding: 2rem 1.25rem; }
+h1, h2, h3, p { margin: 0 0 0.5rem; }
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.25rem; margin-top: 2.5rem; }
+h3 { font: 600 0.95rem/1.4 ui-monospace, monospace; }
+header p, main > section > p { max-width: 44rem; }
+code, .instant, textarea, input { font-family: ui-monospace, monospace; }
+#versions, .count, .local, footer { color: var(--soft); font-size: 0.875rem; }
+footer { margin-top: 2.5rem; }
+.lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1.5rem; margin-top: 1rem; }
+#results { grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr)); }
+.list { border-top: 1px solid var(--line); padding-top: 0.75rem; min-width: 0; }
+.list ol { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; flex-wrap: wrap; column-gap: 0.75rem; align-items: baseline; }
+.instant { font-size: 0.875rem; }
+.only { color: var(--mark); font-size: 0.875rem; font-weight: 600; }
+.status { font: 0.875rem/1.5 ui-monospace, monospace; color: var(--soft); overflow-wrap: anywhere; }
+.fault { color: var(--fault); }
+form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+label { min-width: 0; display: grid; gap: 0.25rem; font-size: 0.875rem; align-content: start; }
+.wide { grid-column: 1 / -1; }
+input, select, textarea { min-width: 0; font-size: 1rem; padding: 0.4rem; color: inherit; background: transparent; border: 1px solid var(--soft); border-radius: 4px; width: 100%; box-sizing: border-box; }
+select option { background: var(--page); }
+:disabled { opacity: 0.5; }
+@media (max-width: 30rem) { .lists { grid-template-columns: 1fr; } }
