@@ -175,6 +175,9 @@ public interface:
 When an update of the zone data moves an expected instant, derive it again from
 the new data and update `tzdb`. If no case fails, update only `tzdb`.
 
+`mise run wasm` runs the file through the
+[TypeScript wrapper](wasm.md) in Node.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It

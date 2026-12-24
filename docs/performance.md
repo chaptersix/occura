@@ -562,3 +562,32 @@ Growth is over the resident size with every input and output slice in place.
   280 µs for each of the 250,000 minutely rows, to return two items. `next` has
   a shortcut for these rules that `between` lacks. The core was not changed
   here.
+
+## WebAssembly in Node
+
+`mise run wasm-bench` times the [module](wasm.md) through its TypeScript
+wrapper on Linux x86-64, Intel Xeon at 2.10 GHz, a shared VM with four CPUs
+and nothing else of ours running, Node 24.22.3 and rustc 1.100.1, on one
+thread. Each row of the [driver](../bindings/wasm/js/bench.mjs) is the median
+of 21 samples of at least 20 ms, after a warmup, with the range of the
+samples. Times include the wrapper's checks and, for pages and batches, the
+copies into and out of the module.
+
+| One schedule | `next` | `matches` | `between`, 8 items | Open and close |
+|---|---:|---:|---:|---:|
+| UTC daily RRULE | 129 ns (125–139) | 95 ns (94–98) | 612 ns (575–625) | 1.4 µs |
+| New York daily RRULE | 287 ns (263–291) | 338 ns (338–345) | 1.7 µs | 9.2 µs |
+| New York weekday cron | 474 ns (458–499) | 336 ns (320–342) | 3.9 µs | 8.6 µs |
+
+A batch of 10,000 different rows, a third of each shape, takes per row:
+
+| Call | Per row | Whole call |
+|---|---:|---:|
+| `next`, plans kept | 358 ns (351–379) | 3.6 ms |
+| `next`, opened again by each call | 1,477 ns (1,396–1,520) | 14.8 ms |
+| `due` in one day, plans kept | 399 ns (386–443) | 4.0 ms |
+| Open and close | 1,680 ns (1,644–1,733) | 16.8 ms |
+| `next` of 10,000 open schedules in a loop | 810 ns (785–846) | 8.1 ms |
+
+The module has 602,287 bytes, or 210,155 after `gzip -9`. An `opt-level` of
+`s` saved 5% of the latter and made these calls 1.2 to 2.3 times as slow.
