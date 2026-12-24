@@ -655,6 +655,18 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20240308T023000", "RRULE:FREQ=DAILY;UNTIL=20240310T062959Z", STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Page(&[], None);
     "until-at-the-error", "UNTIL is inclusive, so the instants of the rule reach the closed span",
         [ny!("20240308T023000", "RRULE:FREQ=DAILY;UNTIL=20240310T063000Z", STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Fails(MissingTime);
+    "until-clips-the-span", "the span of March 10 is 06:30Z to 07:30Z and ends at UNTIL, 06:30:00Z, before the window",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY;UNTIL=20240310T063000Z", STRICT)], Window("20240310T063001Z", "20240311T000000Z", 9, None) => Page(&[], None);
+    "until-clips-a-repeated-label", "01:30 on November 3 projects to 05:30Z and 06:30Z, and its span ends at UNTIL",
+        [ny!("20241101T013000", "RRULE:FREQ=DAILY;UNTIL=20241103T060000Z", STRICT)], Window("20241103T060001Z", "20241103T070000Z", 9, None) => Page(&[], None);
+    "until-inside-a-repeated-span", "the window begins at UNTIL, the last second of the span",
+        [ny!("20241101T013000", "RRULE:FREQ=DAILY;UNTIL=20241103T060000Z", STRICT)], Window("20241103T060000Z", "20241103T070000Z", 9, None) => Fails(RepeatedTime);
+    "local-until-does-not-clip", "02:30 is before the local UNTIL, 12:00, so the whole span counts, through 07:30Z",
+        [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T120000"), NY, STRICT)], Window("20240310T073000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
+    "local-until-before-the-label", "02:30 is after the local UNTIL, 02:00",
+        [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T020000"), NY, STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Page(&[], None);
+    "end-of-after-until", "the span ends at UNTIL, 06:30:00Z, so 07:00Z is only no start",
+        [ny!("20240308T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY;UNTIL=20240310T063000Z", STRICT)], EndOf("20240310T070000Z") => End(None);
     "cursor-before-the-later-projection", "the search begins at 07:30:00Z, inside the closed span",
         [ny!("20240309T023000", "RRULE:FREQ=DAILY", STRICT)], Window("20240310T000000Z", "20240312T000000Z", 9, Some("20240310T072959Z")) => Fails(MissingTime);
     "cursor-at-the-later-projection", "the search begins at 07:30:01Z",

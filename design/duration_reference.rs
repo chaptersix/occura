@@ -716,11 +716,11 @@ impl Plan {
                     self.zone.one(label, Policy { gap, fold })
                 });
                 ends.sort_unstable();
-                // The rule needs no instant after its UNTIL.
+                // A UTC UNTIL is `last`: "its span then ends at UNTIL".
                 if ends[0] <= last {
                     rejected.push(Rejected {
                         early: ends[0],
-                        late: ends[1],
+                        late: ends[1].min(last),
                         fault,
                     });
                 }

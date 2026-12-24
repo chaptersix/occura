@@ -389,8 +389,8 @@ does not fail for that reason. Step 2 [below](#search-and-work) ends at the firs
 item, the lookahead excepted, whose end is outside the supported years. The page
 fails with the DST error if the rule below gives one up to and including that
 start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
-earliest first projection is reported. So the first fault in the search does not
-depend on the page size.
+earliest first projection is reported. So the first fault in the search is the
+same for every page that reaches it.
 
 A second, smaller query gives the end of one occurrence from its start. An
 instant that is not a start has no end. Under an error policy it fails exactly
@@ -458,7 +458,9 @@ this does not depend on the implementation. A computed end never raises one.
 For a counted rule the span begins at DTSTART, not at the lower bound or the
 cursor, when anything is searched. The query must then fail, since the count is
 undefined after a rejected label. If the cursor is the last second before b,
-nothing is searched and nothing fails.
+nothing is searched and nothing fails. A label of a rule with a UTC UNTIL is
+rejected only if its first projection is not after UNTIL, and its span then ends
+at UNTIL. A local or DATE UNTIL is compared with the label.
 
 ### Window examples
 
