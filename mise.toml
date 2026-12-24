@@ -16,6 +16,7 @@ cargo_fuzz = "0.13.2"
 # near this much. The scheduled workflow passes the same two flags.
 fuzz_limits = "-rss_limit_mb=1024 -malloc_limit_mb=256"
 cargo_mutants = "27.1.0"
+kani = "0.68.0"
 maturin = "1.17.0"
 # One release for the oldest and the newest Python of the package's tests.
 numpy = "2.3.5"
@@ -237,6 +238,51 @@ checksum = "sha256:eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b
 [tasks.verus.tools."http:verus".platforms.macos-arm64]
 url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-arm64-macos.zip"
 checksum = "sha256:2b4d17369c8e8e19d20455cda8ac057685c0f0735483ea964f99f4c7ba56627c"
+
+# Every Kani harness, about four hours of solver time. Set
+# OCCURA_KANI_SHARD=K/N for one shard, or name tests: mise run kani -- NAME.
+# The Kani bundle holds no Rust toolchain, so the first command links in the
+# nightly that it needs. Change the versions together. See
+# docs/verification.md.
+[tasks.kani]
+description = "Check every Kani harness, on Linux x64"
+env = { KANI_HOME = "{{ config_root }}/design/target/kani-home" }
+run = [
+  "mkdir -p \"$KANI_HOME\" && bundle=$(dirname \"$(dirname \"$(command -v kani-driver)\")\") && ln -sfn \"$bundle\" \"$KANI_HOME/kani-{{ vars.kani }}\" && ln -sfn \"$(rustc --print sysroot)\" \"$bundle/toolchain\"",
+  "cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored --nocapture --test-threads=1",
+]
+
+[tasks.kani.tools]
+rust = { version = "nightly-2026-08-21", profile = "minimal" }
+"cargo:kani-verifier" = "{{ vars.kani }}"
+
+[tasks.kani.tools."http:kani"]
+version = "{{ vars.kani }}"
+
+[tasks.kani.tools."http:kani".platforms.linux-x64]
+url = "https://github.com/model-checking/kani/releases/download/kani-{{ vars.kani }}/kani-{{ vars.kani }}-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"
+
+[tasks.kani.tools."http:z3"]
+version = "4.15.4"
+
+[tasks.kani.tools."http:z3".platforms.linux-x64]
+url = "https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/z3-4.15.4-x64-glibc-2.39.zip"
+checksum = "sha256:a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7d3e"
+
+# Fails if an issue in design/unproved.rs is not open. gh needs GH_TOKEN.
+[tasks.kani-unproved]
+description = "List the Kani harnesses that are not proved and check their issues"
+run = "cargo test --locked --manifest-path design/Cargo.toml --test formats unproved_issues_are_open -- --ignored --nocapture"
+
+[tasks.kani-unproved.tools."http:gh"]
+version = "2.89.0"
+strip_components = 1
+bin_path = "bin"
+
+[tasks.kani-unproved.tools."http:gh".platforms.linux-x64]
+url = "https://github.com/cli/cli/releases/download/v2.89.0/gh_2.89.0_linux_amd64.tar.gz"
+checksum = "sha256:d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba3490d8"
 
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
