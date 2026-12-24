@@ -43,6 +43,13 @@ which a query returns `BudgetExceeded`.
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.
+- `work` is an upper bound only. A query on a plan never does more than `work`
+  units of effort, and an answer under one budget is the answer under any
+  larger one. The least budget that suffices is no longer specified. Queries
+  that skip a prefix by arithmetic no longer charge for it, so counted rules
+  and plain rules in an IANA zone answer for far less. A counted rule whose
+  second period is evaluated only to size a skip is charged one unit for it,
+  which it was not before (#9).
 - In America/Nuuk and America/Godthab, local times from 23:00 to 23:59:59 on
   2023-10-28 resolve to one instant, at offset -02. They were read as
   repeated, because jiff 1.1.1 applies the zone's rule for later years too
@@ -63,6 +70,13 @@ which a query returns `BudgetExceeded`.
   `Zone::new` zone copies its transitions. `Plan` is now `Clone` (#17).
 - `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
   `Preview::zone` is removed: a preview does not hold its zone (#17).
+
+- `RecurrenceSet` has no lifetime parameter. `include` and `exclude` take a
+  member by value instead of a `&dyn Occurrences`, and the set owns it, so a
+  set can be returned, stored and moved to another thread. Members must be
+  `Send + Sync + 'static`. Clone a plan to use it in two sets. `Box<T>`
+  implements `Occurrences` where `T` does. Results and work are unchanged
+  (#33).
 
 ### Added
 

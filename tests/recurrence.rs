@@ -1,4 +1,6 @@
 #![cfg(feature = "recurrence")]
+#[macro_use]
+mod support;
 use occura::recurrence::*;
 fn t(s: &str) -> Instant {
     s.parse().unwrap()
@@ -254,7 +256,10 @@ fn distant_seek_and_budget() {
         assert_eq!(p.next(t("99991231T235959Z"), 1), Ok(Next::Exhausted));
     }
     let s = rule("00010101T000000Z", "FREQ=MONTHLY;COUNT=10000");
-    assert_eq!(s.compile().unwrap().next(a, 3), Err(Error::BudgetExceeded));
+    assert_kept!(
+        s.compile().unwrap().next(a, 3),
+        s.compile().unwrap().next(a, usize::MAX)
+    );
 }
 #[test]
 fn zoned_count_and_overlap() {
@@ -402,9 +407,15 @@ fn sparse_and_adversarial() {
     let s = rule("20240101T000000Z", "FREQ=DAILY");
     let plan = s.compile().unwrap();
     let range = t("20240101T000000Z")..t("20240104T000000Z");
-    assert_eq!(
+    assert_kept!(
         plan.between(range.clone(), Limits { items: 1, work: 1 }),
-        Err(Error::BudgetExceeded)
+        plan.between(
+            range.clone(),
+            Limits {
+                items: 1,
+                work: usize::MAX
+            }
+        )
     );
     assert_eq!(
         plan.between(
@@ -502,15 +513,10 @@ fn plain_grid_matches_explicit_clock_through_zone_transitions() {
             ] {
                 let a = direct.compile_in(zone.as_zone(), policy).unwrap();
                 let b = generic.compile_in(zone.as_zone(), policy).unwrap();
-                for work in [0, 1, 2, 3, 25, 5000] {
-                    assert_eq!(a.next(at, work), b.next(at, work), "{source} {work}");
-                    let limits = Limits { items: 2, work };
-                    assert_eq!(
-                        a.between(at..end, limits),
-                        b.between(at..end, limits),
-                        "{source} {work}"
-                    );
-                }
+                let page = |plan: &Plan, work| plan.between(at..end, Limits { items: 2, work });
+                let budgets = [0, 1, 2, 3, 25, 5000];
+                support::assert_agree(budgets, &source, |w| a.next(at, w), |w| b.next(at, w));
+                support::assert_agree(budgets, &source, |w| page(&a, w), |w| page(&b, w));
             }
         }
     }
@@ -518,9 +524,9 @@ fn plain_grid_matches_explicit_clock_through_zone_transitions() {
 
 #[cfg(feature = "iana")]
 #[test]
-fn zoned_dense_seek_preserves_exact_work() {
+fn zoned_dense_seek_answers_for_one_unit() {
     // The unfiltered plan and the explicit clock produce the same local
-    // labels. The conservative envelope charges both sides of the hit.
+    // labels. Only the second scans the conservative envelope.
     for name in ["America/New_York", "Asia/Kathmandu", "Australia/Lord_Howe"] {
         let zone = IanaZone::load(name).unwrap();
         for (freq, interval, field) in [
@@ -542,23 +548,11 @@ fn zoned_dense_seek_preserves_exact_work() {
                 "20241005T152959Z",
             ] {
                 let at = t(start);
-                let mut low = 0;
-                let mut high = 3000;
-                while low + 1 < high {
-                    let mid = (low + high) / 2;
-                    if b.next(at, mid) == Err(Error::BudgetExceeded) {
-                        low = mid;
-                    } else {
-                        high = mid;
-                    }
-                }
-                assert_eq!(
-                    a.next(at, low),
-                    Err(Error::BudgetExceeded),
-                    "{source} {start}"
-                );
-                let expected = b.next(at, high).unwrap();
-                assert_eq!(a.next(at, high), Ok(expected), "{source} {start}");
+                let case = format!("{source} {start}");
+                let budgets = (0..=8).chain([100, 1000, 3000]);
+                support::assert_agree(budgets, &case, |w| a.next(at, w), |w| b.next(at, w));
+                // The shortcut computes the answer without a scan.
+                assert_eq!(a.next(at, 1), b.next(at, 3000), "{case}");
             }
         }
     }
@@ -566,38 +560,38 @@ fn zoned_dense_seek_preserves_exact_work() {
 
 #[cfg(feature = "iana")]
 #[test]
-fn secondly_zone_skip_preserves_two_day_budget() {
+fn secondly_zone_skip_costs_one_unit() {
     let zone = IanaZone::load("America/New_York").unwrap();
     let s = Schedule::parse("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:FREQ=SECONDLY")
         .unwrap();
     let p = s.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
     let after = t("20500101T090000Z");
-    assert_eq!(p.next(after, 172799), Err(Error::BudgetExceeded));
-    assert_eq!(p.next(after, 172800), Ok(Next::At(t("20500101T090001Z"))));
+    assert_eq!(p.next(after, 1), Ok(Next::At(t("20500101T090001Z"))));
 }
 
 #[cfg(feature = "iana")]
 #[test]
-fn counted_zone_charges_the_prefix_and_stops_at_quota() {
+fn counted_zone_stops_at_quota() {
     let zone = IanaZone::load("America/New_York").unwrap();
     let at = t("20240315T130000Z");
     // Seven nominal daily labels through March 15, crossing spring DST.
-    // The eighth is the first after the cursor. The ninth is in the
-    // conservative guard window unless quota already ended the loop.
-    for (count, cost, result) in [
-        (3, 3, Next::Exhausted),
-        (7, 7, Next::Exhausted),
-        (8, 8, Next::At(t("20240316T130000Z"))),
-        (9, 9, Next::At(t("20240316T130000Z"))),
-        (99, 9, Next::At(t("20240316T130000Z"))),
+    // The eighth is the first after the cursor.
+    for (count, result) in [
+        (3, Next::Exhausted),
+        (7, Next::Exhausted),
+        (8, Next::At(t("20240316T130000Z"))),
+        (9, Next::At(t("20240316T130000Z"))),
+        (99, Next::At(t("20240316T130000Z"))),
     ] {
         let source = format!(
             "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT={count}"
         );
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
-        assert_eq!(plan.next(at, cost - 1), Err(Error::BudgetExceeded));
-        assert_eq!(plan.next(at, cost), Ok(result));
+        let result = Ok(result);
+        for work in 0..=10 {
+            assert_outcome!(plan.next(at, work), result, enough: work >= 9);
+        }
     }
 }
 
@@ -617,14 +611,9 @@ fn counted_dense_matches_explicit_clock_across_offset_changes() {
             for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
                 let a = direct.compile_in(zone.as_zone(), policy).unwrap();
                 let b = explicit.compile_in(zone.as_zone(), policy).unwrap();
-                for work in 0..=25 {
-                    let cursor = t(after);
-                    assert_eq!(
-                        a.next(cursor, work),
-                        b.next(cursor, work),
-                        "{source} {policy:?} {work}"
-                    );
-                }
+                let cursor = t(after);
+                let case = format!("{source} {policy:?}");
+                support::assert_agree(0..=25, &case, |w| a.next(cursor, w), |w| b.next(cursor, w));
             }
         }
     }
@@ -632,7 +621,7 @@ fn counted_dense_matches_explicit_clock_across_offset_changes() {
 
 #[cfg(feature = "iana")]
 #[test]
-fn counted_zone_skip_matches_generic_at_every_debit() {
+fn counted_zone_skip_matches_generic_at_any_budget() {
     // Listing every month keeps the same candidates but disables the skip.
     // Starts sit in the spring gap, the autumn fold and an ordinary day.
     let all = ";BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12";
@@ -671,17 +660,29 @@ fn counted_zone_skip_matches_generic_at_every_debit() {
                             continue;
                         };
                         let window = lo..at((periods + 2) * step);
-                        for work in (0..=40).chain([64, 100, 400]) {
-                            let limits = Limits { items: 2, work };
-                            let case = format!("{a} {periods} {work}");
-                            assert_eq!(fast.next(lo, work), slow.next(lo, work), "{case}");
-                            assert_eq!(fast.matches(lo, work), slow.matches(lo, work), "{case}");
-                            assert_eq!(
-                                fast.between(window.clone(), limits),
-                                slow.between(window.clone(), limits),
-                                "{case}"
-                            );
-                        }
+                        let case = format!("{a} {periods}");
+                        let budgets = || (0..=10).chain([15, 20, 30, 40, 64, 100, 400]);
+                        let page = |plan: &Plan, work| {
+                            plan.between(window.clone(), Limits { items: 2, work })
+                        };
+                        support::assert_agree(
+                            budgets(),
+                            &case,
+                            |w| fast.next(lo, w),
+                            |w| slow.next(lo, w),
+                        );
+                        support::assert_agree(
+                            budgets(),
+                            &case,
+                            |w| fast.matches(lo, w),
+                            |w| slow.matches(lo, w),
+                        );
+                        support::assert_agree(
+                            budgets(),
+                            &case,
+                            |w| page(fast, w),
+                            |w| page(slow, w),
+                        );
                     }
                 }
             }
@@ -937,7 +938,7 @@ fn elapsed_sub_daily_rules_keep_every_instant() {
             let context = Context::new(zone, Profile::Rfc5545V1).with_sub_daily(SubDaily::Elapsed);
             assert_eq!(context.policy(), PRE_TRANSITION.elapsed());
             assert_eq!(context.window(&schedule, window.clone()).unwrap().items, expected);
-            let set = RecurrenceSet::new().include(&plan);
+            let set = RecurrenceSet::new().include(plan);
             assert_eq!(set.between(window, Limits::default()).unwrap().items, expected);
         });
     }
@@ -1112,16 +1113,18 @@ fn elapsed_queries_stay_within_the_work_budget() {
         // Filtered rules charge every step they inspect.
         let schedule = new_york("20240310T010000\nRRULE:FREQ=SECONDLY;BYMONTH=3");
         let plan = schedule.compile_in(zone.clone(), elapsed).unwrap();
-        assert_eq!(
+        // The next March is 26 million steps away.
+        assert_outcome!(
             plan.next(t("20240501T000000Z"), 100_000),
-            Err(Error::BudgetExceeded)
+            Ok(Next::At(t("20250301T050000Z"))),
+            enough: false
         );
         assert_eq!(plan.matches(t("20250301T120000Z"), 1), Ok(true));
         // The ninth 01:00 is 191 hours after the first.
         let schedule = new_york("20240310T010000\nRRULE:FREQ=HOURLY;BYHOUR=1;COUNT=9");
         let plan = schedule.compile_in(zone, elapsed).unwrap();
         assert_eq!(plan.next(far, 192), Ok(Next::Exhausted));
-        assert_eq!(plan.next(far, 191), Err(Error::BudgetExceeded));
+        assert_kept!(plan.next(far, 191), plan.next(far, usize::MAX));
     });
 }
 

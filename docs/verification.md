@@ -2865,11 +2865,20 @@ profile and data versions. Keep the following obligations separate.
   next tick or absence of a later tick. This statement assumes resolved
   predicates and does not decide the API's known-empty classification.
 * **Resources.** Prove termination and safe arithmetic for each algorithm.
-  Check the [work accounting contract](engine.md) separately. A new seek
-  may visit fewer periods and succeed where a scan ran out of work. That
-  is a visible difference at a fixed budget. Claim full equivalence only
-  if budget outcomes also agree. A transparent cache must preserve
+  Check the [work contract](engine.md#what-work-promises) separately. A new
+  seek may visit fewer periods and succeed where a scan ran out of work. The
+  contract allows that. It does not allow an uncharged step or an answer that
+  a larger budget loses. A transparent cache must preserve
   observable outcomes, including errors, regardless of cache warmth.
+  The Lean models assign an exact debit to every query, taken from a scan of
+  all visited periods. Their thresholds are facts about that scan and are no
+  longer promises of the engine. Rust still charges as modeled where it
+  scans. Where it skips a prefix or a window by arithmetic, it charges
+  less than the models of [the dense successor](#dense-iana-successor),
+  [one change](#one-change-iana-successor),
+  [weekday cycles](#counted-weekday-cycles) and
+  [a stable COUNT window](#count-on-a-stable-iana-successor-window). For those
+  paths only the statements about answers and errors carry over.
 * **Implementation.** Track correspondence at observable boundaries such
   as collector inputs and returned pages. Keep compiler details out of
   the reference definitions. A semantic profile change requires separate
@@ -3276,9 +3285,8 @@ the functions it names and states its own trust. Tests check the
 grid under a constant offset. For a stride of at most one day and a
 seed at least a day before the lower bound, it bounds the visited
 local labels between two days before and three days after that bound.
-The debit theorem identifies the final charged period by its start.
-Every earlier period's inherited clock is before this start. The formula
-therefore includes a final visit even when the candidate itself is late.
+The debit theorem identifies the final period that a scan charges, by its
+start. Rust no longer reports that debit. A successful shortcut costs one unit.
 
 The Rust implementation requires an IANA snapshot, an unbounded plain
 fixed rule and empty compiled inclusion and exclusion sets. It checks
@@ -3286,10 +3294,9 @@ for transitions over the extended neighborhood and falls back when
 that check fails. The proof assumes the constant offset. It relies on
 the pinned data, Jiff's transition iterator, absolute offsets below one
 day and correct implementation of the arithmetic. Unit tests compare
-3,060 combinations of lower bound and offset against period-by-period
-charging. Integration tests compare the optimized and explicit-clock
-paths at exact and insufficient budgets across three zones. The
-SECONDLY regression checks the 172,800-unit threshold separately.
+3,060 combinations of lower bound and offset against a period-by-period
+scan. Integration tests compare the answers of the optimized and
+explicit-clock paths over a range of budgets across three zones.
 
 ## One-change IANA successor
 
@@ -3331,8 +3338,8 @@ bundled zones. It found one hour in which Jiff is wrong, which the engine
 corrects. Lean does not connect the closed form to `Debit.loop`.
 [Verus](#verus-proof-of-the-one-change-successor) proves that the Rust
 equals its own model of the loop. The [native comparison](../src/recurrence/transition_tests.rs)
-checks each accepted reply against the collector at exactly the reported
-work and one unit less. The default run covers New York and Lord Howe,
+checks each accepted reply against the collector without a work limit, and
+that the public query gives it for one unit and not for zero. The default run covers New York and Lord Howe,
 three rules, two seeds, 27 cursors and all 25 policies. The ignored full
 sweep adds Apia (including the 2011 date-line jump), Kathmandu, Dublin's
 negative daylight saving time and Troll's two-hour change, seven rules and
@@ -3342,8 +3349,8 @@ calls with `Overlap::Skip`. The counted sweep accepts 27,130 calls, 7,056
 of them exhausted. It starts Apia in December 2011 so that COUNT can end
 before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
-Deliberate faults in the error cost, error condition, boundary image,
-debit bound, quota cap, relevance bound and overlap branch each fail it.
+Deliberate faults in the error condition, boundary image, quota cap,
+relevance bound and overlap branch each failed it when it was written.
 
 ## Verus proof of the one-change successor
 
@@ -3354,13 +3361,13 @@ about ten seconds and is part of `mise run verify` and CI.
 
 The contract, in plain words:
 
-* The reply and the cost equal those of a recursive model of the generic
-  loop. The model covers a plain fixed grid, one offset change, one retained
-  hit and no UNTIL, RDATE or EXDATE.
+* The reply equals that of a recursive model of the generic loop. The model
+  covers a plain fixed grid, one offset change, one retained hit and no
+  UNTIL, RDATE or EXDATE. It also counts the steps of that loop, but the
+  function does not return them, so nothing is claimed about work.
 * A hit is the least resolved image at or after the cursor over every label
   of the rule. A policy error is the first refused label that could still
-  improve on the earlier hits. Only COUNT exhausts the rule, at a cost equal
-  to COUNT. These restate the first clause without the loop.
+  improve on the earlier hits. Only COUNT exhausts the rule. These restate the first clause without the loop.
 * `None` is returned exactly when a premise fails or the next hit is two
   days or more past the cursor with no policy error before it. The premises
   are a stride of at most a day, a seed at least a day before the cursor, a
@@ -3391,7 +3398,7 @@ Not proved:
 
 Trusted: Verus, the Z3 it bundles, the pinned rustc, and the specifications
 in vstd for the core library methods used, such as `bool::then`,
-`Iterator::all`, `Range::contains`, `min`, `max`, `cmp` and `try_from`.
+`Iterator::all`, `Range::contains`, `min`, `max` and `cmp`.
 `--no-cheating` rejects `assume`, `admit`, `external_body` and
 `assume_specification` in this crate.
 
@@ -3438,7 +3445,7 @@ per period. Mapping the parsed weekday list to the Rust bit mask and
 identifying these slots in the compiled collector are open obligations.
 
 The [native test](../tests/audit.rs)
-`counted_weekday_cycles_match_generic_at_every_debit` compares a rule
+`counted_weekday_cycles_match_generic_at_any_budget` compares a rule
 using the shortcut with the equivalent explicit BYSECOND rule at 34
 budgets, four intervals, three weekday sets and five counts across
 next, matches, between and resume. It includes RDATE and EXDATE.
@@ -3471,8 +3478,8 @@ differential testing. Treat the argument below as a proof obligation.
 
 The [collector](../src/recurrence/query.rs) separates seeking from
 scanning. `Seek::choose` picks one seek for a rule. Each seek returns a
-period index, the COUNT used before it and the work owed for the periods
-it skips. Its contract is stated at the method. `Scan::visit` then
+period index and the COUNT used before it. The periods it skips cost no
+work. The contract of each seek is stated at its method. `Scan::visit` then
 searches one period at a time in a single loop, and `Scan::candidate`
 examines one label of it. Neither depends on the seek. `Candidates` says
 which labels a period can hold: one tick, a tick on the days of a
@@ -3487,9 +3494,9 @@ end the scan or fail. A cursor restart at the second period seeks too,
 and a later restart scans. The candidate count is read from the second
 period. Every later period that ends at or before the lower bound less
 the largest offset holds that many candidates, all at or after DTSTART
-and all before the window. Each skipped period debits one unit plus one
-per additional candidate and spends one COUNT slot per candidate. The
-skip stops one slot short of COUNT so the ordinary guards handle
+and all before the window. The skip costs one unit if it has to evaluate
+the second period, and each skipped period spends one COUNT slot per
+candidate. It stops one slot short of COUNT so the ordinary guards handle
 exhaustion. Explicit exclusions do not affect COUNT and skipped labels
 precede the window, so explicit sets do not disable it.
 
@@ -3505,11 +3512,11 @@ at least a day inside the era, as for the
 The weekday cycle skip now runs under the same zone conditions.
 
 [UTC](../tests/audit.rs) and [zoned](../tests/recurrence.rs) tests
-named `counted_uniform_periods_match_generic_at_every_debit` and
-`counted_zone_skip_matches_generic_at_every_debit` compare each
+named `counted_uniform_periods_match_generic_at_any_budget` and
+`counted_zone_skip_matches_generic_at_any_budget` compare each
 accepted shape with the same rule listing all twelve months, which
-selects the same dates and disables the skip. They cover every budget
-through the first success across next, matches, between and resume,
+selects the same dates and disables the skip. They cover budgets
+on both sides of the first success across next, matches, between and resume,
 with RDATE and EXDATE, both built-in policies and starts in a gap and
 a fold. Rejected shapes such as a fifth weekday or mixed ordinal signs
 are included to show they still agree.

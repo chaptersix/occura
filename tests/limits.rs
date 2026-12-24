@@ -219,7 +219,7 @@ fn the_last_second_is_the_last_occurrence() {
         .unwrap();
     assert_eq!((page.items, page.more), (vec![last], None));
 
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     assert_eq!(set.next(before, 100), Ok(Next::At(last)));
     assert_eq!(set.next(last, 100), Ok(Next::Exhausted));
 
@@ -328,7 +328,7 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     check(&|n| spec.between(window.clone(), l(n)).map(taken));
     check(&|n| spec.resume(window.clone(), start, l(n)).map(taken));
 
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     check(&|n| set.between(window.clone(), l(n)).map(taken));
     check(&|n| set.resume(window.clone(), start, l(n)).map(taken));
 }
@@ -369,6 +369,8 @@ fn compare_zone_page_bounds() {
 // ---- work budgets ----
 
 /// `work` units give the unlimited answer and one fewer is BudgetExceeded.
+/// Use it where the document implies both. A UTC rule plan must examine one
+/// label for each instant that a page returns or looks ahead to.
 fn needs<T: PartialEq + std::fmt::Debug>(work: usize, query: impl Fn(usize) -> Result<T, Error>) {
     let full = query(1_000_000).unwrap();
     assert_eq!(query(work), Ok(full), "work {work}");
@@ -377,7 +379,7 @@ fn needs<T: PartialEq + std::fmt::Debug>(work: usize, query: impl Fn(usize) -> R
 
 #[test]
 fn work_budget_rule_plans() {
-    // One unit for each period visited. A page looks one item ahead.
+    // Every instant is one period of one label. A page looks one item ahead.
     let s = schedule(EVERY_SECOND);
     let plan = s.compile().unwrap();
     let start = t("20250101T000000Z");
@@ -460,7 +462,7 @@ fn work_budget_sets() {
     // One unit per member query, and the member gets what remains.
     let s = schedule(EVERY_SECOND);
     let rule = s.compile().unwrap();
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     let start = t("20250101T000000Z");
     let window = start..plus(start, 100);
     needs(2, |w| set.next(start, w));

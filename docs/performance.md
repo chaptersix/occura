@@ -29,9 +29,13 @@ heap bytes. The plan alone needs no heap allocations.
 
 A UTC daily weekday filter with COUNT takes 35.5 µs after one year and
 2.20 ms after sixty years. The latter query makes 15,657 allocations.
-The current work contract counts even earlier periods that produce no
-returned hit. Any shortcut must preserve budget failures at the same
-threshold and count excluded dates before removing them.
+The work contract of that time counted even earlier periods that produce no
+returned hit, so every shortcut had to reproduce the debits of the scan.
+Since [#9](https://github.com/chaptersix/occura/issues/9) it does not. A
+shortcut must count excluded dates before removing them, and it is charged
+only for [the steps it takes](engine.md#what-work-promises). The sections
+below are measurements in order of time. Where they give a logical budget
+for a skipped prefix, that budget applied when they were written.
 
 ## Plain fixed periods and point retention
 
@@ -181,6 +185,16 @@ UTC plan takes 499 bytes, and the original schedule can be dropped. Keeping
 both takes 862 bytes. Compiling that fixture makes two allocations. The
 512-byte gate now measures the compiled plan alone.
 
+Later still, `RecurrenceSet` came to own its members. The allocation check
+measures the same Plan at 448 bytes and 51 of text. A set of a daily rule
+minus a Kubernetes cron plan (`set_build`) takes 48 bytes inline and 803 on
+the heap: 499 for the rule, 176 for the cron plan and 128 for the two member
+lists, which start with room for four members each. Building it from clones
+of the plans makes six allocations. `next` on it still allocates nothing.
+Its median was 228 to 256 ns in four runs, against 229 to 259 ns in four runs
+when the set borrowed its members, on a shared Intel Xeon VM at 2.10 GHz.
+That is no measurable difference.
+
 ## Cost and regression checks
 
 * For a fragment of B bytes, parsing uses O(B) space and at most
@@ -245,9 +259,7 @@ zero allocations for plain point calls and 512 bytes for the simple
 UTC state as regression gates. Size a mixed deployment from measured
 RSS with headroom for application data, zones and allocator behavior.
 
-The historical shortcut changes physical work only. A small budget
-still fails for the counted secondly example. Avoid provisioning
-billion-unit budgets for arbitrary input. Subdaily queries near
+Avoid provisioning billion-unit budgets for arbitrary input. Subdaily queries near
 transitions, counted rules that the
 [uniform period skip](#counted-uniform-periods) rejects, sparse
 filtered calendars and paged scans can still visit large prefixes.
@@ -334,13 +346,12 @@ within run-to-run noise. The sparse 128-unit query median moved from
 p99 exceeds the 10 µs monthly threshold above on this host.
 
 When every period after the first holds the same number of candidates,
-the collector skips the periods that end before the window. It debits
-the same work and spends the same COUNT as the scan, so budget
-failures keep their threshold. The
+the collector skips the periods that end before the window and spends the
+same COUNT as the scan. The skip costs at most one unit. The
 [argument](verification.md#counted-uniform-periods) has differential
 test evidence only. No Lean theorem or Kani harness covers the skip.
 The in-repository tests compare each accepted shape with an equivalent
-rule that disables the skip at every budget. A separate comparison
+rule that disables the skip. When the skip was added, a separate comparison
 with the engine before the change agreed on result and minimal work
 for 12,000 random rules, 6,000 against 5bf456e and 6,000 against
 bc49859, each across next, matches, between and resume.
