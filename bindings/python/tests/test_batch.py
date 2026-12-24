@@ -158,6 +158,14 @@ class Arguments(unittest.TestCase):
             with self.assertRaises((TypeError, ValueError)):
                 rows.next(form)
 
+    def test_bytes_are_not_cursors(self):
+        rows = occura.Rows("cron-vixie", ["* * * * *"] * 8)
+        raw = array("q", [AFTER]).tobytes()
+        for form in (raw, bytearray(raw), memoryview(raw), numpy.zeros(8, "u1")):
+            for source in (rows, rows.open()):
+                with self.assertRaisesRegex(TypeError, "single bytes, not of int64"):
+                    source.next(form)
+
     def test_strided_cursors_keep_their_order(self):
         rows = occura.Rows("cron-vixie", ["* * * * *"] * 3)
         cursors = numpy.array([0, 1, 600, 1, 1200, 1])[::2]

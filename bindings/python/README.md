@@ -79,8 +79,9 @@ iterable of instants. `effort` limits each row and not the call, whose work is
 at most `effort` times the number of rows.
 
 `due` takes 16 bytes for each occurrence, so `max_items` and the window bound
-its memory. If memory runs out, `due` is a `MemoryError` if this crate notices
-first. The engine cannot report it, and then the process ends.
+its memory. If memory runs out, a batch call is a `MemoryError` if this crate
+or Python notices first. The engine cannot report it, and then the process
+ends. Opening rows takes the most memory.
 
 **Arrays.** Every result column is a read-only `memoryview` over one block of
 memory. `status` and `reason` are uint32, `unix` and `row` are int64 and `more`
@@ -112,7 +113,8 @@ columns and copies the results. `threads` splits the rows over that many
 threads, at most one for each processor. It never changes a result.
 `rows.open()` uses one thread. Ctrl-C ends `next` and `due` after the rows in
 work, at most 16,384 for each thread, but not `rows.open()`. A single call
-releases the lock only if its `effort` is over the default.
+releases the lock only if its `effort` is over the default, and it does not look
+for signals.
 
 The host calls `earliest` and `least` are not here, since array libraries
 reduce `unix` directly.

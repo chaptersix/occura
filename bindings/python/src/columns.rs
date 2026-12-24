@@ -1,5 +1,5 @@
 use crate::instant;
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{PyBuffer, PyUntypedBuffer};
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyIterator, PyMemoryView, PyString};
@@ -137,6 +137,14 @@ impl Cursors {
             }
             length("after", buffer.item_count(), rows)?;
             return Ok(Self::Each(buffer.to_vec(value.py())?));
+        }
+        // The items of `bytes` are ints too, but they are parts of the int64
+        // values that the caller meant.
+        let bytes = PyUntypedBuffer::get(value).ok();
+        if bytes.is_some_and(|b| b.dimensions() > 0 && b.item_size() == 1) {
+            return Err(PyTypeError::new_err(
+                "after is a buffer of single bytes, not of int64",
+            ));
         }
         let items = match value.try_iter() {
             Ok(items) => items,
