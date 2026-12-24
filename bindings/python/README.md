@@ -16,12 +16,16 @@ published, and its name and version are provisional.
 datetime.datetime(2025, 11, 2, 6, 30, tzinfo=datetime.timezone.utc)
 >>> daily.next(1_762_061_400)
 1762065000
+>>> daily.previous(1_762_065_000)
+1762061400
 
 ```
 
-`Schedule` has `next`, `matches`, `between` and `resume`. `effort`, the limit
+`Schedule` has `next`, `previous`, `matches`, `between` and `resume`. `effort`, the limit
 on the work of one query, is a keyword argument with the default 100,000. A
-schedule can be shared between threads.
+schedule can be shared between threads. `previous` is
+[for the cron formats alone](../../docs/host.md#previous-occurrence) and raises
+`Unsupported` for the others. The batch calls have no `previous`.
 
 ## Instants
 
@@ -31,7 +35,20 @@ and its cursor must have the same form.
 
 A naive `datetime` is a `ValueError`, since it does not name one instant. So
 is a `datetime` with a fraction of a second. Rounding down never changes the
-result of `next`: use `now.replace(microsecond=0)`.
+result of `next`: use `now.replace(microsecond=0)`. For `previous` round up
+instead, because rounding down can lose an occurrence at that second. Convert
+to UTC before you add, since Python adds on the local clock and forgets `fold`:
+
+```python
+>>> from datetime import timedelta
+>>> now = datetime(2025, 11, 2, 1, 30, 0, 500_000, tzinfo=timezone(timedelta(hours=-5)))
+>>> up = now.astimezone(timezone.utc)
+>>> if up.microsecond:
+...     up = up.replace(microsecond=0) + timedelta(seconds=1)
+>>> daily.previous(up)
+datetime.datetime(2025, 11, 2, 6, 30, tzinfo=datetime.timezone.utc)
+
+```
 
 ## Errors
 
@@ -40,7 +57,7 @@ A status other than `ok` is an exception with the numbers `status` and
 
 | Class | Status |
 |---|---|
-| `KnownEmpty`, `Exhausted` | 1, 2. Both are `NoOccurrence`: `next` has no answer |
+| `KnownEmpty`, `Exhausted` | 1, 2. Both are `NoOccurrence`: `next` or `previous` has no answer |
 | `Invalid`, `Unsupported` | 3, 4 |
 | `MissingZone`, `OutOfRange`, `InputLimit`, `BudgetExceeded` | 5 to 8 |
 | `Unsynchronized`, `MissingTime`, `RepeatedTime` | 9 to 11 |

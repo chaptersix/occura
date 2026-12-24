@@ -31,7 +31,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
-| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and nightly [on macOS](#macos) |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
@@ -141,6 +141,27 @@ digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
 
+## macOS
+
+GitHub often has no macOS runner, and cancels the job before it starts. So
+[a workflow of its own](../.github/workflows/macos.yml) runs `mise run python`
+there, nightly and by hand. Branches, pull requests and merges start no macOS
+job, and neither `check` nor `verify` needs a Mac.
+[Its runs](https://github.com/chaptersix/occura/actions/workflows/macos.yml)
+show the last result and its commit.
+
+* A passing run of a branch or of `main` covers Linux and Windows only.
+* A macOS job that never started counts as not tested.
+* A release needs a macOS job that passed on that exact commit. Start the
+  workflow by hand on a branch or tag that points to it.
+
+To find the result for a commit, look for the run of the "macOS" workflow with
+its hash, or for the check `python (macos-latest)` on the page of the commit.
+Most commits have none. The nightly run tests the head of `main` at that time.
+
+GitHub turns off the schedule of a public repository after 60 days without
+activity. Then nothing tests macOS until someone turns the workflow on again.
+
 ## Host API
 
 [The host crate's tests](../host/tests) run the README and
@@ -192,7 +213,9 @@ them. Never paste what an implementation printed, Occura included. If Occura
 disagrees, report it and change neither side to make the test pass. Do not use
 an input whose meaning is still open. The test checks that the readable
 instants equal the numbers, that each source exists, that every format, named
-policy and status code of a single call is covered, and that any change to an
+policy and status code of a single call is covered, that `previous` has an
+answer in every cron format, both local-time errors, `exhausted` and the refusal
+of every RRULE format, and that any change to an
 expected value is reported.
 
 A binding must read this file, not a copy, and run every case through its own
@@ -206,7 +229,9 @@ public interface:
 * Compare the status number, the reason number if there is one, and the whole
   value. A page without a cursor has `more` set to `null`.
 * Do not skip a case. A binding without batch calls runs `cases` alone and says
-  so. Fail on a `version` or a call that it does not know.
+  so. A binding that lacks a call leaves out the cases of that call by its name,
+  prints how many, and says so in its document. Fail on a `version` or a call
+  that it does not know, even then.
 * For a mismatch, report the name of the case, the `tzdb` of the file and the
   one from `versions()`. If they differ, the cause can be new zone data.
 

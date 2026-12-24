@@ -244,6 +244,13 @@ impl Module {
         })
     }
 
+    /// The greatest occurrence before an instant, for the cron formats.
+    pub fn previous(&mut self, handle: u64, before: i64, effort: u32, out: usize) -> u32 {
+        self.simple(out, |m| {
+            Ok(Record::value(m.schedule(handle)?.previous(before, effort)?))
+        })
+    }
+
     /// Whether an instant is an occurrence.
     pub fn matches(&mut self, handle: u64, at: i64, effort: u32, out: usize) -> u32 {
         self.simple(out, |m| {

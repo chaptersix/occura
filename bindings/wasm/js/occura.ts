@@ -128,6 +128,7 @@ interface Exports {
   ): number;
   occura_close(handle: bigint): number;
   occura_next(handle: bigint, after: bigint, effort: number, out: Address): number;
+  occura_previous(handle: bigint, before: bigint, effort: number, out: Address): number;
   occura_matches(handle: bigint, at: bigint, effort: number, out: Address): number;
   occura_between(
     handle: bigint, start: bigint, end: bigint, maxItems: number, effort: number,
@@ -439,6 +440,20 @@ export class Schedule extends Resource {
       this.handle, i64(after, "after"), u32(effort, "effort"), core.out,
     );
     if (status === Status["known-empty"]) return "known-empty";
+    if (status === Status.exhausted) return "exhausted";
+    core.check(status);
+    return core.value;
+  }
+
+  /**
+   * The greatest occurrence strictly before `before`, or that there is none.
+   * The cron formats alone have it. The others throw `unsupported`.
+   */
+  previous(before: bigint, effort = DEFAULT_EFFORT): bigint | "exhausted" {
+    const { core } = this;
+    const status = core.wasm.occura_previous(
+      this.handle, i64(before, "before"), u32(effort, "effort"), core.out,
+    );
     if (status === Status.exhausted) return "exhausted";
     core.check(status);
     return core.value;

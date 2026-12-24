@@ -1369,6 +1369,294 @@
       "query": null,
       "expect": {"status": 3},
       "utc": {}
+    },
+    {
+      "name": "previous-weekday",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "January 6, 2025 is a Monday and its 09:30 is later. Friday is the 3rd.",
+      "open": {"format": "cron-posix-2017", "text": "30 9 * * 1-5", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1736154000, "effort": 100000},
+      "expect": {"status": 0, "value": 1735896600},
+      "utc": {"before": "20250106T090000Z", "value": "20250103T093000Z"}
+    },
+    {
+      "name": "previous-is-strict",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "The cursor is the occurrence of Monday, January 6. The one before it is on Friday.",
+      "open": {"format": "cron-posix-2017", "text": "30 9 * * 1-5", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1736155800, "effort": 100000},
+      "expect": {"status": 0, "value": 1735896600},
+      "utc": {"before": "20250106T093000Z", "value": "20250103T093000Z"}
+    },
+    {
+      "name": "previous-one-second-later",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "One second after the occurrence of January 6, that occurrence is before the cursor.",
+      "open": {"format": "cron-posix-2017", "text": "30 9 * * 1-5", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1736155801, "effort": 100000},
+      "expect": {"status": 0, "value": 1736155800},
+      "utc": {"before": "20250106T093001Z", "value": "20250106T093000Z"}
+    },
+    {
+      "name": "previous-across-the-epoch",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "The cursor is midnight and is 0. The midnight before is a day of 86,400 seconds earlier.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 0, "effort": 100000},
+      "expect": {"status": 0, "value": -86400},
+      "utc": {"before": "19700101T000000Z", "value": "19691231T000000Z"}
+    },
+    {
+      "name": "previous-leap-day-across-2100",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "The example of the section. 2100 is not a leap year.",
+      "open": {"format": "cron-kubernetes", "text": "0 0 29 2 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 4233686400, "effort": 100000},
+      "expect": {"status": 0, "value": 3981312000},
+      "utc": {"before": "21040229T000000Z", "value": "20960229T000000Z"}
+    },
+    {
+      "name": "previous-temporal-day-and-weekday",
+      "source": "docs/cron.md#dialecttemporal",
+      "why": "Both day fields must match. June 13, 2025 is a Friday, and the cursor is before the next 13th.",
+      "open": {"format": "cron-temporal", "text": "0 0 13 * fri", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1751328000, "effort": 100000},
+      "expect": {"status": 0, "value": 1749772800},
+      "utc": {"before": "20250701T000000Z", "value": "20250613T000000Z"}
+    },
+    {
+      "name": "previous-gap-pre-transition",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. Forward by one hour: 03:30 at -04:00.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "pre-transition"},
+      "query": {"call": "previous", "before": 1741521600, "effort": 100000},
+      "expect": {"status": 0, "value": 1741505400},
+      "utc": {"before": "20250309T120000Z", "value": "20250309T073000Z"}
+    },
+    {
+      "name": "previous-gap-literal-clock",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. Skipped. 02:30 on March 8 is at -05:00.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "previous", "before": 1741521600, "effort": 100000},
+      "expect": {"status": 0, "value": 1741419000},
+      "utc": {"before": "20250309T120000Z", "value": "20250308T073000Z"}
+    },
+    {
+      "name": "previous-gap-reject",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. It could be 06:30Z or 07:30Z. Both are before the cursor and after the occurrence of March 8.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": {"call": "previous", "before": 1741521600, "effort": 100000},
+      "expect": {"status": 10},
+      "utc": {"before": "20250309T120000Z"}
+    },
+    {
+      "name": "previous-gap-reject-out-of-reach",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. Its earlier projection, 06:30Z, is not before the cursor, so it cannot change the answer.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": {"call": "previous", "before": 1741501800, "effort": 100000},
+      "expect": {"status": 0, "value": 1741419000},
+      "utc": {"before": "20250309T063000Z", "value": "20250308T073000Z"}
+    },
+    {
+      "name": "previous-gap-vixie-fixed-time",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. A fixed-time job runs at the change.",
+      "open": {"format": "cron-vixie", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "previous", "before": 1741521600, "effort": 100000},
+      "expect": {"status": 0, "value": 1741503600},
+      "utc": {"before": "20250309T120000Z", "value": "20250309T070000Z"}
+    },
+    {
+      "name": "previous-gap-vixie-wildcard",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes from -05:00 to -04:00 at 07:00Z on March 9, 2025, so 02:30 is missing. The minute begins with *, so the gap is skipped. The last label of March 8 is 02:30.",
+      "open": {"format": "cron-vixie", "text": "*/30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "previous", "before": 1741521600, "effort": 100000},
+      "expect": {"status": 0, "value": 1741419000},
+      "utc": {"before": "20250309T120000Z", "value": "20250308T073000Z"}
+    },
+    {
+      "name": "previous-gap-moves-a-label-past-a-later-one",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "Lord Howe goes from +10:30 to +11:00 at 15:30Z, when 02:00 becomes 02:30. The missing 02:15 moves forward by half an hour to 15:45Z, after the instant of 02:30.",
+      "open": {"format": "cron-posix-2017", "text": "15,30 2 * * *", "start": null, "zone": "Australia/Lord_Howe", "policy": "pre-transition"},
+      "query": {"call": "previous", "before": 1759593600, "effort": 100000},
+      "expect": {"status": 0, "value": 1759592700},
+      "utc": {"before": "20251004T160000Z", "value": "20251004T154500Z"}
+    },
+    {
+      "name": "previous-gap-then-the-later-label",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "Lord Howe goes from +10:30 to +11:00 at 15:30Z, when 02:00 becomes 02:30. Before 15:45Z, the instant of 02:15, comes that of 02:30.",
+      "open": {"format": "cron-posix-2017", "text": "15,30 2 * * *", "start": null, "zone": "Australia/Lord_Howe", "policy": "pre-transition"},
+      "query": {"call": "previous", "before": 1759592700, "effort": 100000},
+      "expect": {"status": 0, "value": 1759591800},
+      "utc": {"before": "20251004T154500Z", "value": "20251004T153000Z"}
+    },
+    {
+      "name": "previous-overlap-both-later",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. The default keeps both, and the later comes first.",
+      "open": {"format": "cron-kubernetes", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "previous", "before": 1762084800, "effort": 100000},
+      "expect": {"status": 0, "value": 1762065000},
+      "utc": {"before": "20251102T120000Z", "value": "20251102T063000Z"}
+    },
+    {
+      "name": "previous-overlap-both-earlier",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. The default keeps both. Before the later comes the earlier.",
+      "open": {"format": "cron-kubernetes", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "previous", "before": 1762065000, "effort": 100000},
+      "expect": {"status": 0, "value": 1762061400},
+      "utc": {"before": "20251102T063000Z", "value": "20251102T053000Z"}
+    },
+    {
+      "name": "previous-overlap-pre-transition",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. The earlier alone.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": "pre-transition"},
+      "query": {"call": "previous", "before": 1762084800, "effort": 100000},
+      "expect": {"status": 0, "value": 1762061400},
+      "utc": {"before": "20251102T120000Z", "value": "20251102T053000Z"}
+    },
+    {
+      "name": "previous-overlap-quartz-default",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. The default keeps the later alone, which is the cursor. November 1 is at -04:00.",
+      "open": {"format": "cron-quartz", "text": "0 30 1 * * ?", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "previous", "before": 1762065000, "effort": 100000},
+      "expect": {"status": 0, "value": 1761975000},
+      "utc": {"before": "20251102T063000Z", "value": "20251101T053000Z"}
+    },
+    {
+      "name": "previous-overlap-eventbridge",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. The policy keeps the later alone.",
+      "open": {"format": "cron-eventbridge", "text": "30 1 * * ? *", "start": null, "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "previous", "before": 1762084800, "effort": 100000},
+      "expect": {"status": 0, "value": 1762065000},
+      "utc": {"before": "20251102T120000Z", "value": "20251102T063000Z"}
+    },
+    {
+      "name": "previous-overlap-reject",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "New York goes back at 06:00Z on November 2, 2025, so 01:30 is 05:30Z and 06:30Z. Both are before the cursor and after the occurrence of November 1.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": {"call": "previous", "before": 1762084800, "effort": 100000},
+      "expect": {"status": 11},
+      "utc": {"before": "20251102T120000Z"}
+    },
+    {
+      "name": "previous-reaches-the-first-second",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "The example of the section. The first second of year 1 is an occurrence.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 1 1 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": -62135596799, "effort": 100000},
+      "expect": {"status": 0, "value": -62135596800},
+      "utc": {"before": "00010101T000001Z", "value": "00010101T000000Z"}
+    },
+    {
+      "name": "previous-exhausted-at-the-first-second",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "Nothing is before the first second of year 1.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 1 1 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": -62135596800, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"before": "00010101T000000Z"}
+    },
+    {
+      "name": "previous-exhausted-before-1970",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "Quartz begins with 1970, so no midnight is before its first.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 * * ?", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 0, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"before": "19700101T000000Z"}
+    },
+    {
+      "name": "previous-of-no-date-is-not-known-empty",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "February has no 31st. The outcome is exhausted even if the expression matches no date.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 31 2 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1735689600, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"before": "20250101T000000Z"}
+    },
+    {
+      "name": "previous-from-the-last-second",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "The cursor is the last instant. 23:59:00 is the last whole minute before it.",
+      "open": {"format": "cron-posix-2017", "text": "* * * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 253402300799, "effort": 100000},
+      "expect": {"status": 0, "value": 253402300740},
+      "utc": {"before": "99991231T235959Z", "value": "99991231T235900Z"}
+    },
+    {
+      "name": "previous-before-year-1",
+      "source": "docs/host.md#host-api",
+      "why": "The number is one second before 0001-01-01T00:00:00Z.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": -62135596801, "effort": 100000},
+      "expect": {"status": 6},
+      "utc": {}
+    },
+    {
+      "name": "previous-after-year-9999",
+      "source": "docs/host.md#host-api",
+      "why": "The number is 10000-01-01T00:00:00Z.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 253402300800, "effort": 100000},
+      "expect": {"status": 6},
+      "utc": {}
+    },
+    {
+      "name": "previous-effort-zero",
+      "source": "docs/cron.md#previous-occurrence",
+      "why": "Each civil day that a search inspects is charged, and this one has to inspect a day.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1735689600, "effort": 0},
+      "expect": {"status": 8},
+      "utc": {"before": "20250101T000000Z"}
+    },
+    {
+      "name": "previous-effort-largest",
+      "source": "docs/host.md#effort",
+      "why": "A larger limit never changes an answer. This is the largest, 2^32 - 1.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1735776000, "effort": 4294967295},
+      "expect": {"status": 0, "value": 1735689600},
+      "utc": {"before": "20250102T000000Z", "value": "20250101T000000Z"}
+    },
+    {
+      "name": "previous-rrule-value",
+      "source": "docs/host.md#previous-occurrence",
+      "why": "January 31 has an occurrence, but only the cron formats have previous.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T090000Z", "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1738368000, "effort": 100000},
+      "expect": {"status": 4, "reason": 6},
+      "utc": {"before": "20250201T000000Z"}
+    },
+    {
+      "name": "previous-rrule-fragment-empty",
+      "source": "docs/host.md#previous-occurrence",
+      "why": "An RRULE format is unsupported even if the schedule is empty.",
+      "open": {"format": "rrule-fragment", "text": "", "start": null, "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 1738368000, "effort": 100000},
+      "expect": {"status": 4, "reason": 6},
+      "utc": {"before": "20250201T000000Z"}
+    },
+    {
+      "name": "previous-rrule-out-of-range",
+      "source": "docs/host.md#previous-occurrence",
+      "why": "The number is 10000-01-01T00:00:00Z. The cursor is checked before the format.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T090000Z", "zone": null, "policy": null},
+      "query": {"call": "previous", "before": 253402300800, "effort": 100000},
+      "expect": {"status": 6},
+      "utc": {}
     }
   ],
   "batches": [

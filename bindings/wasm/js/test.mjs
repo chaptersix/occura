@@ -42,6 +42,8 @@ function ask(schedule, query) {
   switch (call) {
     case "next":
       return schedule.next(at("after"), effort);
+    case "previous":
+      return schedule.previous(at("before"), effort);
     case "matches":
       return schedule.matches(at("at"), effort);
     case "between":
@@ -183,6 +185,7 @@ test("a closed handle is a status", () => {
   schedule.close();
   batch.close();
   failsWith("closed-handle", () => schedule.next(0n));
+  failsWith("closed-handle", () => schedule.previous(0n));
   failsWith("closed-handle", () => schedule.matches(0n));
   failsWith("closed-handle", () => schedule.between(0n, 1n));
   failsWith("closed-handle", () => schedule.resume(0n, 9n, 1n));
@@ -193,6 +196,7 @@ test("a closed handle is a status", () => {
   failsWith("closed-handle", () => batch.row(0));
   // A row keeps what it needs.
   assert.equal(row.next(0n), 86_400n);
+  assert.equal(row.previous(0n), -86_400n);
   row.close();
   failsWith("closed-handle", () => row.next(0n));
 });
@@ -205,6 +209,11 @@ test("numbers that WebAssembly would wrap are refused", () => {
   assert.throws(() => schedule.next(0n, -1), RangeError);
   assert.throws(() => schedule.between(0n, 1n, 1.5), RangeError);
   failsWith("out-of-range", () => schedule.next((1n << 63n) - 1n));
+  assert.throws(() => schedule.previous(1n << 63n), RangeError);
+  assert.throws(() => schedule.previous(0), TypeError);
+  assert.throws(() => schedule.previous(0n, 2 ** 32), RangeError);
+  assert.throws(() => schedule.previous(0n, -1), RangeError);
+  failsWith("out-of-range", () => schedule.previous((1n << 63n) - 1n));
   schedule.close();
 });
 
@@ -215,6 +224,13 @@ test("an error says why", () => {
     reason: 166,
     message: "invalid: expected five fields",
   });
+  const rule = occura.open("rrule-value", "FREQ=DAILY", { start: "20250101T000000Z" });
+  assert.throws(() => rule.previous(1_800_000_000n), {
+    status: Status.unsupported,
+    reason: 6,
+    message: "unsupported: previous occurrence of an RRULE format",
+  });
+  rule.close();
   // Text over the room that is kept between calls moves the memory.
   failsWith("input-limit", () => occura.open("cron-vixie", "é".repeat(5_000_000)));
 });

@@ -1,43 +1,4 @@
 //! Scoped C calling convention experiment. Never exported by the library.
-#[cfg(test)]
-mod tests {
-
-    #[test]
-    fn independent_status_per_request() {
-        use super::*;
-        use occura::recurrence::{IanaZone, Schedule, LITERAL_CLOCK};
-        let zone = IanaZone::load("America/New_York").unwrap();
-        let s = Schedule::parse("DTSTART;TZID=America/New_York:20251102T013000").unwrap();
-        let p = s.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
-        let earlier = "20251102T053000Z"
-            .parse::<Instant>()
-            .unwrap()
-            .unix_seconds();
-        let mut batch = [Request {
-            after: earlier,
-            work: 5,
-        }; WIDTH];
-        batch[1].after += 3600;
-        batch[2].work = 0;
-        batch[3].after = i64::MAX;
-        let out = call_batch(&p, batch);
-        assert_eq!(
-            out[0],
-            Reply {
-                code: AT,
-                seconds: earlier + 3600
-            }
-        );
-        assert_eq!(out[1].code, EXHAUSTED);
-        assert_eq!(out[2].code, BUDGET);
-        assert_eq!(out[3].code, RANGE);
-        for (q, r) in batch.into_iter().zip(out) {
-            assert_eq!(call(&p, q), r)
-        }
-        let empty = Schedule::default();
-        assert_eq!(call(&empty.compile().unwrap(), batch[0]).code, EMPTY);
-    }
-}
 
 use core::ffi::c_void;
 use occura::recurrence::{Error, Instant, Next, Plan};
@@ -117,4 +78,43 @@ pub fn call(p: &Plan, q: Request) -> Reply {
 pub fn call_batch(p: &Plan, q: [Request; WIDTH]) -> [Reply; WIDTH] {
     // SAFETY: p lives through the synchronous call.
     unsafe { batch(core::ptr::from_ref(p).cast(), Batch(q)).0 }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn independent_status_per_request() {
+        use super::*;
+        use occura::recurrence::{IanaZone, Schedule, LITERAL_CLOCK};
+        let zone = IanaZone::load("America/New_York").unwrap();
+        let s = Schedule::parse("DTSTART;TZID=America/New_York:20251102T013000").unwrap();
+        let p = s.compile_in(zone.as_zone(), LITERAL_CLOCK).unwrap();
+        let earlier = "20251102T053000Z"
+            .parse::<Instant>()
+            .unwrap()
+            .unix_seconds();
+        let mut batch = [Request {
+            after: earlier,
+            work: 5,
+        }; WIDTH];
+        batch[1].after += 3600;
+        batch[2].work = 0;
+        batch[3].after = i64::MAX;
+        let out = call_batch(&p, batch);
+        assert_eq!(
+            out[0],
+            Reply {
+                code: AT,
+                seconds: earlier + 3600
+            }
+        );
+        assert_eq!(out[1].code, EXHAUSTED);
+        assert_eq!(out[2].code, BUDGET);
+        assert_eq!(out[3].code, RANGE);
+        for (q, r) in batch.into_iter().zip(out) {
+            assert_eq!(call(&p, q), r)
+        }
+        let empty = Schedule::default();
+        assert_eq!(call(&empty.compile().unwrap(), batch[0]).code, EMPTY);
+    }
 }

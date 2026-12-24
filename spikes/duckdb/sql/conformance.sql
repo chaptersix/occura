@@ -1,5 +1,6 @@
 -- Every single call in host/conformance.json, its `cases`, through the SQL
--- functions. The calls over many rows in `batches` are not run. Fails on a
+-- functions. The calls over many rows in `batches` are not run, nor are those of
+-- `previous`, which has no SQL function. The result counts them. Fails on a
 -- mismatch, on an unknown call and if a case is missing from the comparison.
 LOAD 'target/occura.duckdb_extension';
 SET TimeZone = 'UTC';
@@ -24,7 +25,8 @@ SELECT c->>'$.name' AS name,
      'not-attempted'][(c->>'$.expect.status')::INTEGER + 1] AS status,
     (c->>'$.expect.reason')::UINTEGER AS reason,
     c->'$.expect.value' AS value
-FROM (SELECT unnest(cases) AS c FROM file);
+FROM (SELECT unnest(cases) AS c FROM file)
+WHERE c->>'$.query.call' IS DISTINCT FROM 'previous';
 
 -- `next` answers itself and `open`. A window answers the others: `matches` is
 -- the window of one second, and `resume` starts it after the cursor.
@@ -56,5 +58,6 @@ FROM answers;
 SELECT name, call, n, d, status, reason, value FROM compared WHERE same IS NOT true;
 SELECT call, count(*) AS cases, count(*) FILTER (same) AS same FROM compared GROUP BY call ORDER BY call;
 SELECT CASE WHEN version <> 1 THEN error('unknown version of the file')
-    WHEN len(cases) <> (SELECT count(*) FROM compared WHERE same) THEN error('some cases do not match')
-    ELSE format('all {} cases match, tzdb {}', len(cases), tzdb) END AS result FROM file;
+    WHEN len(cases) - previous <> (SELECT count(*) FROM compared WHERE same) THEN error('some cases do not match')
+    ELSE format('all {} cases match, {} of previous not run, tzdb {}', len(cases) - previous, previous, tzdb) END AS result
+FROM (SELECT *, len(list_filter(cases, lambda c: c->>'$.query.call' = 'previous')) AS previous FROM file);
