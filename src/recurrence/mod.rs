@@ -1,5 +1,5 @@
 //! RFC 5545 recurrence fragments. See the repository's docs/engine.md for the subset.
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 #[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
@@ -80,6 +80,10 @@ pub struct Schedule {
     rule: Option<RRule>,
     additions: Vec<i64>,
     exceptions: Vec<i64>,
+    /// DTEND or DURATION. The copy in a [`Plan`] holds the length of the
+    /// plan: a DTEND after it is resolved, or the length that was attached.
+    /// In a box, because few schedules have one and it needs three words.
+    end: Option<Box<length::End>>,
 }
 /// Remove each line break that is followed by a space or tab, and that blank.
 /// A single pass, so removing one fold cannot create another.
@@ -137,20 +141,26 @@ impl Schedule {
     }
     /// Parse a strict recurrence fragment. This is not an iCalendar reader.
     ///
-    /// The fragment holds DTSTART, at most one RRULE and any number of RDATE
-    /// and EXDATE lines, in any order. Lines end with CRLF or LF. Folded
-    /// lines and blank lines are accepted, and so is a quoted TZID. The empty
-    /// string is the empty schedule. Other text without a DTSTART is an error.
+    /// The fragment holds DTSTART, at most one RRULE, at most one of DTEND
+    /// and DURATION, and any number of RDATE and EXDATE lines, in any order.
+    /// Lines end with CRLF or LF. Folded lines and blank lines are accepted,
+    /// and so is a quoted TZID. The empty string is the empty schedule. Other
+    /// text without a DTSTART is an error.
+    ///
+    /// DTEND and DURATION give every occurrence a length, which
+    /// [`Plan::end_of`] reads. They change no start.
     ///
     /// For data from a calendar file, the caller must first:
     ///
-    /// * extract these four properties from one component and drop the rest,
+    /// * extract these six properties from one component and drop the rest,
     ///   including `BEGIN` and `END` lines
     /// * remove parameters other than TZID and VALUE
     /// * supply UNTIL in UTC when DTSTART is in UTC or has a TZID, and
     ///   otherwise with the same value type as DTSTART
     /// * decide what to do with a second RRULE, an EXRULE or a PERIOD-valued
     ///   RDATE
+    /// * write a DTEND in another time zone than DTSTART in that of DTSTART,
+    ///   and drop a DTEND that equals DTSTART
     ///
     /// # Errors
     ///
@@ -170,6 +180,8 @@ impl Schedule {
         };
         let mut basis = None;
         let mut rule_text = None;
+        let mut end = None;
+        let mut duration = None;
         let unfolded = unfold(text);
         for line in unfolded.lines().filter(|line| !line.is_empty()) {
             let (header, value) =
@@ -180,13 +192,19 @@ impl Schedule {
             };
             let kind = name.to_ascii_uppercase();
             match kind.as_str() {
-                "DTSTART" | "RDATE" | "EXDATE" => {}
-                "RRULE" if parameters.is_some() => {
+                "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => {}
+                "RRULE" | "DURATION" if parameters.is_some() => {
                     return Err(Error::Unsupported(Reason::Parameter));
                 }
                 "RRULE" => {
                     if rule_text.replace(value).is_some() {
                         return Err(Error::Unsupported(Reason::MultipleRules));
+                    }
+                    continue;
+                }
+                "DURATION" => {
+                    if duration.replace(length::parse(value)?).is_some() {
+                        return Err(Error::Invalid(Reason::DuplicateDuration));
                     }
                     continue;
                 }
@@ -255,6 +273,11 @@ impl Schedule {
                             return Err(Error::Invalid(Reason::DuplicateStart));
                         }
                     }
+                    "DTEND" => {
+                        if end.replace(t).is_some() {
+                            return Err(Error::Invalid(Reason::DuplicateEnd));
+                        }
+                    }
                     "RDATE" => s.additions.push(t),
                     _ => s.exceptions.push(t),
                 }
@@ -265,6 +288,8 @@ impl Schedule {
         if let Some(value) = rule_text {
             s.rule = Some(RRule::parse_for(value, s.basis == Basis::Date)?);
         }
+        let start = s.start.ok_or(Error::Invalid(Reason::MissingStart))?;
+        s.end = length::End::new(&s.basis, start, end, duration)?.map(Box::new);
         s.validate()?;
         Ok(s)
     }
@@ -283,6 +308,8 @@ impl Schedule {
 mod cursor;
 pub use cursor::{Cursor, CursorPage};
 mod elapsed;
+mod length;
+pub use length::Length;
 mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};

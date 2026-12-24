@@ -13,6 +13,7 @@ source = [
   "src/recurrence/calendar",
   "src/recurrence/calendar.rs",
   "src/recurrence/context.rs",
+  "src/recurrence/length.rs",
   "src/recurrence/mod.rs",
   "src/recurrence/preview.rs",
   "src/recurrence/query_set.rs",
@@ -114,14 +115,14 @@ not_covered = "Not covered"
 [ical]
 source = { missing = "package R3 writes the first part of the evaluator" }
 profile = "docs/icalendar.md"
-model = { missing = "package R2 writes the independent model from the profile" }
-tests = { missing = "package R2 adds the ical target with the tests of the model" }
+model = "design/ical_reference.rs"
+tests = "ical"
 sweep = { missing = "package R13 adds the sweep over the vendored files" }
 upstream = { missing = "package R8 compares the files that package R7 records" }
 fuzz = { missing = "package R9 adds the two fuzz targets and their seeds" }
 bench = { missing = "package R13 adds the rows for reading, compiling and querying" }
 proofs = { missing = "package R12 proves that content lines are read in one way" }
-testing = { missing = "package R2 writes the section on the reader" }
+testing = "Calendar files"
 verification = { missing = "package R12 writes the section on its proofs" }
 performance = { missing = "package R13 writes the section on its measurements" }
 architecture = { missing = "package R15 brings the architecture up to date" }

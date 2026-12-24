@@ -29,8 +29,9 @@ hand, the model is independent, a disagreement is a finding, upstream bugs
 are not ported, and every check is shown to fail on a planted fault. The
 [format gate](../docs/testing.md#format-gate) and the
 [limits gate](../docs/testing.md#limits) list what a package still lacks.
-The reader of calendar files is a new format, `ical`, and gets every
-artifact in the manifest without a waiver.
+The reader of calendar files is a new format, `ical`. It ends with every
+artifact in the manifest; while it is built, each missing artifact has a
+waiver that names the package to remove it (decision 20).
 
 ### What the research changes
 
@@ -284,14 +285,14 @@ let page = plan.overlapping(a..b, Limits::default())?; // start and end of each
 
 // An override, built by hand. The key is the original start.
 let series = Series::new(plan)
-    .replace(march_9, march_9_at_23, Length::exact(36_000)?)?
+    .replace(march_9, march_9_at_23, Length::exact(36_000))?
     .cancel(march_12)?;
 let page = series.overlapping(a..b, Limits::default())?; // key, start, end
 
-// A file. Feature `ical`. The text comes from the caller.
-let stream = ical::Stream::read(text, ical::ReadLimits::default())?;
+// A file. Feature `ical`. The octets come from the caller.
+let stream = ical::Stream::read(bytes, ical::ReadLimits::default())?;
 for event in stream.events() {
-    match event.compile(&IanaZones, None) {
+    match event.compile(&IanaZones, None, PRE_TRANSITION) {
         Ok(series) => show(event.uid(), series.overlapping(a..b, Limits::default())?),
         Err(error) => report(event.uid(), event.line(), error),
     }
@@ -304,8 +305,8 @@ for event in stream.events() {
 use occura::recurrence::{IanaZones, Limits, Series};
 use occura_ical::{ReadLimits, Stream};
 
-let stream = Stream::read(text, ReadLimits::default())?;
-let series: Series = stream.events().next().unwrap().compile(&IanaZones, None)?;
+let stream = Stream::read(bytes, ReadLimits::default())?;
+let series: Series = stream.events().next().unwrap().compile(&IanaZones, None, PRE_TRANSITION)?;
 ```
 
 The calling code is almost the same. B has one real advantage: the compiler
@@ -409,12 +410,30 @@ weight:
 Issues 12 and 17 are in the head's queue and not in this plan's. D2 starts
 on main. If they merge first, D2 takes the rebase.
 
+**What issue 17 decided.** `Occurrences` and one plan per format stay as
+the seam. `Limits`, `Page`, `Next`, `Policy`, `Gap` and `Overlap` stay
+closed, because the models match their enums exhaustively; the new types `Length`, `Spans`
+and `Series` are extensible from the start. `Plan` is a forwarder with one
+name per query. The resolver was left to its first user:
+
+```rust
+pub trait Zones {
+    fn zone(&self, name: &str) -> Result<Zone, Error>;
+}
+```
+
+with an implementation for closures and for `IanaZones`. An unknown name is
+`Error::MissingZone`. Package R3 adds it.
+
 ### Reading files
 
 No crate here opens a file, a socket or a URL. `ical::Stream::read` takes
-`&str`. A caller with bytes validates UTF-8 first, which RFC 5545 §6 makes
-the charset to accept. The same holds for the host and the bindings: they
-take the text. Reasons: the core is `no_std`, a path API adds an error class
+the octets, `&[u8]`, because lines are unfolded on octets and a fold may
+split a UTF-8 sequence (RFC 5545 §3.1). Each unfolded line is then checked
+as UTF-8, the charset of §6. A host language whose strings are not octets
+passes the UTF-8 encoding of its text. The host and the bindings take text
+in that way, so a file with a fold inside a UTF-8 sequence cannot be given
+to them, and their documents say so. Reasons for no file API: the core is `no_std`, a path API adds an error class
 per platform, and a caller that reads from a database or a network already
 holds the bytes.
 
@@ -428,19 +447,22 @@ profile fixes them. The starting values:
 |---|---|
 | Text of one stream | 16 MiB |
 | Nesting depth | 8 |
-| Events in one stream | 65,536 |
+| Rows of one stream | 65,536 |
 | Properties in one component | 4,096 |
 | Parameters of one property | 64 |
 | Overrides of one series | 65,536 |
 | Observances in one VTIMEZONE | 1,024 |
 | Onsets of one VTIMEZONE, after its rules and RDATE lines are expanded | 65,536, the limit of `Zone` |
-| Dates in the RDATE and EXDATE lines of one series | 65,536 |
 | The fragment of one component | 65,536 bytes, the fragment parser's present limit |
 
 There is no limit on one line: the text limit bounds it, and the fragment
-limit bounds what reaches the rule parser. The reader keeps an explicit
-stack and does not recurse. A stream over a limit is `InputLimit` and never
-a partial result.
+limit bounds what reaches the rule parser, and with it the dates in the
+RDATE and EXDATE lines of one series, which have no limit of their own. The
+reader keeps an explicit stack and does not recurse. A stream over a limit
+of the stream is `InputLimit` and never a partial result. A limit on one
+component or one series fails its row and leaves the other rows, as
+[the profile](../docs/icalendar.md) decides. A fault in a property of the
+calendar object itself fails the stream.
 
 **Strict where meaning is at stake, tolerant where the RFC says to ignore.**
 An unknown parameter or component is skipped, because §3.2 and §3.6 say
@@ -476,7 +498,7 @@ resume_overlapping(start, end, last_start, last_key, max_items, effort)
 end_of(start, effort)
 
 open_calendar(text, zone, policy, zones)               → a batch: one row per series
-uid(row), line(row)                                    which event a row is
+type(row), uid(row), method(row), line(row)            which component a row is
 ```
 
 * `length` is text in the `dur-value` grammar, which every binding can pass.
@@ -486,7 +508,9 @@ uid(row), line(row)                                    which event a row is
 * The cursor of an overlap call is the pair (start, key). For a plan and a
   set the two are equal, and a pair that differs is `Invalid`.
 * A calendar is a [batch](../docs/host.md#batches) whose rows come from one
-  stream, in the order of first appearance of each UID. A row that does not
+  stream, one per object, component type and UID, in the order of first
+  appearance. A component without a UID has a row of its own, so `uid(row)`
+  can be absent and two rows of different objects can share one. A row that does not
   compile keeps its status, as a batch row does today. The existing batch
   calls work on it, and `get(row)` gives a handle. `end_of` on the handle of
   a series is `Unsupported`.
@@ -594,7 +618,7 @@ the earlier reasons were kept where they still hold.
 | Several VCALENDAR objects in one stream | **In** | §3.4 allows it. TZIDs are scoped to their object |
 | vCalendar 1.0 | **Refused as `Unsupported`**, by its VERSION | Another format with other rules |
 | X-WR-TIMEZONE and other X- properties | **Ignored** | Not in any RFC. Guessing a zone from one is what [rule 6](../docs/formats.md#rules) forbids. The profile's table of product behaviour records who writes it |
-| VTODO and VJOURNAL | **In, in the reader, for their times only** | They share DTSTART, DUE or DURATION, RRULE and overrides with VEVENT, so the cost is a table of which property gives the end. A VTODO without DTSTART has no occurrences. Status, completion and RFC 10051's task states are not represented: its text does not mention recurrence, as issue 40 noted |
+| VTODO and VJOURNAL | **In, in the reader, for their times only** | They share DTSTART, DUE or DURATION, RRULE and overrides with VEVENT, so the cost is a table of which property gives the end. A VTODO without DTSTART and without RRULE, RDATE, EXDATE and EXRULE has no occurrences. Status, completion and RFC 10051's task states are not represented: its text does not mention recurrence, as issue 40 noted |
 | VTIMEZONE | **In, opt-in, with the reader.** A name that the bundled data knows still resolves to the bundled data | Issue 40's reason was that per-file rules conflict with one pinned snapshot. That holds when the file silently overrides the snapshot, so it does not. But an event whose TZID is not an IANA name cannot be evaluated at all without its VTIMEZONE, and those are common: Outlook writes its own names. The definition is part of the input, so the answer is still a function of the input alone |
 | Writing `.ics` | **Out, except the time properties.** `Schedule::source` and the builders already write those | Occura does not hold SUMMARY, ATTENDEE or any other property. A writer would lose them silently, or the crate would have to keep and escape everything. Writing the time properties back is needed for round-trip tests and stays |
 | Alarms | **Out.** VALARM is parsed and skipped | The RFC does not say that a relative trigger fires for each instance, whether `P1D` before is nominal, or what an override inherits. A DATE event triggers in "the user's configured time zone", which a library does not have. A caller can add an offset to a start or an end |
@@ -727,7 +751,10 @@ tests; pages joined equal one call, as a property; a query with a length of
 the whole time axis returns `Exhausted` or an answer within `work`, never
 more; a set with a member that does not override `spans` treats it as of
 length zero; a planted fault in the lower bound fails a test and is
-restored; limits entries as in D2; the note in `docs/engine.md` is changed.
+restored; the forwarding implementation of `Occurrences` for `Box<T>`
+forwards `spans`, and so does the one for `Arc<T>` if issue 17 has added
+it, with a test through each; limits entries as
+in D2; the note in `docs/engine.md` is changed.
 
 **D4. Compare ends with the references this plan chose.**
 Problem: the comparison of D1 uses recurring-ical-events, which reads DTEND
@@ -819,7 +846,10 @@ queries from the text alone and they match the author's.
 Scope: the instances of a series and its queries, from the profile. The
 master's starts come from the existing models in `design/`. Acceptance: no
 import of `occura` or `kit.rs`; the model's own tests cover each rule of
-the profile once, and each test names its rule.
+the profile once, and each test names its rule. The model's author does
+not read the hand-derived cases. A third author commits the test that runs
+every case of O3 against the model, before O7 adds the evaluator to it, and
+adds the target `series` to the task `fresh-properties`.
 
 **O3. Derive cases for overrides by hand.**
 Scope: at least one case per rule and per Choice, each with the derivation
@@ -911,11 +941,18 @@ example; the document says that DTEND in another zone stays `Unsupported`.
 **F2, F3, F4. Model, implement and compare F1.**
 The vectors are the examples of F1, which a judge recomputed. F2 writes no
 cases. Acceptance for F2: as O2. For F3: each example of F1 is a test that
-fails before the change; inputs that the profile refused before and still
-refuses return the same error; the search before a window uses the largest
+fails before the change; an input that the profile still refuses returns
+the error that the profile of F1 gives it, which for some differs from the
+error before, and the pull request lists those; the search before a window uses the largest
 length of any member, and the pull request says whether the statement of
 `formal/Spans.lean` covers a length per start or names what is unproved.
 For F4: as D5, with the examples of F1 entered in `duration_cases.rs`.
+F3 also decides, in its pull request, what `Schedule::additions` and
+`exceptions` return for a period and for a value in UTC on a zoned start,
+since both accessors give labels today, and it corrects the sentences of
+`docs/engine.md` and `docs/conformance.md` that still call these inputs
+unsupported. R4 names the event that has no time property at all as
+`MissingStart`, which the reader and not the fragment parser reports.
 
 **R1. Write the profile for reading calendar files.**
 Scope: every production of RFC 5545 §3.1 to §3.6 and every property of
@@ -1114,7 +1151,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 15 | Six named references, each for listed features only | Lineages and observed errors, see [the table](#outside-implementations) | The most popular libraries. More references of the same lineage | Edit the table and record again |
 | 16 | Licensed corpora: Apache, BSD, MIT and CC0 files are vendored with notices. LGPL and MPL files are fetched and never committed | The crate is Apache-2.0, and `design/` is not in the published crate | Vendor everything. Vendor nothing | Delete `design/corpus/vendored/` |
 | 17 | No Verus and no Kani for this work. Lean for the module `Spans`. `Overrides` is postponed by the owner, and `ContentLines` needs the owner's agreement | The Verus list is the owner's. Three Kani harnesses already do not fit in memory. The reader is parsing, where fuzzing finds more | Verus on the end computation | Ask the owner to extend the list |
-| 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Package R3 adds the resolver if needed |
+| 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Decided by issue 17: the seam stays, the types named above stay closed, new types are extensible, and package R3 adds the resolver |
 | 19 | The reassessment of issue 40 moves from after overrides to after the reader, and the owner decides on phase 4 from a report | The owner asked for the reader | Stop after overrides | The lead stops opening packages |
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
