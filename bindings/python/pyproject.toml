@@ -1,0 +1,18 @@
+[build-system]
+requires = ["maturin==1.17.0"]
+build-backend = "maturin"
+
+# The name is provisional. Nothing is published.
+[project]
+name = "occura"
+version = "0.0.0"
+description = "RRULE and cron recurrence, one schedule or a million at a time"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.maturin]
+module-name = "occura._native"
+python-source = "python"
+locked = true

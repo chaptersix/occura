@@ -1,0 +1,24 @@
+[package]
+name = "occura-python"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Python extension over the Occura host API"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# The tests are in tests/ and need an interpreter.
+test = false
+doctest = false
+
+[dependencies]
+occura-host = { path = "../../host" }
+# abi3 from 3.11, where the buffer protocol entered the stable ABI. One wheel
+# for each platform then serves every later version.
+pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

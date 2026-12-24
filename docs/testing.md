@@ -31,6 +31,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
