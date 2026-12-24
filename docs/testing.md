@@ -192,6 +192,31 @@ Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
 and the default policy of Vixie cron, whose starts are given.
 
+### Series
+
+The engine does not have [overrides](rfc5545.md#overrides) or
+[the queries on a series](engine.md#a-series-and-its-overrides) yet.
+[series_reference.rs](../design/series_reference.rs) is their independent model,
+written from those two sections alone. It takes the starts and ends of the master
+from the model of event ends, applies the profile's table of items to each
+instance, and filters the result for a query. A second way reads only the
+instances that the profile's search bounds allow.
+
+[series.rs](../design/series.rs) has a test for each rule of the profile, named
+after it, with the inputs and results of the profile's examples. Its properties
+generate zoned series with ranges near offset changes. The two ways agree, pages
+join to one larger page, and `next` walks the starts of `between`.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test series
+```
+
+A failed query returns every fault that it may report. Accept any of them.
+
+Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
+a set that are cron or Temporal plans, and an `OutOfRange` label of the master at
+the edge of the supported years.
+
 ## CI
 
 [ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
