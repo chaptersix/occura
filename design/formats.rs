@@ -497,20 +497,27 @@ fn unclaimed(
     out
 }
 
-/// `mise run verify` and the workflows must run the same tasks.
+/// `mise run verify` and the workflows must run the same tasks. A workflow that
+/// a push does not start, such as a nightly one, does not count.
 fn workflows(repo: &Repo) -> Vec<String> {
     let dir = ".github/workflows";
     let mut runs = Vec::new();
     let mut out = Vec::new();
     for file in repo.names(dir) {
-        for (i, line) in repo.text(&format!("{dir}/{file}")).lines().enumerate() {
+        let text = repo.text(&format!("{dir}/{file}"));
+        let push = text
+            .lines()
+            .any(|l| l.starts_with("on: [push, pull_request"));
+        for (i, line) in text.lines().enumerate() {
             if has_word(line, "cargo") {
                 out.push(format!(
                     "{dir}/{file}:{} calls cargo directly. Use a mise task",
                     i + 1
                 ));
             }
-            runs.push(line.trim().trim_start_matches("- ").to_string());
+            if push {
+                runs.push(line.trim().trim_start_matches("- ").to_string());
+            }
         }
     }
     let manifest = repo.text("Cargo.toml");
@@ -535,7 +542,7 @@ fn workflows(repo: &Repo) -> Vec<String> {
     }
     for name in tasks {
         if !runs.contains(&format!("run: mise run {name}")) {
-            out.push(format!("no workflow runs `mise run {name}`"));
+            out.push(format!("no workflow runs `mise run {name}` on each push"));
         }
     }
     out
@@ -841,7 +848,12 @@ fn each_requirement_is_enforced() {
     );
     case(
         &[(".github/workflows/formal.yml", "mise run proofs", "true")],
-        &["no workflow runs `mise run proofs`"],
+        &["no workflow runs `mise run proofs` on each push"],
+    );
+    // The nightly run on other systems is not enough.
+    case(
+        &[(".github/workflows/ci.yml", "mise run python", "true")],
+        &["no workflow runs `mise run python` on each push"],
     );
     case(
         &[(

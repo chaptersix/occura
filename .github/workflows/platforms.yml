@@ -1,0 +1,33 @@
+# Nightly and by hand only. Pull requests, branches and merges test Linux.
+# See docs/testing.md for what a run shows.
+name: Platforms
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    name: python (${{ matrix.os }})
+    strategy:
+      # GitHub often has no macOS runner, and cancels that job before it starts.
+      fail-fast: false
+      matrix:
+        # The checksum is that of the mise binary for the platform.
+        include:
+          - os: macos-latest
+            sha256: b49fa1881188ddc1b3e79f4667b8f1584be0749a981c4947d1b677fe20fc1ac9
+          - os: windows-latest
+            sha256: 1031dfb5ea7d261cde6c3a7c485ac9c7013997b8bb963ec407b7146707a92e66
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: ${{ matrix.sha256 }}
+          install: false # each task installs what it needs
+          cache: false
+      - run: mise run python
