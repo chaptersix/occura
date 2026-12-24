@@ -160,7 +160,7 @@ fn sweep(zones: &[(&str, &str, usize)], rules: &[&str], seeds: &[&str], counts: 
                                     overlap,
                                     ..PRE_TRANSITION
                                 };
-                                let plan = schedule.compile_in(zone.as_zone(), policy).unwrap();
+                                let plan = schedule.plan_in(zone.as_zone(), policy).unwrap();
                                 for lo in cursors(at, width) {
                                     compare(&plan, lo, &mut tally, &|| {
                                         format!("{source} q={q:?} {policy:?} lo={}", Instant(lo))

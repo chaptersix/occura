@@ -162,139 +162,22 @@ impl Zone {
         changes: &[Transition],
     ) -> Result<(i64, i64), Error> {
         if changes.len() > 65536 {
-            #[cfg(all(kani, occura_loop))]
-            validation::record(validation::SIZE);
             return Err(Error::InputLimit);
         }
         if name.is_empty() || version.is_empty() {
-            #[cfg(all(kani, occura_loop))]
-            validation::record(validation::IDENTITY);
             return Err(Error::Invalid(Reason::ZoneIdentity));
         }
-        let mut min = i64::from(initial);
-        let mut max = min;
-        // Kani tracks an arbitrary entry and pair through both passes.
-        // The arbitrary probe does not affect validation.
-        #[cfg(all(kani, occura_loop))]
-        let probe: usize = kani::any();
-        // Zero denotes the initial offset. Each other witness is one
-        // past the transition index where that bound was attained.
-        #[cfg(all(kani, occura_loop))]
-        let (mut seen, mut low, mut high) = (0usize, 0usize, 0usize);
-        #[cfg(all(kani, occura_loop))]
-        let sample = changes.get(probe).map_or(0, |c| i64::from(c.offset));
-        #[cfg(all(kani, occura_loop))]
-        let spaced = probe >= changes.len().saturating_sub(1)
-            || changes[probe].at.0 as i128 + 172800 <= changes[probe + 1].at.0 as i128;
-        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
-            seen == kani::index && low <= seen && high <= seen &&
-            min == (if low == 0 { initial } else { changes[low - 1].offset }) as i64 &&
-            max == (if high == 0 { initial } else { changes[high - 1].offset }) as i64 &&
-            min <= initial as i64 && initial as i64 <= max &&
-            (probe >= kani::index || (min <= sample && sample <= max))
-        ))]
-        for t in changes {
-            #[cfg(all(kani, occura_loop))]
-            {
-                seen += 1;
-                if i64::from(t.offset) < min {
-                    low = seen;
-                }
-                if i64::from(t.offset) > max {
-                    high = seen;
-                }
-            }
-            min = min.min(t.offset.into());
-            max = max.max(t.offset.into());
-        }
-        #[cfg(all(kani, occura_loop))]
-        {
-            assert!(seen == changes.len());
-            let attained = |i: usize| {
-                if i == 0 {
-                    i64::from(initial)
-                } else {
-                    i64::from(changes[i - 1].offset)
-                }
-            };
-            assert!(min == attained(low));
-            assert!(max == attained(high));
-            if probe < seen {
-                assert!(min <= sample && sample <= max);
-            }
-            kani::cover!(low == 65536, "last entry is minimum");
-            kani::cover!(high == 65536, "last entry is maximum");
-        }
+        let (min, max) = offset_range(initial, changes);
         if min <= -DAY || max >= DAY {
-            #[cfg(all(kani, occura_loop))]
-            {
-                let bad_offset = min <= -86400 || max >= 86400;
-                assert!(bad_offset);
-                validation::record(validation::OFFSET);
-                kani::cover!(
-                    seen == 65536 && low == seen && min <= -86400,
-                    "invalid final offset"
-                );
-            }
             return Err(Error::Unsupported(Reason::ZoneOffset));
         }
-        // Kani 0.68 lacks a Windows model. Its indexed range supplies
-        // the same adjacent slices and assumes valid Instant values.
-        #[cfg(not(all(kani, occura_loop)))]
-        let pairs = changes.windows(2);
-        #[cfg(all(kani, occura_loop))]
-        let pairs = 0..changes.len().saturating_sub(1);
-        #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
-            probe >= kani::index || spaced
-        ))]
-        for w in pairs {
-            #[cfg(all(kani, occura_loop))]
-            let w = {
-                let pair = &changes[w..w + 2];
-                assert!(probe >= w || spaced);
-                kani::assume((0..END).contains(&pair[0].at.0) && (0..END).contains(&pair[1].at.0));
-                pair
-            };
-            if w[1].at <= w[0].at {
-                #[cfg(all(kani, occura_loop))]
-                {
-                    let unordered = w[1].at.0 <= w[0].at.0;
-                    assert!(unordered);
-                    validation::record(validation::ORDER);
-                    kani::cover!(w[1].at.0 == w[0].at.0, "duplicate transition");
-                }
-                return Err(Error::Invalid(Reason::TransitionOrder));
+        match first_close(changes) {
+            Some(i) if changes[i].at <= changes[i - 1].at => {
+                Err(Error::Invalid(Reason::TransitionOrder))
             }
-            if w[1].at.0 - w[0].at.0 < 2 * DAY {
-                #[cfg(all(kani, occura_loop))]
-                {
-                    let delta = i128::from(w[1].at.0) - i128::from(w[0].at.0);
-                    assert!(0 < delta && delta < 172800);
-                    validation::record(validation::SPACING);
-                    kani::cover!(delta == 172799, "one second short");
-                }
-                return Err(Error::Unsupported(Reason::TransitionSpacing));
-            }
+            Some(_) => Err(Error::Unsupported(Reason::TransitionSpacing)),
+            None => Ok((min, max)),
         }
-        #[cfg(all(kani, occura_loop))]
-        {
-            assert!(-86400 < min && max < 86400);
-            validation::success(min, max);
-            assert!(min <= initial as i64 && initial as i64 <= max);
-            kani::cover!(changes.is_empty(), "accepted empty table");
-            kani::cover!(
-                changes.len() == 65536 && probe == 65534,
-                "accepted last pair"
-            );
-            if probe < changes.len() {
-                let offset = sample;
-                assert!(min <= offset && offset <= max);
-            }
-            if probe < changes.len().saturating_sub(1) {
-                assert!(spaced);
-            }
-        }
-        Ok((min, max))
     }
     pub(super) fn overlap_transition(&self, earlier: i64, later: i64) -> Result<Instant, Error> {
         match &self.source {
@@ -393,6 +276,45 @@ impl Zone {
     }
 }
 
+/// The least and greatest offsets of a table.
+fn offset_range(initial: i32, changes: &[Transition]) -> (i64, i64) {
+    let mut min = i64::from(initial);
+    let mut max = min;
+    let mut i = 0;
+    #[cfg_attr(
+        all(kani, occura_loop),
+        kani::loop_invariant(validation::bounded(changes, i, initial, min, max))
+    )]
+    #[cfg_attr(all(kani, occura_loop), kani::loop_modifies(&i, &min, &max, &validation::RANGE))]
+    while i < changes.len() {
+        (min, max) = widen((min, max), changes[i].offset);
+        i += 1;
+    }
+    (min, max)
+}
+fn widen((min, max): (i64, i64), offset: i32) -> (i64, i64) {
+    (min.min(offset.into()), max.max(offset.into()))
+}
+/// The first change that is not two days or more after the one before it.
+fn first_close(changes: &[Transition]) -> Option<usize> {
+    let mut i = 1;
+    #[cfg_attr(
+        all(kani, occura_loop),
+        kani::loop_invariant(validation::spaced(changes, i))
+    )]
+    #[cfg_attr(all(kani, occura_loop), kani::loop_modifies(&i, &validation::PAIRS))]
+    while i < changes.len() {
+        if !apart(changes[i - 1].at, changes[i].at) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+fn apart(first: Instant, second: Instant) -> bool {
+    // Saturation keeps the sign and any distance beyond two days.
+    second.0.saturating_sub(first.0) >= 2 * DAY
+}
 /// Classify a label by the last offset before it and the first change that
 /// can affect it.
 fn table_mapping(initial: i32, changes: &[Transition], local: i64) -> Result<Mapping, Error> {
@@ -942,67 +864,194 @@ fn zone_constructor() {
     }
 }
 
+// Observe the loops of Zone::validate through the functions that they call for
+// each entry and each pair. The stubs keep witnesses, which nothing in the
+// loops reads, and answer as widen_domain and apart_domain specify.
 #[cfg(all(kani, occura_loop))]
 mod validation {
+    use super::*;
     use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
 
-    // Observe the reached branch and running extrema independently of
-    // the public return expression, in this single-threaded harness.
-    pub const OFFSET: usize = 1;
-    pub const ORDER: usize = 2;
-    pub const SPACING: usize = 3;
-    pub const SUCCESS: usize = 4;
-    pub const SIZE: usize = 5;
-    pub const IDENTITY: usize = 6;
-    pub static BRANCH: AtomicUsize = AtomicUsize::new(usize::MAX);
-    pub static LOW: AtomicI64 = AtomicI64::new(i64::MIN);
-    pub static HIGH: AtomicI64 = AtomicI64::new(i64::MIN);
+    // Written in the loop of offset_range. Zero denotes the initial offset.
+    // Each other witness is one past the index of the transition where that
+    // bound was attained.
+    pub struct Witness {
+        seen: AtomicUsize,
+        low: AtomicUsize,
+        high: AtomicUsize,
+    }
+    pub static RANGE: Witness = Witness {
+        seen: AtomicUsize::new(0),
+        low: AtomicUsize::new(0),
+        high: AtomicUsize::new(0),
+    };
+    // Written in the loop of first_close: the pairs seen, and the last one.
+    pub struct Pairs {
+        seen: AtomicUsize,
+        first: AtomicI64,
+        second: AtomicI64,
+    }
+    pub static PAIRS: Pairs = Pairs {
+        seen: AtomicUsize::new(0),
+        first: AtomicI64::new(0),
+        second: AtomicI64::new(0),
+    };
+    // One arbitrary entry and the pair that it starts. Nothing in Zone
+    // depends on it.
+    static PROBE: AtomicUsize = AtomicUsize::new(0);
 
-    pub fn record(code: usize) {
-        BRANCH.store(code, Relaxed);
+    fn offset(changes: &[Transition], initial: i32, witness: usize) -> i64 {
+        i64::from(if witness == 0 {
+            initial
+        } else {
+            changes[witness - 1].offset
+        })
     }
 
-    pub fn success(low: i64, high: i64) {
-        LOW.store(low, Relaxed);
-        HIGH.store(high, Relaxed);
-        record(SUCCESS);
+    pub fn bounded(changes: &[Transition], i: usize, initial: i32, min: i64, max: i64) -> bool {
+        let (low, high) = (RANGE.low.load(Relaxed), RANGE.high.load(Relaxed));
+        let probe = PROBE.load(Relaxed);
+        i <= changes.len()
+            && RANGE.seen.load(Relaxed) == i
+            && low <= i
+            && high <= i
+            && min == offset(changes, initial, low)
+            && max == offset(changes, initial, high)
+            && (min..=max).contains(&i64::from(initial))
+            && (probe >= i || (min..=max).contains(&i64::from(changes[probe].offset)))
     }
-}
 
-#[cfg(all(kani, occura_loop))]
-#[kani::proof]
-#[kani::unwind(32)]
-fn validated_offsets() {
-    use core::sync::atomic::Ordering::Relaxed;
-    use validation::*;
+    fn observed_widen((min, max): (i64, i64), offset: i32) -> (i64, i64) {
+        let seen = RANGE.seen.load(Relaxed) + 1;
+        RANGE.seen.store(seen, Relaxed);
+        let offset = i64::from(offset);
+        if offset < min {
+            RANGE.low.store(seen, Relaxed);
+        }
+        if offset > max {
+            RANGE.high.store(seen, Relaxed);
+        }
+        widened((min, max), offset)
+    }
 
-    let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
-    let initial: i32 = kani::any();
-    let name = if kani::any() { "test" } else { "" };
-    let version = if kani::any() { "1" } else { "" };
-    kani::cover!(changes.len() == 65536, "full constructor input");
-    let result = Zone::validate(name, version, initial, changes);
-    let branch = BRANCH.load(Relaxed);
-    if changes.len() > 65536 {
-        assert!(branch == SIZE);
-        kani::cover!(name.is_empty(), "size precedes identity");
-        assert!(result.unwrap_err() == Error::InputLimit);
-    } else if name.is_empty() || version.is_empty() {
-        assert!(branch == IDENTITY);
-        assert!(result.unwrap_err() == Error::Invalid(Reason::ZoneIdentity));
-    } else {
-        match branch {
-            OFFSET => assert!(result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset)),
-            ORDER => assert!(result.unwrap_err() == Error::Invalid(Reason::TransitionOrder)),
-            SPACING => {
-                assert!(result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing))
+    fn widened((min, max): (i64, i64), offset: i64) -> (i64, i64) {
+        (
+            if offset < min { offset } else { min },
+            if offset > max { offset } else { max },
+        )
+    }
+
+    fn two_days(first: i64, second: i64) -> bool {
+        i128::from(first) + 172800 <= i128::from(second)
+    }
+
+    pub fn spaced(changes: &[Transition], i: usize) -> bool {
+        let probe = PROBE.load(Relaxed);
+        1 <= i
+            && (i <= changes.len() || i == 1)
+            && PAIRS.seen.load(Relaxed) == i - 1
+            && (probe >= i - 1 || two_days(changes[probe].at.0, changes[probe + 1].at.0))
+    }
+
+    fn observed_apart(first: Instant, second: Instant) -> bool {
+        PAIRS.seen.store(PAIRS.seen.load(Relaxed) + 1, Relaxed);
+        PAIRS.first.store(first.0, Relaxed);
+        PAIRS.second.store(second.0, Relaxed);
+        two_days(first.0, second.0)
+    }
+
+    #[kani::proof]
+    fn widen_domain() {
+        let (range, offset): ((i64, i64), i32) = kani::any();
+        assert!(widen(range, offset) == widened(range, i64::from(offset)));
+    }
+
+    #[kani::proof]
+    fn apart_domain() {
+        let (first, second) = (Instant(kani::any()), Instant(kani::any()));
+        assert!(apart(first, second) == two_days(first.0, second.0));
+        kani::cover!(first == second, "equal");
+        kani::cover!(first.0 == 0 && second.0 == 172800, "two days");
+    }
+
+    #[kani::proof]
+    #[kani::stub(widen, observed_widen)]
+    #[kani::stub(apart, observed_apart)]
+    #[kani::unwind(32)]
+    fn validated_offsets() {
+        let changes = kani::arbitrary::any_slice_ref_unbounded::<Transition>();
+        let initial: i32 = kani::any();
+        let name = if kani::any() { "test" } else { "" };
+        let version = if kani::any() { "1" } else { "" };
+        // Loop contracts start statics with arbitrary values.
+        let probe: usize = kani::any();
+        PROBE.store(probe, Relaxed);
+        RANGE.seen.store(0, Relaxed);
+        RANGE.low.store(0, Relaxed);
+        RANGE.high.store(0, Relaxed);
+        PAIRS.seen.store(0, Relaxed);
+        kani::cover!(changes.len() == 65536, "full constructor input");
+        let result = Zone::validate(name, version, initial, changes);
+
+        if changes.len() > 65536 {
+            kani::cover!(name.is_empty(), "size precedes identity");
+            assert!(result.unwrap_err() == Error::InputLimit);
+            return;
+        }
+        if name.is_empty() || version.is_empty() {
+            assert!(result.unwrap_err() == Error::Invalid(Reason::ZoneIdentity));
+            return;
+        }
+        // The first loop has passed every entry, and its bounds are attained.
+        let seen = RANGE.seen.load(Relaxed);
+        assert!(seen == changes.len());
+        let (low, high) = (RANGE.low.load(Relaxed), RANGE.high.load(Relaxed));
+        let min = offset(changes, initial, low);
+        let max = offset(changes, initial, high);
+        assert!(min <= i64::from(initial) && i64::from(initial) <= max);
+        if probe < changes.len() {
+            let sample = i64::from(changes[probe].offset);
+            assert!(min <= sample && sample <= max);
+        }
+        kani::cover!(low == 65536, "last entry is minimum");
+        kani::cover!(high == 65536, "last entry is maximum");
+        let bad_offset = min <= -86400 || max >= 86400;
+        if bad_offset {
+            kani::cover!(low == 65536 && min <= -86400, "invalid final offset");
+            assert!(result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset));
+            return;
+        }
+        // The pair that ended the second loop is one of the table.
+        let pairs = PAIRS.seen.load(Relaxed);
+        let (first, second) = (PAIRS.first.load(Relaxed), PAIRS.second.load(Relaxed));
+        let delta = i128::from(second) - i128::from(first);
+        match result {
+            Err(Error::Invalid(Reason::TransitionOrder)) => {
+                assert!(delta <= 0);
+                kani::cover!(delta == 0, "duplicate transition");
             }
-            SUCCESS => {
-                let (min, max) = result.unwrap();
-                assert!(min == LOW.load(Relaxed));
-                assert!(max == HIGH.load(Relaxed));
+            Err(Error::Unsupported(Reason::TransitionSpacing)) => {
+                assert!(0 < delta && delta < 172800);
+                kani::cover!(delta == 172799, "one second short");
             }
-            _ => unreachable!(),
+            Err(_) => unreachable!(),
+            Ok(bounds) => {
+                assert!(bounds == (min, max));
+                assert!(-86400 < min && max < 86400);
+                assert!(pairs == changes.len().saturating_sub(1));
+                if probe < pairs {
+                    let spaced = two_days(changes[probe].at.0, changes[probe + 1].at.0);
+                    assert!(spaced);
+                }
+                kani::cover!(changes.is_empty(), "accepted empty table");
+                kani::cover!(pairs == 65535 && probe == 65534, "accepted last pair");
+                return;
+            }
+        }
+        assert!(changes[pairs - 1].at.0 == first && changes[pairs].at.0 == second);
+        if probe < pairs - 1 {
+            let earlier = two_days(changes[probe].at.0, changes[probe + 1].at.0);
+            assert!(earlier);
         }
     }
 }

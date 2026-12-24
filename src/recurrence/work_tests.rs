@@ -3,7 +3,7 @@
 //! same under every larger budget. [`effort`] counts units where the search
 //! performs them, so a missing or misplaced charge fails the first check.
 use super::{effort::measure, *};
-use crate::recurrence::{LITERAL_CLOCK, PRE_TRANSITION};
+use crate::recurrence::{Plan, LITERAL_CLOCK, PRE_TRANSITION};
 use alloc::{format, string::String, vec};
 use core::fmt::Debug;
 
