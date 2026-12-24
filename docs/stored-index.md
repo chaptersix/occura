@@ -49,12 +49,15 @@ not 0 has no next time and is never due, but keep it:
   is edited or a version changes.
 * `budget-exceeded` is not an answer. Call again with the same cursor and more
   effort. An upgrade needs the larger limit again, so store it if you use one.
+* `not-attempted` is not an answer either. A batch call gives it to rows that it
+  did not reach. Never store it. Leave those rows as they were and
+  [continue the call](host.md#batches) from the row that it returned.
 * The others need an edit or new zone data. `missing-time` and
   `repeated-time`, from the policy `reject`, are the exception: if `open`
   succeeds and the rule has no COUNT, a cursor past the change also works.
   With COUNT [later queries can fail too](engine.md#when-a-dst-error-affects-a-query).
 
-Show rows of the last two kinds to someone. They have stopped silently.
+Show rows with any status from 3 up to someone. They have stopped silently.
 
 ## Advancing
 
@@ -68,7 +71,15 @@ occurrence at the cursor itself is not returned again.
 | Late or missed, run every one | The same, repeated until the row is not due |
 | Late or missed, skip | Now |
 | Schedule, zone or policy edited | As for a new schedule, or the old cursor if that is later |
+| Paused | The cursor stays |
+| Resumed | As for a late occurrence: run every one, or skip |
 | Version changed | The cursor stays |
+
+**Now.** Read the clock once for each step. The due check, the list of missed
+occurrences and the new cursor must use the same value, or an occurrence
+between two readings is lost. Adding, editing and skipping with a clock that
+runs ahead drops the occurrences up to that time, and correcting the clock does
+not bring them back.
 
 **Fires.** Advance from the stored next time, even if the fire is late.
 Advancing from the clock drops every occurrence in between. Advancing from the
@@ -88,11 +99,19 @@ old rule that is already due, since the edit drops it. The cursor never moves
 back, so a corrected clock does not repeat a fire. COUNT still counts from
 DTSTART, not from the edit.
 
-**Two workers.** Update a row only if its schedule and cursor are still those
-that were read. If they are not, read the row again. This keeps the index
-right, but two workers can still both run the job if they update afterwards.
-Update first and run only if the update took effect, or take a lease on the
-row. If the update comes first, a crash before the run loses it.
+**Pausing.** Keep a paused row and leave it out of the search for due rows. On
+resuming, its next time can be long past. With the old cursor it would run the
+whole backlog, so choose as for a late fire. Version changes apply to paused
+rows too.
+
+**Two workers.** Update a row only if its schedule, cursor and versions are
+still those that were read. If they are not, read the row again. This holds
+for every update: fires, skips, edits, retries with more effort and upgrades.
+A retry or an upgrade that writes back an old cursor would repeat a fire. The
+condition keeps the index right, but two workers can still both run the job if
+they update afterwards. Update first and run only if the update took effect,
+or take a lease on the row. If the update comes first, a crash before the run
+loses it.
 
 ## When a version changes
 
@@ -108,9 +127,16 @@ wrong until they are computed again. Compare each row's versions with
 
 Compute them with `next` of a batch and `After::Each`, each row after its own
 stored cursor, and store the result with the new versions. Do not use now as
-the cursor: an occurrence that became due and has not run would be lost. Work
-in ranges and commit each one. After a crash, the rows that still have old
-versions are those left to do.
+the cursor: an occurrence that became due and has not run would be lost.
+
+If the call has an overall limit, it can stop early and return the row to
+continue from. Store only the rows before that one. The new versions on a
+`not-attempted` row would mark it as done, without a next time, and it would
+never be due again.
+
+Work in ranges and commit each one, with the condition on
+[every update](#advancing). After a crash, the rows that still have old versions
+are those left to do.
 
 Do this before the new build looks for due rows. An occurrence that moved
 earlier is otherwise found late. Compare versions for equality, not order, and
@@ -157,16 +183,24 @@ A sketch, with a partial index on the next time:
 ```sql
 CREATE INDEX due ON schedules (next_at) WHERE next_at IS NOT NULL;
 
-SELECT * FROM schedules WHERE next_at <= :now ORDER BY next_at LIMIT 100;
+-- Due.
+SELECT * FROM schedules
+ WHERE next_at <= :now AND NOT paused AND versions = :versions
+ ORDER BY next_at LIMIT 100;
 
+-- Left to compute after an upgrade.
+SELECT * FROM schedules WHERE versions <> :versions LIMIT 1000;
+
+-- Every update. A retry and an upgrade set the cursor to its old value.
 UPDATE schedules
-   SET cursor_at = :fired, next_at = :next, status = :status, versions = :versions
- WHERE id = :id AND cursor_at = :old_cursor AND revision = :revision;
+   SET cursor_at = :cursor, next_at = :next, status = :status, versions = :versions
+ WHERE id = :id AND revision = :revision
+   AND cursor_at = :old_cursor AND versions = :old_versions;
 ```
 
-`revision` changes on every edit of the schedule. An update of no rows means
-that another worker or an edit came first. To find rows to compute after an
-upgrade, or rows that need attention, query `versions` and `status`.
+`versions` depends on the format, so run the queries for each format or join a
+table of current versions. `revision` changes on every edit of the schedule. An
+update of no rows means that another worker or an edit came first.
 
 ## What Occura does not provide
 

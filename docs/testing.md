@@ -153,9 +153,9 @@ and version changes to generated schedules, and compares the stored values with
 a full recompute after each. The expected cursors come from a separate log. The
 zone data changes between two synthetic snapshots, which the host API cannot
 take, so that part uses the core API and recomputes in a loop. With the bundled
-data the test instead spoils some rows, and a batch call repairs them. Tests by
-hand cover late fires and what a new snapshot moves. `mise run host` also runs
-[the example](../host/examples/stored_index.rs).
+data the test instead spoils the rows, and batch calls that stop early repair
+them. Tests by hand cover late fires and what a new snapshot moves.
+`mise run host` also runs [the example](../host/examples/stored_index.rs).
 
 ### Conformance cases
 

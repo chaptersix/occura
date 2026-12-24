@@ -65,8 +65,9 @@ impl Zones {
         })
     }
 
-    /// Many rows, for an upgrade and for the expected values.
-    fn next_each(&self, specs: &[&Spec], after: After) -> Vec<Answer> {
+    /// Many rows, for an upgrade and for the expected values. A batch call
+    /// attempts at most `limit` rows.
+    fn next_each(&self, specs: &[&Spec], after: After, limit: u32) -> Vec<Answer> {
         if let Self::Table(zone) = self {
             let at = |i: usize| match after {
                 After::All(t) => t,
@@ -91,10 +92,11 @@ impl Zones {
         };
         let effort = Effort {
             row: WORK,
-            call: u64::MAX,
+            call: u64::from(WORK) * u64::from(limit),
         };
         let rows = Rows::new(&format, &text, &start, &zone, &policy).unwrap();
-        assert_eq!(rows.next(0..n, after, effort, &mut out), Ok(None));
+        let rest = (n > limit as usize).then_some(limit as usize);
+        assert_eq!(rows.next(0..n, after, effort, &mut out), Ok(rest));
         (0..n).map(|i| (status[i], reason[i], unix[i])).collect()
     }
 }
@@ -204,7 +206,8 @@ impl Index {
     }
 
     /// Compute stale rows from their own cursors, a few in each step. The
-    /// versions alone say what is left. Returns how many it computed.
+    /// versions alone say what is left. A batch call stops after two rows and
+    /// the third stays stale. Returns how many rows it computed.
     fn upgrade(&mut self, old: &Zones, new: &Zones, how: Upgrade) -> usize {
         let mut computed = 0;
         loop {
@@ -219,12 +222,15 @@ impl Index {
                 .partition(|&&i| matches!(how, Upgrade::All) || affected(old, new, &self.0[i]));
             let specs: Vec<_> = compute.iter().map(|&i| &self.0[i].spec).collect();
             let cursors: Vec<_> = compute.iter().map(|&i| self.0[i].cursor).collect();
-            let answers = new.next_each(&specs, After::Each(&cursors));
-            computed += compute.len();
-            for (&i, next) in compute.iter().zip(answers) {
-                self.0[i].next = next;
+            let answers = new.next_each(&specs, After::Each(&cursors), 2);
+            for (i, next) in compute.into_iter().zip(answers) {
+                if next.0 != Status::NotAttempted.code() {
+                    self.0[i].next = next;
+                    self.0[i].version = new.version();
+                    computed += 1;
+                }
             }
-            for i in compute.into_iter().chain(keep) {
+            for i in keep {
                 self.0[i].version = new.version();
             }
         }
@@ -277,10 +283,10 @@ struct Log {
 fn check(index: &Index, log: &Log, zones: &Zones, step: &dyn std::fmt::Debug) -> Vec<Answer> {
     let specs: Vec<_> = log.specs.iter().collect();
     let stored: Vec<_> = index.0.iter().map(|r| r.next).collect();
-    let full = zones.next_each(&specs, After::Each(&log.cursors));
+    let full = zones.next_each(&specs, After::Each(&log.cursors), u32::MAX);
     assert_eq!(stored, full, "after {step:?}");
     // Statuses 0 to 2 are answers. The rest can depend on the cursor.
-    let fresh = zones.next_each(&specs, After::All(log.now));
+    let fresh = zones.next_each(&specs, After::All(log.now), u32::MAX);
     for (i, &(status, _, t)) in stored.iter().enumerate() {
         if status <= 2 && (status != 0 || t > log.now) && log.cursors[i] <= log.now {
             assert_eq!(stored[i], fresh[i], "row {i} from the clock after {step:?}");
@@ -339,8 +345,8 @@ fn run(specs: Vec<Spec>, ops: Vec<Op>, worlds: [Zones; 2]) {
             Op::Upgrade(how) => {
                 if let Zones::Bundled = zones {
                     // The data cannot change, so pretend that another build
-                    // wrote some rows and got other answers.
-                    for row in index.0.iter_mut().step_by(2) {
+                    // wrote the rows and got other answers.
+                    for row in &mut index.0 {
                         row.version = "another build".into();
                         row.next = (0, 0, row.cursor + 1);
                     }
@@ -418,6 +424,14 @@ fn bundled_spec() -> impl Strategy<Value = Spec> {
         3 => (format, cron(), proptest::option::of(zone), policy).prop_map(
             |(format, text, zone, policy)| Spec { format, text, start: None, zone, policy }
         ),
+        // Missing on 14 March.
+        2 => Just(Spec {
+            format: "cron-kubernetes",
+            text: "30 2 * * *".into(),
+            start: None,
+            zone: Some("America/New_York"),
+            policy: Some("reject"),
+        }),
         1 => rule().prop_map(|text| Spec {
             format: "rrule-value",
             text,
@@ -451,7 +465,13 @@ fn table_spec() -> impl Strategy<Value = Spec> {
         ("rrule-fragment", text)
     });
     let cron = cron().prop_map(|text| ("cron-kubernetes", text));
-    (prop_oneof![2 => fragment, 1 => cron], policy).prop_map(|((format, text), policy)| Spec {
+    // Missing or repeated if the first change is at 02:00. See `changes`.
+    let faulty = Just(("cron-kubernetes", "15 1,2 * * *".into()));
+    prop_oneof![
+        5 => (prop_oneof![2 => fragment, 1 => cron], policy),
+        1 => (faulty, Just(Some("reject"))),
+    ]
+    .prop_map(|((format, text), policy)| Spec {
         format,
         text,
         start: None,
@@ -485,7 +505,8 @@ fn table(version: &str, changes: [(i64, i32); 2]) -> Zone {
 
 fn changes() -> impl Strategy<Value = [(i64, i32); 2]> {
     let offset = || prop_oneof![Just(-3600), Just(0), Just(1800), Just(3600), Just(7200)];
-    (24i64..192, offset(), 240i64..480, offset()).prop_map(|(a, x, b, y)| [(a, x), (b, y)])
+    let first = prop_oneof![24i64..192, (1i64..8).prop_map(|day| day * 24 + 2)];
+    (first, offset(), 240i64..480, offset()).prop_map(|(a, x, b, y)| [(a, x), (b, y)])
 }
 
 proptest! {
