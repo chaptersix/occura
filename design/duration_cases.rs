@@ -546,6 +546,9 @@ pub const ENDS: &[Case] = cases![
 
 /// Windows, pages, cursors, sets and error policies.
 pub const QUERIES: &[Case] = cases![
+    "dense-rule", "every second from June 2 on",
+        [utc("DTSTART:20240602T000000Z\nDURATION:PT1S\nRRULE:FREQ=SECONDLY")], Window("20240603T000000Z", "20240603T000002Z", 9, None)
+        => Page(&[("20240603T000000Z", "20240603T000001Z"), ("20240603T000001Z", "20240603T000002Z")], None);
     "resume-from-before-everything", "a cursor before the window is accepted and changes nothing here",
         [utc("DTSTART:20240101T000000Z\nDURATION:PT3H30M\nRRULE:FREQ=HOURLY")], Window("20240102T123000Z", "20240102T130000Z", 9, Some("20240101T000000Z"))
         => Page(&[("20240102T100000Z", "20240102T133000Z"), ("20240102T110000Z", "20240102T143000Z"), ("20240102T120000Z", "20240102T153000Z")], None);
@@ -676,6 +679,8 @@ pub const QUERIES: &[Case] = cases![
         [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T120000"), NY, STRICT)], Window("20240310T073000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
     "local-until-inside-the-gap", "02:30 is before 02:45, so the label counts, through 07:30Z. That 02:45 by −04:00 is 06:45Z, before the window, does not matter",
         [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T024500"), NY, STRICT)], Window("20240310T070000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
+    "local-until-after-the-gap", "02:30 is before 03:00, so the label counts, through 07:30Z. That 03:00 EDT is 07:00Z, before the window, does not matter",
+        [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T030000"), NY, STRICT)], Window("20240310T071000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
     "local-until-at-a-repeated-label", "01:30 is not after 01:30, so the label counts, through 06:30Z. That the first 01:30 is 05:30Z does not matter",
         [include(Text("DTSTART:20241101T013000\nRRULE:FREQ=DAILY;UNTIL=20241103T013000"), NY, STRICT)], Window("20241103T060000Z", "20241103T070000Z", 9, None) => Fails(RepeatedTime);
     "local-until-before-the-label", "02:30 is after the local UNTIL, 02:00",
@@ -842,8 +847,9 @@ pub type Compared = (
     Option<&'static [(&'static str, &'static str)]>,
 );
 
-/// Cases for the other implementations only. The model has no BYWEEKNO and
-/// would list every start of the dense rule.
+/// Cases for the other implementations. Of these the model is asked only for the
+/// refusals. It has no BYWEEKNO, and it would list each of the 771 million starts
+/// of the dense rule, so `QUERIES` has the same rule from a day before.
 pub const COMPARED: &[Compared] = &[
     (
         "week-number",
@@ -881,18 +887,6 @@ pub const COMPARED: &[Compared] = &[
     ),
 ];
 
-/// Each program gets this case alone and a limited time.
-pub const DENSE: Compared = (
-    "dense-rule-with-count",
-    "10^9 s from January 1, 2000 end in September 2031",
-    "DTSTART:20000101T000000Z\nDURATION:PT1S\nRRULE:FREQ=SECONDLY;COUNT=1000000000",
-    ["20240603T000000Z", "20240603T000002Z"],
-    Some(&[
-        ("20240603T000000Z", "20240603T000001Z"),
-        ("20240603T000001Z", "20240603T000002Z"),
-    ]),
-);
-
 /// Each implementation by the versions that it reports, with its answer where
 /// that is not the hand-derived one. comparisons/ends/README.md explains them.
 pub const DIFFERENCES: &[(&str, &[&str])] = &[
@@ -911,7 +905,6 @@ pub const DIFFERENCES: &[(&str, &[&str])] = &[
         "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
         "negative-duration: 20240701T120000Z-20240701T110000Z",
         "dtend-before-dtstart: 20240701T120000Z-20240701T110000Z",
-        "dense-rule-with-count: !Slow",
     ]),
     ("ical4j 4.5.2, tzdb 2026e bundled", &[
         "apia-days: D20111229-D20111230 D20111230-D20111231 D20111231-D20120101",
@@ -922,7 +915,6 @@ pub const DIFFERENCES: &[(&str, &[&str])] = &[
         "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
         "negative-duration: 20240701T120000Z-20240701T110000Z",
         "dtend-before-dtstart: 20240701T120000Z-20240701T110000Z",
-        "dense-rule-with-count: !Slow",
     ]),
     ("ical-rs 0.7.3, tzdb 2026f bundled", &[
         "start-in-gap: 20240310T073000Z-20240311T063000Z",
@@ -932,6 +924,5 @@ pub const DIFFERENCES: &[(&str, &[&str])] = &[
         "week-number: 20240517T090000Z-20240517T100000Z 20240518T090000Z-20240518T100000Z",
         "negative-duration: 20240701T110000Z-20240701T120000Z",
         "dtend-before-dtstart: 20240701T110000Z-20240701T120000Z",
-        "dense-rule-with-count: !Slow",
     ]),
 ];

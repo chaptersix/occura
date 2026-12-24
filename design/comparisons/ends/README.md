@@ -14,6 +14,9 @@ looked at again.
 | ical4j 4.5.2, `calculateRecurrenceSet` | its own, zones from VTIMEZONE definitions | 2026e, bundled. The JDK's data is not used |
 | libical 4.0.9, `icalcomponent_foreach_recurrence` | its own, both in C | 2026f, built in |
 
+The programs run by hand. CI checks only the formatting of the ical-rs program and
+compiles none of them.
+
 The compared cases lie between 2011 and 2025. No answer differs because of the
 zone data.
 
@@ -26,7 +29,7 @@ Each program reads one case per line of standard input: `START STOP|LINES`, with
 the window in Unix seconds and `\n` between the lines of the event. It prints its
 versions on the first line, then for each case the start and end of each
 occurrence in Unix seconds, or as dates after a `D`. An answer that begins with
-`!` is a refusal. `!Slow` stands for no answer within 5 seconds.
+`!` is a refusal.
 
 ## Sources of the rules
 
@@ -70,7 +73,8 @@ answers that nothing intersects it, which is a Choice.
 ## Differences
 
 *Bug* means that the answer contradicts the RFC. *Choice* means that the RFC
-allows both and the profile documents ours. No difference points to a fault in
+allows both and the profile documents ours. *Accepts invalid input* means that
+the RFC forbids the event and the profile refuses it. No difference points to a fault in
 the profile. Times are in New York unless stated.
 
 **ical-rs**
@@ -79,16 +83,16 @@ the profile. Times are in New York unless stated.
 |---|---|---|---|
 | Daily from March 9 02:30, COUNT=3 | March 9, 10 and 11 | March 9, 11 and 12. It skips a generated start in a gap, and COUNT goes on to the next. DTSTART itself is kept, but it spends no COUNT if it is in the gap | Bug, by verified erratum 4271. §3.3.10 contradicts itself without it. See [the profile](../../../docs/rfc5545.md#which-clock-reading-counts) |
 | May 17, 2024 09:00Z, `FREQ=YEARLY;BYWEEKNO=20;COUNT=2` | May 17, 2024 and May 16, 2025 | May 17 and 18, 2024: each day of the week | Choice, [as documented](../../../docs/rfc5545.md#which-day-does-a-week-number-select) |
-| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | 11:00Z to 12:00Z. It swaps start and end | Bug, §3.8.2.5 and §3.8.2.2 |
+| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | 11:00Z to 12:00Z. It swaps start and end | Accepts invalid input, §3.8.2.5 and §3.8.2.2 |
 
 **ical4j**
 
 | Smallest input | Profile | ical4j | Kind |
 |---|---|---|---|
-| March 9 12:00, P1DT2H | March 10 18:00Z: noon the next day and two hours | 19:00Z. A length with days and hours counts as 26 elapsed hours. P2D, P1W and PT24H are right | Bug, §3.3.6 |
+| March 9 12:00, P1DT2H | March 10 18:00Z: noon the next day and two hours | 19:00Z. If a time part follows the days, even `T0H`, the whole length counts as elapsed: 26 hours here. P2D, P1W and PT24H are right | Bug, §3.3.6 |
 | Daily from March 10 02:30, COUNT=2: the second one | March 11 02:30, 06:30Z | 03:30, 07:30Z. It keeps the clock reading that DTSTART moved to | Bug, §3.3.5 and §3.3.10 |
 | Window 09:00Z to 09:00Z, event 09:00Z with or without a length | nothing | the event | Choice |
-| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | an end before the start | Bug, §3.8.2.5 and §3.8.2.2 |
+| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | an end before the start | Accepts invalid input, §3.8.2.5 and §3.8.2.2 |
 
 **libical**
 
@@ -101,8 +105,8 @@ the profile. Times are in New York unless stated.
 | Daily at 12:00, P1D, window November 3 16:30Z to 16:40Z | the occurrence from November 2 16:00Z to November 3 17:00Z | nothing. It searches from 24 hours before the window and the day has 25 | Bug, RFC 4791 §9.9 |
 | Start 09:00Z without an end, window 09:00Z to 10:00Z | included | nothing | Bug, RFC 4791 §9.9 |
 | The same, window 09:00Z to 09:00Z | nothing | included | Choice |
-| January 15 12:00Z, `FREQ=YEARLY;BYMONTHDAY=15` | the 15th of each month | January 15 of each year | Choice: the table of §3.3.10 expands BYMONTHDAY. libical takes the month from DTSTART |
-| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | an end before the start | Bug, §3.8.2.5 and §3.8.2.2 |
+| January 15 12:00Z, `FREQ=YEARLY;BYMONTHDAY=15` | the 15th of each month | January 15 of each year | Bug, table of §3.3.10: BYMONTHDAY expands a yearly rule. libical takes the month from DTSTART |
+| Start 12:00Z with `DURATION:-PT1H`, or with DTEND 11:00Z | refused | an end before the start | Accepts invalid input, §3.8.2.5 and §3.8.2.2 |
 
 libical 4.0.5 also resolved labels in a gap and an overlap by the other offset.
 4.0.9 no longer does.
@@ -113,16 +117,27 @@ libical 4.0.5 also resolved labels in a gap and an overlap by the other offset.
 |---|---|---|---|
 | Start March 10 02:30, P1D | March 11 03:30, 07:30Z | March 11 02:30, 06:30Z | Choice: they add the day to the written label |
 
-**All three**
-
-| Smallest input | Profile | All three | Kind |
-|---|---|---|---|
-| From January 1, 2000, `FREQ=SECONDLY;COUNT=1000000000`, window June 3, 2024 | each second of the window | no answer within 5 seconds. ical4j and ical-rs needed about a minute. COUNT has to be counted from DTSTART. Without COUNT each one answers at once | Cost, not an answer |
-
 All three give three occurrences for the DATE event of December 29, 2011 in Apia
 with `FREQ=DAILY;COUNT=3`, one of them on December 30, which did not occur there.
 They keep dates and never project them. The profile projects dates to instants,
-where December 29 and 30 start at the same one. This is a Choice.
+where December 30 and 31 start at the same one. This is a Choice.
+
+## A dense rule with COUNT
+
+`DTSTART:20000101T000000Z` with `FREQ=SECONDLY;COUNT=1000000000`, a length of one
+second and a window of two seconds on June 3, 2024. This was run by hand on
+December 24, 2026, one program at a time, on a Linux machine with 4 cores of a
+2.1 GHz Xeon and 15 GiB of memory. It is not part of the task, because the result
+depends on the machine.
+
+| Implementation | Result |
+|---|---|
+| ical-rs | the right answer after 45 seconds |
+| libical | the right answer after 184 seconds |
+| ical4j | no answer. It ends with `OutOfMemoryError` after 30 seconds, with the default heap |
+
+Without COUNT each of them answers at once: `dense-rule-in-progress` in
+`COMPARED`.
 
 ## Not compared
 

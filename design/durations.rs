@@ -216,6 +216,24 @@ fn reading_and_limits() {
 }
 
 #[test]
+fn compared_refusals_are_refused() {
+    let mut refused = 0;
+    for (name, _, text, _, expect) in duration_cases::COMPARED {
+        if expect.is_none() {
+            let plan =
+                read(text).and_then(|fragment| fragment.compile(&zone("UTC"), PRE_TRANSITION));
+            assert_eq!(
+                plan.map(|plan| plan.length()),
+                Err(Fault::Invalid),
+                "{name}"
+            );
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 2);
+}
+
+#[test]
 fn case_names_are_unique() {
     let groups = [
         duration_cases::PROFILE,
@@ -519,7 +537,7 @@ fn compare_implementations() {
         let expect = case.4.map_or("!Refused".into(), pairs);
         wanted.push((case.0.into(), expect));
     }
-    let hand = wanted.len() + 1;
+    let hand = wanted.len();
     assert!(hand > 60, "{hand}");
     sweep(&command, |body, window, expect| {
         let (from, to) = (window.from.floor(), window.to.floor());
@@ -528,16 +546,24 @@ fn compare_implementations() {
         wanted.push((body.replace('\n', " "), pairs.collect::<Vec<_>>().join(",")));
     });
 
-    let output = answers(&command, input, 600).expect("an answer in ten minutes");
+    let mut words = command.split('|');
+    let mut child = std::process::Command::new(words.next().unwrap())
+        .args(words)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        pipe.write_all(input.as_bytes()).unwrap();
+    });
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert!(output.status.success());
+    let output = String::from_utf8(output.stdout).unwrap();
     let (versions, output) = output.split_once('\n').unwrap();
-    let dense = &duration_cases::DENSE;
-    wanted.push((dense.0.into(), pairs(dense.4.unwrap())));
-    let slow = answers(&command, line(dense), 5);
-    let mut theirs: Vec<&str> = output.lines().collect();
-    theirs.push(
-        slow.as_ref()
-            .map_or("!Slow", |all| all.lines().nth(1).unwrap()),
-    );
+    let theirs: Vec<&str> = output.lines().collect();
     assert_eq!(theirs.len(), wanted.len(), "{versions}");
     println!(
         "{versions}: {hand} hand-derived cases, {} in all",
@@ -558,35 +584,6 @@ fn compare_implementations() {
     let pinned = pinned.iter().find(|pinned| pinned.0 == versions);
     let pinned = pinned.unwrap_or_else(|| panic!("{versions}: not pinned:\n{}", differ.join("\n")));
     assert_eq!(differ, pinned.1, "{versions}");
-}
-
-/// What the program prints for these lines, or nothing if it needs longer.
-fn answers(command: &str, input: String, seconds: u64) -> Option<String> {
-    use std::io::{Read, Write};
-    let mut words = command.split('|');
-    let mut child = std::process::Command::new(words.next().unwrap())
-        .args(words)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut pipe = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || pipe.write_all(input.as_bytes()));
-    let mut pipe = child.stdout.take().unwrap();
-    let (sender, output) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        pipe.read_to_string(&mut text).unwrap();
-        let _ = sender.send(text);
-    });
-    let Ok(output) = output.recv_timeout(std::time::Duration::from_secs(seconds)) else {
-        child.kill().unwrap();
-        child.wait().unwrap();
-        return None;
-    };
-    writer.join().unwrap().unwrap();
-    assert!(child.wait().unwrap().success());
-    Some(output)
 }
 
 /// Generated events with the model's answer. In UTC every program has to agree.
