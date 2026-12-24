@@ -104,6 +104,78 @@ test("a batch agrees with the file", () => {
   }
 });
 
+/** Make one batch call. Give the statuses, reasons, values and best as the file has them. */
+function askBatch(batch, query, best) {
+  const { call, from, to, row_effort: effort } = query;
+  const span = { start: from, end: to, effort, callEffort: BigInt(query.call_effort) };
+  const after = Array.isArray(query.after)
+    ? BigInt64Array.from(query.after, BigInt)
+    : BigInt(query.after ?? 0);
+  let answers;
+  switch (call) {
+    case "next":
+      answers = batch.next(after, span);
+      break;
+    case "due": {
+      const [start, end] = [BigInt(query.start), BigInt(query.end)];
+      answers = batch.due(start, end, query.max_items, span, query.room);
+      break;
+    }
+    case "earliest":
+      answers = batch.earliest(after, query.most, span, best);
+      break;
+    case "least":
+      answers = batch.least(after, Uint32Array.from(query.group), query.groups, span, best);
+      break;
+    default:
+      throw new Error(`unknown batch call ${call}`);
+  }
+  const { pairs } = answers;
+  const value = (i) => {
+    if (call !== "due") return Number(answers.unix[i]);
+    const items = Array.from(pairs.unix, Number).filter((_, at) => pairs.row[at] === from + i);
+    return { items, more: answers.more[i] === 1 ? items.at(-1) : null };
+  };
+  if (pairs !== undefined) {
+    assert.deepEqual(pairs.row, pairs.row.slice().sort(), "pairs are in the order of rows");
+  }
+  return { ...answers, value };
+}
+
+const later = file.batches === undefined && "host/conformance.json has no batches yet";
+test("every batch of host/conformance.json", { skip: later }, () => {
+  assert(file.batches.length > 0);
+  for (const { name, rows, calls } of file.batches) {
+    const column = (key) => rows.map((row) => row[key]);
+    const columns = {
+      format: column("format"), text: column("text"), start: column("start"),
+      zone: column("zone"), policy: column("policy"),
+    };
+    for (const keep of [true, false]) {
+      const batch = occura.openBatch(columns, keep);
+      let best;
+      calls.forEach(({ query, expect }, at) => {
+        const say = `${name}, call ${at}, keep ${keep}, tzdb ${file.tzdb} in the file`;
+        const got = askBatch(batch, query, best);
+        assert.equal(got.status.length, expect.rows.length, say);
+        const answered = expect.rows.map((want, i) => {
+          const row = { status: got.status[i] };
+          if (want.reason !== undefined) row.reason = got.reason[i];
+          if (row.status === 0) row.value = got.value(i);
+          return row;
+        });
+        assert.deepEqual(answered, expect.rows, say);
+        assert.equal(got.resume, expect.resume, say);
+        best = got.best;
+        const least = best && Array.from(best.row, (row, i) =>
+          row === NO_ROW ? null : [row, Number(best.unix[i])]);
+        assert.deepEqual(least, expect.best, say);
+      });
+      batch.close();
+    }
+  }
+});
+
 test("a closed handle is a status", () => {
   const schedule = occura.open("cron-vixie", "0 0 * * *");
   const batch = occura.openBatch({ format: "cron-vixie", text: ["0 0 * * *"] });
