@@ -243,10 +243,8 @@ impl Trail {
         let floor = last.map_or(start - self.max, |t| t.min(start - self.max));
         // Nothing precedes the first period.
         let start = if period == 0 { i64::MIN } else { start };
-        // The last item only decreases once the page is full. For short
-        // periods in a zone, thin the marks to about 32. That restarts at
-        // most 1.5 hours earlier than necessary.
-        let spacing = (self.max - self.min) / 32;
+        // The last item only decreases once the page is full.
+        let spacing = self.spacing();
         if last.is_none_or(|t| start <= self.reach(t))
             && self
                 .marks
@@ -267,6 +265,11 @@ impl Trail {
             self.marks.pop_front();
         }
     }
+    /// For short periods in a zone, thin the marks to about 32. That restarts
+    /// at most 1.5 hours earlier than necessary.
+    fn spacing(&self) -> i64 {
+        (self.max - self.min) / 32
+    }
     fn reach(&self, last: i64) -> i64 {
         last + 1 + self.min
     }
@@ -280,6 +283,10 @@ impl Trail {
 }
 // Without a trail the plan has no restarts to remember.
 impl Reached for Option<Trail> {
+    #[cfg(feature = "iana")]
+    fn spacing(&self) -> Option<i64> {
+        self.as_ref().map(Trail::spacing)
+    }
     fn reached(&mut self, period: i64, used: i64, start: i64, out: &Retained) {
         if let Some(trail) = self {
             trail.mark(period, used, start, out);

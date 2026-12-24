@@ -32,6 +32,7 @@ source = [
   "src/recurrence/elapsed.rs",
   "src/recurrence/filtered_oracle.rs",
   "src/recurrence/mode_tests.rs",
+  "src/recurrence/nearby_tests.rs",
   "src/recurrence/period.rs",
   "src/recurrence/query.rs",
   "src/recurrence/rule.rs",
