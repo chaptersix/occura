@@ -1495,8 +1495,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani matches_offset
 The [native test](../tests/audit.rs) checks parsed schedules with the real
 calendar and sets at and one below the threshold for each second of
 minute zero. The two [Kani harnesses](../src/recurrence/query.rs) start with
-a supplied plan and check the production product, iterator, collector
-and membership query against the same formula for every first-minute
+a supplied plan and check the production product, its lookup by index, the
+collector and membership query against the same formula for every first-minute
 second and machine work budget. They use the day-zero date stub and
 bounded set model described below. For BYSETPOS=-1 the harness also
 replaces slice sorting with an identity operation after asserting the
@@ -2645,15 +2645,16 @@ cargo test --locked --lib positioned_iteration_at_capacity
 ```
 
 The [runner](../design/kani.rs) extracts the body of the range map from
-`Product::iter`. The [harness](../design/positioned_lookup.rs) checks the
-rank supplied to `at` at any valid iterator index, for product sizes up
-to 31,622,400 and up to 732 stored ranks. It assumes the probed stored
-rank is in bounds, observes that rank in place of decoding it and uses
-a slice for the vector. Empty selections have no valid index. A cover
-checks that this case is reachable. The native test exercises the real
-iterator and decoder at both maximum sizes. Source extraction, slice
-equivalence, the range and map contracts and the translation to Lean
-are trusted.
+`Product::iter`. The [harness](../design/positioned_lookup.rs) checks
+the rank supplied to `at` at any valid iterator index, for product sizes
+up to 31,622,400 and up to 732 stored ranks. It assumes the probed
+stored rank is in bounds, observes that rank in place of decoding it and
+uses a slice for the vector. The collector reads the same expression
+through `Product::label`, which a native test compares with the
+iterator. Empty selections have no valid index. A cover checks that this
+case is reachable. The native test exercises the real iterator and
+decoder at both maximum sizes. Source extraction, slice equivalence, the
+range and map contracts and the translation to Lean are trusted.
 
 `Positions.collection` proves the result of a manual transcription of
 `collect_positions` given the rank and standard library contracts.
@@ -2773,6 +2774,82 @@ Check Occura’s interpretation of offsets, transitions and errors.
 
 Keep these assumptions explicit in correspondence claims. Record any
 unverified connection from a checked function to its callers as open.
+
+### Zone provider contract
+
+For a bundled zone the provider is jiff 1.1.1 reading the TZif data in
+jiff-tzdb 1.0.0 (IANA 2026f). [zone.rs](../src/recurrence/zone.rs) relies on
+the following. Ticks run from 0001-01-01 up to but excluding 10000-01-01.
+
+1. **Offset.** The offset at every instant is the one in the data, and it
+   applies from the second of a transition on.
+2. **Label.** Every local label has one image, two on either side of one
+   transition, or none because one transition skips it. The two offsets are
+   those before and after that transition.
+3. **Next change.** The first transition strictly after an instant is
+   reported, also one that keeps the offset. The engine asks only where one
+   follows within two days, or to look ahead up to eight days.
+4. **Neighborhood.** From these, `neighborhood` finds no change in
+   `(lo-3d, lo+4d]`, or one that is alone in `(lo-3d, lo+5d]`, or declines.
+5. **Bounds.** Every offset is less than a day, so `Zone::min` and
+   `Zone::max` of one day hold every image. Transitions are at least two
+   days apart, so a label meets at most one.
+6. **Shift.** From ten days before the end the engine asks about the
+   instant 400 years earlier. That needs every explicit transition to be
+   before that instant and the footer to give the same offsets there.
+7. **Footer.** Every zone has one. Without it RFC 9636 leaves local time
+   after the last transition unspecified.
+
+[zone_data.rs](../design/zone_data.rs) checks the contract against
+[tzif_model.rs](../design/tzif_model.rs), a decoder of the TZif bytes
+and the footer rule written from RFC 9636 alone. It compares jiff, the
+functions of `zone.rs` itself, `Zone::preview`, and `Plan::next` and
+`Plan::window` on daily rules. The [testing guide](testing.md#zone-data)
+lists the probes and counts. `mise run sweeps` covers all 598 names and every
+explicit and footer transition through year 9999, without using a repeating
+cycle to shorten the work.
+
+Occura meets the contract at every probe, without exceptions. The last
+explicit transition of any zone is Asia/Hebron's at 2086-10-25T23:00:00Z,
+far before year 9599. The closest two are 5 days and 2 hours apart, in
+America/Goose_Bay. Offsets run from -57,368 to 54,822 seconds.
+
+**jiff 1.1.1 breaks item 2 for one hour in one zone, and `zone.rs` corrects
+it.** In America/Nuuk and its alias America/Godthab, the last explicit
+transition is at 2023-10-29T01:00:00Z. It keeps the offset -02 and only clears
+the daylight saving flag. The footer rule has its autumn change from -01 to -02
+at the same instant. Each label from 23:00:00 to 23:59:59 on 2023-10-28
+therefore has one image, at -02. jiff applies the footer rule to these labels
+and reports a repeated hour, although its own offset at the first of the two
+instants is -02. RFC 9636 section 3.3 uses the footer only after the last
+transition.
+
+`IanaZone::mapping` accepts a repeated label only if the offset in force at
+the earlier instant is the one that jiff names before the change. Otherwise
+the label has the later image alone. The condition does not name a zone. A
+unit test builds zones whose last transition comes from any of 41 offsets,
+at both changes of a footer rule, and compares each minute around it with an
+inverted clock. [iana_seam.rs](../tests/iana_seam.rs) checks the queries of
+rules, cron and Temporal schedules in Nuuk, previews and zone comparison. The
+sweep still compares jiff itself. It requires jiff to differ in that hour and
+nowhere else, so it fails when a new release makes the correction unnecessary.
+
+Jiff's feature `tz-fat`, which Occura does not enable but Jiff does by default,
+turns the footer's transitions through 2037 into explicit ones and so hides the
+defect. Cargo merges features, so Occura gets that reader in an application
+that uses Jiff with its defaults. The sweep runs in both builds.
+
+Still trusted:
+
+* The bundled bytes. They are compared with neither the IANA source nor
+  another compilation of it, and wrong data would be read alike by all.
+* The interior of a stretch without transitions. It is probed at its middle,
+  a day from its ends and five times in each year, not at every second.
+* The step from an offset change found after the shift back to its real year
+  in `neighborhood`. No bundled zone has a transition in the last days of
+  year 9999, so no bundled zone reaches it.
+* That the author of the decoder read the RFC correctly where both sides
+  agree.
 
 ## Proof boundaries for optimization
 
@@ -3190,7 +3267,8 @@ and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
 compiled Rust, timezone data or the rest of the recurrence engine. The
 [Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
-the functions it names and states its own trust.
+the functions it names and states its own trust. Tests check the
+[zone provider](#zone-provider-contract) separately.
 
 ## Dense IANA successor
 
@@ -3248,11 +3326,9 @@ The generic collector handles every declined call.
 
 The proof assumes Jiff's ambiguous-time mapping agrees with `resolve`
 for the two offsets around the change, which the tests check for every
-accepted case. One bundled change breaks the assumption: America/Nuuk and
-its alias America/Godthab at 2023-10-29T01:00Z. The offset is the same on
-both sides, but Jiff reports an overlap. There `next` follows the offsets
-and `between` follows Jiff, so they can disagree. The tests do not include
-that zone. Lean does not connect the closed form to `Debit.loop`.
+accepted case. The [zone provider check](#zone-provider-contract) covers all
+bundled zones. It found one hour in which Jiff is wrong, which the engine
+corrects. Lean does not connect the closed form to `Debit.loop`.
 [Verus](#verus-proof-of-the-one-change-successor) proves that the Rust
 equals its own model of the loop. The [native comparison](../src/recurrence/transition_tests.rs)
 checks each accepted reply against the collector at exactly the reported
@@ -3393,16 +3469,29 @@ PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
 No Lean theorem or Kani harness covers this skip yet. The evidence is
 differential testing. Treat the argument below as a proof obligation.
 
-The collector skips whole periods of a counted rule when
-[RRule::uniform](../src/recurrence/rule.rs) holds. The first period
-runs normally because DTSTART clips it. The candidate count is read
-from the second period. Every later period that ends at or before the
-lower bound less the largest offset holds that many candidates, all at
-or after DTSTART and all before the window. Each skipped period debits
-one unit plus one per additional candidate and spends one COUNT slot
-per candidate. The skip stops one slot short of COUNT so the ordinary
-guards handle exhaustion. Explicit exclusions do not affect COUNT and
-skipped labels precede the window, so explicit sets do not disable it.
+The [collector](../src/recurrence/query.rs) separates seeking from
+scanning. `Seek::choose` picks one seek for a rule. Each seek returns a
+period index, the COUNT used before it and the work owed for the periods
+it skips. Its contract is stated at the method. `Scan::visit` then
+searches one period at a time in a single loop, and `Scan::candidate`
+examines one label of it. Neither depends on the seek. `Candidates` says
+which labels a period can hold: one tick, a tick on the days of a
+weekday mask, or a calendar product. It is separate from the seek so
+that a model checker can fix it for a given rule. Rules in elapsed time
+step by instant and have a scan of their own, `Plan::step`.
+
+`Scan::seek_uniform` skips whole periods of a counted rule when
+[RRule::uniform](../src/recurrence/rule.rs) holds. The first period is
+visited before the seek because DTSTART clips it. That visit can also
+end the scan or fail. A cursor restart at the second period seeks too,
+and a later restart scans. The candidate count is read from the second
+period. Every later period that ends at or before the lower bound less
+the largest offset holds that many candidates, all at or after DTSTART
+and all before the window. Each skipped period debits one unit plus one
+per additional candidate and spends one COUNT slot per candidate. The
+skip stops one slot short of COUNT so the ordinary guards handle
+exhaustion. Explicit exclusions do not affect COUNT and skipped labels
+precede the window, so explicit sets do not disable it.
 
 The predicate rejects BYMONTH, BYYEARDAY and BYWEEKNO. It accepts
 WEEKLY without ordinals, DAILY without date selectors, MONTHLY with

@@ -36,6 +36,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
@@ -289,6 +290,19 @@ To isolate week numbering from weekday inheritance in dateutil, use
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
 
+## Collector comparison
+
+`mise run compare-collector` compares `Plan::collect_from` and the queries
+above it with the engine at commit 95ae3af. Use it for a refactoring that
+must not change results, errors, work or cursors. It copies both trees under
+`design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
+to each copy and links them into one [runner](../design/collector_diff/main.rs).
+If the signature of `collect_from` changes, edit the new probe only. A
+difference prints the schedule, both answers and a replay command. Set
+COLLECTOR_CASES and COLLECTOR_SEED for other cases, and OCCURA_NEW to the
+absolute path of another tree. The old engine is not an authority on
+recurrence: a bug that both sides share is not reported.
+
 ## Cron
 
 [cron_reference.rs](../design/cron_reference.rs) is an independent model of
@@ -410,6 +424,49 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
+## Zone data
+
+[tzif_model.rs](../design/tzif_model.rs) decodes TZif bytes and the
+POSIX footer rule. It was written from RFC 9636 alone, without jiff or Occura,
+and its own tests include the RFC's Appendix B files.
+[zone_data.rs](../design/zone_data.rs) compares every bundled zone with it.
+[The contract](verification.md#zone-provider-contract) says what is compared,
+what was found and what stays trusted. The target compiles `zone.rs` a second
+time to reach its private functions.
+
+Around each transition it probes the instants one second either side of it,
+at it, a day either side and halfway to the next. It probes the labels one
+second either side of both ends of the gap or overlap, at the ends and in the
+middle, and the cursors at which the change enters or leaves the
+neighborhood. It adds the turn of each year, the ends of the range, the start
+of the 400-year shift, and every quarter hour within two days of the last
+explicit transition. Two daily rules cross each transition.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test zone_data -- --nocapture
+cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test zone_data -- --include-ignored --nocapture
+```
+
+| | Default | Sweep |
+|---|---|---|
+| Zones | 345 with distinct data | all 598 names |
+| Years | 1800-2100 and samples to 9999 | 1-9999 |
+| Transitions | 38,928 | 3,065,951 |
+| Instants, each with its next change | 1,846,339 | 97,102,376 |
+| Labels | 3,004,629 | 164,051,961 |
+| Neighborhoods | 756,235 | 42,880,853 |
+| Rule queries | 1,323,516 | 104,242,286 |
+
+`mise run sweeps` runs the target a second time with `--features tz-fat`, the
+form in which jiff reads zones by default.
+
+A new jiff-tzdb release changes the pinned counts. Run both commands, review
+any difference against the RFC and then pin the new counts.
+
+Further tests plant faults and require a difference: ten in the bytes that
+jiff reads, twelve in the engine's answers and five in the reference. jiff
+itself refuses one of the ten, a footer that contradicts the last transition.
+
 ## Shared test kit
 
 [kit.rs](../design/kit.rs) holds what the format targets have in common:
@@ -429,7 +486,8 @@ judge whether they are any good.
 Not covered: work counts and `BudgetExceeded` thresholds, the error
 policies, random invalid calendars and intervals, zones beyond those eight, and windows
 longer than 40 days. The model and Occura read the same bundled zone
-data, so an error in that data would not show.
+data through jiff. An error in that data would not show. An error in jiff's
+reading of it is what the [zone data check](#zone-data) looks for.
 
 ## Limits
 

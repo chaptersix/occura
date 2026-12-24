@@ -43,6 +43,15 @@ which a query returns `BudgetExceeded`.
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.
+- In America/Nuuk and America/Godthab, local times from 23:00 to 23:59:59 on
+  2023-10-28 resolve to one instant, at offset -02. They were read as
+  repeated, because jiff 1.1.1 applies the zone's rule for later years too
+  early. `between`, `resume`, `window`, `matches`, cursor pages, `preview` and
+  `compare_zone` gave an instant one hour early, or two, or `RepeatedTime`
+  under `Overlap::Error`. `next` could disagree with them. Cron and Temporal
+  plans were affected when a search started more than three days before.
+  Applications that also enable jiff's default feature `tz-fat` were not
+  affected.
 
 ### API changes to the unreleased recurrence module
 

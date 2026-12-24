@@ -1,0 +1,32 @@
+// Appended to a copy of query.rs. Records each `reached` call as its index,
+// used, start and the length of `items` after the retained instants are added.
+// It panics at call number `most`, so that a huge budget cannot scan for long.
+impl Plan {
+    #[allow(clippy::too_many_arguments)]
+    pub fn probe(
+        &self,
+        restart: (i64, i64),
+        window: Range<i64>,
+        cap: usize,
+        work: usize,
+        most: usize,
+        steps: &mut Vec<(i64, i64, i64, usize)>,
+        items: &mut Vec<i64>,
+    ) -> Result<Vec<i64>, Error> {
+        fn read(from: &Retained, to: &mut Vec<i64>) {
+            match from {
+                Retained::Point(t) => to.extend(t),
+                Retained::Page(set) => to.extend(set),
+            }
+        }
+        let reached = |index, used, start, out: &Retained| {
+            read(out, items);
+            steps.push((index, used, start, items.len()));
+            assert!(steps.len() < most);
+        };
+        let found = self.collect_from(restart, reached, window, cap, work)?;
+        let mut all = Vec::new();
+        read(&found, &mut all);
+        Ok(all)
+    }
+}

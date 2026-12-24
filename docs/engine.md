@@ -100,7 +100,9 @@ With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
 system zone files. It covers years 0001–9999, like caller tables, although
-Jiff timestamps end earlier.
+Jiff timestamps end earlier. It
+[corrects Jiff](verification.md#zone-provider-contract) where the last listed
+transition of a zone meets its rule for later years.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
@@ -239,7 +241,8 @@ are distinct error paths.
   and resume with explicit dates. In a zone they need an IANA snapshot
   and PRE_TRANSITION. For next, plain IANA grids with strides up to a
   day can also skip stable windows.
-  Every shortcut retains the logical work charges of the skipped prefix.
+  A counted rule is charged for the skipped prefix as if it were scanned.
+  A computed rank, an uncounted seek and a cursor restart charge nothing for it.
   Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
   without materializing the full date and clock product. Sparse schedules

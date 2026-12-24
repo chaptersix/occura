@@ -67,6 +67,7 @@ struct Schedule {
 mod calendar {
     pub const DAY: i64 = 86400;
     pub const END: i64 = 315537897600;
+    pub type Date = ();
     pub fn date(_: i64) {}
 }
 mod rule {
@@ -111,25 +112,28 @@ impl Rule {
     fn plain(&self) -> bool {
         cfg!(collector_ranked_model)
     }
-    fn product(&self, _seed: i64, _: (), p: period::Period) -> Option<Product> {
+    fn product(&self, _seed: i64, _: (), p: period::Period) -> Option<Product<'_>> {
         #[cfg(collector_daily_clock)]
         if matches!(self.freq, rule::Freq::Daily) {
-            return Some(Product(p.start + _seed % calendar::DAY));
+            return Some(Product(p.start + _seed % calendar::DAY, Default::default()));
         }
-        Some(Product(p.start))
+        Some(Product(p.start, Default::default()))
     }
 }
-struct Product(i64);
-impl Product {
+struct Product<'a>(i64, std::marker::PhantomData<&'a ()>);
+impl Product<'_> {
     fn len(&self) -> usize {
         1
     }
-    fn iter(&self) -> std::iter::Once<i64> {
-        std::iter::once(self.0)
+    fn label(&self, i: usize) -> i64 {
+        assert!(i == 0);
+        self.0
     }
 }
+type RRule = Rule;
 #[cfg(not(collector_ranked_model))]
 mod period {
+    pub(super) use super::Product;
     pub struct Period {
         pub start: i64,
     }
@@ -160,6 +164,7 @@ mod period {
 }
 #[cfg(collector_ranked_model)]
 mod period {
+    pub(super) use super::Product;
     use super::{
         calendar::{DAY, END},
         rule::Freq::*,
