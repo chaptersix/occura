@@ -313,6 +313,147 @@ the period still costs work. If that work is unavailable, BudgetExceeded
 takes precedence. Explicit dates and DTSTART are resolved at compilation
 without a query cutoff.
 
+## Occurrences that overlap a window
+
+**Specified, not implemented.** The engine answers queries about starts only.
+This section is the profile for a query that
+[issue 55](https://github.com/chaptersix/occura/issues/55) will add. Lengths and
+ends are defined in
+[Event ends and durations](rfc5545.md#event-ends-and-durations). Names and types
+of the API are not decided here.
+
+### Meaning
+
+For an occurrence with start s and end e ≥ s, and a window from a up to but not
+including b with a < b, the occurrence intersects the window when
+
+    s < b  and  (e > a  or  s ≥ a)
+
+The answer is thus every start in the window, whatever its length, plus every
+occurrence that is in progress at a. RFC 5545 defines no such query. For a
+positive length this is the usual test of two half-open intervals. A zero-length
+occurrence intersects a window that contains its start. That agrees with
+`between`, and with the CalDAV test for events without an end
+([RFC 4791 §9.9](https://www.rfc-editor.org/rfc/rfc4791#section-9.9)):
+"(start <= DTSTART AND end > DTSTART)". The alternative is that nothing of zero
+length intersects anything, which would lose every plan that has no length.
+
+An empty window, a = b, intersects nothing. Ask about a whole second t with the
+window from t to t + 1 second. As in `between`, both bounds are supported
+instants, so no window contains the last supported second.
+
+A fractional bound is not rounded the way `between` rounds it. The test for whole
+seconds s and e is s < ceil(b) and (e > floor(a) or s ≥ ceil(a)), after
+checking a < b on the original values. An occurrence that ends at 10:00:00 is in
+progress at 09:59:59.5.
+
+### Result
+
+A page holds pairs of start and end in ascending order of start, at most one for
+each start. Ends can be out of order. `Limits` has its present meaning and
+bounds: 1 through 65,536 items. A window with a > b or a page of zero items is
+`Invalid`, and more items than the bound is `InputLimit`. These arguments and the
+cursor are checked first. An empty window then returns an empty page and costs
+nothing.
+
+`Page.more` is the start of the last item when a further occurrence intersects
+the window. To resume, give the same window and that start. The next page
+continues strictly after it, so pages joined together equal one larger page,
+even when many occurrences are in progress at a and their starts lie before the
+window. A cursor at or after b is `Invalid(Reason::Cursor)`. An earlier one is
+accepted, also before a.
+
+An item whose end is outside the supported years fails the page with
+`OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
+does not fail for that reason.
+
+A second, smaller query gives the end of one occurrence from its start. An
+instant that is not a start has no end.
+
+### Search and work
+
+Let N = 86,400 d + t be the length of a plan. An occurrence in progress at a
+starts at a − N − V + 1 or later. V is 0 when d = 0 or the plan is in UTC.
+Otherwise it is the largest minus the smallest UTC offset that the zone snapshot
+has at any supported instant. For New York that is one hour. It is always below
+48 hours, because offsets are strictly within ±24 hours. The lower bound is
+
+    min(ceil(a), floor(a) − N − V + 1)
+
+which includes a itself for zero-length plans. The search is
+
+1. seek to the first start at or after the lower bound, or to the first start
+   after the cursor if that is later,
+2. for each start before b, compute the end and test it,
+3. stop after one item more than the page holds, or at b.
+
+The lower bound is clamped to the first supported second. Testing each end is
+necessary, since ends can be out of order. A binary search over ends would be
+wrong.
+
+The [two promises](#what-work-promises) hold for a plan. Starts cost what they
+cost in a query for starts over the same instants, and each end computed costs
+one more unit. An end takes a fixed number of zone lookups and arithmetic. The
+seek is by the same means as today and is not proportional to N, except where a
+rule can only be counted from DTSTART.
+
+A call that returns n items therefore costs at most what a query for starts, from
+where step 1 begins, costs to reach its (n + 1 + r)th start or b, plus n + 1 + r.
+Here r is the number of starts tested and rejected. All of them lie within 2V of
+the lower bound, so r does not grow with the length, and r = 0 when V = 0. For a
+nominal length on a frequent rule r can still be large: up to 7,200 for a rule of
+every second in New York. A long length on such a rule otherwise fills pages with
+occurrences that are in progress. The query never exceeds `work` for any length.
+If `work` runs out the call returns BudgetExceeded without a partial answer.
+
+A `RecurrenceSet` and a Temporal plan keep the second promise only, as for
+starts. A set searches each included member from that member's own lower bound,
+merges by start, takes the latest end, and tests exclusions by start. Each member
+query is one unit.
+
+Under an error policy a missing or repeated start label fails the query exactly
+when it would fail an unbounded search for starts from where step 1 begins to the
+last start that step 2 tests, lookahead included, or to b if the search gets
+there. The [relevance rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
+this does not depend on the implementation. An end never raises one.
+
+### Window examples
+
+All on January 2, 2024 in UTC. The first event runs from 09:00 to 10:00. The
+second starts at 09:00 and has zero length.
+
+| Window | 09:00 to 10:00 | Zero length at 09:00 |
+|---|---|---|
+| 08:00 to 09:00 | no | no |
+| 08:00 to 09:00:01 | yes | yes |
+| 09:00 to 10:00 | yes | yes |
+| 09:00 to 09:00 | no | no |
+| 09:00:00.5 to 09:30 | yes | no |
+| 09:30 to 09:31 | yes | no |
+| 09:59:59 to 11:00 | yes | no |
+| 09:59:59.2 to 09:59:59.4 | yes | no |
+| 10:00 to 11:00 | no | no |
+
+* `DTSTART:20240101T000000Z`, `DURATION:PT3H30M`, `FREQ=HOURLY`, window January 2
+  from 12:00 to 13:00. The starts are 09:00, 10:00, 11:00 and 12:00 with ends
+  12:30, 13:30, 14:30 and 15:30. The start at 08:00 ended at 11:30. With pages of
+  two items the first page holds 09:00 and 10:00 with `more` 10:00, and the
+  second 11:00 and 12:00 without `more`. The window from 12:30 to 13:00 has
+  10:00, 11:00 and 12:00.
+* The overnight event of the profile, March 8, 2024 at 22:00 in New York for ten
+  elapsed hours, daily. The window March 10 from 12:00Z to 12:30Z contains 08:00
+  EDT. It meets the occurrence that started at 03:00Z and ends at 13:00Z. A
+  caller who takes the end from the clock, 08:00, misses it.
+* `DTSTART:99991230T230000Z`, `DURATION:PT2H`, `FREQ=DAILY`. December 30 at 23:00
+  ends on December 31 at 01:00. December 31 at 23:00 would end in the year 10000.
+  A window from December 31 at 00:00 to 23:30 returns `OutOfRange` with a page of
+  two items. With a page of one it returns the first occurrence and `more`, and
+  the resumed page returns `OutOfRange`.
+* In a zone fixed at +14:00, a one-day event that starts at 05:00 local on December
+  31, 9999 ends at 05:00 on the next day. Its end label is in the year 10000, but
+  the end is December 31 at 15:00Z and can be reported. The window from 20:00Z to
+  21:00Z on December 31 does not meet it.
+
 ## Authoring and querying in Rust
 
 Use `Schedule::from_rule` with an `Instant::utc` anchor or
