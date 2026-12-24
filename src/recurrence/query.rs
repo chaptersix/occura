@@ -1472,7 +1472,7 @@ fn singleton_sort<T: Ord>(values: &mut [T]) {
 #[kani::stub(date, first_day)]
 #[kani::stub(Grid::period, Grid::record_probe)]
 #[kani::stub(super::RRule::product, super::RRule::unfunded_product)]
-#[kani::unwind(4)]
+#[kani::unwind(8)]
 fn collector_dispatch() {
     use super::{period::FIRST_PROBE, rule::Freq::*, RRule};
     let (kind, mask, zoned, counted, count): (u8, u8, bool, bool, u32) = kani::any();
