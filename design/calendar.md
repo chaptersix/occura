@@ -292,7 +292,7 @@ let page = series.overlapping(a..b, Limits::default())?; // key, start, end
 // A file. Feature `ical`. The octets come from the caller.
 let stream = ical::Stream::read(bytes, ical::ReadLimits::default())?;
 for event in stream.events() {
-    match event.compile(&IanaZones, PRE_TRANSITION) {
+    match event.compile(&IanaZones, None, PRE_TRANSITION) {
         Ok(series) => show(event.uid(), series.overlapping(a..b, Limits::default())?),
         Err(error) => report(event.uid(), event.line(), error),
     }
@@ -306,7 +306,7 @@ use occura::recurrence::{IanaZones, Limits, Series};
 use occura_ical::{ReadLimits, Stream};
 
 let stream = Stream::read(bytes, ReadLimits::default())?;
-let series: Series = stream.events().next().unwrap().compile(&IanaZones, PRE_TRANSITION)?;
+let series: Series = stream.events().next().unwrap().compile(&IanaZones, None, PRE_TRANSITION)?;
 ```
 
 The calling code is almost the same. B has one real advantage: the compiler
@@ -410,9 +410,9 @@ weight:
 Issues 12 and 17 are in the head's queue and not in this plan's. D2 starts
 on main. If they merge first, D2 takes the rebase.
 
-**What issue 17 decided.** It merged before D2. `Occurrences` and one plan
-per format stay as the seam. The existing public types stay closed, because
-the models match their enums exhaustively; the new types `Length`, `Spans`
+**What issue 17 decided.** `Occurrences` and one plan per format stay as
+the seam. `Limits`, `Page`, `Next`, `Policy`, `Gap` and `Overlap` stay
+closed, because the models match their enums exhaustively; the new types `Length`, `Spans`
 and `Series` are extensible from the start. `Plan` is a forwarder with one
 name per query. The resolver was left to its first user:
 
@@ -431,8 +431,9 @@ No crate here opens a file, a socket or a URL. `ical::Stream::read` takes
 the octets, `&[u8]`, because lines are unfolded on octets and a fold may
 split a UTF-8 sequence (RFC 5545 §3.1). Each unfolded line is then checked
 as UTF-8, the charset of §6. A host language whose strings are not octets
-passes the UTF-8 encoding of its text. The same holds for the host and the
-bindings. Reasons for no file API: the core is `no_std`, a path API adds an error class
+passes the UTF-8 encoding of its text. The host and the bindings take text
+in that way, so a file with a fold inside a UTF-8 sequence cannot be given
+to them, and their documents say so. Reasons for no file API: the core is `no_std`, a path API adds an error class
 per platform, and a caller that reads from a database or a network already
 holds the bytes.
 
@@ -446,7 +447,7 @@ profile fixes them. The starting values:
 |---|---|
 | Text of one stream | 16 MiB |
 | Nesting depth | 8 |
-| Events in one stream | 65,536 |
+| Rows of one stream | 65,536 |
 | Properties in one component | 4,096 |
 | Parameters of one property | 64 |
 | Overrides of one series | 65,536 |
@@ -497,7 +498,7 @@ resume_overlapping(start, end, last_start, last_key, max_items, effort)
 end_of(start, effort)
 
 open_calendar(text, zone, policy, zones)               → a batch: one row per series
-object(row), type(row), uid(row), line(row)            which component a row is
+type(row), uid(row), method(row), line(row)            which component a row is
 ```
 
 * `length` is text in the `dur-value` grammar, which every binding can pass.
@@ -617,7 +618,7 @@ the earlier reasons were kept where they still hold.
 | Several VCALENDAR objects in one stream | **In** | §3.4 allows it. TZIDs are scoped to their object |
 | vCalendar 1.0 | **Refused as `Unsupported`**, by its VERSION | Another format with other rules |
 | X-WR-TIMEZONE and other X- properties | **Ignored** | Not in any RFC. Guessing a zone from one is what [rule 6](../docs/formats.md#rules) forbids. The profile's table of product behaviour records who writes it |
-| VTODO and VJOURNAL | **In, in the reader, for their times only** | They share DTSTART, DUE or DURATION, RRULE and overrides with VEVENT, so the cost is a table of which property gives the end. A VTODO without DTSTART and without RRULE, RDATE and EXDATE has no occurrences. Status, completion and RFC 10051's task states are not represented: its text does not mention recurrence, as issue 40 noted |
+| VTODO and VJOURNAL | **In, in the reader, for their times only** | They share DTSTART, DUE or DURATION, RRULE and overrides with VEVENT, so the cost is a table of which property gives the end. A VTODO without DTSTART and without RRULE, RDATE, EXDATE and EXRULE has no occurrences. Status, completion and RFC 10051's task states are not represented: its text does not mention recurrence, as issue 40 noted |
 | VTIMEZONE | **In, opt-in, with the reader.** A name that the bundled data knows still resolves to the bundled data | Issue 40's reason was that per-file rules conflict with one pinned snapshot. That holds when the file silently overrides the snapshot, so it does not. But an event whose TZID is not an IANA name cannot be evaluated at all without its VTIMEZONE, and those are common: Outlook writes its own names. The definition is part of the input, so the answer is still a function of the input alone |
 | Writing `.ics` | **Out, except the time properties.** `Schedule::source` and the builders already write those | Occura does not hold SUMMARY, ATTENDEE or any other property. A writer would lose them silently, or the crate would have to keep and escape everything. Writing the time properties back is needed for round-trip tests and stays |
 | Alarms | **Out.** VALARM is parsed and skipped | The RFC does not say that a relative trigger fires for each instance, whether `P1D` before is nominal, or what an override inherits. A DATE event triggers in "the user's configured time zone", which a library does not have. A caller can add an offset to a start or an end |
@@ -750,8 +751,9 @@ tests; pages joined equal one call, as a property; a query with a length of
 the whole time axis returns `Exhausted` or an answer within `work`, never
 more; a set with a member that does not override `spans` treats it as of
 length zero; a planted fault in the lower bound fails a test and is
-restored; the forwarding implementations of `Occurrences` for `Box<T>`
-and `Arc<T>` forward `spans`, with a test through each; limits entries as
+restored; the forwarding implementation of `Occurrences` for `Box<T>`
+forwards `spans`, and so does the one for `Arc<T>` if issue 17 has added
+it, with a test through each; limits entries as
 in D2; the note in `docs/engine.md` is changed.
 
 **D4. Compare ends with the references this plan chose.**
@@ -1149,7 +1151,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 15 | Six named references, each for listed features only | Lineages and observed errors, see [the table](#outside-implementations) | The most popular libraries. More references of the same lineage | Edit the table and record again |
 | 16 | Licensed corpora: Apache, BSD, MIT and CC0 files are vendored with notices. LGPL and MPL files are fetched and never committed | The crate is Apache-2.0, and `design/` is not in the published crate | Vendor everything. Vendor nothing | Delete `design/corpus/vendored/` |
 | 17 | No Verus and no Kani for this work. Lean for the module `Spans`. `Overrides` is postponed by the owner, and `ContentLines` needs the owner's agreement | The Verus list is the owner's. Three Kani harnesses already do not fit in memory. The reader is parsing, where fuzzing finds more | Verus on the end computation | Ask the owner to extend the list |
-| 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Decided by issue 17: the seam stays, existing types stay closed, new types are extensible, and package R3 adds the resolver |
+| 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Decided by issue 17: the seam stays, the types named above stay closed, new types are extensible, and package R3 adds the resolver |
 | 19 | The reassessment of issue 40 moves from after overrides to after the reader, and the owner decides on phase 4 from a report | The owner asked for the reader | Stop after overrides | The lead stops opening packages |
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
