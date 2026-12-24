@@ -6,8 +6,8 @@
 # an artifact says so with `{ missing = "reason" }`. Leaving a key out fails.
 # Only the subset of TOML used in this file is read.
 
-# Code under src/recurrence that no single format owns. Every other entry in
-# that directory must belong to exactly one format.
+# Code under src/recurrence and fuzz targets that no single format owns. Every
+# other entry in those directories must belong to exactly one format.
 [shared]
 source = [
   "src/recurrence/calendar",
@@ -23,6 +23,7 @@ source = [
   "src/recurrence/set.rs",
   "src/recurrence/zone.rs",
 ]
+fuzz = "batch"
 
 [rrule]
 source = [
