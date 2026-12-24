@@ -21,10 +21,13 @@
 //! Work is not counted: there is no budget, and no `BudgetExceeded`. The other
 //! limits are those of `duration_reference.rs`. In a zone, a label of the master
 //! whose instant falls outside the supported years is dropped here and not
-//! reported as `OutOfRange` ("Civil range errors at a transition"). A master with
-//! an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned start, cannot
-//! be read, because that model does not read one. "Periods in a series" is thus
-//! not modelled.
+//! reported as `OutOfRange` ("Civil range errors at a transition"). If only one of
+//! two instants of such a label falls outside them, the outcome is `Fault::Open`.
+//!
+//! A master with an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned
+//! start, is valid by the profile and `Fault::NotModelled` here, because
+//! `duration_reference.rs` does not read one. "Periods in a series" is thus not
+//! modelled.
 
 #[allow(dead_code)]
 #[path = "duration_reference.rs"]
@@ -40,6 +43,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// "More than 65,536 overrides are `InputLimit`."
 pub const MOST_OVERRIDES: usize = 65_536;
 
+/// The largest INTEGER of RFC 5545, and so the largest SEQUENCE.
+const MOST_SEQUENCE: i64 = 2_147_483_647;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
     Invalid,
@@ -50,6 +56,12 @@ pub enum Fault {
     MissingZone,
     /// `Unsupported(Reason::MixedTimeBases)`.
     MixedTimeBases,
+    /// `Unsupported(Reason::ValueType)`.
+    ValueType,
+    /// `Unsupported(Reason::ExpectedUtc)`.
+    ExpectedUtc,
+    /// `Unsupported(Reason::LeapSecond)`.
+    LeapSecond,
     MissingTime,
     RepeatedTime,
     OutOfRange,
@@ -114,8 +126,8 @@ impl Written {
                 Some(("TZID", name)) => zone = Some(name.to_string()),
                 Some(("VALUE", "DATE")) => date = true,
                 Some(("VALUE", "DATE-TIME")) => {}
-                // Another value type, or a parameter without a value.
-                Some(("VALUE" | "RANGE", _)) | None => return Err(Fault::NotModelled),
+                Some(("VALUE", _)) => return Err(Fault::ValueType),
+                None => return Err(Fault::NotModelled),
                 _ => return Err(Fault::Parameter),
             }
         }
@@ -133,6 +145,10 @@ impl Written {
         if !well_formed {
             return Err(Fault::Invalid);
         }
+        // "Second 60 yields Unsupported even if another field is out of range."
+        if !date && body.ends_with("60") {
+            return Err(Fault::LeapSecond);
+        }
         let midnight = if date { "T000000" } else { "" };
         let form = "%Y%m%dT%H%M%S";
         let label = chrono::NaiveDateTime::parse_from_str(&format!("{body}{midnight}"), form);
@@ -146,7 +162,7 @@ impl Written {
             (None, false, false) => Basis::Floating,
             (Some(name), false, false) => Basis::Zoned(name),
             // TZID with a DATE or with a value in UTC.
-            _ => return Err(Fault::NotModelled),
+            _ => return Err(Fault::Invalid),
         };
         Ok((basis, label))
     }
@@ -235,7 +251,7 @@ impl Override {
             None => 0,
             Some(first) => {
                 let value: i64 = first.plain()?.parse().map_err(|_| Fault::Invalid)?;
-                if value < 0 {
+                if !(0..=MOST_SEQUENCE).contains(&value) {
                     return Err(Fault::Invalid);
                 }
                 value
@@ -246,7 +262,7 @@ impl Override {
             None => None,
             Some(first) => match first.date()? {
                 (Basis::Utc, stamp) => Some(stamp),
-                _ => return Err(Fault::Invalid),
+                _ => return Err(Fault::ExpectedUtc),
             },
         };
         once(&self.stamp)?;
@@ -314,13 +330,9 @@ impl Bases {
         // "The first value with a TZID stands in the master's place."
         if let (false, Basis::Zoned(name)) = (self.of_master, own) {
             let first = !matches!(self.known, Some(Basis::Zoned(_)));
-            if first && *name != self.zone {
-                return Err(match fits {
-                    true => Fault::MissingZone,
-                    false => {
-                        Fault::Open("a first TZID of another zone after a floating or DATE key")
-                    }
-                });
+            // After a floating or DATE key it does not fit, whatever its zone.
+            if fits && first && *name != self.zone {
+                return Err(Fault::MissingZone);
             }
         }
         if !fits {
@@ -359,7 +371,45 @@ fn without_length(fragment: &str) -> String {
     lines.join("\n")
 }
 
+/// Whether the start is zoned and an RDATE or EXDATE is in UTC. The profile accepts
+/// that, and `duration_reference.rs` does not read it.
+fn has_utc_dates_on_a_zoned_start(fragment: &str) -> bool {
+    let lines = || fragment.lines().filter_map(|line| line.split_once(':'));
+    let zoned = |head: &str| head.contains(";TZID=");
+    let start = lines().any(|(head, _)| head.starts_with("DTSTART") && zoned(head));
+    let utc = lines().any(|(head, value)| {
+        (head.starts_with("RDATE") || head.starts_with("EXDATE"))
+            && !zoned(head)
+            && value.split(',').any(|date| date.ends_with(['Z', 'z']))
+    });
+    start && utc
+}
+
+/// Whether the policy Both gives a label of the master one instant in the supported
+/// years and one after them. No such label is before them: DTSTART would then be
+/// `OutOfRange`.
+fn straddles_the_last_year(starts: &Source, basis: &Basis, zone: &Zone, policy: Policy) -> bool {
+    if !matches!(policy.fold, Fold::Both) || *basis == Basis::Utc {
+        return false;
+    }
+    let changes = zone.changes().into_iter();
+    // The first pass of a label, `start`, comes `before - after` before the second.
+    let first_passes: Vec<(i64, i64)> = changes
+        .map(|(at, before, after)| (LAST + 1 - (before - after), at))
+        .filter(|(from, at)| from < at)
+        .collect();
+    // Reading every start is slow, and few zones need it.
+    !first_passes.is_empty()
+        && starts.occurrences(LAST + 1).keys().any(|start| {
+            let within = |(from, at): &(i64, i64)| from <= start && start < at;
+            first_passes.iter().any(within)
+        })
+}
+
 fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Basis), Fault> {
+    if has_utc_dates_on_a_zoned_start(&master.fragment) {
+        return Err(Fault::NotModelled);
+    }
     let plan = duration_reference::read(&master.fragment)?.compile(zone, policy)?;
     let plan = match master.attached {
         Some(length) => plan.attach(length)?,
@@ -374,6 +424,12 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         parameters: head.split(';').skip(1).map(String::from).collect(),
         value: value.into(),
     };
+    let basis = start.date()?.0;
+    if straddles_the_last_year(&bare, &basis, zone, policy) {
+        return Err(Fault::Open(
+            "a label of the master with one of its two instants after the supported years",
+        ));
+    }
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
     let compiled = Compiled {
         plan: plan.into(),
@@ -382,7 +438,7 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         length,
         cancelled: master.cancelled,
     };
-    Ok((compiled, start.date()?.0))
+    Ok((compiled, basis))
 }
 
 /// A label as one instant, or the error of an Error policy.

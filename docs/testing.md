@@ -213,15 +213,16 @@ cargo test --locked --manifest-path design/Cargo.toml --test series
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
-One is left: a series without a master whose first TZID is of another zone and
-follows a floating or DATE key.
+One is left: under the overlap policy Both, a label of the master with one of its two
+instants after the supported years.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
 a set that are cron or Temporal plans, an `OutOfRange` label of the master at the
 edge of the supported years, and a master with
 [periods](rfc5545.md#periods-in-a-series) or
-[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), which the
-model of event ends does not read.
+[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). Those two are
+valid. The model of event ends does not read them, so the result is
+`Fault::NotModelled`.
 
 ## CI
 

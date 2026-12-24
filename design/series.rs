@@ -1236,14 +1236,12 @@ fn without_a_master_the_first_tzid_stands_for_its_zone() {
     assert_eq!(built(&[start, ny], berlin), missing);
     assert_eq!(built(&[start], new_york), missing);
     assert_eq!(built(&[start], berlin), None);
-    // Left open: the first TZID is of another zone and has another basis than the
-    // key before it.
+    // After a floating or DATE key a TZID never fits, whatever its zone.
     for key in [
         "RECURRENCE-ID:20240604T120000",
         "RECURRENCE-ID;VALUE=DATE:20240604",
     ] {
-        let both = built(&[key, BERLIN_KEY], new_york);
-        assert!(matches!(both, Some(Fault::Open(_))), "{both:?}");
+        assert_eq!(built(&[key, BERLIN_KEY], new_york), mixed);
         assert_eq!(built(&[key, ny], new_york), mixed);
     }
     // Values in UTC alone are a series in UTC in any zone.
@@ -1944,4 +1942,164 @@ fn a_series_without_overrides_is_its_plan() {
         assert_eq!(pairs, plan, "{}", shown(from));
     }
     assert!((1..120).contains(&failed), "{failed}");
+}
+
+// ---------------------------------------------------------------- faults of values
+
+#[test]
+fn a_tzid_on_a_utc_or_date_value_is_invalid() {
+    let invalid = Some(Fault::Invalid);
+    let key = "RECURRENCE-ID@20240604T120000";
+    for value in [
+        ";TZID=America/New_York:20240604T160000Z",
+        ";TZID=America/New_York;VALUE=DATE:20240604",
+        ";VALUE=DATE;TZID=America/New_York:20240604",
+    ] {
+        assert_eq!(refused(&[&format!("RECURRENCE-ID{value}")]), invalid);
+        assert_eq!(refused(&[&format!("{key} DTSTART{value}")]), invalid);
+        assert_eq!(refused(&[&format!("{key} DTEND{value}")]), invalid);
+        assert_eq!(refused(&[&format!("{key} DTSTAMP{value}")]), invalid);
+    }
+}
+
+#[test]
+fn a_date_of_another_value_type_is_unsupported() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let kind = Some(Fault::ValueType);
+    for value in [
+        ";VALUE=PERIOD:20240604T160000Z/PT1H",
+        ";VALUE=TEXT:20240604T160000Z",
+        ";TZID=America/New_York;VALUE=TIME:120000",
+    ] {
+        assert_eq!(refused(&[&format!("RECURRENCE-ID{value}")]), kind);
+        assert_eq!(refused(&[&format!("{key} DTSTART{value}")]), kind);
+        assert_eq!(refused(&[&format!("{key} DTEND{value}")]), kind);
+    }
+    let written = format!("{key} DTSTART;VALUE=DATE-TIME:20240604T190000Z");
+    assert_eq!(refused(&[&written]), None);
+}
+
+#[test]
+fn range_belongs_to_the_key_alone() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let range = ";RANGE=THISANDFUTURE:20240604T190000Z";
+    for name in ["DTSTART", "DTEND"] {
+        let o = format!("{key} {name}{range}");
+        assert_eq!(refused(&[&o]), Some(Fault::Parameter), "{o}");
+    }
+}
+
+/// "Second 60 yields Unsupported even if another field is out of range."
+#[test]
+fn second_60_is_unsupported() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let leap = Some(Fault::LeapSecond);
+    assert_eq!(refused(&["RECURRENCE-ID@20240604T120060"]), leap);
+    assert_eq!(refused(&[&format!("{key} DTSTART@20240604T250060")]), leap);
+    assert_eq!(refused(&[&format!("{key} DTEND:20240604T170060Z")]), leap);
+    let short = format!("{key} DTSTART@20240604T0060");
+    assert_eq!(refused(&[&short]), Some(Fault::Invalid));
+    let other = format!("{key} DTSTART@20240604T120061");
+    assert_eq!(refused(&[&other]), Some(Fault::Invalid));
+}
+
+#[test]
+fn sequence_is_an_integer_of_the_rfc() {
+    let ask = |value: &str| refused(&[&format!("{JUNE_4} SEQUENCE:{value}")]);
+    assert_eq!(ask("0"), None);
+    assert_eq!(ask("2147483647"), None);
+    for value in ["-1", "2147483648", "99999999999999999999"] {
+        assert_eq!(ask(value), Some(Fault::Invalid), "{value}");
+    }
+}
+
+/// A DTSTAMP is read as the DTSTART of a fragment in UTC.
+#[test]
+fn dtstamp_is_a_date_time_in_utc() {
+    let ask = |rest: &str| refused(&[&format!("{JUNE_4} DTSTAMP{rest}")]);
+    assert_eq!(ask(":20240601T120000Z"), None);
+    assert_eq!(ask(":20240601T120000"), Some(Fault::ExpectedUtc));
+    assert_eq!(ask("@20240601T120000"), Some(Fault::ExpectedUtc));
+    assert_eq!(ask(";VALUE=DATE:20240601"), Some(Fault::ExpectedUtc));
+    assert_eq!(ask(":20240601T235960Z"), Some(Fault::LeapSecond));
+    assert_eq!(ask(":20240631T120000Z"), Some(Fault::Invalid));
+    assert_eq!(ask(":x"), Some(Fault::Invalid));
+}
+
+/// "The key is in the zone and DTEND may be in UTC." 16:00Z is the key and 18:30Z
+/// is 14:30 EDT.
+#[test]
+fn an_end_in_utc_can_follow_a_zoned_key() {
+    let o = "RECURRENCE-ID@20240604T120000 DTEND:20240604T183000Z";
+    let mut want = june_but(&[4]);
+    want.insert(1, "0604T1600: 0604T1600-0604T1830".into());
+    assert_eq!(all_until(&ny(JUNE, &[o]), "20250101T0000"), want);
+}
+
+// ---------------------------------------------------------------- masters
+
+/// The profile accepts both, and `duration_reference.rs` reads neither. An answer
+/// here must not look like a refusal of the profile.
+#[test]
+fn a_master_with_utc_dates_or_periods_is_not_modelled() {
+    let zoned = "DTSTART@20240603T120000 RRULE:FREQ=DAILY;COUNT=5";
+    let ask = |text: &str| build(text, &[], "America/New_York", PRE_TRANSITION).err();
+    let unread = Some(Fault::NotModelled);
+    for line in [
+        "RDATE:20240604T220000Z",
+        "EXDATE:20240604T160000Z",
+        "RDATE@20240604T180000 RDATE:20240604T220000Z",
+        "RDATE;VALUE=PERIOD:20240604T220000Z/PT1H",
+        "RDATE;TZID=America/New_York;VALUE=PERIOD:20240604T180000/20240604T193000",
+    ] {
+        assert_eq!(ask(&format!("{zoned} {line}")), unread, "{line}");
+        assert_eq!(ask(&format!("{line} {zoned}")), unread, "{line}");
+    }
+    let mixed = Some(Fault::MixedTimeBases);
+    assert_eq!(ask(&format!("{zoned} DTEND:20240603T170000Z")), mixed);
+    assert_eq!(ask(&format!("{zoned} RDATE:20240604T180000")), mixed);
+    let utc = "DTSTART:20240603T160000Z RDATE:20240604T220000Z EXDATE:20240603T160000Z";
+    assert_eq!(build(utc, &[], "UTC", PRE_TRANSITION).err(), None);
+}
+
+/// The clock goes back one hour at 23:30Z on the last day, from UTC to -01:00. So
+/// the readings from 22:30 to 23:30 occur twice, one hour apart. The second 23:10
+/// would be 00:10Z of year 10000. The second 22:45 is 23:45Z.
+#[test]
+fn a_pair_of_instants_across_the_last_year_is_open() {
+    let zone = Zone::table("Test/Edge", 0, &[(at("99991231T2330"), -3_600)]);
+    let ask = |time: &str, fold: Fold| {
+        let text = format!("DTSTART;TZID=Test/Edge:99991229T{time}00 RRULE:FREQ=DAILY");
+        let policy = self::fold(fold);
+        let series = Series::build(Some(master(&text)), &[], &zone, policy)?;
+        Ok(all_until(&series, "99991231T235959").len())
+    };
+    assert!(matches!(ask("2310", Fold::Both), Err(Fault::Open(_))));
+    assert_eq!(ask("2310", Fold::Earlier), Ok(3));
+    // The label is dropped, because its only instant is outside the years.
+    assert_eq!(ask("2310", Fold::Later), Ok(2));
+    assert_eq!(ask("2245", Fold::Both), Ok(4));
+    assert_eq!(ask("1200", Fold::Both), Ok(3));
+}
+
+/// Daily at 02:30 from March 8, whose own instance is cancelled. The instances are
+/// March 9 07:30Z and March 11 06:30Z, and March 10 02:30 is missing. Its reading
+/// projects to 06:30Z before the gap and to 07:30Z after it. After the pair (c, k)
+/// with c = March 10 07:30Z, the master is searched from c if k < c, because an
+/// instance at c would have a later key than k. The missing label then fails the
+/// query. If k = c, no instance at c is left and the search begins at c + 1.
+#[test]
+fn a_pair_cursor_raises_the_bound_past_its_start_only_if_the_key_has_passed() {
+    let text = "DTSTART@20240308T023000 RRULE:FREQ=DAILY";
+    let cancelled = "RECURRENCE-ID:20240308T073000Z STATUS:CANCELLED";
+    let policy = gap(Gap::Reject);
+    let series = build(text, &[cancelled], "America/New_York", policy).unwrap();
+    let after = |key: &str| {
+        let cursor = Some((at("0310T0730"), at(key)));
+        let page = series.overlapping(window("0310T0000", "0312T0000"), cursor, 10)?;
+        Ok(page.items.iter().map(show).collect::<Vec<_>>())
+    };
+    assert_eq!(after("0309T0730"), Err(vec![Fault::MissingTime]));
+    let next = "0311T0630: 0311T0630-0311T0630".to_string();
+    assert_eq!(after("0310T0730"), Ok(vec![next]));
 }
