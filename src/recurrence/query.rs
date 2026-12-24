@@ -792,6 +792,8 @@ impl<'a> Scan<'a> {
     /// Examine one candidate, which costs `cost` unless it ends the scan.
     /// False ends the scan: neither this label nor a later one can change the
     /// result. A label before DTSTART is no occurrence and spends no COUNT.
+    // Two callers otherwise keep it out of line, at 13% on a page of 16.
+    #[inline(always)]
     fn candidate(
         &self,
         label: i64,
