@@ -32,7 +32,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
-| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and nightly [on macOS](#macos) |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
@@ -172,14 +172,36 @@ The cron and Temporal properties draw from a fixed seed, so `check` and
 `sweeps` repeat the same cases every time. Once a day
 [another workflow](../.github/workflows/properties-scheduled.yml) runs every
 property of the design crate with the case count of the sweeps and a new seed.
-It also draws new rows for [the UTC sample](#extended-audit) and keeps them if it fails.
-The first line of its output has the seed. To repeat a run at the same commit:
+It also draws new rows for [the UTC sample](#extended-audit) and keeps them if
+it fails. The first line of its output has the seed. To repeat a run at the same
+commit:
 
 ```sh
 PROPTEST_RNG_SEED=N mise run fresh-properties
 ```
 
 Keep a failure as a named test, as for any other counterexample.
+
+## macOS
+
+GitHub often has no macOS runner, and cancels the job before it starts. So
+[a workflow of its own](../.github/workflows/macos.yml) runs `mise run python`
+there, nightly and by hand. Branches, pull requests and merges start no macOS
+job, and neither `check` nor `verify` needs a Mac.
+[Its runs](https://github.com/chaptersix/occura/actions/workflows/macos.yml)
+show the last result and its commit.
+
+* A passing run of a branch or of `main` covers Linux and Windows only.
+* A macOS job that never started counts as not tested.
+* A release needs a macOS job that passed on that exact commit. Start the
+  workflow by hand on a branch or tag that points to it.
+
+To find the result for a commit, look for the run of the "macOS" workflow with
+its hash, or for the check `python (macos-latest)` on the page of the commit.
+Most commits have none. The nightly run tests the head of `main` at that time.
+
+GitHub turns off the schedule of a public repository after 60 days without
+activity. Then nothing tests macOS until someone turns the workflow on again.
 
 ## Host API
 

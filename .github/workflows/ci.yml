@@ -13,7 +13,8 @@ concurrency:
 jobs:
   # A commit pushed to an open pull request also starts a run that tests its
   # merge with main. The run for the push then stops here. GitHub starts no
-  # such run for a conflict. Any error or doubt runs everything.
+  # such run for a conflict. If the lookup finds nothing or gets an error,
+  # everything runs.
   covered:
     name: covered by pull request
     runs-on: ubuntu-latest

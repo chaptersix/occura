@@ -226,8 +226,11 @@ fn task(repo: &Repo, name: &str) -> String {
 
 /// The tasks that a `run` list names.
 fn subtasks(body: &str) -> Vec<&str> {
-    let names = body.split("task = \"").skip(1);
-    names.filter_map(|t| t.split('"').next()).collect()
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| l.split("task = \"").skip(1))
+        .filter_map(|t| t.split('"').next())
+        .collect()
 }
 
 /// The quoted `cargo test` commands in a part of mise.toml.
@@ -562,6 +565,7 @@ fn unclaimed(
 fn jobs(text: &str) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for line in text.lines().skip_while(|l| *l != "jobs:").skip(1) {
+        let line = line.split(" #").next().unwrap().trim_end();
         let name = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'));
         match (name.filter(|n| !n.starts_with([' ', '#'])), out.last_mut()) {
             (Some(name), _) => out.push((name.to_string(), Vec::new())),
@@ -618,7 +622,16 @@ fn one_result(repo: &Repo) -> Vec<String> {
             ));
         }
     }
-    let jobs = jobs(&repo.text(&format!("{dir}/ci.yml")));
+    let text = repo.text(&format!("{dir}/ci.yml"));
+    for on in ["  push:", "  pull_request:"] {
+        if !text.lines().any(|l| l == on) {
+            out.push(format!(
+                "{dir}/ci.yml lacks the plain trigger `{}`",
+                on.trim()
+            ));
+        }
+    }
+    let jobs = jobs(&text);
     let Some((_, last)) = jobs.iter().find(|j| j.0 == "ci") else {
         return vec![format!("{dir}/ci.yml has no job ci")];
     };
@@ -1054,6 +1067,23 @@ fn each_requirement_is_enforced() {
             "ci.yml does not run `mise run verus`",
             "ci.yml does not run `mise run fuzz`",
         ],
+    );
+
+    case(
+        &[(
+            "mise.toml",
+            "run = [{ task = \"bindings\" }, { task = \"bench\" }, ",
+            "run = [{ task = \"bindings\" },\n# { task = \"bench\" },\n",
+        )],
+        &["ci.yml does not run `mise run bench`"],
+    );
+    case(
+        &[(ci, "  pull_request:\n", "")],
+        &[".github/workflows/ci.yml lacks the plain trigger `pull_request:`"],
+    );
+    case(
+        &[(ci, "  python:\n", "  extra: # note\n  python:\n")],
+        &[".github/workflows/ci.yml: the job ci does not need extra"],
     );
 
     // The one required result.

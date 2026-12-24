@@ -2059,7 +2059,7 @@ mod props {
         });
         one.unwrap();
         let one = sorted();
-        assert!(one.len() >= 300);
+        assert!(one.len() >= config().cases as usize);
         for threads in [1, 2, 7] {
             kit::on_threads(threads, config(), file!(), strategy, note);
             assert!(sorted() == one, "{threads} threads");
