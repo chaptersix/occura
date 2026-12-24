@@ -1765,6 +1765,102 @@ fn a_verification_flag_in_shipped_code_is_reported() {
     }
 }
 
+/// Harnesses whose name is part of another. Kani runs every harness whose name
+/// contains the one it is given, and the runner expects one.
+fn ambiguous(repo: &Repo) -> Vec<String> {
+    let (found, _) = harnesses(repo);
+    let mut out = Vec::new();
+    for (_, name) in &found {
+        for (_, other) in &found {
+            if other != name && other.contains(name.as_str()) {
+                out.push(format!("Kani also runs {other} for {name}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn no_kani_harness_name_is_part_of_another() {
+    let mut repo = Repo::new();
+    assert_eq!(ambiguous(&repo), [""; 0]);
+    repo.edits.insert(
+        "src/orphan.rs".to_string(),
+        Some(format!("#[{PROOF}]\nfn unix_publi() {{}}\n")),
+    );
+    assert_eq!(
+        ambiguous(&repo),
+        ["Kani also runs unix_public for unix_publi"]
+    );
+}
+
+/// Combinations of query, COUNT, EXDATE and RDATE that no `page_part!` in
+/// query.rs has, and parts whose name does not say their values.
+fn missing_page_parts(repo: &Repo) -> Vec<String> {
+    let text = repo.text("src/recurrence/query.rs");
+    let calls: Vec<String> = text
+        .split("\npage_part!(")
+        .skip(1)
+        .filter_map(|call| call.split_once(')'))
+        .map(|(call, _)| call.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let mut expected = Vec::new();
+    for (past, query) in [(false, "between"), (true, "resume")] {
+        for count in [1, 2] {
+            for (exclude, add, dates) in [
+                (false, false, "_plain"),
+                (false, true, "_add"),
+                (true, false, "_exclude"),
+                (true, true, "_both"),
+            ] {
+                expected.push(format!(
+                    "page_{query}_{count}{dates}, {past}, {count}, {exclude}, {add}"
+                ));
+            }
+        }
+    }
+    let body = "filtered_values::<false, false, false, true>($past, $count, $exclude, $add);";
+    if !text.contains(body) {
+        return vec!["query.rs passes the values of a part in another order".to_string()];
+    }
+    let missing = expected.iter().filter(|part| !calls.contains(part));
+    let other = calls.iter().filter(|call| !expected.contains(call));
+    missing
+        .map(|part| format!("query.rs has no part ({part})"))
+        .chain(other.map(|call| format!("query.rs has a wrong part ({call})")))
+        .collect()
+}
+
+#[test]
+fn the_page_parts_cover_every_combination() {
+    let mut repo = Repo::new();
+    assert_eq!(missing_page_parts(&repo), [""; 0]);
+    let text = repo.text("src/recurrence/query.rs");
+    let part = "page_part!(page_resume_2_add, true, 2, false, true);";
+    assert!(text.contains(part));
+    for (edit, wrong) in [
+        ("", None),
+        (
+            "page_part!(page_resume_2_add, true, 1, false, true);",
+            Some("query.rs has a wrong part (page_resume_2_add, true, 1, false, true)"),
+        ),
+    ] {
+        let edited = Some(text.replace(part, edit));
+        repo.edits
+            .insert("src/recurrence/query.rs".to_string(), edited);
+        let mut expected = vec!["query.rs has no part (page_resume_2_add, true, 2, false, true)"];
+        expected.extend(wrong);
+        assert_eq!(missing_page_parts(&repo), expected);
+    }
+    let edited = Some(text.replace(
+        "($past, $count, $exclude, $add)",
+        "($past, $count, $add, $exclude)",
+    ));
+    repo.edits
+        .insert("src/recurrence/query.rs".to_string(), edited);
+    assert_eq!(missing_page_parts(&repo).len(), 1);
+}
+
 /// What docs/verification.md says of a harness in design/unproved.rs.
 const NOT_PROVED: &str = "not currently proved on the nightly runner";
 

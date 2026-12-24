@@ -58,12 +58,4 @@ const fn entry(
     }
 }
 
-pub const UNPROVED: &[Unproved] = &[
-    entry(
-        "page_filtered",
-        77,
-        Cause::Memory,
-        Some("its unwinding bound is too low for memcmp"),
-    ),
-    entry("secondly_product", 78, Cause::Time, None),
-];
+pub const UNPROVED: &[Unproved] = &[entry("secondly_product", 78, Cause::Time, None)];
