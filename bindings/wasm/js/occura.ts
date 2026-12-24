@@ -164,6 +164,8 @@ interface Exports {
 const RECORD_BYTES = 24;
 /** The most items that a page can have. */
 const PAGE_ITEMS = 65_536;
+/** The most pairs that `due` makes room for on its own, 12 MiB. */
+const DUE_ROOM = 1_048_576;
 
 // WebAssembly wraps a number that does not fit, which would silently ask
 // something else.
@@ -185,6 +187,12 @@ function u64(value: bigint, name: string): bigint {
   if (BigInt.asUintN(64, value) !== value) {
     throw new RangeError(`${name} is not from 0 through 2^64 - 1: ${value}`);
   }
+  return value;
+}
+
+/** A plain array has no bytes to copy, and would read as zeros. */
+function typed<T>(value: T, type: new (length: number) => T & object, name: string): T {
+  if (!(value instanceof type)) throw new TypeError(`${name} is not a ${type.name}`);
   return value;
 }
 
@@ -347,7 +355,7 @@ export class Occura {
   /**
    * Open many schedules. A row that does not open keeps its status, and no
    * row makes this fail. With `keep` false, each call opens the rows it needs
-   * again, which takes less memory and more time.
+   * again. That takes more time, and less memory if most rows differ.
    */
   openBatch(rows: Rows, keep = true): Batch {
     const core = this.#core;
@@ -376,6 +384,11 @@ export class Occura {
       const ids = Int32Array.from(column as readonly (string | null)[], cell);
       return (row: number) => ids[row] ?? -1;
     });
+    for (let row = 0; row < n; row++) {
+      if (cells[0]!(row) < 0 || cells[1]!(row) < 0) {
+        throw new TypeError(`row ${row} has no format or no text`);
+      }
+    }
     // Reserve the cells first, as that can move the memory.
     const address = core.alloc(n * 40);
     try {
@@ -580,6 +593,7 @@ export class Batch extends Resource {
     span: Span = {}, best?: Found,
   ): Answers & { best: Found } {
     u32(groups, "groups");
+    typed(group, Uint32Array, "group");
     if (best !== undefined && sameLength(best) !== groups) {
       throw new RangeError(`best has ${best.row.length} groups, not ${groups}`);
     }
@@ -609,23 +623,26 @@ export class Batch extends Resource {
 
   /**
    * `between` of each row with at most `maxItems` items, as pairs by row and
-   * then instant. `room` is the most pairs of the call, by default enough for
-   * every row.
+   * then instant. `room` is the most pairs of the call and at least `maxItems`.
+   * By default it is enough for every row, but at most 1,048,576 or `maxItems`.
+   * If the pairs of a row do not fit, `resume` is that row.
    */
   due(start: bigint, end: bigint, maxItems: number, span: Span = {}, room?: number): Due {
     const { core } = this;
     const at = this.#span(span);
     const n = at.end - at.start;
-    // At least one row has to fit. The module refuses a page over its limit.
-    u32(maxItems, "maxItems");
-    const most = u32(room ?? Math.max(n * maxItems, maxItems), "room");
+    // Every number over the limit has the same status and needs no more room.
+    const items = Math.min(u32(maxItems, "maxItems"), PAGE_ITEMS + 1);
+    const most = u32(
+      room ?? Math.max(items, Math.min(n * items, DUE_ROOM)), "room",
+    );
     const block = new Block(core, n * 9 + most * 12 + 40);
     try {
       const [status, reason] = [block.column(n * 4), block.column(n * 4)];
       const more = block.column(n);
       const [row, unix] = [block.column(most * 4), block.column(most * 8)];
       core.check(core.wasm.occura_batch_due(
-        this.handle, at.start, at.end, i64(start, "start"), i64(end, "end"), maxItems,
+        this.handle, at.start, at.end, i64(start, "start"), i64(end, "end"), items,
         at.effort, at.callEffort, status, reason, more, row, unix, most, core.out,
       ));
       const { count, resume } = core;
@@ -672,7 +689,7 @@ export class Batch extends Resource {
     const { core } = this;
     const at = this.#span(span);
     const n = at.end - at.start;
-    const each = typeof after === "bigint" ? null : after;
+    const each = typeof after === "bigint" ? null : typed(after, BigInt64Array, "after");
     if (each !== null && each.length !== n) {
       throw new RangeError(`${each.length} cursors for ${n} rows`);
     }
@@ -698,6 +715,8 @@ export class Batch extends Resource {
 }
 
 function sameLength(found: Found): number {
+  typed(found.row, Uint32Array, "best.row");
+  typed(found.unix, BigInt64Array, "best.unix");
   if (found.row.length !== found.unix.length) throw new RangeError("columns of best differ");
   return found.row.length;
 }

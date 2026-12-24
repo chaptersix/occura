@@ -60,27 +60,32 @@ run = "cargo test --manifest-path design/Cargo.toml --locked"
 description = "The host API crate: status codes, dispatch and documented tables"
 run = "cargo test --manifest-path host/Cargo.toml --locked"
 
-# The limit is for the module after gzip -9. Raise it only for a reason that
+[tasks.wasm-build]
+description = "Build the WebAssembly module and its TypeScript wrapper"
+tools = { node = "24.22.3", "npm:typescript" = "7.1.2" }
+run = [
+  "rustup target add wasm32-unknown-unknown",
+  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --release --target wasm32-unknown-unknown",
+  "tsc --project bindings/wasm/js",
+]
+
+# The limit is for the module after Node's gzipSync at level 9. Raise it only for a reason that
 # the commit states.
 [tasks.wasm]
 description = "The WebAssembly module and its TypeScript wrapper, in Node"
 env = { OCCURA_GZIP_LIMIT = "{{ get_env(name='OCCURA_GZIP_LIMIT', default='220000') }}" }
-tools = { node = "24.22.3", "npm:typescript" = "7.1.2" }
+tools = { node = "24.22.3" }
 run = [
   "cargo test --manifest-path bindings/wasm/Cargo.toml --locked",
-  "rustup target add wasm32-unknown-unknown",
-  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --release --target wasm32-unknown-unknown",
-  "tsc --project bindings/wasm/js",
+  { task = "wasm-build" },
   "node --test bindings/wasm/js/test.mjs",
 ]
 
 [tasks.wasm-bench]
 description = "Time calls of the WebAssembly module in Node. Use an idle host"
-tools = { node = "24.22.3", "npm:typescript" = "7.1.2" }
+tools = { node = "24.22.3" }
 run = [
-  "rustup target add wasm32-unknown-unknown",
-  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --release --target wasm32-unknown-unknown",
-  "tsc --project bindings/wasm/js",
+  { task = "wasm-build" },
   "node bindings/wasm/js/bench.mjs",
 ]
 

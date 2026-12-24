@@ -655,11 +655,18 @@ impl View<'_> {
 
 /// Owned rows, with the arguments of `open` in their order.
 #[derive(Debug)]
-struct OwnedRows(Vec<[Option<Box<str>>; 5]>);
+struct OwnedRows(Vec<[Option<Rc<str>>; 5]>);
 
 impl OwnedRows {
     fn copy(view: &View<'_>) -> Self {
-        let own = |text: Option<&str>| text.map(Box::from);
+        // Cells that share their bytes share the copy.
+        let mut copies = BTreeMap::<(*const u8, usize), Rc<str>>::new();
+        let mut own = |text: Option<&str>| {
+            text.map(|t| {
+                let copy = copies.entry((t.as_ptr(), t.len()));
+                Rc::clone(copy.or_insert_with(|| Rc::from(t)))
+            })
+        };
         let rows = 0..view.text.len();
         Self(
             rows.map(|i| {

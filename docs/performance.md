@@ -589,5 +589,5 @@ A batch of 10,000 different rows, a third of each shape, takes per row:
 | Open and close | 1,680 ns (1,644–1,733) | 16.8 ms |
 | `next` of 10,000 open schedules in a loop | 810 ns (785–846) | 8.1 ms |
 
-The module has 602,287 bytes, or 210,155 after `gzip -9`. An `opt-level` of
+The module has 606,671 bytes, or 212,006 after Node's `gzipSync` at level 9. An `opt-level` of
 `s` saved 5% of the latter and made these calls 1.2 to 2.3 times as slow.

@@ -13,8 +13,8 @@ mise run wasm-bench  # time calls in Node
 
 The build writes `target/wasm32-unknown-unknown/release/occura_wasm.wasm`
 and the wrapper `target/js/occura.js` with its types, both in `bindings/wasm`.
-The task fails if the module after `gzip -9` is larger than the limit in
-[mise.toml](../mise.toml).
+The task fails if the module, compressed by Node's `gzipSync` at level 9, is
+larger than the limit in [mise.toml](../mise.toml).
 
 ## TypeScript
 
@@ -62,7 +62,11 @@ example to `resume` a page. It stays valid when the batch is closed.
 return typed arrays that the caller owns. `openBatch(rows, false)` keeps the
 text and not the plans, as [`Rows`](host.md#batches) does. If `resume` is not
 null, continue with a span from that row. `due` reserves room for `maxItems`
-pairs of every row, so give it a smaller `room` for a large batch.
+pairs of every row, up to 1,048,576 in all unless given another `room`. What
+does not fit is left to `resume`.
+
+**Types.** `occura.d.ts` declares `Symbol.dispose`, so compile against it with
+`esnext.disposable` in `lib`.
 
 Unpaired surrogates in a string become U+FFFD, as in any conversion to UTF-8.
 
@@ -77,11 +81,13 @@ bits. Everything in memory is little-endian.
 arguments, makes the call, reads the results and calls `occura_free`. A
 buffer is aligned to 8 bytes and zeroed. The module checks each address and
 length against the live buffers, so a wrong one is `bad-buffer`. A part of a
-buffer is fine too. An empty column or text needs no buffer. Memory can grow
-in any call, so do not keep a view of it.
+buffer is fine too. An empty column needs no buffer, and an empty text any
+address but 0. A buffer is smaller than 2 GiB. Memory can grow in any call, so
+do not keep a view of it.
 
 **Record.** `out` is the address of 24 bytes that every call with this
-argument fills in, whatever its status:
+argument fills in, whatever its status, unless `out` itself is not in a
+buffer:
 
 | Offset | Type | Contents |
 |---|---|---|
@@ -105,7 +111,7 @@ Unless the status is 0, nothing but the record is written.
 
 | Export | Record |
 |---|---|
-| `occura_alloc(len) → address` | None. The address is 0 if there is no memory |
+| `occura_alloc(len) → address` | None. The address is 0 if there is no memory or `len` is 2 GiB or more |
 | `occura_free(address)` | None |
 | `occura_open(format, format_len, text, text_len, start, start_len, zone, zone_len, policy, policy_len, out)` | `value`: a handle. An absent argument has address and length 0 |
 | `occura_close(handle)` | None. Closes a schedule or a batch |
@@ -126,7 +132,8 @@ Instants and `call_effort` are 64 bits wide, and every other number is `u32`.
 In a batch:
 
 * `cells` has ten `u32` per row: the address and length of format, text,
-  start, zone and policy. Rows can share the bytes. The buffers can be freed
+  start, zone and policy. Rows can share the bytes, and then the module copies
+  them once. The buffers can be freed
   after the call. With `keep` 0 the text is kept and not the plans.
 * `start` and `end` are the range of rows. `each` is a column with a cursor
   for each of them, or 0 to use `after` for all.

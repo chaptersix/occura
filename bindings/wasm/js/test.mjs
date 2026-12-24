@@ -107,8 +107,6 @@ test("a batch agrees with the file", () => {
 test("a closed handle is a status", () => {
   const schedule = occura.open("cron-vixie", "0 0 * * *");
   const batch = occura.openBatch({ format: "cron-vixie", text: ["0 0 * * *"] });
-  // The other kind of handle is refused as well.
-  assert.notEqual(schedule.handle, batch.handle);
   const row = batch.row(0);
   schedule.close();
   schedule.close();
@@ -229,6 +227,68 @@ test("columns of different lengths are refused, and none is a batch", () => {
   batch.close();
 });
 
+test("columns of the wrong type are refused", () => {
+  const batch = occura.openBatch({ format: "cron-vixie", text: ["0 0 * * *", "0 1 * * *"] });
+  const best = { row: [0], unix: [0n] };
+  assert.throws(() => batch.next([0n, 0n]), TypeError);
+  assert.throws(() => batch.next(null), TypeError);
+  assert.throws(() => batch.earliest(0n, 1, {}, best), TypeError);
+  assert.throws(() => batch.least(0n, new Uint32Array(2), 1, {}, best), TypeError);
+  assert.throws(() => batch.least(0n, [0, 0], 1), TypeError);
+  assert.throws(() => batch.row(-1), RangeError);
+  assert.throws(() => batch.row(2 ** 32), RangeError);
+  batch.close();
+  const text = ["0 0 * * *", null];
+  assert.throws(() => occura.openBatch({ format: "cron-vixie", text }), /row 1/);
+});
+
+test("the default room of due is bounded", () => {
+  const text = Array.from({ length: 3000 }, () => "* * * * *");
+  const batch = occura.openBatch({ format: "cron-vixie", text });
+  const size = occura.memoryBytes;
+  const due = batch.due(0n, 6000n, 65_536);
+  assert.equal(due.pairs.row.length, 300_000);
+  assert(occura.memoryBytes - size < 64 * 2 ** 20);
+  // Over the limit of a page, each row says so.
+  for (const items of [65_537, 2 ** 32 - 1]) {
+    const { status } = batch.due(0n, 60n, items);
+    assert(status.every((s) => s === Status["input-limit"]));
+  }
+  // More pairs than the default holds are continued.
+  const rest = batch.due(0n, 86_400n, 65_536);
+  assert.equal(rest.resume, Math.floor(1_048_576 / 1440));
+  batch.close();
+});
+
+test("rows that share text share its copy", () => {
+  const text = Array.from({ length: 20_000 }, () => `${" ".repeat(60_000)}0 0 * * *`);
+  const size = occura.memoryBytes;
+  const batch = occura.openBatch({ format: "cron-vixie", text }, false);
+  assert(occura.memoryBytes - size < 16 * 2 ** 20);
+  batch.close();
+});
+
+test("addresses beyond 2^31 work", async (t) => {
+  // Reserve half of the address space, which the allocator then leaves alone.
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const instance = await instantiate(...args);
+    instance.exports.memory.grow(32_768);
+    return instance;
+  });
+  const far = await Occura.load(module);
+  // Larger than what is free below.
+  const text = Array.from({ length: 20_000 }, (_, i) => `${i % 60} ${i % 24} * * *`);
+  const rows = { format: "cron-vixie", text, zone: "Europe/Paris" };
+  const [there, here] = [far.openBatch(rows), occura.openBatch(rows)];
+  assert(far.memoryBytes > 2 ** 31);
+  assert.deepEqual(there.next(0n), here.next(0n));
+  assert.deepEqual(there.earliest(0n, 9), here.earliest(0n, 9));
+  assert.deepEqual(there.due(0n, DAY, 2), here.due(0n, DAY, 2));
+  assert.deepEqual(far.versions(), occura.versions());
+  here.close();
+});
+
 test("versions", () => {
   const { engine, tzdb, profiles } = occura.versions();
   assert.match(engine, /^\d+\.\d+\.\d+/);
@@ -302,6 +362,14 @@ test("a batch that is refused says where and writes nothing", () => {
     assert.equal(open(daily, keep), 0);
     const [columns] = put(new Uint8Array(64).fill(7));
     const handle = value();
+    // A batch is no schedule, and a schedule no batch.
+    assert.equal(raw.occura_next(handle, 0n, 1000, out), Status["closed-handle"]);
+    assert.equal(raw.occura_batch_row(handle, 0, out), 0);
+    const row = value();
+    assert.equal(raw.occura_batch_row(row, 0, out), Status["closed-handle"]);
+    assert.equal(raw.occura_batch_next(row, 0, 1, 0n, 0, 1000, 1n << 40n,
+      columns, columns + 8, columns + 16, out), Status["closed-handle"]);
+    assert.equal(raw.occura_next(row, 0n, 1000, out), 0);
     // The last column is out of its buffer, the range reversed or too long.
     for (const [start, end, unix, status, reason] of [
       [0, 2, columns + 56, Status["bad-buffer"], 0],
@@ -318,16 +386,20 @@ test("a batch that is refused says where and writes nothing", () => {
   }
 });
 
-test("closing gives the memory back", () => {
+test("closing gives the memory back", async () => {
+  // An instance of its own, as others have free memory that hides a leak.
+  const occura = await Occura.load(module);
   const text = Array.from({ length: 1000 }, (_, i) => `${i % 60} ${i % 24} * * *`);
   const round = () => {
     const batch = occura.openBatch({ format: "cron-vixie", text, zone: "Europe/Paris" });
     batch.next(0n);
+    batch.due(0n, DAY, 1);
+    batch.earliest(0n, 5);
     batch.close();
     occura.open("cron-vixie", "0 0 * * *", { zone: "Asia/Tokyo" }).close();
   };
   for (let i = 0; i < 5; i++) round();
   const before = occura.memoryBytes;
-  for (let i = 0; i < 50; i++) round();
+  for (let i = 0; i < 200; i++) round();
   assert.equal(occura.memoryBytes, before);
 });
