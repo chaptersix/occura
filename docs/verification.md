@@ -24,9 +24,9 @@ recorded checksum. With Elan already on PATH, the task's command is
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 87 core modules and six generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 87 core modules and seven generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-785 core theorems, 921 generated theorems and their dependencies through
+785 core theorems, 2,082 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -2618,7 +2618,9 @@ identifies that rank exactly when its preceding or following count
 satisfies the signed selector. The harness also checks rejection and
 index bounds. Positions.assembled lifts that local contract to the
 ordered list given the sort and deduplication contract. The link from
-the Kani assertions to Positions.rankContract is manual.
+the Kani assertions to Positions.rankContract is manual. The audit also
+checks [160 results](#scalar-functions-compared-with-their-models) of the
+Rust helper against the contract.
 
 The caller must establish the size and position bounds, execute the
 correct calls, and retain exactly their successful ranks in strict order.
@@ -2890,8 +2892,9 @@ the query lower bound. grid_remaining checks COUNT exhaustion on an
 unbounded grid. grid_window includes a finite upper bound, and grid_bounds
 checks signed arithmetic for the initial seek within the civil horizon.
 These statements concern rule candidates before exclusions or additions.
-General Rust correspondence of [first_index](../src/recurrence/period.rs)
-and its callers remains open.
+The audit compares [first_index](../src/recurrence/period.rs) with
+firstIndex on [204 inputs](#scalar-functions-compared-with-their-models).
+General Rust correspondence of it and its callers remains open.
 
 Two Kani checks exercise the production [fixed grid](../src/recurrence/period.rs)
 without replacing arithmetic or enumerating the intervening periods.
@@ -3269,12 +3272,62 @@ The [property tests](../design/properties.rs) exercise those operations
 through public daily expansion and check diagnostic precedence separately.
 Validation in context and composed parser correspondence remain open.
 
+## Scalar functions compared with their models
+
+`mise run proofs` generates ScalarCertificate from 1,161 calls to five Rust
+functions. Rust supplies each value. Lean checks one theorem per call, that
+its own definition gives the same value. All of them agree.
+
+| Rust | Lean | Cases |
+|---|---|---|
+| `period::position_rank` | `Positions.rankContract` | 160 |
+| `resolution::classify`, then `Policy::resolve` | `Resolution.resolve` | 525 |
+| `calendar::days_before_month` | `Civil.before` | 224 |
+| `period::first_index` | `Optimization.firstIndex` | 204 |
+| `calendar::jan` | `Series.jan` | 48 |
+
+`scalar_cases` in the [audit](../design/proof_audit.rs) lists the inputs,
+chosen by hand for the branches, their boundaries and the edges of the
+preconditions:
+
+* Period sizes from 0 to 31,622,400, with positions 0, ±1, ±2, the size and
+  one either side of it, the parser's limit and one past it, and the ends
+  of i16.
+* All 25 policy pairs before, inside and after a gap and an overlap. Each
+  policy again at ten other shifts and at 12 inputs near the i64 and i32
+  limits.
+* Months 0 through 13 in 16 years, including years 0, −1 and 9999 and both
+  i32 limits. Month 13 is the end of December, which cron asks for.
+* Lower bounds before, at and after the seed and either side of exact
+  multiples of the stride, up to the widest stride a rule allows. Then
+  equality in `lower - seed + stride <= i64::MAX`.
+* Years either side of multiples of 4, 100 and 400 of both signs.
+
+rankContract quantifies over every natural number, so Lean cannot decide it
+as written. Each case decides that `PreparedVisits.rank` gives the Rust
+result and applies `PreparedVisits.translation`, which proves the contract
+for that function. The theorem states the contract itself. The contract
+admits one result for each input, so a wrong result has no proof.
+
+A standalone [observer](../design/scalar_trace.rs) includes the production
+sources to call the private functions. It stands in for the error and basis
+types and a test counter, and reads a copy of `period.rs` whose `//!` lines
+are plain comments.
+
+Still trusted: the observer and its stand-ins, the encoding of inputs,
+policies and results as Lean terms, and rustc's debug build of the sources.
+The sample is finite, so a fault that shows only on other inputs passes.
+The models have no machine range, so no case takes the `OutOfRange` branch
+of `classify`. Tests cover it. Callers are outside this check.
+
 ## Trust boundary
 
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
-compiled Rust, timezone data or the rest of the recurrence engine. The
+compiled Rust, timezone data or the rest of the recurrence engine.
+[Scalar comparisons](#scalar-functions-compared-with-their-models) sample five
+Rust functions. The
 [Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
 the functions it names and states its own trust. Tests check the
 [zone provider](#zone-provider-contract) separately.

@@ -692,6 +692,265 @@ def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.
     proof.push_str("end Occura.DecoderCertificate\n");
     proof
 }
+
+// Inputs only. Rust supplies every value and Lean evaluates its own model.
+// Each list covers the branches, their boundaries and the edges of the
+// precondition. The Lean names of the policies are the case labels.
+fn scalar_cases() -> Vec<String> {
+    let mut cases = Vec::new();
+    // A period holds at most 366 days of seconds. The parser admits positions
+    // 1 through 366 of either sign. The helper also takes 0 and all of i16.
+    for size in [0, 1, 2, 7, 28, 31, 365, 366, 367, 86_400, 31_622_400] {
+        let edges = [0, 1, 2, 366, 367, 32_767, size - 1, size, size + 1];
+        let positions: BTreeSet<i64> = edges
+            .into_iter()
+            .flat_map(|p| [p, -p])
+            .chain([-32_768])
+            .filter(|&p| i16::try_from(p).is_ok())
+            .collect();
+        cases.extend(positions.iter().map(|p| format!("rank {size} {p}")));
+    }
+
+    let gaps = ["skip", "forward", "backward", "boundary", "reject"];
+    let folds = ["earlier", "later", "both", "skip", "reject"];
+    // The last label before a run of missing or repeated labels, the first,
+    // one inside, the last, and the first label after it.
+    let labels = |t: i64, a: i64, b: i64| {
+        let (lo, hi) = (t + a.min(b), t + a.max(b));
+        BTreeSet::from([lo - 1, lo, (lo + hi) / 2, hi - 1, hi])
+    };
+    // All 25 policy pairs across an hour gained and an hour lost.
+    let t = 1_000_000;
+    for (a, b) in [(0, 3600), (3600, 0)] {
+        for l in labels(t, a, b) {
+            for gap in gaps {
+                for fold in folds {
+                    cases.push(format!("resolve {gap} {fold} {t} {a} {b} {l}"));
+                }
+            }
+        }
+    }
+    // Each gap and overlap policy once at other shifts: negative offsets,
+    // half an hour, one second, no change, the widest zone offsets, and an
+    // instant of zero or below.
+    for (t, a, b) in [
+        (63_865_346_400, -18_000, -14_400),
+        (63_866_556_000, -14_400, -18_000),
+        (0, -900, 900),
+        (0, 900, -900),
+        (86_400, 0, 1),
+        (86_400, 1, 0),
+        (86_400, 3600, 3600),
+        (-28_800, 36_000, 39_600),
+        (315_537_897_599, -86_399, 86_399),
+        (315_537_897_599, 86_399, -86_399),
+    ] {
+        for l in labels(t, a, b) {
+            for (gap, fold) in gaps.into_iter().zip(folds) {
+                cases.push(format!("resolve {gap} {fold} {t} {a} {b} {l}"));
+            }
+        }
+    }
+    // The last labels whose two images fit in i64.
+    let (min, max) = (i64::MIN, i64::MAX);
+    let (small, large) = (i64::from(i32::MIN), i64::from(i32::MAX));
+    for (t, a, b, l) in [
+        (0, 0, 0, min),
+        (0, 0, 0, max),
+        (min, 1, 0, min + 1),
+        (max, 0, -1, max - 1),
+        (0, large, 0, min + large),
+        (0, 0, large, min + large),
+        (0, small, 0, max + small),
+        (0, 0, small, max + small),
+        (min, 0, large, min + large),
+        (max, small, 0, max + small),
+        (0, small, large, 0),
+        (0, large, small, 0),
+    ] {
+        for (gap, fold) in gaps.into_iter().zip(folds) {
+            cases.push(format!("resolve {gap} {fold} {t} {a} {b} {l}"));
+        }
+    }
+
+    // Month 13 is the cron caller's end of December. Month 0 adds nothing.
+    // Leap, common, century and 400-year cases on both sides of year 0.
+    for year in [
+        1,
+        4,
+        100,
+        400,
+        1900,
+        2000,
+        2023,
+        2024,
+        9999,
+        0,
+        -1,
+        -4,
+        -100,
+        -400,
+        i32::MIN,
+        i32::MAX,
+    ] {
+        cases.extend((0..=13).map(|month| format!("before {year} {month}")));
+    }
+
+    // The widest stride is the largest INTERVAL times a week.
+    let end = 315_537_897_600_i64;
+    let widest = 2_147_483_647_i64 * 604_800;
+    for seed in [-7, 0, 5, end - 1] {
+        for stride in [1, 2, 60, 604_800, widest] {
+            let lowers = BTreeSet::from([
+                seed - stride,
+                seed - 1,
+                seed,
+                seed + 1,
+                seed + stride - 1,
+                seed + stride,
+                seed + stride + 1,
+                seed + 3 * stride - 1,
+                seed + 3 * stride,
+                seed + 3 * stride + 1,
+                end,
+            ]);
+            cases.extend(
+                lowers
+                    .iter()
+                    .map(|lower| format!("first {seed} {lower} {stride}")),
+            );
+        }
+    }
+    // The precondition is stride > 0, and past the seed also
+    // lower - seed + stride <= i64::MAX. Take equality, and the opposite
+    // extremes where the difference is never formed.
+    for (seed, lower, stride) in [
+        (0, max - 1, 1),
+        (-1, max - 2, 1),
+        (min, -2, 1),
+        (0, 1, max - 1),
+        (0, max / 2, max / 2 + 1),
+        (max, min, 1),
+        (max, min, max),
+        (min, min, max),
+        (max, max, max),
+    ] {
+        cases.push(format!("first {seed} {lower} {stride}"));
+    }
+
+    // Both sides of every leap term, on both sides of year 0.
+    for step in [4, 100, 400] {
+        for n in [-2 * step, -step, step, 2 * step] {
+            cases.extend((n - 1..=n + 1).map(|year| format!("jan {year}")));
+        }
+    }
+    for year in [
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        1970,
+        2000,
+        2001,
+        9999,
+        10_000,
+        i32::MIN,
+        i32::MAX,
+    ] {
+        cases.push(format!("jan {year}"));
+    }
+    cases
+}
+
+fn scalar_certificate(out: &Path) -> String {
+    use std::fmt::Write;
+    // `include!` rejects inner documentation, so make it plain comments.
+    let period = out.join("scalar_period.rs");
+    let source = fs::read_to_string("../src/recurrence/period.rs").unwrap();
+    let plain: String = source
+        .lines()
+        .map(|line| match line.strip_prefix("//!") {
+            Some(text) => format!("//{text}\n"),
+            None => format!("{line}\n"),
+        })
+        .collect();
+    fs::write(&period, plain).unwrap();
+    let binary = out.join("scalar_trace");
+    assert!(Command::new("rustc")
+        .args(["--edition=2021", "-Dwarnings", "scalar_trace.rs", "-o"])
+        .arg(&binary)
+        .env("OCCURA_PERIOD", &period)
+        .status()
+        .unwrap()
+        .success());
+    let cases = scalar_cases();
+    let distinct: BTreeSet<_> = cases.iter().collect();
+    assert_eq!(distinct.len(), cases.len());
+    let output = Command::new(binary).args(&cases).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let values = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(values.lines().count(), cases.len());
+
+    let mut proof = String::from(
+        "import PreparedVisits\nimport Resolution\nimport Civil\nimport Series\nimport Optimization\nnamespace Occura.ScalarCertificate\n",
+    );
+    for (i, (case, value)) in cases.iter().zip(values.lines()).enumerate() {
+        let (name, inputs) = case.split_once(' ').unwrap();
+        let terms: Vec<_> = inputs
+            .split(' ')
+            .map(|x| match x.parse::<i64>() {
+                Ok(n) => format!("({n})"),
+                Err(_) => format!(".{x}"),
+            })
+            .collect();
+        let terms = terms.join(" ");
+        // rankContract quantifies over every natural number, so it has no
+        // decision procedure. Decide the model's rank, whose contract
+        // PreparedVisits.translation proves for all sizes and positions.
+        let (statement, check) = match name {
+            "rank" => (
+                format!("Positions.rankContract {terms} ({value})"),
+                format!("(show PreparedVisits.rank {terms} = {value} by decide) ▸ PreparedVisits.translation {terms}"),
+            ),
+            "resolve" => (
+                format!("Resolution.resolve {terms} = {value}"),
+                "by rfl".into(),
+            ),
+            "before" => (
+                format!("Civil.before {terms} = {value}"),
+                "by decide".into(),
+            ),
+            "first" => (
+                format!("Optimization.firstIndex {terms} = {value}"),
+                "by decide".into(),
+            ),
+            "jan" => (format!("Series.jan {terms} = {value}"), "by decide".into()),
+            _ => unreachable!(),
+        };
+        writeln!(proof, "theorem {name}_{i} : {statement} := {check}").unwrap();
+    }
+    for (name, count) in [
+        ("rank", 160),
+        ("resolve", 525),
+        ("before", 224),
+        ("first", 204),
+        ("jan", 48),
+    ] {
+        assert_eq!(
+            proof.matches(&format!("theorem {name}_")).count(),
+            count,
+            "{name}"
+        );
+    }
+    proof.push_str("end Occura.ScalarCertificate\n");
+    proof
+}
+
 #[test]
 #[ignore = "requires the Lean toolchain pinned in formal/"]
 fn check_proofs() {
@@ -788,6 +1047,7 @@ fn check_proofs() {
         "ZonedPoints",
         "ParsedZone",
         "PreparedVisits",
+        "ScalarCertificate",
         "CalendarSeek",
         "CalendarProbe",
         "CalendarTraversal",
@@ -815,6 +1075,7 @@ fn check_proofs() {
             "CollisionCertificate" => Some(collision_certificate()),
             "FilteredCertificate" => Some(filtered_certificate()),
             "RankedCertificate" => Some(ranked_certificate()),
+            "ScalarCertificate" => Some(scalar_certificate(&out)),
             _ => None,
         };
         let root = if let Some(proof) = generated {
@@ -847,7 +1108,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 1711);
+    assert!(expected.len() >= 2872);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

@@ -129,6 +129,51 @@
       "utc": {"after": "20240101T000000Z"}
     },
     {
+      "name": "fragment-exhausted-after-the-last-date",
+      "source": "docs/host.md#status-codes",
+      "why": "The only date is at the cursor and next is strict. The schedule still holds that date, so it is not known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-exhausted-with-later-date-excluded",
+      "source": "docs/host.md#status-codes",
+      "why": "January 3 is excluded and January 1 is left, at the cursor. One date is left, so it is not known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRDATE:20250103T000000Z\nEXDATE:20250103T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-known-empty-after-the-excluded-date",
+      "source": "docs/host.md#status-codes",
+      "why": "The only date is excluded. The cursor is a day after it and makes no difference.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nEXDATE:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735776000, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20250102T000000Z"}
+    },
+    {
+      "name": "fragment-known-empty-when-skipped-in-a-gap",
+      "source": "docs/host.md#status-codes",
+      "why": "New York has no 02:30 on March 9, 2025, and the policy skips it. No date is left and there is no rule.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20250309T023000", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-exhausted-with-all-of-a-rule-excluded",
+      "source": "docs/engine.md#costs-and-outcomes",
+      "why": "The only occurrence of the rule is excluded. A schedule with a rule is never known-empty.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY;COUNT=1\nEXDATE:20250101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1704067200, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20240101T000000Z"}
+    },
+    {
       "name": "fragment-count-zero",
       "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
       "why": "COUNT must be positive.",
@@ -424,6 +469,24 @@
       "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 0, "effort": 100000},
       "expect": {"status": 3, "reason": 106},
       "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z"}
+    },
+    {
+      "name": "page-of-reversed-window",
+      "source": "docs/host.md#pages",
+      "why": "The end is before the start.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735776000, "end": 1735689600, "max_items": 1, "effort": 100000},
+      "expect": {"status": 3, "reason": 106},
+      "utc": {"start": "20250102T000000Z", "end": "20250101T000000Z"}
+    },
+    {
+      "name": "page-of-empty-window",
+      "source": "docs/host.md#pages",
+      "why": "The end equals the start, so the window holds nothing, not even the occurrence at that instant.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735689600, "max_items": 1, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250101T000000Z", "items": [], "more": null}
     },
     {
       "name": "effort-zero",
@@ -1020,6 +1083,15 @@
       "utc": {"after": "21990101T000000Z"}
     },
     {
+      "name": "quartz-year-range",
+      "source": "docs/host.md#reason-codes",
+      "why": "1969 is before 1970. The reason is that of EventBridge, but the status is unsupported.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 1 1 ? 1969", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 209},
+      "utc": {}
+    },
+    {
       "name": "quartz-needs-a-question-mark",
       "source": "docs/cron.md#dialectquartz",
       "why": "One of the day fields must be ?.",
@@ -1093,11 +1165,20 @@
     },
     {
       "name": "eventbridge-year-range",
-      "source": "docs/cron.md#dialecteventbridge",
-      "why": "Years outside 1970 through 2199 are invalid.",
+      "source": "docs/host.md#reason-codes",
+      "why": "1969 is before 1970, the first year. The status is invalid.",
       "open": {"format": "cron-eventbridge", "text": "0 0 1 1 ? 1969", "start": null, "zone": null, "policy": null},
       "query": null,
-      "expect": {"status": 3},
+      "expect": {"status": 3, "reason": 209},
+      "utc": {}
+    },
+    {
+      "name": "eventbridge-year-after-the-range",
+      "source": "docs/host.md#reason-codes",
+      "why": "2200 is after 2199, the last year. The status is invalid.",
+      "open": {"format": "cron-eventbridge", "text": "0 0 1 1 ? 2200", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 209},
       "utc": {}
     },
     {
@@ -1288,6 +1369,322 @@
       "query": null,
       "expect": {"status": 3},
       "utc": {}
+    }
+  ],
+  "batches": [
+    {
+      "name": "batch-next-failing-rows",
+      "source": "docs/host.md#batches",
+      "why": "Each row has the status of its single call, and the good rows are unaffected. New York skips 02:30 on March 9, so literal-clock finds it on March 10, in UTC-4, and reject reports the gap. The third and last month with a 31st is in 2024.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "99 * * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+        {"format": "cron-martian", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": "America/New_York", "policy": "sometimes"},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": "Mars/Olympus", "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null},
+        {"format": "rrule-fragment", "text": "", "start": null, "zone": null, "policy": null},
+        {"format": "rrule-value", "text": "FREQ=MONTHLY;COUNT=3", "start": "20240131T090000Z", "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": "reject"},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 11, "after": 1741478400, "row_effort": 100000, "call_effort": 2000000},
+          "expect": {"rows": [{"status": 0, "value": 1741510800}, {"status": 3}, {"status": 0, "value": 1741588200}, {"status": 4, "reason": 2}, {"status": 4, "reason": 3}, {"status": 5}, {"status": 4}, {"status": 1}, {"status": 2}, {"status": 10}, {"status": 0, "value": 1741510800}], "resume": null},
+          "utc": {"after": "20250309T000000Z", "rows": ["20250309T090000Z", null, "20250310T063000Z", null, null, null, null, null, null, null, "20250309T090000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-next-without-effort",
+      "source": "docs/host.md#batches",
+      "why": "With a row limit of 0 the limit of the call has no effect, so every row is attempted. A query that needs work runs out, a row that does not open keeps its status, and an empty schedule needs none.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null},
+        {"format": "rrule-fragment", "text": "", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 3, "after": 1741478400, "row_effort": 0, "call_effort": 0},
+          "expect": {"rows": [{"status": 8}, {"status": 4}, {"status": 1}], "resume": null},
+          "utc": {"after": "20250309T000000Z", "rows": [null, null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-next-cursor-per-row",
+      "source": "docs/host.md#batches",
+      "why": "Equal rows with a cursor each: one second before an occurrence, at it, and one second past year 9999.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 3, "after": [1735721999, 1735722000, 253402300800], "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735722000}, {"status": 0, "value": 1735808400}, {"status": 6}], "resume": null},
+          "utc": {"after": ["20250101T085959Z", "20250101T090000Z", null], "rows": ["20250101T090000Z", "20250102T090000Z", null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-next-continued",
+      "source": "docs/host.md#batches",
+      "why": "A limit one short of three rows pays for two. The third is not attempted, and a call from it completes the result.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 12 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 3, "after": 1735689600, "row_effort": 100000, "call_effort": 299999},
+          "expect": {"rows": [{"status": 0, "value": 1735711200}, {"status": 0, "value": 1735722000}, {"status": 12, "reason": 0}], "resume": 2},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z", "20250101T090000Z", null]}
+        },
+        {
+          "query": {"call": "next", "from": 2, "to": 3, "after": 1735689600, "row_effort": 100000, "call_effort": 299999},
+          "expect": {"rows": [{"status": 0, "value": 1735732800}], "resume": null},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T120000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-next-nothing-attempted",
+      "source": "docs/host.md#batches",
+      "why": "A call limit below the row limit pays for no row. The bad row is not attempted either, so its status is not known.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "99 * * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 2, "after": 1735689600, "row_effort": 100000, "call_effort": 99999},
+          "expect": {"rows": [{"status": 12, "reason": 0}, {"status": 12, "reason": 0}], "resume": 0},
+          "utc": {"after": "20250101T000000Z", "rows": [null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-failing-rows",
+      "source": "docs/host.md#batches",
+      "why": "New York is in UTC-4 until 06:00Z on November 2 and then in UTC-5, so 01:30 occurs at 05:30Z and 06:30Z. Literal-clock returns both and reject reports the overlap. A window without occurrences is an empty page.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+        {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "Mars/Olympus", "policy": null},
+        {"format": "cron-posix-2017", "text": "0 0 1 1 *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": "reject"},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 5, "start": 1762041600, "end": 1762128000, "max_items": 5, "room": 10, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1762061400, 1762065000], "more": null}}, {"status": 5}, {"status": 0, "value": {"items": [], "more": null}}, {"status": 11}, {"status": 0, "value": {"items": [1762074000], "more": null}}], "resume": null},
+          "utc": {"start": "20251102T000000Z", "end": "20251103T000000Z", "rows": [{"items": ["20251102T053000Z", "20251102T063000Z"], "more": null}, null, {"items": [], "more": null}, null, {"items": ["20251102T090000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-continued-for-room",
+      "source": "docs/host.md#batches",
+      "why": "Rows 0 and 1 have two items each and leave room for one. Row 2 has two as well, so none is written and the next call starts there. Row 1 has more than its two items. The end of the window is not in it.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 * * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "0 0 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 3, "start": 1735689600, "end": 1735862400, "max_items": 2, "room": 5, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735689600, 1735776000], "more": null}}, {"status": 0, "value": {"items": [1735689600, 1735693200], "more": 1735693200}}, {"status": 12, "reason": 0}], "resume": 2},
+          "utc": {"start": "20250101T000000Z", "end": "20250103T000000Z", "rows": [{"items": ["20250101T000000Z", "20250102T000000Z"], "more": null}, {"items": ["20250101T000000Z", "20250101T010000Z"], "more": "20250101T010000Z"}, null]}
+        },
+        {
+          "query": {"call": "due", "from": 2, "to": 3, "start": 1735689600, "end": 1735862400, "max_items": 2, "room": 5, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735689600, 1735776000], "more": null}}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250103T000000Z", "rows": [{"items": ["20250101T000000Z", "20250102T000000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-continued-for-effort",
+      "source": "docs/host.md#batches",
+      "why": "The limit of the call pays for one row at a time.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735689600, "end": 1735776000, "max_items": 1, "room": 2, "row_effort": 100000, "call_effort": 100000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735711200], "more": null}}, {"status": 12, "reason": 0}], "resume": 1},
+          "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "rows": [{"items": ["20250101T060000Z"], "more": null}, null]}
+        },
+        {
+          "query": {"call": "due", "from": 1, "to": 2, "start": 1735689600, "end": 1735776000, "max_items": 1, "room": 2, "row_effort": 100000, "call_effort": 100000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735722000], "more": null}}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "rows": [{"items": ["20250101T090000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "batch-earliest-over-ranges",
+      "source": "docs/host.md#batches",
+      "why": "The second range adds to the results of the first. Rows 1 and 3 are due together and the lower row comes first. Row 2 has a status and no result. Noon does not fit among three.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 12 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "99 * * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 3 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "earliest", "from": 3, "to": 5, "after": 1735689600, "most": 3, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735711200}, {"status": 0, "value": 1735700400}], "resume": null, "best": [[4, 1735700400], [3, 1735711200]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z", "20250101T030000Z"], "best": ["20250101T030000Z", "20250101T060000Z"]}
+        },
+        {
+          "query": {"call": "earliest", "from": 0, "to": 3, "after": 1735689600, "most": 3, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735732800}, {"status": 0, "value": 1735711200}, {"status": 3}], "resume": null, "best": [[4, 1735700400], [1, 1735711200], [3, 1735711200]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T120000Z", "20250101T060000Z", null], "best": ["20250101T030000Z", "20250101T060000Z", "20250101T060000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-earliest-continued",
+      "source": "docs/host.md#batches",
+      "why": "The first call pays for two rows, so its results leave out the earliest row. Continuing with them gives the results of one call.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 3 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "earliest", "from": 0, "to": 3, "after": 1735689600, "most": 2, "row_effort": 100000, "call_effort": 200000},
+          "expect": {"rows": [{"status": 0, "value": 1735722000}, {"status": 0, "value": 1735711200}, {"status": 12, "reason": 0}], "resume": 2, "best": [[1, 1735711200], [0, 1735722000]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T090000Z", "20250101T060000Z", null], "best": ["20250101T060000Z", "20250101T090000Z"]}
+        },
+        {
+          "query": {"call": "earliest", "from": 2, "to": 3, "after": 1735689600, "most": 2, "row_effort": 100000, "call_effort": 200000},
+          "expect": {"rows": [{"status": 0, "value": 1735700400}], "resume": null, "best": [[2, 1735700400], [1, 1735711200]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T030000Z"], "best": ["20250101T030000Z", "20250101T060000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-least-continued",
+      "source": "docs/host.md#batches",
+      "why": "The first call pays for two rows. Row 2 is before row 0 in group 0. Group 1 has only a bad row and group 3 has no row, so neither has a result.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 12 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "99 * * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "least", "from": 0, "to": 4, "after": 1735689600, "group": [0, 1, 0, 2], "groups": 4, "row_effort": 100000, "call_effort": 200000},
+          "expect": {"rows": [{"status": 0, "value": 1735732800}, {"status": 3}, {"status": 12, "reason": 0}, {"status": 12, "reason": 0}], "resume": 2, "best": [[0, 1735732800], null, null, null]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T120000Z", null, null, null], "best": ["20250101T120000Z", null, null, null]}
+        },
+        {
+          "query": {"call": "least", "from": 2, "to": 4, "after": 1735689600, "group": [0, 2], "groups": 4, "row_effort": 100000, "call_effort": 200000},
+          "expect": {"rows": [{"status": 0, "value": 1735711200}, {"status": 0, "value": 1735722000}], "resume": null, "best": [[2, 1735711200], null, [3, 1735722000], null]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z", "20250101T090000Z"], "best": ["20250101T060000Z", null, "20250101T090000Z", null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-least-tie",
+      "source": "docs/host.md#batches",
+      "why": "Both rows are due together, so the lower row wins although its range comes second.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "0 6 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "least", "from": 1, "to": 2, "after": 1735689600, "group": [0], "groups": 1, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735711200}], "resume": null, "best": [[1, 1735711200]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z"], "best": ["20250101T060000Z"]}
+        },
+        {
+          "query": {"call": "least", "from": 0, "to": 1, "after": 1735689600, "group": [0], "groups": 1, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735711200}], "resume": null, "best": [[0, 1735711200]]},
+          "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z"], "best": ["20250101T060000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-next-cursors-of-a-range",
+      "source": "docs/host.md#batches",
+      "why": "The range starts at row 1, and the first cursor belongs to it. Each row is asked at its occurrence of January 1, so each answers with January 2.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 12 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 1, "to": 3, "after": [1735722000, 1735732800], "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735808400}, {"status": 0, "value": 1735819200}], "resume": null},
+          "utc": {"after": ["20250101T090000Z", "20250101T120000Z"], "rows": ["20250102T090000Z", "20250102T120000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-reversed-window",
+      "source": "docs/host.md#pages",
+      "why": "A window that ends before it starts is invalid for each row that opens. A row that does not open keeps its status.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735776000, "end": 1735689600, "max_items": 1, "room": 1, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 3, "reason": 106}, {"status": 4}], "resume": null},
+          "utc": {"start": "20250102T000000Z", "end": "20250101T000000Z", "rows": [null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-zero-items",
+      "source": "docs/host.md#pages",
+      "why": "A max_items of 0 is invalid for each row that opens, and needs no room.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735689600, "end": 1735776000, "max_items": 0, "room": 0, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 3, "reason": 106}, {"status": 4}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "rows": [null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-fits-in-less-than-max-items",
+      "source": "docs/host.md#batches",
+      "why": "Row 0 leaves room for two of four pairs, fewer than max_items. Row 1 has only two, so it is written.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735689600, "end": 1735862400, "max_items": 3, "room": 4, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735711200, 1735797600], "more": null}}, {"status": 0, "value": {"items": [1735722000, 1735808400], "more": null}}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250103T000000Z", "rows": [{"items": ["20250101T060000Z", "20250102T060000Z"], "more": null}, {"items": ["20250101T090000Z", "20250102T090000Z"], "more": null}]}
+        }
+      ]
     }
   ]
 }

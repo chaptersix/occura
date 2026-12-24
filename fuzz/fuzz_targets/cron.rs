@@ -2,6 +2,9 @@
 #[allow(dead_code)]
 #[path = "../../design/cron_reference.rs"]
 mod model;
+#[allow(dead_code)]
+#[path = "../../design/temporal_reference.rs"]
+mod temporal_model;
 
 use chrono::{Datelike, NaiveDate, TimeDelta, Timelike};
 use libfuzzer_sys::fuzz_target;
@@ -9,6 +12,7 @@ use model::{Dialect as Model, RefCron, RefError};
 use occura::recurrence::cron::{Cron, CronPlan, Dialect};
 use occura::recurrence::*;
 
+/// The dialects of `model`. The Temporal dialect has its own.
 const DIALECTS: [Dialect; 5] = [
     Dialect::Posix2017,
     Dialect::Vixie,
@@ -31,6 +35,24 @@ enum Class {
 }
 
 fn class(dialect: Dialect, text: &str) -> (Class, Class) {
+    let occura = match Cron::parse(dialect, text) {
+        Ok(_) => Class::Ok,
+        Err(Error::Invalid(_)) => Class::Invalid,
+        Err(Error::Unsupported(_)) => Class::Unsupported,
+        Err(Error::InputLimit) => Class::InputLimit,
+        Err(_) => Class::Other,
+    };
+    if dialect == Dialect::Temporal {
+        use temporal_model::{parse_cron, RefCron, RefError};
+        let model = match parse_cron(text) {
+            Ok(RefCron::Fields { .. }) => Class::Ok,
+            // An interval has no fields, so this dialect refuses it.
+            Ok(RefCron::Every { .. }) | Err(RefError::Unsupported) => Class::Unsupported,
+            Err(RefError::Invalid) => Class::Invalid,
+            Err(RefError::InputLimit) => Class::InputLimit,
+        };
+        return (occura, model);
+    }
     let model = match dialect {
         Dialect::Posix2017 => Model::Posix,
         Dialect::Vixie => Model::Vixie,
@@ -38,13 +60,6 @@ fn class(dialect: Dialect, text: &str) -> (Class, Class) {
         Dialect::EventBridge => Model::EventBridge,
         Dialect::Kubernetes => Model::Kubernetes,
         other => unreachable!("{other:?} is not in DIALECTS"),
-    };
-    let occura = match Cron::parse(dialect, text) {
-        Ok(_) => Class::Ok,
-        Err(Error::Invalid(_)) => Class::Invalid,
-        Err(Error::Unsupported(_)) => Class::Unsupported,
-        Err(Error::InputLimit) => Class::InputLimit,
-        Err(_) => Class::Other,
     };
     let model = match RefCron::parse(model, text) {
         Ok(_) => Class::Ok,
@@ -140,7 +155,11 @@ fuzz_target!(|bytes: &[u8]| {
     let Ok(text) = core::str::from_utf8(rest) else {
         return;
     };
-    let dialect = DIALECTS[usize::from(first) % DIALECTS.len()];
+    let dialect = match first {
+        // ASCII, so a seed is text like the others.
+        0x40..=0x7f => Dialect::Temporal,
+        _ => DIALECTS[usize::from(first) % DIALECTS.len()],
+    };
     let (occura, model) = class(dialect, text);
     assert_eq!(occura, model, "(occura, model) {dialect:?} {text:?}");
     let Ok(cron) = Cron::parse(dialect, text) else {
@@ -148,7 +167,8 @@ fuzz_target!(|bytes: &[u8]| {
     };
     assert_eq!(cron.source(), text);
     assert_eq!(cron.dialect(), dialect);
-    let unit = if dialect == Dialect::Quartz { 1 } else { 60 };
+    let seconds = matches!(dialect, Dialect::Quartz | Dialect::Temporal);
+    let unit = if seconds { 1 } else { 60 };
     let start = LocalDateTime::new(2025, 3, 9, 1, 0, 0).unwrap();
     if let Ok(Some(label)) = cron.next_local(start, 512) {
         assert!(label > start);
@@ -156,13 +176,21 @@ fuzz_target!(|bytes: &[u8]| {
         least_label(&cron, start, label, unit);
     }
     let a = Instant::from_unix(1_741_482_000).unwrap();
-    let plan = cron.compile().unwrap();
-    if let Ok(Next::At(hit)) = plan.next(a, 512) {
-        assert!(hit > a);
-        assert_eq!(plan.matches(hit, 512), Ok(true));
-        least(&plan, a, hit, unit);
+    match cron.compile() {
+        Ok(plan) => {
+            if let Ok(Next::At(hit)) = plan.next(a, 512) {
+                assert!(hit > a);
+                assert_eq!(plan.matches(hit, 512), Ok(true));
+                least(&plan, a, hit, unit);
+            }
+            before(&plan, a, unit);
+        }
+        // Only a Temporal prefix names a zone.
+        Err(e) => {
+            assert_eq!(e, Error::MissingZone);
+            assert!(cron.zone_name().is_some());
+        }
     }
-    before(&plan, a, unit);
     // One hour forward and, two days later, one hour back.
     let changes = [
         Transition {
@@ -174,7 +202,11 @@ fuzz_target!(|bytes: &[u8]| {
             offset: 0,
         },
     ];
-    let zone = Zone::new("Fuzz/Zone", "1", 0, &changes).unwrap();
+    let name = cron.zone_name().unwrap_or("Fuzz/Zone");
+    let Ok(zone) = Zone::new(name, "1", 0, &changes) else {
+        assert!(cron.zone_name().is_some());
+        return;
+    };
     let policy = (first / 5 % 2 == 1).then_some(LITERAL_CLOCK);
     if let Ok(plan) = cron.compile_in(zone, policy) {
         if let Ok(Next::At(hit)) = plan.next(a, 512) {

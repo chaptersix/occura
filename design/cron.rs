@@ -2246,6 +2246,55 @@ fn previous_vectors() {
     previous("15,30 2 * * *", island, forward, before, &instants);
 }
 
+/// One caller table for the model and for Occura.
+fn table(first: i64, changes: &[(i64, i64)]) -> (r::RefZone, Zone) {
+    let (mut start, mut off, mut segs) = (i64::MIN / 4, first, Vec::new());
+    for &(end, next) in changes {
+        segs.push(r::Seg { start, end, off });
+        (start, off) = (end, next);
+    }
+    let end = i64::MAX / 4;
+    segs.push(r::Seg { start, end, off });
+    let name = "Table".to_string();
+    let transitions: Vec<_> = changes
+        .iter()
+        .map(|&(at, offset)| Transition {
+            at: inst(at),
+            offset: offset as i32,
+        })
+        .collect();
+    let zone = Zone::new(&name, "1", first as i32, &transitions).unwrap();
+    (r::RefZone { name, segs }, zone)
+}
+
+/// "Errors": a rejected label fails the query only if l > r. The spring change
+/// of New York, after an offset ten hours west that widens the search down to
+/// the missing 02:30, whose l is 07:30Z. That is also 03:30 EDT.
+#[test]
+fn previous_with_l_equal_to_r() {
+    use r::{RefError::MissingTime, RefPrevious::*};
+    let february = secs((2025, 2, 1, 0, 0, 0));
+    let march = secs((2025, 3, 9, 7, 0, 0));
+    let (model, zone) = table(-36_000, &[(february, -18_000), (march, -14_400)]);
+    let reject = Some((Gap::Error, Overlap::Error));
+    let half_past = secs((2025, 3, 9, 7, 30, 0));
+    for (t, want) in [
+        (half_past, Error(MissingTime)),
+        (half_past + 1, At(half_past)),
+    ] {
+        let (d, text) = (r::Dialect::Posix, "30 2,3 * * *");
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let got = rc.previous_zoned(&model, rpolicy(reject), t, 40 * 86400);
+        assert_eq!(got, want, "reference before {t}");
+        if !model_only() {
+            let plan = Cron::parse(od(d), text).unwrap();
+            let plan = plan.compile_in(zone.clone(), policy(reject)).unwrap();
+            let got = previous_of(plan.previous(inst(t), WORK));
+            assert_eq!(got, want, "occura before {t}");
+        }
+    }
+}
+
 /// The Temporal dialect conjoins the day fields and is not in this model.
 /// 13 June 2025 and 13 December 2024 are the Fridays the 13th before 2026.
 #[test]
@@ -3033,7 +3082,7 @@ mod props {
 
     /// Offsets up to a day from UTC and changes at least two days apart, the
     /// closest that a caller table allows. Exact hours meet the Vixie limit.
-    fn table() -> impl Strategy<Value = (i64, Vec<(i64, i64)>)> {
+    fn any_table() -> impl Strategy<Value = (i64, Vec<(i64, i64)>)> {
         let offset = prop_oneof![
             (-23i64..=23).prop_map(|h| h * 3600),
             (-95i64..=95).prop_map(|q| q * 900),
@@ -3138,23 +3187,7 @@ mod props {
         if !check_class(d, text) || (d == r::Dialect::EventBridge && pol.is_none()) {
             return;
         }
-        let (mut start, mut off, mut segs) = (i64::MIN / 4, first, Vec::new());
-        for &(end, next) in &changes {
-            segs.push(r::Seg { start, end, off });
-            (start, off) = (end, next);
-        }
-        let end = i64::MAX / 4;
-        segs.push(r::Seg { start, end, off });
-        let name = "Table".to_string();
-        let model = r::RefZone { name, segs };
-        let table: Vec<_> = changes
-            .iter()
-            .map(|&(at, offset)| Transition {
-                at: inst(at),
-                offset: offset as i32,
-            })
-            .collect();
-        let zone = Zone::new("Table", "1", first as i32, &table).unwrap();
+        let (model, zone) = table(first, &changes);
         let (t, span) = (changes[idx % changes.len()].0 + shift, 40 * 86400);
         let rc = r::RefCron::parse(d, text).unwrap();
         let want = rc.previous_zoned(&model, rpolicy(pol), t, span);
@@ -3408,7 +3441,7 @@ mod props {
         #[test]
         fn previous_in_a_table(
             dt in dt_strict(),
-            zone in table(),
+            zone in any_table(),
             pol in prop::option::of(policy_with_errors()),
             at in (0usize..3, -200_000i64..200_000),
         ) {
@@ -3502,7 +3535,7 @@ mod props {
             #[ignore]
             fn previous_table_sweep(
                 dt in dt_strict(),
-                zone in table(),
+                zone in any_table(),
                 pol in prop::option::of(policy_with_errors()),
                 at in (0usize..3, -200_000i64..200_000),
             ) {
