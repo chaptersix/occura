@@ -5,6 +5,8 @@ import {
 } from "./list.js";
 
 const MOST = 10;
+/** The pause in typing, in milliseconds, after which the lists are renewed. */
+const PAUSE = 200;
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -120,7 +122,11 @@ async function main(): Promise<void> {
     show(results, right.selectedOptions[0]!.text, b, ask.zone, a);
   };
   const form = element<HTMLFormElement>("form");
-  form.addEventListener("input", update);
+  let timer: number | undefined;
+  form.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(update, PAUSE);
+  });
   form.addEventListener("submit", (event) => event.preventDefault());
   update();
 }

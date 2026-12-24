@@ -74,8 +74,11 @@ Unpaired surrogates in a string become U+FFFD, as in any conversion to UTF-8.
 ## Demo page
 
 `mise run wasm-demo` builds a [static page](../bindings/wasm/demo) in
-`bindings/wasm/target/demo` and checks its two prepared examples against the
-[conformance cases](testing.md#conformance-cases). It shows the README's rule
+`bindings/wasm/target/demo` and checks its two prepared examples. The
+[conformance cases](testing.md#conformance-cases) cover four of the six
+policies, and the first instant of three of the six dialects. The others are
+checked against the [engine contract](engine.md), [cron](cron.md) and
+[Temporal](temporal.md) documents. The page shows the README's rule
 under each policy, one cron line in each dialect, and any schedule under two
 policies side by side. Serve the directory with any static file server, such as
 
