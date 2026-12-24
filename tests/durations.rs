@@ -1016,3 +1016,18 @@ fn schedules_compare_by_their_ends() {
     let date = |line| Schedule::parse(&format!("{DATE}\n{line}")).unwrap();
     assert_ne!(date(""), date("DURATION:P1D"));
 }
+
+/// Each midnight is one second before the next midnight of UTC.
+#[test]
+fn a_date_in_a_zone_almost_a_day_behind_utc() {
+    let zone = table("Test", -(24 * HOUR - 1), &[]);
+    let plan = Schedule::parse("DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;COUNT=2")
+        .unwrap()
+        .compile_in(zone, PRE_TRANSITION)
+        .unwrap();
+    let expected = [
+        ("20240101T235959Z", "20240102T235959Z"),
+        ("20240102T235959Z", "20240103T235959Z"),
+    ];
+    assert_eq!(spans(&plan), pairs(&expected));
+}
