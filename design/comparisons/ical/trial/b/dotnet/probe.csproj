@@ -1,0 +1,2 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>enable</ImplicitUsings><InvariantGlobalization>true</InvariantGlobalization></PropertyGroup>
+<ItemGroup><PackageReference Include="Ical.Net" Version="5.2.4"/><PackageReference Include="JSCalendar.Net" Version="0.1.6"/></ItemGroup></Project>

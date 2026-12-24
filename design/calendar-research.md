@@ -211,12 +211,13 @@ single override.
 
 **Other override cases.**
 
-* An override with STATUS:CANCELLED is still returned by every library that
-  applies overrides.
+* An override with STATUS:CANCELLED is still returned by most libraries
+  that apply overrides. gjsify, icalendar-events, davbay and occur remove
+  it.
 * A RECURRENCE-ID that matches no instance is added as an extra instance by
   most, hidden by ical.js, ical-expander and icalkit, and an error in occur.
-* An EXDATE on the original time of an overridden instance: 5 of 21 drop the
-  override, 15 keep it, 1 fails.
+* An EXDATE on the original time of an overridden instance: of 25 libraries
+  tried, 19 keep the override. The others drop it or fail.
 * Ical.Net and `ical` do not match a UTC RECURRENCE-ID to a zoned start and
   return the instance twice.
 
@@ -282,8 +283,8 @@ whole-event interoperability from CalConnect was found.
   was not found.
 * Google: the Calendar API guide to recurring events, the Events reference
   and the CalDAV guide. No statement was found on RANGE, RSCALE or
-  unsupported rule parts. That an edit of "this and following" splits the
-  series is from memory and was not found on the current pages.
+  unsupported rule parts, and none on how an edit of "this and following"
+  is stored.
 * Apple: the EventKit reference for `EKRecurrenceRule`. No document was
   found on how Calendar imports a file.
 
