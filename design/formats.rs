@@ -1521,6 +1521,250 @@ fn a_kani_harness_without_a_runner_test_is_reported() {
     );
 }
 
+/// The verification flags, from the list that Cargo.toml gives the compiler.
+/// `mise run clippy` refuses a flag that is not in it.
+fn flags(repo: &Repo) -> Vec<String> {
+    let manifest = repo.text("Cargo.toml");
+    let list = manifest.split_once("check-cfg = [").unwrap().1;
+    let names = list.split_once(']').unwrap().0.split("'cfg(").skip(1);
+    names
+        .filter_map(|rest| Some(rest.split_once(")'")?.0.to_string()))
+        .collect()
+}
+
+/// Whether a `cfg` condition can hold only if one of the names is set.
+fn requires(condition: &str, names: &[&str]) -> bool {
+    let condition = condition.trim();
+    let Some((operator, rest)) = condition.split_once('(') else {
+        return names.contains(&condition);
+    };
+    let inner = rest.strip_suffix(')').unwrap_or(rest);
+    let mut depth = 0;
+    let mut parts = inner.trim_end_matches(',').split(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        c == ',' && depth == 0
+    });
+    match operator {
+        "all" => parts.any(|part| requires(part, names)),
+        "any" => parts.all(|part| requires(part, names)),
+        _ => false,
+    }
+}
+
+/// Uses of a verification flag that can change shipped code. Allowed in `src/`:
+///
+/// * a whole item at the left margin that only a verification or test build
+///   has. For Kani it cannot be a `use`, implement a trait or take a name that
+///   shipped code of the same file uses. Any of these could change the code
+///   around it. `mod transition` also has a feature that turns it on;
+/// * on shipped code, `cfg_attr` with a contract, which generates no code that
+///   the function can observe, or with a compiler feature for the whole crate;
+/// * a Verus `proof!` block, which is erased.
+///
+/// Cargo.toml cannot have a table for a target with such a flag.
+///
+/// It reads lines as rustfmt writes them. docs/verification.md lists what it
+/// does not see.
+fn altered(repo: &Repo) -> Vec<String> {
+    const CONTRACTS: [&str; 6] = [
+        "kani::loop_invariant(",
+        "kani::loop_modifies(",
+        "verus_verify",
+        "vstd::prelude::verus_verify",
+        "verus_spec(",
+        "feature(",
+    ];
+    // An `impl` has no name of its own.
+    const ITEMS: [&str; 9] = [
+        "fn",
+        "mod",
+        "struct",
+        "enum",
+        "trait",
+        "type",
+        "const",
+        "static",
+        "macro_rules",
+    ];
+    const QUALIFIERS: [&str; 4] = ["mut", "unsafe", "async", "extern"];
+    // Passes an item at the left margin. Returns its first line without
+    // attributes, and whether it implements a trait.
+    fn skip<'a>(lines: &mut impl Iterator<Item = &'a str>) -> (&'a str, bool) {
+        let (mut item, mut implements) = ("", false);
+        for line in lines {
+            let code = line.trim_start().trim_start_matches("unsafe ");
+            implements |= code.starts_with("impl") && code.contains(" for ");
+            let margin = !line.starts_with([' ', '#', '/']) && !line.is_empty();
+            if margin && item.is_empty() {
+                item = line;
+            }
+            if margin && line.ends_with(['}', ';']) {
+                break;
+            }
+        }
+        (item, implements)
+    }
+    let flags = flags(repo);
+    let flagged = |text: &str| flags.iter().any(|flag| has_word(text, flag));
+    let kani: Vec<&str> = flags
+        .iter()
+        .map(String::as_str)
+        .filter(|flag| *flag != "verus_keep_ghost")
+        .collect();
+    let mut out: Vec<String> = repo
+        .text("Cargo.toml")
+        .lines()
+        .filter(|line| line.trim_start().starts_with("[target") && flagged(line))
+        .map(|line| format!("Cargo.toml: `{line}` can change shipped code"))
+        .collect();
+    for file in sources(repo, &["src"]) {
+        let text = repo.text(&file);
+        let mut lines = text.lines().peekable();
+        // Names of the Kani items, and the lines of code that is not a test.
+        let (mut names, mut shipped) = (Vec::new(), Vec::new());
+        while let Some(line) = lines.next() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let mut attribute = line.trim().to_string();
+            if attribute.starts_with("#[cfg") || attribute.starts_with("#![cfg") {
+                let open = |text: &str| text.matches('[').count() > text.matches(']').count();
+                while open(&attribute) {
+                    let Some(next) = lines.next() else { break };
+                    attribute.push_str(next.trim());
+                }
+            }
+            // Any other use of Kani or Verus does not compile without it.
+            if !flagged(&attribute) || !attribute.contains("cfg") {
+                let condition = line
+                    .strip_prefix("#[cfg(")
+                    .and_then(|rest| rest.strip_suffix(")]"));
+                if line == "#[test]" || condition.is_some_and(|c| requires(c, &["test"])) {
+                    skip(&mut lines);
+                } else {
+                    shipped.push(attribute);
+                }
+                continue;
+            }
+            let next = lines.peek().map_or("", |next| next.trim());
+            let fine = if let Some((_, rest)) = attribute.split_once("cfg_attr(") {
+                // The condition ends at the first comma outside parentheses.
+                let mut depth = 0;
+                let end = rest.find(|c| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    c == ',' && depth == 0
+                });
+                let then = end.map_or("", |end| rest[end + 1..].trim_start());
+                CONTRACTS.iter().any(|contract| then.starts_with(contract))
+            } else if !attribute.starts_with("#[cfg(") {
+                false
+            } else if line.starts_with(' ') {
+                attribute == "#[cfg(verus_keep_ghost)]" && next.starts_with("proof! {")
+            } else {
+                let condition = attribute
+                    .strip_prefix("#[cfg(")
+                    .and_then(|rest| rest.strip_suffix(")]"))
+                    .unwrap_or_default();
+                if kani.iter().any(|flag| has_word(condition, flag)) {
+                    let (item, implements) = skip(&mut lines);
+                    let mut words = item
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .filter(|word| !word.is_empty())
+                        .skip_while(|word| !ITEMS.contains(word))
+                        .skip_while(|word| QUALIFIERS.contains(word) || ITEMS.contains(word));
+                    let test = requires(condition, &["test"]);
+                    if !test {
+                        names.extend(words.next().map(str::to_string));
+                    }
+                    let import = has_word(item, "use");
+                    let only: Vec<_> = kani.iter().copied().chain(["test"]).collect();
+                    requires(condition, &only) && (test || !(import || implements))
+                } else {
+                    requires(condition, &["verus_keep_ghost"])
+                        || (condition == r#"any(feature = "iana", verus_keep_ghost)"#
+                            && next == "mod transition;")
+                }
+            };
+            if !fine {
+                out.push(format!("{file}: `{attribute}` can change shipped code"));
+            }
+        }
+        for name in names {
+            if shipped.iter().any(|line| has_word(line, &name)) {
+                out.push(format!("{file}: shipped code uses `{name}`, a Kani item"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn verification_flags_do_not_change_shipped_code() {
+    let repo = Repo::new();
+    let flags = flags(&repo);
+    for flag in ["kani", "verus_keep_ghost", "occura_loop"] {
+        assert!(flags.iter().any(|name| name == flag), "{flag} is not found");
+    }
+    let found = altered(&repo);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_verification_flag_in_shipped_code_is_reported() {
+    let changed = |path: &str, text: &str| {
+        let mut repo = Repo::new();
+        let path = path.to_string();
+        repo.edits.insert(path, Some(text.to_string()));
+        altered(&repo).len()
+    };
+    let reported = |text: &str| changed("src/added.rs", text);
+    let manifest = Repo::new().text("Cargo.toml");
+    for (condition, count) in [("kani", 1), ("all(unix, occura_loop)", 1), ("unix", 0)] {
+        let table = format!("{manifest}\n[target.'cfg({condition})'.dependencies]\n");
+        assert_eq!(changed("Cargo.toml", &table), count, "{condition}");
+    }
+    for text in [
+        "fn a() {\n    #[cfg(kani)]\n    seen += 1;\n}\n",
+        "fn a() {\n    #[cfg(all(kani, occura_loop))]\n    let w = 0;\n}\n",
+        "fn a() {\n    #[cfg(not(kani))]\n    let w = 0;\n}\n",
+        "fn a() {\n    if cfg!(kani) {}\n}\n",
+        "fn a() {\n    #[cfg(verus_keep_ghost)]\n    let w = 0;\n}\n",
+        "struct A {\n    #[cfg(kani)]\n    seen: u8,\n}\n",
+        "#[cfg_attr(kani, derive(PartialEq))]\nstruct A;\n",
+        "#[cfg_attr(\n    all(kani, occura_loop),\n    derive(PartialEq)\n)]\nstruct A;\n",
+        "#[cfg(not(all(kani, occura_small_set)))]\nuse alloc::collections::BTreeSet;\n",
+        "#[cfg(all(kani, occura_small_set))]\nuse query_set::BTreeSet;\n",
+        "#[cfg(kani)]\npub(crate) use query_set::BTreeSet;\n",
+        "#[cfg(not(kani))]\nfn a() {}\n",
+        "#[cfg(any(kani, feature = \"iana\"))]\nfn a() {}\n",
+        "#[cfg(all(unix, any(occura_loop, unix)))]\nfn a() {}\n",
+        "#[cfg(any(feature = \"iana\", verus_keep_ghost))]\nmod other;\n",
+        "#[cfg(kani)]\nimpl Drop for Plan {\n    fn drop(&mut self) {}\n}\n",
+        "#[cfg(kani)]\nmod b {\n    impl Drop for Plan {}\n}\n",
+        // It hides a name that comes from a glob import.
+        "use c::*;\n#[cfg(kani)]\nfn jan(y: i32) -> i64 {\n    0\n}\nfn a() {\n    jan(1);\n}\n",
+        "use c::*;\nfn a() -> u8 {\n    N\n}\n#[cfg(kani)]\npub(super) const N: u8 = 1;\n",
+        "use c::*;\n#[cfg(kani)]\nconst fn jan() {}\nfn a() {\n    jan();\n}\n",
+        "#[cfg(kani)]\nmacro_rules! matches {\n    () => {};\n}\nfn a() {\n    matches!(1, 1);\n}\n",
+        // The item ends before the function.
+        "#[cfg(kani)]\nmod b;\nfn a() {\n    #[cfg(kani)]\n    c();\n}\n",
+    ] {
+        assert_eq!(reported(text), 1, "{text}");
+    }
+    for text in [
+        "#[cfg(kani)]\n#[path = \"b.rs\"]\nmod b;\n",
+        "#[cfg(all(kani, not(feature = \"iana\")))]\nmod b {\n    #[cfg(kani)]\n    use c;\n}\n",
+        "#[cfg(all(test, not(kani)))]\nmod tests {}\n",
+        "#[cfg(any(test, all(kani, occura_loop)))]\nfn a() {}\n#[test]\nfn b() {\n    a();\n}\n",
+        "#[cfg(kani)]\nimpl Plan {\n    fn probe(&self) {}\n}\n",
+        "fn a() {\n    #[cfg_attr(\n        all(kani, occura_loop),\n        kani::loop_invariant(i < 3)\n    )]\n    while i < 3 {}\n}\n",
+        "fn a() {\n    #[cfg(verus_keep_ghost)]\n    proof! {\n    }\n}\n",
+        "// Kani: kani\n",
+    ] {
+        assert_eq!(reported(text), 0, "{text}");
+    }
+}
+
 /// What docs/verification.md says of a harness in design/unproved.rs.
 const NOT_PROVED: &str = "not currently proved on the nightly runner";
 
