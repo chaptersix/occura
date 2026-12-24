@@ -1060,6 +1060,14 @@ fn each_requirement_is_enforced() {
         &[(ci, "- task: sweep-temporal-heavy\n", "")],
         &["ci.yml does not run `mise run sweep-temporal-heavy`"],
     );
+    // platforms.yml also runs this one, but only nightly.
+    case(
+        &[(ci, "mise run python", "true")],
+        &[
+            "ci.yml does not run `mise run python`",
+            &decides(DECIDES[16], DECIDES[15]),
+        ],
+    );
     let weekly = "jobs:\n  a:\n    steps:\n      - run: mise run proofs\n";
     let mut repo = Repo::new();
     edit(&mut repo, ci, "- task: proofs", "- os: proofs");
