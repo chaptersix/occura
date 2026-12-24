@@ -540,7 +540,9 @@ whole specs. Each check runs through the model and through Occura. The
 properties in temporal.rs generate cron text from the grammar, with names,
 steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
 and mix the strings with calendars, intervals and exclusions in pages,
-`next` chains and `matches`. Two more compare the class of error and the
+`next` chains and `matches`. The slowest properties divide their cases among
+all cores with `on_every_core` in [the kit](#shared-test-kit). The seed, the
+cases and their number are those of one thread. Two more compare the class of error and the
 selected labels for generated text, for mutations of it and for arbitrary
 strings.
 
@@ -637,7 +639,8 @@ itself refuses one of the ten, a footer that contradicts the last transition.
 [kit.rs](../design/kit.rs) holds what the format targets have in common:
 real offset changes read from jiff, pages through `between` and `resume`,
 walks over `next`, membership at the instants where it tends to go wrong,
-and the comparison with recorded upstream results. The models do not use
+a way to check the cases of one property on every core, and the comparison
+with recorded upstream results. The models do not use
 it, because it calls Occura.
 
 ## Format gate

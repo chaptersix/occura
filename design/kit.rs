@@ -9,9 +9,14 @@ use jiff::{tz::TimeZone, Timestamp};
 use occura::recurrence::cron::CronPlan;
 use occura::recurrence::temporal::SpecPlan;
 use occura::recurrence::{Error, Instant, Limits, Next, Occurrences, Page, Plan, RecurrenceSet};
-use proptest::test_runner::{Config, FileFailurePersistence, RngSeed};
+use proptest::strategy::Strategy;
+use proptest::test_runner::{Config, FileFailurePersistence, RngSeed, TestRunner};
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 pub fn instant(t: i64) -> Instant {
     Instant::from_unix(t).unwrap()
@@ -32,6 +37,80 @@ pub fn config(cases: u32, seed: u64) -> Config {
         c.rng_seed = RngSeed::Fixed(seed);
     }
     c
+}
+
+/// Runs a slow property on every core, over the cases that `proptest!` draws
+/// for the same configuration and strategies. `file` is `file!()`.
+///
+/// Each thread runs proptest's own runner from the same seed, so all of them
+/// draw the same cases in the same order, and each case is checked by the
+/// first thread to reach it. The thread whose case fails shrinks, saves and
+/// reports it as usual, and the others stop. `check` fails by panicking.
+pub fn on_every_core<S: Strategy>(
+    config: Config,
+    file: &'static str,
+    strategy: impl Fn() -> S + Sync,
+    check: impl Fn(S::Value) + Sync,
+) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    on_threads(threads, config, file, strategy, check);
+}
+
+pub fn on_threads<S: Strategy>(
+    threads: usize,
+    mut config: Config,
+    file: &'static str,
+    strategy: impl Fn() -> S + Sync,
+    check: impl Fn(S::Value) + Sync,
+) {
+    assert!(
+        matches!(config.rng_seed, RngSeed::Fixed(_)),
+        "the threads need one seed to draw the same cases"
+    );
+    config.source_file = Some(file);
+    let cases = config.cases as usize;
+    let taken = Mutex::new(BTreeSet::new());
+    let failed = AtomicBool::new(false);
+    let run = || {
+        // Calls so far. Until a case fails, that is its place in the order.
+        let calls = Cell::new(0);
+        // Set while `check` runs, so it stays set if that panics. Every later
+        // call then comes from shrinking.
+        let checking = Cell::new(false);
+        let shrinking = Cell::new(false);
+        let mut runner = TestRunner::new(config.clone());
+        let result = runner.run(&strategy(), |case| {
+            let place = calls.replace(calls.get() + 1);
+            if checking.get() {
+                shrinking.set(true);
+                failed.store(true, Ordering::Relaxed);
+            }
+            let skip = failed.load(Ordering::Relaxed) || !taken.lock().unwrap().insert(place);
+            if shrinking.get() || !skip {
+                checking.set(true);
+                check(case);
+                checking.set(false);
+            }
+            Ok(())
+        });
+        if let Err(e) = result {
+            failed.store(true, Ordering::Relaxed);
+            panic!("{e}\n{runner}");
+        }
+        calls.get()
+    };
+    let calls: Vec<usize> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(run)).collect();
+        let ended: Vec<_> = threads.into_iter().map(|t| t.join()).collect();
+        ended
+            .into_iter()
+            .map(|end| end.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    // Saved failures are replayed on top of the configured cases.
+    let checked = taken.into_inner().unwrap().len();
+    assert!(checked >= cases, "{checked} of {cases} cases were checked");
+    assert!(calls.iter().all(|&n| n == checked), "{calls:?}, {checked}");
 }
 
 // ---------------------------------------------------------------- zones
