@@ -3334,15 +3334,20 @@ release needs one exact toolchain:
 
 1. Download the new release archive and unpack it. Its `verus --version`
    names the toolchain.
-2. In the `verus` task of [mise.toml](../mise.toml) set `version`, `url`,
-   the SHA-256 `checksum` of the archive and the `rust` version.
+2. In the `verus` task of [mise.toml](../mise.toml) set `version` and the
+   `rust` version, and for each platform the `url` and the SHA-256
+   `checksum` of its archive.
 3. Run `mise run verus`. If a proof fails, repair the proof and leave the
    contract alone.
 
-Only linux-x64 is pinned. On another platform `mise run verus` fails, and so
-does `mise run verify`, which includes it. Rely on the CI job there, or use
-a linux-x64 container. If the release has an archive for the platform, add a
-`platforms` entry with its checksum. The other tasks do not need Verus.
+The task pins linux-x64, which CI runs, and macos-arm64. The macOS archive
+has the same layout and Rust version, but nobody has run it here yet. If
+macOS blocks its programs, the archive has `macos_allow_gatekeeper.sh`.
+
+On any other platform `mise run verus` fails, and so does `mise run verify`,
+which includes it. Rely on the CI job there, or use a linux-x64 container.
+If the release has an archive for the platform, add a `platforms` entry with
+its checksum. The other tasks do not need Verus.
 
 ## Counted weekday cycles
 
