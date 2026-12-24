@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import occura
@@ -73,17 +74,21 @@ class Conformance(unittest.TestCase):
 
         The package has no limit for a call, no room for pairs and neither
         reduction. So a row that the file leaves to a later call is answered at
-        once, and `resume` and `best` have nothing to be compared with.
+        once, and `resume` and `best` have nothing to be compared with. The
+        output counts what is left out.
         """
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertGreater(len(file["batches"]), 0)
         names = occura.STATUS_NAMES.items()
         left = {number for number, name in names if name == "not-attempted"}
+        calls, stopped = Counter(), 0
         for case in file["batches"]:
             asked, answered = set(), set()
             for i, call in enumerate(case["calls"]):
                 query, expect = call["query"], call["expect"]
                 self.assertIn(query["call"], {"next", "due", "earliest", "least"})
+                calls[query["call"]] += 1
+                stopped += expect["resume"] is not None
                 asked.update(range(query["from"], query["to"]))
                 rows = case["rows"][query["from"] : query["to"]]
                 self.assertEqual(len(rows), len(expect["rows"]))
@@ -105,6 +110,12 @@ class Conformance(unittest.TestCase):
             # the limit of a call alone and answers no row.
             if case["name"] != "batch-next-nothing-attempted":
                 self.assertEqual(answered, asked, case["name"])
+        print(
+            f"\nbatches: {len(file['batches'])} cases, calls {dict(calls)}. Not bound: "
+            f"earliest and least, so {calls['earliest'] + calls['least']} calls are "
+            f"compared by row without `best`, and the limits of a call, so {stopped} "
+            "calls are compared without `resume`"
+        )
 
     def test_every_case(self):
         file = json.loads(FILE.read_text(encoding="utf-8"))
