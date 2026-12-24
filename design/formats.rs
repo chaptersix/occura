@@ -30,6 +30,9 @@ const KEYS: [(&str, &str); 13] = [
     ),
 ];
 
+/// Keys of `[shared]`: what more than one format uses.
+const SHARED: [&str; 2] = ["source", "fuzz"];
+
 /// Keys of `[<format>.headings]`: sections that a profile must have.
 const HEADINGS: [(&str, &str); 6] = [
     ("scope", "the section saying what input is accepted"),
@@ -550,7 +553,9 @@ fn check(repo: &Repo) -> Vec<String> {
     let mut out = Vec::new();
     for (name, table) in &tables {
         if name == "shared" {
-            out.extend(check_table(name, table, &KEYS[..1], |key, item| {
+            let keys = KEYS.into_iter();
+            let keys: Vec<_> = keys.filter(|k| SHARED.contains(&k.0)).collect();
+            out.extend(check_table(name, table, &keys, |key, item| {
                 artifact(repo, table, key, item)
             }));
         } else if let Some(format) = name.strip_suffix(".headings") {
@@ -767,6 +772,10 @@ fn each_requirement_is_enforced() {
             "- target: parse\n",
         )],
         &["[cron] fuzz: the scheduled fuzz workflow does not run cron"],
+    );
+    case(
+        &[("mise.toml", "fuzz run batch ", "fuzz run parse ")],
+        &["[shared] fuzz: the fuzz task in mise.toml does not run batch"],
     );
     let seeds: Vec<String> = Repo::new()
         .names("fuzz/seeds/cron")
