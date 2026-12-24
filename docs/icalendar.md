@@ -183,7 +183,8 @@ projection zone is given, unless the text says otherwise.
 
 ## Choices
 
-The last two columns are the outcome under this profile and under the alternative.
+The second table has, for each Choice, an input with its outcome under this profile and
+under the alternative.
 
 | # | Question | Answer | Alternative |
 |---|---|---|---|
@@ -585,7 +586,8 @@ An override is cancelled if its STATUS is `CANCELLED` in any case, and so is a m
 The value of RECURRENCE-ID, DTSTART, DTEND and DUE is read as the fragment profile reads
 that of DTSTART, and is one value. SEQUENCE is an optional sign and one or more digits, from
 −2,147,483,648 to 2,147,483,647 (RFC §3.3.8), otherwise `Invalid(IcalSequence)`. DTSTAMP is a
-date-time in UTC. Without the `Z` it is `Unsupported(ExpectedUtc)`. (Choice 34)
+date-time in UTC. Without the `Z` it is `Unsupported(ExpectedUtc)`, and one that is no
+date-time is `Invalid(DateTimeSyntax)`. (Choice 34)
 
 ### Examples of rows
 
@@ -757,6 +759,7 @@ Steps 1 and 3 are separate so that a reader can hand the fragment on as one text
 | A: 9 = `RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5` | Row `Unsynchronized`, line 4 |
 | A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT1H` | Row `Unsupported(ValueType)`, line 4, until the fragment profile accepts it |
 | B: 13 + `DTSTAMP:20240601T000000` | Row `Unsupported(ExpectedUtc)`, line 14 |
+| B: 13 + `DTSTAMP:2024` | Row `Invalid(DateTimeSyntax)`, line 14 |
 | B: 13 + `SEQUENCE:2147483647` | The moved series |
 | B: 13 + `SEQUENCE:2147483648` | Row `Invalid(IcalSequence)`, line 14 |
 | B: 13 = `RECURRENCE-ID;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 13 |
