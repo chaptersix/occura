@@ -480,7 +480,7 @@ second starts at 09:00 and has zero length.
 * `DTSTART:20240101T000000Z`, `DURATION:PT3H30M`, `FREQ=HOURLY`, window January 2
   from 12:00 to 13:00. The starts are 09:00, 10:00, 11:00 and 12:00 with ends
   12:30, 13:30, 14:30 and 15:30. The start at 08:00 ended at 11:30. With pages of
-  two items the first page holds 09:00 and 10:00 with `more` 10:00, and the
+  two items the first page holds 09:00 and 10:00 with `more` (10:00, 10:00), and the
   second 11:00 and 12:00 without `more`. The window from 12:30 to 13:00 has
   10:00, 11:00 and 12:00.
 * The overnight event of the profile, March 8, 2024 at 22:00 in New York for ten
@@ -509,8 +509,8 @@ with their basis as in that section.
 
 1. **An overlap query on a series returns every item**, in the order (start, key),
    with that pair as its cursor. Two items can have one start. (Choice) RFC 4791
-   §9.6.5 returns a component for each instance, each with its RECURRENCE-ID, and
-   says nothing about order. The alternative is one item for each start, which
+   §9.6.5 returns a component for each instance, all but the initial one with a
+   RECURRENCE-ID, and says nothing about order. The alternative is one item for each start, which
    loses a meeting that was moved onto another.
 2. **As a member of a set, a series has one occurrence for each start, with the
    latest end.** (Choice) That is [the rule of a set](rfc5545.md#exclusions-and-sets)
@@ -565,7 +565,7 @@ that moves an instance into the window is returned, and one that moves it out is
 not. ([RFC 4791 §9.6.5 and §9.9](https://www.rfc-editor.org/rfc/rfc4791#section-9.6.5))
 
 The cursor (c, k) continues with the items whose start is after c, and those that
-start at c with a key after k. It need not be an item of the series, and k can be
+start at c with a key after k. Starts and keys are compared as instants. It need not be an item of the series, and k can be
 any supported instant, before or after c. A start c at or after b is
 `Invalid(Reason::Cursor)`. (Choice) The alternative refuses a pair that is no item,
 which would cost a search for each page.
@@ -597,7 +597,11 @@ starts use the same search with N = 0. The query has three sources.
   computed and tested. Starts can be out of the order of m by less than 2W, so
   the search may stop for a start s only after m has passed s − D(g) + W.
 * **The overrides that are not cancelled**, by their own start and end. Both are
-  known when the series is built. Their keys play no part.
+  computed when the series is built. An override whose end is after the last
+  supported second is still built. A page that reports it fails with `OutOfRange`,
+  [as for a plan](#result). A daily UTC event from 99991229T230000Z with December 30 →
+  December 31 23:00Z and `DURATION:PT2H` answers a window on December 29, and a window
+  on December 31 that reaches this item fails. The keys play no part here.
 
 The items of the sources are merged by (start, key). Instances under a cancelled
 range are not searched. All bounds are clamped to the supported instants.
@@ -622,9 +626,12 @@ An override that is not cancelled is **in reach** of a query if it starts before
 and at or after a − E, where E is the longest time from start to end of any single
 override or range of the series. Any override is in reach if its key is in an
 interval of the master that is searched. With n overrides, k of them in reach and
-no ranges, a query examines at most k + 2 ⌈log₂ n⌉ + 2. Every range can be
-examined, since shifts can send any of them to the window. A series without
-overrides spends what its plan spends, and at most two units more.
+no ranges, a query examines at most k + 2 ⌈log₂ n⌉ + 2.
+
+**Every query that searches anything examines every range**, since a shift can send
+any of them to the window. A series with 65,536 ranges thus spends 65,536 units on
+each query before it reads the master. A series without overrides spends what its
+plan spends.
 
 One long override therefore puts others in reach. With 1,000 overrides of an hour,
 one a day, and one of 100 days, a query for one hour examines up to about 100 more.
@@ -655,8 +662,10 @@ intervals:
 Here s is the start of the first item of that source at or after T that intersects
 the window. If there is none, the interval ends where the search of the source ends.
 An instance that a key removes is not an item of a source. This is the rule for
-[the members of a set](#search-and-work), with the sources in their place, and a
-series without overrides fails exactly when its plan does.
+[the members of a set](#search-and-work), with the sources in their place, except
+that an instance removed by a key does not end the search, where an excluded
+occurrence of a set member does. A series without overrides fails exactly when its
+plan does.
 
 For a counted rule each interval that is not empty begins at DTSTART, as for a
 plan. An empty interval fails on nothing. If more than one interval fails, the fault
@@ -719,8 +728,8 @@ The items, in order:
 | Query | Answer |
 |---|---|
 | Overlap, Mar 9 00:00Z to Mar 11 00:00Z | Nothing. A moved out and B is cancelled |
-| Overlap, Mar 12 17:00Z to 17:01Z | 3, 4, 5 |
-| The same, two items | 3 and 4, `more` (Mar 12 17:00Z, Mar 12 16:00Z). Resumed: 5 |
+| Overlap, Mar 12 17:00Z to 17:01Z, three items or more | 3, 4, 5 |
+| The same, with a page of two items | 3 and 4, `more` (Mar 12 17:00Z, Mar 12 16:00Z). Resumed: 5 |
 | Overlap, Mar 12 17:15Z to 17:20Z | 3, 4 |
 | Overlap, Mar 12 17:30Z to 18:00Z | 3 |
 | Overlap, Mar 12 16:00Z to 17:00Z | 3 |
@@ -730,7 +739,7 @@ The items, in order:
 | `next` after Mar 13 17:00Z | `Exhausted` |
 | `unmatched` | Mar 20 16:00Z |
 | In a set, overlap Mar 12 17:15Z to 17:20Z | (16:00Z, 18:00Z), (17:00Z, 17:30Z) |
-| Resume a plan with the cursor (Mar 12 17:00Z, Mar 12 16:00Z) | `Invalid(Reason::Cursor)` |
+| The overlap query on the master plan alone, to Mar 13 00:00Z, resumed with (Mar 12 17:00Z, Mar 12 16:00Z) | `Invalid(Reason::Cursor)` |
 
 ## Authoring and querying in Rust
 
