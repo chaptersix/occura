@@ -1261,6 +1261,7 @@ fn a_wrong_entry_for_an_unproved_harness_is_reported() {
         harness,
         issue,
         cause: Cause::Memory,
+        defect: None,
     };
     let mut case = |text: String, list: &[Unproved], expected: &[&str]| {
         repo.edits
@@ -1318,10 +1319,7 @@ fn a_wrong_entry_for_an_unproved_harness_is_reported() {
 fn unproved_issues_are_open() {
     let mut summary = String::from("### Kani harnesses that are not proved\n\n");
     for e in UNPROVED {
-        summary += &format!(
-            "* `{}`: not proved, {} (#{})\n",
-            e.harness, e.cause, e.issue
-        );
+        summary += &format!("* `{}`: {}, {}\n", e.harness, e.cause, e.status());
     }
     if UNPROVED.is_empty() {
         summary += "None is listed.\n";

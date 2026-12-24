@@ -799,9 +799,7 @@ fn judge(
     if !success {
         let failure = failure(log);
         return match entry {
-            Some(e) if failure == Failure::NoVerdict(Some(e.cause)) => {
-                Ok(Some(format!("not proved (#{})", e.issue)))
-            }
+            Some(e) if failure == Failure::NoVerdict(Some(e.cause)) => Ok(Some(e.status())),
             Some(e) => Err(format!(
                 "{log}\n{failure}, but design/unproved.rs lists it as {}",
                 e.cause
@@ -841,6 +839,7 @@ fn an_unproved_harness_may_only_have_its_listed_cause() {
         harness: "h",
         issue: 9,
         cause,
+        defect: (cause == Cause::Time).then_some("a low bound"),
     };
     let (memory, time) = (listed(Cause::Memory), listed(Cause::Time));
     let fails = |entry, success, log, checks: &[_], expected: &str| {
@@ -853,6 +852,9 @@ fn an_unproved_harness_may_only_have_its_listed_cause() {
 
     let note = Ok(Some("not proved (#9)".to_string()));
     assert_eq!(judge(Some(&memory), false, MEMORY, &checks), note);
+    let note = Ok(Some(
+        "not proved (#9), known defect: a low bound".to_string(),
+    ));
     assert_eq!(judge(Some(&time), false, TIME, &checks), note);
     assert_eq!(judge(None, true, PASS, &checks), Ok(None));
 

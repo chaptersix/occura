@@ -1449,6 +1449,10 @@ Only a surviving second two followed by the addition at three yields a
 cursor. The proof requires one MINUTELY period or three SECONDLY periods,
 enough to exhaust both possible counts.
 
+`page_filtered` is not currently proved on the nightly runner
+([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
+record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
+
 The two page harnesses exercise `between` and `resume` on the shared plan.
 They compare the budget error, item count, first item and cursor for every
 work budget and require witnesses for lookahead, a resumed addition, an
@@ -1532,13 +1536,18 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute --
 `compile_filtered` and `compile_minute` are not currently proved on the nightly
 runner ([#76](https://github.com/chaptersix/occura/issues/76)). `page_filtered` is
 not currently proved on the nightly runner
-([#77](https://github.com/chaptersix/occura/issues/77)). They run out of memory.
-What follows says what they check, not what is established.
+([#77](https://github.com/chaptersix/occura/issues/77)). No passing run of the
+three is on record. They run out of memory, and more memory would not be enough.
+The two compile harnesses expect `Error::Invalid` for a DTSTART that does not
+match the rule, where the [profile](rfc5545.md) requires `Error::Unsynchronized`.
+With the date sort stubbed they finish and fail that assertion. The unwinding
+bound of `page_filtered` is too low for `memcmp`. What follows says what the
+three are written to check, not what is established.
 
 The checks share a structured schedule and a reference plan.
-`compile_filtered` and `compile_minute` verify that schedule validation preserves the
-valid input and rejects a seed at second one. For valid inputs each check
-compares every field returned by `compile()` against the reference plan.
+`compile_filtered` and `compile_minute` are to verify that schedule validation
+preserves the valid input and rejects a seed at second one. For valid inputs each
+check compares every field returned by `compile()` against the reference plan.
 `collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
 Period generation, date filtering, candidate iteration and work charging
 use production code. The Kani configuration replaces
@@ -1611,7 +1620,11 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product 
 ```
 
 `civil_compile` is not currently proved on the nightly runner
-([#76](https://github.com/chaptersix/occura/issues/76)). It runs out of memory.
+([#76](https://github.com/chaptersix/occura/issues/76)), and no passing run is on
+record. It runs out of memory.
+
+So the compiled plan from which `civil_product` starts is not established by
+Kani.
 
 The [in-crate checks](../src/recurrence/query.rs) share a structured
 floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
@@ -2482,7 +2495,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_produ
 ```
 
 `secondly_product` is not currently proved on the nightly runner
-([#78](https://github.com/chaptersix/occura/issues/78)). It runs out of time.
+([#78](https://github.com/chaptersix/occura/issues/78)), and no passing run is on
+record. It runs out of time.
 
 For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
 constructs a plain SECONDLY rule with interval one, Monday week start
@@ -3138,7 +3152,8 @@ fails if no test in the runner names a `#[kani::proof]`.
 
 [A list](../design/unproved.rs) names the harnesses that give no verdict on
 the nightly runner, each with its issue and the one cause that it may have.
-They still run, and the runner prints `not proved` with the issue. A failed
+An entry also names a defect in the harness itself if one is known. They still
+run, and the runner prints `not proved` with the issue and the defect. A failed
 check, another cause or a pass fails the test. After a pass, remove the entry.
 A design test compares the list with the harnesses and with this document,
 which says at each of them that it is not proved.
