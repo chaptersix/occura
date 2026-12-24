@@ -80,6 +80,7 @@ run = [
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test zone_data -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --features tz-fat --test zone_data -- --include-ignored",
   # fixed_size_utc_sample checks fresh random rows. The file stays for replay.
   "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit -- --include-ignored",

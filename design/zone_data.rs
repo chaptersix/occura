@@ -751,13 +751,17 @@ fn check(
 
 // ---------------------------------------------------------------- findings
 
-/// The one known difference. The last explicit transition of this zone, at
-/// 2023-10-29T01:00Z, keeps the offset -02 and only ends "daylight saving".
-/// The footer has its autumn change, from -01 to -02, at the same instant.
-/// The data gives -02 before it, so no local time repeats. jiff uses the
-/// footer rule for every label from 23:00 on that day, because it finds no
-/// gap or fold at the last explicit transition, and reports a fold. RFC 9636
-/// section 3.3 lets the footer speak only for times after that transition.
+/// The one place where jiff 1.1.1 misreads the data. The last explicit
+/// transition of this zone, at 2023-10-29T01:00Z, keeps the offset -02 and
+/// only ends "daylight saving". The footer has its autumn change, from -01 to
+/// -02, at the same instant. The data gives -02 before it, so no local time
+/// repeats. jiff uses the footer rule for every label from 23:00 on that day,
+/// because it finds no gap or fold at the last explicit transition, and
+/// reports a fold. RFC 9636 section 3.3 lets the footer speak only for times
+/// after that transition. `IanaZone::mapping` corrects the answer.
+///
+/// With jiff's feature `tz-fat`, transitions through 2037 become explicit and
+/// jiff is right as well.
 const NUUK: [&str; 2] = ["America/Godthab", "America/Nuuk"];
 
 /// 2023-10-28T23:00 on the wall clock, and one hour on.
@@ -766,72 +770,58 @@ fn nuuk_hour() -> Range<i64> {
     start..start + 3600
 }
 
-/// The difference in Nuuk, seen as a label or in a window that has the hour.
-fn known(d: &Difference) -> bool {
-    NUUK.contains(&d.zone)
-        && match d.kind {
-            "label" => nuuk_hour().contains(&d.t),
-            "window" => d.t == nuuk_hour().start + 2 * 3600,
-            _ => false,
-        }
+fn upstream(d: &Difference) -> bool {
+    (d.reader, d.kind) == ("jiff", "label") && NUUK.contains(&d.zone) && nuuk_hour().contains(&d.t)
 }
 
-/// Fail on a new difference, and also when the known one is gone.
+/// Occura agrees everywhere. jiff alone differs in that hour and nowhere
+/// else. When jiff is corrected, this fails and the workaround can go.
 fn judge(tally: &Tally, zones: &[&str]) {
-    let new: Vec<_> = tally.found.iter().filter(|d| !known(d)).collect();
-    assert!(new.is_empty(), "{} new: {:#?}", new.len(), new[0]);
+    let new: Vec<_> = tally.found.iter().filter(|d| !upstream(d)).collect();
+    assert!(new.is_empty(), "{} differences: {:#?}", new.len(), new[0]);
     assert_eq!(tally.faults, tally.found.len() as u64);
+    if cfg!(feature = "tz-fat") {
+        assert_eq!(tally.faults, 0);
+        return;
+    }
     for zone in zones {
-        for (reader, kind) in [
-            ("jiff", "label"),
-            ("engine", "label"),
-            ("preview", "label"),
-            ("rules", "window"),
-        ] {
-            let seen = |d: &Difference| (d.zone, d.reader, d.kind) == (*zone, reader, kind);
-            assert!(
-                tally.found.iter().any(seen),
-                "{zone} now agrees in {reader}. Remove the finding"
-            );
-        }
+        assert!(
+            tally.found.iter().any(|d| d.zone == *zone),
+            "jiff now reads {zone} correctly. Remove the workaround in zone.rs"
+        );
     }
 }
 
-/// The smallest form of the finding, with the answers of today. A daily rule
-/// at 23:30 fires an hour early in a window, and `next` disagrees with it.
+/// Every second of the hour and a minute on either side, against jiff's own
+/// offsets and not only the reference.
 #[test]
-fn nuuk_repeats_an_hour_that_it_does_not_have() {
-    let start = nuuk_hour().start;
+fn nuuk_repeats_no_hour() {
+    let hour = nuuk_hour();
     for name in NUUK {
         let (_, data) = jiff_tzdb::get(name).unwrap();
         let table = Table::new(&reference(data));
         let jiff = Jiff::new(name, data).unwrap();
+        let (engine, preview) = (Engine::load(name), Preview::load(name));
         let wrong = Label::Overlap {
-            at: start + 2 * 3600,
+            at: hour.start + 2 * 3600,
             before: -3600,
             after: -7200,
         };
-        for l in [start, start + 1800, start + 3599] {
-            assert_eq!(table.label(l), Some(Label::Unique { offset: -7200 }));
-            assert_eq!(jiff.label(l), Some(wrong));
-            assert_eq!(Engine::load(name).label(l), Some(wrong));
+        let right = Label::Unique { offset: -7200 };
+        for l in hour.start - 60..hour.end + 60 {
+            assert_eq!(table.label(l), Some(right));
+            assert_eq!(engine.label(l), Some(right));
+            assert_eq!(preview.label(l), Some(right));
+            let slim = cfg!(not(feature = "tz-fat"));
+            let seen = if slim && hour.contains(&l) {
+                wrong
+            } else {
+                right
+            };
+            assert_eq!(jiff.label(l), Some(seen));
+            // A repeated hour contradicts jiff's own offsets: this instant does not show the label.
+            assert_eq!(jiff.offset(l + 3600), Some(-7200));
         }
-        // jiff contradicts itself: this instant reads 22:30, not 23:30.
-        let earlier = start + 1800 + 3600;
-        assert_eq!(jiff.offset(earlier), Some(-7200));
-
-        let text = format!("DTSTART;TZID={name}:20231020T233000\nRRULE:FREQ=DAILY");
-        let schedule = public::Schedule::parse(&text).unwrap();
-        let zone = Preview::load(name).0;
-        let plan = schedule.compile_in(zone, public::PRE_TRANSITION).unwrap();
-        let at = |text: &str| text.parse::<public::Instant>().unwrap();
-        let (right, early) = (at("20231029T013000Z"), at("20231029T003000Z"));
-        let from = at("20231028T120000Z");
-        assert_eq!(plan.next(from, 1000), Ok(public::Next::At(right)));
-        assert_eq!(plan.matches(right, 1000), Ok(false));
-        assert_eq!(plan.matches(early, 1000), Ok(true));
-        let page = plan.window(from..at("20231029T120000Z")).unwrap();
-        assert_eq!(page.items, [early]);
     }
 }
 
@@ -1103,6 +1093,8 @@ enum Fault {
     ShortNear,
     ShortFar,
     LateStart,
+    /// The footer rule decides the hour before the last transition in Nuuk.
+    FooterTooEarly,
 }
 
 impl Reader for Faulty {
@@ -1121,6 +1113,15 @@ impl Reader for Faulty {
     fn label(&self, l: i64) -> Option<Label> {
         let label = self.inner.label(l)?;
         Some(match (self.fault, label) {
+            (Fault::FooterTooEarly, Label::Unique { offset: -7200 })
+                if nuuk_hour().contains(&l) =>
+            {
+                Label::Overlap {
+                    at: l + 7200,
+                    before: -3600,
+                    after: -7200,
+                }
+            }
             (Fault::SwappedOverlap, Label::Overlap { at, before, after }) => Label::Overlap {
                 at,
                 before: after,
@@ -1196,9 +1197,10 @@ fn faults_in_the_engine_are_caught() {
         ShortNear,
         ShortFar,
         LateStart,
+        FooterTooEarly,
     ] {
         let mut tally = Tally::default();
-        for name in ["America/New_York", "Australia/Lord_Howe", closest] {
+        for name in ["America/New_York", "Australia/Lord_Howe", NUUK[1], closest] {
             let (_, data) = jiff_tzdb::get(name).unwrap();
             let table = Table::new(&reference(data));
             let inner = Engine::load(name);

@@ -61,6 +61,9 @@ harness = false
 # zone_data compiles the engine's zone.rs, whose adapter has this condition.
 default = ["iana"]
 iana = []
+# jiff's default expands footer rules through 2037 when it loads a zone. An
+# application that uses jiff with its defaults gives Occura that reader.
+tz-fat = ["jiff/tz-fat"]
 allocation-counts = []
 
 [[bench]]

@@ -442,11 +442,14 @@ cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test zon
 | Neighborhoods | 756,235 | 42,880,853 |
 | Rule queries | 1,323,516 | 104,242,286 |
 
+`mise run sweeps` runs the target a second time with `--features tz-fat`, the
+form in which jiff reads zones by default.
+
 A new jiff-tzdb release changes the pinned counts. Run both commands, review
 any difference against the RFC and then pin the new counts.
 
 Further tests plant faults and require a difference: ten in the bytes that
-jiff reads, eleven in the engine's answers and five in the reference. jiff
+jiff reads, twelve in the engine's answers and five in the reference. jiff
 itself refuses one of the ten, a footer that contradicts the last transition.
 
 ## Shared test kit
