@@ -74,6 +74,13 @@ which a query returns `BudgetExceeded`.
 - `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
   `Preview::zone` is removed: a preview does not hold its zone (#17).
 
+- `RecurrenceSet` has no lifetime parameter. `include` and `exclude` take a
+  member by value instead of a `&dyn Occurrences`, and the set owns it, so a
+  set can be returned, stored and moved to another thread. Members must be
+  `Send + Sync + 'static`. Clone a plan to use it in two sets. `Box<T>`
+  implements `Occurrences` where `T` does. Results and work are unchanged
+  (#33).
+
 ### Added
 
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
