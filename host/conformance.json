@@ -1539,6 +1539,71 @@
           "utc": {"after": "20250101T000000Z", "rows": ["20250101T060000Z"], "best": ["20250101T060000Z"]}
         }
       ]
+    },
+    {
+      "name": "batch-next-cursors-of-a-range",
+      "source": "docs/host.md#batches",
+      "why": "The range starts at row 1, and the first cursor belongs to it. Row 1 is asked at its occurrence and row 2 a day before.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 12 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "next", "from": 1, "to": 3, "after": [1735722000, 1735689600], "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735808400}, {"status": 0, "value": 1735732800}], "resume": null},
+          "utc": {"after": ["20250101T090000Z", "20250101T000000Z"], "rows": ["20250102T090000Z", "20250101T120000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-reversed-window",
+      "source": "docs/host.md#batches",
+      "why": "A window that ends before it starts is invalid for each row that opens. A row that does not open keeps its status.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735776000, "end": 1735689600, "max_items": 1, "room": 1, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 3, "reason": 106}, {"status": 4}], "resume": null},
+          "utc": {"start": "20250102T000000Z", "end": "20250101T000000Z", "rows": [null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-zero-items",
+      "source": "docs/host.md#batches",
+      "why": "A max_items of 0 is invalid for each row that opens, and needs no room.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735689600, "end": 1735776000, "max_items": 0, "room": 0, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 3, "reason": 106}, {"status": 4}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "rows": [null, null]}
+        }
+      ]
+    },
+    {
+      "name": "batch-due-fits-in-less-than-max-items",
+      "source": "docs/host.md#batches",
+      "why": "Row 0 leaves room for two of four pairs, fewer than max_items. Row 1 has only two, so it is written.",
+      "rows": [
+        {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
+        {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null}
+      ],
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1735689600, "end": 1735862400, "max_items": 3, "room": 4, "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1735711200, 1735797600], "more": null}}, {"status": 0, "value": {"items": [1735722000, 1735808400], "more": null}}], "resume": null},
+          "utc": {"start": "20250101T000000Z", "end": "20250103T000000Z", "rows": [{"items": ["20250101T060000Z", "20250102T060000Z"], "more": null}, {"items": ["20250101T090000Z", "20250102T090000Z"], "more": null}]}
+        }
+      ]
     }
   ]
 }

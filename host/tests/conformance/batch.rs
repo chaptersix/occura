@@ -3,7 +3,7 @@ use super::{load, number, Expect, Open};
 use occura_host::{
     versions, After, Answers, Due, Earliest, Effort, Groups, Pairs, Rows, Status, NO_ROW,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -78,9 +78,22 @@ enum Query {
 struct Outcome {
     /// As the single call would report each row of the range.
     rows: Vec<Expect>,
+    #[serde(deserialize_with = "present")]
     resume: Option<usize>,
     /// Row and instant, for `earliest` and `least` alone.
     best: Option<Vec<Option<(u64, i64)>>>,
+}
+
+/// Without this, serde reads a missing member as `null`.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<usize>, D::Error> {
+    Option::deserialize(d)
+}
+
+#[test]
+fn resume_must_be_written() {
+    let read = |text| serde_json::from_str::<Outcome>(text);
+    assert!(read(r#"{"rows": [], "resume": null}"#).is_ok());
+    assert!(read(r#"{"rows": []}"#).is_err());
 }
 
 /// The reductions between the calls of a case.

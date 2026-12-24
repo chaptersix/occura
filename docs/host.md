@@ -156,8 +156,9 @@ its last item to `resume` of its handle.
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row
 `NO_ROW`, which is 2⁶⁴ − 1 and also marks a group without a result. A group is
-an index, so number the group keys from 0 first. Of equal instants the lower
-row wins. Do not pass a row twice. Neither reduction reports rows that failed:
+an index, so number the group keys from 0 first. The results of
+`earliest` are in ascending order of instant and then row. Of equal instants
+the lower row wins. Do not pass a row twice. Neither reduction reports rows that failed:
 read their statuses before relying on a least time.
 
 **Ranges.** Rows are numbered from the first of the batch, in the results too.
