@@ -13,6 +13,8 @@ mod civil_oracle;
 #[cfg(all(kani, occura_small_set))]
 mod filtered_oracle;
 mod period;
+mod plan;
+pub use plan::Plan;
 mod preview;
 pub use preview::{LocalDateTime, LocalMapping, OffsetChange, Preview, Resolution, ZonedTime};
 mod rule;
@@ -291,7 +293,7 @@ pub mod temporal;
 #[cfg(any(feature = "iana", verus_keep_ghost))]
 mod transition;
 mod zone;
-pub use query::{Limits, Next, Page, Plan};
+pub use query::{Limits, Next, Page};
 pub use resolution::{Gap, Overlap, Policy, SubDaily, LITERAL_CLOCK, PRE_TRANSITION};
 #[cfg(feature = "iana")]
 pub use zone::IanaZone;

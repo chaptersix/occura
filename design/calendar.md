@@ -114,8 +114,8 @@ implementations whose recorded results count, by the
 |---|---|---|---|---|---|---|
 | Lengths: DTEND, DURATION, attached lengths | §3.3.6, §3.6.1, §3.8.2.2, §3.8.2.5, §3.8.5.3. [The profile](../docs/rfc5545.md#event-ends-and-durations) is confirmed | `design/duration_reference.rs`, on its branch | The profile's example tables. For generated plans, the end from the evaluator equals the end from the model, for all 25 policy pairs around real offset changes | The `model` fuzz target gains lengths. The limit of 315,537,897,599 seconds | Lean: in UTC the end is s + 86,400 d + t, and in a zone it differs from that by at most the zone's offset range V | ical4j, libical 4, ical-rs |
 | Overlap query | [The engine contract](../docs/engine.md#occurrences-that-overlap-a-window). RFC 4791 §9.9 for the zero-length rows | The same file: filter a wide list of starts with their ends | The window table of the contract. Overlap equals the filter. Pages joined by `resume` equal one call. A larger budget never changes an answer. A planted fault in the lower bound is caught | A new `spans` fuzz target. Page and work limits | Lean: an occurrence in progress at a starts at a − N − V + 1 or later, so the search loses nothing | ical4j and ical-rs for the window test only |
-| Overrides: one instance replaced or cancelled | §3.8.4.4 for the key. RFC 4791 §4.1, §9.6.5 and RFC 5546 §2.1.5 for the meaning. Mostly Choices | `design/series_reference.rs`: enumerate the master, then apply a map from original start to instance | Each Choice with its alternative. The series equals the master where no override applies. An override outside the window that moves an instance into it is returned. Pages equal one call | A structured `series` fuzz target against the model. Limit on the number of overrides | Lean: the instances of a series are the master's, minus the replaced keys, plus the overrides, each once. The search before the window loses none of them | ical4j, ical-rs and ical.js, for the uncontested rule that an override replaces its instance. They split on every contested Choice, so there the hand-derived cases stand alone |
-| Overrides: RANGE=THISANDFUTURE | §3.2.13, §3.8.4.4. Exact or nominal shift is not stated: Choice | The same model: a piecewise shift by original start | A later single override is not shifted. A later range replaces the earlier one from its key. Shift across an offset change, both readings shown | The same target | Lean: the ranges split the original starts into segments, and each start is in exactly one | ical-rs and ical.js, on the three cases tried: five daily instances in June, without an offset change, a second range, or RDATE and EXDATE inside the range. Near an offset change ical.js is excluded, so ical-rs is the only reference there. Nothing on the JVM, in Go, C, PHP or .NET implements it |
+| Overrides: one instance replaced or cancelled | §3.8.4.4 for the key. RFC 4791 §4.1, §9.6.5 and RFC 5546 §2.1.5 for the meaning. Mostly Choices | `design/series_reference.rs`: enumerate the master, then apply a map from original start to instance | Each Choice with its alternative. The series equals the master where no override applies. An override outside the window that moves an instance into it is returned. Pages equal one call | A structured `series` fuzz target against the model. Limit on the number of overrides | Postponed by the owner (package O9). Planned: the instances of a series are the master's, minus the replaced keys, plus the overrides, each once, and the search before the window loses none of them | ical4j, ical-rs and ical.js, for the uncontested rule that an override replaces its instance. They split on every contested Choice, so there the hand-derived cases stand alone |
+| Overrides: RANGE=THISANDFUTURE | §3.2.13, §3.8.4.4. Exact or nominal shift is not stated: Choice | The same model: a piecewise shift by original start | A later single override is not shifted. A later range replaces the earlier one from its key. Shift across an offset change, both readings shown | The same target | Postponed with package O9. Planned: the ranges split the original starts into segments, and each start is in exactly one | ical-rs and ical.js, on the three cases tried: five daily instances in June, without an offset change, a second range, or RDATE and EXDATE inside the range. Near an offset change ical.js is excluded, so ical-rs is the only reference there. Nothing on the JVM, in Go, C, PHP or .NET implements it |
 | Content lines, parameters, components | §3.1, §3.2, §3.4 to §3.6, RFC 6868, verified errata 2527 and 5505 (held) | `design/ical_reference.rs`: a second reader, slow and by the grammar | The ABNF row by row. Unfold on octets before decoding. Round trip: reading what the model writes gives the same tree | An `ical` byte target: no panic, the limits hold, the count of bytes examined is linear in the input. Seeds from the vendored malformed files | Lean: unfolding undoes any folding, and a content line splits in one way into name, parameters and value. Kani is not planned: [three of its harnesses already exceed memory](https://github.com/chaptersix/occura/issues/76) | ical4j and ical.js, for the class of the answer only: read or refused |
 | VEVENT, VTODO and VJOURNAL to a series | §3.6.1 to §3.6.3, §3.8.2, §3.8.5, RFC 4791 §9.9 for effective times, RFC 10051 §11.1 | The same file: from a component tree to master, overrides and lengths | One file per rule of the profile, hand-written. The series from the reader equals the series built by hand through the typed API | An `ical_events` structured target: generate a tree, write it, read it, compare with the model | None beyond the two above. The reader adds no arithmetic | ical4j, ical-rs |
 | VTIMEZONE to a zone table | §3.6.5, §3.8.3, verified erratum 3740 | `design/vtimezone_reference.rs`: onsets as a plain list | Offsets before the first onset, at an onset, after the last. For the vendored IANA-derived files, the table equals jiff's offsets in the years both cover, and every difference is classified | The `ical` targets. Limits on observances and onsets | The existing [ZoneTable](../formal/ZoneTable.lean) proofs apply to the table once built | ical4j, libical 4, ical.js. Their recorded cases carry the definition in the file |
@@ -132,13 +132,22 @@ leaves out or the comparison classifies as a named deviation.
 
 | Reference | Lineage | Zone data | Counts for | Excluded, as observed |
 |---|---|---|---|---|
-| ical4j 4.5.2 (JVM, BSD-3-Clause) | Own | Bundled, 2026e. The file's VTIMEZONE wins | Lengths, single overrides, PERIOD RDATE, VTIMEZONE | DTSTART in a gap (03:30 sticks on the next day). `YEARLY;BYMONTHDAY` without BYMONTH. Every RSCALE and SKIP. Its VFREEBUSY with overrides. THISANDFUTURE, which it reads as one instance |
-| ical-rs 0.7.3 (Rust, MIT or Apache-2.0) | Own | jiff's bundled data, 2026f | Lengths, single overrides, THISANDFUTURE, PERIOD RDATE | Starts in a gap, which it skips. A VTIMEZONE that does not recur without end, which it fills from IANA. BYWEEKNO without BYDAY. Negative durations, which it swaps. A dense rule with a far window, on which it ran past 20 seconds |
+| ical4j 4.5.2 (JVM, BSD-3-Clause) | Own | Bundled, 2026e. The file's VTIMEZONE wins | Lengths, single overrides, PERIOD RDATE, VTIMEZONE | DTSTART in a gap (03:30 sticks on the next day). A DURATION with days and a time part, which it counts as elapsed time. Negative lengths, which it accepts. Every RSCALE and SKIP. Its VFREEBUSY with overrides. THISANDFUTURE, which it reads as one instance |
+| ical-rs 0.7.3 (Rust, MIT or Apache-2.0) | Own | jiff's bundled data, 2026f | Lengths, single overrides, THISANDFUTURE, PERIOD RDATE | Generated starts in a gap, which it skips. A DTSTART in a gap, which it keeps without spending COUNT. A VTIMEZONE that does not recur without end, which it fills from IANA. BYWEEKNO without BYDAY. Negative durations, which it swaps. Its zone transitions come from jiff, which Occura also uses, so agreement on them is not independent |
 | ical.js 2.2.1 (JavaScript, MPL-2.0) | Own | None. VTIMEZONE only | THISANDFUTURE, single overrides, VTIMEZONE | Every length from DTEND across an offset change. Gaps and overlaps. PERIOD RDATE, which throws. RDATE without RRULE. BYWEEKNO without BYDAY |
-| libical 4.0.9 (C, LGPL-2.1 or MPL-2.0) | Own | The file's VTIMEZONE, else a directory that the task sets | Lengths, RSCALE and SKIP, VTIMEZONE | Overrides, which it does not apply. TZID on RDATE, which it ignores. A zero-length result in an overlap |
+| libical 4.0.9 (C, LGPL-2.1 or MPL-2.0) | Own | The file's VTIMEZONE, else a directory that the task sets | Lengths, RSCALE and SKIP, VTIMEZONE | Overrides, which it does not apply. TZID on RDATE, which it ignores. Exact hours into an overlap, which lose an hour. `YEARLY;BYMONTHDAY` without BYMONTH, where it takes the month from DTSTART. Negative lengths, which it accepts |
 | lib-recur 0.17.1 (JVM, Apache-2.0) | Own | The JDK's | Gregorian SKIP | SKIP with BYMONTHDAY and BYDAY together, which crashes. The second 01:30 in an overlap |
 | rrule-temporal 2.3.2 (JavaScript, MIT) | Own | Node's ICU | Rules, [as today](../docs/testing.md#zoned-javascript-comparison). RSCALE and SKIP | Starts in a gap, which it skips |
 | python-dateutil 2.9.0 | One lineage with rrule.js and the Rust `rrule` crate | | Rules only, [as today](../docs/testing.md#local-commands) | Unchanged |
+
+A later run of ical4j, ical-rs and libical for package D4 corrected their
+three rows against the trial: the entries on `YEARLY;BYMONTHDAY`, on a
+DURATION with a time part, on negative lengths, on exact hours into an
+overlap and on a DTSTART in a gap. D4 records the evidence in
+`design/comparisons/ends/` when it merges. A dense rule with a count of
+10⁹ and a far window takes ical-rs and libical from most of a minute to
+several, and exhausts the memory of ical4j, so it is in no recorded
+comparison.
 
 Rejected as references, with the observation: recurring-ical-events, `ical`
 and icalevents (dateutil below, and DTEND read as wall-clock time). khal
@@ -351,7 +360,7 @@ a daylight-saving policy, so the query's files and targets are called
 | `Spans` | The page of an overlap query. An item is (key, start, end). `more` is the cursor: the pair (start, key) of the last item | `#[non_exhaustive]`, read through accessors. For a plan and a set the key equals the start |
 | `overlapping(window, limits)` and `resume_overlapping(window, last, limits)` | On every plan type, `RecurrenceSet` and `Series` | [The contract](../docs/engine.md#occurrences-that-overlap-a-window) |
 | `Occurrences::spans`, a provided method | The spans that overlap a window after a cursor. The default treats every occurrence as of length zero | Each member searches before the window by its own bound. A provided method breaks no implementor |
-| `Series` | A plan with a length, single overrides and ranges. Implements `Occurrences` | See below |
+| `Series` | A plan compiled from a fragment, with or without a length, and its single overrides and ranges. The master may be absent. Not a cron plan, a Temporal plan or a set. Implements `Occurrences` | See below |
 | `busy(window, limits)` | Merged periods of one or many plans | Phase 4 |
 | `Zones`, a trait | From a name to a `Zone` | The reader and the host need it. The host already passes a loader function |
 
@@ -367,9 +376,11 @@ shapes of D3 and D8 are frozen:
 * Through `Occurrences`, and so as a member of a set, a series has one
   occurrence per start with the latest end. That is the rule the contract
   already has for a set.
-* Work: a series spends what its master spends, plus one unit for each
-  override it examines. Overrides are indexed by key and by new start, so a
-  query examines those in reach of the window only.
+* Work: a series spends what its master spends, plus what
+  [the profile](../docs/engine.md#a-series-and-its-overrides) charges for
+  overrides and ranges. Single overrides are indexed by key and by new
+  start, so a query examines those in reach of the window. Every query that
+  searches anything examines every range.
 
 A series has no `end_of`. `Series::unmatched(work)` lists the keys that are
 no instance of the master, within a budget. Building a series never
@@ -472,8 +483,8 @@ uid(row), line(row)                                    which event a row is
   It attaches a length as `lasting` does. A fragment with DTEND or DURATION
   takes none. The Rust signature of `open` changes, so the package that adds
   the argument also changes the call sites in both bindings.
-* The cursor of an overlap call is the pair (start, key). For a plan the two
-  are equal.
+* The cursor of an overlap call is the pair (start, key). For a plan and a
+  set the two are equal, and a pair that differs is `Invalid`.
 * A calendar is a [batch](../docs/host.md#batches) whose rows come from one
   stream, in the order of first appearance of each UID. A row that does not
   compile keeps its status, as a batch row does today. The existing batch
@@ -559,7 +570,8 @@ files. The feature gate keeps that reversible in one line.
   `CHANGELOG.md`. The issue texts name them.
 * `design/formats.toml`, `design/limits.toml`, `tests/limits.rs`,
   `mise.toml`, `design/Cargo.toml`, `fuzz/Cargo.toml`,
-  `.github/workflows/fuzz-scheduled.yml` and `CHANGELOG.md` are lists. A
+  `.github/workflows/fuzz-scheduled.yml`, `.github/workflows/ci.yml`, which
+  a gate compares with `mise.toml`, and `CHANGELOG.md` are lists. A
   package adds its own lines to them, and the later merge resolves the
   conflict. `docs/testing.md`, `docs/verification.md` and
   `docs/performance.md` get one section per package.
@@ -577,7 +589,7 @@ the earlier reasons were kept where they still hold.
 | Overrides: STATUS:CANCELLED | **In.** A cancelled instance does not occur | RFC 5545 gives CANCELLED no meaning for the set. RFC 4791 §7.10 makes it free time, and iTIP cancels an instance this way. The alternative is to list it with a status, which makes every caller filter. Libraries split: most list it, four of those tried remove it |
 | STATUS:CANCELLED on a master | **The series has no occurrences** | The same rule, applied to the whole |
 | Overrides: RANGE=THISANDFUTURE | **In, as its own package after single overrides** | Real files contain it. The text is five sentences. The outside evidence is thin: two libraries on three simple cases, and one of them is excluded near offset changes. So the hand-derived cases and the model carry it, and it is the first candidate to cut. RANGE=THISANDPRIOR is `Unsupported`: §3.2.13 says it "MUST NOT be generated" |
-| An override in another time basis than its master | **`Unsupported`, except a UTC key on a zoned master** | See the row on UTC values below. A floating override of a zoned master has no defined instant |
+| An override in another time basis than its master | **`Unsupported`, except UTC on a zoned master**: the key, and DTSTART and DTEND, which are both in UTC or both in the zone | Programs that write the key in UTC write the start in UTC too, and one faulty override fails its series. A floating override of a zoned master has no defined instant |
 | Reading VEVENT from a `.ics` file | **In, third** | This is the request. Issue 40 listed it as possible later |
 | Several VCALENDAR objects in one stream | **In** | §3.4 allows it. TZIDs are scoped to their object |
 | vCalendar 1.0 | **Refused as `Unsupported`**, by its VERSION | Another format with other rules |
@@ -610,20 +622,21 @@ phase.
 
 ### Choices the overrides profile starts from
 
-The profile author confirms or changes these with examples, and a judge
-decides, before any model or evaluator is written.
+Package O1 confirmed or changed these, and a judge decided each. The
+authority is now [the profile](../docs/rfc5545.md#overrides). The table
+keeps the starting point, and says where the profile changed it.
 
 | Question | Start from | Basis | Alternative |
 |---|---|---|---|
 | What an override does | It replaces the instance whose original start equals its RECURRENCE-ID | RFC 4791 §4.1, §9.9. RFC 5545 §3.8.5.3 says only that an instance "may be modified in an exception component" | None in practice |
-| How the key is matched | By instant for UTC and zoned values, by date for DATE, by local reading for floating | Choice. RFC 5545 §3.8.4.4 fixes the value type only | By written text, which fails for a UTC key on a zoned start |
+| How the key is matched | By instant for UTC and zoned values, by date for DATE, by local reading for floating. Changed: by instant in every basis | Choice. RFC 5545 §3.8.4.4 fixes the value type only | By written text, which fails for a UTC key on a zoned start |
 | An override with DTSTART and without DTEND or DURATION | It has the length of §3.6.1: zero, or one day for DATE | Choice, from RFC 5545 §3.6.1 read per component | It inherits the master's length. Not stated anywhere |
-| An override without DTSTART | It keeps the computed start and end | Choice. RFC 5546 §4.4.3 uses the form | `Invalid` |
+| An override without DTSTART | It keeps the computed start and end. Confirmed: it starts at its key, with its own length or else the master's. Changed under a range: it returns to the original time and takes the master's length, not the range's | Choice. RFC 5546 §4.4.3 uses the form | `Invalid` |
 | A key that is no instance of the master | The override stands as an occurrence at its own time, with that key | Choice. It agrees with RFC 4791 §4.1, which stores overrides without their master. No RFC speaks of an unmatched key | `Invalid`, which needs an unbounded check when the series is built. Drop it silently, as ical.js does |
 | How a caller learns of such a key | `Series::unmatched(work)` lists them within a budget | Choice | A check when the series is built |
-| Overrides without a master | Each is a single occurrence | RFC 4791 §4.1 | `Invalid` |
+| Overrides without a master | Each is a single occurrence | RFC 4791 §4.1 allows the form. Changed: the meaning is a Choice | `Invalid` |
 | EXDATE on an overridden instance | The override stands. EXDATE removes the generated instance only | Choice. It follows from the row on unmatched keys: after EXDATE the key is no instance. Of 25 libraries tried, 19 keep the override | The override goes with the instance, by the order of RFC 5545 §3.8.5. Then an unmatched key and an excluded key would behave differently |
-| Two overrides with one key | The higher SEQUENCE, then the later DTSTAMP | Choice. The order is borrowed from RFC 5546 §2.1.5, which is about messages and not about a stored file | `Invalid` |
+| Two overrides with one key | The higher SEQUENCE, then the later DTSTAMP. Confirmed, and completed: then the last given | Choice. The order is borrowed from RFC 5546 §2.1.5, which is about messages and not about a stored file | `Invalid` |
 | Two instances at one start after a move | Queried directly: two items with different keys, and the cursor is the pair (start, key). As a member of a set: one occurrence with the latest end | Choice, and the set rule of issue 55 | One item everywhere, which loses a meeting |
 | The shift of THISANDFUTURE | The difference of the two local readings, in days and seconds, applied to each later local reading. Exact seconds in UTC | Choice. RFC 5545 §3.8.4.4 says "the same time difference" | Exact seconds always, which moves later instances by an hour after an offset change |
 | The length under THISANDFUTURE | The override's own: exact from DTEND, nominal from DURATION | Choice. §3.8.4.4 gives the length to the override when it changes | The master's kind of length |
@@ -651,7 +664,9 @@ decides, before any model or evaluator is written.
 * No session posts on GitHub, uses another branch, force-pushes, skips or
   weakens a test, or puts personal data, model names or private notes in the
   repository.
-* At most four author sessions run at once.
+* At most eight author sessions run at once, and at most two push at the
+  same time, because a CI run has nine jobs at once and the account allows
+  20.
 * Cost is asserted in counted units: the work counter that `measure` in
   `query.rs` reads, and for the reader a count of bytes examined. No
   acceptance line depends on wall-clock time.
@@ -743,8 +758,9 @@ names the target.
 
 **D7. Prove the end of an occurrence and the search bound.**
 Scope: in UTC the end is s + 86,400 d + t; in a zone it differs from that
-by at most V; no occurrence that starts before a − N − V + 1 overlaps a
-window from a. Acceptance: no `sorry` and no new axiom, which the proof
+by at most V; an occurrence that overlaps a window from a starts at
+min(⌈a⌉, ⌊a⌋ − N − V + 1) or later. The shorter form without the minimum is
+false for a zero-length occurrence at a. Acceptance: no `sorry` and no new axiom, which the proof
 audit checks; the section of `docs/verification.md` says in words what is
 proved and what is not, the link from the theorem to the Rust code included.
 
@@ -779,7 +795,7 @@ by at most the measured growth plus 1,000 bytes, in the same commit.
 | O6 | Recorders for overrides | O3 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-series-*.jsonl`, lists |
 | O7 | Comparison | O2, O3, O5, O6 | Semantics, not the author of O2, O4 or O5 | `design/series.rs`, `design/series_recorded.rs`, `design/kit.rs`, the section of `docs/testing.md` |
 | O8 | Fuzz target and benchmark rows | O5 | Mechanical | `fuzz/fuzz_targets/series.rs`, `fuzz/seeds/series/`, `design/performance.rs`, `design/results/`, the Fuzzing section, lists |
-| O9 | Lean: the instances of a series | O1 confirmed | Semantics | `formal/Overrides.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
+| O9 | Lean: the instances of a series. Postponed by the owner, [issue 101](https://github.com/chaptersix/occura/issues/101) | O1 confirmed | Semantics | `formal/Overrides.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
 
 **O1. Write the profile for overrides.**
 Problem: RFC 5545 defines the key of an override and not its effect.
@@ -788,8 +804,8 @@ the three rules of [the series contract](#the-core-additions); the query on
 a series: items, order, the cursor, the search before the window, work; a
 table of observed product behaviour; the Result paragraph of the confirmed
 overlap contract, amended to items of (key, start, end) and a cursor pair,
-with `Invalid` for a resumed call on a plan whose two cursor values
-differ. Each rule is marked with its basis, as
+with `Invalid` for a resumed call on a plan or a set whose two cursor
+values differ. Each rule is marked with its basis, as
 `docs/rfc5545.md` does for lengths: **RFC 5545**, **RFC 4791**, **RFC 5546**
 or **Choice**, with the section. A rule from CalDAV or iTIP is not RFC 5545
 and says so. A Choice has its alternative and an example where the two
@@ -816,8 +832,8 @@ recomputes ten of them.
 Scope: `Series`, its builder, `next`, `matches`, `between`, `overlapping`,
 their resume forms, `unmatched`, the `Occurrences` implementation.
 Acceptance: a series without overrides returns what its plan returns for
-every query of the existing tests, and its work counter exceeds the plan's
-by at most a constant that the test states; an override whose original
+every query of the existing tests, and spends exactly the work its plan
+spends; an override whose original
 start is outside the window and whose new time is inside is returned, and
 the reverse is not; with n overrides of which k are in reach of the window,
 the work counter exceeds the plan's by at most k + 2 ⌈log₂ n⌉ + 2,
@@ -881,7 +897,8 @@ Acceptance: as D7.
 | Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, the reader's section of `docs/testing.md`, lists |
 | Z3 | VTIMEZONE: hand-derived cases | Z1 confirmed | Semantics, not the author of Z2 or Z4 | `design/vtimezone_cases.rs`, `design/corpus/written/zones/` |
 | Z4 | VTIMEZONE to a zone | Z1 confirmed, R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
-| Z5 | VTIMEZONE: recorded results and comparison | Z2, Z3, Z4, R7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, `design/comparisons/ical/` outside `trial/`, `design/results/ical-zones-*.jsonl`, lists |
+| Z5 | VTIMEZONE: comparison | Z2, Z3, Z4, Z7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, lists |
+| Z7 | VTIMEZONE: recorded results | Z3 merged, R7 | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-zones-*.jsonl`, lists |
 | Z6 | Host: the `zones` argument | Z4, R10, R11, R14 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
 
 **F1. Specify PERIOD-valued RDATE and UTC values on a zoned start.**
@@ -949,7 +966,7 @@ contains none of it.
 **R7. Record what three implementations return for whole files.**
 Scope and acceptance: as O6, on the files of R5 and R6. They include files
 with PERIOD-valued RDATE. Files that carry their own VTIMEZONE are recorded
-in Z5, after the cases of Z3.
+in Z7, after the cases of Z3.
 
 **R8. Compare the reader with its model and the recorded results.**
 Acceptance: as D5; the model and the reader agree on every file of the
@@ -1015,10 +1032,14 @@ in an observance spends from a budget; each limit has a test at it and one
 past it.
 
 **Z5. Compare zones built from definitions.**
-Scope: model against evaluator; the recorders of R7 run on the files of Z3
-and on the vendored definitions, for ical4j, libical and ical.js. Acceptance: as D5; for each vendored definition of an
+Scope: model against evaluator, and the results of Z7. Acceptance: as D5; for each vendored definition of an
 IANA zone, the offsets from 2000 through 2025 equal the bundled data's or
 the difference is pinned with its reason.
+
+**Z7. Record what three implementations return for zone definitions.**
+Scope: the recorders of R7 run on the files of Z3 and on the vendored
+definitions, for ical4j and ical.js, and a new recorder for libical.
+Acceptance: as O6.
 
 **Z6. Let a host caller choose where zones come from.**
 Acceptance: the three values of `zones` each have a case in `calendars`;
@@ -1036,8 +1057,9 @@ profile, model, cases, evaluator, comparison, proofs, bindings.
 
 ### Waves and the merge queue
 
-A package starts when its dependencies are merged and one of the four
-places is free. The table gives the intended grouping. Within a wave no two
+A package starts when its dependencies are merged and a place is free.
+D7 is the only Lean package approved so far. O9 is postponed and in no
+wave, and nothing depends on it. R12 starts only when the owner agrees. The table gives the intended grouping. Within a wave no two
 packages share a file other than the list files.
 
 | Wave | Runs together | Merge order |
@@ -1045,15 +1067,16 @@ packages share a file other than the list files.
 | 1 | D1, D2, D7, O1 | D1, D7, O1, D2 |
 | 2 | D3, D4, O2, O3 | D3, D4, O3, O2 |
 | 3 | D5, D6, D8, F1 | D5, D6, D8, F1 |
-| 4 | O4, O6, O9, D9 | O4, O6, O9, D9 |
+| 4 | O4, O6, D9 | O4, O6, D9 |
 | 5 | O5, D10, R1, F2 | O5, D10, R1, F2 |
 | 6 | O7, O8, F3, R2 | F3, O7, O8, R2 |
 | 7 | R3, R5, R6, R12 | R3, R5, R6, R12 |
 | 8 | R4, Z1, F4, R7 | R4, F4, R7, Z1 |
 | 9 | R8, R9, Z2, Z3 | R8, R9, Z3, Z2 |
 | 10 | R10, R13, Z4 | R10, Z4, R13 |
-| 11 | R11, R14, R16, Z5 | R11, R14, Z5, R16 |
-| 12 | Z6, R15 | Z6, R15 |
+| 11 | R11, R14, R16, Z7 | R11, R14, Z7, R16 |
+| 12 | Z5, Z6 | Z5, Z6 |
+| 13 | R15 | R15 |
 
 D2, D3, O4, F3 and R3 are the packages that change files of the existing
 engine. No two of them are in one wave. The merge queue is the head's: the
@@ -1061,7 +1084,7 @@ lead gives the order and the head merges one at a time.
 
 ### The checkpoint
 
-After wave 12 the lead writes a report on issue 40: what was built, what
+After wave 13 the lead writes a report on issue 40: what was built, what
 the audits found, the sizes and work counts, which Choices were contested,
 and any use or request that is known. `design/formats.toml` holds no waiver
 that names a package by then. The report proposes the order of phase 4. The
@@ -1090,7 +1113,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 14 | New conformance cases go in new lists, `spans` and `calendars` | A binding must fail on an unknown call in the old lists | A second file. A new `version` | Merge the lists when every binding has the calls |
 | 15 | Six named references, each for listed features only | Lineages and observed errors, see [the table](#outside-implementations) | The most popular libraries. More references of the same lineage | Edit the table and record again |
 | 16 | Licensed corpora: Apache, BSD, MIT and CC0 files are vendored with notices. LGPL and MPL files are fetched and never committed | The crate is Apache-2.0, and `design/` is not in the published crate | Vendor everything. Vendor nothing | Delete `design/corpus/vendored/` |
-| 17 | No Verus and no Kani for this work. Lean for the modules `Spans`, `Overrides` and `ContentLines` | The Verus list is the owner's. Three Kani harnesses already do not fit in memory. The reader is parsing, where fuzzing finds more | Verus on the end computation | Ask the owner to extend the list |
+| 17 | No Verus and no Kani for this work. Lean for the module `Spans`. `Overrides` is postponed by the owner, and `ContentLines` needs the owner's agreement | The Verus list is the owner's. Three Kani harnesses already do not fit in memory. The reader is parsing, where fuzzing finds more | Verus on the end computation | Ask the owner to extend the list |
 | 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Package R3 adds the resolver if needed |
 | 19 | The reassessment of issue 40 moves from after overrides to after the reader, and the owner decides on phase 4 from a report | The owner asked for the reader | Stop after overrides | The lead stops opening packages |
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
