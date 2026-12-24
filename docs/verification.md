@@ -554,6 +554,8 @@ DTSTART at second 17 of day zero. COUNT is absent or any positive signed
 32-bit value. The zone is absent or fixed at −17 seconds. All 256
 presence masks for the eight selector lists in `RRule::plain` are covered,
 including combinations the parser would reject. BYSETPOS is empty.
+The harness unwinds eight times, because `RRule::weekday_cycle` reads seven
+periods. With its first bound of four it failed on that loop.
 
 The harness supplies a plan directly, substitutes the day-zero date,
 uses the two-entry set model and records the index at `Grid::period`.
