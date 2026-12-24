@@ -576,19 +576,20 @@ copies into and out of the module.
 
 | One schedule | `next` | `matches` | `between`, 8 items | Open and close |
 |---|---:|---:|---:|---:|
-| UTC daily RRULE | 129 ns (125–139) | 95 ns (94–98) | 612 ns (575–625) | 1.4 µs |
-| New York daily RRULE | 287 ns (263–291) | 338 ns (338–345) | 1.7 µs | 9.2 µs |
-| New York weekday cron | 474 ns (458–499) | 336 ns (320–342) | 3.9 µs | 8.6 µs |
+| UTC daily RRULE | 134 ns (133–172) | 97 ns (96–105) | 613 ns (607–691) | 1.5 µs |
+| New York daily RRULE | 270 ns (253–278) | 335 ns (328–344) | 1.7 µs | 9.9 µs |
+| New York weekday cron | 490 ns (485–540) | 343 ns (342–344) | 4.1 µs | 8.5 µs |
 
 A batch of 10,000 different rows, a third of each shape, takes per row:
 
 | Call | Per row | Whole call |
 |---|---:|---:|
-| `next`, plans kept | 358 ns (351–379) | 3.6 ms |
-| `next`, opened again by each call | 1,477 ns (1,396–1,520) | 14.8 ms |
-| `due` in one day, plans kept | 399 ns (386–443) | 4.0 ms |
-| Open and close | 1,680 ns (1,644–1,733) | 16.8 ms |
-| `next` of 10,000 open schedules in a loop | 810 ns (785–846) | 8.1 ms |
+| `next`, plans kept | 379 ns (345–396) | 3.8 ms |
+| `next`, opened again by each call | 1,489 ns (1,474–1,503) | 14.9 ms |
+| `due` in one day, plans kept | 417 ns (407–440) | 4.2 ms |
+| Open and close | 1,642 ns (1,576–1,875) | 16.4 ms |
+| `next` of 10,000 open schedules in a loop | 1,092 ns (1,065–1,203) | 10.9 ms |
 
-The module has 606,671 bytes, or 212,006 after Node's `gzipSync` at level 9. An `opt-level` of
-`s` saved 5% of the latter and made these calls 1.2 to 2.3 times as slow.
+The module has 605,792 bytes, or 211,547 after Node's `gzipSync` at level 9.
+In an earlier build, an `opt-level` of `s` saved 5% of the latter and made
+these calls 1.2 to 2.3 times as slow.
