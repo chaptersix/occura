@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing can be fetched from another origin. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Occura demo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="demo/page.js"></script>
+</head>
+<body>
+<header>
+<h1>Occura</h1>
+<p>When does a schedule fire? The answers on this page are computed in your browser.</p>
+<p id="versions" role="status">Loading the module…</p>
+</header>
+<main>
+<section>
+<h2>Every 30 minutes, six times</h2>
+<p>From 01:00 in New York on 10 March 2024. At 02:00 the clock jumped to 03:00. The policies differ in what becomes of the missing hour, though several agree here.</p>
+<div id="policies" class="lists"></div>
+</section>
+<section>
+<h2>One cron line, six dialects</h2>
+<p><code>0 0 * 2 1</code> names a month and a weekday. From 1 January 2025 in UTC, POSIX fires if either is met. Others need both, and two do not read five fields.</p>
+<div id="dialects" class="lists"></div>
+</section>
+<section>
+<h2>Compare two policies</h2>
+<form id="form" autocomplete="off">
+<label>Format <select id="format"></select></label>
+<label class="wide">Text <textarea id="text" rows="3" spellcheck="false"></textarea></label>
+<label>Start of an rrule-value <input id="start" spellcheck="false" placeholder="20240310T010000"></label>
+<label>Zone, or empty for UTC <input id="zone" list="zones" spellcheck="false"></label>
+<label>List from, in UTC <input id="from" type="datetime-local" step="1" max="9999-12-31T23:59:59"></label>
+<label>First policy <select id="left"></select></label>
+<label>Second policy <select id="right"></select></label>
+</form>
+<datalist id="zones"></datalist>
+<div id="results" class="lists" role="status"></div>
+</section>
+</main>
+<footer>
+<p>Instants come from Occura. The local time beside each comes from the time zone data of your browser, which can be of another version.</p>
+</footer>
+</body>
+</html>

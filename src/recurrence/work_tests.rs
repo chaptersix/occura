@@ -277,3 +277,34 @@ fn skipped_prefixes_are_not_charged() {
         promises(rule, |w| plan.next(after, w));
     }
 }
+
+/// Issue #9. A cursor may name any period as its restart. Its page must skip
+/// from there as `resume` does from DTSTART, or it needs more work.
+#[cfg(feature = "iana")]
+#[test]
+fn a_cursor_never_needs_more_work_than_resume() {
+    let name = "America/New_York";
+    let zone = crate::recurrence::IanaZone::load(name).unwrap().as_zone();
+    for rule in [
+        "FREQ=MINUTELY;INTERVAL=30;COUNT=102",
+        "FREQ=HOURLY;BYMINUTE=0,30;COUNT=300",
+        "FREQ=DAILY;BYDAY=SA,SU,MO;COUNT=50",
+    ] {
+        let source = format!("DTSTART;TZID={name}:20240309T000000\nRRULE:{rule}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
+        let window = Instant(at("20240305T000000Z"))..Instant(at("20250101T000000Z"));
+        let limits = |work| Limits { work, items: 1 };
+        let mut page = plan.first_page(window.clone(), limits(usize::MAX)).unwrap();
+        while let Some(cursor) = page.more {
+            let last = cursor.last();
+            let cost = |query: &dyn Fn(usize) -> Result<Vec<Instant>, Error>| promises(rule, query);
+            let resumed = cost(&|w| Ok(plan.resume(window.clone(), last, limits(w))?.items));
+            let paged = cost(&|w| Ok(plan.next_page(window.clone(), &cursor, limits(w))?.items));
+            assert!(paged <= resumed, "{rule} {last:?}: {paged} {resumed}");
+            page = plan
+                .next_page(window.clone(), &cursor, limits(usize::MAX))
+                .unwrap();
+        }
+    }
+}
