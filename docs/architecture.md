@@ -120,6 +120,9 @@ engine, which selects the format by name and reports flat status codes. See
 [the host API](host.md). It changes no semantics: a format's parser, default
 policy and errors are those described above.
 
+No crate keeps an index of next times. [Keeping a stored index](stored-index.md)
+says how a host can.
+
 ## Not yet shared
 
 * **Business adjustments.** Holiday calendars and business-day shifts would

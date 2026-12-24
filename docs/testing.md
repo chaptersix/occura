@@ -33,7 +33,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
 | `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
 | `mise run verify` | All of the above, which is what CI runs |
-| `mise run host` | The tests of [the host API](host.md) crate |
+| `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
@@ -155,6 +155,16 @@ kept and streamed. They repeat each batch in random ranges with small limits
 and compare the parts with the whole. Unit tests in
 [tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
 a chunk.
+
+[stored_index.rs](../design/stored_index.rs) simulates [a stored index of next
+times](stored-index.md). It applies generated clock steps, fires, skips, edits
+and version changes to generated schedules, and compares the stored values with
+a full recompute after each. The expected cursors come from a separate log. The
+zone data changes between two synthetic snapshots, which the host API cannot
+take, so that part uses the core API and recomputes in a loop. With the bundled
+data the test instead spoils the rows, and batch calls that stop early repair
+them. Tests by hand cover late fires and what a new snapshot moves.
+`mise run host` also runs [the example](../host/examples/stored_index.rs).
 
 ### Conformance cases
 
