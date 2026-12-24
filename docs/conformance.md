@@ -73,4 +73,5 @@ complete iCalendar compliance. Unsupported items include VCALENDAR and
 VTIMEZONE components, PERIOD-valued RDATE, mixed time bases, leap seconds,
 quoted parameters other than TZID, year zero and subdaily DATE rules. The engine evaluates
 start instants only. Recurrence overrides, event duration and scheduling
-actions are outside this fragment.
+actions are outside this fragment. The [profile for event ends](rfc5545.md#event-ends-and-durations)
+and the overlap query is written and not implemented.
