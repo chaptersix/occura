@@ -162,11 +162,11 @@ with the reasoning for each: every example of the profile, gaps and overlaps
 from half an hour to 40 hours under every policy, each basis, reading faults and
 their order, limits, cursors, sets and error policies.
 [durations.rs](../design/durations.rs) runs it through the model and checks
-properties: the two ways agree, pages join, the fault of a query does not depend on
-the page size, adjacent windows join, an empty window
-has nothing, each end reads the wanted label, DTEND equals DURATION where the
-profile says so, and a set merges by start. It also compares 100,000 ends
-around real changes with jiff's calendar arithmetic.
+properties: the two ways agree, pages of any size join to the same items or the same
+fault, adjacent windows join, an empty window has nothing, each end reads the
+wanted label, DTEND equals DURATION where the profile says so, and a set merges by
+start. It also compares 100,000 ends around real changes with jiff's calendar
+arithmetic.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test durations
