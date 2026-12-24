@@ -292,12 +292,18 @@ class Parts(unittest.TestCase):
         whole = self.cpu(lambda: batch.due(0, 400 * DAY, 2_000))
         some = self.cpu(lambda: batch.due(0, 400 * DAY, 2_000, max_pairs=2_000))
         self.assertLess(some, whole / 4)
-        # No row is evaluated twice in one call, however many pairs it has.
-        text = [f"* * * {i + 1}-12 *" for i in range(6)]
-        batch = occura.Rows("cron-vixie", text).open()
-        together = self.cpu(lambda: batch.due(0, 400 * DAY, 40_000))
-        alone = lambda: [batch.due(0, 400 * DAY, 40_000, rows=range(i, i + 1)) for i in range(6)]
-        self.assertLess(together, self.cpu(alone) * 1.5)
+        # No row is evaluated twice in one call. The host writes at most
+        # 4 * 65,537 pairs at a time, which four of the dense rows fill, so the
+        # costly row with its 67 pairs has to wait for the next time.
+        start = "DTSTART:20270813T000000Z\nRRULE:FREQ=MINUTELY"
+        costly = start + ";BYDAY=FR;BYMONTHDAY=13;BYHOUR=0;BYMINUTE=0"
+        batch = occura.Rows("rrule-fragment", [start] * 4 + [costly]).open()
+        window = (AFTER, AFTER + 40 * 365 * DAY, 65_536)
+        together, alone = (
+            self.cpu(lambda: batch.due(*window, effort=2**32 - 1, rows=rows))
+            for rows in (range(5), range(4, 5))
+        )
+        self.assertLess(together, alone * 1.5)
 
     def test_call_effort(self):
         rows = occura.Rows("cron-vixie", ["* * * * *"] * 5)
@@ -548,6 +554,15 @@ class Lock(unittest.TestCase):
                 signal.setitimer(signal.ITIMER_REAL, 0.05)
                 with self.assertRaises(Stop):
                     rows.next(AFTER, threads=threads)
+                self.assertLess(time.perf_counter() - begin, 5)
+            # One block of rows that all use up their effort, which takes more
+            # than a minute. The host gets 4 of them at a time.
+            batch = occura.Rows("cron-vixie", ["* * * * *", "*/1 * * * *"] * 8_000).open()
+            for threads in (1, 2):
+                begin = time.perf_counter()
+                signal.setitimer(signal.ITIMER_REAL, 0.05)
+                with self.assertRaises(Stop):
+                    batch.due(0, 40 * DAY, 60_000, threads=threads)
                 self.assertLess(time.perf_counter() - begin, 5)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)

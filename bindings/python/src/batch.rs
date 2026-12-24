@@ -4,14 +4,20 @@ use occura_host::{After, Effort, Pairs, Status, NO_ROW};
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyRange, PyString};
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
-/// The most rows of one call to the host. Between two such calls the thread
-/// looks for signals, so that Ctrl-C works.
+/// The most rows of one call to the host. Between two such calls the calling
+/// thread looks for signals, so that Ctrl-C works.
 const BLOCK: usize = 16_384;
+
+/// How long a call evaluates before it looks for signals again. To look, it
+/// takes the interpreter lock, for which it can have to wait.
+const SIGNALS: Duration = Duration::from_millis(50);
 
 /// One more than the host accepts for `max_items`. It refuses every greater
 /// number in the same way, and would need room for as many pairs.
@@ -261,25 +267,27 @@ impl Extent {
 
 /// Pass every block to `work` without the interpreter lock, on the calling
 /// thread and up to `threads - 1` others. All of them end before this returns.
-/// A pending signal ends the call after the blocks that are in work, and so
-/// does a block for which `work` returns false.
+/// After a block for which `work` returns false, no other is taken. A pending
+/// signal also ends the blocks in work, whose results are then dropped: `work`
+/// gets a function that says whether to go on.
 fn divide<T: Send>(
     py: Python<'_>,
     threads: usize,
     blocks: impl Iterator<Item = T> + Send,
-    work: impl Fn(T) -> bool + Sync,
+    work: impl Fn(T, &dyn Fn() -> bool) -> bool + Sync,
 ) -> PyResult<()> {
     py.detach(|| {
         let blocks = Mutex::new(blocks);
         let stop = AtomicBool::new(false);
+        let signal = AtomicBool::new(false);
         let take = || {
-            if stop.load(Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) || signal.load(Ordering::Relaxed) {
                 return None;
             }
             blocks.lock().unwrap_or_else(PoisonError::into_inner).next()
         };
-        let work = |block| {
-            if !work(block) {
+        let work = |block, go: &dyn Fn() -> bool| {
+            if !work(block, go) {
                 stop.store(true, Ordering::Relaxed);
             }
         };
@@ -287,7 +295,7 @@ fn divide<T: Send>(
             for _ in 1..threads {
                 let run = || {
                     while let Some(block) = take() {
-                        work(block);
+                        work(block, &|| !signal.load(Ordering::Relaxed));
                     }
                 };
                 // Fewer threads give the same results.
@@ -295,15 +303,22 @@ fn divide<T: Send>(
                     break;
                 }
             }
-            while let Some(block) = take() {
-                work(block);
-                let signals = Python::attach(|py| py.check_signals());
-                if signals.is_err() {
-                    stop.store(true, Ordering::Relaxed);
-                    return signals;
+            let (looked, error) = (Cell::new(Instant::now()), RefCell::new(None));
+            let go = || {
+                if looked.get().elapsed() >= SIGNALS {
+                    if let Err(raised) = Python::attach(|py| py.check_signals()) {
+                        signal.store(true, Ordering::Relaxed);
+                        error.replace(Some(raised));
+                    }
+                    looked.set(Instant::now());
                 }
+                !signal.load(Ordering::Relaxed)
+            };
+            while let Some(block) = take() {
+                work(block, &go);
+                go();
             }
-            Ok(())
+            error.take().map_or(Ok(()), Err)
         })
     })
 }
@@ -338,7 +353,7 @@ fn next(
         py,
         extent.threads,
         blocks,
-        |(i, ((status, reason), unix))| {
+        |(i, ((status, reason), unix)), _| {
             // The last block of `status` can be shorter than that of the others.
             let len = status.len();
             let after = match &after {
@@ -504,13 +519,15 @@ struct Query {
 }
 
 /// Evaluate a block up to the first row that does not fit into `left` pairs.
-/// No row is evaluated twice, and none after that one.
+/// No row is evaluated twice, and none after that one. The result is not
+/// complete if `go` returned false.
 fn due_block(
     source: Source<'_>,
     rows: Range<usize>,
     query: &Query,
     left: usize,
     out: occura_host::Due<'_>,
+    go: &dyn Fn() -> bool,
 ) -> PyResult<Found> {
     let mut found = Found::default();
     let most = query.max_items as usize;
@@ -519,7 +536,7 @@ fn due_block(
     let len = len.min(PAIRS).min(left.max(most));
     let (mut row, mut unix) = (filled(0, len, "row")?, filled(0, len, "unix")?);
     let mut from = rows.start;
-    while from < rows.end {
+    while from < rows.end && go() {
         let left = left - found.row.len();
         let rest = rows.end - from;
         let (n, room) = if left < most {
@@ -589,7 +606,7 @@ fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> Py
         py,
         extent.threads,
         blocks,
-        |(i, (((status, reason), more), found))| {
+        |(i, (((status, reason), more), found)), go| {
             // Blocks are taken in order. So if those before this one have too
             // many pairs, the row that does not fit is in one of them.
             let before = pairs[..i].iter().map(|n| n.load(Ordering::Relaxed)).sum();
@@ -602,7 +619,7 @@ fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> Py
                 reason: &mut reason[..len],
                 more: &mut more[..len],
             };
-            *found = due_block(source, extent.block(i, len), query, left, out);
+            *found = due_block(source, extent.block(i, len), query, left, out, go);
             // An error ends the call, and leaves memory for the MemoryError.
             found.as_ref().is_ok_and(|found| {
                 pairs[i].store(found.row.len(), Ordering::Relaxed);

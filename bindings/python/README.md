@@ -79,7 +79,8 @@ Use `Rows` for one call and `Batch` for several. `Batch` needs more memory. No
 schedule can fail a call. A row has its codes in `status` and `reason`, and
 `STATUS_NAMES` has the names. `after` is one instant, a buffer of int64 or an
 iterable of instants. `group` is a buffer of int64 or an iterable of int with
-the group of each row, from 0 and below `groups`. Of equal instants the lower
+the group of each row, from 0 and below `groups`. Unlike `after`, it can also be
+an array of int8 or uint8. Of equal instants the lower
 row wins. `earliest` and `least` leave out rows that failed: read their
 statuses.
 
@@ -97,20 +98,19 @@ have the status 12, `not-attempted`.
 `rows` is a `range` of the rows to ask, and all of them by default. The results,
 and `after` and `group` if they are columns, have one entry for each of its
 rows. `row` and `resume` count from the first row of the batch. Pass `best` to
-the next call to go on with it, and each row only once. The parts together equal
-one call without a limit:
+the next call to go on with it, and each row only once. The results have an entry
+for every row asked, attempted or not, so ask a part of a large batch at a time.
+The parts together equal one call without a limit:
 
 ```python
 >>> best, first = None, 0
->>> while first is not None:
+>>> while first < len(rows):
+...     asked = range(first, min(first + 10_000, len(rows)))
 ...     part = rows.earliest(
-...         1_798_761_600,
-...         2,
-...         best=best,
-...         call_effort=200_000,
-...         rows=range(first, len(rows)),
+...         1_798_761_600, 2, best=best, call_effort=200_000, rows=asked
 ...     )
-...     best, first = part.best, part.resume
+...     best = part.best
+...     first = asked.stop if part.resume is None else part.resume
 >>> best.row.tolist(), best.unix.tolist()
 ([0, 1], [1798794000, 1799053200])
 
@@ -150,7 +150,8 @@ evaluates, and so does `rows.open()`. It holds the lock while it reads the
 columns of the rows that it attempts and copies the results. `threads` splits the rows over that many
 threads, at most one for each processor. It never changes a result.
 `rows.open()` uses one thread. Ctrl-C ends the other batch calls after the
-rows in work, at most 16,384 for each thread, but not `rows.open()`. A single call
+rows in work, at most 16,384 for each thread, and fewer for `due` with a
+`max_items` over 16. It does not end `rows.open()`. A single call
 releases the lock only if its `effort` is over the default, and it does not look
 for signals.
 
