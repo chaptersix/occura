@@ -1,0 +1,21 @@
+name: Newest Rust
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      # mise.toml pins Rust. This shows what the newest stable breaks.
+      - run: mise run newest-rust
