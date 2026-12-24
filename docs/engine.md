@@ -652,8 +652,9 @@ It never examines more than all of them. (Choice) The alternative is an index of
 intervals, which is allowed and costs less.
 
 No instance of the master is read for two ranges, because the intervals of m are
-disjoint. A series with a cancelled master answers without work. If `work` runs out
-the call returns `BudgetExceeded` without a partial answer.
+disjoint. A series with a cancelled master answers every query but
+[`unmatched`](#keys-that-name-no-instance) without work. If `work` runs out the call
+returns `BudgetExceeded` without a partial answer.
 
 ### Errors on a series
 
@@ -664,10 +665,11 @@ the master can fail a query. (Choice, from
 
 Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
-that is returned, or the end of the domain. For `matches` at t the window is t to
-t + 1 second. A rejected label counts as no start when T is determined. The query
-fails when `between` on the master, without an item limit, fails over one of these
-intervals:
+that is returned, or the end of the domain. For a series that is a member of a set, T
+is the point where the set stops. For `matches` at t the window is t to t + 1 second,
+or to the end of the domain at the last supported second. A rejected label counts as
+no start when T is determined. The query fails when `between` on the master, without
+an item limit, fails over one of these intervals:
 
 * before the first range, from the bound above through s,
 * for a range, from the bound above through s − D(g) + W.
@@ -709,6 +711,20 @@ The window March 20 from 17:00Z to 20:00Z has one item, 18:00Z to 18:30Z, from t
 instance March 20 06:30Z. With COUNT=20 the same query fails with `MissingTime`,
 because the count passes March 10.
 
+**In a set.** That T is the point where the set stops is a Choice. Daily at 02:30 in
+New York from March 8, 2024, gap Error, with the range March 9 → 14:00–14:30, is in a
+set with `DTSTART:20240309T200000Z`. A page of one item from March 9 18:00Z to March
+12 00:00Z fails with `MissingTime`. The set stops at its lookahead, 20:00Z. The next
+item of the series after that is March 11 18:00Z, so the interval of the range runs
+through March 11 07:30Z and meets the missing 02:30 of March 10. The alternative ends
+the search of the member where the set stops. It returns the item of March 9 19:00Z
+with `more`.
+
+**The last supported second.** `DTSTART:99991231T235958Z` with an override that moves
+23:59:58Z to `99991231T235959Z`: `matches` at 23:59:59Z is true, and at 23:59:58Z
+false. (Choice) The alternative is `Invalid`, because t + 1 second is not a supported
+instant.
+
 ### Keys that name no instance
 
 `unmatched(work)` returns the keys that are not instances of the master, in
@@ -719,8 +735,16 @@ is returned.
 
 There is no page: a series has at most 65,536 overrides. Each key costs one unit
 and at most what `matches` on the master costs there. The query fails when one of
-these `matches` fails, and returns `BudgetExceeded` without a partial list. The
-alternative is a page with a cursor, for a list that already fits in one page.
+these `matches` fails, with the fault of the least such key, and returns
+`BudgetExceeded` without a partial list. The alternative is a page with a cursor, for
+a list that already fits in one page.
+
+That the least key gives the fault is a Choice. In New York under gap and overlap
+Error, take `DTSTART;TZID=America/New_York:20240309T013000` with
+`FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30` and cancelled overrides with the keys
+`20240310T070000Z` and `20241103T060000Z`. The first key meets the missing 02:30 and
+the second the repeated 01:30, so the answer is `MissingTime` and not `RepeatedTime`.
+It is the same with a cancelled master. The alternative leaves the fault unspecified.
 
 In the June series with a cancelled override for June 4 12:00, an EXDATE for June 5
 12:00 with an override for it, and an override for June 10 12:00, the answer is
