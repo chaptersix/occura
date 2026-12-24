@@ -594,8 +594,9 @@ begins at 07:30:00Z and is `MissingTime`.
 
 Queries for starts use the same search with N = 0. The query has three sources.
 
-* **The master before the first range.** Its starts from lower(N) up to b, without
-  those that are the key of an override.
+* **The master before the first range.** Its starts from lower(N) up to b, or up to the
+  key of the first range if that is earlier, without those that are the key of an
+  override.
 * **Each range g that is not cancelled**, over the instances m after its key and
   before the key of the next range, cancelled or not. The start of the item is
   within W of m + D(g). W is 0 for a UTC series or a range without a shift, and
@@ -675,7 +676,8 @@ an item limit, fails over one of these intervals:
 * for a range, from the bound above through s − D(g) + W.
 
 The interval of a range begins after its key and ends before the key of the next
-range, cancelled or not, if these are tighter. (Choice) Take New York under gap
+range, cancelled or not, if these are tighter. The interval before the first range ends
+before the key of that range. The key of a range is in no interval. (Choice) Take New York under gap
 Error, with `DTSTART;TZID=America/New_York:20240309T001000` and
 `FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift
 of 300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after
@@ -683,6 +685,11 @@ March 10 05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative do
 not stop at the next key. The interval would run through 06:50Z and meet the missing
 02:10, whose first projection is 06:10Z, and the query would fail with `MissingTime`
 for a label that the cancelled range covers.
+
+For the interval before the first range, take a daily event at 02:30 in New York from
+March 7, 2024, gap Error, with a cancelled range at March 9 02:30. The window March 8
+00:00Z to March 12 00:00Z has one item, March 8 07:30Z, without `more`. The alternative
+searches the master up to b and fails with `MissingTime` for March 10.
 
 Here s is the start of the first item of that source at or after T that intersects
 the window. If there is none, the interval ends where the search of the source ends.
@@ -706,6 +713,18 @@ what the policy Skip is for.
 
 The master before the first range is not searched in this window, because the
 instances of that source end before March 9 07:30Z.
+
+The item of an override, that of a range included, belongs to the overrides. It ends
+the search of no other source. (Choice, from [the rule for the members of a
+set](#search-and-work)) A query can therefore fail although its answer is such an item.
+In the example, `next` after March 8 07:30Z fails with `MissingTime`: the answer would be
+March 9 19:00Z, but the first instance under the range at or after it is that of March
+11, and the interval through March 11 07:30Z holds the missing label of March 10.
+`matches` at March 9 19:00Z is true, and the overlap window from 19:00Z to 19:01Z on
+March 9 returns the item, because the searches of the range end at March 9 08:30:01Z and
+08:31:00Z. Under gap Skip the same `next` is March 9 19:00Z. The alternative ends every
+interval at T − D(g) + W. It would return March 9 19:00Z here, and would give a series
+another rule than a set.
 
 The window March 20 from 17:00Z to 20:00Z has one item, 18:00Z to 18:30Z, from the
 instance March 20 06:30Z. With COUNT=20 the same query fails with `MissingTime`,
