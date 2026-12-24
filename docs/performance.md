@@ -518,26 +518,24 @@ of the files the least of its 15 values:
 | New York | Row | Before | After |
 |---|---|---:|---:|
 | Minutely, `between` | `between_ny_minutely` | 234 µs | 0.54 µs |
-| The same at the spring change | `between_ny_minutely_spring` | 251 µs | 12.2 µs |
-| The same with BYDAY | `between_ny_minutely_byday` | 405 µs | 0.84 µs |
+| The same at the spring change | `between_ny_minutely_spring` | 249 µs | 12.1 µs |
+| The same with BYDAY | `between_ny_minutely_byday` | 404 µs | 0.85 µs |
 | Hourly, `between` | `between_ny_hourly` | 4.18 µs | 0.54 µs |
 | Minutely, `resume` | `resume_ny_minutely` | 233 µs | 0.62 µs |
 | Minutely, `matches` | `matches_ny_minutely` | 232 µs | 0.32 µs |
-| Minutely with BYDAY, `next` | `next_ny_minutely_byday` | 406 µs | 0.64 µs |
-| The same at the spring change | `next_ny_minutely_byday_spring` | 529 µs | 11.1 µs |
-| The same with days to the next hit | `next_ny_minutely_byday_far` | 899 µs | 741 µs |
-| Counted with EXDATE, `next` | `count_ny_minutely_exdate_next` | 234 µs | 0.49 µs |
-| Counted with EXDATE, `between` | `count_ny_minutely_exdate_between` | 234 µs | 1.16 µs |
+| Minutely with BYDAY, `next` | `next_ny_minutely_byday` | 404 µs | 0.64 µs |
+| The same at the spring change | `next_ny_minutely_byday_spring` | 526 µs | 11.2 µs |
+| The same with days to the next hit | `next_ny_minutely_byday_far` | 896 µs | 749 µs |
+| Counted with EXDATE, `next` | `count_ny_minutely_exdate_next` | 231 µs | 0.49 µs |
+| Counted with EXDATE, `between` | `count_ny_minutely_exdate_between` | 235 µs | 1.16 µs |
 
 Near a change the scan still walks the hour on either side of it. `next` with
 BYDAY rejects every minute until the next listed day. To skip whole days needs
 a separate design.
 
-Of the other rows, `between_8` went from 237 to 251 ns and `resume_8` from 237
-to 252 ns, both UTC rules that do not use the seek. `cron_parse_vixie`, whose
-code did not change, went from 241 to 255 ns. The rest are within about 3%.
-The first two are likely the placement of code: the scan they run compiles to
-the same size as before, and without the new path they return to about 240 ns.
+The other rows are within 3%, except `resume_8`, `direct_one` and `abi_one`. For
+these the binary before had a single faster run, at 228, 63 and 64 ns. The
+middle of its 15 medians is 276, 75 and 75 ns, against 247, 76 and 77 ns after.
 
 ## Batches
 
@@ -572,13 +570,13 @@ most two items per row.
 
 | Mix | Open | `next`, kept | `next`, streamed | `due`, kept | `due`, streamed |
 |---|---:|---:|---:|---:|---:|
-| `distinct` | 1.22 s | 0.18 s | 1.15 s | 0.36 s | 1.28 s |
-| `change` | 1.23 s | 0.25 s | 1.21–1.24 s | 1.81 s | 2.84 s |
-| `zones` | 1.27 s | 0.18 s | 1.14–1.15 s | 0.33 s | 1.31 s |
-| `repeated` | 0.67 s | 0.07 s | 0.46–0.49 s | 0.14 s | 0.58 s |
-| `calendar` | 3.04 s | 4.01 s | 6.59–6.75 s | 2.02 s | 4.61 s |
-| `costly` | 1.19 s | 1.15 s | 18.0–18.4 s | 0.72 s | 12.5 s |
-| `minutely`, 10,000 rows | 0.01 s | 1.01 s | 1.02–1.04 s | 1.01 s | 1.05 s |
+| `distinct` | 1.16 s | 0.18 s | 1.04–1.07 s | 0.35 s | 1.25 s |
+| `change` | 1.13 s | 0.24 s | 1.16–1.17 s | 1.74 s | 2.80 s |
+| `zones` | 1.14 s | 0.17 s | 1.04–1.07 s | 0.32 s | 1.23 s |
+| `repeated` | 0.65 s | 0.06 s | 0.45 s | 0.13 s | 0.55 s |
+| `calendar` | 2.68 s | 3.78 s | 6.28–6.47 s | 1.96 s | 4.41 s |
+| `costly` | 1.17 s | 1.03 s | 17.4–17.5 s | 0.63 s | 12.2 s |
+| `minutely`, 10,000 rows | 0.01 s | 0.98 s | 0.98 s | 1.01 s | 1.01 s |
 
 `due` before and after [the seek for windows](#windows-of-sub-daily-rules), on
 this machine and with [equal
@@ -586,13 +584,13 @@ checksums](../design/results/window-seek-batch-base.csv):
 
 | Mix | Kept, before | After | Streamed, before | After |
 |---|---:|---:|---:|---:|
-| `distinct` | 61.1 s | 0.36 s | 63.0 s | 1.28 s |
-| `change` | 68.3 s | 1.81 s | 70.5 s | 2.84 s |
-| `zones` | 46.1 s | 0.33 s | 47.1 s | 1.31 s |
-| `repeated` | 0.20 s | 0.14 s | 15.6 s | 0.58 s |
-| `calendar` | 1.95 s | 2.02 s | 4.42 s | 4.61 s |
-| `costly` | 0.78 s | 0.72 s | 14.4 s | 12.5 s |
-| `minutely` | 5.20 s | 1.01 s | 5.19 s | 1.05 s |
+| `distinct` | 61.1 s | 0.35 s | 63.0 s | 1.25 s |
+| `change` | 68.3 s | 1.74 s | 70.5 s | 2.80 s |
+| `zones` | 46.1 s | 0.32 s | 47.1 s | 1.23 s |
+| `repeated` | 0.20 s | 0.13 s | 15.6 s | 0.55 s |
+| `calendar` | 1.95 s | 1.96 s | 4.42 s | 4.41 s |
+| `costly` | 0.78 s | 0.63 s | 14.4 s | 12.2 s |
+| `minutely` | 5.20 s | 1.01 s | 5.19 s | 1.01 s |
 
 | Mix | Growth of peak memory, kept | Streamed |
 |---|---:|---:|
@@ -605,26 +603,26 @@ Growth is over the resident size with every input and output slice in place.
 
 * **Compiling.** A batch keeps plans, so no call compiles. Compiling and
   dropping a parsed fragment took 0.11 µs per row for `distinct` and up to
-  0.21 µs for `costly`. Opening, which also parses, takes 1.2 to 3.0 µs.
+  0.20 µs for `costly`. Opening, which also parses, takes 1.1 to 2.7 µs.
   A streamed call pays for opening every time. Opening each row alone and
-  asking once, over 100,000 rows of `distinct`, took 4.0 µs per row, as each
+  asking once, over 100,000 rows of `distinct`, took 3.8 µs per row, as each
   handle also loads its own zone.
-* **Shared zones.** A loop over 100,000 separately opened handles took 0.47 µs
+* **Shared zones.** A loop over 100,000 separately opened handles took 0.45 µs
   per row against 0.18 µs in the kept batch. Sizes and layouts differ as well,
   so this is not the cost of a zone alone.
 * **Repeated rows.** Sharing pays most for costly shapes. A kept batch answers
-  the 86,400 distinct rows of `costly` once, at about 13 µs each. Streaming
-  rarely finds equal rows within a chunk there and is about sixteen
-  times slower. With plain rules it is `open` that sharing saves.
-* **`earliest` and `least`.** Mostly within the noise of `next`: 0.18 to
-  0.25 s for the three plain mixes.
+  the 86,400 distinct rows of `costly` once, at about 12 µs each. Streaming
+  rarely finds equal rows within a chunk there and is about
+  seventeen times slower. With plain rules it is `open` that sharing saves.
+* **`earliest` and `least`.** Mostly within the noise of `next`: 0.17 to
+  0.24 s for the three plain mixes.
 * **General scan.** `next` takes about 100 µs for a minutely rule with BYDAY an
   hour before the change, a Sunday, against 0.2 µs for the plain shapes. It
   took about 520 µs before the seek for windows. What is left is the walk to
   the next listed day.
 * **Windows.** `due` for the 250,000 minutely rows of `distinct` took most of
   its 61 s, about 240 µs a row to return two items. The whole mix now takes
-  0.36 µs a row. At the change it takes 1.8 µs a row, as the scan walks the
+  0.35 µs a row. At the change it takes 1.7 µs a row, as the scan walks the
   hour on either side.
 
 ## WebAssembly in Node
