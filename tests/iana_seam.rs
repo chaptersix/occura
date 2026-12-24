@@ -143,18 +143,18 @@ fn explicit_dates_in_the_hour() {
             };
             let window = at(FROM)..at("20231030T120000Z");
             let plan = compile("DTSTART;ZONE:20231028T233000\nRRULE:FREQ=DAILY;COUNT=2");
-            let page = plan.window(window.clone()).unwrap();
+            let page = plan.between(window.clone(), Limits::default()).unwrap();
             assert_eq!(page.items, daily(29..=30), "{name} {policy:?}");
 
             let plan = compile("DTSTART;ZONE:20231027T233000\nRDATE;ZONE:20231028T233000");
-            let page = plan.window(window.clone()).unwrap();
+            let page = plan.between(window.clone(), Limits::default()).unwrap();
             assert_eq!(page.items, daily(28..=29), "{name} {policy:?}");
 
             let plan = compile(
                 "DTSTART;ZONE:20231027T233000\nRRULE:FREQ=DAILY;COUNT=3\n\
                  EXDATE;ZONE:20231028T233000",
             );
-            let page = plan.window(window).unwrap();
+            let page = plan.between(window, Limits::default()).unwrap();
             assert_eq!(
                 page.items,
                 [daily(28..=28), daily(30..=30)].concat(),

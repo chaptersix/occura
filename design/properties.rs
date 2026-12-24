@@ -89,7 +89,7 @@ fn civil_projection_across_leap_day() {
             .collect();
         let page = p
             .between(
-                "20240225T000000Z".parse().unwrap().."20240305T000000Z".parse().unwrap(),
+                "20240225T000000Z".parse::<Instant>().unwrap().."20240305T000000Z".parse().unwrap(),
                 Limits::default(),
             )
             .unwrap();
@@ -711,7 +711,7 @@ proptest! {
             let s = Schedule::parse(&format!("DTSTART:20240101T040506Z\nRRULE:{text}")).unwrap();
             assert_eq!(s.rule().unwrap().source(), text);
             let plan = s.compile().unwrap();
-            plan.between("20240101T000000Z".parse().unwrap().."20300101T000000Z".parse().unwrap(), Limits::default()).unwrap().items
+            plan.between("20240101T000000Z".parse::<Instant>().unwrap().."20300101T000000Z".parse().unwrap(), Limits::default()).unwrap().items
         };
         let expected = evaluate(&fields.join(";"));
         prop_assert_eq!(expected.len(),3);

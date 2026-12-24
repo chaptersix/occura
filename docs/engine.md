@@ -813,23 +813,24 @@ The items, in order:
 
 Use `Schedule::from_rule` with an `Instant::utc` anchor or
 `Schedule::from_local` with a `LocalDateTime`, unquoted zone ID and
-validated RRULE. For UTC, call methods directly on the schedule. For
+validated RRULE. Compile a UTC schedule with `schedule.compile()`. For
 local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
-`Profile::LiteralClockV1` and optionally chain `with_gap` and
-`with_overlap`, or `with_sub_daily` for elapsed time. These names version
-the resolution defaults only.
+`Profile::LiteralClockV1`, optionally chain `with_gap` and
+`with_overlap`, or `with_sub_daily` for elapsed time, and compile with
+`context.compile(&schedule)`. The profile names version the resolution
+defaults only.
 The context exposes the zone snapshot, base profile, explicit overrides
 and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another
 zone leaves the scheduling zone unchanged.
 
-One-shot calls compile first, which copies the schedule and zone. For repeated calls reuse `schedule.compile()`
-or `context.compile(&schedule)`. The methods `next_after`,
-`next_at_or_after`, `contains` and `window` use 100,000 work units and
-a page size of 100. The compiled plan's corresponding `_with` methods
-accept an explicit work budget or page limits. Resume a window with
-`resume_window`, the unchanged range, the returned cursor and limits.
-Defaults may return BudgetExceeded, including for dense zoned rules.
+Compiling copies the schedule and zone, so keep the plan for repeated
+queries. `next` is strict and `next_at_or_after` is inclusive. Both, and
+`matches`, take a work budget. `between` takes a half-open window and
+`Limits`. Resume a window with `resume`, the unchanged window, the returned
+cursor and limits. The values of `Limits::default()` use 100,000 work units and
+a page size of 100. They may return BudgetExceeded, including for dense
+zoned rules.
 
 ### Fractional boundaries
 
@@ -842,7 +843,7 @@ No operation reads the host clock.
 For whole-second occurrence k and precise boundary t, strict next requires
 k ≥ floor(t) + 1 and inclusive next requires k ≥ ceil(t). Apply ceil to
 both ends of a half-open range after checking original order. This also
-works before 1970. A fractional point cannot match, so contains returns
+works before 1970. A fractional point cannot match, so `matches` returns
 false without visiting candidates. An end within the final second can
 include that second without constructing an out-of-domain Instant.
 

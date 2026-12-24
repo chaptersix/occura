@@ -1,6 +1,6 @@
 use super::{
-    Basis, Error, Gap, IntoQueryTime, LocalDateTime, Next, Overlap, Page, Plan, Policy, RRule,
-    Reason, Schedule, SubDaily, Zone, LITERAL_CLOCK, PRE_TRANSITION,
+    Basis, Error, Gap, LocalDateTime, Overlap, Plan, Policy, RRule, Reason, Schedule, SubDaily,
+    Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use core::ops::Range;
 
@@ -29,13 +29,15 @@ impl Profile {
 /// # #[cfg(feature="iana")]
 /// # {
 /// use occura::recurrence::{Context, Gap, IanaZone, Instant, LocalDateTime,
-///                          Next, Profile, RRule, Schedule};
+///                          Limits, Next, Profile, RRule, Schedule};
 /// let ny = IanaZone::load("America/New_York")?;
 /// let context = Context::new(ny.as_zone(), Profile::Rfc5545V1).with_gap(Gap::Skip);
 /// let start = LocalDateTime::new(2025, 3, 8, 2, 30, 0)?;
 /// let schedule = Schedule::from_local(start, context.zone().name(), RRule::parse("FREQ=DAILY")?)?;
 /// let after = Instant::utc(2025, 3, 8, 7, 30, 0)?;
-/// assert_eq!(context.next_after(&schedule, after)?, Next::At(Instant::utc(2025, 3, 10, 6, 30, 0)?));
+/// let plan = context.compile(&schedule)?;
+/// let next = plan.next(after, Limits::default().work)?;
+/// assert_eq!(next, Next::At(Instant::utc(2025, 3, 10, 6, 30, 0)?));
 /// # }
 /// # Ok::<(), occura::recurrence::Error>(())
 /// ```
@@ -94,30 +96,10 @@ impl Context {
         self.sub_daily = sub_daily;
         self
     }
-    /// Compile a plan with its own copy of the schedule and zone. The query
-    /// methods below compile on every call, so keep the plan to repeat them.
+    /// Compile a plan with its own copy of the schedule and zone. Keep the
+    /// plan to query it again.
     pub fn compile(&self, schedule: &Schedule) -> Result<Plan, Error> {
         schedule.compile_in(self.zone.clone(), self.policy())
-    }
-    pub fn next_after(&self, schedule: &Schedule, t: impl IntoQueryTime) -> Result<Next, Error> {
-        self.compile(schedule)?.next_after(t)
-    }
-    pub fn next_at_or_after(
-        &self,
-        schedule: &Schedule,
-        t: impl IntoQueryTime,
-    ) -> Result<Next, Error> {
-        self.compile(schedule)?.next_at_or_after(t)
-    }
-    pub fn contains(&self, schedule: &Schedule, t: impl IntoQueryTime) -> Result<bool, Error> {
-        self.compile(schedule)?.contains(t)
-    }
-    pub fn window<T: IntoQueryTime>(
-        &self,
-        schedule: &Schedule,
-        range: Range<T>,
-    ) -> Result<Page, Error> {
-        self.compile(schedule)?.window(range)
     }
 }
 
@@ -147,19 +129,6 @@ impl Schedule {
         };
         schedule.validate()?;
         Ok(schedule)
-    }
-    /// One-shot UTC query. For local schedules use a Context.
-    pub fn next_after(&self, t: impl IntoQueryTime) -> Result<Next, Error> {
-        self.compile()?.next_after(t)
-    }
-    pub fn next_at_or_after(&self, t: impl IntoQueryTime) -> Result<Next, Error> {
-        self.compile()?.next_at_or_after(t)
-    }
-    pub fn contains(&self, t: impl IntoQueryTime) -> Result<bool, Error> {
-        self.compile()?.contains(t)
-    }
-    pub fn window<T: IntoQueryTime>(&self, range: Range<T>) -> Result<Page, Error> {
-        self.compile()?.window(range)
     }
 }
 

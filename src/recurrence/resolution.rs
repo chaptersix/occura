@@ -102,7 +102,7 @@ impl Policy {
     /// This policy with [`SubDaily::Elapsed`].
     ///
     /// ```
-    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    /// use occura::recurrence::{Instant, Limits, Schedule, Transition, Zone, PRE_TRANSITION};
     ///
     /// // New York, through the change of November 2024.
     /// let changes = [Transition { at: Instant::utc(2024, 11, 3, 6, 0, 0)?, offset: -5 * 3600 }];
@@ -114,7 +114,8 @@ impl Policy {
     ///     let plan = schedule.compile_in(zone.clone(), policy)?;
     ///     let day = Instant::utc(2024, 11, 3, 0, 0, 0)?..Instant::utc(2024, 11, 4, 0, 0, 0)?;
     ///     let start = day.start.unix_seconds();
-    ///     Ok(plan.window(day)?.items.iter().map(|t| (t.unix_seconds() - start) / 3600).collect())
+    ///     let page = plan.between(day, Limits::default())?;
+    ///     Ok(page.items.iter().map(|t| (t.unix_seconds() - start) / 3600).collect())
     /// };
     /// assert_eq!(hours(PRE_TRANSITION)?, [4, 5, 7, 8]);
     /// assert_eq!(hours(PRE_TRANSITION.elapsed())?, [4, 5, 6, 7]);
