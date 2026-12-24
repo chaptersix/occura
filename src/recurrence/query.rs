@@ -784,8 +784,9 @@ impl<'a, N: Nearby> Scan<'a, N> {
     /// Skip periods of a sub-daily uniform rule from `from`, where
     /// [`Self::seek_uniform`] ends, to the one that holds `floor`.
     ///
-    /// Such a rule is plain, so each period spends one COUNT. At least one
-    /// COUNT is left here too.
+    /// Such a rule is plain, so each period spends one COUNT. Unlike there,
+    /// COUNT can run out in a skipped period: none of them holds an occurrence
+    /// of the window, and the scan ends at the next one without a search.
     ///
     /// A cursor can need a restart among these periods. A visit of each would
     /// keep `from` and then the first one that starts far enough after the
@@ -798,10 +799,10 @@ impl<'a, N: Nearby> Scan<'a, N> {
             return from;
         }
         let ahead = self.grid.seek(self.floor()) - from.index;
-        if ahead <= 0 || from.used >= self.limit {
+        let skipped = ahead.min(self.limit - from.used);
+        if skipped <= 0 {
             return from;
         }
-        let skipped = ahead.min(self.limit - from.used - 1);
         if let Some(spacing) = reached.spacing() {
             let step = self.grid.spanning(spacing);
             let mut i = 0;
