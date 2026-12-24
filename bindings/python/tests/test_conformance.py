@@ -40,7 +40,72 @@ def answer(case):
         return True, error.status, error.reason, None
 
 
+def column(rows, name):
+    return [row[name] for row in rows]
+
+
+def batch(source, query, rows):
+    """Status, reason and value of each row. A page is as in the file."""
+    effort = query["row_effort"]
+    if query["call"] == "due":
+        window = query["start"], query["end"]
+        got = source.due(*window, query["max_items"], effort=effort)
+        items = [[] for _ in range(rows)]
+        for row, unix in zip(got.row, got.unix):
+            items[row].append(unix)
+        values = [
+            {"items": page, "more": page[-1] if more else None}
+            for page, more in zip(items, got.more)
+        ]
+    else:
+        # `earliest` and `least` give each row what `next` does.
+        got = source.next(query["after"], effort=effort)
+        values = got.unix
+    return [
+        (status, reason, value if status == 0 else None)
+        for status, reason, value in zip(got.status, got.reason, values)
+    ]
+
+
 class Conformance(unittest.TestCase):
+    def test_every_batch(self):
+        """The rows of every batch call, kept and streamed.
+
+        The package has no limit for a call, no room for pairs and neither
+        reduction. So a row that the file leaves to a later call is answered at
+        once, and `resume` and `best` have nothing to be compared with.
+        """
+        file = json.loads(FILE.read_text(encoding="utf-8"))
+        self.assertGreater(len(file["batches"]), 0)
+        names = occura.STATUS_NAMES.items()
+        left = {number for number, name in names if name == "not-attempted"}
+        for case in file["batches"]:
+            asked, answered = set(), set()
+            for i, call in enumerate(case["calls"]):
+                query, expect = call["query"], call["expect"]
+                self.assertIn(query["call"], {"next", "due", "earliest", "least"})
+                asked.update(range(query["from"], query["to"]))
+                rows = case["rows"][query["from"] : query["to"]]
+                self.assertEqual(len(rows), len(expect["rows"]))
+                names = ("format", "text", "start", "zone", "policy")
+                columns = occura.Rows(*(column(rows, name) for name in names))
+                for source in (columns, columns.open()):
+                    got = batch(source, query, len(rows))
+                    self.assertEqual(len(got), len(rows))
+                    for row, (one, want) in enumerate(zip(got, expect["rows"])):
+                        if want["status"] in left:
+                            continue
+                        answered.add(query["from"] + row)
+                        status, reason, value = one
+                        with self.subTest(case["name"], call=i, row=row):
+                            self.assertEqual(status, want["status"])
+                            self.assertEqual(value, want.get("value"))
+                            self.assertEqual(reason, want.get("reason", reason))
+            # Every row that is asked for is compared in some call. One case is about
+            # the limit of a call alone and answers no row.
+            if case["name"] != "batch-next-nothing-attempted":
+                self.assertEqual(answered, asked, case["name"])
+
     def test_every_case(self):
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertEqual(file["version"], 1)

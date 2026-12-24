@@ -125,6 +125,8 @@ mise run python-bench  # compare with python-dateutil and croniter
 ```
 
 The tests run [the conformance cases](../../docs/testing.md#conformance-cases).
+Of the batch cases they compare the rows. The package has no limit for a whole
+call, so it has no row to continue from.
 [Measurements](../../docs/performance.md#python-package) are with the others.
 There is no unsafe code in this crate, and the compiler enforces that. The
 wheel uses the stable ABI, so each platform has one for all versions. That ABI
