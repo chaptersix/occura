@@ -298,3 +298,9 @@ pub use resolution::{Gap, Overlap, Policy, SubDaily, LITERAL_CLOCK, PRE_TRANSITI
 #[cfg(feature = "iana")]
 pub use zone::IanaZone;
 pub use zone::{Transition, Zone};
+#[cfg(feature = "ical")]
+pub mod ical;
+#[cfg(all(feature = "ical", feature = "iana"))]
+pub use zone::IanaZones;
+#[cfg(feature = "ical")]
+pub use zone::Zones;
