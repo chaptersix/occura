@@ -100,9 +100,7 @@ impl Trace {
         out
     }
     /// Whether every call of `self` is in `all`, in the same order. If `whole`,
-    /// none may be left out but those after the last. If not, the last call may
-    /// be for a period past the end of `all`: a seek can go beyond UNTIL or the
-    /// window, where the scan ends without a search.
+    /// none may be left out but those after the last.
     fn within(&self, all: &Self, whole: bool) -> bool {
         let mut at = 0;
         (0..self.steps.len()).all(|i| {
@@ -110,10 +108,46 @@ impl Trace {
                 .take(if whole { 1 } else { usize::MAX })
                 .find(|&j| step(self, i) == step(all, j));
             at = found.map_or(at, |j| j + 1);
-            let last = i + 1 == self.steps.len();
-            let past = all.steps.last().is_some_and(|s| s.0 < self.steps[i].0);
-            found.is_some() || (!whole && last && past)
+            found.is_some()
         })
+    }
+    /// Whether `self` is a part of `all` without a gap, as for a scan that
+    /// starts nearer to the window and stops sooner after it. With COUNT only
+    /// a uniform rule may start later, and it visits the first period before it
+    /// skips. The last call may be for a period past the end of `all` if the
+    /// scan arrives there by a skip: a seek can go beyond UNTIL or the window,
+    /// where the scan ends without a search.
+    fn inside(&self, all: &Self, counted: bool, uniform: bool) -> bool {
+        if counted && !uniform {
+            return self.within(all, true);
+        }
+        let part = if counted {
+            self.clone()
+        } else {
+            self.aligned(all)
+        };
+        let first = part.steps.first().is_some_and(|s| s.0 == 0);
+        if first && step(&part, 0) != step(all, 0) {
+            return false;
+        }
+        let at = usize::from(first && counted);
+        let rest = &part.steps[at..];
+        let past = |s: &(i64, i64, i64, usize)| all.steps.last().is_some_and(|l| l.0 < s.0);
+        match rest {
+            [] => true,
+            [one] if past(one) => true,
+            _ => {
+                let from = (0..all.steps.len()).find(|&j| step(&part, at) == step(all, j));
+                let same = |j| (0..rest.len()).all(|i| step(&part, at + i) == step(all, j + i));
+                from.is_some_and(same)
+            }
+        }
+    }
+    /// Whether `self` is `all` from some call on, or if `cut` the start of that.
+    fn ends(&self, all: &Self, cut: bool) -> bool {
+        let same = |from| (0..self.steps.len()).all(|i| step(self, i) == step(all, from + i));
+        let from = (0..all.steps.len()).find(|&j| step(self, 0) == step(all, j));
+        from.is_some_and(|j| same(j) && (cut || j + self.steps.len() == all.steps.len()))
     }
 }
 
@@ -266,6 +300,9 @@ macro_rules! engine {
                         Ok(Self(schedule.compile_in(zone, policy)?))
                     })
                 }
+                pub fn uniform(&self) -> bool {
+                    self.0.uniform()
+                }
                 pub fn probe(
                     &self,
                     restart: (i64, i64),
@@ -345,6 +382,9 @@ struct Pair {
     /// it, so its trace is only a part of the old one.
     nearer: bool,
     counted: bool,
+    /// The old engine finds the rule uniform. Only then may the new one skip
+    /// from any restart.
+    uniform: bool,
     longest: usize,
     /// The last outcomes of the old engine with enough work.
     probed: Option<(At, Result<Vec<i64>, Fail>, Trace)>,
@@ -408,7 +448,8 @@ impl Pair {
         // engine skips. The old one can be cut short in a scan that the new
         // one skips.
         let jumped = b.steps.first().is_some_and(|s| s.0 > restart.0);
-        let skips = self.ignored || self.nearer || (restart.0 > 1 && jumped);
+        let jumped = self.uniform && restart.0 > 1 && jumped;
+        let skips = self.ignored || self.nearer || jumped;
         let stopped = known.is_some_and(|p| p.1 == Err(Fail::Cut));
         let cut = skips && (old == Err(Fail::Cut) || stopped);
         let same = if cut {
@@ -418,8 +459,9 @@ impl Pair {
             let full = known.map_or(&*a, |p| &p.2);
             let traced = match (&old, &new) {
                 _ if skips && known.is_none() => true,
-                _ if self.nearer && !self.counted => b.aligned(full).within(full, false),
-                _ if skips => b.within(full, false),
+                _ if self.ignored => b.within(full, false),
+                _ if self.nearer => b.inside(full, self.counted, self.uniform),
+                _ if jumped => b.ends(full, new == Err(Fail::Budget)),
                 (Err(Fail::Budget), _) if known.is_none() => a.within(b, true) || b.within(a, true),
                 (_, Err(Fail::Budget)) => b.within(full, true),
                 _ => b == full,
@@ -462,12 +504,12 @@ impl Pair {
         let old = self.old.call(call, work);
         let mut new = self.new.call(call, work);
         self.fork = None;
-        // The new engine skips from any restart, so its next cursor can name
+        // The new engine skips a uniform rule from any restart, so its next cursor can name
         // another one. `compare` checks that it leads to the same page.
         let known = self.called.as_ref().filter(|c| c.0 == *call);
         let full = old.as_ref().ok().or(known.and_then(|c| c.1.as_ref().ok()));
         if let (Call::NextPage(..), Some(a), Ok(b)) = (call, full, &mut new) {
-            if a.more != b.more && unplaced(&a.more) == unplaced(&b.more) {
+            if self.uniform && a.more != b.more && unplaced(&a.more) == unplaced(&b.more) {
                 self.fork = Some(std::mem::replace(&mut b.more, a.more.clone()));
             }
         }
@@ -855,6 +897,7 @@ fn run_case(seed: u64, case: u64, counts: &mut Counts, show: bool) -> Result<(),
             .map(|n| n.parse().unwrap()),
     };
     let mut pair = Pair {
+        uniform: old.uniform(),
         old,
         new,
         traces: Default::default(),
@@ -1015,7 +1058,8 @@ fn compare(
             let used = rng.range(0, limit);
             let used = rng.pick(&[0, 1, restart.1, limit, limit + 1, used]);
             let forged = forge(&cursor, period, used);
-            // Only a restart at 1 can skip. Do not scan what it would skip.
+            // Only from a restart at 1 do both engines skip. From a later one
+            // the old engine scans, so do not let it go far.
             let work = if period == 1 { enough } else { pair.longest };
             pair.call(&Call::NextPage(lo, hi, forged, n), work)?;
         }

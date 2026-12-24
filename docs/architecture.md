@@ -78,7 +78,9 @@ always replaces the default.
 
 **Query API.** Plans of every format answer the same queries with the same
 types: `next` (strict successor), `matches`, `between` and `resume` pages
-over half-open UTC windows, `Limits`, `Next` and `Page`. A work budget
+over half-open UTC windows, `Limits`, `Next` and `Page`. Cron plans alone
+also answer [`previous`](cron.md#previous-occurrence), which `Occurrences`
+does not require. A work budget
 bounds every query, and exceeding it is an error rather than a truncated
 answer.
 

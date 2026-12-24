@@ -125,6 +125,11 @@ which a query returns `BudgetExceeded`.
   `cron::DayRule` (#17).
 - `RRule::builder` and `Schedule::builder`, which accept what the parsers
   accept (#17).
+- `CronPlan::previous` returns the greatest occurrence strictly before an
+  instant, for every cron dialect, zone and policy, under a work budget and
+  without allocating. The host API has it as `Handle::previous`, which is
+  `unsupported` with reason 6 for an RRULE format. RRULE plans, Temporal
+  specs and `RecurrenceSet` do not have it (#38).
 - `Eq` and `Hash` on `RRule`, `Schedule`, `Cron` and `Basis`. They compare
   the validated parts, not the source text (#17).
 

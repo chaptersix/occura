@@ -10,10 +10,16 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 occura = { path = ".." }
+# Only the batch target has it, because it turns on the iana feature of occura,
+# which the other targets run without.
+occura-host = { path = "../host", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 # The independent cron model reads its zones from jiff.
 jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
 jiff-tzdb = "=1.0.0"
+
+[features]
+host = ["dep:occura-host"]
 
 [[bin]]
 name = "parse"
@@ -46,6 +52,14 @@ bench = false
 [[bin]]
 name = "cursor"
 path = "fuzz_targets/cursor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "batch"
+path = "fuzz_targets/batch.rs"
+required-features = ["host"]
 test = false
 doc = false
 bench = false

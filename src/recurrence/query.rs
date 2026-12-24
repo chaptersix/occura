@@ -1037,6 +1037,10 @@ pub(super) mod effort {
 #[path = "work_tests.rs"]
 mod work_tests;
 
+#[cfg(test)]
+#[path = "mode_tests.rs"]
+mod mode_tests;
+
 #[cfg(all(kani, occura_partition, not(feature = "iana")))]
 mod contracts {
     use super::*;

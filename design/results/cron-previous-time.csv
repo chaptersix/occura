@@ -1,0 +1,12 @@
+case,p50_ns,p95_ns,p99_ns,max_ns
+clock,38,46,50,135
+cron_next_utc_minutely,147,175,202,3438
+cron_next_ny_daily,468,550,648,28619
+cron_next_ny_minutely_spring,6753,7611,12855,97588
+cron_next_quartz_lw,2432,2764,2838,100233
+cron_next_sparse_feb29,23899,29468,46334,247900
+cron_previous_utc_minutely,150,173,190,17692
+cron_previous_ny_daily,560,658,745,19536
+cron_previous_ny_minutely_spring,5051,6888,7388,40773
+cron_previous_quartz_lw,2336,3129,3343,41515
+cron_previous_sparse_feb29,20890,28162,41734,192194

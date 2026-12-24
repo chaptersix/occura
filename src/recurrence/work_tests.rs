@@ -278,8 +278,10 @@ fn skipped_prefixes_are_not_charged() {
     }
 }
 
-/// Issue #9. A cursor may name any period as its restart. Its page must skip
-/// from there as `resume` does from DTSTART, or it needs more work.
+/// Issue #9. A cursor from a page restarts shortly before its window. A uniform
+/// rule must skip from there as `resume` does from DTSTART, or the page needs
+/// more work. A weekday cycle skips only from DTSTART. Its own cursors restart
+/// close enough, but one written by hand can cost more than `resume`.
 #[cfg(feature = "iana")]
 #[test]
 fn a_cursor_never_needs_more_work_than_resume() {
@@ -287,6 +289,7 @@ fn a_cursor_never_needs_more_work_than_resume() {
     let zone = crate::recurrence::IanaZone::load(name).unwrap().as_zone();
     for rule in [
         "FREQ=MINUTELY;INTERVAL=30;COUNT=102",
+        "FREQ=SECONDLY;INTERVAL=600;COUNT=300",
         "FREQ=HOURLY;BYMINUTE=0,30;COUNT=300",
         "FREQ=DAILY;BYDAY=SA,SU,MO;COUNT=50",
     ] {
@@ -298,13 +301,15 @@ fn a_cursor_never_needs_more_work_than_resume() {
         let mut page = plan.first_page(window.clone(), limits(usize::MAX)).unwrap();
         while let Some(cursor) = page.more {
             let last = cursor.last();
-            let cost = |query: &dyn Fn(usize) -> Result<Vec<Instant>, Error>| promises(rule, query);
-            let resumed = cost(&|w| Ok(plan.resume(window.clone(), last, limits(w))?.items));
-            let paged = cost(&|w| Ok(plan.next_page(window.clone(), &cursor, limits(w))?.items));
+            let resume = |w| plan.resume(window.clone(), last, limits(w));
+            let next = |w| plan.next_page(window.clone(), &cursor, limits(w));
+            let (resumed, paged) = (promises(rule, resume), promises(rule, next));
             assert!(paged <= resumed, "{rule} {last:?}: {paged} {resumed}");
-            page = plan
-                .next_page(window.clone(), &cursor, limits(usize::MAX))
-                .unwrap();
+            let whole = resume(usize::MAX).unwrap();
+            page = next(usize::MAX).unwrap();
+            assert_eq!(page.items, whole.items, "{rule} {last:?}");
+            let more = page.more.as_ref().map(|cursor| cursor.last());
+            assert_eq!(more, whole.more, "{rule} {last:?}");
         }
     }
 }

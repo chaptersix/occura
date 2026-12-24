@@ -13,7 +13,8 @@ use cron_reference as r;
 use kit::instant as inst;
 use occura::recurrence::cron::{Cron, Dialect as OD};
 use occura::recurrence::{
-    Error, Gap, IanaZone, Limits, LocalDateTime, Next, Overlap, Policy, PRE_TRANSITION,
+    Error, Gap, IanaZone, Limits, LocalDateTime, Next, Overlap, Policy, Transition, Zone,
+    PRE_TRANSITION,
 };
 
 type T = (i32, u32, u32, u32, u32, u32);
@@ -2116,6 +2117,198 @@ fn reference_zone_inversion() {
     }
 }
 
+// ---------------------------------------------- docs/cron.md, Previous occurrence
+
+/// What Occura returned, in the terms of the model.
+fn previous_of(got: Result<Next, Error>) -> r::RefPrevious {
+    use r::{RefError, RefPrevious as P};
+    match got {
+        Ok(Next::At(i)) => P::At(i.unix_seconds()),
+        Ok(Next::Exhausted) => P::Exhausted,
+        Err(Error::OutOfRange) => P::OutOfRange,
+        Err(Error::MissingTime) => P::Error(RefError::MissingTime),
+        Err(Error::RepeatedTime) => P::Error(RefError::RepeatedTime),
+        Err(Error::Unsupported(_)) => P::Error(RefError::Unsupported),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Successive predecessors of `before` in both engines. An error ends them.
+fn previous(
+    text: &str,
+    zone: Option<&str>,
+    pol: Option<(Gap, Overlap)>,
+    before: T,
+    expected: &[r::RefPrevious],
+) {
+    for d in [r::Dialect::Posix, r::Dialect::Vixie, r::Dialect::Kubernetes] {
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let c = Cron::parse(od(d), text).unwrap();
+        let plan = match zone {
+            Some(z) => c.compile_in(IanaZone::load(z).unwrap().as_zone(), policy(pol)),
+            None => c.compile(),
+        };
+        let plan = plan.unwrap();
+        let mut cur = secs(before);
+        for want in expected {
+            let span = 9 * 366 * 86400;
+            let model = match zone {
+                Some(z) => {
+                    let rz = r::RefZone::load(z, cur - span, cur);
+                    rc.previous_zoned(&rz, rpolicy(pol), cur, span)
+                }
+                None => rc.previous_utc(cur, span),
+            };
+            assert_eq!(model, *want, "reference {d:?} {text:?} before {cur}");
+            if !model_only() {
+                let got = previous_of(plan.previous(inst(cur), WORK));
+                assert_eq!(got, *want, "occura {d:?} {text:?} before {cur}");
+            }
+            if let r::RefPrevious::At(t) = want {
+                cur = *t;
+            }
+        }
+    }
+}
+
+/// The table of the section, and the days around both New York changes.
+#[test]
+fn previous_vectors() {
+    use r::{RefError::*, RefPrevious::*};
+    let at = |y, mo, d, h, mi| At(secs((y, mo, d, h, mi, 0)));
+    let ny = Some("America/New_York");
+    let gap = |g| Some((g, Overlap::Error));
+    let overlap = |o| Some((Gap::Error, o));
+    // 2025-01-06 is a Monday.
+    let monday = (2025, 1, 6, 9, 30, 0);
+    let friday = [at(2025, 1, 3, 9, 30), at(2025, 1, 2, 9, 30)];
+    previous("30 9 * * 1-5", None, None, monday, &friday);
+    // 2100 is not a leap year.
+    let leap = [at(2096, 2, 29, 0, 0), at(2092, 2, 29, 0, 0)];
+    previous("0 0 29 2 *", None, None, (2104, 2, 29, 0, 0, 0), &leap);
+    let first = [at(1, 1, 1, 0, 0), Exhausted];
+    previous("0 0 1 1 *", None, None, (1, 1, 1, 0, 0, 1), &first);
+
+    // 02:30 is missing on 9 March. It was 07:30Z the day before.
+    let spring = (2025, 3, 9, 12, 0, 0);
+    let eve = at(2025, 3, 8, 7, 30);
+    let missing = Error(MissingTime);
+    previous("30 2 * * *", ny, gap(Gap::Skip), spring, &[eve]);
+    for (g, minute) in [
+        (Gap::ShiftForward, at(2025, 3, 9, 7, 30)),
+        (Gap::ShiftBackward, at(2025, 3, 9, 6, 30)),
+        (Gap::Transition, at(2025, 3, 9, 7, 0)),
+    ] {
+        previous("30 2 * * *", ny, gap(g), spring, &[minute, eve]);
+    }
+    previous("30 2 * * *", ny, gap(Gap::Error), spring, &[missing]);
+    let e = (2025, 3, 9, 6, 30, 0);
+    previous("30 2 * * *", ny, gap(Gap::Error), e, &[eve]);
+    // 03:30 EDT is l of the missing 02:30.
+    let after = (2025, 3, 9, 7, 30, 1);
+    let both = [at(2025, 3, 9, 7, 30), missing];
+    previous("30 2,3 * * *", ny, gap(Gap::Error), after, &both);
+    // 03:00 EDT follows 01:30 EST, and 03:30 EDT is the shifted 02:30 too.
+    let half_hours = [
+        at(2025, 3, 9, 8, 0),
+        at(2025, 3, 9, 7, 30),
+        at(2025, 3, 9, 7, 0),
+        at(2025, 3, 9, 6, 30),
+    ];
+    for g in [Gap::Skip, Gap::ShiftForward] {
+        let before = (2025, 3, 9, 8, 30, 0);
+        previous("0,30 * * * *", ny, gap(g), before, &half_hours);
+    }
+
+    // 01:30 repeats on 2 November, at 05:30Z and 06:30Z.
+    let autumn = (2025, 11, 2, 12, 0, 0);
+    let (early, late) = (at(2025, 11, 2, 5, 30), at(2025, 11, 2, 6, 30));
+    let eve = at(2025, 11, 1, 5, 30);
+    for (o, want) in [
+        (Overlap::Both, vec![late, early, eve]),
+        (Overlap::Earlier, vec![early, eve]),
+        (Overlap::Later, vec![late, eve]),
+        (Overlap::Skip, vec![eve]),
+        (Overlap::Error, vec![Error(RepeatedTime)]),
+    ] {
+        previous("30 1 * * *", ny, overlap(o), autumn, &want);
+    }
+
+    // +10:30 at 02:00 becomes +11 at 02:30. The label 02:15 lands on 02:45.
+    let instants = [
+        at(2025, 10, 4, 15, 45),
+        at(2025, 10, 4, 15, 30),
+        at(2025, 10, 3, 16, 0),
+        at(2025, 10, 3, 15, 45),
+    ];
+    let (island, forward) = (Some("Australia/Lord_Howe"), gap(Gap::ShiftForward));
+    let before = (2025, 10, 4, 16, 0, 0);
+    previous("15,30 2 * * *", island, forward, before, &instants);
+}
+
+/// One caller table for the model and for Occura.
+fn table(first: i64, changes: &[(i64, i64)]) -> (r::RefZone, Zone) {
+    let (mut start, mut off, mut segs) = (i64::MIN / 4, first, Vec::new());
+    for &(end, next) in changes {
+        segs.push(r::Seg { start, end, off });
+        (start, off) = (end, next);
+    }
+    let end = i64::MAX / 4;
+    segs.push(r::Seg { start, end, off });
+    let name = "Table".to_string();
+    let transitions: Vec<_> = changes
+        .iter()
+        .map(|&(at, offset)| Transition {
+            at: inst(at),
+            offset: offset as i32,
+        })
+        .collect();
+    let zone = Zone::new(&name, "1", first as i32, &transitions).unwrap();
+    (r::RefZone { name, segs }, zone)
+}
+
+/// "Errors": a rejected label fails the query only if l > r. The spring change
+/// of New York, after an offset ten hours west that widens the search down to
+/// the missing 02:30, whose l is 07:30Z. That is also 03:30 EDT.
+#[test]
+fn previous_with_l_equal_to_r() {
+    use r::{RefError::MissingTime, RefPrevious::*};
+    let february = secs((2025, 2, 1, 0, 0, 0));
+    let march = secs((2025, 3, 9, 7, 0, 0));
+    let (model, zone) = table(-36_000, &[(february, -18_000), (march, -14_400)]);
+    let reject = Some((Gap::Error, Overlap::Error));
+    let half_past = secs((2025, 3, 9, 7, 30, 0));
+    for (t, want) in [
+        (half_past, Error(MissingTime)),
+        (half_past + 1, At(half_past)),
+    ] {
+        let (d, text) = (r::Dialect::Posix, "30 2,3 * * *");
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let got = rc.previous_zoned(&model, rpolicy(reject), t, 40 * 86400);
+        assert_eq!(got, want, "reference before {t}");
+        if !model_only() {
+            let plan = Cron::parse(od(d), text).unwrap();
+            let plan = plan.compile_in(zone.clone(), policy(reject)).unwrap();
+            let got = previous_of(plan.previous(inst(t), WORK));
+            assert_eq!(got, want, "occura before {t}");
+        }
+    }
+}
+
+/// The Temporal dialect conjoins the day fields and is not in this model.
+/// 13 June 2025 and 13 December 2024 are the Fridays the 13th before 2026.
+#[test]
+fn previous_friday_the_13th() {
+    let plan = Cron::parse(OD::Temporal, "0 0 13 * fri").unwrap();
+    let plan = plan.compile().unwrap();
+    let mut cur = inst(secs((2026, 1, 1, 0, 0, 0)));
+    for day in [(2025, 6), (2024, 12), (2024, 9)] {
+        let want = inst(secs((day.0, day.1, 13, 0, 0, 0)));
+        assert_eq!(plan.previous(cur, WORK), Ok(Next::At(want)));
+        cur = want;
+    }
+}
+
 // -------------------------------------------------------------- properties
 
 mod props {
@@ -2878,6 +3071,132 @@ mod props {
 
     // ----------------------------------------------------------- checks
 
+    fn policy_with_errors() -> impl Strategy<Value = (Gap, Overlap)> {
+        (any_policy(), 0u8..4).prop_map(|((g, o), errors)| {
+            (
+                if errors & 1 == 0 { g } else { Gap::Error },
+                if errors & 2 == 0 { o } else { Overlap::Error },
+            )
+        })
+    }
+
+    /// Offsets up to a day from UTC and changes at least two days apart, the
+    /// closest that a caller table allows. Exact hours meet the Vixie limit.
+    fn any_table() -> impl Strategy<Value = (i64, Vec<(i64, i64)>)> {
+        let offset = prop_oneof![
+            (-23i64..=23).prop_map(|h| h * 3600),
+            (-95i64..=95).prop_map(|q| q * 900),
+            -86_399i64..=86_399,
+        ];
+        let step = prop_oneof![Just(0i64), 0i64..200_000];
+        let change = (step, offset.clone());
+        (offset, prop::collection::vec(change, 1..4)).prop_map(|(first, changes)| {
+            let mut at = secs((2025, 3, 7, 0, 0, 0));
+            let changes = changes.into_iter().map(|(step, offset)| {
+                at += 2 * 86400 + step;
+                (at, offset)
+            });
+            (first, changes.collect())
+        })
+    }
+
+    /// Compare `previous` with the model, and with `next` and `between`.
+    fn check_previous(
+        rc: &r::RefCron,
+        plan: &occura::recurrence::cron::CronPlan,
+        want: r::RefPrevious,
+        (t, span): (i64, i64),
+        what: &str,
+    ) {
+        use r::RefPrevious as P;
+        let got = previous_of(plan.previous(inst(t), WORK));
+        match (want, got) {
+            // The model did not look further back.
+            (P::NothingInSpan, P::At(p)) => assert!(p < t - span, "{what}: extra {p}"),
+            (P::NothingInSpan, _) => {}
+            _ => assert_eq!(got, want, "{what}"),
+        }
+        let P::At(p) = got else { return };
+        // Round trips. `next` and `matches` can fail where `previous` does not.
+        if let (Ok(member), Ok(next), Ok(back)) = (
+            plan.matches(inst(t), WORK),
+            plan.next(inst(t), WORK),
+            plan.next(inst(p), WORK),
+        ) {
+            let here = Next::At(inst(t));
+            let expected = if member { &here } else { &next };
+            assert_eq!(&back, expected, "{what}: next(previous)");
+            if let Next::At(n) = next {
+                let expected = if member { t } else { p };
+                if let Ok(q) = plan.previous(n, WORK) {
+                    assert_eq!(q, Next::At(inst(expected)), "{what}: previous(next)");
+                }
+            }
+        }
+        // The last item of a wide enough window.
+        let lo = p - if rc.time_count() > 2000 { 600 } else { 86_400 };
+        let Ok(page) = plan.between(inst(lo)..inst(t), PAGE) else {
+            return;
+        };
+        assert_eq!(page.more, None);
+        assert_eq!(page.items.last(), Some(&inst(p)), "{what}: between");
+    }
+
+    pub fn check_previous_utc(d: r::Dialect, text: &str, at: T) {
+        if !check_class(d, text) {
+            return;
+        }
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let plan = Cron::parse(od(d), text).unwrap().compile().unwrap();
+        let (t, span) = (secs(at), 3 * 366 * 86400);
+        let want = rc.previous_utc(t, span);
+        let what = format!("{d:?} {text:?} previous {at:?}");
+        check_previous(&rc, &plan, want, (t, span), &what);
+    }
+
+    pub fn check_previous_zoned(
+        d: r::Dialect,
+        text: &str,
+        (name, year, idx): (&'static str, i32, usize),
+        pol: Option<(Gap, Overlap)>,
+        shift: i64,
+    ) {
+        if !check_class(d, text) || (d == r::Dialect::EventBridge && pol.is_none()) {
+            return;
+        }
+        let y0 = secs((year, 1, 1, 0, 0, 0));
+        let y1 = secs((year + 1, 1, 1, 0, 0, 0));
+        let changes = kit::changes(name, y0, y1);
+        let (t, span) = (changes[idx % changes.len()].0 + shift, 40 * 86400);
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let want = rc.previous_zoned(&rz_for(name, t - span, t), rpolicy(pol), t, span);
+        let zone = IanaZone::load(name).unwrap().as_zone();
+        let plan = Cron::parse(od(d), text).unwrap();
+        let plan = plan.compile_in(zone, policy(pol)).unwrap();
+        let what = format!("{d:?} {text:?} {name} {pol:?} previous {t}");
+        check_previous(&rc, &plan, want, (t, span), &what);
+    }
+
+    pub fn check_previous_table(
+        d: r::Dialect,
+        text: &str,
+        (first, changes): (i64, Vec<(i64, i64)>),
+        pol: Option<(Gap, Overlap)>,
+        (idx, shift): (usize, i64),
+    ) {
+        if !check_class(d, text) || (d == r::Dialect::EventBridge && pol.is_none()) {
+            return;
+        }
+        let (model, zone) = table(first, &changes);
+        let (t, span) = (changes[idx % changes.len()].0 + shift, 40 * 86400);
+        let rc = r::RefCron::parse(d, text).unwrap();
+        let want = rc.previous_zoned(&model, rpolicy(pol), t, span);
+        let plan = Cron::parse(od(d), text).unwrap();
+        let plan = plan.compile_in(zone, policy(pol)).unwrap();
+        let what = format!("{d:?} {text:?} {first} {changes:?} {pol:?} previous {t}");
+        check_previous(&rc, &plan, want, (t, span), &what);
+    }
+
     /// Larger than any list compared here, so a query must fit one page.
     const PAGE: Limits = Limits {
         work: WORK,
@@ -3103,6 +3422,31 @@ mod props {
         ) {
             check_utc(dt.0, &dt.1, at, (off, w));
         }
+
+        #[test]
+        fn previous_utc(dt in dt_any(), at in label()) {
+            check_previous_utc(dt.0, &dt.1, at);
+        }
+
+        #[test]
+        fn previous_zoned(
+            dt in dt_strict(),
+            zc in zone_case(),
+            pol in prop::option::of(policy_with_errors()),
+            shift in -100_000i64..100_000,
+        ) {
+            check_previous_zoned(dt.0, &dt.1, zc, pol, shift);
+        }
+
+        #[test]
+        fn previous_in_a_table(
+            dt in dt_strict(),
+            zone in any_table(),
+            pol in prop::option::of(policy_with_errors()),
+            at in (0usize..3, -200_000i64..200_000),
+        ) {
+            check_previous_table(dt.0, &dt.1, zone, pol, at);
+        }
     }
 
     proptest! {
@@ -3174,6 +3518,28 @@ mod props {
                 pol in prop::option::of(any_policy()),
             ) {
                 check_zoned(dt.0, &dt.1, zc, pol, before, after, pick);
+            }
+
+            #[test]
+            #[ignore]
+            fn previous_zoned_sweep(
+                dt in dt_strict(),
+                zc in zone_case(),
+                pol in prop::option::of(policy_with_errors()),
+                shift in -100_000i64..100_000,
+            ) {
+                check_previous_zoned(dt.0, &dt.1, zc, pol, shift);
+            }
+
+            #[test]
+            #[ignore]
+            fn previous_table_sweep(
+                dt in dt_strict(),
+                zone in any_table(),
+                pol in prop::option::of(policy_with_errors()),
+                at in (0usize..3, -200_000i64..200_000),
+            ) {
+                check_previous_table(dt.0, &dt.1, zone, pol, at);
             }
         }
     }

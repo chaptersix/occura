@@ -421,6 +421,30 @@ one day made the spring minutely query inspect about 1,440 labels
 (366 µs). It now inspects the 60 labels in the gap and the first label
 after it.
 
+### Previous occurrence
+
+[Timings](../design/results/cron-previous-time.csv) and
+[allocations](../design/results/cron-previous-mem.csv) of
+`CronPlan::previous` on Linux x86-64, Intel Xeon at 2.10 GHz, four CPUs,
+rustc 1.100.1, optimized bench profile, from `mise run bench-time` and
+`mise run bench`. The `next` rows search the same expressions forward in the
+same run.
+
+| Query | Median | p99 | Median of `next` | Allocations |
+|---|---:|---:|---:|---:|
+| UTC minutely | 150 ns | 190 ns | 147 ns | 0 |
+| New York daily, Vixie default policy | 560 ns | 745 ns | 468 ns | 0 |
+| New York minutely at the spring change | 5.05 µs | 7.39 µs | 6.75 µs | 0 |
+| Quartz `LW`, a month away | 2.34 µs | 3.34 µs | 2.43 µs | 0 |
+| Sparse `0 0 29 2 *`, across 2100 | 20.9 µs | 41.7 µs | 23.9 µs | 0 |
+
+The benchmark asserts the answers and that no row allocates. The VM is shared
+and noisy: this is the fastest of three runs, and the others read up to two
+thirds higher. Read the table as `previous` costing about what `next` costs, and
+record it again on an idle host before using it as a baseline. Three runs
+each of this tree and of the one before it show no change in `next` beyond
+that noise.
+
 ## Temporal specs
 
 [Timings](../design/results/temporal-time.csv) and
@@ -624,6 +648,66 @@ Growth is over the resident size with every input and output slice in place.
   its 61 s, about 240 µs a row to return two items. The whole mix now takes
   0.35 µs a row. At the change it takes 1.7 µs a row, as the scan walks the
   hour on either side.
+
+## Python package
+
+[Single calls](../bindings/python/results/single.csv),
+[loops](../bindings/python/results/loop.csv) and
+[batches](../bindings/python/results/batch.csv) of [the Python
+package](../bindings/python/README.md) on Linux x86-64, Intel Xeon at 2.10 GHz,
+four CPUs, CPython 3.14.6, rustc 1.100.1, release profile. The machine was a
+shared VM with nothing else of ours running. Run `mise run python-bench` for
+all three. The [driver](../bindings/python/bench.py) uses one process at a time
+and checks every answer of a peer against the expected one.
+
+`next` of one open schedule. The daily rule is that of the [external
+comparison](#external-daily-next-comparison): sixty years after its start. The
+cron schedule is `30 9 * * 1-5`. Occura and croniter have 2,001 calls, dateutil
+has 101 and no cache.
+
+| Query, median | UTC | New York |
+|---|---:|---:|
+| Daily rule, Occura with ints | 0.20 µs | 0.37 µs |
+| Daily rule, Occura with `datetime` | 1.31 µs | 1.47 µs |
+| Daily rule, python-dateutil 4.0.0 | 51.4 ms | 64.1 ms |
+| Cron, Occura with `datetime` | 2.79 µs | 3.22 µs |
+| Cron, croniter 8.0.1 | 33.4 µs | 33.0 µs |
+| Cron with opening, Occura | 4.22 µs | 16.3 µs |
+| Cron with opening, croniter | 55.2 µs | 54.5 µs |
+
+A `datetime` costs about 1.1 µs, more than the query of a plain rule. Dateutil
+walks from the start of the rule, so its time depends on the distance. Opening
+in New York loads the zone every time.
+
+One million rows of text, asked once with `Rows` or five times with a `Batch`.
+`rrule` is the mix `distinct` of [the host's batches](#batches). `cron` has
+40,320 distinct New York schedules. Times of `next` are the median and the
+range of five calls. The driver compares every 97th row with the single call.
+
+| Mix | Source | 1 thread | 2 threads | 4 threads | Growth of peak memory |
+|---|---|---:|---:|---:|---:|
+| `rrule` | `Rows` | 1.71 s (1.47–2.17) | 0.89 s (0.81–1.02) | 0.58 s (0.54–0.65) | 147–158 MiB |
+| `rrule` | `Batch` | 0.30 s (0.22–0.35) | 0.15 s (0.14–0.15) | 0.08 s (0.08–0.09) | 814 MiB |
+| `cron` | `Rows` | 3.40 s (3.35–3.57) | 1.44 s (1.17–1.60) | 0.77 s (0.69–0.95) | 142–144 MiB |
+| `cron` | `Batch` | 1.88 s (1.51–2.40) | 0.91 s (0.84–1.25) | 0.42 s (0.40–0.48) | 77 MiB |
+
+Opening the `Batch` took 1.6 to 2.6 s for `rrule` and 0.6 to 0.9 s for `cron`,
+on one thread. Growth is over the resident size with the lists of text in
+place. For `Rows` it is mostly the five columns that the host reads, 80 bytes
+per row, and the results, 16 bytes per row held twice while they are copied.
+The runs vary by up to a third, so do not read more than that into a
+difference. `cron` on one thread is slower than twice the time of two threads,
+which is not explained.
+
+A loop that opens and asks each row alone, on one thread:
+
+| Rows | Occura, a loop | Peer, a loop |
+|---|---:|---:|
+| UTC daily rules of `rrule`, 37 years after their start | 1.15 µs per row | python-dateutil: 48.0 ms per row, 200 rows |
+| `cron` | 15.1 µs per row | croniter: 55.0 µs per row, 20,000 rows |
+
+A batch of `cron` takes 3.4 µs per row on one thread and 0.8 µs on four. It
+loads the zone once for a block and makes no object for a row.
 
 ## WebAssembly in Node
 
