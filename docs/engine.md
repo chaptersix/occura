@@ -315,7 +315,9 @@ before the lower bound when computing consumed occurrences.
 A page needs one more distinct hit than it returns to determine Page.more.
 If a DST error affects that lookahead, the page fails even when next can
 already return the first hit. Once the lookahead is known, a candidate whose
-earliest projection is at or beyond that cutoff cannot change the page.
+earliest projection is at or beyond that cutoff cannot change the page. For
+`matches` at t the cutoff is t if t is a start: a rejected label whose first
+projection is t does not fail `matches` at t.
 
 ### Civil range errors at a transition
 
@@ -391,7 +393,7 @@ An item whose end is outside the supported years fails the page with
 `OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
 does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
 item, the lookahead excepted, whose end is outside the supported years. The page
-fails with the DST error if the rule below gives one up to and including that
+fails with the DST error if the rule below gives one before that
 start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
 earliest first projection is reported. So the first fault in the search is the
 same for every page that reaches it.
@@ -455,7 +457,7 @@ beyond the missing March 10.
 
 Under an error policy a missing or repeated start label fails the query exactly
 when it would fail a `between` query for starts, with no item limit, over the
-instants from where step 1 begins up to and including the last start that step 2
+instants from where step 1 begins up to but not including the last start that step 2
 tests, the lookahead counted, or up to b if the search gets there. The [relevance
 rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
 this does not depend on the implementation. A computed end never raises one.
@@ -672,12 +674,13 @@ Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
 that is returned, or the end of the domain. For a series that is a member of a set, T
 is the point where the set stops. For `matches` at t the window is t to t + 1 second,
-or to the end of the domain at the last supported second. A rejected label counts as
+or to the end of the domain at the last supported second. If t is a start, T is t: a
+rejected label whose first projection is t does not fail `matches` at t. A rejected label counts as
 no start when T is determined. The query fails when `between` on the master, without
 an item limit, fails over one of these intervals:
 
-* before the first range, from the bound above through s,
-* for a range, from the bound above through s − D(g) + W.
+* before the first range, from the bound above up to but not including s,
+* for a range, from the bound above up to but not including s − D(g) + W.
 
 The interval of a range begins after its key and ends before the key of the next range,
 cancelled or not, if these are tighter. The interval before the first range ends before
