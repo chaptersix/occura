@@ -937,8 +937,8 @@ proptest! {
     // Each case reads many pages.
     #![proptest_config(config(100))]
 
-    /// Pages join with the errors of a policy too: the first fault in the search
-    /// does not depend on the page size. A set of one plan fails as the plan does.
+    /// Pages of any size, read to the end, give the same items or the same fault,
+    /// with the errors of a policy too. A set of one plan fails as the plan does.
     #[test]
     fn faults_do_not_depend_on_the_page(
         g in generated(), a in offsets(), b in offsets(), items in 2..9usize,
