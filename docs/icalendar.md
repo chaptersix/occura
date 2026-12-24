@@ -615,21 +615,20 @@ handed to [the profile of overrides](rfc5545.md#overrides). DUE has the place of
 An override is cancelled if its STATUS is `CANCELLED` in any case, and so is a master.
 
 The value of RECURRENCE-ID, DTSTART, DTEND, DUE and DTSTAMP is one date or time, as in DTSTART of
-a fragment. `T` and `Z` can be lowercase. Its faults are, in this order:
+a fragment. `T` and `Z` can be lowercase. Its faults have the errors that they have in a fragment,
+so a leap second is `Unsupported` in each of the five. They are, in this order:
 
 | Fault | Error |
 |---|---|
 | A DTSTAMP that does not end in `Z` or `z`, empty and with the wrong form included | `Unsupported(ExpectedUtc)` |
-| A TZID with `VALUE=DATE`, or with a value that ends in `Z` | `Invalid(DateParameters)`. Not for DTSTAMP, where a TZID is skipped |
-| Another form than eight digits for a DATE, or eight digits, `T`, six digits and an optional `Z` for a DATE-TIME. A list with a comma is such a form | `Invalid(DateSyntax)` for a DATE, else `Invalid(DateTimeSyntax)` |
+| Two of these three together: a TZID, `VALUE=DATE`, a value that ends in `Z` or `z` | `Invalid(DateParameters)`. Not for DTSTAMP, which has neither parameter |
+| Another form than eight digits for a DATE, or eight digits, `T`, six digits and an optional `Z` or `z` for a DATE-TIME. A list with a comma is such a form | `Invalid(DateSyntax)` for a DATE, else `Invalid(DateTimeSyntax)` |
 | The seconds are 60 | `Unsupported(LeapSecond)` |
 | No such date or time, or the year 0000 | `Invalid(DateOrTime)` |
 
 SEQUENCE is an optional sign and one or more digits (RFC §3.3.8) with a value from 0 to
 2,147,483,647. Anything else is `Invalid(IcalSequence)`. `+1` is 1 and `-0` is 0. A negative one is
-[a fault by the profile of overrides](rfc5545.md#building-a-series). That profile calls a fault in
-DTSTAMP `Invalid`. For the text of a file the class is the one in the table. A missing SEQUENCE is
-0. A missing DTSTAMP is accepted (Choice 42) and [comes before any
+[a fault by the profile of overrides](rfc5545.md#building-a-series). A missing SEQUENCE is 0. A missing DTSTAMP is accepted (Choice 42) and [comes before any
 other](rfc5545.md#two-overrides-with-one-key).
 
 ### Examples of rows
@@ -735,7 +734,8 @@ A property that is read can have these faults, reported in this order:
    [above](#overrides).
 
 The first two also hold for a property that is skipped, except for the control character.
-EXRULE is examined like a skipped property. All of these name the line itself. The value of
+EXRULE is examined like a skipped property, and so are RRULE, RDATE and EXDATE in an override: no
+control character, parameter or value in them is a fault. All of these name the line itself. The value of
 a time property or of RECURRENCE-ID comes after these. Where in the order of the row
 all of them are reported is said [below](#faults-of-a-row).
 
@@ -844,6 +844,14 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | B: 13 = `RECURRENCE-ID;RANGE=ALL;TZID=America/New_York:20240604T120000` | Row `Invalid(Parameter)`, line 11 |
 | B: 13 = `RECURRENCE-ID;VALUE=DATE:20240604` | Row `Unsupported(MixedTimeBases)`, line 11 |
 | B: 15 + `RRULE:FREQ=DAILY` | Row `Unsupported(Property)`, line 11 |
+| B: 15 + `RRULE:FREQ=DAILY<01>` | Row `Unsupported(Property)`, line 11 |
+| B: 15 + `RDATE;VALUE=TIME;X-A:1` | Row `Unsupported(Property)`, line 11 |
+| B: 13 = `RECURRENCE-ID;RANGE=ALL;VALUE=TIME:120000` | Row `Unsupported(ValueType)`, line 13. The parameters are read before RANGE is judged |
+| B: 13 = `RECURRENCE-ID;TZID=America/New_York:20240604T160000Z` | Row `Invalid(DateParameters)`, line 13 |
+| B: 14 − and 15 = `DTEND:20240604T180000Z` | June 3 to 7 from 16:00Z to 17:00Z, but June 4 to 18:00Z |
+| B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T120000` and 14 − and 15 − and 16 + `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID;TZID=Nowhere/Town:20240605T120000`, `END:VEVENT`, projected to New York | Row `Unsupported(MixedTimeBases)`, line 8, and not `MissingZone` |
+| B: 13 = `RECURRENCE-ID;VALUE=DATE:20240604Z` | Row `Invalid(DateParameters)`, line 13 |
+| B: 14 = `DTSTART;TZID=America/New_York:20240604T150060` | Row `Unsupported(LeapSecond)`, line 14 |
 | B: 15 + `EXRULE:FREQ=DAILY`, `STATUS:CANCELLED` | Row `Unsupported(Property)`, line 11 |
 | B: 14 = `DTSTART;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 14 |
 | B: 14 = `DTSTART;TZID=America/New_York:2024` and 15 + `STATUS:CANCELLED` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
