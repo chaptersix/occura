@@ -2,7 +2,9 @@
 /design/target/
 /fuzz/target/
 /host/target/
+/bindings/python/target/
 /fuzz/artifacts/
 /fuzz/corpus/
 /mutants.out/
 /mutants.out.old/
+__pycache__/
