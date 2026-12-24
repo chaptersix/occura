@@ -252,12 +252,18 @@ items. The batch target builds a table of up to 255 rows, many of them equal
 or different in one column, and makes the [batch calls](host.md#batches) of
 the host API on it, streamed and kept. It compares every output with a model
 that opens and queries one row at a time, also for ranges, limits and slices
-that do not fit, and joins calls that were cut short. Every run limits memory
-to 1,024 MiB in all and 256 MiB in one allocation. The workflow uses
-AddressSanitizer and bounded smoke runs. Its failure artifacts can be replayed
-with `mise run fuzz-target -- run TARGET PATH` and minimized with `mise run
-fuzz-target -- tmin TARGET PATH`. Fuzzing samples inputs and does not
-establish correctness over the full domain.
+that do not fit, and joins calls that were cut short. The code is in
+[fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
+each seed still reaches what its name says. Write the seeds again if a change
+to the encoding breaks it. This target alone needs `--features host`, after
+its paths and before `--`, because the host crate turns on the `iana` feature
+that the others run without. The scheduled run of it starts with long inputs:
+short ones reach little. Every run limits memory to 1,024 MiB in all and 256
+MiB in one allocation. The workflow uses AddressSanitizer and bounded smoke
+runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
+TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
+Fuzzing samples inputs and does not establish correctness over the full
+domain.
 
 ## Mutation testing
 
