@@ -2,8 +2,11 @@
 //! evaluates the queries, and passes each call on. Query boundaries are
 //! rounded to whole seconds here, so the evaluator sees only those.
 use super::{
-    query, Error, Instant, IntoQueryTime, Limits, Next, Page, Policy, Reason, Schedule, Zone,
+    length::{End, Ends, Span},
+    query, Basis, Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason,
+    Schedule, Zone,
 };
+use alloc::boxed::Box;
 use core::{fmt, ops::Range};
 
 /// Immutable validated query state. Explicit additions and exceptions are
@@ -45,7 +48,7 @@ impl Schedule {
     /// Compile a UTC fragment. Use compile_in for a TZID fragment.
     /// The plan keeps its own copy of the schedule.
     pub fn compile(&self) -> Result<Plan, Error> {
-        self.plan().map(Plan)
+        self.plan().and_then(Plan::new)
     }
     /// Compile a TZID, floating or DATE fragment in a zone.
     /// The plan takes the zone and keeps its own copy of the schedule.
@@ -94,15 +97,47 @@ impl Schedule {
     /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
     /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
     ///
+    /// A DTEND is resolved last. It can return [`Error::MissingTime`] and
+    /// [`Error::RepeatedTime`] as DTSTART can, and is [`Error::Invalid`] if
+    /// its instant is not later than that of DTSTART.
+    ///
     /// [`PRE_TRANSITION`]: super::PRE_TRANSITION
     /// [`Reason::ElapsedSelector`]: super::Reason::ElapsedSelector
     /// [`Reason::ElapsedInstant`]: super::Reason::ElapsedInstant
     pub fn compile_in(&self, zone: Zone, policy: Policy) -> Result<Plan, Error> {
-        self.plan_in(zone, policy).map(Plan)
+        self.plan_in(zone, policy).and_then(Plan::new)
     }
 }
 
 impl Plan {
+    /// Resolve the end that the schedule gives, after everything else in it.
+    fn new(plan: query::Plan) -> Result<Self, Error> {
+        let mut plan = Self(plan);
+        let schedule = &plan.0.schedule;
+        if let (Some(start), Some(end)) = (schedule.start, schedule.end.as_deref()) {
+            let span = end.span(start, plan.ends())?;
+            plan.set_length(span);
+        }
+        Ok(plan)
+    }
+    fn set_length(&mut self, span: Span) {
+        self.0.schedule.end = Some(Box::new(End::After(span)));
+    }
+    /// The written or attached length.
+    fn length(&self) -> Option<Span> {
+        match self.0.schedule.end.as_deref() {
+            Some(&End::After(span)) => Some(span),
+            // `new` has resolved a DTEND.
+            Some(End::At(_)) | None => None,
+        }
+    }
+    fn ends(&self) -> Ends<'_> {
+        Ends {
+            zone: self.0.zone.as_ref(),
+            policy: self.0.policy,
+            date: self.0.schedule.basis == Basis::Date,
+        }
+    }
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and
     /// occurrences, and recompute them when it changes.
@@ -171,6 +206,45 @@ impl Plan {
         // exactly if it is inside the given one.
         let window = Instant(start.ceil())..Instant(end.ceil());
         self.rest(window, last, limits)
+    }
+    /// This plan with a length for its occurrences. It changes no start. Read
+    /// the end of an occurrence with [`Plan::end_of`].
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Length, Schedule};
+    ///
+    /// let plan = Schedule::parse("DTSTART:20250101T220000Z\nRRULE:FREQ=DAILY")?.compile()?;
+    /// let plan = plan.lasting(Length::exact(10 * 3600))?;
+    /// let start = Instant::utc(2025, 1, 5, 22, 0, 0)?;
+    /// assert_eq!(plan.end_of(start, 1_000)?, Some(Instant::utc(2025, 1, 6, 8, 0, 0)?));
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` if the plan has a length already, also from DTEND or
+    /// DURATION, if a DATE schedule gets seconds, or if the length is zero.
+    /// `OutOfRange` for a length of more than 315,537,897,599 seconds, with
+    /// 86,400 for each day.
+    pub fn lasting(mut self, length: Length) -> Result<Self, Error> {
+        let span = length.attach(self.length(), self.ends().date)?;
+        self.set_length(span);
+        Ok(self)
+    }
+    /// The end of the occurrence that starts at `start`, or `None` if none
+    /// does. It is exclusive, and equals `start` for an occurrence of length
+    /// zero. Without a DTEND, a DURATION or an attached length, a DATE
+    /// occurrence lasts one day and any other has length zero.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Plan::matches`]. `OutOfRange` if the end is after year
+    /// 9999. A local time that the policy rejects never fails as an end: it
+    /// is read as RFC 5545 section 3.3.5 says. The end costs one unit of
+    /// `work` more than the search for the start.
+    pub fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
+        self.ends()
+            .query(self.length(), start, work, |work| self.at(start, work))
     }
 }
 
