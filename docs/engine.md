@@ -364,19 +364,22 @@ progress at 09:59:59.5.
 
 ### Result
 
-A page holds pairs of start and end in ascending order of start, at most one for
-each start. Ends can be out of order. `Limits` has its present meaning and
+A page holds items of key, start and end in ascending order of (start, key). For a
+plan and a `RecurrenceSet` the key equals the start, so there is at most one item
+for each start. [A series](#a-series-and-its-overrides) can have several. Ends can
+be out of order. `Limits` has its present meaning and
 bounds: 1 through 65,536 items. A window with a > b or a page of zero items is
 `Invalid(Reason::RangeOrPageSize)`, and more items than the bound is
 `InputLimit`. As today, the cursor is checked first, then the window and a page of
 zero, then the item bound. An empty window then returns an empty page and costs
 nothing.
 
-`Page.more` is the start of the last item when a further occurrence intersects
-the window. To resume, give the same window and that start. The next page
+`Page.more` is the pair (start, key) of the last item when a further item intersects
+the window. To resume, give the same window and that pair. The next page
 continues strictly after it, so pages joined together equal one larger page,
 even when many occurrences are in progress at a and their starts lie before the
-window. A cursor at or after b is `Invalid(Reason::Cursor)`. An earlier one is
+window. A cursor whose start is at or after b is `Invalid(Reason::Cursor)`. So is one
+whose two values differ, when the query is on a plan or a set. An earlier start is
 accepted, also before a. That differs from `resume`, which refuses a cursor before
 the window: here an item can start there.
 
@@ -473,6 +476,233 @@ second starts at 09:00 and has zero length.
   31, 9999 ends at 05:00 on the next day. Its end label is in the year 10000, but
   the end is December 31 at 15:00Z and can be reported. The window from 20:00Z to
   21:00Z on December 31 does not meet it.
+
+## A series and its overrides
+
+**Specified, not implemented.** This section is the profile for the queries on a
+series, a plan with overrides. [Overrides](rfc5545.md#overrides) defines the items
+of a series: a key, a start and an end each. The names `overlapping`, `unmatched`
+and the others stand for the queries and are not decided here. Rules are marked
+with their basis as in that section.
+
+### The three rules
+
+1. **An overlap query on a series returns every item**, in the order (start, key),
+   with that pair as its cursor. Two items can have one start. (Choice) RFC 4791
+   §9.6.5 returns a component for each instance, each with its RECURRENCE-ID, and
+   says nothing about order. The alternative is one item for each start, which
+   loses a meeting that was moved onto another.
+2. **As a member of a set, a series has one occurrence for each start, with the
+   latest end.** (Choice) That is [the rule of a set](rfc5545.md#exclusions-and-sets)
+   for its other members. The key in a set is the start, so the keys of the series
+   are lost there. The alternative is a set whose items carry the keys of their
+   members, which would be equal by accident across members.
+3. **A series spends what its master spends, plus one unit for each override
+   examined.** (Choice) See [work](#work-on-a-series). The alternative is to call
+   the overrides free, and 65,536 of them are not.
+
+Daily at 12:00 for one hour in New York, June 3 to 5, 2024, with June 4 moved to
+June 5 12:00–14:00. The items of June 5 are
+
+| Key | Start | End |
+|---|---|---|
+| June 4 16:00Z | June 5 16:00Z | June 5 18:00Z |
+| June 5 16:00Z | June 5 16:00Z | June 5 17:00Z |
+
+With pages of one item the window of June 5 has the first item with `more` (June 5
+16:00Z, June 4 16:00Z), and then the second without `more`. A cursor that was only
+the start would skip the second or repeat the first. A set with this series as its
+only member has one occurrence on June 5, from 16:00Z to 18:00Z.
+
+### Queries for starts
+
+`next`, `matches`, `between` and `resume` see the set of the starts of all items,
+each once. They keep their meaning and their cursor, which is an instant. (Choice)
+The alternative returns a start twice when two items have it, and then needs keys
+here too. In the example, `between` over June 5 returns 16:00Z once. `matches`
+answers false for June 4 16:00Z, where the instance was, and true for June 5
+16:00Z.
+
+`next` is `KnownEmpty` when no override that is not cancelled is left and the
+master is absent or itself answers `KnownEmpty`. It is also `KnownEmpty` for a
+cancelled master, whatever its overrides. In every other case the answer after the
+last start is `Exhausted`. (Choice) A series whose master has the one start June 3
+16:00Z and a cancelled override for it is `Exhausted`, for every cursor. The
+alternative, `KnownEmpty`, needs a comparison of the overrides with the master
+when the series is built.
+
+There is no query for the end of one start. Two items can have that start, so the
+question has no single answer. (Choice) The alternative is the latest end, 18:00Z
+in the example, which would be wrong for one of the two meetings. The items of an
+overlap query carry their ends.
+
+### The overlap query on a series
+
+The [meaning](#meaning), the limits, the order of the checks and an end that cannot
+be reported are as [for a plan](#result). They apply to the start and the end of
+an item. The key has no part in whether an item intersects the window: an override
+that moves an instance into the window is returned, and one that moves it out is
+not. ([RFC 4791 §9.6.5 and §9.9](https://www.rfc-editor.org/rfc/rfc4791#section-9.6.5))
+
+The cursor (c, k) continues with the items whose start is after c, and those that
+start at c with a key after k. It need not be an item of the series, and k can be
+any supported instant, before or after c. A start c at or after b is
+`Invalid(Reason::Cursor)`. (Choice) The alternative refuses a pair that is no item,
+which would cost a search for each page.
+
+### The search before the window
+
+Let N and V be the length and the offset span of
+[the contract](#search-and-work), with N taken from the master or from a range g
+as N(g). The least start that can intersect the window is
+
+    lower(N) = min(ceil(a), floor(a) − N − V + 1)
+
+where V is 0 if N has no days, or in UTC. A cursor (c, k) raises the bound to c if c
+is later. For the master before the first range it raises it to the instant after c
+if k ≥ c, because the only item there that starts at c has the key c. Queries for
+starts use the same search with N = 0. The query has three sources.
+
+* **The master before the first range.** Its starts from lower(N) up to b, without
+  those that are the key of an override.
+* **Each range g that is not cancelled**, over the instances m after its key and
+  before the key of the next range, cancelled or not. The start of the item is
+  within W of m + D(g). W is 0 for a UTC series or a range without a shift, and
+  otherwise the largest minus the smallest UTC offset of the zone, whatever N(g)
+  is. So only these m can count:
+
+      lower(N(g)) − D(g) − W  ≤  m  <  ceil(b) − D(g) + W
+
+  D(g) is in seconds, 86,400 for each day of a DATE. The start of each m is
+  computed and tested. Starts can be out of the order of m by less than 2W, so
+  the search may stop for a start s only after m has passed s − D(g) + W.
+* **The overrides that are not cancelled**, by their own start and end. Both are
+  known when the series is built. Their keys play no part.
+
+The items of the sources are merged by (start, key). Instances under a cancelled
+range are not searched. All bounds are clamped to the supported instants.
+
+A range that shifts by a year makes the query look at the master a year away. That
+is why a search of the master around the window alone is wrong. With the June
+series of the profile and the range June 5 → July 5 12:00–13:00, the window of July
+7 has the instance of June 7.
+
+### Work on a series
+
+The [two promises](#what-work-promises) hold, with one budget for the whole query.
+The units are
+
+* what the master spends in a query for starts over each interval above,
+* one for each start computed for an instance under a range that has a shift,
+* one for each end computed for an instance of the master or of a range,
+* one for each override examined. An override is examined when the query reads its
+  key, its start or its end. A second reading in the same query costs nothing.
+
+An override that is not cancelled is **in reach** of a query if it starts before b
+and at or after a − E, where E is the longest time from start to end of any single
+override or range of the series. Any override is in reach if its key is in an
+interval of the master that is searched. With n overrides, k of them in reach and
+no ranges, a query examines at most k + 2 ⌈log₂ n⌉ + 2. Every range can be
+examined, since shifts can send any of them to the window. A series without
+overrides spends what its plan spends, and at most two units more.
+
+One long override therefore puts others in reach. With 1,000 overrides of an hour,
+one a day, and one of 100 days, a query for one hour examines up to about 100 more.
+It never examines more than all of them. (Choice) The alternative is an index of
+intervals, which is allowed and costs less.
+
+No instance of the master is read for two ranges, because the intervals of m are
+disjoint. A series with a cancelled master answers without work. If `work` runs out
+the call returns `BudgetExceeded` without a partial answer.
+
+### Errors on a series
+
+A computed end and a shifted start raise no DST error. Labels written in overrides
+are resolved when the series is built. So under an error policy only the labels of
+the master can fail a query. (Choice, from
+[the profile](rfc5545.md#the-shift-of-a-range))
+
+Let T be the start of the lookahead, or of the first item whose end cannot be
+reported, whichever is first, or b if there is neither. For `next` T is the start
+that is returned, or the end of the domain. For `matches` at t the window is t to
+t + 1 second. A rejected label counts as no start when T is determined. The query
+fails when `between` on the master, without an item limit, fails over one of these
+intervals:
+
+* before the first range, from the bound above through the first start of this
+  source at or after T, or to the end of the interval if there is none,
+* for a range, from the bound above through s − D(g) + W, where s is the first start
+  of this source at or after T, or to the end of the interval if there is none.
+
+Starts that a key removes do not count as the first start of a source. A series
+without overrides thus fails exactly when its plan does. If more than one interval
+fails, which fault is reported is not specified. A DST error comes before the
+`OutOfRange` of an end.
+
+Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,
+with the range March 9 → 14:00–14:30. The shift is 11 hours 30 minutes. The window
+March 10 from 17:00Z to 20:00Z searches the instances from 04:00:01Z up to 09:30Z on
+that day. The label 02:30 is missing there, so the query fails with `MissingTime`. The
+alternative ignores the label, as if the rule had no instance that day, which is
+what the policy Skip is for.
+
+The master before the first range is not searched in this window, because the
+instances of that source end before March 9 07:30Z.
+
+### Keys that name no instance
+
+`unmatched(work)` returns the keys that are not instances of the master, in
+ascending order, each once. (Choice) Cancelled overrides and ranges are included.
+An instance removed by EXDATE is not an instance. The STATUS of the master does not
+matter, because it does not change the recurrence set. Without a master every key
+is returned.
+
+There is no page: a series has at most 65,536 overrides. Each key costs one unit
+and at most what `matches` on the master costs there. The query fails when one of
+these `matches` fails, and returns `BudgetExceeded` without a partial list. The
+alternative is a page with a cursor, for a list that already fits in one page.
+
+In the June series with a cancelled override for June 4 12:00, an EXDATE for June 5
+12:00 with an override for it, and an override for June 10 12:00, the answer is
+June 5 16:00Z and June 10 16:00Z.
+
+### Series examples
+
+One series, in New York: `DTSTART;TZID=America/New_York:20240308T120000`, DTEND at
+13:00, `FREQ=DAILY;COUNT=6`. Its instances are March 8 and 9 at 17:00Z and March 10
+to 13 at 16:00Z. The overrides are
+
+* A: March 9 12:00 → March 12 12:00–14:00,
+* B: March 10 12:00, cancelled,
+* C: March 11 12:00 → 13:00–13:30, RANGE=THISANDFUTURE,
+* D: March 20 12:00 → March 12 13:00, without an end. The key is no instance.
+
+The items, in order:
+
+| Item | Key | Start | End |
+|---|---|---|---|
+| 1 | Mar 8 17:00Z | Mar 8 17:00Z | Mar 8 18:00Z |
+| 2, from C | Mar 11 16:00Z | Mar 11 17:00Z | Mar 11 17:30Z |
+| 3, from A | Mar 9 17:00Z | Mar 12 16:00Z | Mar 12 18:00Z |
+| 4, under C | Mar 12 16:00Z | Mar 12 17:00Z | Mar 12 17:30Z |
+| 5, from D | Mar 20 16:00Z | Mar 12 17:00Z | Mar 12 17:00Z |
+| 6, under C | Mar 13 16:00Z | Mar 13 17:00Z | Mar 13 17:30Z |
+
+| Query | Answer |
+|---|---|
+| Overlap, Mar 9 00:00Z to Mar 11 00:00Z | Nothing. A moved out and B is cancelled |
+| Overlap, Mar 12 17:00Z to 17:01Z | 3, 4, 5 |
+| The same, two items | 3 and 4, `more` (Mar 12 17:00Z, Mar 12 16:00Z). Resumed: 5 |
+| Overlap, Mar 12 17:15Z to 17:20Z | 3, 4 |
+| Overlap, Mar 12 17:30Z to 18:00Z | 3 |
+| Overlap, Mar 12 16:00Z to 17:00Z | 3 |
+| Starts, Mar 12 00:00Z to Mar 13 00:00Z | 16:00Z, 17:00Z |
+| `matches` Mar 9 17:00Z, Mar 11 16:00Z, Mar 12 16:00Z | no, no, yes by A |
+| `next` after Mar 8 17:00Z | Mar 11 17:00Z |
+| `next` after Mar 13 17:00Z | `Exhausted` |
+| `unmatched` | Mar 20 16:00Z |
+| In a set, overlap Mar 12 17:15Z to 17:20Z | (16:00Z, 18:00Z), (17:00Z, 17:30Z) |
+| Resume a plan with the cursor (Mar 12 17:00Z, Mar 12 16:00Z) | `Invalid(Reason::Cursor)` |
 
 ## Authoring and querying in Rust
 
