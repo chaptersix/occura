@@ -875,13 +875,13 @@ Acceptance: as D7.
 | R12 | Lean: content lines | R1 | Semantics | `formal/ContentLines.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
 | R13 | Benchmarks and the corpus sweep | R4, R6 | Mechanical | `design/performance.rs`, `design/results/`, `design/ical_sweep.rs`, a section of `docs/performance.md`, lists |
 | R14 | The second WebAssembly module | R10 | Mechanical | `bindings/wasm/`, `docs/wasm.md`, `mise.toml` |
-| R15 | Documents | R8 | Mechanical | `docs/architecture.md`, `README.md`, `docs/conformance.md` |
-| R16 | Adversarial audit | R8, R9 | Two audit reviewers: the reader, and the engine code it reaches | Regression tests only |
+| R15 | Documents | R8, Z6 | Mechanical | `docs/architecture.md`, `README.md`, `docs/conformance.md` |
+| R16 | Adversarial audit | R8, R9, Z4 | Two audit reviewers: the reader, and the engine code it reaches | Regression tests only |
 | Z1 | VTIMEZONE: profile | R1 confirmed | Semantics | A section of `docs/icalendar.md` |
-| Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, lists |
+| Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, the reader's section of `docs/testing.md`, lists |
 | Z3 | VTIMEZONE: hand-derived cases | Z1 confirmed | Semantics, not the author of Z2 or Z4 | `design/vtimezone_cases.rs`, `design/corpus/written/zones/` |
 | Z4 | VTIMEZONE to a zone | Z1 confirmed, R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
-| Z5 | VTIMEZONE: comparison | Z2, Z3, Z4, R7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, lists |
+| Z5 | VTIMEZONE: recorded results and comparison | Z2, Z3, Z4, R7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, `design/comparisons/ical/` outside `trial/`, `design/results/ical-zones-*.jsonl`, lists |
 | Z6 | Host: the `zones` argument | Z4, R10, R11, R14 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
 
 **F1. Specify PERIOD-valued RDATE and UTC values on a zoned start.**
@@ -948,7 +948,8 @@ contains none of it.
 
 **R7. Record what three implementations return for whole files.**
 Scope and acceptance: as O6, on the files of R5 and R6. They include files
-with PERIOD-valued RDATE and files that carry their own VTIMEZONE.
+with PERIOD-valued RDATE. Files that carry their own VTIMEZONE are recorded
+in Z5, after the cases of Z3.
 
 **R8. Compare the reader with its model and the recorded results.**
 Acceptance: as D5; the model and the reader agree on every file of the
@@ -1014,8 +1015,8 @@ in an observance spends from a budget; each limit has a test at it and one
 past it.
 
 **Z5. Compare zones built from definitions.**
-Scope: model against evaluator; the results that R7 recorded for files with
-their own VTIMEZONE. Acceptance: as D5; for each vendored definition of an
+Scope: model against evaluator; the recorders of R7 run on the files of Z3
+and on the vendored definitions, for ical4j, libical and ical.js. Acceptance: as D5; for each vendored definition of an
 IANA zone, the offsets from 2000 through 2025 equal the bundled data's or
 the difference is pinned with its reason.
 
@@ -1050,9 +1051,9 @@ packages share a file other than the list files.
 | 7 | R3, R5, R6, R12 | R3, R5, R6, R12 |
 | 8 | R4, Z1, F4, R7 | R4, F4, R7, Z1 |
 | 9 | R8, R9, Z2, Z3 | R8, R9, Z3, Z2 |
-| 10 | R10, R13, R15, Z4 | R10, Z4, R13, R15 |
+| 10 | R10, R13, Z4 | R10, Z4, R13 |
 | 11 | R11, R14, R16, Z5 | R11, R14, Z5, R16 |
-| 12 | Z6 | Z6 |
+| 12 | Z6, R15 | Z6, R15 |
 
 D2, D3, O4, F3 and R3 are the packages that change files of the existing
 engine. No two of them are in one wave. The merge queue is the head's: the
