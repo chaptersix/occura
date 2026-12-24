@@ -451,6 +451,17 @@ pub const ENDS: &[Case] = cases![
         [ny!("20240309T003000", "DURATION:P1DT3H", DEFAULT)], All => Ends(&[("20240309T053000Z", "20240310T083000Z")]);
     "one-week", "noon on March 15 is EDT: 167 h",
         [ny!("20240308T120000", "DURATION:P1W", DEFAULT)], All => Ends(&[("20240308T170000Z", "20240315T160000Z")]);
+    "daily-from-a-gap", "DTSTART 02:30 is missing and by −05:00 is 07:30Z. It is one of the two. March 11 02:30 is EDT, 06:30Z",
+        [ny!("20240310T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=2", DEFAULT)], All => Ends(&[("20240310T073000Z", "20240310T083000Z"), ("20240311T063000Z", "20240311T073000Z")]);
+    "daily-through-a-gap", "March 9 is EST, 07:30Z. March 10 is missing and by −05:00 is 07:30Z. March 11 is 06:30Z",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=3", DEFAULT)], All
+        => Ends(&[("20240309T073000Z", "20240309T083000Z"), ("20240310T073000Z", "20240310T083000Z"), ("20240311T063000Z", "20240311T073000Z")]);
+    "daily-through-an-overlap", "the first 01:30 on November 3 is EDT, 05:30Z, and lasts one elapsed hour. November 4 is EST, 06:30Z",
+        [ny!("20241102T013000", "DURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=3", DEFAULT)], All
+        => Ends(&[("20241102T053000Z", "20241102T063000Z"), ("20241103T053000Z", "20241103T063000Z"), ("20241104T063000Z", "20241104T073000Z")]);
+    "yearly-month-day", "BYMONTHDAY expands a year, and without BYMONTH that is the 15th of each month",
+        [utc("DTSTART:20240115T120000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYMONTHDAY=15;COUNT=3")], All
+        => Ends(&[("20240115T120000Z", "20240115T130000Z"), ("20240215T120000Z", "20240215T130000Z"), ("20240315T120000Z", "20240315T130000Z")]);
     "24-hours-are-not-a-day", "PT24H is 86,400 elapsed seconds",
         [ny!("20240309T120000", "DURATION:PT24H", DEFAULT)], All => Ends(&[("20240309T170000Z", "20240310T170000Z")]);
     "second-pass-stays", "with no days nothing is resolved again",
@@ -535,6 +546,9 @@ pub const ENDS: &[Case] = cases![
 
 /// Windows, pages, cursors, sets and error policies.
 pub const QUERIES: &[Case] = cases![
+    "dense-rule", "every second from June 2 on",
+        [utc("DTSTART:20240602T000000Z\nDURATION:PT1S\nRRULE:FREQ=SECONDLY")], Window("20240603T000000Z", "20240603T000002Z", 9, None)
+        => Page(&[("20240603T000000Z", "20240603T000001Z"), ("20240603T000001Z", "20240603T000002Z")], None);
     "resume-from-before-everything", "a cursor before the window is accepted and changes nothing here",
         [utc("DTSTART:20240101T000000Z\nDURATION:PT3H30M\nRRULE:FREQ=HOURLY")], Window("20240102T123000Z", "20240102T130000Z", 9, Some("20240101T000000Z"))
         => Page(&[("20240102T100000Z", "20240102T133000Z"), ("20240102T110000Z", "20240102T143000Z"), ("20240102T120000Z", "20240102T153000Z")], None);
@@ -663,6 +677,12 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20241101T013000", "RRULE:FREQ=DAILY;UNTIL=20241103T060000Z", STRICT)], Window("20241103T060000Z", "20241103T070000Z", 9, None) => Fails(RepeatedTime);
     "local-until-does-not-clip", "02:30 is before the local UNTIL, 12:00, so the whole span counts, through 07:30Z",
         [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T120000"), NY, STRICT)], Window("20240310T073000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
+    "local-until-inside-the-gap", "02:30 is before 02:45, so the label counts, through 07:30Z. That 02:45 by −04:00 is 06:45Z, before the window, does not matter",
+        [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T024500"), NY, STRICT)], Window("20240310T070000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
+    "local-until-after-the-gap", "02:30 is before 03:00, so the label counts, through 07:30Z. That 03:00 EDT is 07:00Z, before the window, does not matter",
+        [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T030000"), NY, STRICT)], Window("20240310T071000Z", "20240310T080000Z", 9, None) => Fails(MissingTime);
+    "local-until-at-a-repeated-label", "01:30 is not after 01:30, so the label counts, through 06:30Z. That the first 01:30 is 05:30Z does not matter",
+        [include(Text("DTSTART:20241101T013000\nRRULE:FREQ=DAILY;UNTIL=20241103T013000"), NY, STRICT)], Window("20241103T060000Z", "20241103T070000Z", 9, None) => Fails(RepeatedTime);
     "local-until-before-the-label", "02:30 is after the local UNTIL, 02:00",
         [include(Text("DTSTART:20240308T023000\nRRULE:FREQ=DAILY;UNTIL=20240310T020000"), NY, STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Page(&[], None);
     "end-of-after-until", "the span ends at UNTIL, 06:30:00Z, so 07:00Z is only no start",
@@ -817,57 +837,92 @@ pub const READING: &[Reading] = &[
 /// The policy of `READING`. It matters for zoned fragments only.
 pub const READING_POLICY: Policy = STRICT;
 
+/// Name, derivation, UTC fragment, window, and the occurrences or `None` if the
+/// fragment has to be refused.
+pub type Compared = (
+    &'static str,
+    &'static str,
+    &'static str,
+    [&'static str; 2],
+    Option<&'static [(&'static str, &'static str)]>,
+);
+
+/// Cases for the other implementations. Of these the model is asked only for the
+/// refusals. It has no BYWEEKNO, and it would list each of the 771 million starts
+/// of the dense rule, so `QUERIES` has the same rule from a day before.
+pub const COMPARED: &[Compared] = &[
+    (
+        "week-number",
+        "the example of the profile: May 17, 2024 is a Friday of week 20, and so is May 16, 2025",
+        "DTSTART:20240517T090000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=20;COUNT=2",
+        ["20240501T000000Z", "20250601T000000Z"],
+        Some(&[
+            ("20240517T090000Z", "20240517T100000Z"),
+            ("20250516T090000Z", "20250516T100000Z"),
+        ]),
+    ),
+    (
+        "negative-duration",
+        "§3.8.2.5: a positive duration",
+        "DTSTART:20240701T120000Z\nDURATION:-PT1H",
+        ["20240601T000000Z", "20240801T000000Z"],
+        None,
+    ),
+    (
+        "dtend-before-dtstart",
+        "§3.8.2.2: later than DTSTART",
+        "DTSTART:20240701T120000Z\nDTEND:20240701T110000Z",
+        ["20240601T000000Z", "20240801T000000Z"],
+        None,
+    ),
+    (
+        "dense-rule-in-progress",
+        "without COUNT the rule has every second",
+        "DTSTART:20000101T000000Z\nDURATION:PT1S\nRRULE:FREQ=SECONDLY",
+        ["20240603T000000Z", "20240603T000002Z"],
+        Some(&[
+            ("20240603T000000Z", "20240603T000001Z"),
+            ("20240603T000001Z", "20240603T000002Z"),
+        ]),
+    ),
+];
+
 /// Each implementation by the versions that it reports, with its answer where
 /// that is not the hand-derived one. comparisons/ends/README.md explains them.
 pub const DIFFERENCES: &[(&str, &[&str])] = &[
-    ("libical 4.0.5, tzdb 2026c built in", &[
-        "end-in-gap-default: 20240309T073000Z-20240310T063000Z",
-        "end-in-overlap-default: 20241102T053000Z-20241103T063000Z",
-        "start-in-gap: 20240310T063000Z-20240311T063000Z",
-        "dtend-in-gap: 20240310T030000Z-20240310T063000Z",
-        "gap-start-dtend-0345: 20240310T063000Z-20240310T074500Z",
-        "timed-no-end: 20241103T063000Z-20241103T063000Z",
+    ("libical 4.0.9, tzdb 2026f built in", &[
+        "days-before-hours: 20241102T043000Z-20241103T053000Z",
+        "start-in-gap: 20240310T073000Z-20240311T063000Z",
         "apia-days: D20111229-D20111230 D20111230-D20111231 D20111231-D20120101",
-        "london-gap: 20240330T013000Z-20240331T003000Z",
-        "london-overlap: 20241026T003000Z-20241027T013000Z",
-        "lord-howe-gap: 20241004T154500Z-20241005T151500Z",
-        "lord-howe-overlap: 20240405T144500Z-20240406T151500Z",
-        "apia-timed: 20111230T090000Z-20111230T090000Z",
+        "daily-through-an-overlap: 20241102T053000Z-20241102T063000Z 20241103T053000Z-20241103T053000Z 20241104T063000Z-20241104T073000Z",
+        "yearly-month-day: 20240115T120000Z-20240115T130000Z",
         "rdate-shares-the-length: 20240310T030000Z-20240310T120000Z 20240601T120000Z-20240601T210000Z",
         "largest-page: ",
         "25-hour-day-of-a-timed-event: ",
+        "exact-hours-into-the-overlap: 20241103T043000Z-20241103T053000Z",
         "rdate-across-the-change: 20240301T170000Z-20240302T170000Z 20240309T120000Z-20240310T120000Z",
         "zero 090000 to 100000: ",
         "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
+        "negative-duration: 20240701T120000Z-20240701T110000Z",
+        "dtend-before-dtstart: 20240701T120000Z-20240701T110000Z",
     ]),
     ("ical4j 4.5.2, tzdb 2026e bundled", &[
         "apia-days: D20111229-D20111230 D20111230-D20111231 D20111231-D20120101",
+        "daily-from-a-gap: 20240310T073000Z-20240310T083000Z 20240311T073000Z-20240311T083000Z",
         "mixed-across-march: 20240309T170000Z-20240310T190000Z",
         "mixed-across-november: 20241102T160000Z-20241103T180000Z",
         "hour 090000 to 090000: 20240102T090000Z-20240102T100000Z",
         "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
+        "negative-duration: 20240701T120000Z-20240701T110000Z",
+        "dtend-before-dtstart: 20240701T120000Z-20240701T110000Z",
     ]),
-    ("recurring-ical-events 3.10.3, icalendar 7.3.3, python-dateutil 2.9.0.post0, tzdata 2026.6", &[
-        "noon-march-dtend: 20240308T170000Z-20240309T170000Z 20240309T170000Z-20240310T160000Z 20240310T160000Z-20240311T160000Z",
-        "noon-november-dtend: 20241101T160000Z-20241102T160000Z 20241102T160000Z-20241103T170000Z 20241103T170000Z-20241104T170000Z",
-        "overnight-dtend: 20240309T030000Z-20240309T130000Z 20240310T030000Z-20240310T120000Z 20240311T020000Z-20240311T120000Z",
-        "overnight-duration: 20240309T030000Z-20240309T130000Z 20240310T030000Z-20240310T120000Z 20240311T020000Z-20240311T120000Z",
-        "overnight-from-the-change: 20240310T030000Z-20240310T120000Z 20240311T020000Z-20240311T120000Z",
-        "days-before-hours: 20241102T043000Z-20241103T073000Z",
+    ("ical-rs 0.7.3, tzdb 2026f bundled", &[
         "start-in-gap: 20240310T073000Z-20240311T063000Z",
         "apia-days: D20111229-D20111230 D20111230-D20111231 D20111231-D20120101",
-        "overnight-window: ",
-        "lord-howe-exact: 20240406T010000Z-20240407T013000Z 20240407T013000Z-20240408T013000Z",
-        "gap-hours-after-days: 20240309T053000Z-20240310T073000Z",
-        "24-hours-are-not-a-day: 20240309T170000Z-20240310T160000Z",
-        "rdate-shares-the-length: 20240310T030000Z-20240310T120000Z 20240601T160000Z-20240602T020000Z",
-        "excluded-dtstart-gives-the-length: 20240311T020000Z-20240311T120000Z",
-        "november-24-hours: 20241102T160000Z-20241103T170000Z",
-        "25-hour-day-of-a-timed-event: ",
-        "exact-length-in-progress: 20240312T020000Z-20240312T120000Z",
-        "exact-length-is-over: 20240312T020000Z-20240312T120000Z",
-        "exact-hours-into-the-overlap: 20241103T043000Z-20241103T073000Z",
-        "hour 090000 to 090000: 20240102T090000Z-20240102T100000Z",
-        "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
+        "daily-from-a-gap: 20240310T073000Z-20240310T083000Z 20240311T063000Z-20240311T073000Z 20240312T063000Z-20240312T073000Z",
+        "daily-through-a-gap: 20240309T073000Z-20240309T083000Z 20240311T063000Z-20240311T073000Z 20240312T063000Z-20240312T073000Z",
+        "week-number: 20240517T090000Z-20240517T100000Z 20240518T090000Z-20240518T100000Z",
+        "negative-duration: 20240701T110000Z-20240701T120000Z",
+        "dtend-before-dtstart: 20240701T110000Z-20240701T120000Z",
     ]),
 ];
