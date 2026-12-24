@@ -2187,7 +2187,7 @@ fn by_definition(plan: &CronPlan, t: i64, span: i64) -> Option<Result<Next, Erro
         .rev()
         .find(|&(e, l, _)| e < t && l > r)
         .map(|(_, _, error)| error);
-    Some(failure.map_or_else(|| core::result::Result::Ok(Next::At(Instant(r))), Err))
+    Some(failure.map_or(core::result::Result::Ok(Next::At(Instant(r))), Err))
 }
 
 const POLICIES: [(Gap, Overlap); 8] = [
