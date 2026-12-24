@@ -278,13 +278,12 @@ class Parts(unittest.TestCase):
                     self.assertEqual(got.status.tolist(), want["status"][:done] + rest)
 
     def cpu(self, call):
-        """The least CPU seconds of a few runs."""
-        runs = []
-        for _ in range(4):
-            start = time.process_time()
+        """The CPU seconds of a call. The clock of Windows has steps of 16 ms."""
+        start, runs = time.process_time(), 0
+        while (spent := time.process_time() - start) < 0.3:
             call()
-            runs.append(time.process_time() - start)
-        return min(runs)
+            runs += 1
+        return spent / runs
 
     def test_a_call_does_no_more_than_its_limits_allow(self):
         # Distinct rows, since equal ones are evaluated once.
