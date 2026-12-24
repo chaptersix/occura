@@ -195,7 +195,8 @@ erratum 4271 the instant is 07:30.
 | Result | Libraries |
 |---|---|
 | 07:30 | khal, @sdxc/icalendar, calcard-next, kernoid-pim, dateutil, rrule.js, the rrule crate, occur, libical 4, lib-recur, Ical.Net |
-| Skipped, and COUNT refilled | node-ical, rrule-temporal, icalkit, @zoobzio/time. ical-rs for generated starts only: a later check found that it keeps a DTSTART in the gap at 07:30 and spends no COUNT on it |
+| Skipped, and COUNT refilled | node-ical, rrule-temporal, icalkit, @zoobzio/time |
+| 07:30 for DTSTART, without spending COUNT. Generated starts in a gap are skipped. Found by a later check: the trial listed it as skipped | ical-rs |
 | 06:30 | ical.js and what is built on it, icalevents, rrule-go, google-rfc-2445, biweekly |
 | 07:30, and 03:30 kept on the next day | ical4j, sabre/vobject, libical 3, ice_cube |
 
