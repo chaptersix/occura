@@ -410,6 +410,30 @@ one day made the spring minutely query inspect about 1,440 labels
 (366 µs). It now inspects the 60 labels in the gap and the first label
 after it.
 
+### Previous occurrence
+
+[Timings](../design/results/cron-previous-time.csv) and
+[allocations](../design/results/cron-previous-mem.csv) of
+`CronPlan::previous` on Linux x86-64, Intel Xeon at 2.10 GHz, four CPUs,
+rustc 1.100.1, optimized bench profile, from `mise run bench-time` and
+`mise run bench`. The `next` rows search the same expressions forward in the
+same run.
+
+| Query | Median | p99 | Median of `next` | Allocations |
+|---|---:|---:|---:|---:|
+| UTC minutely | 150 ns | 190 ns | 147 ns | 0 |
+| New York daily, Vixie default policy | 560 ns | 745 ns | 468 ns | 0 |
+| New York minutely at the spring change | 5.05 µs | 7.39 µs | 6.75 µs | 0 |
+| Quartz `LW`, a month away | 2.34 µs | 3.34 µs | 2.43 µs | 0 |
+| Sparse `0 0 29 2 *`, across 2100 | 20.9 µs | 41.7 µs | 23.9 µs | 0 |
+
+The benchmark asserts the answers and that no row allocates. The VM is shared
+and noisy: this is the fastest of three runs, and the others read up to two
+thirds higher. Read the table as `previous` costing about what `next` costs, and
+record it again on an idle host before using it as a baseline. Three runs
+each of this tree and of the one before it show no change in `next` beyond
+that noise.
+
 ## Temporal specs
 
 [Timings](../design/results/temporal-time.csv) and

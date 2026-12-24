@@ -723,7 +723,7 @@ constant = [
 
 [[limit.entry]]
 points = ["Cron::next_local", "CronPlan::next", "CronPlan::previous"]
-waiver = "no expression has a gap near 400 years, so the edge cannot be observed. unsatisfiable_and_sparse covers an empty set"
+waiver = "no expression has a gap near 400 years, so the edge cannot be observed. unsatisfiable_and_sparse covers an empty set, and previous_at_the_edges_of_the_era does for previous"
 
 [[limit]]
 id = "cron-previous-era"
@@ -752,6 +752,11 @@ past = "tests/limits.rs::vixie_three_hours_backward"
 points = ["Cron::compile_in", "CronPlan::between"]
 at = "tests/limits.rs::vixie_three_hours_forward"
 past = "tests/limits.rs::vixie_three_hours_forward"
+
+[[limit.entry]]
+points = ["CronPlan::previous"]
+at = "src/recurrence/cron/tests.rs::previous_with_three_hours_backward"
+past = "src/recurrence/cron/tests.rs::previous_with_three_hours_backward"
 
 [[limit]]
 id = "temporal-field-values"

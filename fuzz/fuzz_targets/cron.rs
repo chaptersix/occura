@@ -86,11 +86,14 @@ fn before(plan: &CronPlan, t: Instant, unit: i64) {
         return;
     };
     assert!(hit < t);
-    assert_eq!(plan.matches(hit, 512), Ok(true));
+    // Membership can need more work than the query that found the hit.
+    assert_eq!(plan.matches(hit, 100_000), Ok(true));
     least(plan, hit, t, unit);
     if let Ok(next) = plan.next(hit, 512) {
         let Next::At(next) = next else {
-            panic!("previous of {t} is {hit}, which has no successor");
+            // Nothing follows the hit, so `t` is no occurrence.
+            assert_ne!(plan.matches(t, 512), Ok(true));
+            return;
         };
         // Nothing lies between, so it is `t` or a later occurrence.
         assert!(next >= t);

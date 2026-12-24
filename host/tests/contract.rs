@@ -616,6 +616,30 @@ fn more_effort_never_loses_an_answer() {
 }
 
 #[test]
+fn more_effort_never_loses_a_previous_answer() {
+    for (format, text) in [
+        (Format::CronVixie, "30 1 * * *"),
+        (Format::CronKubernetes, "*/15 1-2 * 3,11 0"),
+        (Format::CronQuartz, "0 30 1 LW * ?"),
+    ] {
+        for policy in [None, Some(NamedPolicy::Reject)] {
+            let handle = open(format, text, None, NEW_YORK, policy).unwrap();
+            let before = at("20251104T120000Z");
+            let full = handle.previous(before, u32::MAX);
+            let first = (0..).find(|&e| handle.previous(before, e) == full).unwrap();
+            assert!(first > 0, "{text}");
+            for effort in 0..first {
+                let status = Status::of(&handle.previous(before, effort));
+                assert_eq!(status, Status::BudgetExceeded, "{text} {effort}");
+            }
+            for effort in (0..32).map(|bit| 1u32 << bit).filter(|&e| e >= first) {
+                assert_eq!(handle.previous(before, effort), full, "{text} {effort}");
+            }
+        }
+    }
+}
+
+#[test]
 fn names_round_trip() {
     for &format in Format::ALL {
         assert_eq!(Format::from_name(format.name()), Ok(format));

@@ -126,7 +126,10 @@ month skipped, each day inspected and each day whose clock fields are
 inspected, and one per year for a jump across rejected years. Each search for
 a matching label inspects at most 400 years of civil time before its starting
 label for an expression without a year field. Insufficient work is
-`BudgetExceeded`, without a partial answer. `previous` allocates nothing.
+`BudgetExceeded`, without a partial answer. In a zone, a query can go on
+through up to about a day of further labels after it has a candidate, because
+an earlier label can have a later instant. This matters for expressions that
+match every second. `previous` allocates nothing.
 
 **Examples.** New York changes at 2025-03-09T07:00Z (02:00 EST to 03:00 EDT)
 and 2025-11-02T06:00Z (02:00 EDT to 01:00 EST). Lord Howe changes at
