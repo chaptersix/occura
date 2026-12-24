@@ -248,6 +248,31 @@ impl CronPlan {
             .first_in_window(Instant(after.0 + 1)..Instant(END), work)?
             .map_or(Next::Exhausted, Next::At))
     }
+    /// The greatest occurrence strictly before `before`. Here
+    /// `Next::Exhausted` means that nothing occurs earlier, from year 1 on.
+    /// The result is never `Next::KnownEmpty`.
+    ///
+    /// ```
+    /// use occura::recurrence::cron::{Cron, Dialect};
+    /// use occura::recurrence::{Instant, Next};
+    ///
+    /// let plan = Cron::parse(Dialect::Vixie, "30 9 * * mon-fri")?.compile()?;
+    /// let monday: Instant = "20250106T093000Z".parse()?;
+    /// assert_eq!(plan.previous(monday, 1_000)?, Next::At("20250103T093000Z".parse()?));
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `BudgetExceeded` when `work` is insufficient. A label that the policy
+    /// rejects fails the query only if it could change the answer. See
+    /// docs/cron.md, "Previous occurrence".
+    pub fn previous(&self, before: Instant, work: usize) -> Result<Next, Error> {
+        Ok(self
+            .labels()
+            .last_before(before, work)?
+            .map_or(Next::Exhausted, Next::At))
+    }
     pub(super) fn first_in_window(
         &self,
         window: Range<Instant>,
@@ -389,10 +414,10 @@ impl Labels<'_> {
             return Ok(Mapping::Unique(label));
         };
         #[cfg(feature = "iana")]
-        if let Some((lo, n)) = near {
-            // Labels from `lo - DAY` are searched. The neighborhood covers
-            // labels in (lo - 2d, lo + 3d), and in (lo - 2d, lo + 4d) for
-            // one change.
+        if let Some((lo, n)) = near.as_ref().filter(|(lo, _)| label > lo - 2 * DAY) {
+            // The neighborhood covers labels in (lo - 2d, lo + 3d), and in
+            // (lo - 2d, lo + 4d) for one change. `collect` searches from
+            // `lo - DAY`, `last_before` can go below `lo - 2d`.
             match n {
                 Neighborhood::Stable(offset) if label < lo + 3 * DAY => {
                     return Ok(Mapping::Unique(label - offset));
@@ -409,6 +434,103 @@ impl Labels<'_> {
         zone.mapping(label)
     }
 
+    /// What `Zone::neighborhood` reports around `lo`.
+    #[cfg(feature = "iana")]
+    fn near(&self, lo: i64) -> Near {
+        self.zone.and_then(|z| z.neighborhood(lo)).map(|n| (lo, n))
+    }
+    #[cfg(not(feature = "iana"))]
+    fn near(&self, _: i64) -> Near {
+        None
+    }
+
+    /// The instants of a label, or none if its projections miss `needed`.
+    fn resolve(
+        &self,
+        near: &Near,
+        label: i64,
+        needed: Range<i64>,
+    ) -> Result<[Option<i64>; 2], Error> {
+        let mapping = self.mapping(near, label)?;
+        let (policy, undefined) = self.policy(mapping);
+        match relevant_mapped(mapping, policy, needed) {
+            Err(Error::RepeatedTime) if undefined => {
+                Err(Error::Unsupported(Reason::CronBackwardChange))
+            }
+            candidate => candidate.map(|c| c.hits),
+        }
+    }
+
+    /// The greatest occurrence before `before`, from descending labels. Each
+    /// projection of a label lies in `[label - max, label - min]`, so labels
+    /// from `t + max` on have none before `t`, and labels up to `best + min`
+    /// have none after `best`.
+    ///
+    /// The first rejected label with e < t and l > best fails the query,
+    /// where e and l are its least and greatest projections and `best` is
+    /// the greatest hit of the labels above it. That is the profile's rule,
+    /// which compares l with the final r: r is at least `best`, so a label
+    /// that passes here passes there, and no label below a rejected label L
+    /// has an instant at or after l, so one that fails here fails there.
+    ///
+    /// A label with an instant outside the era is rejected in the same way. It
+    /// is in a gap or overlap too, since a unique instant has e = l.
+    ///
+    /// Proof of the last step. L is in the gap or overlap of a change at T
+    /// from offset a to b, so T + min(a, b) <= L < T + max(a, b) and
+    /// l = L - min(a, b) >= T. Offsets are within a day of UTC and changes
+    /// are at least two days apart. `Zone::new` enforces that for tables, and
+    /// a test checks it for the bundled zones. Let M < L be a label with an
+    /// instant x.
+    /// * M reads the offset a or b at x, or is in the gap at T. Then x is at
+    ///   most M - min(a, b) < l, or x is T. In the second case M is at least
+    ///   T + min(a, b), so L is above that and l > T.
+    /// * M reads the offset of an earlier segment. Then x < T <= l.
+    /// * M reads the offset of a later segment, or is in the gap of a later
+    ///   change. Its least label exceeds T + 2d - 1d, but L < T + 1d.
+    /// * M is in the gap of an earlier change at S <= T - 2d, from offset c
+    ///   to d. Then x is at most M - c < S + d - c < S + 2d <= T <= l.
+    fn last_before(&self, before: Instant, mut work: usize) -> Result<Option<Instant>, Error> {
+        let t = before.0;
+        if t == 0 {
+            // Nothing can change the answer, so no label fails.
+            return Ok(None);
+        }
+        let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
+        // The neighborhood of `t - 2d` covers labels in (t - 4d, t + 1d).
+        // Labels from `t + 1d` on have every projection after `t`, so its
+        // offsets bound the labels to start from. Labels up to `t - 4d` have
+        // every projection before `t - 3d`, so its offsets also bound the
+        // labels to stop at once `best` is no earlier than that.
+        let near = self.near(t - 2 * DAY);
+        let (local_min, local_max, _) = local_bounds(&near, (min, max));
+        // One below the first instant until there is a hit, so that l > best
+        // reads l >= 0001-01-01T00:00:00Z.
+        let mut best = -1;
+        let mut below = t.saturating_add(local_max).min(self.bound);
+        loop {
+            let least = if best >= t - 3 * DAY { local_min } else { min };
+            let floor = (best + 1 + least).max(0);
+            if below <= floor {
+                break;
+            }
+            let Some(label) = self.fields.search_back(floor, below, &mut work)? else {
+                break;
+            };
+            for hit in self
+                .resolve(&near, label, best + 1..t)?
+                .into_iter()
+                .flatten()
+            {
+                if hit < t {
+                    best = best.max(hit);
+                }
+            }
+            below = label;
+        }
+        Ok((best >= 0).then_some(Instant(best)))
+    }
+
     /// The least `cap` occurrences in `[lo, hi)`. A label's instants lie in
     /// `[label - max, label - min]`, so labels from `lo + min` are searched
     /// until their instants cannot precede the retained items.
@@ -417,10 +539,7 @@ impl Labels<'_> {
             return Ok(());
         }
         let (min, max) = self.zone.map_or((0, 0), |z| (z.min, z.max));
-        #[cfg(feature = "iana")]
-        let near = self.zone.and_then(|z| z.neighborhood(lo)).map(|n| (lo, n));
-        #[cfg(not(feature = "iana"))]
-        let near = ();
+        let near = self.near(lo);
         // Offset bounds for labels below `covered`, whose mappings use the
         // neighborhood's offsets. A skipped label has every instant below
         // `lo`, or at or above the bound, so it can neither answer nor fail.
@@ -441,13 +560,8 @@ impl Labels<'_> {
             let Some(label) = self.fields.search(from, limit, &mut work)? else {
                 break;
             };
-            let mapping = self.mapping(&near, label)?;
-            let (policy, undefined) = self.policy(mapping);
-            let candidate = relevant_mapped(mapping, policy, lo..upper).map_err(|e| match e {
-                Error::RepeatedTime if undefined => Error::Unsupported(Reason::CronBackwardChange),
-                e => e,
-            })?;
-            for t in candidate.hits.into_iter().flatten() {
+            let hits = self.resolve(&near, label, lo..upper)?;
+            for t in hits.into_iter().flatten() {
                 if (lo..hi).contains(&t) {
                     out.insert(t);
                 }
@@ -477,7 +591,7 @@ fn local_bounds(_: &Near, (min, max): (i64, i64)) -> (i64, i64, i64) {
 #[cfg(feature = "iana")]
 type Near = Option<(i64, Neighborhood)>;
 #[cfg(not(feature = "iana"))]
-type Near = ();
+type Near = Option<core::convert::Infallible>;
 
 /// Retained occurrences: the least one for point queries, which then need
 /// no allocation, or the least `cap` for pages.

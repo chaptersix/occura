@@ -16,6 +16,10 @@ cargo_fuzz = "0.13.2"
 # near this much. The scheduled workflow passes the same two flags.
 fuzz_limits = "-rss_limit_mb=1024 -malloc_limit_mb=256"
 cargo_mutants = "27.1.0"
+maturin = "1.17.0"
+# One release for the oldest and the newest Python of the package's tests.
+numpy = "2.3.5"
+mypy = "2.5.0"
 
 [settings]
 # Build cargo tools from crates.io with their lock file, not from a binary.
@@ -31,16 +35,20 @@ run = [
   "cargo fmt --check",
   "cargo fmt --manifest-path design/Cargo.toml --check",
   "cargo fmt --manifest-path host/Cargo.toml --check",
+  "cargo fmt --manifest-path bindings/python/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/wasm/Cargo.toml --check",
 ]
 
 [tasks.clippy]
 description = "Lint with warnings as errors"
+# The package's crate needs no interpreter to be checked, and an old one fails.
+env = { PYO3_NO_PYTHON = "1", PYO3_BUILD_EXTENSION_MODULE = "1" }
 run = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
+  "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets -- -D warnings",
 ]
 
@@ -213,12 +221,13 @@ checksum = "sha256:a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
-  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor",
+  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/batch",
   "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024 {{ vars.fuzz_limits }}",
   "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12 {{ vars.fuzz_limits }}",
   "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
   "cargo fuzz run cursor fuzz/corpus/cursor fuzz/seeds/cursor -- -runs=50000 -max_len=256 {{ vars.fuzz_limits }}",
   "cargo fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
+  "cargo fuzz run batch fuzz/corpus/batch fuzz/seeds/batch --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }}",
 ]
 
 [tasks.fuzz.tools]
@@ -265,6 +274,33 @@ tools = { node = "24.22.3" }
 run = [
   "npm install --prefix design/target/js --ignore-scripts --no-audit --no-fund rrule-temporal@2.3.2",
   "cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored",
+]
+
+# One wheel serves every Python from 3.11, so both runs test the same build.
+# --no-index: PyPI has no package of ours, and its name could be anyone's.
+[tasks.python]
+description = "Build the Python package and test it on the oldest and newest Python"
+dir = "bindings/python"
+env = { PYTHONPATH = "target/site", PYTHONDONTWRITEBYTECODE = "1" }
+tools = { uv = "0.14.0" }
+run = [
+  "uvx maturin@{{ vars.maturin }} build --release --locked --out target/wheels",
+  "uv pip install --python 3.14 --no-index --find-links target/wheels --reinstall --target target/site occura",
+  "uv run --no-project --python 3.11 --with numpy=={{ vars.numpy }} -- python -m unittest discover -s tests",
+  "uv run --no-project --python 3.14 --with numpy=={{ vars.numpy }} -- python -m unittest discover -s tests",
+  # The type stub against the module.
+  "uv run --no-project --python 3.14 --with mypy=={{ vars.mypy }} -- python -m mypy.stubtest occura",
+]
+
+# The driver runs one process at a time. It reads /proc, so it needs Linux.
+[tasks.python-bench]
+description = "Compare the Python package with its peers. Use an idle host"
+dir = "bindings/python"
+env = { PYTHONPATH = "target/site", PYTHONDONTWRITEBYTECODE = "1" }
+tools = { uv = "0.14.0" }
+run = [
+  { task = "python" },
+  "uv run --no-project --python 3.14 --with python-dateutil==4.0.0 --with croniter==8.0.1 -- python bench.py",
 ]
 
 # Set OCCURA_NEW to compare another tree. See docs/testing.md.
@@ -337,4 +373,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]

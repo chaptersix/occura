@@ -11,6 +11,7 @@ selects the parser and translates the result.
 |---|---|
 | `open(format, text, start, zone, policy)` | A handle |
 | `next(after, effort)` | The least occurrence strictly after `after` |
+| `previous(before, effort)` | The greatest occurrence strictly before `before`. [Cron formats only](#previous-occurrence) |
 | `matches(at, effort)` | Whether `at` is an occurrence |
 | `between(start, end, max_items, effort)` | A page: the first occurrences in `[start, end)` and a cursor if there are more |
 | `resume(start, end, last, max_items, effort)` | The page after the cursor `last` of the same window |
@@ -102,6 +103,18 @@ last item, and is present only if another occurrence follows in the window.
 The cursor is a plain instant and does not record where it came from.
 Resume with the same schedule, zone, policy and window. A rule with COUNT is
 generally charged from DTSTART for every page, so prefer large pages for it.
+
+## Previous occurrence
+
+`previous` is defined for the cron formats, `cron-temporal` included, by
+[their profile](cron.md#previous-occurrence). It is `exhausted` if nothing
+occurs before the cursor, back to year 1, and never `known-empty`. The last
+second of year 9999 is an occurrence that `next` reaches and `previous` does
+not.
+
+With an RRULE format it is `unsupported` with the reason `PreviousQuery`,
+even if the schedule is empty. A cursor that is not an instant is
+`out-of-range` before that. Batches have no `previous`.
 
 ## Batches
 
@@ -195,9 +208,9 @@ must pass on a number that it does not know. Names are stable as well.
 |---|---|---|
 | 0 | `ok` | The call has a value: a handle, an instant, a truth value or a page |
 | 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor in range: none were given, or each was excluded or skipped in a gap |
-| 2 | `exhausted` | `next` only. No later occurrence through year 9999, and not `known-empty`. This is the answer after the last date of a schedule without a rule |
+| 2 | `exhausted` | `next` and `previous` only. For `next`, no later occurrence through year 9999, and not `known-empty`. This is the answer after the last date of a schedule without a rule. For `previous`, no earlier occurrence from year 1 |
 | 3 | `invalid` | The input breaks the grammar or a range. See the reason |
-| 4 | `unsupported` | The input is outside the supported subset. See the reason |
+| 4 | `unsupported` | The input, or `previous` for its format, is outside the supported subset. See the reason |
 | 5 | `missing-zone` | The zone is absent, unknown or not the one that the text needs |
 | 6 | `out-of-range` | An instant or local time is outside years 1 through 9999 |
 | 7 | `input-limit` | The text or `max_items` is over its limit |
@@ -233,6 +246,7 @@ and so does the year of `cron-temporal`, whose range is 2000–2100.
 | 3 | `UnknownPolicy` | unknown policy name |
 | 4 | `UnexpectedStart` | start with a format that takes none |
 | 5 | `BatchShape` | batch columns, outputs or row range do not fit |
+| 6 | `PreviousQuery` | previous occurrence of an RRULE format |
 | 100 | `Cursor` | cursor |
 | 101 | `CursorVersion` | cursor format version |
 | 102 | `CursorSchedule` | cursor from another schedule |
