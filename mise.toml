@@ -7,7 +7,10 @@
 min_version = "2026.12.15"
 
 [tools]
-rust = { version = "stable", components = "clippy,rustfmt" }
+# An exact version, so a new release cannot turn CI red. To raise it, change
+# the number, run `mise run check` and fix its new lints in the same commit.
+# `mise run newest-rust` shows them ahead of time. CI runs that once a week.
+rust = { version = "1.101.0", components = "clippy,rustfmt" }
 
 [vars]
 nightly = "nightly-2026-09-30"
@@ -31,6 +34,20 @@ cargo.binstall = false
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
 run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }]
+
+[tasks.rust-version]
+description = "The Rust that the tasks use"
+run = "rustc --version"
+
+# Not part of `verify`: a new release is no fault of a pull request.
+[tasks.newest-rust]
+description = "`mise run check` with the newest stable Rust in place of the pinned one"
+run = [
+  "rustup toolchain install stable --no-self-update --profile minimal --component clippy,rustfmt",
+  # Fail if the tasks would still use the pin.
+  "used=$(MISE_RUST_VERSION=stable mise run -q rust-version); echo \"$used\"; [ \"$used\" = \"$(rustup run stable rustc --version)\" ]",
+  "MISE_RUST_VERSION=stable mise run check",
+]
 
 # The groups below exist because CI runs each in a job of its own. A test in
 # design/formats.rs checks that the workflows run everything `verify` does.

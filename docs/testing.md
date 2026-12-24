@@ -18,14 +18,15 @@
 External tools and the checks that use them are declared in
 [mise.toml](../mise.toml). Install [mise](https://mise.jdx.dev) 2026.12.15
 or later, run `mise trust` once, and run a task from anywhere in the
-repository. mise installs the pinned tools that the task needs, and
-updates the stable Rust toolchain through rustup when it first installs it.
+repository. mise installs the pinned tools that the task needs, Rust
+included.
 
 | Task | What it runs |
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run fresh-properties` | [Every property from a new seed](#fresh-seeds). Not part of `verify` |
+| `mise run newest-rust` | [`check` with the newest stable Rust](#rust-version). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
@@ -191,6 +192,14 @@ PROPTEST_RNG_SEED=N mise run fresh-properties
 ```
 
 Keep a failure as a named test, as for any other counterexample.
+
+### Rust version
+
+mise.toml pins an exact Rust release, so a new one cannot turn a pull request
+red. Once a week [another workflow](../.github/workflows/rust-scheduled.yml)
+runs `check` with the newest stable release and prints which one that is. If it
+fails, raise the pin and fix the new lints in one commit. The pins for Verus,
+the nightly and the minimum version are separate.
 
 ## macOS and Windows
 
