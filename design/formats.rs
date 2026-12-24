@@ -846,55 +846,53 @@ fn each_requirement_is_enforced() {
 
 // ---------------------------------------------------------------- ignored tests
 
-/// Ignored tests that no mise task runs, by file, the start of the `ignore`
-/// reason, and why. A waiver that excuses nothing fails.
-const MANUAL: [(&str, &str, &str); 1] = [(
-    "design/kani.rs",
-    "requires Kani",
-    "Kani checks are run by hand, see docs/verification.md",
-)];
-
 struct Ignored {
     file: String,
     name: String,
-    reason: String,
 }
 
-/// Every test marked `#[ignore]` under `src/`, `tests/` and `design/`. The
-/// attribute must start its line, and the next `fn` names the test.
-fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
-    fn walk(repo: &Repo, dir: &str, out: &mut Vec<Ignored>) {
+/// The Rust files under `src/`, `tests/` and `design/`.
+fn sources(repo: &Repo) -> Vec<String> {
+    fn walk(repo: &Repo, dir: &str, out: &mut Vec<String>) {
         for name in repo.names(dir) {
             let path = format!("{dir}/{name}");
-            if name == "target" {
-                continue;
-            }
-            if !name.ends_with(".rs") {
+            if name.ends_with(".rs") {
+                out.push(path);
+            } else if name != "target" {
                 walk(repo, &path, out);
-                continue;
-            }
-            let mut pending = None;
-            for line in repo.text(&path).lines().map(str::trim) {
-                if let Some(rest) = line.strip_prefix("#[ignore") {
-                    pending = Some(rest.split('"').nth(1).unwrap_or_default().to_string());
-                }
-                let Some((_, after)) = line.split_once("fn ") else {
-                    continue;
-                };
-                if let Some(reason) = pending.take() {
-                    let end = after.find(|c: char| !c.is_alphanumeric() && c != '_');
-                    out.push(Ignored {
-                        file: path.clone(),
-                        name: after[..end.unwrap_or(after.len())].to_string(),
-                        reason,
-                    });
-                }
             }
         }
     }
     let mut out = Vec::new();
     for dir in ["src", "tests", "design"] {
         walk(repo, dir, &mut out);
+    }
+    out
+}
+
+/// The name that a line declares with `fn`.
+fn declared(line: &str) -> Option<&str> {
+    let (_, after) = line.split_once("fn ")?;
+    let end = after.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$');
+    Some(&after[..end.unwrap_or(after.len())])
+}
+
+/// Every test marked `#[ignore]` under `src/`, `tests/` and `design/`. The
+/// attribute must start its line, and the next `fn` names the test.
+fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
+    let mut out = Vec::new();
+    for file in sources(repo) {
+        let mut pending = false;
+        for line in repo.text(&file).lines().map(str::trim) {
+            pending |= line.starts_with("#[ignore");
+            let Some(name) = declared(line) else { continue };
+            if std::mem::take(&mut pending) {
+                out.push(Ignored {
+                    file: file.clone(),
+                    name: name.to_string(),
+                });
+            }
+        }
     }
     out
 }
@@ -968,32 +966,16 @@ fn orphans(repo: &Repo) -> Vec<String> {
         .filter(|l| !l.trim_start().starts_with('#'))
         .flat_map(|l| l.split('"'))
         .collect();
-    let mut used = [false; MANUAL.len()];
-    let mut out = Vec::new();
-    for test in ignored_tests(repo) {
-        if commands.iter().any(|c| runs(repo, c, &test)) {
-            continue;
-        }
-        let waiver = MANUAL
-            .iter()
-            .position(|w| w.0 == test.file && test.reason.starts_with(w.1));
-        match waiver {
-            Some(i) => used[i] = true,
-            None => out.push(format!(
+    ignored_tests(repo)
+        .iter()
+        .filter(|test| !commands.iter().any(|c| runs(repo, c, test)))
+        .map(|test| {
+            format!(
                 "{}: no mise task runs the ignored test {}",
                 test.file, test.name
-            )),
-        }
-    }
-    for (waiver, used) in MANUAL.iter().zip(used) {
-        if !used {
-            out.push(format!(
-                "the waiver for {} excuses nothing: {}",
-                waiver.0, waiver.2
-            ));
-        }
-    }
-    out
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -1023,6 +1005,101 @@ fn an_orphaned_ignored_test_is_reported() {
     assert!(
         found.iter().any(|m| m.ends_with("every_utc_midnight")),
         "{found:#?}"
+    );
+}
+
+/// The Kani harnesses, by file. The attribute must start its line, and the
+/// next `fn` names the harness. A macro that writes harnesses takes the name
+/// as its first argument.
+fn harnesses(repo: &Repo) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for file in sources(repo) {
+        let text = repo.text(&file);
+        let (mut pending, mut rules) = (false, "");
+        for line in text.lines().map(str::trim) {
+            if let Some(rest) = line.strip_prefix("macro_rules! ") {
+                rules = rest.trim_end_matches([' ', '{']);
+            }
+            pending |= line.starts_with("#[") && line.contains("kani::proof");
+            let Some(name) = declared(line) else { continue };
+            if !std::mem::take(&mut pending) {
+                continue;
+            }
+            if !name.starts_with('$') {
+                out.push((file.clone(), name.to_string()));
+                continue;
+            }
+            for call in text.split(&format!("{rules}!(")).skip(1) {
+                let end = call.find([',', ')']).unwrap_or(call.len());
+                out.push((file.clone(), call[..end].trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Harnesses whose quoted name is in no ignored test of design/kani.rs.
+fn unproved(repo: &Repo) -> Vec<String> {
+    let runner = repo.text("design/kani.rs");
+    let (mut pending, mut inside) = (false, false);
+    let mut bodies = String::new();
+    for line in runner.lines() {
+        pending |= line.starts_with("#[ignore");
+        if line.starts_with("fn ") {
+            inside = std::mem::take(&mut pending);
+        }
+        if inside && !line.trim_start().starts_with("//") {
+            bodies.push_str(line);
+        }
+        inside &= line != "}";
+    }
+    harnesses(repo)
+        .iter()
+        .filter(|(_, name)| !bodies.contains(&format!("\"{name}\"")))
+        .map(|(file, name)| format!("{file}: no test in design/kani.rs runs the harness {name}"))
+        .collect()
+}
+
+#[test]
+fn every_kani_harness_is_run() {
+    let repo = Repo::new();
+    let names = harnesses(&repo);
+    for name in ["unix_public", "product_clock_hms", "part_assembly"] {
+        assert!(names.iter().any(|(_, n)| n == name), "{name} is not found");
+    }
+    let found = unproved(&repo);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_kani_harness_without_a_runner_test_is_reported() {
+    // Split so that this file does not contain the attribute at a line start.
+    let proof = concat!("#[", "kani::proof]\n");
+    let mut repo = Repo::new();
+    let text = format!(
+        "{proof}#[kani::unwind(3)]\nfn alone() {{}}\n\
+         macro_rules! many {{\n($name:ident) => {{\n{proof}fn $name() {{}}\n}};\n}}\n\
+         many!(first);\nmany!(second);\n"
+    );
+    repo.edits.insert("src/orphan.rs".to_string(), Some(text));
+    assert_eq!(
+        unproved(&repo),
+        ["alone", "first", "second"].map(|name| format!(
+            "src/orphan.rs: no test in design/kani.rs runs the harness {name}"
+        ))
+    );
+
+    // The name in a helper or a comment runs nothing.
+    let mut repo = Repo::new();
+    let runner = repo.text("design/kani.rs").replace(
+        "collector(\"collector_page\")",
+        "// \"collector_page\"\ncollector(\"other\")",
+    );
+    repo.edits
+        .insert("design/kani.rs".to_string(), Some(runner));
+    assert_eq!(
+        unproved(&repo),
+        ["design/collector.rs: no test in design/kani.rs runs the harness collector_page"]
     );
 }
 

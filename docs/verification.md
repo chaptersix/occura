@@ -11,7 +11,7 @@ current Rust.
 
 CI checks the core Lean model and the
 [Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
-Kani checks are manual.
+[A nightly workflow](#running-the-kani-harnesses) runs every Kani harness.
 
 ## Core model checks
 
@@ -1662,7 +1662,7 @@ transition times, widths and local labels.
 
 This finite check relies on the Rust generator, the translation of enum
 variants and timestamps, and consistent execution of the oracle in the
-host build and Kani. The proof audit runs in CI. Kani remains manual.
+host build and Kani. The proof audit runs in CI. Kani runs nightly.
 Parsing, general transitions and a composed Rust execution proof remain
 open. The [native test](../tests/audit.rs)
 parses each case, uses the real set and calendar, and compares 72,000
@@ -2520,7 +2520,7 @@ A composed proof remains open.
 ### Rust period indexing
 
 Use the commands below with Kani 0.68.0. The variable-width checks also
-require Z3 (tested with 4.15.4) as `z3` on PATH. CBMC 6.11 fails to
+require Z3 4.15.4 as `z3` on PATH, which `mise run kani` supplies. CBMC 6.11 fails to
 translate Rust formatting types in its default Z3 mode. The runner uses
 the Bitwuzla SMT-LIB encoding with Z3 as the external solver for the
 two division and indexing checks only. Both the encoding and solver
@@ -3101,6 +3101,35 @@ months. The [conformance matrix](conformance.md) lists the tests for the
 remaining helpers. The Kani checks below cover the public Unix conversion,
 bounded parsers and numeric items.
 
+### Running the Kani harnesses
+
+`mise run kani` installs Kani and Z3 on Linux x86-64 and runs every harness
+in the crate and in `design/`. To run some of them, name their tests in the
+[runner](../design/kani.rs):
+
+```sh
+mise run kani -- numeric_loop product_clock_indices
+```
+
+This also works for each command below that names a `--test kani` test. For
+`cargo kani --harness NAME`, use `mise run kani -- NAME`. The runner requires a successful
+verdict and the listed assertions and witnesses, prints the time of each
+harness and stops a harness after 60 minutes. A design test fails if no test
+in the runner names a `#[kani::proof]`.
+
+[A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
+every night in shards. `OCCURA_KANI_SHARD=K/N` selects shard K of N, counted
+from 0. The harness name decides the shard, so a new harness needs no change
+to the workflow. In a sharded run, a test whose harness is in another shard
+passes without running it. Only the printed times show what ran. The job fails
+while any harness fails. [The recorded times](kani-times.md) are from the
+first full run.
+
+mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
+and its dependencies against the lock file in its package. rustup installs
+nightly-2026-08-21, the compiler that the bundle needs, and checks it against
+the channel manifest, not against a checksum recorded here.
+
 ### Public Unix conversion with Kani
 
 The [Rust harness](../src/recurrence/calendar/verification.rs) passes an
@@ -3110,7 +3139,9 @@ of the engine. It checks the exact stored tick and unix_seconds round trip
 on success, and exactly Error::OutOfRange on rejection. There are no input
 assumptions or data-dependent loops in this check.
 
-Reproduce on Linux x86-64 from the repository root with rustup available.
+Reproduce with `mise run kani -- unix_public`. Without mise, install Kani on
+Linux x86-64 from the repository root with rustup available. This download is
+not checked against a recorded checksum.
 
 ```sh
 cargo install --locked --version 0.68.0 kani-verifier

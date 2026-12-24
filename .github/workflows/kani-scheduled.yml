@@ -1,0 +1,31 @@
+name: Scheduled Kani checks
+on:
+  schedule:
+    - cron: '7 6 * * *'
+  workflow_dispatch:
+  # Temporary, to show the workflow before it is on main.
+  push:
+    branches: [claude/kani-nightly-72]
+permissions:
+  contents: read
+jobs:
+  kani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runner splits by harness name over as many shards as this lists.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      # The job fails while any harness fails, loses a witness or runs out of time.
+      - run: mise run kani
+        env:
+          OCCURA_KANI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

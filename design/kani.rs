@@ -1,5 +1,15 @@
-//! Require successful assertions and reachable witnesses in experimental Kani runs.
-use std::{path::Path, process::Command};
+//! Run every Kani harness. Require successful assertions and reachable witnesses.
+//!
+//! `mise run kani` installs the tools and runs all of it. Each `#[kani::proof]`
+//! needs an ignored test here that names it. design/formats.rs checks that.
+use std::{
+    path::Path,
+    process::{Command, Output},
+    time::Instant,
+};
+
+/// The most time one harness may take. Kani then reports it as failed.
+const TIMEOUT: [&str; 4] = ["-Z", "unstable-options", "--harness-timeout", "60m"];
 
 #[test]
 #[ignore = "requires Kani 0.68.0 with loop contracts"]
@@ -161,14 +171,14 @@ fn query_points() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn ranked_period() {
-    for harness in [
+    let harnesses = [
         "grid_secondly",
         "grid_minutely",
         "grid_hourly",
         "grid_daily",
         "grid_weekly",
-    ] {
-        eprintln!("checking {harness}");
+    ];
+    each(&harnesses, |harness| {
         check(
             "occura_partition",
             "stubbing",
@@ -182,7 +192,7 @@ fn ranked_period() {
                 ("first day Tuesday start", "SATISFIED"),
             ],
         );
-    }
+    });
 }
 
 #[test]
@@ -329,7 +339,7 @@ fn collector_civil() {
     );
 }
 
-fn collector(harness: &str) -> std::process::Output {
+fn collector(harness: &str) -> Option<Output> {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // Standalone Kani places artifacts beside its input.
@@ -371,7 +381,8 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .unwrap();
     }
-    Command::new("kani")
+    let mut command = Command::new("kani");
+    command
         .current_dir(out)
         .env(
             "OCCURA_QUERY",
@@ -415,15 +426,10 @@ fn collector(harness: &str) -> std::process::Output {
             } else {
                 "minisat"
             },
-            "-Z",
-            "unstable-options",
-            "--cbmc-args",
-            "--slice-formula",
-            "--object-bits",
-            "12",
         ])
-        .output()
-        .expect("run standalone Kani")
+        .args(TIMEOUT)
+        .args(["--cbmc-args", "--slice-formula", "--object-bits", "12"]);
+    run(harness, &mut command)
 }
 
 fn artifact_lock() -> std::fs::File {
@@ -510,7 +516,8 @@ fn subday_product() {
 
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
-    let run = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
         .args(["kani"])
@@ -537,11 +544,9 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             } else {
                 "cadical"
             },
-            "-Z",
-            "unstable-options",
-            "--cbmc-args",
-            "--slice-formula",
         ])
+        .args(TIMEOUT)
+        .args(["--cbmc-args", "--slice-formula"])
         .args(
             if matches!(harness, "product_field_decode" | "calendar_day_arguments")
                 || harness.starts_with("product_clock_")
@@ -594,13 +599,71 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             } else {
                 &[][..]
             },
-        )
-        .output()
-        .expect("run cargo kani");
-    verify(run, checks);
+        );
+    verify(run(harness, &mut command), checks);
 }
 
-fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
+/// A harness that needs neither a condition nor a solver option.
+fn plain(harness: &str, checks: &[(&str, &str)]) {
+    let _lock = artifact_lock();
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env_remove("RUSTFLAGS")
+        .args(["kani", "-Z", "stubbing", "--harness", harness])
+        .args(TIMEOUT);
+    verify(run(harness, &mut command), checks);
+}
+
+/// Check every harness, also after one fails.
+fn each(harnesses: &[&str], check: impl Fn(&str)) {
+    let failed: Vec<_> = harnesses
+        .iter()
+        .filter(|harness| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(harness))).is_err()
+        })
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// Run one harness and print its time, or nothing if another shard has it.
+fn run(harness: &str, command: &mut Command) -> Option<Output> {
+    if let Ok(shard) = std::env::var("OCCURA_KANI_SHARD") {
+        if !in_shard(harness, &shard) {
+            return None;
+        }
+    }
+    let start = Instant::now();
+    let output = command.output().expect("run Kani");
+    let result = if output.status.success() {
+        ""
+    } else {
+        ", failed"
+    };
+    eprintln!(
+        "kani {harness}: {:.1} s{result}",
+        start.elapsed().as_secs_f64()
+    );
+    Some(output)
+}
+
+/// Whether shard `K/N`, with K from 0, runs the harness. The name decides, so
+/// a new harness joins a shard by itself.
+fn in_shard(harness: &str, shard: &str) -> bool {
+    let (index, count) = shard
+        .split_once('/')
+        .and_then(|(k, n)| Some((k.parse::<u32>().ok()?, n.parse::<u32>().ok()?)))
+        .filter(|(k, n)| k < n)
+        .unwrap_or_else(|| panic!("OCCURA_KANI_SHARD is {shard:?}, not K/N with K < N"));
+    // FNV-1a
+    let hash = harness.bytes().fold(0x811c_9dc5, |h: u32, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    hash % count == index
+}
+
+fn verify(run: Option<Output>, checks: &[(&str, &str)]) {
+    let Some(run) = run else { return };
     let log = format!(
         "{}\n{}",
         String::from_utf8_lossy(&run.stdout),
@@ -958,7 +1021,8 @@ fn rule_shape() {
     std::fs::write(out.join("checks.rs"), generated).unwrap();
     std::fs::copy(root.join("rule_shape.rs"), out.join("rule_shape.rs")).unwrap();
     copy_reasons(root, &out);
-    let run = Command::new("kani")
+    let mut command = Command::new("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -968,10 +1032,9 @@ fn rule_shape() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("rule_shape", &mut command),
         &[
             ("r.plain() == !any_by", "SUCCESS"),
             ("accepted == allowed", "SUCCESS"),
@@ -1073,9 +1136,17 @@ fn product_projection() {
 #[test]
 #[ignore = "requires Kani 0.68.0 and Z3"]
 fn product_clock_indices() {
-    for suffix in [
-        "indices", "hms", "hm_only", "hs", "ms", "h_only", "m_only", "s_only",
-    ] {
+    let harnesses = [
+        "product_clock_indices",
+        "product_clock_hms",
+        "product_clock_hm_only",
+        "product_clock_hs",
+        "product_clock_ms",
+        "product_clock_h_only",
+        "product_clock_m_only",
+        "product_clock_s_only",
+    ];
+    each(&harnesses, |harness| {
         let mut checks = vec![
             ("index == rank / s", "SUCCESS"),
             ("rank / s / m == index", "SUCCESS"),
@@ -1086,16 +1157,11 @@ fn product_clock_indices() {
             ("annual endpoint", "SATISFIED"),
             ("singleton origin", "SATISFIED"),
         ];
-        if suffix == "indices" {
+        if harness == "product_clock_indices" {
             checks.push(("unequal widths", "SATISFIED"));
         }
-        check(
-            "occura_small_set",
-            "stubbing",
-            &format!("product_clock_{suffix}"),
-            &checks,
-        );
-    }
+        check("occura_small_set", "stubbing", harness, &checks);
+    });
 }
 
 #[test]
@@ -1146,7 +1212,8 @@ fn positioned_lookup() {
         out.join("positioned_lookup.rs"),
     )
     .unwrap();
-    let run = Command::new("kani")
+    let mut command = Command::new("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -1156,10 +1223,9 @@ fn positioned_lookup() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("positioned_lookup", &mut command),
         &[
             ("i < self.full", "SUCCESS"),
             ("actual == expected", "SUCCESS"),
@@ -1262,7 +1328,8 @@ fn date_probes() {
     )
     .unwrap();
     std::fs::copy(root.join("date_probes.rs"), out.join("date_probes.rs")).unwrap();
-    let run = Command::new("kani")
+    let mut command = Command::new("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -1272,10 +1339,9 @@ fn date_probes() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("date_probes", &mut command),
         &[
             ("actual == expected", "SUCCESS"),
             ("last annual probe", "SATISFIED"),
@@ -1472,13 +1538,13 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let file = format!("{harness}.rs");
     std::fs::copy(root.join(&file), out.join(&file)).unwrap();
     copy_reasons(root, &out);
-    let run = Command::new("kani")
+    let mut command = Command::new("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([&file, "--harness", harness, "--solver", "cadical"])
-        .output()
-        .unwrap();
-    verify(run, checks);
+        .args(TIMEOUT);
+    verify(run(harness, &mut command), checks);
 }
 
 #[test]
@@ -1517,7 +1583,8 @@ fn matches_offset_seed_last() {
 #[test]
 #[ignore = "requires Kani 0.68.0 with stubbing"]
 fn calendar_grid_seek() {
-    for harness in ["calendar_grid_seek_month", "calendar_grid_seek_year"] {
+    let harnesses = ["calendar_grid_seek_month", "calendar_grid_seek_year"];
+    each(&harnesses, |harness| {
         check(
             "occura_partition",
             "stubbing",
@@ -1534,7 +1601,7 @@ fn calendar_grid_seek() {
                 ("maximum stride", "SATISFIED"),
             ],
         );
-    }
+    });
 }
 
 #[test]
@@ -1690,6 +1757,311 @@ fn calendar_day_arguments() {
             ("minimum lower", "SATISFIED"),
             ("maximum lower", "SATISFIED"),
             ("interior midnight", "SATISFIED"),
+        ],
+    );
+}
+
+/// The check in core that every `assert_eq!` failure reaches. Its message is
+/// the same for all of them.
+const EQUAL: &str = "core::panicking::assert_failed_inner.assertion.1";
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn unix_public() {
+    plain(
+        "unix_public",
+        &[
+            ("i128::from(t.0) == tick", "SUCCESS"),
+            ("Err(Error::OutOfRange)", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn unix_epoch_time_fields() {
+    plain(
+        "unix_epoch_time_fields",
+        &[
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("t.unix_seconds() == (h * 60 + m) * 60 + s", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn malformed_utc_ascii() {
+    plain(
+        "malformed_utc_ascii",
+        &[
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn local_grammar() {
+    plain(
+        "local_grammar",
+        &[
+            ("assertion failed: result.is_none()", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn utc_numeric_status() {
+    plain(
+        "utc_numeric_status",
+        &[
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("assertion failed: result.is_ok()", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn utc_adapter() {
+    plain("utc_adapter", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn non_ascii_utc() {
+    plain("non_ascii_utc", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn clock_item() {
+    plain("clock_item", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_integer() {
+    plain("positive_integer", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_result() {
+    plain("positive_result", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_step_domain() {
+    plain("positive_step_domain", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_finish_domain() {
+    plain("positive_finish_domain", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn week_start_partition() {
+    plain(
+        "week_start_partition",
+        &[
+            ("start <= day && day < start + 7", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            ("start == -6 && day == 0", "SATISFIED"),
+            ("day == 3_652_428", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn field_selection() {
+    plain(
+        "field_selection",
+        &[
+            ("!expand && len != 0 && !present", "SUCCESS"),
+            ("len == 0 && v == seed", "SUCCESS"),
+            ("v == current && (len == 0 || present)", "SUCCESS"),
+            ("expand && len > 0", "SUCCESS"),
+            ("core::ptr::eq(values, input)", "SUCCESS"),
+            ("!expand && output.is_none()", "SATISFIED"),
+            ("!expand && output.is_some()", "SATISFIED"),
+            ("matches!(output, Some(Field::Many(_)))", "SATISFIED"),
+            ("len == 0 && expand", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn product_annual_rank() {
+    plain(
+        "product_annual_rank",
+        &[
+            (EQUAL, "SUCCESS"),
+            ("(0..315_537_897_600).contains(&actual)", "SUCCESS"),
+            (
+                "rank == 31_622_399 && actual == 315_537_897_599",
+                "SATISFIED",
+            ),
+            ("rank == 0 && actual == 0", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positioned_product_iteration() {
+    plain(
+        "positioned_product_iteration",
+        &[
+            (EQUAL, "SUCCESS"),
+            (": specified && mask == 0", "SATISFIED"),
+            (": !specified", "SATISFIED"),
+            ("mask == 5", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn signed_position_domain() {
+    plain(
+        "signed_position_domain",
+        &[
+            ("assertion failed: i < size", "SUCCESS"),
+            (
+                "assertion failed: p == before + 1 || p == -(after + 1)",
+                "SUCCESS",
+            ),
+            ("p < -n || p > n", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            (
+                "size == 31_622_400 && rank == Some(31_622_399)",
+                "SATISFIED",
+            ),
+            ("position == 366 && rank == Some(365)", "SATISFIED"),
+            ("position == -366 && rank == Some(0)", "SATISFIED"),
+            ("position == -366 && rank.is_none()", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn position_collection_pair() {
+    plain(
+        "position_collection_pair",
+        &[
+            ("ranks.len() <= len", "SUCCESS"),
+            ("ranks[0] < ranks[1]", "SUCCESS"),
+            ("rank < size", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            ("signed alias", "SATISFIED"),
+            ("empty pair", "SATISFIED"),
+            ("sorted pair", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn fixed_seek_safety() {
+    plain(
+        "fixed_seek_safety",
+        &[
+            ("index >= 0", "SUCCESS"),
+            ("negative weekly base", "SATISFIED"),
+            ("before first period", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn transition_classification() {
+    plain(
+        "transition_classification",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("image underflow", "SATISFIED"),
+            ("image overflow", "SATISFIED"),
+            ("gap start", "SATISFIED"),
+            ("overlap start", "SATISFIED"),
+            ("return to unique", "SATISFIED"),
+            ("wide local boundary", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn zone_constructor() {
+    plain(
+        "zone_constructor",
+        &[
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            (
+                "owned.changes.len() == n && owned.initial == offsets[0]",
+                "SUCCESS",
+            ),
+            ("z.name() == name && z.version() == version", "SUCCESS"),
+            (
+                "kept.at == table[j].at && kept.offset == table[j].offset",
+                "SUCCESS",
+            ),
+            ("z.min <= value && value <= z.max", "SUCCESS"),
+            ("minimum && maximum", "SUCCESS"),
+            ("late rejection", "SATISFIED"),
+            ("constant offset", "SATISFIED"),
+            ("offset extremes", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn counted_transition_image() {
+    plain(
+        "counted_transition_image",
+        &[
+            ("(c.hits, c.consumes)", "SUCCESS"),
+            ("hidden policy error", "SATISFIED"),
+            ("hidden double image", "SATISFIED"),
+            ("visible double image", "SATISFIED"),
+            ("skipped local time", "SATISFIED"),
+            ("underflowing image", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn two_transition_inverse() {
+    plain(
+        "two_transition_inverse",
+        &[
+            ("zone.mapping(local) == Ok(expected)", "SUCCESS"),
+            ("x <= local - zone.min", "SUCCESS"),
+            ("y <= local - zone.min", "SUCCESS"),
+            ("z <= local - zone.min", "SUCCESS"),
+            ("first fold", "SATISFIED"),
+            ("second fold", "SATISFIED"),
+            ("first gap", "SATISFIED"),
+            ("second gap", "SATISFIED"),
+            ("tight spacing", "SATISFIED"),
+            ("search past table", "SATISFIED"),
         ],
     );
 }
