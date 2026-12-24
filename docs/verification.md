@@ -3641,7 +3641,7 @@ comparison](testing.md#collector-comparison) covers 20 zones against an engine
 without this seek, and it compares cursors as text. Seven deliberate faults in
 the bounds, among them a seek one second late, a stop one second early, no
 margin at the change and bounds used too far from the cursor, each failed both.
-Three in the restarts each failed the collector comparison.
+So did three in the restarts.
 
 ## Cron cycle and cross-format sets
 

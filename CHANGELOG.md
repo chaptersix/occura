@@ -53,9 +53,10 @@ which a query returns `BudgetExceeded`.
   and plain rules in an IANA zone answer for far less. A counted rule whose
   second period is evaluated only to size a skip is charged one unit for it,
   which it was not before (#9).
-- `between`, `resume`, `matches`, `first_page` and `next` read far fewer
-  periods of SECONDLY, MINUTELY and HOURLY rules in an IANA zone, so they
-  answer for less `work`. Results, errors and cursors are unchanged (#56).
+- `between`, `resume`, `matches`, `first_page`, `next_page` and `next` read far
+  fewer periods of SECONDLY, MINUTELY and HOURLY rules in an IANA zone, so they
+  answer for less `work`. The batch call `due` of the host API gains too.
+  Results, errors and cursors are unchanged (#56).
 - In America/Nuuk and America/Godthab, local times from 23:00 to 23:59:59 on
   2023-10-28 resolve to one instant, at offset -02. They were read as
   repeated, because jiff 1.1.1 applies the zone's rule for later years too
