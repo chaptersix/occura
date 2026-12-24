@@ -26,6 +26,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run bench` | Benchmark answers and allocation assertions |
+| `mise run builds` | `bench`, `msrv` and `no-std` |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
@@ -42,6 +43,8 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+[CI](#ci) runs the parts of these tasks side by side.
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani
 checks are run by hand and are listed there as the exception.
@@ -136,6 +139,24 @@ first UTC day against domain enumeration, including duplicates, padded
 digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
+
+## CI
+
+[ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
+push and pull request, one job for each task in its matrix. `mise run TASK`
+repeats a job. The groups `crate`, `bindings`, `builds` and `sweep-*` exist
+only to give the jobs similar lengths. [The format gate](#format-gate) expands
+`verify` into its tasks and fails if ci.yml leaves one out.
+
+The Temporal sweep is too long for one job. One half runs the tests whose path
+contains `props::heavy::` and the other skips the same text, so every test is
+in exactly one half, and a new one needs no entry anywhere. The gate accepts a
+sweep that selects by name only beside its opposite.
+
+The job `ci` is the one result to require. It fails unless every other job
+succeeded, also if one was cancelled or skipped. A new commit cancels the run
+of the one before it on the same branch or pull request. Runs on `main` are
+never cancelled.
 
 ## Host API
 

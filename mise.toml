@@ -20,6 +20,8 @@ maturin = "1.17.0"
 # One release for the oldest and the newest Python of the package's tests.
 numpy = "2.3.5"
 mypy = "2.5.0"
+# Cases of each property in the sweeps.
+sweep_cases = "{{ get_env(name='PROPTEST_CASES', default='2000') }}"
 
 [settings]
 # Build cargo tools from crates.io with their lock file, not from a binary.
@@ -27,7 +29,21 @@ cargo.binstall = false
 
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
-run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "host" }, { task = "wasm" }, { task = "wasm-demo" }, { task = "package" }]
+run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }]
+
+# The groups below exist because CI runs each in a job of its own. A test in
+# design/formats.rs checks that the workflows run everything `verify` does.
+[tasks.crate]
+description = "Formatting, lints, the crate's tests and packaging"
+run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "package" }]
+
+[tasks.bindings]
+description = "The host API, the WebAssembly module and the demo page"
+run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
+
+[tasks.builds]
+description = "Benchmark answers and builds for other toolchains and targets"
+run = [{ task = "bench" }, { task = "msrv" }, { task = "no-std" }]
 
 [tasks.fmt]
 description = "Check formatting"
@@ -130,19 +146,34 @@ run = "cargo package --locked"
 
 [tasks.sweeps]
 description = "Ignored long tests, optimized with overflow checks and debug assertions"
-env = { PROPTEST_CASES = "{{ get_env(name='PROPTEST_CASES', default='2000') }}", OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin" }
+run = [{ task = "sweep-fixed" }, { task = "sweep-temporal" }, { task = "sweep-temporal-heavy" }]
+
+[tasks.sweep-fixed]
+description = "The sweeps of the crate, cron, the zone data and the audit"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin" }
 run = [
   "cargo test --locked --profile sweep --lib all_signed_week_numbers -- --ignored",
   "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
   "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
-  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test zone_data -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --features tz-fat --test zone_data -- --include-ignored",
   # fixed_size_utc_sample checks fresh random rows. The file stays for replay.
   "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit -- --include-ignored",
 ]
+
+# These two split one target by a name and its opposite, so that every test,
+# also a new one, is in exactly one of them. design/formats.rs checks that.
+[tasks.sweep-temporal]
+description = "The Temporal sweep without the wide windows"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
+run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored --skip props::heavy::"
+
+[tasks.sweep-temporal-heavy]
+description = "The Temporal sweep over wide windows"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
+run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored props::heavy::"
 
 [tasks.bench]
 description = "Benchmark answers and allocation assertions"
@@ -346,4 +377,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "builds" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]

@@ -224,6 +224,67 @@ fn task(repo: &Repo, name: &str) -> String {
     body[..body.find("\n[").unwrap_or(body.len())].to_string()
 }
 
+/// The tasks that a `run` list names.
+fn subtasks(body: &str) -> Vec<&str> {
+    let names = body.split("task = \"").skip(1);
+    names.filter_map(|t| t.split('"').next()).collect()
+}
+
+/// The quoted `cargo test` commands in a part of mise.toml.
+fn test_commands(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| l.split('"'))
+        .filter(|c| c.contains("cargo test "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The `cargo test` commands of a task and of the tasks that it runs.
+fn commands(repo: &Repo, name: &str) -> Vec<String> {
+    let body = task(repo, name);
+    let mut out = test_commands(&body);
+    for name in subtasks(&body) {
+        out.extend(commands(repo, name));
+    }
+    out
+}
+
+/// Joins each pair of commands that split a target into the tests with a name
+/// and those without it, as in `-- NAME` and `-- --skip NAME`. The harness
+/// puts every test in exactly one of the two. A command that selects by name
+/// without its opposite is reported and left out.
+fn joined(commands: &[String]) -> (Vec<String>, Vec<String>) {
+    // The command without the names, the names it runs and the names it skips.
+    let parts = |command: &str| {
+        let (cargo, harness) = command.rsplit_once(" -- ").unwrap_or((command, ""));
+        let (mut whole, mut only, mut skip) = (format!("{cargo} --"), Vec::new(), Vec::new());
+        let mut words = harness.split_whitespace();
+        while let Some(word) = words.next() {
+            match word {
+                "--skip" => skip.push(words.next().unwrap_or_default().to_string()),
+                w if w.starts_with('-') => whole += &format!(" {w}"),
+                w => only.push(w.to_string()),
+            }
+        }
+        (whole, only, skip)
+    };
+    let commands: BTreeSet<&String> = commands.iter().collect();
+    let all: Vec<_> = commands.iter().map(|c| parts(c)).collect();
+    let (mut out, mut wrong) = (Vec::new(), Vec::new());
+    for (command, (whole, only, skip)) in commands.iter().zip(&all) {
+        let opposite = (whole.clone(), skip.clone(), only.clone());
+        if only.is_empty() && skip.is_empty() {
+            out.push(command.to_string());
+        } else if only.len() + skip.len() > 1 || !all.contains(&opposite) {
+            wrong.push(format!("no command runs what `{command}` leaves out"));
+        } else if skip.is_empty() {
+            out.push(whole.clone());
+        }
+    }
+    (out, wrong)
+}
+
 fn has_word(text: &str, word: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|w| w == word)
@@ -312,9 +373,9 @@ fn artifact(repo: &Repo, format: &Table, key: &str, item: &str) -> Vec<String> {
                 }
             }
             if key == "sweep" {
-                let run = task(repo, "sweeps");
+                let (run, _) = joined(&commands(repo, "sweeps"));
                 let want = format!("--test {item} -- --include-ignored");
-                if !run.contains(&want) {
+                if !run.iter().any(|c| c.ends_with(&want)) {
                     out.push(format!("the sweeps task in mise.toml does not run {item}"));
                 }
             }
@@ -497,6 +558,88 @@ fn unclaimed(
     out
 }
 
+/// The jobs of a workflow with their lines.
+fn jobs(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().skip_while(|l| *l != "jobs:").skip(1) {
+        let name = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'));
+        match (name.filter(|n| !n.starts_with([' ', '#'])), out.last_mut()) {
+            (Some(name), _) => out.push((name.to_string(), Vec::new())),
+            (None, Some((_, lines))) => lines.push(line.trim().to_string()),
+            (None, None) => {}
+        }
+    }
+    out
+}
+
+/// The tasks that a workflow runs by name or through a matrix of them.
+fn tasks_run(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (_, lines) in jobs(text) {
+        let bare = || lines.iter().map(|l| l.trim_start_matches("- "));
+        for name in bare().filter_map(|l| l.strip_prefix("run: mise run ")) {
+            if name == "${{ matrix.task }}" {
+                out.extend(bare().filter_map(|l| l.strip_prefix("task: ").map(str::to_string)));
+            } else {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The tasks that no workflow runs, neither by name nor by all their parts.
+fn not_run(repo: &Repo, name: &str, runs: &[String]) -> Vec<String> {
+    if runs.iter().any(|r| r == name) {
+        return Vec::new();
+    }
+    // Only a task that consists of other tasks can be run in parts.
+    let body = task(repo, name);
+    let list = body.lines().find(|l| l.starts_with("run = "));
+    let parts = list.map(subtasks).unwrap_or_default();
+    let quotes = list.map_or(0, |l| l.matches('"').count());
+    if parts.is_empty() || quotes != 2 * parts.len() {
+        return vec![name.to_string()];
+    }
+    let missing = parts.iter().map(|part| not_run(repo, part, runs));
+    missing.collect::<Vec<_>>().concat()
+}
+
+/// Branches and pull requests run ci.yml, and its last job, `ci`, stands for
+/// all of it.
+fn one_result(repo: &Repo) -> Vec<String> {
+    let mut out = Vec::new();
+    let dir = ".github/workflows";
+    for file in repo.names(dir) {
+        let text = repo.text(&format!("{dir}/{file}"));
+        if file != "ci.yml" && text.contains("pull_request") {
+            out.push(format!(
+                "{dir}/{file}: only ci.yml may run on a pull request"
+            ));
+        }
+    }
+    let jobs = jobs(&repo.text(&format!("{dir}/ci.yml")));
+    let Some((_, last)) = jobs.iter().find(|j| j.0 == "ci") else {
+        return vec![format!("{dir}/ci.yml has no job ci")];
+    };
+    let needs = last.iter().find_map(|l| l.strip_prefix("needs: "));
+    for (name, lines) in jobs.iter().filter(|j| j.0 != "ci") {
+        if !needs.is_some_and(|n| has_word(n, name)) {
+            out.push(format!("{dir}/ci.yml: the job ci does not need {name}"));
+        }
+        if lines.iter().any(|l| l.contains("continue-on-error")) {
+            out.push(format!("{dir}/ci.yml: {name} hides a failure"));
+        }
+    }
+    let verdict = "all(.[]; .result == \"success\")";
+    if !last.iter().any(|l| l == "if: always()") || !last.iter().any(|l| l.contains(verdict)) {
+        out.push(format!(
+            "{dir}/ci.yml: the job ci does not check every result"
+        ));
+    }
+    out
+}
+
 /// `mise run verify` and the workflows must run the same tasks.
 fn workflows(repo: &Repo) -> Vec<String> {
     let dir = ".github/workflows";
@@ -510,8 +653,8 @@ fn workflows(repo: &Repo) -> Vec<String> {
                     i + 1
                 ));
             }
-            runs.push(line.trim().trim_start_matches("- ").to_string());
         }
+        runs.extend(tasks_run(&repo.text(&format!("{dir}/{file}"))));
     }
     let manifest = repo.text("Cargo.toml");
     let minimum = manifest
@@ -525,19 +668,20 @@ fn workflows(repo: &Repo) -> Vec<String> {
         ));
     }
     let verify = task(repo, "verify");
-    let tasks: Vec<&str> = verify
-        .split("task = \"")
-        .skip(1)
-        .filter_map(|t| t.split('"').next())
-        .collect();
+    let tasks = subtasks(&verify);
     if tasks.is_empty() {
         out.push("mise.toml has no verify task that lists others".to_string());
     }
     for name in tasks {
-        if !runs.contains(&format!("run: mise run {name}")) {
-            out.push(format!("no workflow runs `mise run {name}`"));
-        }
+        let missing = not_run(repo, name, &runs).into_iter();
+        out.extend(missing.map(|name| format!("no workflow runs `mise run {name}`")));
     }
+    out.extend(one_result(repo));
+    let mut tests = commands(repo, "verify");
+    out.extend(joined(&tests).1);
+    tests.sort();
+    let twice = tests.windows(2).filter(|w| w[0] == w[1]);
+    out.extend(twice.map(|w| format!("`mise run verify` runs `{}` twice", w[0])));
     out
 }
 
@@ -840,16 +984,101 @@ fn each_requirement_is_enforced() {
         &["the msrv task in mise.toml does not use Rust 1.86, the rust-version in Cargo.toml"],
     );
     case(
-        &[(".github/workflows/formal.yml", "mise run proofs", "true")],
+        &[(".github/workflows/ci.yml", "- task: proofs", "- os: proofs")],
         &["no workflow runs `mise run proofs`"],
     );
     case(
         &[(
-            ".github/workflows/formal.yml",
-            "run: mise run proofs",
-            "run: mise run proofs\n      - run: cargo test",
+            ".github/workflows/ci.yml",
+            "run: mise run python",
+            "run: mise run python\n      - run: cargo test",
         )],
-        &[".github/workflows/formal.yml: calls cargo directly. Use a mise task"],
+        &[".github/workflows/ci.yml: calls cargo directly. Use a mise task"],
+    );
+    let ci = ".github/workflows/ci.yml";
+    // A part of a group, a group that gains a command of its own, and a matrix
+    // that no step reads.
+    case(
+        &[(ci, "- task: sweep-temporal-heavy\n", "")],
+        &["no workflow runs `mise run sweep-temporal-heavy`"],
+    );
+    case(
+        &[(
+            "mise.toml",
+            "run = [{ task = \"crate\" }, ",
+            "run = [\"true\", { task = \"crate\" }, ",
+        )],
+        &["no workflow runs `mise run check`"],
+    );
+    case(
+        &[(ci, "mise run ${{ matrix.task }}", "true")],
+        &[
+            "no workflow runs `mise run fmt`",
+            "no workflow runs `mise run clippy`",
+            "no workflow runs `mise run test`",
+            "no workflow runs `mise run package`",
+            "no workflow runs `mise run design`",
+            "no workflow runs `mise run host`",
+            "no workflow runs `mise run wasm`",
+            "no workflow runs `mise run wasm-demo`",
+            "no workflow runs `mise run sweep-fixed`",
+            "no workflow runs `mise run sweep-temporal`",
+            "no workflow runs `mise run sweep-temporal-heavy`",
+            "no workflow runs `mise run bench`",
+            "no workflow runs `mise run msrv`",
+            "no workflow runs `mise run no-std`",
+            "no workflow runs `mise run proofs`",
+            "no workflow runs `mise run verus`",
+            "no workflow runs `mise run fuzz`",
+        ],
+    );
+
+    // The one required result.
+    case(
+        &[(ci, "needs: [linux, python]", "needs: [linux]")],
+        &[".github/workflows/ci.yml: the job ci does not need python"],
+    );
+    case(
+        &[(ci, "if: always()", "if: success()")],
+        &[".github/workflows/ci.yml: the job ci does not check every result"],
+    );
+    case(
+        &[(
+            ci,
+            "    name: python (",
+            "    continue-on-error: true\n    name: python (",
+        )],
+        &[".github/workflows/ci.yml: python hides a failure"],
+    );
+    new(
+        ".github/workflows/extra.yml",
+        "on: pull_request\n",
+        &[".github/workflows/extra.yml: only ci.yml may run on a pull request"],
+    );
+
+    // The halves of the Temporal sweep must stay opposites.
+    let run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored";
+    let left_out = |rest: &str| format!("no command runs what `{run} {rest}` leaves out");
+    let unswept = "[temporal] sweep: the sweeps task in mise.toml does not run temporal";
+    case(
+        &[("mise.toml", "ignored props::heavy::", "ignored props::")],
+        &[
+            unswept,
+            &left_out("--skip props::heavy::"),
+            &left_out("props::"),
+        ],
+    );
+    case(
+        &[(
+            "mise.toml",
+            "ignored --skip props::heavy::",
+            "ignored props::heavy::",
+        )],
+        &[
+            unswept,
+            &left_out("props::heavy::"),
+            &format!("`mise run verify` runs `{run} props::heavy::` twice"),
+        ],
     );
 }
 
@@ -919,7 +1148,8 @@ fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
 ///   target option is the whole crate;
 /// * it has no name filter, or the filter is part of the function name.
 ///
-/// So a command without a filter runs every ignored test of its target.
+/// So a command without a filter runs every ignored test of its target. Names
+/// after `--` count only as a pair of opposites, see [`joined`].
 /// `uv run OPTIONS -- cargo test ..` counts as the cargo command it wraps.
 fn runs(repo: &Repo, command: &str, test: &Ignored) -> bool {
     let mut words: Vec<&str> = command.split_whitespace().collect();
@@ -972,11 +1202,7 @@ fn runs(repo: &Repo, command: &str, test: &Ignored) -> bool {
 
 fn orphans(repo: &Repo) -> Vec<String> {
     let mise = repo.text("mise.toml");
-    let commands: Vec<&str> = mise
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .flat_map(|l| l.split('"'))
-        .collect();
+    let (commands, _) = joined(&test_commands(&mise));
     let mut used = [false; MANUAL.len()];
     let mut out = Vec::new();
     for test in ignored_tests(repo) {

@@ -1,10 +1,36 @@
-name: Rust
-on: [push, pull_request]
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# A new commit replaces the run of the last one, except on main. The group of
+# each run there is its own, because a shared one also drops a waiting run.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
-  check:
+  linux:
+    name: ${{ matrix.task }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Slowest first. A test in design/formats.rs checks that these are all
+        # of `mise run verify`.
+        include:
+          - task: fuzz
+          - task: sweep-fixed
+          - task: sweep-temporal-heavy
+          - task: proofs
+          - task: sweep-temporal
+          - task: crate
+          - task: design
+          - task: builds
+          - task: bindings
+          - task: verus
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -13,31 +39,12 @@ jobs:
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
           cache: false
-      - run: mise run check
-      - run: mise run sweeps
-      - run: mise run bench
-  msrv:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run ${{ matrix.task }}
+      - uses: actions/upload-artifact@v4
+        if: failure() && matrix.task == 'fuzz'
         with:
-          version: 2026.12.15
-          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
-          install: false # each task installs what it needs
-          cache: false
-      - run: mise run msrv
-  no-std:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.15
-          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
-          install: false # each task installs what it needs
-          cache: false
-      - run: mise run no-std
+          name: fuzz-failures
+          path: fuzz/artifacts/
   python:
     name: python (${{ matrix.os }})
     strategy:
@@ -62,3 +69,14 @@ jobs:
           install: false # each task installs what it needs
           cache: false
       - run: mise run python
+  # The one result to require. It fails unless every job above succeeded, so
+  # also if one was skipped or cancelled.
+  ci:
+    if: always()
+    needs: [linux, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$NEEDS" | jq --exit-status 'length > 0 and all(.[]; .result == "success")'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
