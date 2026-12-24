@@ -1039,3 +1039,20 @@ fn a_date_in_a_zone_almost_a_day_behind_utc() {
     ];
     assert_eq!(spans(&plan), pairs(&expected));
 }
+
+/// The gap runs from December 30 13:00 to January 1 11:00, so the midnight of
+/// December 31 resolves to the change, 12:00Z. So would the next midnight, but
+/// it is of the year 10000, and no date. The date of the start is December 31,
+/// and its end is that next midnight. A label outside the years has the offset
+/// at the last supported instant, +23:00, which gives December 31 01:00Z. That
+/// is before the start, and an end is never before its start.
+#[test]
+fn a_last_date_that_shares_its_start_with_the_next_midnight() {
+    let zone = table("Test", -23 * HOUR, &[("99991231T120000Z", 23 * HOUR)]);
+    let plan = Schedule::parse("DTSTART;VALUE=DATE:99991231")
+        .unwrap()
+        .compile_in(zone, gap(Gap::Transition))
+        .unwrap();
+    let change = "99991231T120000Z";
+    assert_eq!(spans(&plan), pairs(&[(change, change)]));
+}
