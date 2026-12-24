@@ -191,7 +191,9 @@ determines which resolved instants actually appear.
 ## Costs and outcomes
 
 Queries operate on the finite instant domain above. Exhausted means no later
-representable occurrence in this domain. KnownEmpty is returned, for every
+representable occurrence in this domain. From
+[`CronPlan::previous`](cron.md#previous-occurrence) it means no earlier one.
+KnownEmpty is returned, for every
 cursor, when a plan without an RRULE holds no dates at all: none were given,
 or each one was excluded or skipped in a gap by the policy. If any date is
 left, the answer after the last one is Exhausted. A plan with an RRULE never

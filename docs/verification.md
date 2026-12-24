@@ -3544,9 +3544,11 @@ step by instant and have a scan of their own, `Plan::step`.
 [RRule::uniform](../src/recurrence/rule.rs) holds. The first period is
 visited before the seek because DTSTART clips it. That visit can also
 end the scan or fail. A cursor restart at a later period seeks from there,
-so that a page never needs more work than `resume`. The candidate count is
-read from the second period or the restart. Every later period that ends at or before the lower bound less
-the largest offset holds that many candidates, all at or after DTSTART
+so that a page of a uniform rule never needs more work than `resume`. The
+weekday cycle skips only from DTSTART. A cursor written by hand can name an
+early restart, and its page then scans what `resume` skips. The candidate
+count is read from the second period or the restart. Every later period that
+ends at or before the lower bound less the largest offset holds that many candidates, all at or after DTSTART
 and all before the window. The skip costs one unit if it has to evaluate
 that period, and each skipped period spends one COUNT slot per
 candidate. It stops one slot short of COUNT so the ordinary guards handle
@@ -3594,6 +3596,12 @@ cron search and `RecurrenceSet` rely on.
   search may stop one cycle after its start. The correspondence between
   the Rust field predicate and this invariance is argued from the code and
   tested, not proved.
+* `horizon_back`: the same before a cursor. It lets the search of
+  `CronPlan::previous` stop one cycle before its start.
+* `least_greatest`, `least_greatest_gap`, `greatest_least` and
+  `greatest_least_gap`: the [round trips](cron.md#previous-occurrence) of
+  `next` and `previous`, for any set of instants. That `previous` returns the
+  greatest member is tested against the model, not proved.
 * `union`: the least of two exact successor oracles is an exact successor
   oracle for the union. `loop_found` and `loop_none` show that taking the
   union's successor and skipping excluded instants returns exactly the

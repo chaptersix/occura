@@ -647,6 +647,221 @@ impl RefZone {
     }
 }
 
+// ---------------------------------------------------------------- previous
+
+/// First and last instant of the domain, 0001-01-01T00:00:00Z and
+/// 9999-12-31T23:59:59Z. As labels they are the first and last label.
+pub const ERA_FIRST: i64 = -62_135_596_800;
+pub const ERA_LAST: i64 = 253_402_300_799;
+
+/// Days after which the Gregorian calendar repeats, weekdays included.
+const CYCLE_DAYS: i64 = 146_097;
+
+/// The answer of a `previous` query over a bounded lookback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefPrevious {
+    /// The greatest occurrence before the cursor.
+    At(i64),
+    /// Nothing precedes the cursor. This is proved: the walk reached the
+    /// first day of year 1 or of the first selectable year, or it covered a
+    /// whole Gregorian cycle without a matching day.
+    Exhausted,
+    /// The lookback held neither an occurrence nor a label that fails the
+    /// query, and it ended before that proof. Something may lie before it.
+    NothingInSpan,
+    /// A label resolves to an instant outside years 1 through 9999.
+    OutOfRange,
+    /// `MissingTime`, `RepeatedTime` or `Unsupported`.
+    Error(RefError),
+}
+
+/// What a zone and a policy make of one matching label.
+enum Settled {
+    /// The instants of the label. None if the policy skips it.
+    Fires(Vec<i64>),
+    /// The label is rejected.
+    Rejected(Rejected),
+}
+
+#[derive(Clone, Copy)]
+struct Rejected {
+    /// The two UTC projections, `e <= l`.
+    e: i64,
+    l: i64,
+    why: RefPrevious,
+}
+
+impl RefCron {
+    /// Applies the policy (None is the dialect default) to one label.
+    fn settle(&self, zone: &RefZone, policy: Option<RPolicy>, label: i64) -> Settled {
+        let (e, l, chosen) = match zone.resolve(label) {
+            Resolution::Unique(u) => (u, u, Ok(vec![u])),
+            Resolution::Gap { t, before, after } => {
+                let (e, l) = (label - after, label - before);
+                let chosen = policy
+                    .map_or_else(|| self.default_policy(true, after - before), Ok)
+                    .and_then(|p| match p.gap {
+                        RGap::Skip => Ok(vec![]),
+                        RGap::ShiftForward => Ok(vec![l]),
+                        RGap::ShiftBackward => Ok(vec![e]),
+                        RGap::Transition => Ok(vec![t]),
+                        RGap::Error => Err(RefError::MissingTime),
+                    });
+                (e, l, chosen)
+            }
+            Resolution::Overlap {
+                first,
+                second,
+                before,
+                after,
+            } => {
+                let chosen = policy
+                    .map_or_else(|| self.default_policy(false, before - after), Ok)
+                    .and_then(|p| match p.overlap {
+                        ROverlap::Earlier => Ok(vec![first]),
+                        ROverlap::Later => Ok(vec![second]),
+                        ROverlap::Both => Ok(vec![first, second]),
+                        ROverlap::Skip => Ok(vec![]),
+                        ROverlap::Error => Err(RefError::RepeatedTime),
+                    });
+                (first, second, chosen)
+            }
+            // Needs three readings of one label, so changes closer together
+            // than the 48 hours that docs/engine.md requires.
+            Resolution::Unknown => panic!("{}: label {label} has no reading", zone.name),
+        };
+        let in_era = |u: &i64| (ERA_FIRST..=ERA_LAST).contains(u);
+        match chosen {
+            Err(error) => Settled::Rejected(Rejected {
+                e,
+                l,
+                why: RefPrevious::Error(error),
+            }),
+            Ok(v) if v.iter().all(in_era) => Settled::Fires(v),
+            Ok(_) => Settled::Rejected(Rejected {
+                e,
+                l,
+                why: RefPrevious::OutOfRange,
+            }),
+        }
+    }
+
+    /// The greatest occurrence before `t` with labels read as UTC, looking
+    /// back over at least `span` seconds.
+    pub fn previous_utc(&self, t: i64, span: i64) -> RefPrevious {
+        let utc = RefZone {
+            name: "UTC".to_string(),
+            segs: vec![Seg {
+                start: i64::MIN / 4,
+                end: i64::MAX / 4,
+                off: 0,
+            }],
+        };
+        // Every label is unique, so the policy is never consulted.
+        self.previous_zoned(&utc, Some(R_LITERAL_CLOCK), t, span)
+    }
+
+    /// The greatest occurrence before `t` in a zone, looking back over at
+    /// least `span` seconds. `policy` of None uses the dialect default. An
+    /// answer slightly before the span is returned if the last days hold it.
+    ///
+    /// `zone` must be loaded from `t - span` or earlier: a `RefZone` extends
+    /// its first and last offsets without end.
+    ///
+    /// Walks civil days downwards, settles every label of a matching day and
+    /// stops when no label of an earlier day can matter.
+    pub fn previous_zoned(
+        &self,
+        zone: &RefZone,
+        policy: Option<RPolicy>,
+        t: i64,
+        span: i64,
+    ) -> RefPrevious {
+        assert!((ERA_FIRST..=ERA_LAST).contains(&t), "cursor {t}");
+        if policy.is_none() && self.dialect == Dialect::EventBridge {
+            return RefPrevious::Error(RefError::Unsupported);
+        }
+        // Nothing precedes the first instant, so no label can change the answer.
+        if t == ERA_FIRST {
+            return RefPrevious::Exhausted;
+        }
+        let from = t.saturating_sub(span);
+        // Both projections of a label use offsets of the zone, so
+        // label - max_off <= e <= l <= label - min_off.
+        let (min_off, max_off) = zone.offset_range(i64::MIN / 4, i64::MAX / 4);
+        let first_year = match &self.years {
+            None => 1,
+            Some(ys) => ys.first().map_or(1, |&y| y.max(1)),
+        };
+        let first_day = NaiveDate::from_ymd_opt(first_year, 1, 1).unwrap();
+        let times = self.times();
+
+        // e < t needs label < t + max_off.
+        let mut day = label_to_ndt((t - 1 + max_off).min(ERA_LAST)).date();
+        let mut r: Option<i64> = None;
+        let mut rejected: Vec<(i64, Rejected)> = Vec::new();
+        let mut walked = 0;
+        let mut matching_days = 0;
+        // Set when the walk ends without proving that nothing came earlier.
+        let mut cut = false;
+        while day >= first_day {
+            let midnight = ndt_to_label(day.and_hms_opt(0, 0, 0).unwrap());
+            // The labels left are before `end`, so their l is before this.
+            let end = midnight + 86_400;
+            let latest = end - min_off;
+            if r.is_some_and(|r| latest <= r) {
+                break;
+            }
+            if r.is_none() {
+                if self.years.is_none() && walked >= CYCLE_DAYS && matching_days == 0 {
+                    return RefPrevious::Exhausted;
+                }
+                if latest <= from {
+                    cut = true;
+                    break;
+                }
+            }
+            if self.day_matches(day.year(), day.month(), day.day()) {
+                matching_days += 1;
+                for &s in &times {
+                    let label = midnight + i64::from(s);
+                    match self.settle(zone, policy, label) {
+                        Settled::Fires(v) => {
+                            r = v.into_iter().filter(|&u| u < t).chain(r).max();
+                        }
+                        Settled::Rejected(x) => rejected.push((label, x)),
+                    }
+                }
+            }
+            walked += 1;
+            day = day.pred_opt().unwrap();
+        }
+
+        // Without r the bound is the start of the era. If the walk was cut,
+        // an r may exist, but before `from`: a label with l >= from exceeds
+        // it. Changes are 48 hours apart, so a greater label never has a
+        // smaller l and the greatest label is among those listed.
+        let relevant = |x: &Rejected| {
+            x.e < t
+                && match r {
+                    Some(r) => x.l > r,
+                    None if cut => x.l >= from.max(ERA_FIRST),
+                    None => x.l >= ERA_FIRST,
+                }
+        };
+        let greatest = rejected
+            .iter()
+            .filter(|(_, x)| relevant(x))
+            .max_by_key(|(label, _)| *label);
+        match (greatest, r) {
+            (Some((_, x)), _) => x.why,
+            (None, Some(r)) => RefPrevious::At(r),
+            (None, None) if cut && from > ERA_FIRST => RefPrevious::NothingInSpan,
+            (None, None) => RefPrevious::Exhausted,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- parsing
 
 const MACROS_VIXIE: [(&str, &str); 7] = [
@@ -2080,6 +2295,842 @@ mod tests {
                 l += 60;
             }
             assert_eq!(labels, brute, "{e}");
+        }
+    }
+
+    // ------------------------------------------------------------ previous
+
+    use RefPrevious::{At, Exhausted, NothingInSpan, OutOfRange};
+    const DAY: i64 = 86_400;
+    const YEAR: i64 = 366 * DAY;
+    const MISSING: RefPrevious = RefPrevious::Error(RefError::MissingTime);
+    const REPEATED: RefPrevious = RefPrevious::Error(RefError::RepeatedTime);
+    const UNSUPPORTED: RefPrevious = RefPrevious::Error(RefError::Unsupported);
+
+    const GAPS: [RGap; 5] = [
+        RGap::Skip,
+        RGap::ShiftForward,
+        RGap::ShiftBackward,
+        RGap::Transition,
+        RGap::Error,
+    ];
+    const OVERLAPS: [ROverlap; 5] = [
+        ROverlap::Earlier,
+        ROverlap::Later,
+        ROverlap::Both,
+        ROverlap::Skip,
+        ROverlap::Error,
+    ];
+
+    /// `2025-01-06T09:30:00Z` as Unix seconds.
+    fn z(text: &str) -> i64 {
+        let n: Vec<u32> = text
+            .trim_end_matches('Z')
+            .split(['-', 'T', ':'])
+            .map(|p| p.parse().unwrap())
+            .collect();
+        assert_eq!(n.len(), 6, "{text}");
+        utc_secs(n[0] as i32, n[1], n[2], n[3], n[4], n[5])
+    }
+    fn at(text: &str) -> RefPrevious {
+        At(z(text))
+    }
+    fn gap(gap: RGap) -> Option<RPolicy> {
+        let overlap = ROverlap::Error;
+        Some(RPolicy { gap, overlap })
+    }
+    fn overlap(overlap: ROverlap) -> Option<RPolicy> {
+        let gap = RGap::Error;
+        Some(RPolicy { gap, overlap })
+    }
+    /// Previous with a year of lookback in a zone of the database.
+    fn prev(d: Dialect, e: &str, zone: &str, p: Option<RPolicy>, t: &str) -> RefPrevious {
+        let (c, t) = (RefCron::parse(d, e).unwrap(), z(t));
+        let zone = RefZone::load(zone, t - YEAR, t);
+        c.previous_zoned(&zone, p, t, YEAR)
+    }
+    /// A zone with the given first offset and changes `(instant, offset)`.
+    fn made_up(first: i64, changes: &[(i64, i64)]) -> RefZone {
+        let (mut start, mut off, mut segs) = (i64::MIN / 4, first, Vec::new());
+        for &(end, next) in changes {
+            segs.push(Seg { start, end, off });
+            (start, off) = (end, next);
+        }
+        let end = i64::MAX / 4;
+        segs.push(Seg { start, end, off });
+        let name = "made up".to_string();
+        RefZone { name, segs }
+    }
+
+    #[test]
+    fn previous_era_constants() {
+        assert_eq!(ERA_FIRST, z("0001-01-01T00:00:00Z"));
+        assert_eq!(ERA_LAST, z("9999-12-31T23:59:59Z"));
+    }
+
+    /// Every row of the examples table of the section, in its order.
+    #[test]
+    fn previous_examples_table() {
+        const NY: &str = "America/New_York";
+        const LH: &str = "Australia/Lord_Howe";
+        // A leap day is at most eight years before the cursor.
+        for (e, t, want) in [
+            (
+                "30 9 * * 1-5",
+                "2025-01-06T09:30:00Z",
+                at("2025-01-03T09:30:00Z"),
+            ),
+            (
+                "0 0 29 2 *",
+                "2104-02-29T00:00:00Z",
+                at("2096-02-29T00:00:00Z"),
+            ),
+            (
+                "0 0 1 1 *",
+                "0001-01-01T00:00:01Z",
+                at("0001-01-01T00:00:00Z"),
+            ),
+            ("0 0 1 1 *", "0001-01-01T00:00:00Z", Exhausted),
+        ] {
+            for d in [Dialect::Posix, Dialect::Vixie, Dialect::Kubernetes] {
+                let c = RefCron::parse(d, e).unwrap();
+                assert_eq!(c.previous_utc(z(t), 9 * YEAR), want, "{d:?} {e} {t}");
+            }
+        }
+        let noon = "2025-03-09T12:00:00Z";
+        for (e, zone, p, t, want) in [
+            // Standard time is five hours behind UTC: 02:30 is 07:30Z.
+            (
+                "30 2 * * *",
+                NY,
+                gap(RGap::Skip),
+                noon,
+                at("2025-03-08T07:30:00Z"),
+            ),
+            (
+                "30 2 * * *",
+                NY,
+                gap(RGap::ShiftForward),
+                noon,
+                at("2025-03-09T07:30:00Z"),
+            ),
+            (
+                "30 2 * * *",
+                NY,
+                gap(RGap::ShiftBackward),
+                noon,
+                at("2025-03-09T06:30:00Z"),
+            ),
+            (
+                "30 2 * * *",
+                NY,
+                gap(RGap::Transition),
+                noon,
+                at("2025-03-09T07:00:00Z"),
+            ),
+            ("30 2 * * *", NY, gap(RGap::Error), noon, MISSING),
+            (
+                "30 2 * * *",
+                NY,
+                gap(RGap::Error),
+                "2025-03-09T06:30:00Z",
+                at("2025-03-08T07:30:00Z"),
+            ),
+            // 03:30 EDT is 07:30Z, which is l of the missing 02:30.
+            (
+                "30 2,3 * * *",
+                NY,
+                gap(RGap::Error),
+                "2025-03-09T07:30:01Z",
+                at("2025-03-09T07:30:00Z"),
+            ),
+            (
+                "30 2,3 * * *",
+                NY,
+                gap(RGap::Error),
+                "2025-03-09T07:30:00Z",
+                MISSING,
+            ),
+            (
+                "30 1 * * *",
+                NY,
+                overlap(ROverlap::Both),
+                "2025-11-02T12:00:00Z",
+                at("2025-11-02T06:30:00Z"),
+            ),
+            (
+                "30 1 * * *",
+                NY,
+                overlap(ROverlap::Both),
+                "2025-11-02T06:30:00Z",
+                at("2025-11-02T05:30:00Z"),
+            ),
+            (
+                "30 1 * * *",
+                NY,
+                overlap(ROverlap::Earlier),
+                "2025-11-02T12:00:00Z",
+                at("2025-11-02T05:30:00Z"),
+            ),
+            (
+                "30 1 * * *",
+                NY,
+                overlap(ROverlap::Later),
+                "2025-11-02T06:30:00Z",
+                at("2025-11-01T05:30:00Z"),
+            ),
+            (
+                "15,30 2 * * *",
+                LH,
+                gap(RGap::ShiftForward),
+                "2025-10-04T16:00:00Z",
+                at("2025-10-04T15:45:00Z"),
+            ),
+            (
+                "15,30 2 * * *",
+                LH,
+                gap(RGap::ShiftForward),
+                "2025-10-04T15:45:00Z",
+                at("2025-10-04T15:30:00Z"),
+            ),
+        ] {
+            for d in [Dialect::Posix, Dialect::Vixie, Dialect::Kubernetes] {
+                assert_eq!(prev(d, e, zone, p, t), want, "{d:?} {e} {p:?} {t}");
+            }
+        }
+    }
+
+    /// The error rule at its edges, by hand.
+    #[test]
+    fn previous_error_rule() {
+        const NY: &str = "America/New_York";
+        let k = Dialect::Kubernetes;
+        let p = gap(RGap::Error);
+        // Gap label 02:30: e = 06:30Z, l = 07:30Z. One second after e it
+        // counts, though the clock has not changed yet.
+        assert_eq!(
+            prev(k, "30 2 * * *", NY, p, "2025-03-09T06:30:01Z"),
+            MISSING
+        );
+        // 03:30 EDT is 07:30Z too, so l is not after r. Shifting the missing
+        // label could not change this answer.
+        let e = "30 2,3 * * *";
+        assert_eq!(
+            prev(k, e, NY, p, "2025-03-09T07:30:01Z"),
+            at("2025-03-09T07:30:00Z")
+        );
+        assert_eq!(prev(k, e, NY, p, "2025-03-09T07:30:00Z"), MISSING);
+        // 03:15 EDT is 07:15Z, before l.
+        let e = "15 2,3 * * *";
+        assert_eq!(
+            prev(k, e, NY, p, "2025-03-09T07:15:01Z"),
+            at("2025-03-09T07:15:00Z")
+        );
+        let e = "15,30 2,3 * * *";
+        assert_eq!(prev(k, e, NY, p, "2025-03-09T07:20:00Z"), MISSING);
+
+        // Overlap label 01:30: e = 05:30Z, l = 06:30Z.
+        let p = overlap(ROverlap::Error);
+        let e = "30 1 * * *";
+        assert_eq!(
+            prev(k, e, NY, p, "2025-11-02T05:30:00Z"),
+            at("2025-11-01T05:30:00Z")
+        );
+        assert_eq!(prev(k, e, NY, p, "2025-11-02T05:30:01Z"), REPEATED);
+        // Still the greatest candidate just before the next day's 01:30 EST.
+        assert_eq!(prev(k, e, NY, p, "2025-11-03T06:30:00Z"), REPEATED);
+        assert_eq!(
+            prev(k, e, NY, p, "2025-11-03T06:30:01Z"),
+            at("2025-11-03T06:30:00Z")
+        );
+    }
+
+    /// Of several failing labels the greatest one gives the error. The made-up
+    /// zone is UTC, then +1 from the 2nd, then UTC from the 5th, both at
+    /// 00:00Z. `30 0 2 1 *` is missing on the 2nd. On the 5th, 00:30 is
+    /// repeated: at 23:30Z on the 4th and at 00:30Z on the 5th.
+    #[test]
+    fn previous_greatest_label_gives_the_error() {
+        let changes = [
+            (z("2025-01-02T00:00:00Z"), 3600),
+            (z("2025-01-05T00:00:00Z"), 0),
+        ];
+        let zone = made_up(0, &changes);
+        let p = Some(RPolicy {
+            gap: RGap::Error,
+            overlap: ROverlap::Error,
+        });
+        let c = RefCron::parse(Dialect::Posix, "30 0 2,5 1 *").unwrap();
+        let ask = |t: &str, span| c.previous_zoned(&zone, p, z(t), span);
+        assert_eq!(ask("2025-01-06T00:00:00Z", 2 * YEAR), REPEATED);
+        assert_eq!(ask("2025-01-04T23:30:00Z", 2 * YEAR), MISSING);
+        // The same without an occurrence in the span.
+        assert_eq!(ask("2025-01-06T00:00:00Z", 10 * DAY), REPEATED);
+        assert_eq!(ask("2025-01-04T23:30:00Z", 10 * DAY), MISSING);
+        // e of the missing label is 23:30Z on the 1st, so it does not count.
+        assert_eq!(
+            ask("2025-01-01T23:30:00Z", 2 * YEAR),
+            at("2024-01-05T00:30:00Z")
+        );
+    }
+
+    /// The Vixie table for changes of less than, more than and exactly three
+    /// hours. Fixed is `30 h * * *` and wildcard is `30 */n * * *`.
+    #[test]
+    fn previous_vixie_default() {
+        const NY: &str = "America/New_York";
+        let v = |e: &str, zone: &str, t: &str| prev(Dialect::Vixie, e, zone, None, t);
+        // Gap, fixed: runs at the change. Before that, the day before.
+        let e = "30 2 * * *";
+        assert_eq!(v(e, NY, "2025-03-09T12:00:00Z"), at("2025-03-09T07:00:00Z"));
+        assert_eq!(v(e, NY, "2025-03-09T07:00:00Z"), at("2025-03-08T07:30:00Z"));
+        // Gap, wildcard: 02:30 is skipped and 00:30 EST is 05:30Z.
+        let e = "30 */2 * * *";
+        assert_eq!(v(e, NY, "2025-03-09T08:00:00Z"), at("2025-03-09T05:30:00Z"));
+        // A wildcard minute: 01:59 EST is the last minute before the change.
+        let e = "* 1,2 * * *";
+        assert_eq!(v(e, NY, "2025-03-09T12:00:00Z"), at("2025-03-09T06:59:00Z"));
+        // Overlap, fixed: 01:30 runs in the first pass only.
+        let e = "30 1 * * *";
+        assert_eq!(v(e, NY, "2025-11-02T12:00:00Z"), at("2025-11-02T05:30:00Z"));
+        assert_eq!(v(e, NY, "2025-11-02T05:30:00Z"), at("2025-11-01T05:30:00Z"));
+        // Overlap, wildcard: both passes. 01:59 EST is 06:59Z.
+        let e = "* 1 * * *";
+        assert_eq!(v(e, NY, "2025-11-02T12:00:00Z"), at("2025-11-02T06:59:00Z"));
+        assert_eq!(v(e, NY, "2025-11-02T06:00:00Z"), at("2025-11-02T05:59:00Z"));
+        let e = "@hourly";
+        assert_eq!(v(e, NY, "2025-11-02T06:00:01Z"), at("2025-11-02T06:00:00Z"));
+        assert_eq!(v(e, NY, "2025-11-02T06:00:00Z"), at("2025-11-02T05:00:00Z"));
+
+        // Apia left out 2011-12-30, from -10 to +14 at 10:00Z. More than three
+        // hours, so a fixed job skips it: 02:30 on the 29th is 12:30Z. On the
+        // 31st, 02:30 is 12:30Z on the 30th.
+        let e = "30 2 * * *";
+        let apia = "Pacific/Apia";
+        assert_eq!(
+            v(e, apia, "2011-12-30T12:30:00Z"),
+            at("2011-12-29T12:30:00Z")
+        );
+        assert_eq!(
+            v(e, apia, "2011-12-30T12:30:01Z"),
+            at("2011-12-30T12:30:00Z")
+        );
+
+        // Casey went from +8 to +11 at 2009-10-17T18:00Z, 02:00 to 05:00:
+        // exactly three hours forward follows the first table.
+        let casey = "Antarctica/Casey";
+        let t = "2009-10-17T20:00:00Z";
+        assert_eq!(v("30 3 * * *", casey, t), at("2009-10-17T18:00:00Z"));
+        // Wildcard: 02:00 to 04:30 are skipped, and 01:30 at +8 is 17:30Z.
+        let e = "*/30 1-4 * * *";
+        assert_eq!(v(e, casey, t), at("2009-10-17T17:30:00Z"));
+
+        // Back to +8 at 2010-03-04T15:00Z, 02:00 on the 5th to 23:00 on the
+        // 4th. 23:30 on the 4th has e = 12:30Z and l = 15:30Z.
+        let e = "30 23 * * *";
+        assert_eq!(
+            v(e, casey, "2010-03-04T12:30:00Z"),
+            at("2010-03-03T12:30:00Z")
+        );
+        assert_eq!(v(e, casey, "2010-03-04T12:30:01Z"), UNSUPPORTED);
+        assert_eq!(v(e, casey, "2010-03-05T15:30:00Z"), UNSUPPORTED);
+        assert_eq!(
+            v(e, casey, "2010-03-05T15:30:01Z"),
+            at("2010-03-05T15:30:00Z")
+        );
+        // The same for a wildcard job.
+        assert_eq!(v("* 23 * * *", casey, "2010-03-04T16:00:00Z"), UNSUPPORTED);
+        // A policy of the caller replaces the rule.
+        assert_eq!(
+            prev(
+                Dialect::Vixie,
+                "30 23 * * *",
+                casey,
+                overlap(ROverlap::Both),
+                "2010-03-04T16:00:00Z"
+            ),
+            at("2010-03-04T15:30:00Z")
+        );
+
+        // Four hours backward, +4 to UTC at 2025-06-10T00:00Z: 04:00 to 00:00.
+        // Every job runs in both passes. 02:30 is at 22:30Z and at 02:30Z.
+        let zone = made_up(4 * 3600, &[(z("2025-06-10T00:00:00Z"), 0)]);
+        let c = RefCron::parse(Dialect::Vixie, "30 2 * * *").unwrap();
+        let ask = |t: &str| c.previous_zoned(&zone, None, z(t), YEAR);
+        assert_eq!(ask("2025-06-10T12:00:00Z"), at("2025-06-10T02:30:00Z"));
+        assert_eq!(ask("2025-06-10T02:30:00Z"), at("2025-06-09T22:30:00Z"));
+        assert_eq!(ask("2025-06-09T22:30:00Z"), at("2025-06-08T22:30:00Z"));
+    }
+
+    /// The defaults of the other dialects at the New York changes.
+    #[test]
+    fn previous_other_defaults() {
+        const NY: &str = "America/New_York";
+        let (spring, autumn) = ("2025-03-09T12:00:00Z", "2025-11-02T12:00:00Z");
+        for (d, gap_job, overlap_job, in_gap, in_overlap) in [
+            // Shift forward, first pass.
+            (
+                Dialect::Posix,
+                "30 2 * * *",
+                "30 1 * * *",
+                "2025-03-09T07:30:00Z",
+                "2025-11-02T05:30:00Z",
+            ),
+            // Skip, second pass.
+            (
+                Dialect::Quartz,
+                "0 30 2 * * ?",
+                "0 30 1 * * ?",
+                "2025-03-08T07:30:00Z",
+                "2025-11-02T06:30:00Z",
+            ),
+            // Skip, both passes.
+            (
+                Dialect::Kubernetes,
+                "30 2 * * *",
+                "30 1 * * *",
+                "2025-03-08T07:30:00Z",
+                "2025-11-02T06:30:00Z",
+            ),
+        ] {
+            assert_eq!(prev(d, gap_job, NY, None, spring), at(in_gap), "{d:?}");
+            assert_eq!(
+                prev(d, overlap_job, NY, None, autumn),
+                at(in_overlap),
+                "{d:?}"
+            );
+        }
+        // EventBridge has no default, wherever the cursor is.
+        let (d, e) = (Dialect::EventBridge, "30 2 * * ? *");
+        assert_eq!(prev(d, e, NY, None, "2025-06-01T00:00:00Z"), UNSUPPORTED);
+        assert_eq!(
+            prev(d, e, NY, gap(RGap::Skip), spring),
+            at("2025-03-08T07:30:00Z")
+        );
+    }
+
+    /// A span that held nothing is told apart from a proof of `Exhausted`.
+    #[test]
+    fn previous_span_and_exhaustion() {
+        let c = RefCron::parse(Dialect::Posix, "0 0 29 2 *").unwrap();
+        // 1900 is not a leap year.
+        let t = z("1904-02-29T00:00:00Z");
+        assert_eq!(c.previous_utc(t, 7 * YEAR), NothingInSpan);
+        assert_eq!(c.previous_utc(t, 9 * YEAR), at("1896-02-29T00:00:00Z"));
+        // Year 4 is the first leap year.
+        let t = z("0004-02-29T00:00:00Z");
+        assert_eq!(c.previous_utc(t, YEAR), NothingInSpan);
+        assert_eq!(c.previous_utc(t, 4 * YEAR), Exhausted);
+        assert_eq!(c.previous_utc(t + 1, YEAR), At(t));
+        // No date at all: 400 years prove it.
+        let c = RefCron::parse(Dialect::Posix, "0 0 31 2 *").unwrap();
+        let t = z("2025-01-01T00:00:00Z");
+        assert_eq!(c.previous_utc(t, 399 * 365 * DAY), NothingInSpan);
+        assert_eq!(c.previous_utc(t, 401 * YEAR), Exhausted);
+        assert_eq!(c.previous_utc(ERA_FIRST, 0), Exhausted);
+
+        // Quartz and EventBridge start in 1970.
+        for (d, e) in [
+            (Dialect::Quartz, "0 0 0 1 1 ?"),
+            (Dialect::EventBridge, "0 0 1 1 ? *"),
+        ] {
+            let c = RefCron::parse(d, e).unwrap();
+            assert_eq!(c.previous_utc(1, DAY), At(0));
+            assert_eq!(c.previous_utc(0, DAY), Exhausted);
+            assert_eq!(c.previous_utc(z("1500-01-01T00:00:00Z"), DAY), Exhausted);
+            let last = "2199-01-01T00:00:00Z";
+            let t = z("2300-01-01T00:00:00Z");
+            assert_eq!(c.previous_utc(t, 100 * 365 * DAY), NothingInSpan);
+            assert_eq!(c.previous_utc(t, 103 * YEAR), at(last));
+        }
+        // The bound is on the label. 1970 begins in Tokyo at 15:00Z.
+        let tokyo = "Asia/Tokyo";
+        let (d, e) = (Dialect::Quartz, "0 0 0 1 1 ?");
+        assert_eq!(
+            prev(d, e, tokyo, None, "1969-12-31T15:00:01Z"),
+            at("1969-12-31T15:00:00Z")
+        );
+        assert_eq!(prev(d, e, tokyo, None, "1969-12-31T15:00:00Z"), Exhausted);
+
+        // The last second of the era is a cursor and never an answer.
+        let c = RefCron::parse(Dialect::Quartz, "* * * * * ?").unwrap();
+        let t = z("2025-01-01T00:00:00Z");
+        assert_eq!(c.previous_utc(t, 1), At(t - 1));
+        // An empty span holds nothing.
+        assert_eq!(c.previous_utc(t, 0), NothingInSpan);
+        let c = RefCron::parse(Dialect::Posix, "59 23 * * *").unwrap();
+        assert_eq!(c.previous_utc(ERA_LAST, DAY), at("9999-12-31T23:59:00Z"));
+        // Local mean time in New York is -4:56:02, in Tokyo +9:18:59. The
+        // first label is an instant of the era only in New York.
+        let first = "0001-01-01T00:00:00Z";
+        let e = "0 0 1 1 *";
+        let late = "0001-01-01T04:56:03Z";
+        let ny = "America/New_York";
+        assert_eq!(
+            prev(Dialect::Posix, e, ny, None, late),
+            at("0001-01-01T04:56:02Z")
+        );
+        assert_eq!(
+            prev(Dialect::Posix, e, ny, None, "0001-01-01T04:56:02Z"),
+            Exhausted
+        );
+        assert_eq!(prev(Dialect::Posix, e, tokyo, None, late), Exhausted);
+        assert_eq!(prev(Dialect::Posix, e, tokyo, None, first), Exhausted);
+    }
+
+    /// Labels that a policy sends outside the era. Only made-up zones change
+    /// their offset there.
+    #[test]
+    fn previous_out_of_range() {
+        let both = |g, o| Some(RPolicy { gap: g, overlap: o });
+        // +1 to UTC at the first instant: 00:30 is at -30 and +30 minutes.
+        let zone = made_up(3600, &[(ERA_FIRST, 0)]);
+        let c = RefCron::parse(Dialect::Posix, "30 0 1 1 *").unwrap();
+        let l = ERA_FIRST + 1800;
+        for (o, want) in [
+            (ROverlap::Earlier, OutOfRange),
+            (ROverlap::Later, At(l)),
+            // The later instant is in the era, but the label is rejected.
+            (ROverlap::Both, OutOfRange),
+            (ROverlap::Skip, Exhausted),
+            (ROverlap::Error, REPEATED),
+        ] {
+            let p = both(RGap::Skip, o);
+            assert_eq!(c.previous_zoned(&zone, p, l + 1, DAY), want, "{o:?}");
+        }
+        // No label fails at the first instant. One second later it can.
+        for o in OVERLAPS {
+            let p = both(RGap::Error, o);
+            assert_eq!(c.previous_zoned(&zone, p, ERA_FIRST, DAY), Exhausted);
+        }
+        let p = both(RGap::Skip, ROverlap::Error);
+        assert_eq!(c.previous_zoned(&zone, p, ERA_FIRST + 1, DAY), REPEATED);
+        let p = both(RGap::Skip, ROverlap::Earlier);
+        assert_eq!(c.previous_zoned(&zone, p, ERA_FIRST + 1, DAY), OutOfRange);
+        // An occurrence at or after l hides the label: 01:30 on the first day
+        // is not repeated.
+        let c = RefCron::parse(Dialect::Posix, "30 0,1 1 1 *").unwrap();
+        let t = ERA_FIRST + 5400;
+        assert_eq!(c.previous_zoned(&zone, p, t + 1, DAY), At(t));
+
+        // UTC to -1 at 23:30Z on the last day: 23:15 is at 23:15Z and at
+        // 00:15Z on the day after the era.
+        let zone = made_up(0, &[(z("9999-12-31T23:30:00Z"), -3600)]);
+        let c = RefCron::parse(Dialect::Posix, "15 23 * * *").unwrap();
+        let first = z("9999-12-31T23:15:00Z");
+        for (o, want) in [
+            (ROverlap::Earlier, At(first)),
+            (ROverlap::Later, OutOfRange),
+            (ROverlap::Both, OutOfRange),
+            (ROverlap::Skip, At(first - DAY)),
+            (ROverlap::Error, REPEATED),
+        ] {
+            let p = both(RGap::Skip, o);
+            assert_eq!(c.previous_zoned(&zone, p, first + 1, DAY), want, "{o:?}");
+            let before = c.previous_zoned(&zone, p, first, DAY);
+            assert_eq!(before, At(first - DAY), "{o:?}");
+        }
+    }
+
+    /// The second way for UTC: the last step of a forward walk of `next`.
+    #[test]
+    fn previous_utc_is_the_last_forward_step() {
+        for (d, e) in [
+            (Dialect::Posix, "7 4 1 6 5"),
+            (Dialect::Vixie, "0 */9 */5 * mon-fri"),
+            (Dialect::Kubernetes, "30 12 13 * 5"),
+            (Dialect::Quartz, "5 0 6 LW * ?"),
+            (Dialect::Quartz, "0 30 6 ? * 6#5 2023-2024"),
+            (Dialect::EventBridge, "cron(15 20-2 ? * MON-WED *)"),
+        ] {
+            let c = RefCron::parse(d, e).unwrap();
+            let (lo, hi) = (z("2022-11-20T03:00:00Z"), z("2025-02-01T00:00:00Z"));
+            let (mut cur, mut last) = (lo - 1, None);
+            while let Some(n) = c.next_utc(cur, hi - cur) {
+                // Every cursor in (cur, n] has the previous step as answer.
+                for t in [cur + 1, (cur + n) / 2 + 1, n] {
+                    let got = c.previous_utc(t, t - lo);
+                    match last {
+                        Some(x) => assert_eq!(got, At(x), "{e} {t}"),
+                        // The model may look a little further than the span.
+                        None => assert!(!matches!(got, At(x) if x >= lo), "{e} {t}"),
+                    }
+                }
+                (cur, last) = (n, Some(n));
+            }
+            assert!(last.is_some());
+        }
+    }
+
+    /// The second way for zones. It goes from instants to labels: read the
+    /// clock at every second or minute of a region, and keep the readings
+    /// that match. It resolves no label.
+    struct Scan {
+        lo: i64,
+        /// Matching instants, with the width of the overlap and the pass
+        /// (0 or 1) if the reading is repeated.
+        read: Vec<(i64, Option<(i64, usize)>)>,
+        /// Matching labels that no clock shows: change, offsets, label.
+        missing: Vec<(i64, i64, i64, i64)>,
+    }
+    impl Scan {
+        fn new(c: &RefCron, zone: &RefZone, lo: i64, hi: i64, step: i64) -> Scan {
+            let hit = |label: i64| {
+                use chrono::Timelike;
+                let n = label_to_ndt(label);
+                let (h, m, s) = (n.hour(), n.minute(), n.second());
+                c.matches(n.year(), n.month(), n.day(), h, m, s)
+            };
+            let changes = zone.transitions(lo, hi);
+            let mut read = Vec::new();
+            for s in &zone.segs {
+                let mut u = s.start.max(lo);
+                while u < s.end.min(hi) {
+                    if hit(u + s.off) {
+                        let pass = changes.iter().find_map(|&(t, b, a)| {
+                            let w = b - a;
+                            if (t - w..t).contains(&u) {
+                                Some((w, 0))
+                            } else if (t..t + w).contains(&u) {
+                                Some((w, 1))
+                            } else {
+                                None
+                            }
+                        });
+                        read.push((u, pass));
+                    }
+                    u += step;
+                }
+            }
+            let mut missing = Vec::new();
+            for &(t, b, a) in &changes {
+                let mut label = t + b;
+                while label < t + a {
+                    if hit(label) {
+                        missing.push((t, b, a, label));
+                    }
+                    label += step;
+                }
+            }
+            Scan { lo, read, missing }
+        }
+
+        /// The occurrences, and the rejected labels as (label, e, l, error).
+        #[allow(clippy::type_complexity)]
+        fn apply(
+            &self,
+            c: &RefCron,
+            policy: Option<RPolicy>,
+        ) -> (BTreeSet<i64>, Vec<(i64, i64, i64, RefError)>) {
+            let rule = |gap, width| match policy {
+                Some(p) => Ok(p),
+                None => c.default_policy(gap, width),
+            };
+            let (mut fires, mut fails) = (BTreeSet::new(), Vec::new());
+            for &(u, pass) in &self.read {
+                let Some((w, pass)) = pass else {
+                    fires.insert(u);
+                    continue;
+                };
+                let (e, l) = if pass == 0 { (u, u + w) } else { (u - w, u) };
+                // Any increasing key of the label orders the changes.
+                let keep = match rule(false, w) {
+                    Err(x) => Err(x),
+                    Ok(p) => match p.overlap {
+                        ROverlap::Error => Err(RefError::RepeatedTime),
+                        ROverlap::Earlier => Ok(pass == 0),
+                        ROverlap::Later => Ok(pass == 1),
+                        ROverlap::Both => Ok(true),
+                        ROverlap::Skip => Ok(false),
+                    },
+                };
+                match keep {
+                    Err(x) => fails.push((l, e, l, x)),
+                    Ok(true) => {
+                        fires.insert(u);
+                    }
+                    Ok(false) => {}
+                }
+            }
+            for &(t, b, a, label) in &self.missing {
+                let (e, l) = (label - a, label - b);
+                match rule(true, a - b) {
+                    Err(x) => fails.push((l, e, l, x)),
+                    Ok(p) => match p.gap {
+                        RGap::Error => fails.push((l, e, l, RefError::MissingTime)),
+                        RGap::Skip => {}
+                        RGap::ShiftForward => {
+                            fires.insert(l);
+                        }
+                        RGap::ShiftBackward => {
+                            fires.insert(e);
+                        }
+                        RGap::Transition => {
+                            fires.insert(t);
+                        }
+                    },
+                }
+            }
+            (fires, fails)
+        }
+    }
+
+    #[test]
+    fn previous_zoned_agrees_with_a_clock_scan() {
+        use Dialect::*;
+        let sparse = [
+            (Posix, "30 2 * * *"),
+            (Posix, "0,30 0-3,23 * * *"),
+            (Vixie, "15,30 1-4 * * *"),
+            (Vixie, "*/20 1,2,23 * * *"),
+            (Vixie, "30 23 * * sun,thu"),
+            (Vixie, "@hourly"),
+            (Kubernetes, "*/7 * * * *"),
+            (Quartz, "0 0/45 0-5 * * ?"),
+            (EventBridge, "cron(30 20-3 * * ? *)"),
+            // Matches nothing in most regions.
+            (Kubernetes, "30 2 9 3 *"),
+        ];
+        let seconds = [
+            (Quartz, "7/20 */3 * * * ?"),
+            (Vixie, "* * * * *"),
+            (Posix, "57-59 11,12 * * *"),
+        ];
+        let mut policies = vec![None];
+        for gap in GAPS {
+            policies.extend(OVERLAPS.map(|overlap| Some(RPolicy { gap, overlap })));
+        }
+        // (at, exhausted or nothing, errors)
+        let mut seen = [0; 3];
+        for (name, change, step) in [
+            ("America/New_York", "2025-03-09T07:00:00Z", 60),
+            ("America/New_York", "2025-11-02T06:00:00Z", 60),
+            ("Australia/Lord_Howe", "2025-10-04T15:30:00Z", 60),
+            ("Australia/Lord_Howe", "2025-04-05T15:00:00Z", 60),
+            ("Pacific/Apia", "2011-12-30T10:00:00Z", 60),
+            ("Antarctica/Casey", "2009-10-17T18:00:00Z", 60),
+            ("Antarctica/Casey", "2010-03-04T15:00:00Z", 60),
+            // From -4:56:02 to -5 at noon: 11:56:02 to 11:59:59 is not
+            // repeated, 12:00:00 to 12:03:57 is.
+            ("America/New_York", "1883-11-18T17:00:00Z", 1),
+            ("Europe/London", "2025-03-30T01:00:00Z", 1),
+        ] {
+            let change = z(change);
+            let around = if step == 60 { 4 * DAY } else { DAY / 2 };
+            let (lo, hi) = (change - around, change + around);
+            let zone = RefZone::load(name, lo, hi);
+            assert!(zone.transitions(lo, hi).iter().any(|x| x.0 == change));
+            let jobs = if step == 60 {
+                &sparse[..]
+            } else {
+                &seconds[..]
+            };
+            for &(d, e) in jobs {
+                // Quartz has no occurrence before 1970.
+                if d == Quartz && change < 0 {
+                    continue;
+                }
+                let c = RefCron::parse(d, e).unwrap();
+                let scan = Scan::new(&c, &zone, lo, hi, step);
+                for &p in &policies {
+                    if d == EventBridge && p.is_none() {
+                        continue;
+                    }
+                    let (fires, fails) = scan.apply(&c, p);
+                    // Cursors at and beside whatever matters near the change,
+                    // and a coarse grid.
+                    let mut cursors = BTreeSet::from([change - 1, change, change + 1]);
+                    let near = change - DAY - 7200..change + DAY + 7200;
+                    let n = fires.len() / 12 + 1;
+                    for &u in fires.iter().filter(|u| near.contains(u)).step_by(n) {
+                        cursors.extend([u, u + 1]);
+                    }
+                    let n = fails.len() / 4 + 1;
+                    for &(_, e, l, _) in fails.iter().step_by(n) {
+                        cursors.extend([e, e + 1, l, l + 1]);
+                    }
+                    cursors.extend((0..8).map(|i| change - around / 2 + i * around / 8 + 13));
+                    for t in cursors {
+                        // The labels of e < t have l < t + 25 h in these
+                        // zones, so the scan must hold them.
+                        if t <= lo + 7200 || t + 90_000 >= hi && step == 60 {
+                            continue;
+                        }
+                        let got = c.previous_zoned(&zone, p, t, t - scan.lo);
+                        let r = fires.range(..t).next_back().copied();
+                        let fail = fails
+                            .iter()
+                            .filter(|&&(_, e, l, _)| e < t && l > r.unwrap_or(lo - 1))
+                            .max_by_key(|x| x.0);
+                        let note = || format!("{name} {d:?} `{e}` {p:?} {t}");
+                        match (fail, r) {
+                            (Some(x), _) => {
+                                seen[2] += 1;
+                                assert_eq!(got, RefPrevious::Error(x.3), "{}", note());
+                            }
+                            (None, Some(r)) => {
+                                seen[0] += 1;
+                                assert_eq!(got, At(r), "{}", note());
+                            }
+                            (None, None) => {
+                                seen[1] += 1;
+                                let early = matches!(got, At(x) if x < lo);
+                                assert!(early || got == NothingInSpan, "{} {got:?}", note());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
+    }
+
+    /// The round trips and the page rule of the section against `next_zoned`
+    /// and `zoned_instants`, for policies that reject nothing.
+    #[test]
+    fn previous_round_trips() {
+        use Dialect::*;
+        for (name, change) in [
+            ("America/New_York", "2025-03-09T07:00:00Z"),
+            ("America/New_York", "2025-11-02T06:00:00Z"),
+            ("Australia/Lord_Howe", "2025-10-04T15:30:00Z"),
+            ("Pacific/Apia", "2011-12-30T10:00:00Z"),
+        ] {
+            let change = z(change);
+            let zone = RefZone::load(name, change - 60 * DAY, change + 60 * DAY);
+            for (d, e) in [
+                (Posix, "15,30 2 * * *"),
+                (Vixie, "30 1,2 * * *"),
+                (Vixie, "30 */2 * * *"),
+                (Kubernetes, "0,45 1-3 * * *"),
+                (Quartz, "0 30 2 ? * SUN"),
+            ] {
+                let c = RefCron::parse(d, e).unwrap();
+                let mut policies = vec![None];
+                for gap in GAPS.into_iter().filter(|&g| g != RGap::Error) {
+                    for overlap in OVERLAPS.into_iter().filter(|&o| o != ROverlap::Error) {
+                        policies.push(Some(RPolicy { gap, overlap }));
+                    }
+                }
+                for p in policies {
+                    let next = |t| c.next_zoned(&zone, p, t, 20 * DAY).unwrap().unwrap();
+                    let previous = |t| match c.previous_zoned(&zone, p, t, 20 * DAY) {
+                        At(x) => x,
+                        other => panic!("{name} {e} {p:?} {t}: {other:?}"),
+                    };
+                    for i in -12..12 {
+                        let t = change + i * 1800;
+                        let note = format!("{name} {d:?} `{e}` {p:?} {t}");
+                        let is = c.zoned_instants(&zone, p, t, t + 1).unwrap() == [t];
+                        let (before, after) = (previous(t), next(t));
+                        assert!(before < t && t < after, "{note}");
+                        assert_eq!(next(before), if is { t } else { after }, "{note}");
+                        assert_eq!(previous(after), if is { t } else { before }, "{note}");
+                        let page = c.zoned_instants(&zone, p, t - 20 * DAY, t).unwrap();
+                        assert_eq!(page.last(), Some(&before), "{note}");
+                    }
+                }
+            }
         }
     }
 }

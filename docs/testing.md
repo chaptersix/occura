@@ -107,6 +107,14 @@ answer or `BudgetExceeded`. Do not assert `BudgetExceeded` one unit below a
 known cost unless the unit's definition implies it, as for a UTC page of n
 instants with n − 1 units.
 
+[mode_tests.rs](../src/recurrence/mode_tests.rs) holds a table of rules, each
+with the way of searching it must select. Each row runs against the general
+form of the same scan, which starts at DTSTART and expands every BY part, from
+several lower bounds and from every restart period that a cursor may name. A new
+way of searching does not compile without a name in the test, and a named one
+without a row fails it. Rules in elapsed time run against an equal rule that
+tests every step.
+
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
 against seven fixed UTC transition fixtures for New York, London, Lord
@@ -248,26 +256,37 @@ installs the pinned nightly toolchain and cargo-fuzz. For each target,
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
 the low acceptance rate of randomly generated RRULE strings. The cron
-target takes a dialect from the first byte and the expression from the
-rest. It compares the class of the answer, accepted, Invalid, Unsupported
-or InputLimit, with the independent cron model. For every accepted
-expression it checks that the source is kept, that each label `next_local`
-returns matches, and that UTC and zoned successors lie after the cursor and
-are members. It scans up to 128 minutes, or seconds in Quartz, from each end
-of the space before a successor for a skipped member. The cursor target
-takes a real cursor, replaces fields and computes its check again. It also
-compares pages walked by saved cursors with `next` and `resume`. The temporal
+target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
+and the expression from the rest. It compares the class of the answer,
+accepted, Invalid, Unsupported or InputLimit, with the independent cron model,
+or the Temporal one. For every accepted expression it checks that the source is
+kept, that each label `next_local` returns matches, and that UTC and zoned
+successors lie after the cursor and are members, and the same for `previous`,
+which must also undo `next`. It scans up to 128 minutes, or seconds in Quartz,
+from each end of the space before a successor for a skipped member. The
+cursor target takes a real cursor, replaces fields and computes its check again.
+It also compares pages walked by saved cursors with `next` and `resume`. The temporal
 target decodes bytes into a schedule spec, reads up to three cron strings
 from the bytes that remain, and checks
 accessors, successors, membership and pages against the public pieces, in
 UTC and in a zone with one forward and one backward change. Inputs that
 start with `PAGE` build up to 1,024 intervals and pages of up to 65,536
-items. Every run limits memory to 1,024 MiB in all and 256 MiB in one
-allocation. The workflow
-uses AddressSanitizer and bounded smoke runs. Its failure artifacts can be
-replayed with `mise run fuzz-target -- run TARGET PATH` and minimized
-with `mise run fuzz-target -- tmin TARGET PATH`. Fuzzing samples
-inputs and does not establish correctness over the full domain.
+items. The batch target builds a table of up to 255 rows, many of them equal
+or different in one column, and makes the [batch calls](host.md#batches) of
+the host API on it, streamed and kept. It compares every output with a model
+that opens and queries one row at a time, also for ranges, limits and slices
+that do not fit, and joins calls that were cut short. The code is in
+[fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
+each seed still reaches what its name says. Write the seeds again if a change
+to the encoding breaks it. This target alone needs `--features host`, after
+its paths and before `--`, because the host crate turns on the `iana` feature
+that the others run without. The scheduled run of it starts with long inputs:
+short ones reach little. Every run limits memory to 1,024 MiB in all and 256
+MiB in one allocation. The workflow uses AddressSanitizer and bounded smoke
+runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
+TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
+Fuzzing samples inputs and does not establish correctness over the full
+domain.
 
 ## Mutation testing
 
@@ -445,6 +464,16 @@ emits invalid and unsupported tokens, and compare the parse class,
 `matches_local`, `next_local`, UTC `next`, `between` and `matches`, and zoned
 queries in a window around a real transition with the default and with
 random explicit policies. Work counts are not compared.
+
+`previous` is compared as [the profile](cron.md#previous-occurrence) defines
+it: the vectors are its table and the two New York changes of 2025, and the
+properties cover UTC, real transitions and random caller tables with offsets
+up to a day and changes as close as two days, under every policy including
+the rejecting ones. Errors are compared too. Each answer is also checked
+against the round trips with `next` and the last item of `between`. Where the
+model found nothing in its lookback of 40 days, or three years in UTC, only
+an instant inside that span is a failure. The model has no Temporal dialect,
+so that one has hand vectors alone.
 
 For Quartz and EventBridge a second generator puts one odd item in an
 otherwise valid expression: up to three range ends and up to two steps, each

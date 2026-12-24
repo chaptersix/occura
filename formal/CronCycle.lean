@@ -6,7 +6,10 @@ import Civil
   equal, ordinals shift by 146,097 days and weekdays are preserved.
 * A label predicate invariant under that shift matches somewhere at or
   after a cursor only if it matches within one cycle of the cursor. This
-  justifies stopping a search without a year field after one cycle.
+  justifies stopping a search without a year field after one cycle. The
+  same holds for a search that goes back.
+* Taking the greatest member below and the least member above undo each
+  other at a member, and otherwise give the neighbours of the instant.
 * The successor of a union minus an exclusion, computed by repeatedly
   taking the union's successor and skipping excluded instants, is exactly
   the least element of the difference, and reports none only when none
@@ -84,9 +87,68 @@ theorem horizon (P : Int → Prop) (C : Int) (pos : 0 < C)
   rw [e, shift_iter P C per] at pt
   exact pt
 
+/-- The mirror for a search that goes back. If such a predicate holds
+    before `stop`, it holds within one cycle before it. -/
+theorem horizon_back (P : Int → Prop) (C : Int) (pos : 0 < C)
+    (per : ∀ t, P (t + C) ↔ P t) (stop t : Int) (ht : t < stop) (pt : P t) :
+    ∃ u, stop - C ≤ u ∧ u < stop ∧ P u := by
+  have r0 := Int.emod_nonneg (stop - 1 - t) (by omega : C ≠ 0)
+  have r1 := Int.emod_lt_of_pos (stop - 1 - t) pos
+  have q0 : 0 ≤ (stop - 1 - t) / C := Int.ediv_nonneg (by omega) (by omega)
+  have split := Int.emod_add_mul_ediv (stop - 1 - t) C
+  refine ⟨stop - 1 - (stop - 1 - t) % C, by omega, by omega, ?_⟩
+  have e : stop - 1 - (stop - 1 - t) % C = t + C * (((stop - 1 - t) / C).toNat : Int) := by
+    rw [Int.toNat_of_nonneg q0]
+    generalize C * ((stop - 1 - t) / C) = m at *
+    omega
+  rw [e, shift_iter P C per]
+  exact pt
+
 /-- `t` is the least element of `S` strictly above `a`. -/
 def least (S : Int → Prop) (a t : Int) : Prop :=
   S t ∧ a < t ∧ ∀ u, S u → a < u → t ≤ u
+
+/-- `t` is the greatest element of `S` strictly below `a`. -/
+def greatest (S : Int → Prop) (a t : Int) : Prop :=
+  S t ∧ t < a ∧ ∀ u, S u → u < a → u ≤ t
+
+/-- The successor of the predecessor of a member is that member. -/
+theorem least_greatest (S : Int → Prop) (a p : Int) (h : greatest S a p) (sa : S a) :
+    least S p a := by
+  refine ⟨sa, h.2.1, fun u su pu => ?_⟩
+  by_cases c : a ≤ u
+  · exact c
+  · have := h.2.2 u su (by omega)
+    omega
+
+/-- From any other instant it is the successor of that instant. -/
+theorem least_greatest_gap (S : Int → Prop) (a p n : Int) (h : greatest S a p)
+    (sa : ¬ S a) (hn : least S a n) : least S p n := by
+  refine ⟨hn.1, by have := h.2.1; have := hn.2.1; omega, fun u su pu => ?_⟩
+  by_cases c : u < a
+  · have := h.2.2 u su c
+    omega
+  · have ne : u ≠ a := fun e => sa (e ▸ su)
+    exact hn.2.2 u su (by omega)
+
+/-- The predecessor of the successor of a member is that member. -/
+theorem greatest_least (S : Int → Prop) (a n : Int) (h : least S a n) (sa : S a) :
+    greatest S n a := by
+  refine ⟨sa, h.2.1, fun u su un => ?_⟩
+  by_cases c : u ≤ a
+  · exact c
+  · have := h.2.2 u su (by omega)
+    omega
+
+/-- From any other instant it is the predecessor of that instant. -/
+theorem greatest_least_gap (S : Int → Prop) (a p n : Int) (h : least S a n)
+    (sa : ¬ S a) (hp : greatest S a p) : greatest S n p := by
+  refine ⟨hp.1, by have := h.2.1; have := hp.2.1; omega, fun u su un => ?_⟩
+  by_cases c : a < u
+  · have := h.2.2 u su c
+    omega
+  · have ne : u ≠ a := fun e => sa (e ▸ su)
+    exact hp.2.2 u su (by omega)
 
 /-- An exact successor oracle for `S`. -/
 def oracle (S : Int → Prop) (n : Int → Option Int) : Prop :=

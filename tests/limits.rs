@@ -236,6 +236,20 @@ fn the_last_second_is_the_last_occurrence() {
     assert_eq!(cron.next_local(label, 1000), Ok(None));
 }
 
+/// docs/cron.md, "Previous occurrence".
+#[test]
+fn previous_at_the_ends_of_the_era() {
+    let first = t("00010101T000000Z");
+    let plan = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
+    let plan = plan.compile().unwrap();
+    assert_eq!(plan.previous(first, 100), Ok(Next::Exhausted));
+    assert_eq!(plan.previous(plus(first, 1), 100), Ok(Next::At(first)));
+    let last = Instant::from_unix(LAST).unwrap();
+    let minute = t("99991231T235900Z");
+    assert_eq!(plan.previous(last, 100), Ok(Next::At(minute)));
+    assert_eq!(plan.previous(minute, 100), Ok(Next::At(plus(minute, -60))));
+}
+
 #[test]
 fn local_images_past_the_last_second() {
     // One hour west of UTC, label 22:59:59 is 23:59:59Z. 23:00:00 is year 10000.
@@ -421,6 +435,8 @@ fn work_budget_cron_plans() {
     let start = t("20250101T000000Z");
     let window = start..plus(start, 3600);
     needs(2, |w| plan.next(start, w));
+    // The day before the cursor and its clock fields.
+    needs(2, |w| plan.previous(start, w));
     needs(2, |w| plan.matches(start, w));
     needs(12, |w| plan.between(window.clone(), limits(5, w)));
     needs(12, |w| plan.resume(window.clone(), start, limits(5, w)));
@@ -810,6 +826,10 @@ fn year_window(dialect: Dialect, text: &str) {
         Ok(Next::At(first))
     );
     assert_eq!(plan.next(last, 100_000), Ok(Next::Exhausted));
+    assert_eq!(plan.previous(first, 100_000), Ok(Next::Exhausted));
+    assert_eq!(plan.previous(plus(first, 1), 100_000), Ok(Next::At(first)));
+    let end = Instant::from_unix(LAST).unwrap();
+    assert_eq!(plan.previous(end, 100_000), Ok(Next::At(last)));
     assert_eq!(plan.matches(last, 100), Ok(true));
     assert_eq!(plan.matches(t("22000101T000000Z"), 100), Ok(false));
     let around = |from: &str, to: &str| {
@@ -1038,6 +1058,10 @@ fn cron_in_an_iana_zone_at_the_last_hour() {
     let before = t("99991231T220000Z");
     assert_eq!(plan.next(before, 1000), Ok(Next::At(last)));
     assert_eq!(plan.next(last, 1000), Ok(Next::Exhausted));
+    assert_eq!(plan.previous(last, 1000), Ok(Next::At(before)));
+    // The label 19:00 would be in year 10000.
+    let end = t("99991231T235959Z");
+    assert_eq!(plan.previous(end, 1000), Ok(Next::At(last)));
     assert_eq!(plan.matches(last, 1000), Ok(true));
     assert_eq!(plan.matches(t("99991231T235959Z"), 1000), Ok(false));
     let window = before..t("99991231T235959Z");
