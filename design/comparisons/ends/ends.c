@@ -1,4 +1,4 @@
-// Occurrences that overlap a window, from libical. See ends.py for the format.
+// Occurrences that overlap a window, from libical. See the README for the format.
 #include <libical/ical.h>
 #include <stdio.h>
 #include <stdlib.h>
