@@ -66,14 +66,28 @@ impl<T: Occurrences + ?Sized> Occurrences for Box<T> {
     }
 }
 
+/// One plan can be a member of several sets, on targets with atomic pointers.
+#[cfg(target_has_atomic = "ptr")]
+impl<T: Occurrences + ?Sized> Occurrences for alloc::sync::Arc<T> {
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        (**self).next(after, work)
+    }
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error> {
+        (**self).first_in(window, work)
+    }
+    fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        (**self).matches(t, work)
+    }
+}
+
 type Member = Box<dyn Occurrences + Send + Sync>;
 
 /// Inclusions and exclusions drawn from any format.
 ///
 /// The set owns its members, so a function can build and return one. Members
 /// are `Send + Sync + 'static`, and so is the set. To use one plan in several
-/// sets, clone it, or implement [`Occurrences`] for a type that shares it. An
-/// `Rc` is not `Send`, so on a target without `Arc` clone the plan.
+/// sets, put it in an `Arc` and include clones of that. On a target without
+/// `Arc`, clone the plan.
 ///
 /// A set can be a member of another set. Dropping a set recurses once per
 /// level, so do not take the nesting depth from untrusted input.
