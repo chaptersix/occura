@@ -382,10 +382,16 @@ the window: here an item can start there.
 
 An item whose end is outside the supported years fails the page with
 `OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
-does not fail for that reason.
+does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
+item, the lookahead excepted, whose end is outside the supported years. The page
+fails with the DST error if the rule below gives one up to and including that
+start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
+earliest first projection is reported. So the first fault in the search does not
+depend on the page size.
 
 A second, smaller query gives the end of one occurrence from its start. An
-instant that is not a start has no end.
+instant that is not a start has no end. Under an error policy it fails exactly
+when `matches` at that instant fails.
 
 ### Search and work
 
@@ -399,8 +405,7 @@ has at any supported instant. For New York that is one hour. It is always below
 
 which includes a itself for zero-length plans. The search is
 
-1. seek to the first start at or after the lower bound, or to the first start
-   after the cursor if that is later,
+1. seek to the first start at or after max(lower bound, cursor + 1 second),
 2. for each start before b, compute the end and test it,
 3. stop after one item more than the page holds, or at b.
 
@@ -430,12 +435,27 @@ Cron plans count in their own unit, as for starts. A set searches each included
 member from that member's own lower bound, merges by start, takes the latest end,
 and tests exclusions by start. Each member query is one unit.
 
+The set stops at its lookahead, at the first item whose end is outside the
+supported years, or at b. Each included member is searched as a plan, from its own
+lower bound or just after the cursor, whichever is later, through its own first
+occurrence at or after that point that meets the window, excluded or not, or
+through b. An excluded member fails when `matches` fails at a start that the merge
+tests. If several members fail, the fault that is reported is unspecified, and a
+comparison accepts any of them. Example: a daily event at 02:30 in New York from
+March 8, 2024, with the start on March 9 excluded and an error policy. A page of
+one item from March 8 fails with `MissingTime`, because the lookahead is March 11,
+beyond the missing March 10.
+
 Under an error policy a missing or repeated start label fails the query exactly
 when it would fail a `between` query for starts, with no item limit, over the
 instants from where step 1 begins up to and including the last start that step 2
 tests, the lookahead counted, or up to b if the search gets there. The [relevance
 rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
 this does not depend on the implementation. A computed end never raises one.
+For a counted rule the span begins at DTSTART, not at the lower bound or the
+cursor, when anything is searched. The query must then fail, since the count is
+undefined after a rejected label. If the cursor is the last second before b,
+nothing is searched and nothing fails.
 
 ### Window examples
 

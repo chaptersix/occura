@@ -97,7 +97,7 @@ fn answer(case: &Case) -> String {
         }
         Ask::EndOf(start) => match source.end_of(instant(start)) {
             Ok(end) => format!("{:?}", end.map(shown)),
-            Err(fault) => format!("{fault:?}"),
+            Err(answer) => shown_failure(answer),
         },
         Ask::Window(from, to, items, after) => {
             let (from, to) = (bound(from), bound(to));
@@ -105,7 +105,8 @@ fn answer(case: &Case) -> String {
             let answer = source.query(window, after, items);
             // The definition gives the same, except where a label is rejected.
             let rejected = [Fault::MissingTime, Fault::RepeatedTime].map(Answer::Fails);
-            if !rejected.contains(&answer) {
+            let several = matches!(answer, Answer::FailsWithOneOf(_));
+            if !several && !rejected.contains(&answer) {
                 assert_eq!(
                     source.filtered(window, after, items),
                     answer,
@@ -118,10 +119,17 @@ fn answer(case: &Case) -> String {
                     let items = page.items.into_iter().map(row).collect::<Vec<_>>();
                     format!("{:?}", (items, page.more.map(shown)))
                 }
-                Answer::Fails(fault) => format!("{fault:?}"),
-                open => format!("{open:?}"),
+                failure => shown_failure(failure),
             }
         }
+    }
+}
+
+fn shown_failure(answer: Answer) -> String {
+    match answer {
+        Answer::Fails(fault) => format!("{fault:?}"),
+        Answer::FailsWithOneOf(faults) => format!("{faults:?}"),
+        other => format!("{other:?}"),
     }
 }
 
@@ -131,6 +139,7 @@ fn expected(case: &Case) -> String {
         Expect::Page(items, more) => format!("{:?}", (rows(items), more)),
         Expect::End(end) => format!("{end:?}"),
         Expect::Fails(fault) => format!("{fault:?}"),
+        Expect::FailsWithOneOf(faults) => format!("{faults:?}"),
     }
 }
 
@@ -229,29 +238,45 @@ fn a_length_cannot_be_attached_to_a_set() {
     assert_eq!(set.attach(hour).unwrap_err(), Fault::Invalid);
 }
 
+/// "A plan that already has a length, written or attached, refuses another",
+/// before any look at the new one.
+#[test]
+fn a_second_length_is_refused() {
+    for second in [Length::new(0, 3_600), Length::new(0, LONGEST + 1)] {
+        let plan = Plan::from_starts([0], &Zone::utc(), PRE_TRANSITION);
+        let plan = plan.attach(Length::new(0, 60)).unwrap();
+        assert_eq!(plan.attach(second).unwrap_err(), Fault::Invalid);
+    }
+}
+
 /// Outcomes that the profile leaves open. The model must not pick one.
 #[test]
 fn open_outcomes() {
     let zone = zone("America/New_York");
-    let strict = Policy {
-        gap: Gap::Reject,
-        fold: Fold::Reject,
+    let strict = duration_cases::READING_POLICY;
+    let daily = || -> Source {
+        let text = "DTSTART;TZID=America/New_York:20240308T023000\nRRULE:FREQ=DAILY";
+        let plan = read(text).unwrap().compile(&zone, strict);
+        plan.unwrap().into()
     };
-    let compiled = |text: &str| read(text).unwrap().compile(&zone, strict).unwrap();
-    let whole = |from, to| Window::whole(instant(from), instant(to));
-    let open = |source: Source, window| matches!(source.query(window, None, 9), Answer::Open(_));
-    // November 6 ends in the year 10000, and 01:30 on November 7 is repeated.
-    let two = "DTSTART;TZID=America/New_York:99991106T013000\nDURATION:P60D\nRRULE:FREQ=DAILY";
-    let window = whole("99991106T000000Z", "99991108T000000Z");
-    assert!(open(compiled(two).into(), window));
-    // March 10 is missing. It is before the search, but COUNT passes it.
-    let counted = "DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY;COUNT=5";
-    let window = whole("20240312T000000Z", "20240313T000000Z");
-    assert!(open(compiled(counted).into(), window));
-    // The rule on error policies speaks of a plan and not of a set.
-    let daily = "DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY";
-    let set = Source::Set(vec![(Side::Include, compiled(daily).into())]);
-    assert!(open(set, whole("20240310T000000Z", "20240311T000000Z")));
+    let at = instant("20240310T070000Z");
+    let window = Window::whole(at, at + 1);
+    let set = |side| Source::Set(vec![(side, daily())]);
+    // When `matches` fails for a set with a failing member is written nowhere.
+    let one: Source = Plan::from_starts([at], &Zone::utc(), PRE_TRANSITION).into();
+    let nested = Source::Set(vec![
+        (Side::Include, one),
+        (Side::Exclude, set(Side::Include)),
+    ]);
+    assert!(matches!(nested.query(window, None, 9), Answer::Open(_)));
+    assert!(matches!(
+        set(Side::Include).end_of(at),
+        Err(Answer::Open(_))
+    ));
+    // An included set is read like any member, so its window is not open.
+    let nested = Source::Set(vec![(Side::Include, set(Side::Include))]);
+    let missing = Answer::Fails(Fault::MissingTime);
+    assert_eq!(nested.query(window, None, 9), missing);
 }
 
 /// A member of a set can be a set. Its start comes with the end it reports.
@@ -808,10 +833,14 @@ fn config(cases: u32) -> ProptestConfig {
 
 /// The occurrences that a query lists, over any number of pages.
 fn paged(source: &Source, window: Window, items: usize) -> Result<Vec<(i64, i64)>, Fault> {
+    paged_by(|after| source.filtered(window, after, items), items)
+}
+
+fn paged_by(query: impl Fn(Option<i64>) -> Answer, items: usize) -> Result<Vec<(i64, i64)>, Fault> {
     let mut all = Vec::new();
     let mut after = None;
     loop {
-        match source.filtered(window, after, items) {
+        match query(after) {
             Answer::Page(page) => {
                 assert!(page.items.len() <= items);
                 all.extend(page.items);
@@ -822,7 +851,7 @@ fn paged(source: &Source, window: Window, items: usize) -> Result<Vec<(i64, i64)
                 after = page.more;
             }
             Answer::Fails(fault) => return Err(fault),
-            Answer::Open(open) => panic!("{open}"),
+            other => panic!("{other:?}"),
         }
     }
 }
@@ -905,6 +934,28 @@ fn generators_reach_the_interesting_cases() {
 }
 
 proptest! {
+    // Each case reads many pages.
+    #![proptest_config(config(100))]
+
+    /// Pages join with the errors of a policy too: the first fault in the search
+    /// does not depend on the page size. A set of one plan fails as the plan does.
+    #[test]
+    fn faults_do_not_depend_on_the_page(
+        g in generated(), a in offsets(), b in offsets(), items in 2..9usize,
+    ) {
+        let (Ok(plan), Ok(member)) = (g.source(), g.source()) else { return Ok(()) };
+        let window = window(g.near, a, b);
+        let set = Source::Set(vec![(Side::Include, member)]);
+        let joined = |source: &Source, items| {
+            paged_by(|after| source.query(window, after, items), items)
+        };
+        let whole = joined(&plan, MOST_ITEMS);
+        prop_assert_eq!(&joined(&plan, items), &whole);
+        prop_assert_eq!(&joined(&set, items), &whole);
+    }
+}
+
+proptest! {
     #![proptest_config(config(400))]
 
     /// The search from the lower bound of "Search and work" against a filter
@@ -925,7 +976,6 @@ proptest! {
             // Only a label that an error policy rejects may differ.
             Answer::Fails(Fault::MissingTime) => prop_assert!(matches!(g.policy.gap, Gap::Reject)),
             Answer::Fails(Fault::RepeatedTime) => prop_assert!(matches!(g.policy.fold, Fold::Reject)),
-            Answer::Open(_) => {}
             answer => prop_assert_eq!(answer, wanted),
         }
         if let Some(search) = search {

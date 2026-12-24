@@ -78,6 +78,8 @@ pub enum Expect {
     ),
     End(Option<&'static str>),
     Fails(Fault),
+    /// Several members of a set fail, and any of their faults is right.
+    FailsWithOneOf(&'static [Fault]),
 }
 use Expect::*;
 
@@ -135,6 +137,12 @@ const fn exclude(input: Input) -> Member {
         input,
         zone: "UTC",
         policy: DEFAULT,
+    }
+}
+const fn excluded(member: Member) -> Member {
+    Member {
+        included: false,
+        ..member
     }
 }
 const fn utc(text: &'static str) -> Member {
@@ -513,6 +521,14 @@ pub const ENDS: &[Case] = cases![
         [utc("DTSTART:00010101T000000Z\nDURATION:P3652058DT23H59M59S")], All => Ends(&[("00010101T000000Z", "99991231T235959Z")]);
     "attached-longest", "the same limit",
         [include(Attached("DTSTART:00010101T000000Z", 3_652_058, 86_399), "UTC", DEFAULT)], All => Ends(&[("00010101T000000Z", "99991231T235959Z")]);
+    "attached-too-long-to-duration", "the length that exists is checked before the limit",
+        [include(Attached("DTSTART:20240309T170000Z\nDURATION:PT1H", 0, 315_537_897_600), "UTC", DEFAULT)], All => Fails(Invalid);
+    "attached-too-many-seconds-to-date", "seconds on a DATE schedule are checked before the limit",
+        [include(Attached("DTSTART;VALUE=DATE:20240309", 0, 315_537_897_600), "UTC", DEFAULT)], All => Fails(Invalid);
+    "dtend-at-the-start-instant", "02:30 is missing and by −05:00 is 07:30Z, and 03:30 EDT is 07:30Z too: not later",
+        [ny!("20240310T023000", "DTEND;TZID=America/New_York:20240310T033000", DEFAULT)], All => Fails(Invalid);
+    "floating-dtend-at-the-start-instant", "the same in a projection zone",
+        [include(Text("DTSTART:20240310T023000\nDTEND:20240310T033000"), NY, DEFAULT)], All => Fails(Invalid);
     "attached-too-long", "one second more",
         [include(Attached("DTSTART:00010101T000000Z", 3_652_058, 86_400), "UTC", DEFAULT)], All => Fails(OutOfRange);
 ];
@@ -613,6 +629,83 @@ pub const QUERIES: &[Case] = cases![
     "set-window-from-each-lower-bound", "the long member began on January 1, far before the short one's bound",
         [utc("DTSTART:20250101T000000Z\nDURATION:P9D"), utc("DTSTART:20250101T060000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY")], Window("20250105T063000Z", "20250105T064000Z", 9, None)
         => Page(&[("20250101T000000Z", "20250110T000000Z"), ("20250105T060000Z", "20250105T070000Z")], None);
+    "two-faults-end-first", "November 6 01:30 EDT is 05:30Z, and 60 days later is January 5. The repeated 01:30 on November 7 comes after it",
+        [ny!("99991106T013000", "DURATION:P60D\nRRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991108T000000Z", 9, None) => Fails(OutOfRange);
+    "two-faults-label-first", "54 days after November 6 is December 30. The next start, November 8, would end on January 1, but November 7 comes before it",
+        [ny!("99991106T013000", "DURATION:P54D\nRRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(RepeatedTime);
+    "earliest-label-missing", "March 10 02:30 comes before November 3 01:30",
+        [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240309T000000Z", "20241104T000000Z", 65_536, None) => Fails(MissingTime);
+    "earliest-label-repeated", "November 3, 2024 01:30 comes before March 9, 2025 02:30",
+        [ny!("20241102T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20241102T000000Z", "20250310T000000Z", 65_536, None) => Fails(RepeatedTime);
+    "label-at-the-lookahead", "00:30 EST, 05:30Z, is the item and 01:30, 06:30Z, the lookahead. The missing 02:30 projects first to 06:30Z too",
+        [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240310T050000Z", "20240310T120000Z", 1, None) => Fails(MissingTime);
+    "label-after-the-lookahead", "23:30 is the item and 00:30, 05:30Z, the lookahead, before 06:30Z",
+        [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240310T040000Z", "20240310T120000Z", 1, None) => Page(&[("20240310T043000Z", "20240310T043000Z")], Some("20240310T043000Z"));
+    "counted-error-before-the-window", "COUNT passes the missing March 10",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY;COUNT=5", STRICT)], Window("20240312T000000Z", "20240313T000000Z", 9, None) => Fails(MissingTime);
+    "uncounted-error-before-the-window", "without COUNT nothing before the window is read",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY", STRICT)], Window("20240312T000000Z", "20240313T000000Z", 9, None) => Page(&[("20240312T063000Z", "20240312T063000Z")], None);
+    "counted-error-before-the-cursor", "the count passes it on every page",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY;COUNT=5", STRICT)], Window("20240309T000000Z", "20240313T000000Z", 9, Some("20240311T063000Z")) => Fails(MissingTime);
+    "counted-error-after-the-window", "06:30Z is not before b",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY;COUNT=5", STRICT)], Window("20240309T000000Z", "20240310T063000Z", 9, None) => Page(&[("20240309T073000Z", "20240309T073000Z")], None);
+    "count-ends-before-the-error", "COUNT=1 ends on March 9, so March 10 is no label of the rule",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY;COUNT=1", STRICT)], Window("20240312T000000Z", "20240313T000000Z", 9, None) => Page(&[], None);
+    "until-before-the-error", "the missing March 10 projects to 06:30Z and 07:30Z, both after UNTIL, so it is no label of the rule",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY;UNTIL=20240310T062959Z", STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Page(&[], None);
+    "until-at-the-error", "UNTIL is inclusive, so the instants of the rule reach the closed span",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY;UNTIL=20240310T063000Z", STRICT)], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Fails(MissingTime);
+    "cursor-before-the-later-projection", "the search begins at 07:30:00Z, inside the closed span",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY", STRICT)], Window("20240310T000000Z", "20240312T000000Z", 9, Some("20240310T072959Z")) => Fails(MissingTime);
+    "cursor-at-the-later-projection", "the search begins at 07:30:01Z",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY", STRICT)], Window("20240310T000000Z", "20240312T000000Z", 9, Some("20240310T073000Z")) => Page(&[("20240311T063000Z", "20240311T063000Z")], None);
+    "cursor-at-the-last-second", "nothing is left between 07:00Z and b, so the span from 06:30Z to 07:30Z has no part in it",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY", STRICT)], Window("20240310T000000Z", "20240310T070000Z", 9, Some("20240310T065959Z")) => Page(&[], None);
+    "counted-cursor-at-the-last-second", "nothing is searched, so the count is not needed either",
+        [ny!("20240309T023000", "RRULE:FREQ=DAILY;COUNT=5", STRICT)], Window("20240312T000000Z", "20240313T000000Z", 9, Some("20240312T235959Z")) => Page(&[], None);
+    "end-of-inside-the-span", "`matches` fails anywhere from 06:30Z through 07:30Z",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY", STRICT)], EndOf("20240310T070000Z") => Fails(MissingTime);
+    "end-of-before-the-span", "06:29:59Z is no start",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY", STRICT)], EndOf("20240310T062959Z") => End(None);
+    "end-of-at-the-later-projection", "the span is closed",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY", STRICT)], EndOf("20240310T073000Z") => Fails(MissingTime);
+    "end-of-after-the-span", "March 12 02:30 EDT is 06:30Z, and one hour follows",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY", STRICT)], EndOf("20240312T063000Z") => End(Some("20240312T073000Z"));
+    "end-of-counted", "the count passes March 10",
+        [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=5", STRICT)], EndOf("20240312T063000Z") => Fails(MissingTime);
+    "end-of-at-the-last-second", "59 seconds after 23:59:00 is the last supported second",
+        [utc("DTSTART:99991231T235900Z\nDURATION:PT59S")], EndOf("99991231T235900Z") => End(Some("99991231T235959Z"));
+    "set-error-in-a-member", "the other member has no missing label",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), utc("DTSTART:20240301T120000Z\nRRULE:FREQ=DAILY")], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Fails(MissingTime);
+    "set-error-before-the-member's-bound", "the zero-length member is read from March 12 on, although the other began on March 11",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), utc("DTSTART:20240311T120000Z\nDURATION:P2D")], Window("20240312T000000Z", "20240312T120000Z", 9, None)
+        => Page(&[("20240311T120000Z", "20240313T120000Z"), ("20240312T063000Z", "20240312T063000Z")], None);
+    "set-error-after-the-member's-bound", "with two days it is read from March 12 − 48 h − 1 h + 1 s = March 9 23:00:01Z",
+        [ny!("20240308T023000", "DURATION:P2D\nRRULE:FREQ=DAILY", STRICT), utc("DTSTART:20240311T120000Z\nDURATION:P2D")], Window("20240312T000000Z", "20240312T120000Z", 9, None) => Fails(MissingTime);
+    "set-error-after-the-lookahead", "March 8 07:30Z and 23:00Z are the items and March 9 07:30Z the lookahead. No member is read as far as March 10 06:30Z",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), utc("DTSTART:20240308T230000Z\nRRULE:FREQ=DAILY;COUNT=2")], Window("20240308T000000Z", "20240312T000000Z", 2, None)
+        => Page(&[("20240308T073000Z", "20240308T073000Z"), ("20240308T230000Z", "20240308T230000Z")], Some("20240308T230000Z"));
+    "set-error-before-a-member's-next", "the lookahead is March 9 23:00Z of the second member. The merge knows that only after it reads the next start of the first, March 11",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), utc("DTSTART:20240308T230000Z\nRRULE:FREQ=DAILY;COUNT=2")], Window("20240308T000000Z", "20240312T000000Z", 3, None) => Fails(MissingTime);
+    "set-error-after-an-excluded-start", "March 9 07:30Z is excluded, so the lookahead is March 11, past the missing label",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), exclude(Text("DTSTART:20240309T073000Z"))], Window("20240308T000000Z", "20240312T000000Z", 1, None) => Fails(MissingTime);
+    "set-excluded-member-fails", "07:00Z is inside the closed span of the missing label",
+        [utc("DTSTART:20240310T070000Z"), excluded(ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT))], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Fails(MissingTime);
+    "set-excluded-member-is-not-asked", "08:00Z is the only start that is tested, and it is past the span",
+        [utc("DTSTART:20240310T080000Z"), excluded(ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT))], Window("20240310T000000Z", "20240311T000000Z", 9, None) => Page(&[("20240310T080000Z", "20240310T080000Z")], None);
+    "set-excluded-member-is-not-asked-after-the-lookahead", "the merge stops at March 9, so it never tests March 10 07:00Z",
+        [utc("DTSTART:20240308T120000Z\nRDATE:20240309T120000Z,20240310T070000Z"), excluded(ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT))], Window("20240308T100000Z", "20240311T000000Z", 1, None)
+        => Page(&[("20240308T120000Z", "20240308T120000Z")], Some("20240308T120000Z"));
+    "set-excluded-counted-member-fails", "its count passes March 10 before it can answer for March 12",
+        [utc("DTSTART:20240312T000000Z"), excluded(ny!("20240308T023000", "RRULE:FREQ=DAILY;COUNT=9", STRICT))], Window("20240312T000000Z", "20240313T000000Z", 9, None) => Fails(MissingTime);
+    "set-label-before-an-unreportable-end", "the first member stops at November 6 06:00Z, whose end is in January. To know that this start is next, the second is read through November 8, past the repeated November 7",
+        [utc("DTSTART:99991106T060000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(RepeatedTime);
+    "set-unreportable-end-before-a-label", "the second member ends with November 6 05:30Z",
+        [utc("DTSTART:99991106T060000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY;COUNT=1", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(OutOfRange);
+    "set-stops-at-an-unreportable-end", "both start on November 6 at 05:30Z, and the later end is in January. The second member is read no further, so November 7 does not count",
+        [utc("DTSTART:99991106T053000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(OutOfRange);
+    "set-two-members-fail", "one has the missing March 10 and the other the repeated November 3",
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), ny!("20241101T013000", "RRULE:FREQ=DAILY", STRICT)], Window("20240308T000000Z", "20241104T000000Z", 65_536, None) => FailsWithOneOf(&[MissingTime, RepeatedTime]);
 ];
 
 type Reading = (&'static str, &'static str, Result<(i64, i64), Fault>);

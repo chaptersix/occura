@@ -162,7 +162,8 @@ with the reasoning for each: every example of the profile, gaps and overlaps
 from half an hour to 40 hours under every policy, each basis, reading faults and
 their order, limits, cursors, sets and error policies.
 [durations.rs](../design/durations.rs) runs it through the model and checks
-properties: the two ways agree, pages join, adjacent windows join, an empty window
+properties: the two ways agree, pages join, the fault of a query does not depend on
+the page size, adjacent windows join, an empty window
 has nothing, each end reads the wanted label, DTEND equals DURATION where the
 profile says so, and a set merges by start. It also compares 100,000 ends
 around real changes with jiff's calendar arithmetic.
@@ -182,13 +183,14 @@ To compare the evaluator, run each `Case` and `READING` row through Occura, then
 the output of `generated` and `neighbours` as text, and compare with
 `Source::query` and `Source::end_of`. `Plan::from_starts` takes the starts of the
 cron and Temporal models. Where the profile leaves the outcome open the model
-answers `Answer::Open`. Skip those and count them. `Search` holds what the
-bound on work needs.
+answers `Answer::Open`. Skip those and count them. Two are left, both about a set
+with a member that an error policy fails: asking it for the end of one start, and
+excluding it from another set. For `Answer::FailsWithOneOf` accept any of the
+faults. `Search` holds what the bound on work needs.
 
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
-UNTIL or COUNT with an error policy before the window, and the default policy
-of Vixie cron, whose starts are given.
+and the default policy of Vixie cron, whose starts are given.
 
 ## CI
 

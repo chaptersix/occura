@@ -69,9 +69,11 @@ the profile. Times are in New York unless stated.
 
 | Smallest input | Profile | libical | Kind |
 |---|---|---|---|
-| Start March 10, 2024 02:30, or an end there | 07:30Z | 06:30Z, by the offset after the gap | Bug, §3.3.5 |
-| Start November 3 01:30, or an end there | 05:30Z, the first | 06:30Z, the second | Bug, §3.3.5 |
-| Apia, December 29, 2011 23:00, P1D | ends December 31 09:00Z | ends at its start, by the offset after the gap | The same bug |
+| DTSTART or DTEND March 10, 2024 02:30 | 07:30Z | 06:30Z, by the offset after the gap | Bug, §3.3.5 |
+| DTSTART November 3 01:30 | 05:30Z, the first | 06:30Z, the second | Bug, §3.3.5 |
+| March 9 02:30, P1D: the end is computed and falls in the gap. Also London March 30 01:30 and Lord Howe October 5 02:15 | 07:30Z | 06:30Z, by the offset after the gap | Choice: §3.3.5 speaks of written values |
+| November 2 01:30, P1D: the end is computed and repeated. Also London October 26 01:30 and Lord Howe April 6 01:45 | 05:30Z, the first | 06:30Z, the second | Choice, as above |
+| Apia, December 29, 2011 23:00, P1D | ends December 31 09:00Z | ends at its start, by the offset after the gap | Choice, as above |
 | RDATE;TZID=America/New_York:20240601T120000 | starts 16:00Z | 12:00Z. `icalproperty_get_rdate` ignores TZID | Bug, §3.3.5 form 3 |
 | Daily at 12:00, P1D, window November 3 16:30Z to 16:40Z | the occurrence from November 2 16:00Z to November 3 17:00Z | nothing. It searches from 24 hours before the window and the day has 25 | Bug, RFC 4791 §9.9 |
 | Start 09:00Z without an end, window 09:00Z to 10:00Z | included | nothing | Bug, RFC 4791 §9.9 |
