@@ -3146,7 +3146,8 @@ For `cargo kani --harness NAME`, use `mise run kani -- NAME`.
 The runner requires a successful verdict and the listed assertions and
 witnesses, and prints the time and result of each harness. It stops a harness
 after 60 minutes or before it uses the last GiB of free memory. The result
-tells a failed check from no verdict for lack of time or memory. All of them
+tells a failed check from no verdict for lack of time or memory, and for the
+latter the runner prints the line of Kani's output that shows it. All of them
 fail the test, except for the harnesses in the next paragraph. A design test
 fails if no test in the runner names a `#[kani::proof]`.
 

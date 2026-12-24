@@ -666,25 +666,35 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Only CBMC's own limits count as out of memory or time, not the compiler's.
-/// Kani prints a verdict only after CBMC ran. CBMC reports a lack of memory in
-/// several ways, and one of them can be cut off after "ran out".
 fn failure(log: &str) -> Failure {
-    let lower = log.to_lowercase();
     if log.contains("Status: FAILURE") {
         Failure::Check
-    } else if !log.contains("VERIFICATION:- FAILED") {
-        Failure::NoVerdict(None)
-    } else if ["out of memory", "solver ran out", "bad_alloc"]
-        .iter()
-        .any(|text| lower.contains(text))
-    {
-        Failure::NoVerdict(Some(Cause::Memory))
-    } else if log.contains("CBMC timed out") {
-        Failure::NoVerdict(Some(Cause::Time))
     } else {
-        Failure::NoVerdict(None)
+        Failure::NoVerdict(limit(log).map(|(cause, _)| cause))
     }
+}
+
+/// The limit that stopped CBMC, with the line of the log that shows it. The
+/// compiler's limits do not count: Kani prints a verdict only after CBMC ran.
+/// CBMC reports a lack of memory in several ways, and one of them can be cut
+/// off after "ran out".
+fn limit(log: &str) -> Option<(Cause, &str)> {
+    if !log.contains("VERIFICATION:- FAILED") {
+        return None;
+    }
+    let find = |cause, texts: &[&str]| {
+        log.lines()
+            .find(|line| {
+                let line = line.to_lowercase();
+                texts.iter().any(|text| line.contains(text))
+            })
+            .map(|line| (cause, line.trim()))
+    };
+    find(
+        Cause::Memory,
+        &["out of memory", "solver ran out", "bad_alloc"],
+    )
+    .or_else(|| find(Cause::Time, &["cbmc timed out"]))
 }
 
 #[test]
@@ -729,6 +739,8 @@ fn causes_are_told_apart() {
     ] {
         assert_eq!(failure(log).to_string(), expected, "{log}");
     }
+    let log = "a\n Solver ran out \nTry reducing th\nVERIFICATION:- FAILED";
+    assert_eq!(limit(log), Some((Cause::Memory, "Solver ran out")));
 }
 
 /// A finished run of one harness.
@@ -755,6 +767,11 @@ fn run(harness: &str, command: &mut Command) -> Option<Run> {
         "kani {harness}: {:.1} s, {result}",
         start.elapsed().as_secs_f64()
     );
+    if !output.status.success() {
+        if let Some((_, line)) = limit(&text(&output)) {
+            eprintln!("  from: {line}");
+        }
+    }
     Some(Run {
         harness: harness.to_string(),
         output,
