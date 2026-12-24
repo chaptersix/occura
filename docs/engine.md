@@ -226,6 +226,13 @@ are distinct error paths.
   DTSTART for every page, even with a cursor. Cron plans and `RecurrenceSet`
   have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
+  For an IANA zone these are a day on either side. A sub-daily rule in local
+  labels uses the offsets in force around the start of the window instead,
+  for its seek and for its end, unless the zone changes twice within about a
+  week there. The [conditions](verification.md#offsets-near-a-window) hold for
+  counted rules too, where they can skip a prefix. A cursor of such a rule
+  still names a restart by the day on either side, but the next page does not
+  search the periods from there to its own start.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.
   Counted rules whose later periods all hold the same number of

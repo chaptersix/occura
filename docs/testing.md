@@ -358,7 +358,19 @@ must not change results, errors, visited periods or cursors. Work can differ,
 because the old engine charges for prefixes that it skips. Under any budget
 the new engine must give the outcome that the old one reaches with enough
 work, or `BudgetExceeded`. It may need at most one unit more than the old
-engine, which it spends to count the candidates of a uniform period. It copies both trees under
+engine, which it spends to count the candidates of a uniform period.
+
+For a sub-daily rule in an IANA zone the new engine
+[visits fewer periods](verification.md#offsets-near-a-window). Its visited
+periods must then be among those of the old one in the same order, with the
+same instants retained at each. Only the last, which ends the scan without a
+search, may lie past the old end. `used` is compared from the first shared
+period if the rule has no COUNT. The old engine may read up to 4,500 more
+periods for these rules, so that it can finish. Where it cannot, such as with
+SECONDLY, the case is counted as cut short and only the public queries that
+the old engine answers are compared.
+
+The command copies both trees under
 `design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
 to each copy and links them into one [runner](../design/collector_diff/main.rs).
 If the signature of `collect_from` changes, edit the new probe only. A

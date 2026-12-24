@@ -107,6 +107,17 @@ impl Grid {
     pub fn fixed(&self) -> bool {
         !self.months
     }
+    /// Whether periods start less than a day apart.
+    #[cfg(feature = "iana")]
+    pub fn sub_daily(&self) -> bool {
+        !self.months && self.stride < DAY
+    }
+    /// The least number of fixed periods, but at least one, that take up
+    /// `seconds`.
+    #[cfg(feature = "iana")]
+    pub fn spanning(&self, seconds: i64) -> i64 {
+        ((seconds + self.stride - 1) / self.stride).max(1)
+    }
     #[cfg(feature = "iana")]
     pub fn lattice(&self, seed: i64) -> Option<super::transition::Lattice> {
         (!self.months).then_some(super::transition::Lattice {
