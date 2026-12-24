@@ -1007,6 +1007,7 @@ fn check_proofs() {
         "Transitions",
         "Resolution",
         "ZoneTable",
+        "Spans",
         "Relevance",
         "TransitionSeek",
         "CronCycle",
@@ -1108,7 +1109,7 @@ fn check_proofs() {
             }
         }
     }
-    assert!(expected.len() >= 2872);
+    assert!(expected.len() >= 2878);
     assert!(tool("leanchecker")
         .args(modules)
         .status()

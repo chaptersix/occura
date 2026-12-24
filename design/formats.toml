@@ -48,7 +48,7 @@ sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are li
 upstream = "differential"
 fuzz = ["parse", "model", "cursor"]
 bench = ["next_", "count_"]
-proofs = ["RuleDecoder", "RankedWindow", "Collector"]
+proofs = ["RuleDecoder", "RankedWindow", "Collector", "Spans"]
 testing = "Local commands"
 verification = "From candidate periods to query results"
 performance = "Counted uniform periods"
