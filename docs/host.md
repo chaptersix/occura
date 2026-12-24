@@ -16,6 +16,8 @@ selects the parser and translates the result.
 | `resume(start, end, last, max_items, effort)` | The page after the cursor `last` of the same window |
 | `versions()` | The versions below. It cannot fail |
 
+The same schedules can be queried [many at a time](#batches).
+
 Every result is a [status code](#status-codes) and, for status 0 alone, a
 value. In Rust that is `Result<T, Stop>`, where `Ok` is status 0 and `Stop`
 holds the status and a [reason code](#reason-codes). `Status::of` gives the
@@ -29,8 +31,8 @@ do reach it.
 ## Opening a schedule
 
 A handle owns copies of what it needs, so the arguments can be freed. It is
-immutable and can be shared between threads. Every query compiles the
-schedule again.
+immutable and can be shared between threads. It keeps the compiled plan, so
+a query neither parses nor compiles.
 
 The text is read first, then the zone is loaded, then the two are combined.
 The first problem is reported.
@@ -99,6 +101,80 @@ The cursor is a plain instant and does not record where it came from.
 Resume with the same schedule, zone, policy and window. A rule with COUNT is
 generally charged from DTSTART for every page, so prefer large pages for it.
 
+## Batches
+
+A batch takes columns: parallel slices of format name, text, start, zone and
+policy name, one row per schedule. A row means what `open` means with its
+values. Two values accept the same calls:
+
+* `Rows::new(format, text, start, zone, policy)` holds the columns. A call
+  opens the schedules in chunks, answers and discards them. Its memory does
+  not grow with the number of rows, apart from the caller's own slices and,
+  for `earliest`, a copy of `best`.
+* `Rows::open()` opens every row and returns a `Batch`, which owns the
+  compiled plans for repeated calls. It cannot fail: a row that does not open
+  keeps its status. `Batch::get(row)` gives the handle of one row.
+
+| Call | Value |
+|---|---|
+| `next(range, after, effort, out)` | `next` of each row, after one cursor or a cursor per row |
+| `due(range, start..end, max_items, effort, out, pairs)` | `between` of each row, as (row, instant) pairs in the order of rows and then instants |
+| `earliest(range, after, effort, out, best)` | `next`, and the least results with their rows, as many as `best` holds |
+| `least(range, group, after, effort, out, best)` | `next`, and the least result of each group with its row |
+
+**Results.** The caller owns every output slice. `out` has one entry for each
+row of `range`: a status code, a reason code and, for `next`, an instant that
+is 0 unless the status is 0. For `due` it says instead whether the window holds
+more than the items written. No row can fail the call, and every row has the
+status that the single call would have if the call succeeds. That includes a bad cursor, window or
+`max_items`.
+
+**Shape.** A call fails only if its arguments do not fit together. It is then
+`invalid` with the reason `BatchShape` and has written nothing. That covers
+columns of different lengths, a range that is reversed or beyond the rows, a
+group or a `len` beyond the columns of `best`, and pairs with less room than
+`max_items`, even if `max_items` is itself over its limit.
+
+**Effort.** `effort` has two limits. `row` is the limit of each query. `call`
+is from 0 through 2⁶⁴ − 1, and every row that is attempted takes `row` from it,
+whatever its query needs or its status is. A call therefore attempts at most
+`call / row` rows, and none if `call` is less than `row`. With a `row` of 0,
+`call` has no effect. The engine does not report what a query used, so `call`
+is a bound and not a measurement.
+
+**Continuing.** If `call` runs out, or the pairs of a row do not fit in the
+room that is left, the call returns the row to continue from. That row and
+those after it are `not-attempted`, and no pair belongs to them. Call again
+with a range from that row and the matching part of each slice. The outputs
+together equal those of one call without the limit. A row whose pairs did not
+fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
+16 rows, or as many as the call had passed.
+
+`due` writes at most `max_items` for a row in all. For a row with more, pass
+its last item to `resume` of its handle.
+
+**Reductions.** `best` keeps what it holds, so it can be passed on to the next
+call. For `earliest`, start with `len` 0. For `least`, start with every row
+`NO_ROW`, which is 2⁶⁴ − 1 and also marks a group without a result. A group is
+an index, so number the group keys from 0 first. Of equal instants the lower
+row wins. Do not pass a row twice. Neither reduction reports rows that failed:
+read their statuses before relying on a least time.
+
+**Ranges.** Rows are numbered from the first of the batch, in the results too.
+Any division into ranges gives the same results, so threads can share a
+`Batch`, each with its own range, slices and `best`. The crate starts none.
+
+**Sharing.** Equal rows are opened once, and equal rows with an equal cursor
+are answered once in a call. Each zone is loaded once. For `Rows` this holds
+within a chunk of at most 4,096 rows, which ends early once its text has 1 MiB,
+and zones are kept for the whole call. The first chunks of a call are smaller:
+16 rows, then as many as the call has passed. Rows with text over 65,536 bytes
+or a name or start over 255 are refused one by one. A `Batch` call with
+repeated rows needs working memory in proportion to its range. Sharing never changes a result or what
+is taken from `call`.
+
+[Measurements](performance.md#batches) at a million rows compare the two.
+
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
@@ -126,6 +202,7 @@ must pass on a number that it does not know. Names are stable as well.
 | 9 | `unsynchronized` | DTSTART is not an instance of its rule |
 | 10 | `missing-time` | A local time falls in a gap and the policy rejects it |
 | 11 | `repeated-time` | A local time falls in an overlap and the policy rejects it |
+| 12 | `not-attempted` | [Batches](#batches) only. The call stopped before this row |
 
 `missing-time` and `repeated-time` come from `open` for a DTSTART, an RDATE
 or an EXDATE, and otherwise from a query. The engine contract
@@ -147,6 +224,7 @@ gives the text, which can change.
 | 2 | `UnknownFormat` | unknown format name |
 | 3 | `UnknownPolicy` | unknown policy name |
 | 4 | `UnexpectedStart` | start with a format that takes none |
+| 5 | `BatchShape` | batch columns, outputs or row range do not fit |
 | 100 | `Cursor` | cursor |
 | 101 | `CursorVersion` | cursor format version |
 | 102 | `CursorSchedule` | cursor from another schedule |

@@ -35,6 +35,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
@@ -136,6 +137,13 @@ code tables with `docs/host.md` and read the engine's source to find an
 `Error` or `Reason` variant without a number. To add a reason, append it to
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
+
+[The batch tests](../host/tests/batch.rs) compare each batch call with the
+single calls, row by row, for 400 generated batches of valid and invalid rows,
+kept and streamed. They repeat each batch in random ranges with small limits
+and compare the parts with the whole. Unit tests in
+[tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
+a chunk.
 
 ## Fuzzing
 
@@ -299,6 +307,23 @@ To isolate week numbering from weekday inheritance in dateutil, use
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
 
+## Collector comparison
+
+`mise run compare-collector` compares `Plan::collect_from` and the queries
+above it with the engine at commit 95ae3af. Use it for a refactoring that
+must not change results, errors, visited periods or cursors. Work can differ,
+because the old engine charges for prefixes that it skips. Under any budget
+the new engine must give the outcome that the old one reaches with enough
+work, or `BudgetExceeded`. It may need at most one unit more than the old
+engine, which it spends to count the candidates of a uniform period. It copies both trees under
+`design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
+to each copy and links them into one [runner](../design/collector_diff/main.rs).
+If the signature of `collect_from` changes, edit the new probe only. A
+difference prints the schedule, both answers and a replay command. Set
+COLLECTOR_CASES and COLLECTOR_SEED for other cases, and OCCURA_NEW to the
+absolute path of another tree. The old engine is not an authority on
+recurrence: a bug that both sides share is not reported.
+
 ## Cron
 
 [cron_reference.rs](../design/cron_reference.rs) is an independent model of
@@ -447,7 +472,7 @@ A documented limit has a test at it and one past it for every public method
 that can reach it. [limits.toml](../design/limits.toml) lists them and
 [limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
 document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
 `Type::method`, and either the tests `at` and `past` as `file::function`, a
 `waiver` with the reason, or `pending = true` for a test still being written.
 A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.

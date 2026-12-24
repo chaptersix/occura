@@ -21,6 +21,7 @@ jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 occura = { path = "..", features = ["iana"] }
+occura-host = { path = "../host" }
 jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
 jiff-tzdb = "=1.0.0"
 
@@ -65,6 +66,11 @@ name = "scale"
 path = "scale.rs"
 harness = false
 
+[[bench]]
+name = "batch"
+path = "batch.rs"
+harness = false
+
 [[test]]
 name = "native"
 path = "native.rs"
@@ -96,6 +102,10 @@ path = "temporal_memory.rs"
 [[test]]
 name = "limits"
 path = "limits.rs"
+
+[[test]]
+name = "collector_diff"
+path = "collector_diff.rs"
 
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]

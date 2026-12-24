@@ -490,3 +490,76 @@ The timings and both files predate plans that own their data. `compile_in`
 then stored references. It now copies the fields, in two allocations of 440
 bytes that keep 88. The queries still allocate nothing. The `compile_in`
 timings have not been recorded again.
+
+## Batches
+
+[Timings](../design/results/batch-time.csv) and
+[memory](../design/results/batch-mem.csv) of the [host API's batch
+calls](host.md#batches) on Linux x86-64, Intel Xeon at 2.30 GHz, four CPUs,
+rustc 1.100.1, optimized bench profile. The machine was a shared VM with
+nothing else of ours running. Each mix and mode ran in its own process on one
+thread. Run one with
+
+```sh
+OCCURA_MIX=calendar OCCURA_MODE=stream cargo bench --locked --manifest-path design/Cargo.toml --bench batch
+```
+
+The [driver](../design/batch.rs) has seven mixes. The first six have one
+million rows. The cursor is in January 2027, or for `change`, `costly` and
+`minutely` one hour before the spring change of New York that year.
+
+| Mix | Rows |
+|---|---|
+| `distinct` | Those of the [million schedules](#one-million-independent-schedules): daily, counted weekly, New York minutely and daily |
+| `change` | The same at the change |
+| `zones` | The same over eight zones |
+| `repeated` | The same with 1,000 distinct rows |
+| `calendar` | Ten per calendar over eight zones: weekly and monthly meetings, one yearly date, an UNTIL and a cron job. The meetings repeat between calendars |
+| `costly` | New York monthly, yearly, daily with UNTIL and hourly with BYDAY, 86,400 distinct rows |
+| `minutely` | 10,000 distinct New York minutely rules with BYDAY |
+
+Kept rows were opened once. `next` is the median of five calls kept and the
+range of two streamed. The other calls ran once. `due` covers one day with at
+most two items per row.
+
+| Mix | Open | `next`, kept | `next`, streamed | `due`, kept | `due`, streamed |
+|---|---:|---:|---:|---:|---:|
+| `distinct` | 0.92 s | 0.17 s | 0.88–0.90 s | 70.4 s | 70.5 s |
+| `change` | 0.90 s | 0.20 s | 0.92–1.35 s | 67.9 s | 74.0 s |
+| `zones` | 1.17 s | 0.22 s | 0.90–0.99 s | 58.7 s | 61.7 s |
+| `repeated` | 0.68 s | 0.07 s | 0.41–0.57 s | 0.17 s | 17.3 s |
+| `calendar` | 2.56 s | 3.73 s | 5.79–6.17 s | 1.66 s | 3.96 s |
+| `costly` | 1.09 s | 1.01 s | 19.0–21.6 s | 0.93 s | 16.2 s |
+| `minutely`, 10,000 rows | 0.01 s | 4.39 s | 4.41–5.40 s | 4.62 s | 4.37 s |
+
+| Mix | Growth of peak memory, kept | Streamed |
+|---|---:|---:|
+| `distinct` | 740 MiB, 776 bytes per row | 3.4 MiB |
+| `repeated` | 43 MiB | 1.1 MiB |
+| `calendar` | 116 MiB | 1.4 MiB |
+| `costly` | 110 MiB | 3.4 MiB |
+
+Growth is over the resident size with every input and output slice in place.
+
+* **Compiling.** A batch keeps plans, so no call compiles. Compiling and
+  dropping a parsed fragment took 0.10 µs per row for `distinct` and up to
+  0.26 µs for `costly`. Opening, which also parses, takes 0.9 to 2.6 µs.
+  A streamed call pays for opening every time. Opening each row alone and
+  asking once, over 100,000 rows of `distinct`, took 3.1 µs per row, as each
+  handle also loads its own zone.
+* **Shared zones.** A loop over 100,000 separately opened handles took 0.54 µs
+  per row against 0.17 µs in the kept batch. Sizes and layouts differ as well,
+  so this is not the cost of a zone alone.
+* **Repeated rows.** Sharing pays most for costly shapes. A kept batch answers
+  the 86,400 distinct rows of `costly` once, at about 12 µs each. Streaming
+  rarely finds equal rows within a chunk there and is about twenty times
+  slower. With plain rules it is `open` that sharing saves.
+* **`earliest` and `least`.** Mostly within the noise of `next`: 0.17 to
+  0.22 s for the three plain mixes.
+* **General scan.** `next` took about 440 µs for a minutely rule with BYDAY an
+  hour before the change, a Sunday, against 0.2 µs for the plain shapes.
+* **Windows.** `due` in `distinct` spends nearly all of its 70 s in the
+  engine's `between`. The daily and weekly rows are cheap, so this is about
+  280 µs for each of the 250,000 minutely rows, to return two items. `next` has
+  a shortcut for these rules that `between` lacks. The core was not changed
+  here.
