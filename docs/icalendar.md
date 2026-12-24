@@ -198,7 +198,7 @@ under the alternative.
 | 8 | A malformed line in a component | Its series fails | The line is skipped |
 | 9 | Parameters and value of a skipped property | Not examined | Checked against the grammar |
 | 10 | An unknown property | Skipped | `Unsupported` |
-| 11 | Lines in a skipped component | Only BEGIN and END are looked at | Checked against the grammar |
+| 11 | Lines in a skipped component | Their UTF-8 is checked, and BEGIN and END are looked at | Checked against the grammar |
 | 12 | A quoted TZID, VALUE or RANGE | Equal to the unquoted one | `Invalid` for all but TZID |
 | 13 | A TZID with `"` or a control character, by `^` escapes | `Invalid` | Handed to the resolver |
 | 14 | A property that its component cannot have: DUE in an event, DTEND in a to-do, any end in a journal | `Invalid` | Skipped |
@@ -228,6 +228,7 @@ under the alternative.
 | 38 | A zone whose name is not the TZID | Used | `MissingZone` |
 | 39 | A limit on one component or series | That series fails | The stream fails |
 | 40 | The number of RDATE and EXDATE values | Bounded by the size of the fragment alone | A limit of its own, 65,536 |
+| 41 | Octets that are not UTF-8 in a skipped component | A fault, as everywhere | Ignored with the component |
 
 | # | File and change | Outcome | With the alternative |
 |---|---|---|---|
@@ -271,6 +272,7 @@ under the alternative.
 | 38 | A: 7 = `DTSTART;TZID=Eastern Standard Time:20240603T120000` and 8 = `DURATION:PT1H`, with a resolver that answers that name with the zone `America/New_York` | The June series | `MissingZone` |
 | 39 | A: 9 + 4,092 lines `COMMENT:x` | Row `InputLimit`, line 4,101 | Stream `InputLimit` on that line |
 | 40 | [Below](#limits) | | |
+| 41 | A: 9 + `BEGIN:VALARM`, `X-A:<E9>`, `END:VALARM` | Row `Invalid(ContentLine)`, line 11 | The June series |
 
 Close calls are 25, 27 and 29.
 
@@ -292,7 +294,9 @@ inside a UTF-8 sequence and that a reader has to "properly restore the original
 sequence". Text that must be valid before unfolding cannot carry such a file. A
 caller with text passes its octets.
 
-1. If the stream begins with EF BB BF, these three octets are ignored. (Choice 5)
+1. If the stream begins with EF BB BF, these three octets are ignored. (Choice 5) RFC 5545 does
+   not mention a byte order mark. RFC 3629 §6 lets a receiver take U+FEFF at the start as a
+   signature, and only there. The trial has no such file, so no behaviour was observed.
 2. The stream is cut into **physical lines** after each LF. A CR directly in front of
    the LF is part of the line end. (RFC §3.1 for CRLF. LF alone is Choice 3) Any
    other CR is a control character in its line. A last line without LF is a line.
@@ -321,7 +325,13 @@ What else is examined depends on the place of the line.
 |---|---|
 | Outside every object | It must be `BEGIN:VCALENDAR`, in any case. Anything else is `Invalid(IcalStructure)` |
 | Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL | It must be well formed. If its name is BEGIN or END it is [structure](#components-and-nesting). If it is a property that is read, its parameters and value are examined. Otherwise nothing more |
-| In a skipped component, at any depth | Only whether its name is BEGIN or END and is followed by `;` or `:`. If so it is structure. Otherwise the line is ignored, malformed or not |
+| In a skipped component, at any depth | It must be UTF-8. If its name is BEGIN or END and is followed by `;` or `:`, it is structure. Otherwise the line is ignored, malformed or not |
+
+Every line inside an object is checked as UTF-8, so whether a file is refused for its encoding
+does not depend on what the reader skips. (Choice 41) A line that is not UTF-8 is never
+structure. In a VEVENT, VTODO or VJOURNAL that is read, at any depth, it is a [fault of the
+row](#faults-of-a-row). Anywhere else in an object, for example in a VTIMEZONE, it is a [fault
+of the stream](#faults-of-the-stream).
 
 On a property that is read, a control character anywhere in the line is
 `Invalid(ContentLine)`. Those are 00 to 08, 0A to 1F and 7F. HTAB is none of them.
@@ -339,6 +349,8 @@ On a property that is read, a control character anywhere in the line is
 | A: 9 + `SUMMARY:a<0B>b` | The June series |
 | A: 5 = `UID:a<0D>b` | Row `Invalid(ContentLine)`, line 5 |
 | A: 5 = `UID:a<09>b` | The June series |
+| A: 3 + `BEGIN:VFREEBUSY`, `COMMENT:<E9>`, `END:VFREEBUSY` | Stream `Invalid(ContentLine)`, line 5 |
+| A: 7 = `DTSTART:x` and 9 + `BEGIN:VALARM`, `BEGIN:X-A`, `END:X-A<FF>`, `END:X-A`, `END:VALARM` | Row `Invalid(ContentLine)`, line 12 |
 | A: 1 = `<20>BEGIN:VCALENDAR` | Stream `Invalid(IcalStructure)`, line 1 |
 
 ## Parameters
@@ -454,7 +466,8 @@ only recommends the front.
 * A second VERSION, CALSCALE or METHOD is `Invalid(IcalRepeated)`. (RFC §3.6 for the
   requirement)
 
-A fault in one of these, or a malformed line directly in the object, fails the
+A fault in one of these, a malformed line directly in the object, or a line that is not UTF-8 in
+a component that is skipped there, fails the
 stream. (Choice 23)
 
 | Input | Outcome |
@@ -709,6 +722,7 @@ line by line.
 | A component is still open | `Invalid(IcalStructure)` | The BEGIN line of the innermost open one | At the end |
 | Nesting too deep | `InputLimit` | The BEGIN line | There |
 | A fault of one line directly in an object | As above | The line | There |
+| A line that is not UTF-8 in a skipped component outside a VEVENT, VTODO or VJOURNAL that is read | `Invalid(ContentLine)` | The line | There |
 | VERSION or CALSCALE with another value | `Unsupported` | The line | There |
 | No VERSION | `Invalid(IcalVersion)` | The BEGIN line of the object | At its END line |
 | Too many rows | `InputLimit` | The BEGIN line of the component that starts the row | At its END line |
@@ -722,7 +736,8 @@ decide that one faulty component fails its whole series) The first fault in thes
 the one reported.
 
 1. **The lines.** The components are taken in order, and the faults of each. Those are the
-   faults of one line, in the order of the lines, and after them a missing UID,
+   faults of one line, and the lines that are not UTF-8 in the components skipped inside it,
+   in the order of the lines, and after them a missing UID,
    `Invalid(IcalUid)`, which names the BEGIN line. In an override the lines DTSTART, DTEND,
    DUE and DURATION have to be well formed and within the 4,096. Their other faults wait for
    step 5. RRULE, RDATE and EXDATE in an override are examined like skipped properties, and
@@ -883,5 +898,7 @@ product.
 * Busy time, TRANSP and the state of a to-do.
 * A notice of skipped components, see Choice 18.
 * Text that is not UTF-8. The caller converts it.
+* A caller that holds text and not octets, such as the host API. A file with a fold inside a UTF-8
+  sequence cannot be given to it as text, and its document has to say so.
 * No model, test, fuzz target or proof exists for this page yet. `design/formats.toml` names the
   package that brings each.
