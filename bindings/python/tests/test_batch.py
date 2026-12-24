@@ -1,6 +1,7 @@
 import itertools
 import random
 import signal
+import statistics
 import sys
 import threading
 import time
@@ -277,21 +278,29 @@ class Parts(unittest.TestCase):
                     rest = [12] * (len(rows) - done)
                     self.assertEqual(got.status.tolist(), want["status"][:done] + rest)
 
-    def cpu(self, call):
-        """The CPU seconds of a call. The clock of Windows has steps of 16 ms."""
-        start, runs = time.process_time(), 0
-        while (spent := time.process_time() - start) < 0.3:
-            call()
-            runs += 1
-        return spent / runs
+    def cost(self, call, other):
+        """The CPU time of a call over that of the other. The speed of a busy
+        machine can change twofold, so this is the median of the ratios of runs
+        in pairs. The clock of Windows has steps of 16 ms."""
+
+        def seconds(call):
+            start, runs = time.process_time(), 0
+            while (spent := time.process_time() - start) < 0.1:
+                call()
+                runs += 1
+            return spent / runs
+
+        return statistics.median(seconds(call) / seconds(other) for _ in range(9))
 
     def test_a_call_does_no_more_than_its_limits_allow(self):
         # Distinct rows, since equal ones are evaluated once.
         text = [f"*/{i + 1} * * * *" for i in range(20)] * 2
         batch = occura.Rows("cron-vixie", text, zone=["UTC"] * 20 + [None] * 20).open()
-        whole = self.cpu(lambda: batch.due(0, 400 * DAY, 2_000))
-        some = self.cpu(lambda: batch.due(0, 400 * DAY, 2_000, max_pairs=2_000))
-        self.assertLess(some, whole / 4)
+        some = self.cost(
+            lambda: batch.due(0, 400 * DAY, 2_000, max_pairs=2_000),
+            lambda: batch.due(0, 400 * DAY, 2_000),
+        )
+        self.assertLess(some, 1 / 4)
         # No row is evaluated twice in one call. The host writes at most
         # 4 * 65,537 pairs at a time, which four of the dense rows fill, so the
         # costly row with its 67 pairs has to wait for the next time.
@@ -299,11 +308,12 @@ class Parts(unittest.TestCase):
         costly = start + ";BYDAY=FR;BYMONTHDAY=13;BYHOUR=0;BYMINUTE=0"
         batch = occura.Rows("rrule-fragment", [start] * 4 + [costly]).open()
         window = (AFTER, AFTER + 40 * 365 * DAY, 65_536)
-        together, alone = (
-            self.cpu(lambda: batch.due(*window, effort=2**32 - 1, rows=rows))
-            for rows in (range(5), range(4, 5))
+        together = self.cost(
+            lambda: batch.due(*window, effort=2**32 - 1, rows=range(5)),
+            lambda: batch.due(*window, effort=2**32 - 1, rows=range(4, 5)),
         )
-        self.assertLess(together, alone * 1.5)
+        # About 1.1 times, and 2.1 if the costly row is evaluated twice.
+        self.assertLess(together, 1.5)
 
     def test_call_effort(self):
         rows = occura.Rows("cron-vixie", ["* * * * *"] * 5)
