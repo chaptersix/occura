@@ -228,6 +228,10 @@ impl Product<'_> {
     pub fn len(&self) -> usize {
         self.size
     }
+    /// The item that `iter` yields at `i`, which must be less than the length.
+    pub fn label(&self, i: usize) -> i64 {
+        self.at(self.positions.get(i).copied().unwrap_or(i))
+    }
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.size).map(|i| self.at(self.positions.get(i).copied().unwrap_or(i)))
     }
@@ -1128,6 +1132,22 @@ fn mixed_clock_order() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn labels_by_index_agree_with_iteration() {
+    let seed = 60 * DAY;
+    for (positions, expected) in [("", 8), (";BYSETPOS=1,3,-2,-1", 4), (";BYSETPOS=-1", 1)] {
+        let text =
+            alloc::format!("FREQ=MONTHLY;BYMONTHDAY=1,-1;BYHOUR=9,17;BYSECOND=0,30{positions}");
+        let rule = RRule::parse(&text).unwrap();
+        let period = Grid::new(&rule, seed).period(1).unwrap();
+        let product = rule.product(seed, date(seed / DAY), period).unwrap();
+        let labels: Vec<_> = (0..product.len()).map(|i| product.label(i)).collect();
+        assert!(product.iter().eq(labels.iter().copied()));
+        assert_eq!(labels.len(), expected);
+        assert!(labels.windows(2).all(|w| w[0] < w[1]));
     }
 }
 

@@ -169,6 +169,11 @@ run = [
   "cargo test --locked --manifest-path design/Cargo.toml --test differential compare_zoned_temporal -- --ignored",
 ]
 
+# Set OCCURA_NEW to compare another tree. See docs/testing.md.
+[tasks.compare-collector]
+description = "Compare the RRULE collector with the engine at a fixed commit"
+run = "cargo test --locked --manifest-path design/Cargo.toml --test collector_diff -- --ignored --nocapture"
+
 # Keep in step with rust-version in Cargo.toml. The format gate checks it.
 [tasks.msrv]
 description = "Build with the minimum supported Rust"

@@ -104,6 +104,10 @@ name = "limits"
 path = "limits.rs"
 
 [[test]]
+name = "collector_diff"
+path = "collector_diff.rs"
+
+[[test]]
 name = "zone_data"
 path = "zone_data.rs"
 

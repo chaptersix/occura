@@ -241,7 +241,8 @@ are distinct error paths.
   and resume with explicit dates. In a zone they need an IANA snapshot
   and PRE_TRANSITION. For next, plain IANA grids with strides up to a
   day can also skip stable windows.
-  Every shortcut retains the logical work charges of the skipped prefix.
+  A counted rule is charged for the skipped prefix as if it were scanned.
+  A computed rank, an uncounted seek and a cursor restart charge nothing for it.
   Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
   without materializing the full date and clock product. Sparse schedules
