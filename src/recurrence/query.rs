@@ -8,15 +8,11 @@ use super::{
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
 use super::{transition::Reply, zone::Neighborhood};
-#[cfg(not(all(kani, occura_small_set)))]
-use alloc::collections::BTreeSet;
-use alloc::vec::Vec;
+use alloc::{collections::BTreeSet, vec::Vec};
 #[cfg(all(kani, occura_small_set))]
 #[path = "query_set.rs"]
 mod query_set;
 use core::ops::Range;
-#[cfg(all(kani, occura_small_set))]
-use query_set::BTreeSet;
 #[cfg(all(test, feature = "iana"))]
 #[path = "nearby_tests.rs"]
 mod nearby_tests;
@@ -26,11 +22,12 @@ mod transition_tests;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
-    /// The most units of effort one call on a [`Plan`] may use. Sets, cron
-    /// plans and Temporal plans have other units, and a set or Temporal plan
-    /// can use more in total: see "What work promises" in `docs/engine.md`.
+    /// The most units of effort one call on a [`Plan`](super::Plan) may use.
+    /// Sets, cron plans and Temporal plans have other units, and a set or
+    /// Temporal plan can use more in total: see "What work promises" in
+    /// `docs/engine.md`.
     ///
-    /// For a [`Plan`] a unit is one explicit date read, one period of the rule
+    /// For a plan a unit is one explicit date read, one period of the rule
     /// evaluated with its first label, one further label in it, or one step in
     /// elapsed time.
     ///
@@ -74,25 +71,92 @@ impl Budget {
     }
 }
 
+/// An ordered set of instants. Shipped code uses only [`BTreeSet`]. Kani cannot
+/// evaluate that one symbolically within its limits, so some harnesses run the
+/// same functions with the two-entry set of query_set.rs.
+pub(super) trait Instants: Clone + Default {
+    fn insert(&mut self, t: i64);
+    fn contains(&self, t: i64) -> bool;
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+    fn range(&self, window: Range<i64>) -> impl Iterator<Item = &i64>;
+    fn iter(&self) -> impl DoubleEndedIterator<Item = &i64>;
+    fn last(&self) -> Option<&i64>;
+    fn pop_last(&mut self);
+    fn retain(&mut self, keep: impl FnMut(&i64) -> bool);
+    /// `into_iter`, which is taken by [`IntoIterator`].
+    fn ascending(self) -> impl Iterator<Item = i64>;
+}
+/// Each method calls the set's own method.
+macro_rules! instants {
+    ($set:ty) => {
+        impl Instants for $set {
+            #[inline]
+            fn insert(&mut self, t: i64) {
+                self.insert(t);
+            }
+            #[inline]
+            fn contains(&self, t: i64) -> bool {
+                self.contains(&t)
+            }
+            #[inline]
+            fn len(&self) -> usize {
+                self.len()
+            }
+            #[inline]
+            fn is_empty(&self) -> bool {
+                self.is_empty()
+            }
+            #[inline]
+            fn range(&self, window: Range<i64>) -> impl Iterator<Item = &i64> {
+                self.range(window)
+            }
+            #[inline]
+            fn iter(&self) -> impl DoubleEndedIterator<Item = &i64> {
+                self.iter()
+            }
+            #[inline]
+            fn last(&self) -> Option<&i64> {
+                self.last()
+            }
+            #[inline]
+            fn pop_last(&mut self) {
+                self.pop_last();
+            }
+            #[inline]
+            fn retain(&mut self, keep: impl FnMut(&i64) -> bool) {
+                self.retain(keep);
+            }
+            #[inline]
+            fn ascending(self) -> impl Iterator<Item = i64> {
+                self.into_iter()
+            }
+        }
+    };
+}
+instants!(BTreeSet<i64>);
+#[cfg(all(kani, occura_small_set))]
+instants!(query_set::BTreeSet<i64>);
+
 /// The least `cap` instants found so far, without repetition.
 ///
 /// A point query has a cap of one and retains just the minimum, even if a
 /// later local label projects to an earlier instant. A page needs the entire
 /// ordered prefix, plus one instant to tell whether more follow. Its cap is
 /// at least two. The collector reaches the set only through these methods.
-#[cfg_attr(kani, derive(PartialEq))]
-pub(super) enum Retained {
+#[derive(PartialEq)]
+pub(super) enum Retained<S = BTreeSet<i64>> {
     Point(Option<i64>),
-    Page(BTreeSet<i64>),
+    Page(S),
 }
 
-impl Retained {
+impl<S: Instants> Retained<S> {
     /// Nothing found yet, in the form that `cap` calls for.
     fn new(cap: usize) -> Self {
         if cap == 1 {
             Self::Point(None)
         } else {
-            Self::Page(BTreeSet::new())
+            Self::Page(S::default())
         }
     }
     /// Add `t`, then drop the greatest instant if more than `cap` remain.
@@ -108,8 +172,8 @@ impl Retained {
         }
     }
     /// Insert `t` unless it is one of the `removed` instants.
-    fn offer(&mut self, t: i64, removed: &BTreeSet<i64>, cap: usize) {
-        if !removed.contains(&t) {
+    fn offer(&mut self, t: i64, removed: &S, cap: usize) {
+        if !removed.contains(t) {
             self.insert(t, cap);
         }
     }
@@ -117,7 +181,7 @@ impl Retained {
     /// order, for one unit each. No later one can be among the least `cap`.
     fn preload(
         &mut self,
-        extra: &BTreeSet<i64>,
+        extra: &S,
         window: Range<i64>,
         cap: usize,
         budget: &mut Budget,
@@ -165,99 +229,33 @@ impl Retained {
         } else {
             None
         };
-        (set.into_iter().map(Instant).collect(), more)
+        (set.ascending().map(Instant).collect(), more)
     }
 }
 
-/// Immutable validated query state. Explicit additions and exceptions are
-/// resolved once. Rule candidates are generated on demand.
-///
-/// Results are a function of the fragment, the zone snapshot and the policy.
-/// A cursor or stored occurrence does not record which snapshot produced it,
-/// and a different snapshot can map the same local time to another instant.
-/// Callers who persist either must store [`Plan::snapshot`] beside it and
-/// recompute when the version changes. [`Plan::resume`] does not check this.
-/// [`Plan::next_page`] does, with a [`Cursor`](super::Cursor) that names it.
-///
-/// A plan owns its schedule and zone snapshot, so it can outlive the values
-/// it was compiled from. It is immutable, `Send` and `Sync`. Share one plan
-/// behind the pointer of your choice, such as `Arc`.
-///
-/// ```
-/// use occura::recurrence::{Error, Plan, Schedule};
-///
-/// fn load(text: &str) -> Result<Plan, Error> {
-///     Schedule::parse(text)?.compile()
-/// }
-/// let plan = load("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
-/// assert!(plan.contains(occura::recurrence::Instant::utc(2025, 1, 2, 9, 0, 0)?)?);
-/// # Ok::<(), Error>(())
-/// ```
+/// The state of a [`Plan`](super::Plan), with any set of instants. The methods
+/// of the public type that evaluate a query are defined here.
 #[derive(Debug, Clone)]
-pub struct Plan {
+pub struct Plan<S = BTreeSet<i64>> {
     pub(super) schedule: Schedule,
     pub(super) zone: Option<Zone>,
     pub(super) policy: Policy,
-    extra: BTreeSet<i64>,
-    removed: BTreeSet<i64>,
+    extra: S,
+    removed: S,
 }
 
 impl Schedule {
-    /// Compile a UTC fragment. Use compile_in for a TZID fragment.
-    /// The plan keeps its own copy of the schedule.
-    pub fn compile(&self) -> Result<Plan, Error> {
+    pub(super) fn plan<S: Instants>(&self) -> Result<Plan<S>, Error> {
         if self.basis != Basis::Utc {
             return Err(Error::MissingZone);
         }
         Plan::new(self, None, PRE_TRANSITION)
     }
-    /// Compile a TZID, floating or DATE fragment in a zone.
-    /// The plan takes the zone and keeps its own copy of the schedule.
-    ///
-    /// # Sub-daily rules at DST changes
-    ///
-    /// By default, SECONDLY, MINUTELY and HOURLY rules step through local
-    /// clock labels, then resolve each label with the policy. They do not
-    /// step in elapsed time, so a DST change can merge or omit occurrences
-    /// without an error.
-    /// Under [`PRE_TRANSITION`] in `America/New_York`:
-    ///
-    /// * `DTSTART;TZID=America/New_York:20240310T010000` with
-    ///   `RRULE:FREQ=MINUTELY;INTERVAL=30;COUNT=6` returns four instants:
-    ///   06:00, 06:30, 07:00 and 07:30 UTC. The missing labels 02:00 and
-    ///   02:30 resolve to the same instants as 03:00 and 03:30, and each
-    ///   still consumes one COUNT.
-    /// * `DTSTART;TZID=America/New_York:20241102T230000` with
-    ///   `RRULE:FREQ=HOURLY` returns 03:00, 04:00, 05:00 and then 07:00 UTC
-    ///   on 3 November. The second 01:00, at 06:00 UTC, is not produced.
-    ///
-    /// [`LITERAL_CLOCK`](super::LITERAL_CLOCK) returns every instant in both
-    /// examples. A repeated label still spends one COUNT and yields two
-    /// instants, so the hourly rule with `COUNT=5` returns six. Longer steps
-    /// are not evenly spaced across a change.
-    ///
-    /// # Elapsed time
-    ///
-    /// For "every 30 minutes" in real time, pass [`Policy::elapsed`], such as
-    /// `PRE_TRANSITION.elapsed()`. The examples then return 06:00, 06:30,
-    /// 07:00, 07:30, 08:00 and 08:30 UTC, and 03:00 through 07:00 UTC without
-    /// a gap. In this mode:
-    ///
-    /// * The rule steps from the instant that DTSTART resolves to. The BY
-    ///   parts test the local reading at each step, so `BYHOUR=1` selects
-    ///   both hours of a fold and `BYHOUR=2` nothing on the day of the gap.
-    ///   A DTSTART moved by a gap is tested at its new reading.
-    /// * COUNT counts the selected instants, and UNTIL includes its instant.
-    ///   A floating UNTIL resolves with the policy, as DTSTART does.
-    /// * RDATE, EXDATE and DAILY through YEARLY rules are unaffected.
-    ///
-    /// # Errors
-    ///
-    /// In elapsed time, [`Error::Unsupported`] with
-    /// [`Reason::ElapsedSelector`] for a BY part finer than FREQ, such as
-    /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
-    /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
-    pub fn compile_in(&self, zone: Zone, policy: Policy) -> Result<Plan, Error> {
+    pub(super) fn plan_in<S: Instants>(
+        &self,
+        zone: Zone,
+        policy: Policy,
+    ) -> Result<Plan<S>, Error> {
         if matches!(self.basis, Basis::Utc)
             || matches!(&self.basis,Basis::Zoned(id) if id!=zone.name())
         {
@@ -267,16 +265,20 @@ impl Schedule {
     }
 }
 
-impl Plan {
+impl<S: Instants> Plan<S> {
     fn new(s: &Schedule, zone: Option<Zone>, policy: Policy) -> Result<Self, Error> {
         let borrowed = zone.as_ref();
-        let mut extra = BTreeSet::new();
-        let mut removed = BTreeSet::new();
+        let mut extra = S::default();
+        let mut removed = S::default();
         for &t in &s.exceptions {
-            removed.extend(hits(borrowed, policy, t)?.into_iter().flatten())
+            for t in hits(borrowed, policy, t)?.into_iter().flatten() {
+                removed.insert(t);
+            }
         }
         for &t in &s.additions {
-            extra.extend(hits(borrowed, policy, t)?.into_iter().flatten())
+            for t in hits(borrowed, policy, t)?.into_iter().flatten() {
+                extra.insert(t);
+            }
         }
         if let Some(start) = s.start {
             let first = hits(borrowed, policy, start)?;
@@ -289,10 +291,12 @@ impl Plan {
                 // Refuse undefined combinations here instead of in queries.
                 Steps::new(r, borrowed, policy, start)?;
             } else {
-                extra.extend(first.into_iter().flatten())
+                for t in first.into_iter().flatten() {
+                    extra.insert(t);
+                }
             }
         }
-        extra.retain(|t| !removed.contains(t));
+        extra.retain(|&t| !removed.contains(t));
         Ok(Self {
             schedule: s.clone(),
             zone,
@@ -300,12 +304,6 @@ impl Plan {
             extra,
             removed,
         })
-    }
-    /// The version of the zone snapshot this plan was compiled with, or
-    /// `None` without a zone. Store it beside persisted cursors and
-    /// occurrences, and recompute them when it changes.
-    pub fn snapshot(&self) -> Option<&str> {
-        self.zone.as_ref().map(Zone::version)
     }
     pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
         self.successor(after.0 + 1, work)
@@ -374,16 +372,6 @@ impl Plan {
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
     }
-    /// Continue a window strictly after `last`, the cursor from [`Page::more`].
-    /// Use the same window and a plan with the same [`Plan::snapshot`].
-    ///
-    /// A rule with COUNT is counted from DTSTART again. Where the engine cannot
-    /// skip the prefix before the cursor by arithmetic, each call spends
-    /// `limits.work` on it, and reading such a series in pages costs roughly
-    /// the number of pages times the prefix. To avoid this, page with
-    /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
-    /// in elapsed time. Otherwise prefer large pages, with a work limit that
-    /// covers the history before the last page.
     pub fn resume(
         &self,
         window: Range<Instant>,
@@ -405,7 +393,7 @@ impl Plan {
         let (items, more) = self.collect(lo, hi, l.items + 1, l.work)?.page(l.items);
         Ok(Page { items, more })
     }
-    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
+    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained<S>, Error> {
         self.collect_from((0, 0), &mut (), lo..hi, cap, work)
     }
     /// Start at a period index with the COUNT used before it, or (0, 0) to
@@ -419,7 +407,7 @@ impl Plan {
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
         work: usize,
-    ) -> Result<Retained, Error> {
+    ) -> Result<Retained<S>, Error> {
         let mut out = Retained::new(cap);
         if lo >= hi {
             return Ok(out);
@@ -471,7 +459,7 @@ impl Plan {
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
         budget: &mut Budget,
-        out: &mut Retained,
+        out: &mut Retained<S>,
     ) -> Result<(), Error> {
         let limit = quota(rule);
         let stop = hi.min(steps.stop);
@@ -518,10 +506,10 @@ pub(super) trait Reached {
     fn spacing(&self) -> Option<i64> {
         None
     }
-    fn reached(&mut self, period: i64, used: i64, start: i64, out: &Retained);
+    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>);
 }
 impl Reached for () {
-    fn reached(&mut self, _: i64, _: i64, _: i64, _: &Retained) {}
+    fn reached<S: Instants>(&mut self, _: i64, _: i64, _: i64, _: &Retained<S>) {}
 }
 
 /// A scan position: the next period and the COUNT used before it.
@@ -594,8 +582,8 @@ impl Nearby for Near {
 
 /// One query of a rule by local labels. Nothing here changes while it runs.
 /// The window `lo..stop` is nonempty and already ends with a UTC UNTIL.
-struct Scan<'a, N> {
-    plan: &'a Plan,
+struct Scan<'a, N, S = BTreeSet<i64>> {
+    plan: &'a Plan<S>,
     rule: &'a RRule,
     seed: i64,
     lo: i64,
@@ -614,9 +602,9 @@ struct Scan<'a, N> {
     seek: Seek,
 }
 
-impl<'a, N: Nearby> Scan<'a, N> {
+impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     fn new(
-        plan: &'a Plan,
+        plan: &'a Plan<S>,
         rule: &'a RRule,
         seed: i64,
         Range {
@@ -655,7 +643,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
         &self,
         restart: (i64, i64),
         budget: &mut Budget,
-        out: &mut Retained,
+        out: &mut Retained<S>,
         reached: &mut impl Reached,
     ) -> Result<(), Error> {
         let mut at = self.start(restart);
@@ -794,7 +782,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
     /// apart and no others are reported. `from` holds `wide` or is later,
     /// unless COUNT ends the skip, so their number is bounded.
     #[cfg(feature = "iana")]
-    fn approach(&self, from: Place, out: &Retained, reached: &mut impl Reached) -> Place {
+    fn approach(&self, from: Place, out: &Retained<S>, reached: &mut impl Reached) -> Place {
         if self.near.offsets(self.lo).is_none() {
             return from;
         }
@@ -849,7 +837,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
         &self,
         at: &mut Place,
         budget: &mut Budget,
-        out: &mut Retained,
+        out: &mut Retained<S>,
         reached: &mut impl Reached,
     ) -> Result<bool, Error> {
         let Some(period) = self.grid.period(at.index) else {
@@ -890,7 +878,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
         first: bool,
         used: &mut i64,
         budget: &mut Budget,
-        out: &mut Retained,
+        out: &mut Retained<S>,
     ) -> Result<bool, Error> {
         let upper = out.cutoff(self.cap, self.stop);
         if self.ended(label, *used, upper) {
@@ -918,7 +906,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
     /// policy counts only if an instant from the window up to `upper` is at
     /// stake, or before the window in a counted rule. Returns whether the
     /// label spends one COUNT.
-    fn resolve(&self, label: i64, upper: i64, out: &mut Retained) -> Result<bool, Error> {
+    fn resolve(&self, label: i64, upper: i64, out: &mut Retained<S>) -> Result<bool, Error> {
         let from = if self.rule.count.is_some() {
             i64::MIN
         } else {
@@ -933,7 +921,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
         Ok(candidate.consumes)
     }
     /// Retain an instant of a label if it is in the window and not removed.
-    fn offer(&self, hit: Option<i64>, out: &mut Retained) {
+    fn offer(&self, hit: Option<i64>, out: &mut Retained<S>) {
         if let Some(t) = hit {
             if t >= self.lo && t < self.stop {
                 out.offer(t, &self.plan.removed, self.cap);
@@ -944,7 +932,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
 
 /// Whether every label from DTSTART on resolves without an error and spends
 /// one COUNT.
-fn total(plan: &Plan, seed: i64) -> bool {
+fn total<S>(plan: &Plan<S>, seed: i64) -> bool {
     match &plan.zone {
         Some(zone) => zone.total() && one_instant(plan.policy) && seed >= DAY,
         None => true,
@@ -973,8 +961,8 @@ impl Candidates {
 impl Seek {
     /// The seek that applies to a rule. The prefix of a counted rule is
     /// `skippable` if its labels are [`total`].
-    fn choose(
-        plan: &Plan,
+    fn choose<S>(
+        plan: &Plan<S>,
         rule: &RRule,
         seed: i64,
         candidates: Candidates,
@@ -1063,8 +1051,8 @@ mod contracts {
         }
     }
 
-    impl Plan {
-        fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained, Error> {
+    impl<S: Instants> Plan<S> {
+        fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained<S>, Error> {
             let previous = LO.load(Relaxed);
             assert!(previous == -1);
             LO.store(lo, Relaxed);
@@ -1253,7 +1241,7 @@ macro_rules! page_part {
 }
 
 #[cfg(all(kani, occura_small_set))]
-page_part!(page_between_1, false, 1, false, false);
+page_part!(page_between_1_plain, false, 1, false, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_between_1_add, false, 1, false, true);
 #[cfg(all(kani, occura_small_set))]
@@ -1261,7 +1249,7 @@ page_part!(page_between_1_exclude, false, 1, true, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_between_1_both, false, 1, true, true);
 #[cfg(all(kani, occura_small_set))]
-page_part!(page_between_2, false, 2, false, false);
+page_part!(page_between_2_plain, false, 2, false, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_between_2_add, false, 2, false, true);
 #[cfg(all(kani, occura_small_set))]
@@ -1269,7 +1257,7 @@ page_part!(page_between_2_exclude, false, 2, true, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_between_2_both, false, 2, true, true);
 #[cfg(all(kani, occura_small_set))]
-page_part!(page_resume_1, true, 1, false, false);
+page_part!(page_resume_1_plain, true, 1, false, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_resume_1_add, true, 1, false, true);
 #[cfg(all(kani, occura_small_set))]
@@ -1277,7 +1265,7 @@ page_part!(page_resume_1_exclude, true, 1, true, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_resume_1_both, true, 1, true, true);
 #[cfg(all(kani, occura_small_set))]
-page_part!(page_resume_2, true, 2, false, false);
+page_part!(page_resume_2_plain, true, 2, false, false);
 #[cfg(all(kani, occura_small_set))]
 page_part!(page_resume_2_add, true, 2, false, true);
 #[cfg(all(kani, occura_small_set))]
@@ -1319,6 +1307,7 @@ fn filtered_values<const COMPILE: bool, const MINUTE: bool, const POINT: bool, c
     add: bool,
 ) {
     use super::{rule::Freq, RRule};
+    use query_set::BTreeSet;
     let work: usize = kani::any();
     let freq = if MINUTE {
         Freq::Minutely
@@ -1365,13 +1354,13 @@ fn filtered_values<const COMPILE: bool, const MINUTE: bool, const POINT: bool, c
         removed,
     };
     if COMPILE {
-        let Plan {
+        let Plan::<BTreeSet<i64>> {
             schedule,
             zone,
             policy,
             extra,
             removed,
-        } = plan.schedule.compile().unwrap();
+        } = plan.schedule.plan().unwrap();
         assert!(same(&schedule, &plan.schedule));
         assert!(zone.is_none() && plan.zone.is_none());
         assert!(policy == plan.policy);
@@ -1505,6 +1494,7 @@ fn civil_case<const COMPILE: bool>() {
         rule::Freq,
         RRule, Transition,
     };
+    use query_set::BTreeSet;
     let at = 3600;
     let width = 1800;
     let seed = 1800;
@@ -1548,13 +1538,13 @@ fn civil_case<const COMPILE: bool>() {
     if COMPILE {
         // Compare every field against the very plan consumed below. The
         // exhaustive pattern also forces new fields to be accounted for.
-        let Plan {
+        let Plan::<BTreeSet<i64>> {
             schedule,
             zone,
             policy,
             extra,
             removed,
-        } = plan.schedule.compile_in(zone(), policy).unwrap();
+        } = plan.schedule.plan_in(zone(), policy).unwrap();
         assert!(same(&schedule, &plan.schedule));
         assert!(zone.unwrap().same_snapshot(plan.zone.as_ref().unwrap()));
         assert!(policy == plan.policy);
@@ -1610,6 +1600,7 @@ fn matches_offset_seed_last() {
 #[cfg(all(kani, occura_small_set))]
 fn offset_case<const LAST: bool>() {
     use super::{rule::Freq, RRule};
+    use query_set::BTreeSet;
     let t: i64 = kani::any();
     kani::assume((0..60).contains(&t));
     let work: usize = kani::any();
@@ -1663,6 +1654,7 @@ fn singleton_sort<T: Ord>(values: &mut [T]) {
 #[kani::unwind(8)]
 fn collector_dispatch() {
     use super::{period::FIRST_PROBE, rule::Freq::*, RRule};
+    use query_set::BTreeSet;
     let (kind, mask, zoned, counted, count): (u8, u8, bool, bool, u32) = kani::any();
     kani::assume(kind < 5 && count > 0 && count <= 2147483647);
     let (freq, width) = [
@@ -1733,7 +1725,7 @@ fn collector_dispatch() {
 // With a Monday origin, even the fourth WEEKLY period fits in January.
 #[cfg(all(kani, occura_small_set))]
 mod ranked_next {
-    use super::*;
+    use super::{query_set::BTreeSet, *};
     use crate::recurrence::{calendar::Date, rule::Freq, RRule};
 
     fn january(day: i64) -> Date {
@@ -1818,12 +1810,18 @@ mod ranked_next {
 // Any ordered result up to two entries fits every positive page's cap.
 #[cfg(all(kani, occura_small_set))]
 mod page_conversion {
-    use super::*;
+    use super::{query_set::BTreeSet, *};
 
-    impl Plan {
-        fn supplied_hits(&self, lo: i64, hi: i64, cap: usize, _: usize) -> Result<Retained, Error> {
+    impl<S: Instants> Plan<S> {
+        fn supplied_hits(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            _: usize,
+        ) -> Result<Retained<S>, Error> {
             assert!(cap >= 2 && self.extra.len() <= cap);
-            if let Some(first) = self.extra.first() {
+            if let Some(first) = self.extra.iter().next() {
                 assert!(lo <= *first && *self.extra.last().unwrap() < hi);
             }
             Ok(Retained::Page(self.extra.clone()))
@@ -1883,7 +1881,7 @@ mod page_conversion {
 // response independently of whether a plan has explicit additions.
 #[cfg(all(kani, occura_small_set))]
 mod point_conversion {
-    use super::*;
+    use super::{query_set::BTreeSet, *};
     use crate::recurrence::{rule::Freq, RRule};
     use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering::Relaxed};
 
@@ -1894,19 +1892,19 @@ mod point_conversion {
     // interferes with empty vector construction under Kani 0.68.0.
     static REPLY: AtomicI64 = AtomicI64::new(i64::MIN);
 
-    impl Plan {
+    impl<S: Instants> Plan<S> {
         fn point_reply(
             &self,
             lo: i64,
             hi: i64,
             cap: usize,
             work: usize,
-        ) -> Result<Retained, Error> {
+        ) -> Result<Retained<S>, Error> {
             let previous = LOWER.swap(lo, Relaxed);
             assert!(previous == -1 && cap == 1);
             UPPER.store(hi, Relaxed);
             WORK.store(work, Relaxed);
-            let mut hits = BTreeSet::new();
+            let mut hits = S::default();
             match REPLY.load(Relaxed) {
                 -4 => return Err(Error::RepeatedTime),
                 -3 => return Err(Error::MissingTime),
@@ -1918,7 +1916,7 @@ mod point_conversion {
                     hits.insert(n - 1);
                 }
             }
-            Ok(Retained::Point(hits.first().copied()))
+            Ok(Retained::Point(hits.last().copied()))
         }
     }
 

@@ -2,7 +2,7 @@
 use super::{
     elapsed::Steps,
     period::Grid,
-    query::{Reached, Retained},
+    query::{Instants, Reached, Retained},
     resolution::{Gap, Overlap, Policy, SubDaily},
     Error, Instant, IntoQueryTime, Limits, Plan, Reason, Zone,
 };
@@ -236,7 +236,7 @@ struct Trail {
     cap: usize,
 }
 impl Trail {
-    fn mark(&mut self, period: i64, used: i64, start: i64, out: &Retained) {
+    fn mark<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>) {
         // The final last item is at least the present one or an image of a
         // label not yet visited.
         let last = out.last_item(self.cap);
@@ -287,7 +287,7 @@ impl Reached for Option<Trail> {
     fn spacing(&self) -> Option<i64> {
         self.as_ref().map(Trail::spacing)
     }
-    fn reached(&mut self, period: i64, used: i64, start: i64, out: &Retained) {
+    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>) {
         if let Some(trail) = self {
             trail.mark(period, used, start, out);
         }
@@ -302,21 +302,21 @@ impl Plan {
     /// not through [`Grid`] periods in local order, so a restart has no
     /// meaning for them. Any other such mode must return `None` here too.
     fn restart_grid(&self) -> Option<(Grid, i64)> {
-        let (rule, seed) = (self.schedule.rule.as_ref()?, self.schedule.start?);
+        let (rule, seed) = (self.0.schedule.rule.as_ref()?, self.0.schedule.start?);
         let limit = i64::from(rule.count?);
-        if self.zone.is_some() && Steps::apply(rule, self.policy) {
+        if self.0.zone.is_some() && Steps::apply(rule, self.0.policy) {
             return None;
         }
         let grid = Grid::new(rule, seed);
-        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        let ranked = self.0.zone.is_none() && rule.plain() && grid.fixed();
         (!ranked).then_some((grid, limit))
     }
     fn offsets(&self) -> (i64, i64) {
-        self.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
+        self.0.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
     }
     /// First page of a window, with a [`Cursor`] for [`Plan::next_page`].
     ///
-    /// The items, errors and work are those of [`Plan::window_with`].
+    /// The items, errors and work are those of [`Plan::between`].
     ///
     /// ```
     /// use occura::recurrence::{Cursor, Instant, Limits, Schedule};
@@ -333,7 +333,7 @@ impl Plan {
     ///     page = plan.next_page(window.clone(), &cursor, limits)?;
     ///     items.append(&mut page.items);
     /// }
-    /// assert_eq!(items, plan.window(window)?.items);
+    /// assert_eq!(items, plan.between(window, Limits::default())?.items);
     /// # Ok::<(), occura::recurrence::Error>(())
     /// ```
     pub fn first_page<T: IntoQueryTime>(
@@ -405,9 +405,9 @@ impl Plan {
             return Err(Error::Invalid(Reason::RangeOrPageSize));
         }
         Ok(Cursor {
-            schedule: Digest::NEW.bytes(self.schedule.source.as_bytes()).0,
-            zone: Digest::zone(self.zone.as_ref()),
-            policy: policy_code(self.policy),
+            schedule: Digest::NEW.bytes(self.0.schedule.source.as_bytes()).0,
+            zone: Digest::zone(self.0.zone.as_ref()),
+            policy: policy_code(self.0.policy),
             start: lo.ceil(),
             end: hi.ceil(),
             last: 0,
@@ -431,7 +431,9 @@ impl Plan {
             cap,
         });
         let restart = (from.period, from.used);
-        let found = self.collect_from(restart, &mut trail, lo..from.end, cap, l.work)?;
+        let found = self
+            .0
+            .collect_from(restart, &mut trail, lo..from.end, cap, l.work)?;
         let (items, last) = found.page(l.items);
         let more = last.map(|Instant(last)| {
             // The previous restart stays sound for a later last item.

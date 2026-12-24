@@ -27,17 +27,18 @@ The development branch adds an experimental RFC 5545 subset. The published
 ```rust
 # #[cfg(feature = "recurrence")]
 # {
-use occura::recurrence::{Instant, Next, RRule, Schedule};
+use occura::recurrence::{Instant, Limits, Next, RRule, Schedule};
 
 let jan = Instant::utc(2025, 1, 31, 9, 0, 0)?;
 let feb = Instant::utc(2025, 2, 28, 9, 0, 0)?;
 let rule = RRule::parse("FREQ=MONTHLY;BYDAY=-1FR;COUNT=3")?;
 let schedule = Schedule::from_rule(jan, rule)?;
-assert_eq!(schedule.next_after(jan)?, Next::At(feb));
 
 let plan = schedule.compile()?;
-assert!(plan.contains(feb)?);
-assert_eq!(plan.window(jan..feb)?.items, [jan]);
+let limits = Limits::default();
+assert_eq!(plan.next(jan, limits.work)?, Next::At(feb));
+assert!(plan.matches(feb, limits.work)?);
+assert_eq!(plan.between(jan..feb, limits)?.items, [jan]);
 # }
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

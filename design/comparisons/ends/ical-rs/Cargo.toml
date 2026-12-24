@@ -1,0 +1,13 @@
+# A package of its own with its own lock file, so that Cargo does not unify the
+# features of ical-rs and jiff with those of design/.
+[package]
+name = "ends-ical-rs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The feature tzdb bundles the IANA data. jiff then reads no file of the system.
+ical-rs = { version = "=0.7.3", default-features = false, features = ["parser", "tzdb"] }
+
+[workspace]

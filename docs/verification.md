@@ -1542,9 +1542,9 @@ the dates and Kani unrolls that sort. For valid inputs each
 check compares every field returned by `compile()` against the reference plan.
 `collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
 Period generation, date filtering, candidate iteration and work charging
-use production code. The Kani configuration replaces
-BTreeSet with the [two-entry set model](../src/recurrence/query_set.rs)
-used by the standalone checks. Insertion asserts capacity.
+use production code. The evaluator is generic over the set, and the harnesses
+run it with the [two-entry set model](../src/recurrence/query_set.rs)
+used by the standalone checks instead of BTreeSet. Insertion asserts capacity.
 The compiler check allows nine loop iterations for the byte comparison
 of singleton 64-bit date lists. Unwinding assertions remain enabled.
 The date stub asserts every lookup
@@ -2197,36 +2197,37 @@ Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated
 for the two inductive safety checks on all supported lengths. It runs
 `Zone::validate`, which `Zone::new` calls before it copies its inputs. The
 [runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
-both entry and preservation checks for each loop. An arbitrary probe
-tracks one offset and one adjacent pair. Before the offset rejection
-check, witnesses identify the initial offset or an actual transition for
-each bound. The bounds contain all offsets, so they are exact. The second
-loop checks that every earlier pair meets the spacing requirement and
-that an order or spacing rejection has a corresponding offending pair.
-On success the bounds lie strictly inside ±24 hours and all adjacent
-pairs are separated by at least 172,800 seconds. The harness uses
-empty or fixed nonempty names and versions, arbitrary slice lengths
-including oversized inputs, and civil Instant values at pair access.
-Single-threaded verification instrumentation records the branch and
-extrema before return. The harness checks separate branch markers for
-oversized input and missing identity, including their precedence. It checks
-both returned bounds and all five error values including diagnostic
-strings. The copies that `Zone::new` then makes are outside this check and
-are compared by `zone_constructor` for up to three changes. The unwind
-bound of 32 accommodates the string comparisons. The two table loops use inductive contracts.
-The loop contracts abstract iteration. Coverage in this abstraction is
-not a concrete witness for a complete traversal. The public boundary
-tests exercise actual traversal.
+both entry and preservation checks for the loops of `offset_range` and
+`first_close`. The loops call `widen` for each entry and `apart` for each
+adjacent pair. Stubs of these two keep the bookkeeping of the proof, so the
+loops themselves have only the contracts. The stubs answer by a formula of
+their own. `mise run kani -- validation_steps` checks that `widen` and `apart`
+equal those formulas on all i64 and i32 inputs.
 
-Kani lacks a model for `slice::Windows`. In this verification configuration
-only, the second loop indexes adjacent slices over 0..len.saturating_sub(1).
-Trust includes this substitution, the Kani iterator models and the loop
-contract transformation. A scratch mutation accepting 172,799 seconds
-failed the second preservation check. Widening the minimum to include
-zero failed the first preservation check. Swapping the returned extrema
-failed the minimum field check. All nine cover conditions were reached.
-General metadata contents, equivalence of the instrumented iterators and
-mechanized translation between Lean and Kani remain open. The public
+An arbitrary probe tracks one offset and one adjacent pair. Witnesses identify
+the initial offset or an actual transition for each bound. The bounds contain
+all offsets, so they are exact. The second loop checks that every earlier pair
+meets the spacing requirement. After an order or spacing error the harness
+compares the pair that ended the loop with the table at that index, and checks
+that it is out of order or too close. On success the bounds lie strictly inside
+±24 hours and all adjacent pairs are separated by at least 172,800 seconds. The
+harness uses empty or fixed nonempty names and versions, arbitrary slice
+lengths including oversized inputs, and any i64 as an instant. It checks the
+precedence of an oversized input, a missing identity and an offset error, both
+returned bounds and all five error values. The copies that `Zone::new` then
+makes are outside this check and are compared by `zone_constructor` for up to
+three changes. The unwind bound of 32 accommodates the string comparisons. The
+two table loops use inductive contracts. The loop contracts abstract iteration.
+Coverage in this abstraction is not a concrete witness for a complete
+traversal. The public boundary tests exercise actual traversal.
+
+Trust includes Kani stubbing and the loop contract transformation. Scratch
+mutations that start at the second pair, compare each change with the first
+one, take equal instants for a spacing error, swap the returned extrema or
+widen the minimum to include zero all failed `validated_offsets`. One that
+accepts 172,799 seconds failed `apart_domain`. All nine cover conditions were
+reached. General metadata contents and mechanized translation between Lean and
+Kani remain open. The public
 [budget test](../tests/audit.rs) exercises both signs of the offset with
 the last entry supplying the new extremum.
 
@@ -2769,9 +2770,11 @@ The Kani loop contract checks the binary branch of `Product::contains`
 for every size from zero through 31,622,400 and every such rank and bit.
 The harness encodes them in the day vector and replaces `at` with a
 bounds check and the corresponding comparison against zero. The search
-retains the insertion point, keeps a present slot strictly below the
-upper bound and at least halves the remaining width on each continuing
-iteration. This gives at most 25 probes since 31,622,400 is below 2²⁵.
+retains the insertion point and keeps a present slot strictly below the
+upper bound. The replacement of `at` also counts the probes. After n of them
+the remaining width is at most the size divided by 2ⁿ. This gives at most 25
+probes since 31,622,400 is below 2²⁵. Scratch mutations that keep the middle
+slot, drop one slot too many or split at a third failed verification.
 The translation of the comparison contract is manual. Actual Rust
 slot decoding and ordering are separate obligations. The native test
 uses the real decoder with descending clock lists at both ends of a
@@ -3218,6 +3221,59 @@ which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, 
 79 minutes together, and five gave no verdict. The file is a record of that run
 and does not follow later changes: the list above says what is not proved now.
 
+### What a verification build changes
+
+The functions that Kani and Verus check are the ones that ship. A
+[design test](../design/formats.rs) fails if a verification flag appears in
+`src/` in any way but these:
+
+* A whole item that only a verification build has: a harness, its stubs and
+  models, or a specification. An item for Kani cannot be a `use`, implement a
+  trait or have a name that shipped code of the same file uses. Each of these
+  could change the code around it, for example by hiding a name from a glob
+  import. No code is left out under a flag, except tests under Kani.
+* `kani::loop_invariant` and `kani::loop_modifies` on the loops of
+  `positive_scan`, `offset_range`, `first_close` and `Product::contains`. They
+  exist only with `occura_loop` or `occura_rank`. Kani replaces the iterations by
+  an induction over the unchanged loop body. The conditions only read, and Kani
+  checks that the loop writes nothing outside the listed places.
+* Verus contracts, which are attributes, and `proof!` blocks behind
+  `verus_keep_ghost`. Verus checks that a proof block cannot affect the code
+  around it and erases it. The [Verus section](#verus-proof-of-the-one-change-successor)
+  has the details. `transition.rs` is also compiled without the `iana` feature
+  then, which changes nothing in it.
+* Compiler features for the whole crate in `lib.rs`, which the harnesses need.
+
+What a harness checks can still differ from a shipped call in these ways, which
+the test does not see:
+
+* The evaluator, `query::Plan`, is generic over its set of instants. Shipped
+  code runs it with `BTreeSet`, and the harnesses that need a small state run
+  it with the [two-entry set](../src/recurrence/query_set.rs). The function
+  bodies are the same. That both sets behave alike is trusted, and the native
+  tests use `BTreeSet`. The public `Plan` only passes calls on to the evaluator.
+  The harnesses call the evaluator, so that step is not checked by Kani.
+* `kani::stub` replaces a called function. Each harness names its stubs.
+* [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
+  `resolution.rs` and `reason.rs` unchanged with models of the modules around
+  them.
+
+The test reads source lines and not the compiled program. It also misses, in an
+item for Kani:
+
+* What a macro call or a `derive` adds, such as a trait for a shipped type.
+* A method in a plain `impl` of a shipped type that is then called instead of a
+  trait method or a method reached by dereferencing.
+* A name that hides a glob import in another file, such as a child module with
+  `use super::*`.
+* What a file holds that only a Kani `mod` includes, such as
+  [calendar/verification.rs](../src/recurrence/calendar/verification.rs).
+
+A new flag must be listed in `Cargo.toml`, from which the test reads the names.
+A `[target.'cfg(..)']` table there with such a flag fails the test too.
+
+### Kani versions
+
 mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
 against the crates.io index and its dependencies against its lock file. rustup
 installs nightly-2026-08-21, the compiler that the bundle needs, and checks it
@@ -3340,21 +3396,26 @@ byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
 cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored
 ```
 
-Only this build enables the experimental loop contract. A second cursor
-counts down from the slice length. A u64 reference accumulator follows
-Positive.scan, checking the decimal bound before multiplication. The
+Only this build enables the experimental loop contract. The loop calls
+`positive_step` for each byte. A stub of it keeps the bookkeeping of the proof,
+so the loop itself has only the contract. In the stub a second cursor counts
+down from the slice length, and a u64 reference accumulator follows
+Positive.scan, checking the decimal bound before multiplication. The stub
+answers with the reference step. `positive_step_domain` checks that
+`positive_step` gives the same answer for every accepted prefix and byte. The
 invariant relates both cursors and accumulators at entry and after each
-successful step. Assertions check rejection, the final value, the exact
-error and strict decrease of the remaining length. The latter is explicit
-because the experimental loop_decreases annotation did not reliably
-produce a check. The unwind bound of 20 covers auxiliary loops such as
-error string comparison. The numeric loop uses induction.
+successful step. The second cursor moves by one in each step, so the first one
+does too, and the loop ends. Each byte that the loop passes on is compared
+with the input at the second cursor, for an arbitrary cursor. Assertions check
+rejection, the final value and the exact error. The unwind bound of 20 covers
+auxiliary loops such as error string comparison. The numeric loop uses
+induction.
 
-The [runner](../design/kani.rs) requires successful entry, step and
-progress checks and a reachable maximum length. Trust includes Kani's
-loop transformation and CBMC's symbolic array representation. Scratch
-mutations to stall or skip a byte, reject the upper bound, suppress a
-rejection or change the diagnostic all failed verification.
+The [runner](../design/kani.rs) requires successful entry and step checks and a
+reachable maximum length and rejection. Trust includes Kani's stubbing and loop
+transformation and CBMC's symbolic array representation. Scratch mutations to
+stall, skip a byte, read a wrong byte or suppress a rejection all failed
+verification.
 
 The outer loop invariant, cursor updates and final assertions rely on
 manual translation. Correspondence of the reference step with the model

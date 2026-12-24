@@ -38,3 +38,9 @@ impl Plan {
             .is_some_and(|(rule, seed)| rule.count.is_some() && rule.uniform(date(seed / DAY)))
     }
 }
+impl Plan {
+    /// The public inclusive query, whose name differs between the trees.
+    pub fn at_or_after(&self, t: Instant, work: usize) -> Result<Next, Error> {
+        self.next_at_or_after_with(t, work)
+    }
+}

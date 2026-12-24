@@ -255,7 +255,7 @@ mod query {
             additions: std::vec::Vec::new(),
             exceptions,
         };
-        let plan = s.compile_in(zone, PRE_TRANSITION).unwrap();
+        let plan: Plan = s.plan_in(zone, PRE_TRANSITION).unwrap();
         assert!(plan.removed.contains(&seed) == omit_first);
         assert!(plan.removed.contains(&(seed + d)) == omit_last);
         assert!(plan.removed.len() == usize::from(omit_first) + usize::from(omit_last));
@@ -1218,7 +1218,7 @@ mod query {
             basis: Basis::Utc,
             rule: None,
         };
-        let plan = s.compile().unwrap();
+        let plan: Plan = s.plan().unwrap();
         let lo = seed.min(add);
         let hi = seed.max(add);
         let eligible = |t| t > after && t != remove;
@@ -1264,7 +1264,7 @@ mod query {
             basis: Basis::Utc,
             rule: None,
         };
-        let plan = schedule.compile().unwrap();
+        let plan: Plan = schedule.plan().unwrap();
         let window = Instant(a)..Instant(b + 1);
         let items: usize = kani::any();
         kani::assume((1..=65536).contains(&items));
@@ -1315,8 +1315,8 @@ mod query {
             basis: Basis::Zoned(String::from("test")),
             rule: None,
         };
-        let plan = s
-            .compile_in(zone, super::resolution::LITERAL_CLOCK)
+        let plan: Plan = s
+            .plan_in(zone, super::resolution::LITERAL_CLOCK)
             .unwrap();
         let expected = if excluded == label {
             Ok(Next::KnownEmpty)
