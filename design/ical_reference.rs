@@ -837,7 +837,7 @@ fn number(
         true => text.strip_prefix(['+', '-']).unwrap_or(text),
         false => text,
     };
-    if matches!(text, "+" | "-") && names.0 == "SelectorSyntax" {
+    if signed && matches!(text, "+" | "-") && names.0 == "SelectorSyntax" {
         // "A sign without a digit [...] is the second one".
         return Err(Invalid(Some(names.1)));
     }
