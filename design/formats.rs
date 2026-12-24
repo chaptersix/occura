@@ -613,16 +613,21 @@ fn not_run(repo: &Repo, name: &str, runs: &[String]) -> Vec<String> {
 /// what counts as passed, in order. A pull request must run everything whatever
 /// the lookup finds. A skipped `ci` could count as passed, so a run that may
 /// skip it has another name for it.
-const DECIDES: [&str; 14] = [
+const DECIDES: [&str; 19] = [
     "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}",
     "cancel-in-progress: true",
+    "found: ${{ steps.find.outputs.found }}",
     "if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'",
     r#"number=$(gh api -X GET "$pulls" -f state=open -f head="$HEAD" --jq '.[0].number // empty') || exit 0"#,
     r#"[ -n "$number" ] || exit 0"#,
     r#"now=$(gh api "$pulls/$number" --jq '[.state, .head.repo.full_name, .head.sha, .mergeable] | map(tostring) | join(" ")') || exit 0"#,
+    r#""open $GITHUB_REPOSITORY $GITHUB_SHA true")"#,
+    r#"echo found=true >> "$GITHUB_OUTPUT""#,
+    r#""open $GITHUB_REPOSITORY $GITHUB_SHA false") exit 0 ;;"#,
     "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
     "- run: mise run ${{ matrix.task }}",
     "if: failure()",
+    "if-no-files-found: ignore",
     "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
     "- run: mise run python",
     "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}",
@@ -650,7 +655,7 @@ fn one_result(repo: &Repo) -> Vec<String> {
         ));
     }
     let words = ["if:", "||", "exclude", "continue-on-error", "group:"];
-    let more = ["cancel-in-progress", "mise run", "jq "];
+    let more = ["cancel-in-progress", "mise run", "jq ", "found", "open $"];
     let mut found = text
         .lines()
         .map(|l| l.split(" #").next().unwrap().trim())
@@ -1045,7 +1050,7 @@ fn each_requirement_is_enforced() {
         &[".github/workflows/ci.yml: calls cargo directly. Use a mise task"],
     );
     let ci = ".github/workflows/ci.yml";
-    const TASK: &str = DECIDES[7];
+    const TASK: &str = DECIDES[11];
     let decides = |line: &str, due: &str| {
         format!("{ci} has `{line}` where DECIDES in design/formats.rs has `{due}`")
     };
@@ -1123,11 +1128,11 @@ fn each_requirement_is_enforced() {
     let runs = format!("if: github.event_name == 'pull_request' || {covered}");
     let last = format!("if: always() && (github.event_name == 'pull_request' || {covered})");
     let named = "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}";
-    let verdict = DECIDES[13];
+    let verdict = DECIDES[18];
     for (from, to, line, due) in [
         // A pull request's result must not depend on the lookup.
         ("if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", "if: always() && needs.covered.outputs.found != 'true'", "if: always() && needs.covered.outputs.found != 'true'", &*last),
-        ("if: github.event_name == 'push' && ", "if: ", "if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'", DECIDES[2]),
+        ("if: github.event_name == 'push' && ", "if: ", "if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'", DECIDES[3]),
         ("if: always() &&", "if: success() &&", "if: success() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", &*last),
         (" || 'branch-ci' }}", " || 'ci' }}", "name: ${{ github.event_name == 'pull_request' && 'ci' || 'ci' }}", named),
         // Nothing may leave out a step or a job, or hide its failure.
@@ -1136,6 +1141,9 @@ fn each_requirement_is_enforced() {
         ("    name: python (", "    continue-on-error: true\n    name: python (", "continue-on-error: true", &*runs),
         ("        env:\n          NEEDS:", "        continue-on-error: true\n        env:\n          NEEDS:", "continue-on-error: true", "the end"),
         ("== \"success\")'", "== \"success\")' || true", &*format!("{verdict} || true"), verdict),
+        // Only the lookup may answer that a pull request covers a push.
+        ("found: ${{ steps.find.outputs.found }}", "found: true", "found: true", DECIDES[2]),
+        ("$GITHUB_SHA false\") exit 0 ;;", "$GITHUB_SHA false\")", "\"open $GITHUB_REPOSITORY $GITHUB_SHA false\")", DECIDES[9]),
         // Runs on main are not cancelled.
         ("github.ref == 'refs/heads/main' && github.run_id || github.ref", "github.ref", "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}", DECIDES[0]),
     ] {
