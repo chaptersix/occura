@@ -127,6 +127,13 @@ code tables with `docs/host.md` and read the engine's source to find an
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
 
+[The batch tests](../host/tests/batch.rs) compare each batch call with the
+single calls, row by row, for 400 generated batches of valid and invalid rows,
+kept and streamed. They repeat each batch in random ranges with small limits
+and compare the parts with the whole. Unit tests in
+[tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
+a chunk.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
@@ -450,7 +457,7 @@ A documented limit has a test at it and one past it for every public method
 that can reach it. [limits.toml](../design/limits.toml) lists them and
 [limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
 document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
 `Type::method`, and either the tests `at` and `past` as `file::function`, a
 `waiver` with the reason, or `pending = true` for a test still being written.
 A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.
