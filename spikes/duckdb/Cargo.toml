@@ -1,0 +1,27 @@
+# A spike, not a product: see design/duckdb.md. It is its own workspace, so
+# that no other build, lint or package of this repository reads it.
+[workspace]
+
+[package]
+name = "occura-duckdb"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Prototype of a DuckDB extension over the batch calls of occura-host"
+publish = false
+
+[lib]
+name = "occura"
+crate-type = ["cdylib"]
+
+[dependencies]
+duckdb-neo = { version = "=0.20001.0", features = ["build-extension"] }
+occura-host = { path = "../../host" }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+lto = true
+strip = true
