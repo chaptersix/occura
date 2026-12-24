@@ -583,6 +583,7 @@ that the fragment profile leaves to a caller are answered like this:
 | Remove other parameters | Does it. §3.2 says to ignore them |
 | Correct an UNTIL whose type does not match | Does not. The row is `Invalid(UntilType)`. RFC §3.3.10: the types MUST match |
 | Drop a DTEND that equals DTSTART, or `DURATION:PT0S` | Does not. The row is `Invalid`. RFC §3.8.2.2 and §3.8.2.5 |
+| Write a DTEND in another zone than DTSTART in the zone of DTSTART | Does not. The row is `Unsupported(MixedTimeBases)` |
 | Decide on a second RRULE or EXRULE | Hands them on, and they are refused |
 | Decide on an RDATE with periods | Hands it on. [Periods](rfc5545.md#rdate-with-periods) and [UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start) are accepted as that profile specifies |
 | Handle `Unsynchronized` | Does not. The row has that error. RFC §3.8.5.3 calls the set undefined |
