@@ -316,7 +316,7 @@ impl Plan {
     }
     /// First page of a window, with a [`Cursor`] for [`Plan::next_page`].
     ///
-    /// The items, errors and work are those of [`Plan::window_with`].
+    /// The items, errors and work are those of [`Plan::between`].
     ///
     /// ```
     /// use occura::recurrence::{Cursor, Instant, Limits, Schedule};
@@ -333,7 +333,7 @@ impl Plan {
     ///     page = plan.next_page(window.clone(), &cursor, limits)?;
     ///     items.append(&mut page.items);
     /// }
-    /// assert_eq!(items, plan.window(window)?.items);
+    /// assert_eq!(items, plan.between(window, Limits::default())?.items);
     /// # Ok::<(), occura::recurrence::Error>(())
     /// ```
     pub fn first_page<T: IntoQueryTime>(

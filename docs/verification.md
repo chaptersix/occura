@@ -3230,8 +3230,10 @@ The functions that Kani and Verus check are the ones that ship. A
 `src/` in any way but these:
 
 * A whole item that only a verification build has: a harness, its stubs and
-  models, or a specification. An item for Kani cannot be a `use`, which could
-  replace a type. No code is left out under a flag, except tests under Kani.
+  models, or a specification. An item for Kani cannot be a `use`, implement a
+  trait or have a name that shipped code of the same file uses. Each of these
+  could change the code around it, for example by hiding a name from a glob
+  import. No code is left out under a flag, except tests under Kani.
 * `kani::loop_invariant` and `kani::loop_modifies` on the loops of
   `positive_scan`, `offset_range`, `first_close` and `Product::contains`. They
   exist only with `occura_loop` or `occura_rank`. Kani replaces the iterations by
@@ -3258,7 +3260,19 @@ the test does not see:
   `resolution.rs` and `reason.rs` unchanged with models of the modules around
   them.
 
+The test reads source lines and not the compiled program. It also misses, in an
+item for Kani:
+
+* What a macro call or a `derive` adds, such as a trait for a shipped type.
+* A method in a plain `impl` of a shipped type that is then called instead of a
+  trait method or a method reached by dereferencing.
+* A name that hides a glob import in another file, such as a child module with
+  `use super::*`.
+* What a file holds that only a Kani `mod` includes, such as
+  [calendar/verification.rs](../src/recurrence/calendar/verification.rs).
+
 A new flag must be listed in `Cargo.toml`, from which the test reads the names.
+A `[target.'cfg(..)']` table there with such a flag fails the test too.
 
 ### Kani versions
 

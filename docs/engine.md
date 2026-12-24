@@ -586,26 +586,38 @@ as N(g). The least start that can intersect the window is
 
 where V is 0 if N has no days, or in UTC. A cursor (c, k) raises the bound to c if c
 is later. For the master before the first range it raises it to the instant after c
-if k ≥ c, because the only item there that starts at c has the key c. Queries for
-starts use the same search with N = 0. The query has three sources.
+if k ≥ c, because the only item there that starts at c has the key c.
 
-* **The master before the first range.** Its starts from lower(N) up to b, without
-  those that are the key of an override.
+A cursor that is one instant c, in a query for starts or for a series in a set,
+raises the bound of every source to the instant after c. (Choice) The alternative
+raises it to c, as for a pair, and can meet a rejected label that no later start
+needs. In [the series with 02:30 under gap Error](#errors-on-a-series), `next` after
+March 10 20:00:00Z is March 11 18:00Z. The search of the range begins at m =
+07:30:01Z, after the last projection of the missing 02:30. `next` after 19:59:59Z
+begins at 07:30:00Z and is `MissingTime`.
+
+Queries for starts use the same search with N = 0. The query has three sources.
+
+* **The master before the first range.** Its starts from lower(N) up to b, or up to
+  the key of the first range, cancelled or not, if that is earlier, without those that
+  are the key of an override.
 * **Each range g that is not cancelled**, over the instances m after its key and
   before the key of the next range, cancelled or not. The start of the item is
   within W of m + D(g). W is 0 for a UTC series or a range without a shift, and
   otherwise the largest minus the smallest UTC offset of the zone, whatever N(g)
   is. So only these m can count:
 
-      lower(N(g)) − D(g) − W  ≤  m  <  ceil(b) − D(g) + W
+      max(K(g) + 1, lower(N(g)) − D(g) − W)  ≤  m  <  min(K(h), ceil(b) − D(g) + W)
 
+  Here K(g) is the key of g and K(h) that of the next range, cancelled or not.
+  Without a next range the upper bound is the second term.
   D(g) is in seconds, 86,400 for each day of a DATE. The start of each m is
   computed and tested. Starts can be out of the order of m by less than 2W, so
   the search may stop for a start s only after m has passed s − D(g) + W.
 * **The overrides that are not cancelled**, by their own start and end. Both are
-  computed when the series is built. An override whose end is after the last
-  supported second is still built. A page that reports it fails with `OutOfRange`,
-  [as for a plan](#result). A daily UTC event from 99991229T230000Z with December 30 →
+  computed when the series is built. An override whose computed end is after the
+  last supported second is still built. A page that reports it fails with
+  `OutOfRange`, [as for a plan](#result). A daily UTC event from 99991229T230000Z with December 30 →
   December 31 23:00Z and `DURATION:PT2H` answers a window on December 29, and a window
   on December 31 that reaches this item fails. The keys play no part here.
 
@@ -645,8 +657,9 @@ It never examines more than all of them. (Choice) The alternative is an index of
 intervals, which is allowed and costs less.
 
 No instance of the master is read for two ranges, because the intervals of m are
-disjoint. A series with a cancelled master answers without work. If `work` runs out
-the call returns `BudgetExceeded` without a partial answer.
+disjoint. A series with a cancelled master answers every query but
+[`unmatched`](#keys-that-name-no-instance) without work. If `work` runs out the call
+returns `BudgetExceeded` without a partial answer.
 
 ### Errors on a series
 
@@ -657,13 +670,32 @@ the master can fail a query. (Choice, from
 
 Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
-that is returned, or the end of the domain. For `matches` at t the window is t to
-t + 1 second. A rejected label counts as no start when T is determined. The query
-fails when `between` on the master, without an item limit, fails over one of these
-intervals:
+that is returned, or the end of the domain. For a series that is a member of a set, T
+is the point where the set stops. For `matches` at t the window is t to t + 1 second,
+or to the end of the domain at the last supported second. A rejected label counts as
+no start when T is determined. The query fails when `between` on the master, without
+an item limit, fails over one of these intervals:
 
 * before the first range, from the bound above through s,
 * for a range, from the bound above through s − D(g) + W.
+
+The interval of a range begins after its key and ends before the key of the next range,
+cancelled or not, if these are tighter. The interval before the first range ends before
+the key of that range. The key of a range is in no interval. For a counted rule only the
+ends hold: the beginning is DTSTART, as below, and the interval can then contain earlier
+keys. (Choice) Take New York under gap Error, with
+`DTSTART;TZID=America/New_York:20240309T001000` and
+`FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift of
+300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after March 10
+05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative does not stop at
+the next key. The interval would run through 06:50Z and meet the missing 02:10, whose
+first projection is 06:10Z, and the query would fail with `MissingTime` for a label that
+the cancelled range covers.
+
+For the interval before the first range, take a daily event at 02:30 in New York from
+March 7, 2024, gap Error, with a cancelled range at March 9 02:30. The window March 8
+00:00Z to March 12 00:00Z has one item, March 8 07:30Z, without `more`. The alternative
+searches the master up to b and fails with `MissingTime` for March 10.
 
 Here s is the start of the first item of that source at or after T that intersects
 the window. If there is none, the interval ends where the search of the source ends.
@@ -688,9 +720,35 @@ what the policy Skip is for.
 The master before the first range is not searched in this window, because the
 instances of that source end before March 9 07:30Z.
 
+The item of an override, that of a range included, belongs to the overrides. It ends
+the search of no other source. (Choice, from [the rule for the members of a
+set](#search-and-work)) A query can therefore fail although its answer is such an item.
+In the example, `next` after March 8 07:30Z fails with `MissingTime`: the answer would be
+March 9 19:00Z, but the first instance under the range at or after it is that of March
+11, and the interval through March 11 07:30Z holds the missing label of March 10.
+`matches` at March 9 19:00Z is true, and the overlap window from 19:00Z to 19:01Z on
+March 9 returns the item, because the searches of the range end at March 9 08:30:01Z and
+08:31:00Z. Under gap Skip the same `next` is March 9 19:00Z. The alternative ends every
+interval at T − D(g) + W. It would return March 9 19:00Z here, and would give a series
+another rule than a set.
+
 The window March 20 from 17:00Z to 20:00Z has one item, 18:00Z to 18:30Z, from the
 instance March 20 06:30Z. With COUNT=20 the same query fails with `MissingTime`,
 because the count passes March 10.
+
+**In a set.** That T is the point where the set stops is a Choice. Daily at 02:30 in
+New York from March 8, 2024, gap Error, with the range March 9 → 14:00–14:30, is in a
+set with `DTSTART:20240309T200000Z`. A page of one item from March 9 18:00Z to March
+12 00:00Z fails with `MissingTime`. The set stops at its lookahead, 20:00Z. The next
+item of the series after that is March 11 18:00Z, so the interval of the range runs
+through March 11 07:30Z and meets the missing 02:30 of March 10. The alternative ends
+the search of the member where the set stops. It returns the item of March 9 19:00Z
+with `more`.
+
+**The last supported second.** `DTSTART:99991231T235958Z` with an override that moves
+23:59:58Z to `99991231T235959Z`: `matches` at 23:59:59Z is true, and at 23:59:58Z
+false. (Choice) The alternative is `Invalid`, because t + 1 second is not a supported
+instant.
 
 ### Keys that name no instance
 
@@ -702,8 +760,16 @@ is returned.
 
 There is no page: a series has at most 65,536 overrides. Each key costs one unit
 and at most what `matches` on the master costs there. The query fails when one of
-these `matches` fails, and returns `BudgetExceeded` without a partial list. The
-alternative is a page with a cursor, for a list that already fits in one page.
+these `matches` fails, with the fault of the least such key, and returns
+`BudgetExceeded` without a partial list. The alternative is a page with a cursor, for
+a list that already fits in one page.
+
+That the least key gives the fault is a Choice. In New York under gap and overlap
+Error, take `DTSTART;TZID=America/New_York:20240309T013000` with
+`FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30` and cancelled overrides with the keys
+`20240310T070000Z` and `20241103T060000Z`. The first key meets the missing 02:30 and
+the second the repeated 01:30, so the answer is `MissingTime` and not `RepeatedTime`.
+It is the same with a cancelled master. The alternative leaves the fault unspecified.
 
 In the June series with a cancelled override for June 4 12:00, an EXDATE for June 5
 12:00 with an override for it, and an override for June 10 12:00, the answer is
@@ -751,23 +817,24 @@ The items, in order:
 
 Use `Schedule::from_rule` with an `Instant::utc` anchor or
 `Schedule::from_local` with a `LocalDateTime`, unquoted zone ID and
-validated RRULE. For UTC, call methods directly on the schedule. For
+validated RRULE. Compile a UTC schedule with `schedule.compile()`. For
 local inputs, use `Context::new(zone, Profile::Rfc5545V1)` or
-`Profile::LiteralClockV1` and optionally chain `with_gap` and
-`with_overlap`, or `with_sub_daily` for elapsed time. These names version
-the resolution defaults only.
+`Profile::LiteralClockV1`, optionally chain `with_gap` and
+`with_overlap`, or `with_sub_daily` for elapsed time, and compile with
+`context.compile(&schedule)`. The profile names version the resolution
+defaults only.
 The context exposes the zone snapshot, base profile, explicit overrides
 and effective policy. Keep those choices alongside the source. A custom
 override can depart from RFC behavior. Displaying a result in another
 zone leaves the scheduling zone unchanged.
 
-One-shot calls compile first, which copies the schedule and zone. For repeated calls reuse `schedule.compile()`
-or `context.compile(&schedule)`. The methods `next_after`,
-`next_at_or_after`, `contains` and `window` use 100,000 work units and
-a page size of 100. The compiled plan's corresponding `_with` methods
-accept an explicit work budget or page limits. Resume a window with
-`resume_window`, the unchanged range, the returned cursor and limits.
-Defaults may return BudgetExceeded, including for dense zoned rules.
+Compiling copies the schedule and zone, so keep the plan for repeated
+queries. `next` is strict and `next_at_or_after` is inclusive. Both, and
+`matches`, take a work budget. `between` takes a half-open window and
+`Limits`. Resume a window with `resume`, the unchanged window, the returned
+cursor and limits. The values of `Limits::default()` use 100,000 work units and
+a page size of 100. They may return BudgetExceeded, including for dense
+zoned rules.
 
 ### Fractional boundaries
 
@@ -780,7 +847,7 @@ No operation reads the host clock.
 For whole-second occurrence k and precise boundary t, strict next requires
 k ≥ floor(t) + 1 and inclusive next requires k ≥ ceil(t). Apply ceil to
 both ends of a half-open range after checking original order. This also
-works before 1970. A fractional point cannot match, so contains returns
+works before 1970. A fractional point cannot match, so `matches` returns
 false without visiting candidates. An end within the final second can
 include that second without constructing an out-of-domain Instant.
 

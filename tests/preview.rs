@@ -129,11 +129,11 @@ fn midnight_gap_projects_dates_and_resumes_fold_branches() -> Result<(), Error> 
     let first = Instant::from_unix(3 * 86400 - 3600)?;
     let range = first..Instant::from_unix(3 * 86400 + 1)?;
     let limits = Limits { items: 1, work: 8 };
-    let page = plan.window_with(range.clone(), limits)?;
+    let page = plan.between(range.clone(), limits)?;
     assert_eq!(page.items, [first]);
-    assert_eq!(plan.next_after(first)?, Next::At(fold));
+    assert_eq!(plan.next(first, Limits::default().work)?, Next::At(fold));
     assert_eq!(
-        plan.resume_window(range, page.more.unwrap(), limits)?.items,
+        plan.resume(range, page.more.unwrap(), limits)?.items,
         [fold]
     );
     Ok(())

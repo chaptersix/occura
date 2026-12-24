@@ -329,7 +329,7 @@ macro_rules! engine {
                         Ok(match *call {
                             Call::Next(t) => plan.next(instant(t), work)?.into(),
                             Call::AtOrAfter(t) => {
-                                plan.next_at_or_after_with(instant(t), work)?.into()
+                                plan.at_or_after(instant(t), work)?.into()
                             }
                             Call::Matches(t) => Found {
                                 more: plan.matches(instant(t), work)?.to_string(),

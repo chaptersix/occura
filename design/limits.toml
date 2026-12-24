@@ -269,7 +269,6 @@ points = [
     "Plan::next",
     "Plan::matches",
     "Plan::between",
-    "Plan::window_with",
     "Cron::compile",
     "Cron::next_local",
     "CronPlan::next",
@@ -403,8 +402,6 @@ constant = [
 points = [
     "Plan::between",
     "Plan::resume",
-    "Plan::window_with",
-    "Plan::resume_window",
     "Plan::first_page",
     "Plan::next_page",
     "CronPlan::between",
@@ -434,8 +431,6 @@ constant = [
 points = [
     "Plan::between",
     "Plan::resume",
-    "Plan::window_with",
-    "Plan::resume_window",
     "Plan::first_page",
     "Plan::next_page",
     "CronPlan::between",
@@ -463,18 +458,10 @@ constant = [
 
 [[limit.entry]]
 points = [
-    "Plan::next_after",
+    "Plan::next",
     "Plan::next_at_or_after",
-    "Plan::contains",
-    "Plan::window",
-    "Schedule::next_after",
-    "Schedule::next_at_or_after",
-    "Schedule::contains",
-    "Schedule::window",
-    "Context::next_after",
-    "Context::next_at_or_after",
-    "Context::contains",
-    "Context::window",
+    "Plan::matches",
+    "Plan::between",
 ]
 at = "tests/limits.rs::default_work_is_one_hundred_thousand"
 past = "tests/limits.rs::default_work_is_one_hundred_thousand"
@@ -488,7 +475,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Plan::window", "Schedule::window", "Context::window"]
+points = ["Plan::between"]
 at = "tests/limits.rs::default_page_is_one_hundred_items"
 past = "tests/limits.rs::default_page_is_one_hundred_items"
 
@@ -504,11 +491,7 @@ points = [
     "Plan::end_of",
     "Plan::between",
     "Plan::resume",
-    "Plan::next_after_with",
-    "Plan::next_at_or_after_with",
-    "Plan::contains_with",
-    "Plan::window_with",
-    "Plan::resume_window",
+    "Plan::next_at_or_after",
     "Plan::first_page",
     "Plan::next_page",
 ]
