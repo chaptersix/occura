@@ -167,6 +167,26 @@ impl Fields {
             h = next_bit(u64::from(self.hours), h + 1)?;
         }
     }
+    /// Greatest second of day at or before `sod` in the clock fields.
+    fn time_at_or_before(&self, sod: i64) -> Option<i64> {
+        let (h0, m0, s0) = (
+            (sod / 3600) as u32,
+            (sod / 60 % 60) as u32,
+            (sod % 60) as u32,
+        );
+        let mut h = previous_bit(u64::from(self.hours), h0)?;
+        loop {
+            let mut minute = previous_bit(self.minutes, if h == h0 { m0 } else { 59 });
+            while let Some(m) = minute {
+                let s_from = if h == h0 && m == m0 { s0 } else { 59 };
+                if let Some(s) = previous_bit(self.seconds, s_from) {
+                    return Some(i64::from(h * 3600 + m * 60 + s));
+                }
+                minute = m.checked_sub(1).and_then(|m| previous_bit(self.minutes, m));
+            }
+            h = previous_bit(u64::from(self.hours), h.checked_sub(1)?)?;
+        }
+    }
     pub(in crate::recurrence) fn matches(&self, label: i64) -> bool {
         let d = date(label.div_euclid(DAY));
         let sod = label.rem_euclid(DAY);
@@ -231,11 +251,66 @@ impl Fields {
         }
         Ok(None)
     }
+    /// Greatest matching label in `[floor, below)`, the mirror of `search`
+    /// with the same charges. Without a year field the search ends one
+    /// Gregorian cycle before `below`.
+    pub(super) fn search_back(
+        &self,
+        floor: i64,
+        below: i64,
+        work: &mut usize,
+    ) -> Result<Option<i64>, Error> {
+        let mut charge = |units| {
+            *work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
+            Ok::<(), Error>(())
+        };
+        let mut below = below.min(END);
+        let mut floor = floor.max(0);
+        if self.years.is_none() {
+            floor = floor.max(below.saturating_sub(CYCLE));
+        }
+        while below > floor {
+            let last = below - 1;
+            let day = last / DAY;
+            let d = date(day);
+            if !self.year_ok(d.y) {
+                let end = self.previous_year_end(d.y).unwrap_or(0).max(floor);
+                // Bill every rejected year touched, as `search` does.
+                let first = date(end / DAY).y;
+                charge((d.y - first + 1) as usize)?;
+                below = end;
+                continue;
+            }
+            if self.rule != DayRule::Posix && !self.month_ok(d.m) {
+                charge(1)?;
+                below = (day - i64::from(d.d) + 1) * DAY;
+                continue;
+            }
+            charge(1)?;
+            if self.day_ok(d.y, d.m, d.d, weekday(day)) {
+                charge(1)?;
+                if let Some(sod) = self.time_at_or_before(last - day * DAY) {
+                    let label = day * DAY + sod;
+                    return Ok((label >= floor).then_some(label));
+                }
+            }
+            below = day * DAY;
+        }
+        Ok(None)
+    }
     fn next_year_start(&self, y: i32) -> Option<i64> {
         let first = (y + 1).max(FIRST_YEAR);
         (first..=LAST_YEAR)
             .find(|&n| self.year_ok(n))
             .map(|n| jan(n) * DAY)
+    }
+    /// The first label after the last selected year before `y`.
+    fn previous_year_end(&self, y: i32) -> Option<i64> {
+        let last = (y - 1).min(LAST_YEAR);
+        (FIRST_YEAR..=last)
+            .rev()
+            .find(|&n| self.year_ok(n))
+            .map(|n| jan(n + 1) * DAY)
     }
 }
 
@@ -246,4 +321,9 @@ fn next_bit(mask: u64, from: u32) -> Option<u32> {
     }
     let rest = mask >> from;
     (rest != 0).then(|| from + rest.trailing_zeros())
+}
+
+/// Greatest set bit at or below `from`, which is at most 63.
+fn previous_bit(mask: u64, from: u32) -> Option<u32> {
+    (mask & (u64::MAX >> (63 - from))).checked_ilog2()
 }

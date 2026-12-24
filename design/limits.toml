@@ -41,6 +41,7 @@ types = [    "Schedule",
 "Batch::is_empty" = "accessor of a value that was already checked"
 "Batch::get" = "gives none past the last row"
 "Handle::matches" = "passes its arguments to the engine, whose limits it has"
+"Handle::previous" = "passes its arguments to the engine, whose limits it has"
 "Handle::next" = "passes its arguments to the engine, whose limits it has"
 "Schedule::basis" = "accessor of a value that was already checked"
 "Schedule::source" = "accessor of a value that was already checked"
@@ -325,6 +326,7 @@ past = "tests/limits_iana.rs::labels_outside_the_window_do_not_raise"
 points = [
     "Cron::compile_in",
     "CronPlan::next",
+    "CronPlan::previous",
     "CronPlan::matches",
     "CronPlan::between",
 ]
@@ -472,6 +474,7 @@ phrase = "One work unit is charged for each year or month the search skips"
 points = [
     "Cron::next_local",
     "CronPlan::next",
+    "CronPlan::previous",
     "CronPlan::matches",
     "CronPlan::between",
     "CronPlan::resume",
@@ -688,6 +691,7 @@ points = [
     "Cron::next_local[Quartz]",
     "Cron::compile[Quartz]",
     "CronPlan::next[Quartz]",
+    "CronPlan::previous[Quartz]",
     "CronPlan::matches[Quartz]",
     "CronPlan::between[Quartz]",
     "CronPlan::resume[Quartz]",
@@ -701,6 +705,7 @@ points = [
     "Cron::next_local[EventBridge]",
     "Cron::compile[EventBridge]",
     "CronPlan::next[EventBridge]",
+    "CronPlan::previous[EventBridge]",
     "CronPlan::matches[EventBridge]",
     "CronPlan::between[EventBridge]",
     "CronPlan::resume[EventBridge]",
@@ -717,8 +722,18 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Cron::next_local", "CronPlan::next"]
+points = ["Cron::next_local", "CronPlan::next", "CronPlan::previous"]
 waiver = "no expression has a gap near 400 years, so the edge cannot be observed. unsatisfiable_and_sparse covers an empty set"
+
+[[limit]]
+id = "cron-previous-era"
+doc = "docs/cron.md"
+phrase = "The first second of year 1 has no predecessor"
+
+[[limit.entry]]
+points = ["CronPlan::previous"]
+at = "tests/limits.rs::previous_at_the_ends_of_the_era"
+past = "tests/limits.rs::previous_at_the_ends_of_the_era"
 
 [[limit]]
 id = "vixie-three-hours"

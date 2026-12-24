@@ -110,12 +110,16 @@ it could change the answer. This is
 with the needed interval at the other end. Let e ≤ l be the two UTC
 projections of the label, and r the greatest occurrence before t among the
 labels that are not rejected. The label fails the query if e < t and l > r,
-or if e < t and l ≥ 0001-01-01T00:00:00Z when there is no r. The error is
+or if e < t and l ≥ 0001-01-01T00:00:00Z when there is no r. Only e, l and r
+decide, even if no whole second lies between r and t. The error is
 `MissingTime` or `RepeatedTime`, and `Unsupported` for a change of exactly
 three hours backward under the Vixie default. If several labels qualify, the
 greatest one gives the error. A label that the policy resolves to an instant
 outside years 1 through 9999 is `OutOfRange` under the same condition, as
-[elsewhere](engine.md#civil-range-errors-at-a-transition).
+[elsewhere](engine.md#civil-range-errors-at-a-transition). Only the instant
+is checked, not its local reading. Such a label counts as rejected as a whole,
+so with Both its other instant is not r. At 0001-01-01T00:00:00Z nothing can
+change the answer, so the outcome there is `Exhausted` and no label fails.
 
 **Work.** The units are those of the other queries: one for each year or
 month skipped, each day inspected and each day whose clock fields are
@@ -140,6 +144,7 @@ and 2025-11-02T06:00Z (02:00 EDT to 01:00 EST). Lord Howe changes at
 | `30 2 * * *` | New York, gap Transition | 2025-03-09T12:00Z | 2025-03-09T07:00Z |
 | `30 2 * * *` | New York, gap Error | 2025-03-09T12:00Z | `MissingTime`: e = 06:30Z, l = 07:30Z, r is the day before |
 | `30 2 * * *` | New York, gap Error | 2025-03-09T06:30Z | 2025-03-08T07:30Z, since e is not before the cursor |
+| `30 2,3 * * *` | New York, gap Error | 2025-03-09T07:30:01Z | 2025-03-09T07:30Z from the label 03:30, since l = r for 02:30. One second earlier it is `MissingTime` |
 | `30 1 * * *` | New York, overlap Both | 2025-11-02T12:00Z | 2025-11-02T06:30Z, and 05:30Z before that |
 | `30 1 * * *` | New York, overlap Earlier | 2025-11-02T12:00Z | 2025-11-02T05:30Z |
 | `30 1 * * *` | New York, overlap Later | 2025-11-02T06:30Z | 2025-11-01T05:30Z |

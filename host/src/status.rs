@@ -11,7 +11,8 @@ pub enum Status {
     Ok = 0,
     /// No occurrence: the schedule has no rule and no dates.
     KnownEmpty = 1,
-    /// No later occurrence through year 9999.
+    /// No later occurrence through year 9999, or for
+    /// [`Handle::previous`](crate::Handle::previous) no earlier one.
     Exhausted = 2,
     /// The input breaks the grammar or a range.
     Invalid = 3,
@@ -101,6 +102,8 @@ pub enum Detail {
     UnexpectedStart,
     /// The arguments of a batch call do not fit together.
     BatchShape,
+    /// The previous occurrence is defined for the cron formats only.
+    PreviousQuery,
     /// The engine's reason.
     Engine(Reason),
 }
@@ -115,6 +118,7 @@ impl Detail {
             Self::UnknownPolicy => 3,
             Self::UnexpectedStart => 4,
             Self::BatchShape => 5,
+            Self::PreviousQuery => 6,
             Self::Engine(reason) => reason_code(reason).unwrap_or(1),
         }
     }
@@ -129,6 +133,7 @@ impl fmt::Display for Detail {
             Self::UnknownPolicy => f.write_str("unknown policy name"),
             Self::UnexpectedStart => f.write_str("start with a format that takes none"),
             Self::BatchShape => f.write_str("batch columns, outputs or row range do not fit"),
+            Self::PreviousQuery => f.write_str("previous occurrence of an RRULE format"),
             Self::Engine(reason) => reason.fmt(f),
         }
     }
@@ -383,6 +388,7 @@ mod tests {
             Detail::UnknownPolicy,
             Detail::UnexpectedStart,
             Detail::BatchShape,
+            Detail::PreviousQuery,
         ];
         let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
         let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));

@@ -86,6 +86,11 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "cron_next_ny_minutely_spring"
                 | "cron_next_quartz_lw"
                 | "cron_next_sparse_feb29"
+                | "cron_previous_utc_minutely"
+                | "cron_previous_ny_daily"
+                | "cron_previous_ny_minutely_spring"
+                | "cron_previous_quartz_lw"
+                | "cron_previous_sparse_feb29"
                 | "set_next_excluded"
                 | "temporal_next_utc_minutely"
                 | "temporal_next_ny_daily"
@@ -432,6 +437,7 @@ fn main() {
         assert_eq!(call(), Ok(Next::At(tick(answer))));
         bench(name, call);
     }
+    previous(&zone);
     let days = Schedule::parse("DTSTART:19900101T090000Z\nRRULE:FREQ=DAILY").unwrap();
     let days = days.compile().unwrap();
     let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *").unwrap();
@@ -443,6 +449,67 @@ fn main() {
     bench("set_next_excluded", excluded);
 
     temporal(&zone);
+}
+
+/// The expressions of the `cron_next_` rows, searched backward.
+fn previous(zone: &IanaZone) {
+    let rows: [(&str, Dialect, &str, bool, &str, &str); 5] = [
+        (
+            "cron_previous_utc_minutely",
+            Dialect::Vixie,
+            "* * * * *",
+            false,
+            "20500101T090000Z",
+            "20500101T085900Z",
+        ),
+        (
+            "cron_previous_ny_daily",
+            Dialect::Vixie,
+            "30 9 * * *",
+            true,
+            "20500101T090000Z",
+            "20491231T143000Z",
+        ),
+        // 03:00 EDT follows 01:59 EST on 13 March 2050.
+        (
+            "cron_previous_ny_minutely_spring",
+            Dialect::Kubernetes,
+            "* * * * *",
+            true,
+            "20500313T070000Z",
+            "20500313T065900Z",
+        ),
+        // 31 December 2049 is a Friday.
+        (
+            "cron_previous_quartz_lw",
+            Dialect::Quartz,
+            "0 0 12 LW * ?",
+            false,
+            "20500131T120000Z",
+            "20491231T120000Z",
+        ),
+        // 2100 is not a leap year.
+        (
+            "cron_previous_sparse_feb29",
+            Dialect::Kubernetes,
+            "0 0 29 2 *",
+            false,
+            "21040229T000000Z",
+            "20960229T000000Z",
+        ),
+    ];
+    for (name, dialect, text, zoned, start, answer) in rows {
+        let cron = Cron::parse(dialect, text).unwrap();
+        let plan = if zoned {
+            cron.compile_in(zone.as_zone(), None).unwrap()
+        } else {
+            cron.compile().unwrap()
+        };
+        let at = tick(start);
+        let call = || black_box(&plan).previous(black_box(at), 100_000);
+        assert_eq!(call(), Ok(Next::At(tick(answer))));
+        bench(name, call);
+    }
 }
 
 /// Temporal spec queries. `between` allocates its page, compiling copies the

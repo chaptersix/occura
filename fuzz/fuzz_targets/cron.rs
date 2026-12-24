@@ -76,6 +76,31 @@ fn least(plan: &CronPlan, after: Instant, hit: Instant, unit: i64) {
     }
 }
 
+/// `previous` returns a member before `t`, skips none, and undoes `next`.
+fn before(plan: &CronPlan, t: Instant, unit: i64) {
+    let Ok(answer) = plan.previous(t, 512) else {
+        return;
+    };
+    let Next::At(hit) = answer else {
+        assert_eq!(answer, Next::Exhausted);
+        return;
+    };
+    assert!(hit < t);
+    assert_eq!(plan.matches(hit, 512), Ok(true));
+    least(plan, hit, t, unit);
+    if let Ok(next) = plan.next(hit, 512) {
+        let Next::At(next) = next else {
+            panic!("previous of {t} is {hit}, which has no successor");
+        };
+        // Nothing lies between, so it is `t` or a later occurrence.
+        assert!(next >= t);
+        assert_eq!(plan.matches(t, 512).unwrap_or(next == t), next == t);
+        if let Ok(back) = plan.previous(next, 512) {
+            assert_eq!(back, Next::At(hit));
+        }
+    }
+}
+
 /// The same for the labels of `next_local`.
 fn least_label(cron: &Cron, start: LocalDateTime, hit: LocalDateTime, unit: i64) {
     let naive = |label: LocalDateTime| {
@@ -134,6 +159,7 @@ fuzz_target!(|bytes: &[u8]| {
         assert_eq!(plan.matches(hit, 512), Ok(true));
         least(&plan, a, hit, unit);
     }
+    before(&plan, a, unit);
     // One hour forward and, two days later, one hour back.
     let changes = [
         Transition {
@@ -152,6 +178,10 @@ fuzz_target!(|bytes: &[u8]| {
             assert!(hit > a);
             assert_eq!(plan.matches(hit, 512), Ok(true));
             least(&plan, a, hit, unit);
+        }
+        // Within a day after each change, and before the first.
+        for t in [1_741_482_000, 1_741_500_000, 1_741_680_000] {
+            before(&plan, Instant::from_unix(t).unwrap(), unit);
         }
     }
 });

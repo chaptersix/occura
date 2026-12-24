@@ -210,6 +210,10 @@ fn query_arguments() {
     let code = |r: Result<Page, Stop>| Status::of(&r);
     for bad in [i64::MIN, -62_135_596_801, 253_402_300_800, i64::MAX] {
         assert_eq!(Status::of(&handle.next(bad, EFFORT)), Status::OutOfRange);
+        assert_eq!(
+            Status::of(&handle.previous(bad, EFFORT)),
+            Status::OutOfRange
+        );
         assert_eq!(Status::of(&handle.matches(bad, EFFORT)), Status::OutOfRange);
         assert_eq!(
             code(handle.between(bad, bad, 1, EFFORT)),
@@ -442,6 +446,13 @@ fn cron_agrees_with_the_format_api() {
                             Ok(_) => assert_eq!(Status::of(&got), Status::Exhausted),
                             Err(stop) => assert_eq!(got, Err(stop)),
                         }
+                        let previous = plan.previous(from, 50).map_err(Stop::from);
+                        let got = handle.previous(lo, 50);
+                        match previous {
+                            Ok(Next::At(t)) => assert_eq!(got, Ok(t.unix_seconds())),
+                            Ok(_) => assert_eq!(Status::of(&got), Status::Exhausted),
+                            Err(stop) => assert_eq!(got, Err(stop)),
+                        }
                         let matches = plan.matches(from, 50).map_err(Stop::from);
                         assert_eq!(handle.matches(lo, 50), matches);
                         let page = plan.between(from..to, limits);
@@ -460,6 +471,85 @@ fn cron_agrees_with_the_format_api() {
         }
     }
     assert!(answers > 300, "only {answers} comparisons");
+}
+
+/// docs/cron.md, "Previous occurrence", and the section of docs/host.md.
+#[test]
+fn previous_occurrences() {
+    let previous = |format, text, zone, policy, before, effort| {
+        open(format, text, None, zone, policy)
+            .unwrap()
+            .previous(at(before), effort)
+    };
+    let quartz = "0 30 1 * * ?";
+    // 01:30 repeats on 2 November 2025, at 05:30Z and 06:30Z.
+    let noon = "20251102T120000Z";
+    for (policy, before, want) in [
+        (None, noon, "20251102T063000Z"),
+        (None, "20251102T063000Z", "20251101T053000Z"),
+        (
+            Some(NamedPolicy::LiteralClock),
+            "20251102T063000Z",
+            "20251102T053000Z",
+        ),
+        (Some(NamedPolicy::PreTransition), noon, "20251102T053000Z"),
+    ] {
+        let got = previous(Format::CronQuartz, quartz, NEW_YORK, policy, before, EFFORT);
+        assert_eq!(got, Ok(at(want)), "{policy:?} {before}");
+    }
+    let status = |r: Result<i64, Stop>| r.map_err(|s| (s.status, s.detail)).unwrap_err();
+    let reject = Some(NamedPolicy::Reject);
+    let gap = "30 2 * * *";
+    let plain = |status| (status, Detail::None);
+    let vixie = |text, zone, policy, before, effort| {
+        status(previous(
+            Format::CronVixie,
+            text,
+            zone,
+            policy,
+            before,
+            effort,
+        ))
+    };
+    assert_eq!(
+        vixie(gap, NEW_YORK, reject, "20250309T120000Z", EFFORT),
+        plain(Status::MissingTime)
+    );
+    assert_eq!(
+        vixie("30 1 * * *", NEW_YORK, reject, noon, EFFORT),
+        plain(Status::RepeatedTime)
+    );
+    assert_eq!(
+        vixie("0 0 1 1 *", None, None, "00010101T000000Z", EFFORT),
+        plain(Status::Exhausted)
+    );
+    // No date matches, and that is still not KnownEmpty.
+    assert_eq!(
+        vixie("0 0 31 2 *", None, None, noon, EFFORT),
+        plain(Status::Exhausted)
+    );
+    assert_eq!(
+        vixie(gap, None, None, noon, 0),
+        plain(Status::BudgetExceeded)
+    );
+    // Quartz selects years through 2199.
+    let every_second = open(Format::CronQuartz, "* * * * * ? *", None, None, None).unwrap();
+    let last = at("21991231T235959Z");
+    assert_eq!(every_second.previous(253_402_300_799, EFFORT), Ok(last));
+    // The RRULE formats have no such query, whatever they hold.
+    let other = (Status::Unsupported, Detail::PreviousQuery);
+    for text in ["", "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY"] {
+        assert_eq!(status(previous(FRAGMENT, text, None, None, noon, 0)), other);
+    }
+    let start = Some("20250101T000000Z");
+    let value = open(VALUE, "FREQ=DAILY", start, None, None).unwrap();
+    assert_eq!(status(value.previous(at(noon), EFFORT)), other);
+    let stop = value.previous(at(noon), EFFORT).unwrap_err();
+    assert_eq!((stop.status.code(), stop.detail.code()), (4, 6));
+    assert_eq!(
+        status(value.previous(i64::MAX, EFFORT)),
+        plain(Status::OutOfRange)
+    );
 }
 
 /// Once a limit suffices, every larger one gives the same answer.
