@@ -652,10 +652,13 @@ fn rules(name: &str, zone: &public::Zone, table: &Table, window: &Range<i64>, ta
         }
         tally.rules += 1;
         let (first, last) = (images[0], images[images.len() - 1]);
-        let got = plan.window(instant(first)..instant(last)).ok().map(|page| {
-            let items = page.items.iter();
-            items.map(|t| t.unix_seconds() + EPOCH).collect::<Vec<_>>()
-        });
+        let got = plan
+            .between(instant(first)..instant(last), public::Limits::default())
+            .ok()
+            .map(|page| {
+                let items = page.items.iter();
+                items.map(|t| t.unix_seconds() + EPOCH).collect::<Vec<_>>()
+            });
         images.pop();
         tally.compare("window", at, got, Some(images));
     }

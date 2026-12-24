@@ -84,6 +84,24 @@ which a query returns `BudgetExceeded`.
   `Send + Sync + 'static`. Clone a plan to use it in two sets. `Box<T>`
   implements `Occurrences` where `T` does. Results and work are unchanged
   (#33).
+- Each query of a `Plan` has one name. `next`, `matches`, `between` and
+  `resume` accept any `IntoQueryTime`, so also fractional boundaries, and
+  `next_at_or_after` takes a work budget. Calls of the first four with an
+  `Instant` compile unchanged, unless they relied on the signature to infer
+  the type: write `text.parse::<Instant>()`. Results and work are unchanged (#17). Removed:
+
+  | Removed from `Plan` | Use |
+  | --- | --- |
+  | `next_after(t)`, `next_after_with(t, work)` | `next(t, work)` |
+  | `next_at_or_after_with(t, work)` | `next_at_or_after(t, work)` |
+  | `contains(t)`, `contains_with(t, work)` | `matches(t, work)` |
+  | `window(range)`, `window_with(range, limits)` | `between(range, limits)` |
+  | `resume_window(range, last, limits)` | `resume(range, last, limits)` |
+
+  For the former defaults pass `Limits::default()` or
+  `Limits::default().work`. `next_after`, `next_at_or_after`, `contains` and
+  `window` of `Schedule` and `Context` compiled on every call and are also
+  removed. Compile a plan and query it.
 
 ### Added
 
