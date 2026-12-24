@@ -385,10 +385,16 @@ the window: here an item can start there.
 
 An item whose end is outside the supported years fails the page with
 `OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
-does not fail for that reason.
+does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
+item, the lookahead excepted, whose end is outside the supported years. The page
+fails with the DST error if the rule below gives one up to and including that
+start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
+earliest first projection is reported. So the first fault in the search does not
+depend on the page size.
 
 A second, smaller query gives the end of one occurrence from its start. An
-instant that is not a start has no end.
+instant that is not a start has no end. Under an error policy it fails exactly
+when `matches` at that instant fails.
 
 ### Search and work
 
@@ -402,8 +408,7 @@ has at any supported instant. For New York that is one hour. It is always below
 
 which includes a itself for zero-length plans. The search is
 
-1. seek to the first start at or after the lower bound, or to the first start
-   after the cursor if that is later,
+1. seek to the first start at or after max(lower bound, cursor + 1 second),
 2. for each start before b, compute the end and test it,
 3. stop after one item more than the page holds, or at b.
 
@@ -433,12 +438,27 @@ Cron plans count in their own unit, as for starts. A set searches each included
 member from that member's own lower bound, merges by start, takes the latest end,
 and tests exclusions by start. Each member query is one unit.
 
+The set stops at its lookahead, at the first item whose end is outside the
+supported years, or at b. Each included member is searched as a plan, from its own
+lower bound or just after the cursor, whichever is later, through its own first
+occurrence at or after that point that meets the window, excluded or not, or
+through b. An excluded member fails when `matches` fails at a start that the merge
+tests. If several members fail, the fault that is reported is unspecified, and a
+comparison accepts any of them. Example: a daily event at 02:30 in New York from
+March 8, 2024, with the start on March 9 excluded and an error policy. A page of
+one item from March 8 fails with `MissingTime`, because the lookahead is March 11,
+beyond the missing March 10.
+
 Under an error policy a missing or repeated start label fails the query exactly
 when it would fail a `between` query for starts, with no item limit, over the
 instants from where step 1 begins up to and including the last start that step 2
 tests, the lookahead counted, or up to b if the search gets there. The [relevance
 rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
 this does not depend on the implementation. A computed end never raises one.
+For a counted rule the span begins at DTSTART, not at the lower bound or the
+cursor, when anything is searched. The query must then fail, since the count is
+undefined after a rejected label. If the cursor is the last second before b,
+nothing is searched and nothing fails.
 
 ### Window examples
 
@@ -629,15 +649,19 @@ t + 1 second. A rejected label counts as no start when T is determined. The quer
 fails when `between` on the master, without an item limit, fails over one of these
 intervals:
 
-* before the first range, from the bound above through the first start of this
-  source at or after T, or to the end of the interval if there is none,
-* for a range, from the bound above through s − D(g) + W, where s is the first start
-  of this source at or after T, or to the end of the interval if there is none.
+* before the first range, from the bound above through s,
+* for a range, from the bound above through s − D(g) + W.
 
-Starts that a key removes do not count as the first start of a source. A series
-without overrides thus fails exactly when its plan does. If more than one interval
-fails, which fault is reported is not specified. A DST error comes before the
-`OutOfRange` of an end.
+Here s is the start of the first item of that source at or after T that intersects
+the window. If there is none, the interval ends where the search of the source ends.
+An instance that a key removes is not an item of a source. This is the rule for
+[the members of a set](#search-and-work), with the sources in their place, and a
+series without overrides fails exactly when its plan does.
+
+For a counted rule each interval that is not empty begins at DTSTART, as for a
+plan. An empty interval fails on nothing. If more than one interval fails, the fault
+that is reported is unspecified, and a comparison accepts any of them. A DST error
+comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,
 with the range March 9 → 14:00–14:30. The shift is 11 hours 30 minutes. The window
@@ -648,6 +672,10 @@ what the policy Skip is for.
 
 The master before the first range is not searched in this window, because the
 instances of that source end before March 9 07:30Z.
+
+The window March 20 from 17:00Z to 20:00Z has one item, 18:00Z to 18:30Z, from the
+instance March 20 06:30Z. With COUNT=20 the same query fails with `MissingTime`,
+because the count passes March 10.
 
 ### Keys that name no instance
 
