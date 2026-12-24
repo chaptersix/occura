@@ -1,0 +1,21 @@
+name: Scheduled properties
+on:
+  schedule:
+    - cron: '29 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
+          install: false # each task installs what it needs
+          cache: false
+      # The first line of the output has the seed. See docs/testing.md.
+      - run: mise run fresh-properties

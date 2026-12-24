@@ -175,6 +175,20 @@ description = "The Temporal sweep over wide windows"
 env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
 run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored props::heavy::"
 
+# The sweeps draw the same cases every time. CI runs this once a day.
+[tasks.fresh-properties]
+description = "Every property of the design crate from a new seed: PROPTEST_RNG_SEED=N mise run fresh-properties repeats a run"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", PROPTEST_RNG_SEED = "{{ get_env(name='PROPTEST_RNG_SEED', default=exec(command='od -An -N4 -tu4 /dev/urandom')) | trim }}" }
+run = [
+  "echo \"PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED PROPTEST_CASES=$PROPTEST_CASES\"",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test properties",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test reference",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cursor",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test stored_index",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
+]
+
 [tasks.bench]
 description = "Benchmark answers and allocation assertions"
 run = "cargo bench --locked --manifest-path design/Cargo.toml --bench performance --features allocation-counts"

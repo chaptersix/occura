@@ -25,6 +25,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
+| `mise run fresh-properties` | [Every property from a new seed](#fresh-seeds). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run builds` | `bench`, `msrv` and `no-std` |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
@@ -157,6 +158,20 @@ The job `ci` is the one result to require. It fails unless every other job
 succeeded, also if one was cancelled or skipped. A new commit cancels the run
 of the one before it on the same branch or pull request. Runs on `main` are
 never cancelled.
+
+### Fresh seeds
+
+The cron and Temporal properties draw from a fixed seed, so `check` and
+`sweeps` repeat the same cases every time. Once a day
+[another workflow](../.github/workflows/properties-scheduled.yml) runs every
+property of the design crate with the case count of the sweeps and a new seed.
+The first line of its output has the seed. To repeat a run at the same commit:
+
+```sh
+PROPTEST_RNG_SEED=N mise run fresh-properties
+```
+
+Keep a failure as a named test, as for any other counterexample.
 
 ## Host API
 
