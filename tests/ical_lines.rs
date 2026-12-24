@@ -246,6 +246,9 @@ fn control_characters() {
     }
     let tab = rows(&a().set(5, "UID:a\tb"));
     assert_eq!(tab, [event(Some("a\tb"), 4, None)]);
+    // In any part of a folded line.
+    nameless(a().set(5, "UID:a\u{1}\r\n b"), CONTENT, 5);
+    nameless(a().set(5, "UID:a\r\n b\u{1}"), CONTENT, 5);
     // U+0085 is a control character of Unicode and not of the RFC.
     let next = rows(&a().set(5, "UID:a\u{85}"));
     assert_eq!(next, [event(Some("a\u{85}"), 4, None)]);
@@ -312,6 +315,8 @@ fn accepted_parameters() {
         "DTSTART;TZID=GMT-05:00:20240603T120000",
         "DTSTART;TZID=a^^b:20240603T120000",
         "DTSTART;TZID=a^b^:20240603T120000",
+        // Only `^` begins an escape.
+        "DTSTART;TZID=an'n^^:20240603T120000",
     ] {
         clean(a().set(7, line));
     }
@@ -365,6 +370,7 @@ fn faults_of_value_types() {
     faulty(a().set(9, rule), types.clone(), 9);
     for line in [
         "EXDATE;VALUE=PERIOD:20240604T160000Z/PT2H",
+        "RDATE;VALUE=TIME:120000",
         "DTEND;VALUE=PERIOD:20240604T160000Z/PT2H",
         "DURATION;VALUE=DATE:PT1H",
         "STATUS;VALUE=DATE:CONFIRMED",
@@ -456,6 +462,9 @@ fn skipped_components() {
         a().after(3, ["BEGIN:VTIMEZONE", "TZID:x", "END:VTIMEZONE"]),
         7,
     );
+    // Its lines are no properties of the calendar and need no grammar.
+    let zone = ["BEGIN:VTIMEZONE", "Room 4", "VERSION:1", "END:VTIMEZONE"];
+    clean_at(a().after(3, zone), 8);
     clean(a().after(10, ["BEGIN:VFREEBUSY", "UID:b", "END:VFREEBUSY"]));
     let person = [
         "BEGIN:PARTICIPANT",
@@ -577,6 +586,8 @@ fn uids_are_compared_decoded() {
     one("UID:a\\nb", "UID:a\\Nb", "a\nb");
     one("UID:\\a", "UID:\\\\a", "\\a");
     one("UID:a\\", "UID:a\\\\", "a\\");
+    // Only a backslash begins an escape.
+    one("UID:an,N;", "UID:an\\,N\\;", "an,N;");
     // `\\n` is a backslash and an n.
     let two = [event(Some("a\\n"), 4, None), event(Some("a\n"), 11, None)];
     assert_eq!(rows(&b().set(5, "UID:a\\\\n").set(12, "UID:a\\n")), two);
@@ -586,7 +597,8 @@ fn uids_are_compared_decoded() {
 fn uids_that_share_their_beginning() {
     // Each occurs in a second component that belongs to its row.
     let uids = [
-        "ab", "abcd", "a", "abce", "abcdef", "b", "\u{E9}", "\u{E8}", "abc",
+        "ab", "abcd", "a", "abce", "abcdef", "b", "\u{E9}", "\u{E8}", "abc", "\t", "\u{4E00}",
+        "\u{100}", "\u{101}", "a\u{E9}",
     ];
     let mut file = a().cut(4..=10);
     for key in ["X-A", "RECURRENCE-ID"] {

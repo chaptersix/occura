@@ -6,7 +6,7 @@
 //! sorted map would compare a long common beginning again at every step, and a
 //! hash of a fixed function can be made to collide.
 use super::Row;
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use core::mem;
 
 #[derive(Debug, Default)]
@@ -23,8 +23,45 @@ struct Node {
     owner: usize,
     from: usize,
     len: usize,
-    /// By the first octet of their edges, in order.
-    children: Vec<(u8, usize)>,
+    children: Children,
+}
+
+/// The nodes below one, in the order of the first octets of their edges. Which
+/// octets those are is a set of bits, so an octet is looked up and not compared
+/// with others.
+#[derive(Debug, Default)]
+struct Children {
+    /// The octets below 128, and the rest.
+    set: [u128; 2],
+    nodes: Vec<usize>,
+}
+
+impl Children {
+    /// Whether there is an edge for the octet, and its place in the order.
+    fn place(&self, octet: u8) -> (bool, usize) {
+        let [low, high] = self.set;
+        let (word, before) = if octet < 128 {
+            (low, 0)
+        } else {
+            (high, low.count_ones())
+        };
+        // The shift is taken modulo 128.
+        let bit = 1u128.wrapping_shl(octet.into());
+        let below = (word & bit.wrapping_sub(1)).count_ones();
+        (word & bit != 0, before.saturating_add(below) as usize)
+    }
+    fn get(&self, octet: u8) -> Option<usize> {
+        let (found, place) = self.place(octet);
+        self.nodes.get(place).copied().filter(|_| found)
+    }
+    /// Add an edge that is not there.
+    fn insert(&mut self, octet: u8, node: usize) {
+        let (_, place) = self.place(octet);
+        self.nodes.insert(place, node);
+        let bit = 1u128.wrapping_shl(octet.into());
+        let [low, high] = &mut self.set;
+        *(if octet < 128 { low } else { high }) |= bit;
+    }
 }
 
 /// A UID on its way through the tree. It changes nothing until it is added.
@@ -76,8 +113,7 @@ impl Uids {
                 let same = node.octet(rows, probe.along) == Some(octet);
                 return same.then_some((probe.node, probe.along.saturating_add(1)));
             }
-            let child = node.child(octet).ok()?;
-            Some((node.children.get(child)?.1, 1))
+            Some((node.children.get(octet)?, 1))
         });
         match next {
             Some((node, along)) => {
@@ -111,8 +147,9 @@ impl Uids {
                 owner: node.owner,
                 from: node.from.saturating_add(probe.along),
                 len: node.len.saturating_sub(probe.along),
-                children: mem::replace(&mut node.children, vec![(octet, next)]),
+                children: mem::take(&mut node.children),
             });
+            node.children.insert(octet, next);
             node.len = probe.along;
         }
         let leaf = next.saturating_add(usize::from(lower.is_some()));
@@ -120,15 +157,13 @@ impl Uids {
         match probe.fork {
             None => node.row = Some(row),
             Some(first) => {
-                if let Err(at) = node.child(first) {
-                    node.children.insert(at, (first, leaf));
-                }
+                node.children.insert(first, leaf);
                 upper = Some(Node {
                     row: Some(row),
                     owner: row,
                     from: probe.depth,
                     len: probe.uid.len().saturating_sub(probe.depth),
-                    children: Vec::new(),
+                    children: Children::default(),
                 });
             }
         }
@@ -141,10 +176,5 @@ impl Node {
         let uid = rows.get(self.owner)?.uid.as_ref()?;
         let at = self.from.saturating_add(along);
         uid.as_bytes().get(at).copied()
-    }
-    /// The place of the child whose edge begins with this octet, or where it
-    /// would be.
-    fn child(&self, octet: u8) -> Result<usize, usize> {
-        self.children.binary_search_by_key(&octet, |child| child.0)
     }
 }

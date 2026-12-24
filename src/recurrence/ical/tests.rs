@@ -44,6 +44,41 @@ fn fault(input: &[u8]) -> Option<Error> {
     fault.map(|fault| fault.error().clone())
 }
 
+/// The bound would also hold for a count that is too low.
+#[test]
+fn counts_by_hand() {
+    // Each line is: its octets with the line end, the first octet of the next
+    // line (is it a blank?), the text as UTF-8, the name with the octet after
+    // it, and what is read behind that.
+    let begin = 16 + 1 + 15 + 6 + 9;
+    let version = 12 + 1 + 11 + 8 + 3;
+    // END compares its value with the name that is open. No line follows.
+    let end = 14 + 13 + 4 + 2 * 9;
+    // Three octets are compared with the byte order mark.
+    let empty = b"BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n";
+    assert_eq!(read_counted(empty).1, 3 + begin + version + end);
+
+    let file = b"BEGIN:VCALENDAR\nVERSION:2.0\nMETHOD:ab\n\
+        BEGIN:VEVENT\nUID:ab\nDTSTART;TZID=a^^b:x\nRRULE;VALUE=\"RECUR\":x\nEND:VEVENT\n\
+        BEGIN:VEVENT\nUID:ab\nRECURRENCE-ID:x\nRDATE;TZID=ab:x\nEND:VEVENT\nEND:VCALENDAR\n";
+    // The value of METHOD is copied.
+    let method = 10 + 1 + 9 + 7 + 2;
+    let (open, close) = (13 + 1 + 12 + 6 + 6, 11 + 1 + 10 + 4 + 2 * 6);
+    let uid = 7 + 1 + 6 + 4 + 2;
+    // `TZID=a^^b:` is read, and the four octets of the value again.
+    let start = 20 + 1 + 19 + 8 + 10 + 4;
+    // `VALUE="RECUR":` is read, and its value again to compare it.
+    let rule = 22 + 1 + 21 + 6 + 14 + 5;
+    // Without an escape the value is read once.
+    let zone = 16 + 1 + 15 + 6 + 8;
+    // A new UID adds one octet. Of a known one the first octet selects the edge,
+    // and the other is compared with the edge's.
+    let first = open + uid + start + rule + close + 1;
+    let second = open + uid + 1 + (16 + 1 + 15 + 14) + zone + close;
+    let all = 3 + begin + version + method + first + second + end;
+    assert_eq!(read_counted(file).1, all);
+}
+
 #[test]
 fn a_line_of_sixteen_mebibytes() {
     let uid = Some(Error::Invalid(Reason::IcalUid));
@@ -167,6 +202,18 @@ fn uids_with_a_long_common_beginning() {
         .collect();
     let all = calendar(&all);
     assert_eq!(bounded(all.as_bytes()).unwrap().events().len(), 4_999);
+}
+
+#[test]
+fn a_uid_that_branches_at_every_octet() {
+    let one = |uid: &str| format!("BEGIN:VEVENT\nUID:{uid}\nEND:VEVENT\n");
+    let long = "x".repeat(1_000);
+    let mut events: String = (0..1_000)
+        .map(|n| one(&[&long[..n], "y"].concat()))
+        .collect();
+    events += &one(&long).repeat(8_000);
+    let events = calendar(&events);
+    assert_eq!(bounded(events.as_bytes()).unwrap().events().len(), 1_001);
 }
 
 #[test]
