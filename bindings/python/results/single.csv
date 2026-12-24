@@ -1,0 +1,15 @@
+query,peer,calls,p50_ns,p95_ns,p99_ns,max_ns
+daily rule UTC,occura,2001,1310,1704,3442,37213
+daily rule UTC,occura int,2001,204,253,280,477
+daily rule UTC,dateutil,101,51442790,61426069,62104750,63472232
+daily rule America/New_York,occura,2001,1469,2596,3910,33402
+daily rule America/New_York,occura int,2001,368,546,720,20258
+daily rule America/New_York,dateutil,101,64149930,65415352,65958135,67599119
+cron UTC,occura,2001,2794,3538,5815,40216
+cron UTC,occura with open,2001,4215,4937,10336,50048
+cron UTC,croniter,2001,33401,50111,81007,121312
+cron UTC,croniter with open,2001,55240,84545,100637,411397
+cron America/New_York,occura,2001,3219,3567,9073,44106
+cron America/New_York,occura with open,2001,16290,22314,38564,53418
+cron America/New_York,croniter,2001,32986,58396,84637,308449
+cron America/New_York,croniter with open,2001,54481,88534,119337,144826
