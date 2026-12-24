@@ -34,12 +34,17 @@ cargo.binstall = false
 description = "Formatting, lints, tests and packaging"
 run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }]
 
+[tasks.rust-version]
+description = "The Rust that the tasks use"
+run = "rustc --version"
+
 # Not part of `verify`: a new release is no fault of a pull request.
 [tasks.newest-rust]
 description = "`mise run check` with the newest stable Rust in place of the pinned one"
 run = [
   "rustup toolchain install stable --no-self-update --profile minimal --component clippy,rustfmt",
-  "MISE_RUST_VERSION=stable mise exec -- rustc --version",
+  # Fail if the tasks would still use the pin.
+  "used=$(MISE_RUST_VERSION=stable mise run -q rust-version); echo \"$used\"; [ \"$used\" = \"$(rustup run stable rustc --version)\" ]",
   "MISE_RUST_VERSION=stable mise run check",
 ]
 
