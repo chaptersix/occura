@@ -789,7 +789,7 @@ by at most the measured growth plus 1,000 bytes, in the same commit.
 | O6 | Recorders for overrides | O3 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-series-*.jsonl`, lists |
 | O7 | Comparison | O2, O3, O5, O6 | Semantics, not the author of O2, O4 or O5 | `design/series.rs`, `design/series_recorded.rs`, `design/kit.rs`, the section of `docs/testing.md` |
 | O8 | Fuzz target and benchmark rows | O5 | Mechanical | `fuzz/fuzz_targets/series.rs`, `fuzz/seeds/series/`, `design/performance.rs`, `design/results/`, the Fuzzing section, lists |
-| O9 | Lean: the instances of a series | O1 confirmed | Semantics | `formal/Overrides.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
+| O9 | Lean: the instances of a series. Postponed by the owner, [issue 101](https://github.com/chaptersix/occura/issues/101) | O1 confirmed | Semantics | `formal/Overrides.lean`, `design/proof_audit.rs`, a section of `docs/verification.md`, lists |
 
 **O1. Write the profile for overrides.**
 Problem: RFC 5545 defines the key of an override and not its effect.
@@ -1051,8 +1051,9 @@ profile, model, cases, evaluator, comparison, proofs, bindings.
 
 ### Waves and the merge queue
 
-A package starts when its dependencies are merged and one of the four
-places is free. The table gives the intended grouping. Within a wave no two
+A package starts when its dependencies are merged and a place is free.
+D7 is the only Lean package approved so far. O9 is postponed and in no
+wave, and nothing depends on it. R12 starts only when the owner agrees. The table gives the intended grouping. Within a wave no two
 packages share a file other than the list files.
 
 | Wave | Runs together | Merge order |
@@ -1060,7 +1061,7 @@ packages share a file other than the list files.
 | 1 | D1, D2, D7, O1 | D1, D7, O1, D2 |
 | 2 | D3, D4, O2, O3 | D3, D4, O3, O2 |
 | 3 | D5, D6, D8, F1 | D5, D6, D8, F1 |
-| 4 | O4, O6, O9, D9 | O4, O6, O9, D9 |
+| 4 | O4, O6, D9 | O4, O6, D9 |
 | 5 | O5, D10, R1, F2 | O5, D10, R1, F2 |
 | 6 | O7, O8, F3, R2 | F3, O7, O8, R2 |
 | 7 | R3, R5, R6, R12 | R3, R5, R6, R12 |
