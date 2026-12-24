@@ -254,7 +254,9 @@ them. Never paste what an implementation printed, Occura included. If Occura
 disagrees, report it and change neither side to make the test pass. Do not use
 an input whose meaning is still open. The test checks that the readable
 instants equal the numbers, that each source exists, that every format, named
-policy and status code of a single call is covered, and that any change to an
+policy and status code of a single call is covered, that `previous` has an
+answer in every cron format, both local-time errors, `exhausted` and the refusal
+of every RRULE format, and that any change to an
 expected value is reported.
 
 A binding must read this file, not a copy, and run every case through its own
@@ -268,7 +270,9 @@ public interface:
 * Compare the status number, the reason number if there is one, and the whole
   value. A page without a cursor has `more` set to `null`.
 * Do not skip a case. A binding without batch calls runs `cases` alone and says
-  so. Fail on a `version` or a call that it does not know.
+  so. A binding that lacks a call leaves out the cases of that call by its name,
+  prints how many, and says so in its document. Fail on a `version` or a call
+  that it does not know, even then.
 * For a mismatch, report the name of the case, the `tzdb` of the file and the
   one from `versions()`. If they differ, the cause can be new zone data.
 

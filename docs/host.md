@@ -116,6 +116,13 @@ With an RRULE format it is `unsupported` with the reason `PreviousQuery`,
 even if the schedule is empty. A cursor that is not an instant is
 `out-of-range` before that. Batches have no `previous`.
 
+Both cursors are strict. To ask about a time with a fraction of a second, round
+it down for `next` and up for `previous`. Rounded down, `previous` leaves out an
+occurrence at that second.
+
+[Python](../bindings/python/README.md) and [WebAssembly](wasm.md) have
+`previous` too, with the same statuses and reasons.
+
 ## Batches
 
 A batch takes columns: parallel slices of format name, text, start, zone and

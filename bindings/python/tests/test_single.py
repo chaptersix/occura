@@ -40,6 +40,16 @@ class Forms(unittest.TestCase):
         self.assertEqual(repr(page), "Page(items=(1762061400,), more=None)")
         self.assertIs(occura.Page[int].__origin__, occura.Page)
 
+    def test_previous(self):
+        schedule = daily(NEW_YORK)
+        found = schedule.previous(self.second)
+        self.assertEqual(found, self.first)
+        self.assertIs(found.tzinfo, UTC)
+        self.assertEqual(schedule.previous(1_762_065_000), 1_762_061_400)
+        self.assertEqual(schedule.previous(before=1_762_065_000, effort=2**32 - 1), 1_762_061_400)
+        with self.assertRaises(TypeError):
+            schedule.previous(1_762_065_000, 100_000)
+
     def test_other_zones_name_the_same_instant(self):
         class Overlap(tzinfo):
             """New York on that night. Windows has no data for zoneinfo."""
@@ -64,6 +74,9 @@ class Forms(unittest.TestCase):
         self.assertEqual(schedule.next(last - timedelta(seconds=1)), last)
         with self.assertRaises(occura.Exhausted):
             schedule.next(last)
+        self.assertEqual(schedule.previous(least + timedelta(seconds=1)), least)
+        with self.assertRaises(occura.Exhausted):
+            schedule.previous(least)
 
     def test_mixed_forms(self):
         with self.assertRaises(TypeError):
@@ -78,6 +91,7 @@ class Refusals(unittest.TestCase):
         rows = occura.Rows("cron-kubernetes", ["30 1 * * *"])
         aware = datetime(2025, 1, 1, tzinfo=UTC)
         yield lambda: schedule.next(value)
+        yield lambda: schedule.previous(value)
         yield lambda: schedule.matches(value)
         yield lambda: schedule.between(value, aware, 1)
         yield lambda: schedule.between(aware, value, 1)
@@ -120,6 +134,14 @@ class Refusals(unittest.TestCase):
         for value in (253_402_300_800, 2**63 - 1, 2**63, -(2**70)):
             with self.assertRaises(occura.OutOfRange):
                 daily().next(value)
+            with self.assertRaises(occura.OutOfRange):
+                daily().previous(value)
+
+    def test_effort_of_another_size(self):
+        for call in (daily().next, daily().previous):
+            for effort in (-1, 2**32):
+                with self.assertRaises(OverflowError):
+                    call(0, effort=effort)
 
     def test_error_from_a_tzinfo(self):
         class Broken(tzinfo):
@@ -145,6 +167,14 @@ class Errors(unittest.TestCase):
             occura.open("cron-posix-2017", "60 * * * *")
         self.assertEqual((caught.exception.status, caught.exception.reason), (3, 171))
         self.assertEqual(str(caught.exception), "invalid: value out of range")
+
+    def test_previous_of_an_rrule(self):
+        yearly = occura.open("rrule-value", "FREQ=YEARLY", start="20250101T000000Z")
+        for before in (1_800_000_000, datetime(2027, 1, 15, tzinfo=UTC)):
+            with self.assertRaises(occura.Unsupported) as caught:
+                yearly.previous(before)
+            self.assertEqual((caught.exception.status, caught.exception.reason), (4, 6))
+            self.assertIn("previous occurrence of an RRULE format", str(caught.exception))
 
     def test_classes(self):
         for name in ("KnownEmpty", "Exhausted"):

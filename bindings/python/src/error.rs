@@ -12,7 +12,7 @@ create_exception!(
     occura,
     NoOccurrence,
     OccuraError,
-    "`next` found nothing. This is an answer and not a fault."
+    "`next` or `previous` found nothing. This is an answer and not a fault."
 );
 
 /// Define one class for each status and the conversion to it.
@@ -51,7 +51,7 @@ macro_rules! statuses {
 
 statuses! {
     KnownEmpty: NoOccurrence = "The schedule has no rule and holds no dates at all.",
-    Exhausted: NoOccurrence = "No later occurrence through year 9999.",
+    Exhausted: NoOccurrence = "No later occurrence through year 9999, or for `previous` no earlier one.",
     Invalid: OccuraError = "The input breaks the grammar or a range.",
     Unsupported: OccuraError = "The input is outside the supported subset.",
     MissingZone: OccuraError = "The zone is absent, unknown or not the one that the text needs.",

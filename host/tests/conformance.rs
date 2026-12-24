@@ -54,6 +54,10 @@ enum Query {
         after: i64,
         effort: u32,
     },
+    Previous {
+        before: i64,
+        effort: u32,
+    },
     Matches {
         at: i64,
         effort: u32,
@@ -107,6 +111,9 @@ fn answer(case: &Case) -> (bool, Result<Value, Stop>) {
     let value = match case.query {
         None => Ok(Value::Null),
         Some(Query::Next { after, effort }) => handle.next(after, effort).map(Value::from),
+        Some(Query::Previous { before, effort }) => {
+            handle.previous(before, effort).map(Value::from)
+        }
         Some(Query::Matches { at, effort }) => handle.matches(at, effort).map(Value::from),
         Some(Query::Between {
             start,
@@ -306,6 +313,33 @@ fn coverage() {
         }
     }
     assert!(cases.iter().any(|c| c.open.zone.is_none()));
+
+    // `previous` has an answer in every cron format, the gap and the overlap
+    // that a policy rejects, no occurrence, and the refusal of RRULE formats.
+    let previous = |format: &Format, status: Status| {
+        cases.iter().any(|c| {
+            matches!(c.query, Some(Query::Previous { .. }))
+                && c.open.format == format.name()
+                && c.expect.status == status.code()
+        })
+    };
+    for format in Format::ALL {
+        let rule = matches!(format, Format::RruleFragment | Format::RruleValue);
+        let status = if rule {
+            Status::Unsupported
+        } else {
+            Status::Ok
+        };
+        assert!(
+            previous(format, status),
+            "no previous for {}",
+            format.name()
+        );
+    }
+    for status in [Status::Exhausted, Status::MissingTime, Status::RepeatedTime] {
+        let found = Format::ALL.iter().any(|f| previous(f, status));
+        assert!(found, "no previous for status {status:?}");
+    }
 
     // A resumed page continues a page of the file.
     let resumed = cases.iter().any(|c| {
