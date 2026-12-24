@@ -667,13 +667,18 @@ impl std::fmt::Display for Failure {
 }
 
 /// Only CBMC's own limits count as out of memory or time, not the compiler's.
+/// Kani prints a verdict only after CBMC ran. CBMC reports a lack of memory in
+/// several ways, and one of them can be cut off after "ran out".
 fn failure(log: &str) -> Failure {
     let lower = log.to_lowercase();
     if log.contains("Status: FAILURE") {
         Failure::Check
-    } else if !log.contains("CBMC failed") {
+    } else if !log.contains("VERIFICATION:- FAILED") {
         Failure::NoVerdict(None)
-    } else if lower.contains("out of memory") || lower.contains("bad_alloc") {
+    } else if ["out of memory", "solver ran out", "bad_alloc"]
+        .iter()
+        .any(|text| lower.contains(text))
+    {
         Failure::NoVerdict(Some(Cause::Memory))
     } else if log.contains("CBMC timed out") {
         Failure::NoVerdict(Some(Cause::Time))
@@ -687,22 +692,35 @@ fn causes_are_told_apart() {
     for (log, expected) in [
         ("Check 1: a\n - Status: FAILURE", "a check failed"),
         (
-            "Check 1: a\n - Status: FAILURE\nOut of memory\nCBMC failed with status 6",
+            "Check 1: a\n - Status: FAILURE\nOut of memory\nVERIFICATION:- FAILED",
             "a check failed",
         ),
         (
-            "Out of memory\nCBMC failed with status 6",
+            "Out of memory\nCBMC failed with status 6\nVERIFICATION:- FAILED",
             "no verdict, out of memory",
         ),
         (
-            "Solver ran out of memory during propositional reduction\nCBMC failed",
+            "Solver ran out of memory during propositional reduction.\n\
+             Check 1: a\n - Status: ERROR\nVERIFICATION:- FAILED",
             "no verdict, out of memory",
         ),
         (
-            "CBMC failed\nCBMC timed out. You may",
+            "Solver ran out \nTry reducing th\n\
+             Check 1: a\n - Status: ERROR\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "SAT checker ran out of memory\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "CBMC failed\nVERIFICATION:- FAILED\nCBMC timed out. You may",
             "no verdict, out of time",
         ),
-        ("CBMC failed with status 139", "no verdict"),
+        (
+            "CBMC failed with status 139\nVERIFICATION:- FAILED",
+            "no verdict",
+        ),
         ("error: could not compile", "no verdict"),
         (
             "rustc: out of memory\nerror: could not compile",
@@ -832,8 +850,8 @@ fn judge(
 fn an_unproved_harness_may_only_have_its_listed_cause() {
     const PASS: &str = "\nCheck 1: a\n - Status: SUCCESS\n\
         Complete - 1 successfully verified harnesses, 0 failures, 1 total.";
-    const MEMORY: &str = "Out of memory\nCBMC failed with status 6";
-    const TIME: &str = "CBMC failed\nCBMC timed out. You may";
+    const MEMORY: &str = "Out of memory\nCBMC failed with status 6\nVERIFICATION:- FAILED";
+    const TIME: &str = "CBMC failed\nVERIFICATION:- FAILED\nCBMC timed out. You may";
     let checks = [("a", "SUCCESS")];
     let listed = |cause| Unproved {
         harness: "h",
@@ -863,7 +881,10 @@ fn an_unproved_harness_may_only_have_its_listed_cause() {
         ("Check 1: a\n - Status: FAILURE", "a check failed"),
         (TIME, "no verdict, out of time"),
         ("error: could not compile", "no verdict"),
-        ("CBMC failed with status 139", "no verdict"),
+        (
+            "CBMC failed with status 139\nVERIFICATION:- FAILED",
+            "no verdict",
+        ),
     ] {
         fails(
             Some(&memory),
