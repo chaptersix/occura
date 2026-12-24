@@ -516,7 +516,10 @@ fn one_second_periods_restart_exactly_at_the_next_label() {
         for policy in [PRE_TRANSITION, LITERAL_CLOCK] {
             let plan = s.compile_in(zone.clone(), policy).unwrap();
             let window = t("20241103T000000Z")..t("20241104T000000Z");
-            let whole = plan.window(window.clone()).unwrap().items;
+            let whole = plan
+                .between(window.clone(), Limits::default())
+                .unwrap()
+                .items;
             for items in 1..10 {
                 let (work, seen) = costs(&plan, window.clone(), items);
                 assert_eq!(seen, whole);

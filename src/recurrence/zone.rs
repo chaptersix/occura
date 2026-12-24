@@ -116,7 +116,7 @@ impl Zone {
     /// that changes whenever the data does.
     ///
     /// ```
-    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    /// use occura::recurrence::{Instant, Limits, Schedule, Transition, Zone, PRE_TRANSITION};
     ///
     /// // New York in 2024 only. Supply every change your queries can reach.
     /// let changes = [
@@ -128,7 +128,8 @@ impl Zone {
     ///     "DTSTART;TZID=America/New_York:20240309T090000\nRRULE:FREQ=DAILY;COUNT=2",
     /// )?;
     /// let plan = schedule.compile_in(zone, PRE_TRANSITION)?;
-    /// let page = plan.window(Instant::utc(2024, 3, 9, 0, 0, 0)?..Instant::utc(2024, 3, 12, 0, 0, 0)?)?;
+    /// let window = Instant::utc(2024, 3, 9, 0, 0, 0)?..Instant::utc(2024, 3, 12, 0, 0, 0)?;
+    /// let page = plan.between(window, Limits::default())?;
     /// assert_eq!(
     ///     page.items,
     ///     [Instant::utc(2024, 3, 9, 14, 0, 0)?, Instant::utc(2024, 3, 10, 13, 0, 0)?]

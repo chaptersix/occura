@@ -1,11 +1,10 @@
 //! Query boundaries can be more precise than generated occurrences.
-use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
-use core::ops::Range;
+use super::{Error, Instant, Reason};
 
 /// An instant at nanosecond precision within Gregorian years 1 through 9999.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueryTime {
-    floor: Instant,
+    pub(super) floor: Instant,
     nanos: u32,
 }
 impl QueryTime {
@@ -57,62 +56,6 @@ impl IntoQueryTime for QueryTime {
 impl IntoQueryTime for Instant {
     fn into_query_time(self) -> Result<QueryTime, Error> {
         Ok(self.into())
-    }
-}
-
-impl Plan {
-    /// First occurrence strictly after the boundary, with the default work budget.
-    pub fn next_after(&self, t: impl IntoQueryTime) -> Result<Next, Error> {
-        self.next_after_with(t, Limits::default().work)
-    }
-    pub fn next_after_with(&self, t: impl IntoQueryTime, work: usize) -> Result<Next, Error> {
-        self.next(t.into_query_time()?.floor, work)
-    }
-    /// First occurrence greater than or equal to the boundary.
-    pub fn next_at_or_after(&self, t: impl IntoQueryTime) -> Result<Next, Error> {
-        self.next_at_or_after_with(t, Limits::default().work)
-    }
-    pub fn next_at_or_after_with(&self, t: impl IntoQueryTime, work: usize) -> Result<Next, Error> {
-        self.successor(t.into_query_time()?.ceil(), work)
-    }
-    /// Exact membership. A fractional second never matches a whole-second occurrence.
-    pub fn contains(&self, t: impl IntoQueryTime) -> Result<bool, Error> {
-        self.contains_with(t, Limits::default().work)
-    }
-    pub fn contains_with(&self, t: impl IntoQueryTime, work: usize) -> Result<bool, Error> {
-        let t = t.into_query_time()?;
-        if t.nanos != 0 {
-            return Ok(false);
-        }
-        self.matches(t.floor, work)
-    }
-    /// First page of a half-open range using default limits.
-    pub fn window<T: IntoQueryTime>(&self, range: Range<T>) -> Result<Page, Error> {
-        self.window_with(range, Limits::default())
-    }
-    pub fn window_with<T: IntoQueryTime>(
-        &self,
-        range: Range<T>,
-        limits: Limits,
-    ) -> Result<Page, Error> {
-        let (lo, hi) = (range.start.into_query_time()?, range.end.into_query_time()?);
-        if lo > hi {
-            return Err(Error::Invalid(Reason::RangeOrPageSize));
-        }
-        self.page(lo.ceil(), hi.ceil(), limits)
-    }
-    /// Resume a precision-preserving window strictly after a returned cursor.
-    pub fn resume_window<T: IntoQueryTime>(
-        &self,
-        range: Range<T>,
-        last: Instant,
-        limits: Limits,
-    ) -> Result<Page, Error> {
-        let (lo, hi) = (range.start.into_query_time()?, range.end.into_query_time()?);
-        if !(lo..hi).contains(&last.into()) {
-            return Err(Error::Invalid(Reason::Cursor));
-        }
-        self.page(last.0 + 1, hi.ceil(), limits)
     }
 }
 

@@ -20,9 +20,12 @@ fn readme_last_friday_of_the_month() {
     let rule = "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3";
     let schedule = Schedule::from_rule(jan, RRule::parse(rule).unwrap()).unwrap();
     let plan = schedule.compile().unwrap();
-    assert_eq!(schedule.next_after(jan), Ok(Next::At(feb)));
-    assert_eq!(plan.contains(feb), Ok(true));
-    assert_eq!(plan.window(jan..feb).unwrap().items, [jan]);
+    assert_eq!(plan.next(jan, Limits::default().work), Ok(Next::At(feb)));
+    assert_eq!(plan.matches(feb, Limits::default().work), Ok(true));
+    assert_eq!(
+        plan.between(jan..feb, Limits::default()).unwrap().items,
+        [jan]
+    );
 
     let value = open(
         Format::RruleValue,

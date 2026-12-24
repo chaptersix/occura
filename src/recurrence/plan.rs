@@ -1,6 +1,9 @@
 //! The compiled plan of the public API. It holds a [`query::Plan`], which
-//! evaluates the queries, and passes each call on.
-use super::{query, Error, Instant, Limits, Next, Page, Policy, Schedule, Zone};
+//! evaluates the queries, and passes each call on. Query boundaries are
+//! rounded to whole seconds here, so the evaluator sees only those.
+use super::{
+    query, Error, Instant, IntoQueryTime, Limits, Next, Page, Policy, Reason, Schedule, Zone,
+};
 use core::{fmt, ops::Range};
 
 /// Immutable validated query state. Explicit additions and exceptions are
@@ -18,13 +21,14 @@ use core::{fmt, ops::Range};
 /// behind the pointer of your choice, such as `Arc`.
 ///
 /// ```
-/// use occura::recurrence::{Error, Plan, Schedule};
+/// use occura::recurrence::{Error, Instant, Limits, Plan, Schedule};
 ///
 /// fn load(text: &str) -> Result<Plan, Error> {
 ///     Schedule::parse(text)?.compile()
 /// }
 /// let plan = load("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
-/// assert!(plan.contains(occura::recurrence::Instant::utc(2025, 1, 2, 9, 0, 0)?)?);
+/// let morning = Instant::utc(2025, 1, 2, 9, 0, 0)?;
+/// assert!(plan.matches(morning, Limits::default().work)?);
 /// # Ok::<(), Error>(())
 /// ```
 #[derive(Clone)]
@@ -105,11 +109,13 @@ impl Plan {
     pub fn snapshot(&self) -> Option<&str> {
         self.0.zone.as_ref().map(Zone::version)
     }
-    pub fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
-        self.0.next(after, work)
+    /// The first occurrence strictly after the boundary.
+    pub fn next(&self, after: impl IntoQueryTime, work: usize) -> Result<Next, Error> {
+        self.after(after.into_query_time()?.floor, work)
     }
-    pub(crate) fn successor(&self, lo: i64, work: usize) -> Result<Next, Error> {
-        self.0.successor(lo, work)
+    /// The first occurrence at or after the boundary.
+    pub fn next_at_or_after(&self, t: impl IntoQueryTime, work: usize) -> Result<Next, Error> {
+        self.from(t.into_query_time()?.ceil(), work)
     }
     pub(super) fn first_in_window(
         &self,
@@ -118,11 +124,30 @@ impl Plan {
     ) -> Result<Option<Instant>, Error> {
         self.0.first_in_window(window, work)
     }
-    pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
-        self.0.matches(t, work)
+    /// Whether the plan has an occurrence at exactly this time. A fractional
+    /// second never matches, because occurrences are whole seconds.
+    pub fn matches(&self, t: impl IntoQueryTime, work: usize) -> Result<bool, Error> {
+        let t = t.into_query_time()?;
+        if t.subsec_nanos() != 0 {
+            return Ok(false);
+        }
+        self.at(t.floor, work)
     }
-    pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
-        self.0.between(window, limits)
+    /// The first page of a half-open window.
+    pub fn between<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        limits: Limits,
+    ) -> Result<Page, Error> {
+        let start = window.start.into_query_time()?;
+        let end = window.end.into_query_time()?;
+        // Rounding up can hide a reversed window within one second.
+        if start > end {
+            return Err(Error::Invalid(Reason::RangeOrPageSize));
+        }
+        // The end may round up to the second after the last instant.
+        let window = Instant(start.ceil())..Instant(end.ceil());
+        self.page(window, limits)
     }
     /// Continue a window strictly after `last`, the cursor from [`Page::more`].
     /// Use the same window and a plan with the same [`Plan::snapshot`].
@@ -134,15 +159,37 @@ impl Plan {
     /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
     /// in elapsed time. Otherwise prefer large pages, with a work limit that
     /// covers the history before the last page.
-    pub fn resume(
+    pub fn resume<T: IntoQueryTime>(
         &self,
-        window: Range<Instant>,
+        window: Range<T>,
         last: Instant,
         limits: Limits,
     ) -> Result<Page, Error> {
-        self.0.resume(window, last, limits)
+        let start = window.start.into_query_time()?;
+        let end = window.end.into_query_time()?;
+        // `last` is a whole second, so it is inside the rounded window
+        // exactly if it is inside the given one.
+        let window = Instant(start.ceil())..Instant(end.ceil());
+        self.rest(window, last, limits)
     }
-    pub(crate) fn page(&self, lo: i64, hi: i64, limits: Limits) -> Result<Page, Error> {
-        self.0.page(lo, hi, limits)
+}
+
+// The public methods take any boundary, so the crate that calls them compiles
+// them. These do not, which keeps the evaluator compiled and optimized here.
+impl Plan {
+    fn after(&self, t: Instant, work: usize) -> Result<Next, Error> {
+        self.0.next(t, work)
+    }
+    fn from(&self, second: i64, work: usize) -> Result<Next, Error> {
+        self.0.successor(second, work)
+    }
+    fn at(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        self.0.matches(t, work)
+    }
+    fn page(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
+        self.0.between(window, limits)
+    }
+    fn rest(&self, window: Range<Instant>, last: Instant, limits: Limits) -> Result<Page, Error> {
+        self.0.resume(window, last, limits)
     }
 }
