@@ -164,7 +164,7 @@ fn plan(row: &Row, dates: bool) -> Plan {
     }
     let schedule = Schedule::parse(&text).unwrap();
     match row.zone {
-        UTC => schedule.compile(),
+        UTC => schedule.plan(),
         TABLE => {
             // The same two changes as New York in 2024.
             let change = |at: &str, offset| Transition {
@@ -176,12 +176,12 @@ fn plan(row: &Row, dates: bool) -> Plan {
                 change("20241103T060000Z", -18_000),
             ];
             let zone = Zone::new(TABLE, "1", -18_000, &changes).unwrap();
-            schedule.compile_in(zone, row.policy)
+            schedule.plan_in(zone, row.policy)
         }
         #[cfg(feature = "iana")]
         zone => {
             let zone = crate::recurrence::IanaZone::load(zone).unwrap().as_zone();
-            schedule.compile_in(zone, row.policy)
+            schedule.plan_in(zone, row.policy)
         }
         #[cfg(not(feature = "iana"))]
         _ => unreachable!(),
@@ -193,7 +193,7 @@ fn plan(row: &Row, dates: bool) -> Plan {
 #[derive(Default)]
 struct Marks(Vec<(i64, i64, i64)>);
 impl Reached for Marks {
-    fn reached(&mut self, period: i64, used: i64, start: i64, _: &Retained) {
+    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, _: &Retained<S>) {
         self.0.push((period, used, start));
     }
 }
