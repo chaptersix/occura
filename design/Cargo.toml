@@ -137,6 +137,10 @@ path = "series_table.rs"
 name = "ical_outside"
 path = "ical_outside.rs"
 
+[[test]]
+name = "ical"
+path = "ical.rs"
+
 # zone_data compiles engine sources that carry the Kani and Verus conditions,
 # and the condition of the reader, which it leaves off.
 [lints.rust]

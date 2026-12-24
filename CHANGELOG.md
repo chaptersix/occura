@@ -75,17 +75,23 @@ which a query returns `BudgetExceeded`.
   lifetime parameter. A plan owns its schedule and zone, is `Send` and
   `Sync`, and can outlive the values it was compiled from. Compilation copies
   the schedule or expression. Results and work are unchanged (#17).
-- `Zone`, `Context` and `CronPlan` are `Clone` but no longer `Copy`. Cloning a
-  `Zone::new` zone copies its transitions. `Plan` is now `Clone` (#17).
+- `Zone`, `Context` and `CronPlan` are `Clone` but no longer `Copy`. Clones of a
+  `Zone::new` zone share its transitions, except on a target without atomic
+  pointers, where each has a copy. `Plan` is now `Clone` (#17).
 - `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
   `Preview::zone` is removed: a preview does not hold its zone (#17).
 
 - `RecurrenceSet` has no lifetime parameter. `include` and `exclude` take a
   member by value instead of a `&dyn Occurrences`, and the set owns it, so a
   set can be returned, stored and moved to another thread. Members must be
-  `Send + Sync + 'static`. Clone a plan to use it in two sets. `Box<T>`
-  implements `Occurrences` where `T` does. Results and work are unchanged
+  `Send + Sync + 'static`. To use a plan in two sets, clone it or share it in an
+  `Arc`. `Box<T>` and, on targets with atomic pointers, `Arc<T>` implement
+  `Occurrences` where `T` does. Results and work are unchanged
   (#33).
+  With `Occurrences` in scope, `plan.next(t, work)` and
+  `plan.matches(t, work)` on an `Arc<Plan>` or a `Box<Plan>` are the methods
+  of the trait and accept only an `Instant`. For any other boundary write
+  `(*plan).next(t, work)` and `(*plan).matches(t, work)` (#17).
 - Each query of a `Plan` has one name. `next`, `matches`, `between` and
   `resume` accept any `IntoQueryTime`, so also fractional boundaries, and
   `next_at_or_after` takes a work budget. Calls of the first four with an

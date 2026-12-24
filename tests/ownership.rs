@@ -131,33 +131,12 @@ fn plans_live_in_a_cache_and_move_to_a_thread() {
     assert!(found.join().unwrap());
 }
 
-/// How a caller shares one plan between sets.
-struct Shared(Arc<CronPlan>);
-
-impl Occurrences for Shared {
-    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
-        self.0.next(after, work)
-    }
-    fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
-        self.0.matches(t, work)
-    }
-    fn first_in(
-        &self,
-        window: std::ops::Range<Instant>,
-        work: usize,
-    ) -> Result<Option<Instant>, Error> {
-        self.0.first_in(window, work)
-    }
-}
-
 #[test]
 fn members_are_sets_shared_plans_and_boxes() {
     // The second of each month at 09:00, shared by both sets.
     let second = Arc::new(cron("0 9 2 * *").unwrap());
     let boxed: Box<dyn Occurrences + Send + Sync> = Box::new(cron("0 9 * * *").unwrap());
-    let inner = RecurrenceSet::new()
-        .include(boxed)
-        .exclude(Shared(second.clone()));
+    let inner = RecurrenceSet::new().include(boxed).exclude(second.clone());
     let window = at("20251101T000000Z")..at("20251105T000000Z");
     let page = inner.between(window.clone(), Limits::default()).unwrap();
     let expected = ["20251101T130000Z", "20251103T140000Z", "20251104T140000Z"];
@@ -165,7 +144,7 @@ fn members_are_sets_shared_plans_and_boxes() {
     // Adds the second back at 14:00 UTC and takes the third out.
     let outer = RecurrenceSet::new()
         .include(inner)
-        .include(Shared(second))
+        .include(second)
         .exclude(cron("0 9 3 * *").unwrap());
     let found = thread::spawn(move || {
         let page = outer.between(window, Limits::default()).unwrap();
@@ -174,6 +153,53 @@ fn members_are_sets_shared_plans_and_boxes() {
     });
     let expected = ["20251101T130000Z", "20251102T140000Z", "20251104T140000Z"];
     assert_eq!(found.join().unwrap(), expected.map(at));
+}
+
+#[test]
+fn two_sets_share_one_rule_plan() {
+    let rule = "DTSTART;TZID=America/New_York:20251031T090000\nRRULE:FREQ=DAILY;COUNT=4";
+    let plan = Arc::new(zoned_rule(rule).unwrap());
+    let with = RecurrenceSet::new().include(plan.clone());
+    let without = RecurrenceSet::new()
+        .include(cron("0 9 * * *").unwrap())
+        .exclude(plan.clone());
+    // Both sets and this function hold the one plan.
+    assert_eq!(Arc::strong_count(&plan), 3);
+    let window = at("20251031T000000Z")..at("20251105T000000Z");
+    let page = with.between(window.clone(), Limits::default()).unwrap();
+    let four = [
+        "20251031T130000Z",
+        "20251101T130000Z",
+        "20251102T140000Z",
+        "20251103T140000Z",
+    ];
+    assert_eq!(page.items, four.map(at));
+    let page = without.between(window, Limits::default()).unwrap();
+    assert_eq!(page.items, [at("20251104T140000Z")]);
+}
+
+#[test]
+fn a_cloned_table_zone_answers_as_the_original() {
+    let zone = new_york();
+    let copy = zone.clone();
+    let rule = "DTSTART;TZID=America/New_York:20251031T090000\nRRULE:FREQ=DAILY";
+    let schedule = Schedule::parse(rule).unwrap();
+    let window = at("20251101T000000Z")..at("20251104T000000Z");
+    let expected = ["20251101T130000Z", "20251102T140000Z", "20251103T140000Z"].map(at);
+    let check = |zone: Zone| {
+        assert_eq!(
+            (zone.name(), zone.version()),
+            ("America/New_York", "local-1")
+        );
+        let gap = zone.preview("20250309T023000".parse().unwrap()).unwrap();
+        assert!(matches!(gap.mapping(), LocalMapping::Gap(_)));
+        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let page = plan.between(window.clone(), Limits::default()).unwrap();
+        assert_eq!(page.items, expected);
+    };
+    // The copy outlives the original.
+    check(zone);
+    check(copy);
 }
 
 #[test]
@@ -187,6 +213,21 @@ fn a_box_answers_as_its_plan() {
     assert_eq!(Occurrences::next(&boxed, t, 0), plan.next(t, 0));
     assert_eq!(
         Occurrences::next(&boxed, t, 100),
+        Ok(Next::At(at("20251102T140000Z")))
+    );
+}
+
+#[test]
+fn an_arc_answers_as_its_plan() {
+    let plan = cron("0 9 * * *").unwrap();
+    let shared: Arc<dyn Occurrences> = Arc::new(plan.clone());
+    let (t, day) = (at("20251101T130000Z"), at("20251102T000000Z"));
+    assert_eq!(Occurrences::matches(&shared, t, 100), Ok(true));
+    assert_eq!(Occurrences::matches(&shared, day, 100), Ok(false));
+    assert_eq!(Occurrences::first_in(&shared, t..day, 100), Ok(Some(t)));
+    assert_eq!(Occurrences::next(&shared, t, 0), plan.next(t, 0));
+    assert_eq!(
+        Occurrences::next(&shared, t, 100),
         Ok(Next::At(at("20251102T140000Z")))
     );
 }
