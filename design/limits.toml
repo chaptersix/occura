@@ -560,7 +560,7 @@ id = "zone-spacing"
 doc = "docs/engine.md"
 phrase = "48 hours between changes"
 constant = [
-    "src/recurrence/zone.rs::< 2 * DAY",
+    "src/recurrence/zone.rs::>= 2 * DAY",
 ]
 
 [[limit.entry]]

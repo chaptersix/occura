@@ -25,8 +25,13 @@ fn numeric_loop() {
         &[
             ("positive_scan.loop_invariant_base.", "SUCCESS"),
             ("positive_scan.loop_invariant_step.", "SUCCESS"),
-            ("assertion failed: raw.len() - i < before", "SUCCESS"),
+            ("acc >= 0 && acc as u64 == value", "SUCCESS"),
+            ("b == BYTE.load(Relaxed)", "SUCCESS"),
+            ("rejected || SEEN.remaining.load(Relaxed) == 0", "SUCCESS"),
+            ("!rejected && u64::from(n) == value", "SUCCESS"),
+            ("rejected || value == 0", "SUCCESS"),
             ("full input budget", "SATISFIED"),
+            ("rejected byte", "SATISFIED"),
         ],
     );
 }
@@ -57,38 +62,35 @@ fn validated_offsets() {
         "loop-contracts",
         "validated_offsets",
         &[
-            ("branch == SIZE", "SUCCESS"),
-            ("branch == IDENTITY", "SUCCESS"),
-            ("validate.loop_invariant_base.1", "SUCCESS"),
-            ("validate.loop_invariant_step.1", "SUCCESS"),
-            ("validate.loop_invariant_base.2", "SUCCESS"),
-            ("validate.loop_invariant_step.2", "SUCCESS"),
+            ("offset_range.loop_invariant_base.1", "SUCCESS"),
+            ("offset_range.loop_invariant_step.1", "SUCCESS"),
+            ("first_close.loop_invariant_base.1", "SUCCESS"),
+            ("first_close.loop_invariant_step.1", "SUCCESS"),
             ("assertion failed: seen == changes.len()", "SUCCESS"),
-            ("assertion failed: min == attained(low)", "SUCCESS"),
-            ("assertion failed: max == attained(high)", "SUCCESS"),
+            (
+                "assertion failed: min <= i64::from(initial) && i64::from(initial) <= max",
+                "SUCCESS",
+            ),
             (
                 "assertion failed: min <= sample && sample <= max",
                 "SUCCESS",
             ),
-            ("assertion failed: bad_offset", "SUCCESS"),
-            ("assertion failed: probe >= w || spaced", "SUCCESS"),
-            ("assertion failed: unordered", "SUCCESS"),
+            ("assertion failed: bounds == (min, max)", "SUCCESS"),
+            ("assertion failed: -86400 < min && max < 86400", "SUCCESS"),
+            ("assertion failed: pairs == changes.len()", "SUCCESS"),
+            ("assertion failed: delta <= 0", "SUCCESS"),
             ("assertion failed: 0 < delta && delta < 172800", "SUCCESS"),
+            (
+                "assertion failed: changes[pairs - 1].at.0 == first",
+                "SUCCESS",
+            ),
+            ("assertion failed: spaced", "SUCCESS"),
+            ("assertion failed: earlier", "SUCCESS"),
             ("last entry is minimum", "SATISFIED"),
             ("last entry is maximum", "SATISFIED"),
             ("invalid final offset", "SATISFIED"),
             ("duplicate transition", "SATISFIED"),
             ("one second short", "SATISFIED"),
-            (
-                "assertion failed: min <= offset && offset <= max",
-                "SUCCESS",
-            ),
-            (
-                "assertion failed: min <= initial as i64 && initial as i64 <= max",
-                "SUCCESS",
-            ),
-            ("assertion failed: -86400 < min && max < 86400", "SUCCESS"),
-            ("assertion failed: spaced", "SUCCESS"),
             ("accepted empty table", "SATISFIED"),
             ("accepted last pair", "SATISFIED"),
             ("full constructor input", "SATISFIED"),
@@ -102,16 +104,28 @@ fn validated_offsets() {
                 r#"result.unwrap_err() == Error::Unsupported(Reason::ZoneOffset)"#,
                 "SUCCESS",
             ),
-            (
-                r#"result.unwrap_err() == Error::Invalid(Reason::TransitionOrder)"#,
-                "SUCCESS",
-            ),
-            (
-                r#"result.unwrap_err() == Error::Unsupported(Reason::TransitionSpacing)"#,
-                "SUCCESS",
-            ),
-            ("min == LOW.load(Relaxed)", "SUCCESS"),
-            ("max == HIGH.load(Relaxed)", "SUCCESS"),
+        ],
+    );
+}
+
+/// The functions that the stubs of validated_offsets replace.
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn validation_steps() {
+    check(
+        "occura_loop",
+        "loop-contracts",
+        "widen_domain",
+        &[("widen(range, offset) == widened", "SUCCESS")],
+    );
+    check(
+        "occura_loop",
+        "loop-contracts",
+        "apart_domain",
+        &[
+            ("apart(first, second) == two_days", "SUCCESS"),
+            ("equal", "SATISFIED"),
+            ("two days", "SATISFIED"),
         ],
     );
 }
@@ -525,8 +539,8 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
         .args(["kani"])
-        .args(if harness == "rank_search" {
-            &["-Z", "loop-contracts"][..]
+        .args(if feature == "loop-contracts" {
+            &["-Z", "stubbing"][..]
         } else {
             &[][..]
         })
@@ -1333,13 +1347,13 @@ fn position_membership() {
 fn rank_search() {
     check(
         "occura_rank",
-        "stubbing",
+        "loop-contracts",
         "rank_search",
         &[
             ("found == present", "SUCCESS"),
             ("contains.loop_invariant_base.", "SUCCESS"),
             ("contains.loop_invariant_step.", "SUCCESS"),
-            ("hi - lo <= before / 2", "SUCCESS"),
+            ("probes <= 25", "SUCCESS"),
             ("i < self.size", "SUCCESS"),
             ("last annual slot", "SATISFIED"),
             ("internal gap", "SATISFIED"),
