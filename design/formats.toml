@@ -43,13 +43,13 @@ source = [
   "src/recurrence/work_tests.rs",
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
-model = ["design/enumeration.rs", "design/projection.rs"]
-tests = ["reference", "properties", "cursor"]
+model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs"]
+tests = ["reference", "properties", "cursor", "durations"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
 fuzz = ["parse", "model", "cursor"]
 bench = ["next_", "count_"]
-proofs = ["RuleDecoder", "RankedWindow", "Collector"]
+proofs = ["RuleDecoder", "RankedWindow", "Collector", "Spans"]
 testing = "Local commands"
 verification = "From candidate periods to query results"
 performance = "Counted uniform periods"

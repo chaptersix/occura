@@ -41,6 +41,7 @@ included.
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
+| `mise run compare-ends` | [The comparison of the overlap model](#event-ends-and-overlap) with libical, ical4j and recurring-ical-events. Needs a C compiler. Not part of `verify` |
 | `mise run kani` | [Every Kani harness](verification.md#running-the-kani-harnesses), on Linux x64. Hours of work, so a nightly workflow runs it in shards. Not part of `verify` |
 | `mise run kani-unproved` | The Kani harnesses that are not proved, and whether their issues are open. Needs `GH_TOKEN`. Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
@@ -144,6 +145,52 @@ first UTC day against domain enumeration, including duplicates, padded
 digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
+
+### Event ends and overlap
+
+The engine does not have [event ends](rfc5545.md#event-ends-and-durations) or
+[the overlap query](engine.md#occurrences-that-overlap-a-window) yet. Their
+independent model came first.
+[duration_reference.rs](../design/duration_reference.rs) was written from those
+two sections alone. It reads a fragment, computes each end and answers a window
+query in two ways: by a filter over every occurrence since DTSTART, and by the
+search that the profile describes. Offsets come from
+[the TZif decoder](#zone-data).
+
+[duration_cases.rs](../design/duration_cases.rs) is a table of hand-derived cases
+with the reasoning for each: every example of the profile, gaps and overlaps
+from half an hour to 40 hours under every policy, each basis, reading faults and
+their order, limits, cursors, sets and error policies.
+[durations.rs](../design/durations.rs) runs it through the model and checks
+properties: the two ways agree, pages of any size join to the same items or the same
+fault, adjacent windows join, an empty window has nothing, each end reads the
+wanted label, DTEND equals DURATION where the profile says so, and a set merges by
+start. It also compares 100,000 ends around real changes with jiff's calendar
+arithmetic.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test durations
+mise run compare-ends
+```
+
+The second command compares cases and windows with libical, ical4j and
+recurring-ical-events, which share no recurrence or time zone library. It pins
+every answer that differs. [Its README](../design/comparisons/ends/README.md)
+ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
+what is not compared.
+
+To compare the evaluator, run each `Case` and `READING` row through Occura, then
+the output of `generated` and `neighbours` as text, and compare with
+`Source::query` and `Source::end_of`. `Plan::from_starts` takes the starts of the
+cron and Temporal models. Where the profile leaves the outcome open the model
+answers `Answer::Open`. Skip those and count them. Two are left, both about a set
+with a member that an error policy fails: asking it for the end of one start, and
+excluding it from another set. For `Answer::FailsWithOneOf` accept any of the
+faults. `Search` holds what the bound on work needs.
+
+Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
+other faults that are older than these two properties, rules in elapsed time,
+and the default policy of Vixie cron, whose starts are given.
 
 ## CI
 
