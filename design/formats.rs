@@ -631,8 +631,9 @@ fn one_result(repo: &Repo) -> Vec<String> {
             out.push(format!("{dir}/ci.yml: {name} hides a failure"));
         }
     }
+    let always = "if: always() && needs.covered.outputs.found != 'true'";
     let verdict = "all(.[]; .result == \"success\")";
-    if !last.iter().any(|l| l == "if: always()") || !last.iter().any(|l| l.contains(verdict)) {
+    if !last.iter().any(|l| l == always) || !last.iter().any(|l| l.contains(verdict)) {
         out.push(format!(
             "{dir}/ci.yml: the job ci does not check every result"
         ));
@@ -1035,7 +1036,11 @@ fn each_requirement_is_enforced() {
 
     // The one required result.
     case(
-        &[(ci, "needs: [linux, python]", "needs: [linux]")],
+        &[(
+            ci,
+            "needs: [covered, linux, python]",
+            "needs: [covered, linux]",
+        )],
         &[".github/workflows/ci.yml: the job ci does not need python"],
     );
     case(

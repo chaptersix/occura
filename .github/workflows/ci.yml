@@ -11,8 +11,36 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
+  # Whether a run for a pull request already tests this commit. Any doubt means
+  # no, and then this run tests it.
+  covered:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - id: find
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
+          REPO: repos/${{ github.repository }}
+        run: |
+          count() { gh api -X GET "$@" || echo 0; }
+          open=$(count "$REPO/pulls" -f state=open -f head="$HEAD" --jq length)
+          [ "$open" -gt 0 ] || exit 0
+          for _ in 1 2 3 4 5 6; do
+            runs=$(count "$REPO/actions/workflows/ci.yml/runs" -f event=pull_request -f head_sha="$GITHUB_SHA" --jq .total_count)
+            if [ "$runs" -gt 0 ]; then echo found=true >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 5
+          done
   linux:
     name: ${{ matrix.task }}
+    needs: covered
+    if: needs.covered.outputs.found != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -47,6 +75,8 @@ jobs:
           path: fuzz/artifacts/
   python:
     name: python (${{ matrix.os }})
+    needs: covered
+    if: needs.covered.outputs.found != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -72,8 +102,9 @@ jobs:
   # The one result to require. It fails unless every job above succeeded, so
   # also if one was skipped or cancelled.
   ci:
-    if: always()
-    needs: [linux, python]
+    name: ci${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && ' (branch)' || '' }}
+    if: always() && needs.covered.outputs.found != 'true'
+    needs: [covered, linux, python]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

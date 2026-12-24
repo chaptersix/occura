@@ -159,6 +159,12 @@ succeeded, also if one was cancelled or skipped. A new commit cancels the run
 of the one before it on the same branch or pull request. Runs on `main` are
 never cancelled.
 
+A commit pushed to an open pull request starts two runs. The one for the push
+tests the branch alone, and the other tests its merge with `main`. The first
+stops if it finds the second. If it finds none, for example because of a merge
+conflict, or cannot tell, it runs everything. The result of a run for a branch
+is named `ci (branch)`, so that it cannot stand for the required `ci`.
+
 ### Fresh seeds
 
 The cron and Temporal properties draw from a fixed seed, so `check` and
