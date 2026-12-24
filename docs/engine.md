@@ -339,8 +339,9 @@ occurrence intersects a window that contains its start. That agrees with
 length intersects anything, which would lose every plan that has no length.
 
 An empty window, a = b, intersects nothing. Ask about a whole second t with the
-window from t to t + 1 second. As in `between`, both bounds are supported
-instants, so no window contains the last supported second.
+window from t to t + 1 second. As in `between`, a whole-second
+bound is a supported instant, so a window contains the last supported second only
+when its end is a fractional time inside that second.
 
 A fractional bound is not rounded the way `between` rounds it. The test for whole
 seconds s and e is s < ceil(b) and (e > floor(a) or s ≥ ceil(a)), after
@@ -352,8 +353,9 @@ progress at 09:59:59.5.
 A page holds pairs of start and end in ascending order of start, at most one for
 each start. Ends can be out of order. `Limits` has its present meaning and
 bounds: 1 through 65,536 items. A window with a > b or a page of zero items is
-`Invalid`, and more items than the bound is `InputLimit`. These arguments and the
-cursor are checked first. An empty window then returns an empty page and costs
+`Invalid(Reason::RangeOrPageSize)`, and more items than the bound is
+`InputLimit`. As today, the cursor is checked first, then the window and a page of
+zero, then the item bound. An empty window then returns an empty page and costs
 nothing.
 
 `Page.more` is the start of the last item when a further occurrence intersects
@@ -361,7 +363,8 @@ the window. To resume, give the same window and that start. The next page
 continues strictly after it, so pages joined together equal one larger page,
 even when many occurrences are in progress at a and their starts lie before the
 window. A cursor at or after b is `Invalid(Reason::Cursor)`. An earlier one is
-accepted, also before a.
+accepted, also before a. That differs from `resume`, which refuses a cursor before
+the window: here an item can start there.
 
 An item whose end is outside the supported years fails the page with
 `OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
@@ -402,20 +405,23 @@ where step 1 begins, costs to reach its (n + 1 + r)th start or b, plus n + 1 + r
 Here r is the number of starts tested and rejected. All of them lie within 2V of
 the lower bound, so r does not grow with the length, and r = 0 when V = 0. For a
 nominal length on a frequent rule r can still be large: up to 7,200 for a rule of
-every second in New York. A long length on such a rule otherwise fills pages with
-occurrences that are in progress. The query never exceeds `work` for any length.
-If `work` runs out the call returns BudgetExceeded without a partial answer.
+every second in New York. The bound of 2V is largest for zones that crossed the
+date line. In Pacific/Apia V is 25 hours 30 minutes and 2V is 183,600 seconds. A
+long length on such a rule otherwise fills pages with occurrences that are in
+progress. The query never exceeds `work` for any length. If `work` runs out the
+call returns BudgetExceeded without a partial answer.
 
-A `RecurrenceSet` and a Temporal plan keep the second promise only, as for
-starts. A set searches each included member from that member's own lower bound,
-merges by start, takes the latest end, and tests exclusions by start. Each member
-query is one unit.
+A `RecurrenceSet` and a Temporal plan keep the second promise only, as for starts.
+Cron plans count in their own unit, as for starts. A set searches each included
+member from that member's own lower bound, merges by start, takes the latest end,
+and tests exclusions by start. Each member query is one unit.
 
 Under an error policy a missing or repeated start label fails the query exactly
-when it would fail an unbounded search for starts from where step 1 begins to the
-last start that step 2 tests, lookahead included, or to b if the search gets
-there. The [relevance rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
-this does not depend on the implementation. An end never raises one.
+when it would fail a `between` query for starts, with no item limit, over the
+instants from where step 1 begins up to and including the last start that step 2
+tests, the lookahead counted, or up to b if the search gets there. The [relevance
+rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
+this does not depend on the implementation. A computed end never raises one.
 
 ### Window examples
 
