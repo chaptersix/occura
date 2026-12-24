@@ -1,0 +1,24 @@
+[package]
+name = "occura-wasm"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "The host API as a WebAssembly module without imports"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+occura-host = { path = "../../host" }
+
+[lints.rust]
+missing_docs = "warn"
+
+# A panic becomes a trap. The module has nothing to unwind into.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

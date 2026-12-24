@@ -40,6 +40,9 @@ which a query returns `BudgetExceeded`.
   of `Unsupported`, and so is a descending Quartz year range with an end
   outside 1970-2199. `2-L-2`, `?#` and weekday `W#0` are `Unsupported`
   instead of `Invalid`. No accepted input changes (#29).
+- EventBridge cron reports a year outside 1970-2199 with
+  `Reason::CronYearRange`, as Quartz does, instead of `Reason::CronValueRange`.
+  It is still `Invalid` (#58).
 - A Temporal page holds heap in proportion to the page, not to the page
   times the number of intervals or calendars. Results and work charges are
   unchanged.
@@ -70,6 +73,13 @@ which a query returns `BudgetExceeded`.
   `Zone::new` zone copies its transitions. `Plan` is now `Clone` (#17).
 - `Context::zone` returns `&Zone`, `Zone::preview` takes `&self` and
   `Preview::zone` is removed: a preview does not hold its zone (#17).
+
+- `RecurrenceSet` has no lifetime parameter. `include` and `exclude` take a
+  member by value instead of a `&dyn Occurrences`, and the set owns it, so a
+  set can be returned, stored and moved to another thread. Members must be
+  `Send + Sync + 'static`. Clone a plan to use it in two sets. `Box<T>`
+  implements `Occurrences` where `T` does. Results and work are unchanged
+  (#33).
 
 ### Added
 
