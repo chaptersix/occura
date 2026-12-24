@@ -771,7 +771,7 @@ const GROUPS: &[Case] = cases! {
     // Rows and their UID.
     "rows-in-the-order-of-their-first-component", IANA, [], ["key(c) = (the object of c, the type of c, the UID of c)", "A stream without a fault of its own", "| RECURRENCE-ID | yes | yes | yes |"]
         => Rows(&[event(4, W1, MOVED), event(11, W2, Items(&[("20250205T110000Z", "20250122T010000Z", "20250122T023000Z")]))]),
-        "The four components are the override of w1, the master of w2, its override and the master of w1. Row w1 begins with its override on line 4. In w2 the key February 5 20:00 in Tokyo is 11:00Z, the one instance, and moves to January 22.", "";
+        "The four components are the override of w1, the master of w2, its override and the master of w1. Row w1 begins with its override on line 4. In w2 the key February 5 11:00Z is the one instance, and moves to January 22 01:00Z.", "";
     "one-uid-in-two-objects", IANA, [25], ["A component **has a RECURRENCE-ID** if", "key(c) = (the object of c, the type of c, the UID of c)"]
         => Rows(&[event(4, W1, WEEKS), event(14, W1, ALONE).of(2)]),
         "The master is in the first object and the override in the second. The object is part of the key, so the master keeps January 21, and the override stands alone.", "One series, with January 21 moved.";
@@ -1068,6 +1068,9 @@ const ZONES: &[Case] = cases! {
     "cancelled-master-in-an-unknown-zone", IANA, [], ["**The master**, unless it is undated"]
         => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
         "A cancelled master is compiled like any other, and only an undated one is not. Its faults are reported.", "";
+    "zoned-override-of-a-utc-master", IANA, [], ["**Which zone a row uses.**"]
+        => Rows(&[event(4, W1, fails(BASES, 10, BEGIN))]),
+        "The master is in UTC and the key in Tokyo. The key names the instant of the master, January 14 08:30Z, but only a zoned master takes values of a second basis. The first key is the first value compared, a fault of the override on line 10.", "";
 
     // A row without a master.
     "key-names-the-zone-before-a-start", IANA, [], ["The first override, in order, whose RECURRENCE-ID has a TZID", "**Which zone a row uses.**"]

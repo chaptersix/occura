@@ -187,7 +187,7 @@ range-twice.ics 495 fbcb4cb2e2ac2760
 rdate-before-the-value-of-the-key.ics 453 d305593e43191a1c
 repeated-status-before-a-bad-rule.ics 299 df14e6b1ccfeafd7
 resolver-with-another-error.ics 342 0cfcf4dcbb8445d3
-rows-in-the-order-of-their-first-component.ics 768 752401eef64deba2
+rows-in-the-order-of-their-first-component.ics 723 65b6f01e5eb7d578
 second-61.ics 455 1a6e6e88e1007929
 second-key-before-the-label.ics 412 ed17854659c0d224
 second-key-in-an-unknown-zone.ics 303 4f7561f82145d3f7
@@ -288,3 +288,4 @@ zone-names-in-two-cases.ics 256 f228a901838eb843
 zone-of-another-name.ics 500 684945e549c3b569
 zone-that-nobody-knows.ics 350 94ff4e04de6b3692
 zone-with-a-slash.ics 234 9945a969923cae1b
+zoned-override-of-a-utc-master.ics 390 66c8c41e22a7bb88
