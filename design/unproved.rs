@@ -58,13 +58,7 @@ const fn entry(
     }
 }
 
-const WRONG_ERROR: Option<&str> =
-    Some("it expects Error::Invalid for an unsynchronized start, not Error::Unsynchronized");
-
 pub const UNPROVED: &[Unproved] = &[
-    entry("compile_minute", 76, Cause::Memory, WRONG_ERROR),
-    entry("compile_filtered", 76, Cause::Memory, WRONG_ERROR),
-    entry("civil_compile", 76, Cause::Memory, None),
     entry(
         "page_filtered",
         77,

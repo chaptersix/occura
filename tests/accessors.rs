@@ -364,12 +364,14 @@ fn schedule_fields() {
 fn equal_schedules() {
     let a = schedule(
         "DTSTART:20250106T090000Z\r\nRRULE:FREQ=DAILY\r\n\
-         RDATE:20250201T000000Z,20250301T000000Z\r\n",
+         RDATE:20250201T000000Z,20250301T000000Z\r\n\
+         EXDATE:20250107T090000Z,20250108T090000Z\r\n",
     );
     let b = schedule(
         "rdate;value=date-time:20250301T000000Z\n\
          rrule:interval=1;freq=daily\n\
          RDATE:20250201T000000z,20250301T000000Z\n\
+         EXDATE:20250108T090000Z,20250107T090000Z,20250108T090000Z\n\
          DTSTART:20250106T090000Z",
     );
     assert_ne!(a.source(), b.source());

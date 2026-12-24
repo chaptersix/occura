@@ -1021,7 +1021,7 @@ fn civil_compile() {
         "stubbing",
         "civil_compile",
         &[
-            ("plan.schedule", "SUCCESS"),
+            ("same(&schedule, &plan.schedule)", "SUCCESS"),
             ("same_snapshot(plan.zone.as_ref().unwrap())", "SUCCESS"),
             ("policy == plan.policy", "SUCCESS"),
             ("extra == plan.extra", "SUCCESS"),
@@ -1052,9 +1052,9 @@ fn check_compile_filtered(harness: &str) {
         &[
             ("assertion failed: rejected", "SUCCESS"),
             ("assertion failed: valid", "SUCCESS"),
-            ("checked == s", "SUCCESS"),
+            ("same(&checked, &s)", "SUCCESS"),
             ("unsynchronized start", "SATISFIED"),
-            ("plan.schedule", "SUCCESS"),
+            ("same(&schedule, &plan.schedule)", "SUCCESS"),
             ("zone.is_none() && plan.zone.is_none()", "SUCCESS"),
             ("policy == plan.policy", "SUCCESS"),
             ("extra == plan.extra", "SUCCESS"),

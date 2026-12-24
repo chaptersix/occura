@@ -1533,20 +1533,15 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered 
 cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
 ```
 
-`compile_filtered` and `compile_minute` are not currently proved on the nightly
-runner ([#76](https://github.com/chaptersix/occura/issues/76)). `page_filtered` is
-not currently proved on the nightly runner
-([#77](https://github.com/chaptersix/occura/issues/77)). No passing run of the
-three is on record. They run out of memory, and more memory would not be enough.
-The two compile harnesses expect `Error::Invalid` for a DTSTART that does not
-match the rule, where the [profile](rfc5545.md) requires `Error::Unsynchronized`.
-With the date sort stubbed they finish and fail that assertion. The unwinding
-bound of `page_filtered` is too low for `memcmp`. What follows says what the
-three are written to check, not what is established.
+`page_filtered` is not currently proved on the nightly runner
+([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
+record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
 
 The checks share a structured schedule and a reference plan.
-`compile_filtered` and `compile_minute` are to verify that schedule validation
-preserves the valid input and rejects a seed at second one. For valid inputs each
+`compile_filtered` and `compile_minute` verify that schedule validation preserves
+the valid input and rejects a seed at second one with `Error::Unsynchronized`.
+They compare schedules part by part with the dates as written, because `==` sorts
+the dates and Kani unrolls that sort. For valid inputs each
 check compares every field returned by `compile()` against the reference plan.
 `collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
 Period generation, date filtering, candidate iteration and work charging
@@ -1618,13 +1613,6 @@ choices, including an explicit addition at the proposed start.
 cargo test --locked --manifest-path design/Cargo.toml --test kani civil_compile -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product -- --ignored
 ```
-
-`civil_compile` is not currently proved on the nightly runner
-([#76](https://github.com/chaptersix/occura/issues/76)), and no passing run is on
-record. It runs out of memory.
-
-So the compiled plan from which `civil_product` starts is not established by
-Kani.
 
 The [in-crate checks](../src/recurrence/query.rs) share a structured
 floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
