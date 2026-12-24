@@ -1,0 +1,1293 @@
+{
+  "version": 1,
+  "tzdb": "2026f",
+  "cases": [
+    {
+      "name": "fragment-set-operations",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "January 2 collapses, exclusions win, January 4 does not refill the count.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20250102T090000Z,20250105T090000Z\nEXDATE:20250101T090000Z,20250102T090000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1738368000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735894800, 1736067600], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250201T000000Z", "items": ["20250103T090000Z", "20250105T090000Z"], "more": null}
+    },
+    {
+      "name": "fragment-until-is-inclusive",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "UNTIL includes its own instant, and next is strict.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;UNTIL=20250103T090000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735808400, "effort": 100000},
+      "expect": {"status": 0, "value": 1735894800},
+      "utc": {"after": "20250102T090000Z", "value": "20250103T090000Z"}
+    },
+    {
+      "name": "fragment-window-is-half-open",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "The window ends at the last occurrence and omits it.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;UNTIL=20250103T090000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735722000, "end": 1735894800, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735722000, 1735808400], "more": null}},
+      "utc": {"start": "20250101T090000Z", "end": "20250103T090000Z", "items": ["20250101T090000Z", "20250102T090000Z"], "more": null}
+    },
+    {
+      "name": "fragment-folded-crlf",
+      "source": "docs/engine.md#supported-input",
+      "why": "CRLF ends a line and CRLF with a space continues it, so COUNT=2 belongs to the rule.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T090000Z\r\nRRULE:FREQ=DAILY;\r\n COUNT=2\r\n", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1738368000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735722000, 1735808400], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250201T000000Z", "items": ["20250101T090000Z", "20250102T090000Z"], "more": null}
+    },
+    {
+      "name": "value-monthly-31st",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "February and April have no 31st. They neither shift nor use up a count.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1767225600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1738314000, 1743411600, 1748682000], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20260101T000000Z", "items": ["20250131T090000Z", "20250331T090000Z", "20250531T090000Z"], "more": null}
+    },
+    {
+      "name": "value-exhausted-after-count",
+      "source": "docs/host.md#status-codes",
+      "why": "The third and last occurrence is at the cursor. A plan with a rule is exhausted, not known-empty.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1748682000, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "20250531T090000Z"}
+    },
+    {
+      "name": "value-last-friday-next",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example. February 28, 2025 is a Friday.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1738314000, "effort": 100000},
+      "expect": {"status": 0, "value": 1740733200},
+      "utc": {"after": "20250131T090000Z", "value": "20250228T090000Z"}
+    },
+    {
+      "name": "value-last-friday-matches",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "matches", "at": 1740733200, "effort": 100000},
+      "expect": {"status": 0, "value": true},
+      "utc": {"at": "20250228T090000Z"}
+    },
+    {
+      "name": "value-one-second-later-does-not-match",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example, one second after the occurrence. False is an answer with status 0.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "matches", "at": 1740733201, "effort": 100000},
+      "expect": {"status": 0, "value": false},
+      "utc": {"at": "20250228T090001Z"}
+    },
+    {
+      "name": "value-last-friday-window",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example. The window ends at the February occurrence.",
+      "open": {"format": "rrule-value", "text": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=3", "start": "20250131T090000Z", "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1738314000, "end": 1740733200, "max_items": 100, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1738314000], "more": null}},
+      "utc": {"start": "20250131T090000Z", "end": "20250228T090000Z", "items": ["20250131T090000Z"], "more": null}
+    },
+    {
+      "name": "value-week-number-inherits-weekday",
+      "source": "docs/rfc5545.md#which-day-does-a-week-number-select",
+      "why": "Friday of week 20 is May 17, 2024 and May 16, 2025.",
+      "open": {"format": "rrule-value", "text": "FREQ=YEARLY;BYWEEKNO=20", "start": "20240517T090000Z", "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1715936400, "effort": 100000},
+      "expect": {"status": 0, "value": 1747386000},
+      "utc": {"after": "20240517T090000Z", "value": "20250516T090000Z"}
+    },
+    {
+      "name": "fragment-empty-is-known-empty",
+      "source": "docs/host.md#status-codes",
+      "why": "Empty text denotes the empty set.",
+      "open": {"format": "rrule-fragment", "text": "", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "fragment-empty-page-is-ok",
+      "source": "docs/host.md#pages",
+      "why": "A page without items is ok and has no cursor.",
+      "open": {"format": "rrule-fragment", "text": "", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "items": [], "more": null}
+    },
+    {
+      "name": "fragment-all-dates-excluded",
+      "source": "docs/verification.md#explicit-utc-dates-without-a-rule",
+      "why": "The only date is excluded and there is no rule.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T090000Z\nEXDATE:20250101T090000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1704067200, "effort": 100000},
+      "expect": {"status": 1},
+      "utc": {"after": "20240101T000000Z"}
+    },
+    {
+      "name": "fragment-count-zero",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "COUNT must be positive.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY;COUNT=0", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 140},
+      "utc": {}
+    },
+    {
+      "name": "fragment-count-with-until",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "COUNT and UNTIL are mutually exclusive.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY;COUNT=2;UNTIL=20250103T000000Z", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 149},
+      "utc": {}
+    },
+    {
+      "name": "fragment-unknown-property",
+      "source": "docs/engine.md#supported-input",
+      "why": "An unknown property name is unsupported, whatever its value.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nSUMMARY:x", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 122},
+      "utc": {}
+    },
+    {
+      "name": "fragment-unsynchronized",
+      "source": "docs/rfc5545.md#rule-bounds-and-set-operations",
+      "why": "January 1, 2025 is a Wednesday and the rule selects Mondays.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 9},
+      "utc": {}
+    },
+    {
+      "name": "value-leap-second-selector",
+      "source": "docs/rfc5545.md#recur-reader-audit",
+      "why": "BYSECOND=60 is unsupported in a timed schedule.",
+      "open": {"format": "rrule-value", "text": "FREQ=MINUTELY;BYSECOND=60", "start": "20250101T000000Z", "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 114},
+      "utc": {}
+    },
+    {
+      "name": "value-without-start",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "rrule-value requires a start.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 132},
+      "utc": {}
+    },
+    {
+      "name": "fragment-with-start",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "Only rrule-value takes a start.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20250101T000000Z", "start": "20250101T000000Z", "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 4},
+      "utc": {}
+    },
+    {
+      "name": "cron-with-start",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "Only rrule-value takes a start.",
+      "open": {"format": "cron-vixie", "text": "0 0 * * *", "start": "20250101T000000Z", "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 4},
+      "utc": {}
+    },
+    {
+      "name": "value-local-start-without-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "Local input needs a zone.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T000000", "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "value-unknown-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "The bundled data has no such name.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T000000", "zone": "Mars/Olympus", "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "value-zone-names-are-case-sensitive",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "A zone is an exact, case-sensitive name.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T000000", "zone": "america/new_york", "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "value-utc-start-with-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "RRULE input in UTC does not take a zone.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY", "start": "20250101T000000Z", "zone": "America/New_York", "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "fragment-other-tzid",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "The TZID differs from the zone.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=Europe/London:20250101T000000", "start": null, "zone": "America/New_York", "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "fragment-tzid-does-not-supply-the-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "A TZID does not supply the zone by itself.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20250101T000000", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "fragment-date-without-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "DATE input needs a zone.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;VALUE=DATE:20250101", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "text-is-read-before-the-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "Both the frequency and the zone are wrong. The text is read first.",
+      "open": {"format": "rrule-value", "text": "FREQ=OFTEN", "start": "20250101T000000", "zone": "Mars/Olympus", "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 138},
+      "utc": {}
+    },
+    {
+      "name": "unknown-format",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "Names are exact. The name is cron-vixie.",
+      "open": {"format": "Cron-Vixie", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 2},
+      "utc": {}
+    },
+    {
+      "name": "unknown-policy",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "The names are pre-transition and so on.",
+      "open": {"format": "cron-vixie", "text": "0 0 * * *", "start": null, "zone": "America/New_York", "policy": "earlier"},
+      "query": null,
+      "expect": {"status": 4, "reason": 3},
+      "utc": {}
+    },
+    {
+      "name": "next-across-the-epoch",
+      "source": "docs/host.md#host-api",
+      "why": "Instants are signed. 1969-12-31T23:59:59Z is -1 and the next midnight is 0.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": -1, "effort": 100000},
+      "expect": {"status": 0, "value": 0},
+      "utc": {"after": "19691231T235959Z", "value": "19700101T000000Z"}
+    },
+    {
+      "name": "next-before-year-1",
+      "source": "docs/host.md#host-api",
+      "why": "The number is one second before 0001-01-01T00:00:00Z.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": -62135596801, "effort": 100000},
+      "expect": {"status": 6},
+      "utc": {}
+    },
+    {
+      "name": "next-after-year-9999",
+      "source": "docs/host.md#host-api",
+      "why": "The number is 10000-01-01T00:00:00Z.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 253402300800, "effort": 100000},
+      "expect": {"status": 6},
+      "utc": {}
+    },
+    {
+      "name": "matches-first-second",
+      "source": "docs/host.md#host-api",
+      "why": "Year 1 is the first year.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:00010101T000000Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "matches", "at": -62135596800, "effort": 100000},
+      "expect": {"status": 0, "value": true},
+      "utc": {"at": "00010101T000000Z"}
+    },
+    {
+      "name": "next-reaches-the-last-second",
+      "source": "docs/host.md#host-api",
+      "why": "next reaches the last second of year 9999.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:99991231T235959Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 253402300798, "effort": 100000},
+      "expect": {"status": 0, "value": 253402300799},
+      "utc": {"after": "99991231T235958Z", "value": "99991231T235959Z"}
+    },
+    {
+      "name": "no-window-holds-the-last-second",
+      "source": "docs/host.md#host-api",
+      "why": "The end is exclusive and cannot be later.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:99991231T235959Z", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 253402300798, "end": 253402300799, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "99991231T235958Z", "end": "99991231T235959Z", "items": [], "more": null}
+    },
+    {
+      "name": "next-after-the-last-midnight",
+      "source": "docs/host.md#status-codes",
+      "why": "The next midnight is in year 10000.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 253402214400, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "99991231T000000Z"}
+    },
+    {
+      "name": "zoned-start-beyond-year-9999",
+      "source": "docs/host.md#status-codes",
+      "why": "New York is five hours behind UTC in winter, so this is in year 10000 in UTC.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:99991231T235959", "start": null, "zone": "America/New_York", "policy": null},
+      "query": null,
+      "expect": {"status": 6},
+      "utc": {}
+    },
+    {
+      "name": "page-first",
+      "source": "docs/host.md#pages",
+      "why": "Midnights of January 1 through 5 are in the window. The cursor is the last item.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1736121600, "max_items": 2, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735689600, 1735776000], "more": 1735776000}},
+      "utc": {"start": "20250101T000000Z", "end": "20250106T000000Z", "items": ["20250101T000000Z", "20250102T000000Z"], "more": "20250102T000000Z"}
+    },
+    {
+      "name": "page-resumed",
+      "source": "docs/host.md#pages",
+      "why": "The page after the cursor of page-first.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "resume", "start": 1735689600, "end": 1736121600, "last": 1735776000, "max_items": 2, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735862400, 1735948800], "more": 1735948800}},
+      "utc": {"start": "20250101T000000Z", "end": "20250106T000000Z", "last": "20250102T000000Z", "items": ["20250103T000000Z", "20250104T000000Z"], "more": "20250104T000000Z"}
+    },
+    {
+      "name": "page-resumed-last",
+      "source": "docs/host.md#pages",
+      "why": "The page after the cursor of page-resumed. January 6 is outside the window.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "resume", "start": 1735689600, "end": 1736121600, "last": 1735948800, "max_items": 2, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1736035200], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250106T000000Z", "last": "20250104T000000Z", "items": ["20250105T000000Z"], "more": null}
+    },
+    {
+      "name": "page-exactly-full",
+      "source": "docs/host.md#pages",
+      "why": "The page holds all five, so there is no cursor.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1736121600, "max_items": 5, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735689600, 1735776000, 1735862400, 1735948800, 1736035200], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250106T000000Z", "items": ["20250101T000000Z", "20250102T000000Z", "20250103T000000Z", "20250104T000000Z", "20250105T000000Z"], "more": null}
+    },
+    {
+      "name": "page-of-the-largest-size",
+      "source": "docs/host.md#pages",
+      "why": "65,536 is allowed.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 65536, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735689600], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "items": ["20250101T000000Z"], "more": null}
+    },
+    {
+      "name": "page-too-large",
+      "source": "docs/host.md#pages",
+      "why": "65,537 is over the limit.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 65537, "effort": 100000},
+      "expect": {"status": 7},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z"}
+    },
+    {
+      "name": "page-of-zero",
+      "source": "docs/host.md#pages",
+      "why": "Zero is invalid.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 0, "effort": 100000},
+      "expect": {"status": 3, "reason": 106},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z"}
+    },
+    {
+      "name": "effort-zero",
+      "source": "docs/cron.md#shared-model",
+      "why": "Each civil day that a search inspects is charged, and this one has to inspect a day.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 0},
+      "expect": {"status": 8},
+      "utc": {"after": "20250101T000000Z"}
+    },
+    {
+      "name": "effort-largest",
+      "source": "docs/host.md#effort",
+      "why": "A larger limit never changes an answer. This is the largest, 2^32 - 1.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 4294967295},
+      "expect": {"status": 0, "value": 1735776000},
+      "utc": {"after": "20250101T000000Z", "value": "20250102T000000Z"}
+    },
+    {
+      "name": "cron-text-too-long",
+      "source": "docs/cron.md#common-lexical-rules",
+      "why": "Trailing blanks are ignored, but 1,025 bytes are over the limit.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 7},
+      "utc": {}
+    },
+    {
+      "name": "gap-pre-transition",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. Forward by one hour: 03:30 at -04:00.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "pre-transition"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173598200], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20070311T073000Z"], "more": null}
+    },
+    {
+      "name": "overlap-pre-transition",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. The earlier.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "pre-transition"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20071104T053000Z"], "more": null}
+    },
+    {
+      "name": "gap-literal-clock",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. Skipped.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": [], "more": null}
+    },
+    {
+      "name": "overlap-literal-clock",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. Both.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194157800], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20071104T053000Z", "20071104T063000Z"], "more": null}
+    },
+    {
+      "name": "gap-skip-later",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. Skipped.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": [], "more": null}
+    },
+    {
+      "name": "overlap-skip-later",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. The later.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194157800], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20071104T063000Z"], "more": null}
+    },
+    {
+      "name": "gap-reject",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. The query reports it.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 10},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z"}
+    },
+    {
+      "name": "overlap-reject",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. The query reports it.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 11},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z"}
+    },
+    {
+      "name": "gap-pre-transition-elapsed",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. Cron ignores the elapsed part.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "pre-transition-elapsed"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173598200], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20070311T073000Z"], "more": null}
+    },
+    {
+      "name": "overlap-pre-transition-elapsed",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. Cron ignores the elapsed part.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "pre-transition-elapsed"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20071104T053000Z"], "more": null}
+    },
+    {
+      "name": "gap-literal-clock-elapsed",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. Cron ignores the elapsed part.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": "America/New_York", "policy": "literal-clock-elapsed"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": [], "more": null}
+    },
+    {
+      "name": "overlap-literal-clock-elapsed",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. Cron ignores the elapsed part.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 4 11 *", "start": null, "zone": "America/New_York", "policy": "literal-clock-elapsed"},
+      "query": {"call": "between", "start": 1167609600, "end": 1199145600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194157800], "more": null}},
+      "utc": {"start": "20070101T000000Z", "end": "20080101T000000Z", "items": ["20071104T053000Z", "20071104T063000Z"], "more": null}
+    },
+    {
+      "name": "policy-without-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "A policy has no effect without a zone, where 02:30 exists.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 11 3 *", "start": null, "zone": null, "policy": "reject"},
+      "query": {"call": "next", "after": 1167609600, "effort": 100000},
+      "expect": {"status": 0, "value": 1173580200},
+      "utc": {"after": "20070101T000000Z", "value": "20070311T023000Z"}
+    },
+    {
+      "name": "fragment-gap-default",
+      "source": "docs/rfc5545.md#which-clock-reading-counts",
+      "why": "The first row of the table. The gap maps to 03:30, and March 12 is at -04:00.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20070310T023000\nRRULE:FREQ=DAILY;COUNT=3", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1172707200, "end": 1175385600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173511800, 1173598200, 1173681000], "more": null}},
+      "utc": {"start": "20070301T000000Z", "end": "20070401T000000Z", "items": ["20070310T073000Z", "20070311T073000Z", "20070312T063000Z"], "more": null}
+    },
+    {
+      "name": "value-overlap-default",
+      "source": "docs/rfc5545.md#which-clock-reading-counts",
+      "why": "The second row of the table, with a local start.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY;COUNT=3", "start": "20071103T013000", "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1193875200, "end": 1196467200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194067800, 1194154200, 1194244200], "more": null}},
+      "utc": {"start": "20071101T000000Z", "end": "20071201T000000Z", "items": ["20071103T053000Z", "20071104T053000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "value-gap-skip-later",
+      "source": "docs/engine.md#resolution-and-sets",
+      "why": "A skipped time uses up no count, so March 13 is the third.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY;COUNT=3", "start": "20070310T023000", "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "between", "start": 1172707200, "end": 1175385600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173511800, 1173681000, 1173767400], "more": null}},
+      "utc": {"start": "20070301T000000Z", "end": "20070401T000000Z", "items": ["20070310T073000Z", "20070312T063000Z", "20070313T063000Z"], "more": null}
+    },
+    {
+      "name": "value-overlap-skip-later",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "The later instant on November 4.",
+      "open": {"format": "rrule-value", "text": "FREQ=DAILY;COUNT=3", "start": "20071103T013000", "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "between", "start": 1193875200, "end": 1196467200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194067800, 1194157800, 1194244200], "more": null}},
+      "utc": {"start": "20071101T000000Z", "end": "20071201T000000Z", "items": ["20071103T053000Z", "20071104T063000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "fragment-gap-merges-labels",
+      "source": "docs/rfc5545.md#which-clock-reading-counts",
+      "why": "02:30 and 03:30 share 07:30Z. Both are counted before they merge.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20070311T023000\nRRULE:FREQ=HOURLY;COUNT=3", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1172707200, "end": 1175385600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173598200, 1173601800], "more": null}},
+      "utc": {"start": "20070301T000000Z", "end": "20070401T000000Z", "items": ["20070311T073000Z", "20070311T083000Z"], "more": null}
+    },
+    {
+      "name": "fragment-gap-exclusion",
+      "source": "docs/rfc5545.md#which-clock-reading-counts",
+      "why": "Excluding 03:30 removes the shared instant.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20070311T023000\nRRULE:FREQ=HOURLY;COUNT=3\nEXDATE;TZID=America/New_York:20070311T033000", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1172707200, "end": 1175385600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173601800], "more": null}},
+      "utc": {"start": "20070301T000000Z", "end": "20070401T000000Z", "items": ["20070311T083000Z"], "more": null}
+    },
+    {
+      "name": "fragment-overlap-exclusion",
+      "source": "docs/engine.md#resolution-and-sets",
+      "why": "A repeated EXDATE removes both instants when the policy takes both.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20071103T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;TZID=America/New_York:20071104T013000", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1193875200, "end": 1196467200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194067800, 1194244200], "more": null}},
+      "utc": {"start": "20071101T000000Z", "end": "20071201T000000Z", "items": ["20071103T053000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "fragment-floating-until-overlap",
+      "source": "docs/engine.md#resolution-and-sets",
+      "why": "Both images of the repeated label at a civil UNTIL remain.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART:20071103T013000\nRRULE:FREQ=DAILY;UNTIL=20071104T013000", "start": null, "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1193875200, "end": 1196467200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194067800, 1194154200, 1194157800], "more": null}},
+      "utc": {"start": "20071101T000000Z", "end": "20071201T000000Z", "items": ["20071103T053000Z", "20071104T053000Z", "20071104T063000Z"], "more": null}
+    },
+    {
+      "name": "fragment-date-is-local-midnight",
+      "source": "docs/engine.md#supported-input",
+      "why": "DATE projects to local midnight. The change on March 11 is at 02:00, after midnight.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;VALUE=DATE:20070310\nRRULE:FREQ=DAILY;COUNT=3", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1172707200, "end": 1175385600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1173502800, 1173589200, 1173672000], "more": null}},
+      "utc": {"start": "20070301T000000Z", "end": "20070401T000000Z", "items": ["20070310T050000Z", "20070311T050000Z", "20070312T040000Z"], "more": null}
+    },
+    {
+      "name": "fragment-start-in-gap-rejected",
+      "source": "docs/host.md#status-codes",
+      "why": "open reports the DTSTART itself.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20070311T023000", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": null,
+      "expect": {"status": 10},
+      "utc": {}
+    },
+    {
+      "name": "fragment-start-in-overlap-rejected",
+      "source": "docs/host.md#status-codes",
+      "why": "open reports the DTSTART itself.",
+      "open": {"format": "rrule-fragment", "text": "DTSTART;TZID=America/New_York:20071104T013000", "start": null, "zone": "America/New_York", "policy": "reject"},
+      "query": null,
+      "expect": {"status": 11},
+      "utc": {}
+    },
+    {
+      "name": "half-hours-gap-default",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example. 02:00 and 02:30 share instants with 03:00 and 03:30, so six labels give four instants.",
+      "open": {"format": "rrule-value", "text": "FREQ=MINUTELY;INTERVAL=30;COUNT=6", "start": "20240310T010000", "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1710028800, "end": 1710115200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1710050400, 1710052200, 1710054000, 1710055800], "more": null}},
+      "utc": {"start": "20240310T000000Z", "end": "20240311T000000Z", "items": ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z"], "more": null}
+    },
+    {
+      "name": "half-hours-gap-literal-clock",
+      "source": "docs/engine.md#resolution-and-sets",
+      "why": "02:00 and 02:30 are skipped and use up no count, so the six run to 04:30.",
+      "open": {"format": "rrule-value", "text": "FREQ=MINUTELY;INTERVAL=30;COUNT=6", "start": "20240310T010000", "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1710028800, "end": 1710115200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1710050400, 1710052200, 1710054000, 1710055800, 1710057600, 1710059400], "more": null}},
+      "utc": {"start": "20240310T000000Z", "end": "20240311T000000Z", "items": ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z", "20240310T080000Z", "20240310T083000Z"], "more": null}
+    },
+    {
+      "name": "half-hours-gap-pre-transition-elapsed",
+      "source": "README.md#recurrence-preview",
+      "why": "The README example. Six steps of 30 minutes in real time from 06:00Z.",
+      "open": {"format": "rrule-value", "text": "FREQ=MINUTELY;INTERVAL=30;COUNT=6", "start": "20240310T010000", "zone": "America/New_York", "policy": "pre-transition-elapsed"},
+      "query": {"call": "between", "start": 1710028800, "end": 1710115200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1710050400, 1710052200, 1710054000, 1710055800, 1710057600, 1710059400], "more": null}},
+      "utc": {"start": "20240310T000000Z", "end": "20240311T000000Z", "items": ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z", "20240310T080000Z", "20240310T083000Z"], "more": null}
+    },
+    {
+      "name": "half-hours-gap-literal-clock-elapsed",
+      "source": "docs/engine.md#sub-daily-rules-in-elapsed-time",
+      "why": "Six steps of 30 minutes in real time from 06:00Z.",
+      "open": {"format": "rrule-value", "text": "FREQ=MINUTELY;INTERVAL=30;COUNT=6", "start": "20240310T010000", "zone": "America/New_York", "policy": "literal-clock-elapsed"},
+      "query": {"call": "between", "start": 1710028800, "end": 1710115200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1710050400, 1710052200, 1710054000, 1710055800, 1710057600, 1710059400], "more": null}},
+      "utc": {"start": "20240310T000000Z", "end": "20240311T000000Z", "items": ["20240310T060000Z", "20240310T063000Z", "20240310T070000Z", "20240310T073000Z", "20240310T080000Z", "20240310T083000Z"], "more": null}
+    },
+    {
+      "name": "hours-overlap-default",
+      "source": "docs/rfc5545.md#which-clock-reading-counts",
+      "why": "The labels are 23:00 through 03:00. 01:00 is the first of 05:00Z and 06:00Z.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;COUNT=5", "start": "20241102T230000", "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1730592000, "end": 1730678400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1730602800, 1730606400, 1730610000, 1730617200, 1730620800], "more": null}},
+      "utc": {"start": "20241103T000000Z", "end": "20241104T000000Z", "items": ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T070000Z", "20241103T080000Z"], "more": null}
+    },
+    {
+      "name": "hours-overlap-literal-clock",
+      "source": "docs/engine.md#sub-daily-rules-in-elapsed-time",
+      "why": "The example of the section. The repeated 01:00 uses up one count and yields two instants.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;COUNT=5", "start": "20241102T230000", "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "between", "start": 1730592000, "end": 1730678400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1730602800, 1730606400, 1730610000, 1730613600, 1730617200, 1730620800], "more": null}},
+      "utc": {"start": "20241103T000000Z", "end": "20241104T000000Z", "items": ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T060000Z", "20241103T070000Z", "20241103T080000Z"], "more": null}
+    },
+    {
+      "name": "hours-overlap-literal-clock-resumed",
+      "source": "docs/host.md#pages",
+      "why": "The cursor lies between the two instants of the repeated 01:00.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;COUNT=5", "start": "20241102T230000", "zone": "America/New_York", "policy": "literal-clock"},
+      "query": {"call": "resume", "start": 1730592000, "end": 1730678400, "last": 1730610000, "max_items": 2, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1730613600, 1730617200], "more": 1730617200}},
+      "utc": {"start": "20241103T000000Z", "end": "20241104T000000Z", "last": "20241103T050000Z", "items": ["20241103T060000Z", "20241103T070000Z"], "more": "20241103T070000Z"}
+    },
+    {
+      "name": "hours-overlap-pre-transition-elapsed",
+      "source": "docs/engine.md#sub-daily-rules-in-elapsed-time",
+      "why": "Five steps of one hour in real time.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;COUNT=5", "start": "20241102T230000", "zone": "America/New_York", "policy": "pre-transition-elapsed"},
+      "query": {"call": "between", "start": 1730592000, "end": 1730678400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1730602800, 1730606400, 1730610000, 1730613600, 1730617200], "more": null}},
+      "utc": {"start": "20241103T000000Z", "end": "20241104T000000Z", "items": ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T060000Z", "20241103T070000Z"], "more": null}
+    },
+    {
+      "name": "hours-overlap-literal-clock-elapsed",
+      "source": "docs/engine.md#sub-daily-rules-in-elapsed-time",
+      "why": "Five steps of one hour in real time.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;COUNT=5", "start": "20241102T230000", "zone": "America/New_York", "policy": "literal-clock-elapsed"},
+      "query": {"call": "between", "start": 1730592000, "end": 1730678400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1730602800, 1730606400, 1730610000, 1730613600, 1730617200], "more": null}},
+      "utc": {"start": "20241103T000000Z", "end": "20241104T000000Z", "items": ["20241103T030000Z", "20241103T040000Z", "20241103T050000Z", "20241103T060000Z", "20241103T070000Z"], "more": null}
+    },
+    {
+      "name": "elapsed-refuses-a-finer-part",
+      "source": "docs/engine.md#sub-daily-rules-in-elapsed-time",
+      "why": "HOURLY with BYMINUTE is unsupported in elapsed time.",
+      "open": {"format": "rrule-value", "text": "FREQ=HOURLY;BYMINUTE=0,30", "start": "20241102T230000", "zone": "America/New_York", "policy": "pre-transition-elapsed"},
+      "query": null,
+      "expect": {"status": 4, "reason": 159},
+      "utc": {}
+    },
+    {
+      "name": "posix-month-or-weekday",
+      "source": "docs/cron.md#dialectposix2017",
+      "why": "February or any Monday. January 6, 2025 is a Monday.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * 2 1", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736121600},
+      "utc": {"after": "20250101T000000Z", "value": "20250106T000000Z"}
+    },
+    {
+      "name": "vixie-month-and-weekday",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "Mondays in February. The first is February 3, 2025.",
+      "open": {"format": "cron-vixie", "text": "0 0 * 2 1", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1738540800},
+      "utc": {"after": "20250101T000000Z", "value": "20250203T000000Z"}
+    },
+    {
+      "name": "kubernetes-month-and-weekday",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "Mondays in February. The first is February 3, 2025.",
+      "open": {"format": "cron-kubernetes", "text": "0 0 * 2 1", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1738540800},
+      "utc": {"after": "20250101T000000Z", "value": "20250203T000000Z"}
+    },
+    {
+      "name": "vixie-stepped-star-is-starred",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "Text that begins with * is starred: Mondays on odd days. January 6 is even.",
+      "open": {"format": "cron-vixie", "text": "0 0 */2 * 1", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736726400},
+      "utc": {"after": "20250101T000000Z", "value": "20250113T000000Z"}
+    },
+    {
+      "name": "kubernetes-stepped-star-is-not-starred",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "A step above 1 is not starred: any Monday or odd day.",
+      "open": {"format": "cron-kubernetes", "text": "0 0 */2 * 1", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1735862400},
+      "utc": {"after": "20250101T000000Z", "value": "20250103T000000Z"}
+    },
+    {
+      "name": "posix-weekday-7",
+      "source": "docs/cron.md#dialectposix2017",
+      "why": "Weekdays are 0 through 6.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * 7", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    },
+    {
+      "name": "vixie-weekday-7",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "7 is Sunday, and January 5, 2025 is one.",
+      "open": {"format": "cron-vixie", "text": "0 0 * * 7", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736035200},
+      "utc": {"after": "20250101T000000Z", "value": "20250105T000000Z"}
+    },
+    {
+      "name": "kubernetes-weekday-7",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "7 is invalid.",
+      "open": {"format": "cron-kubernetes", "text": "0 0 * * 7", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    },
+    {
+      "name": "vixie-day-or-weekday",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "Neither day field is starred: the 13th or a Friday.",
+      "open": {"format": "cron-vixie", "text": "0 0 13 * FRI", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1737158400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735862400, 1736467200, 1736726400, 1737072000], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250118T000000Z", "items": ["20250103T000000Z", "20250110T000000Z", "20250113T000000Z", "20250117T000000Z"], "more": null}
+    },
+    {
+      "name": "posix-descending-range",
+      "source": "docs/cron.md#dialectposix2017",
+      "why": "The standard does not define a > b.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 5-2 * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 172},
+      "utc": {}
+    },
+    {
+      "name": "posix-embedded-nul",
+      "source": "docs/cron.md#common-lexical-rules",
+      "why": "NUL is outside the grammar. A host must not cut the text there.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *\u0000", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    },
+    {
+      "name": "vixie-non-ascii",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "An item that begins with another character is invalid.",
+      "open": {"format": "cron-vixie", "text": "0 0 * * \u00e9", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    },
+    {
+      "name": "vixie-zero-step",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "Step 0 is invalid.",
+      "open": {"format": "cron-vixie", "text": "*/0 * * * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 181},
+      "utc": {}
+    },
+    {
+      "name": "vixie-reboot",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "@reboot is not a time schedule.",
+      "open": {"format": "cron-vixie", "text": "@reboot", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 163},
+      "utc": {}
+    },
+    {
+      "name": "posix-gap-default",
+      "source": "docs/cron.md#dialectposix2017",
+      "why": "The default is pre-transition: 02:30 moves to 03:30.",
+      "open": {"format": "cron-posix-2017", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173598200},
+      "utc": {"after": "20070310T120000Z", "value": "20070311T073000Z"}
+    },
+    {
+      "name": "posix-overlap-default",
+      "source": "docs/cron.md#dialectposix2017",
+      "why": "The default is pre-transition: the earlier.",
+      "open": {"format": "cron-posix-2017", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1194091200, "end": 1194264000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194244200], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071105T120000Z", "items": ["20071104T053000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "vixie-gap-fixed-time",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "A fixed-time job runs at the change.",
+      "open": {"format": "cron-vixie", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173596400},
+      "utc": {"after": "20070310T120000Z", "value": "20070311T070000Z"}
+    },
+    {
+      "name": "vixie-gap-wildcard",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "The minute begins with *, so the gap is skipped. 02:00 on March 12 is 06:00Z.",
+      "open": {"format": "cron-vixie", "text": "*/30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173679200},
+      "utc": {"after": "20070310T120000Z", "value": "20070312T060000Z"}
+    },
+    {
+      "name": "vixie-overlap-fixed-time",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "A fixed-time job runs in the first pass only.",
+      "open": {"format": "cron-vixie", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1194091200, "end": 1194264000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194244200], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071105T120000Z", "items": ["20071104T053000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "vixie-overlap-wildcard",
+      "source": "docs/cron.md#dialectvixie",
+      "why": "A wildcard job runs in both passes.",
+      "open": {"format": "cron-vixie", "text": "*/30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1194091200, "end": 1194177600, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194152400, 1194154200, 1194156000, 1194157800], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071104T120000Z", "items": ["20071104T050000Z", "20071104T053000Z", "20071104T060000Z", "20071104T063000Z"], "more": null}
+    },
+    {
+      "name": "quartz-fields-start-with-the-second",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "01:10:05 on weekday 2, a Monday.",
+      "open": {"format": "cron-quartz", "text": "5 10 1 ? * 2", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736125805},
+      "utc": {"after": "20250101T000000Z", "value": "20250106T011005Z"}
+    },
+    {
+      "name": "quartz-gap-default",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "The default skips a gap.",
+      "open": {"format": "cron-quartz", "text": "0 30 2 * * ?", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173681000},
+      "utc": {"after": "20070310T120000Z", "value": "20070312T063000Z"}
+    },
+    {
+      "name": "quartz-overlap-default",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "The default takes the later.",
+      "open": {"format": "cron-quartz", "text": "0 30 1 * * ?", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1194091200, "effort": 100000},
+      "expect": {"status": 0, "value": 1194157800},
+      "utc": {"after": "20071103T120000Z", "value": "20071104T063000Z"}
+    },
+    {
+      "name": "quartz-last-weekday-of-month",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "May 31, 2025 is a Saturday, so LW is Friday the 30th.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 LW 5 ?", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1748563200},
+      "utc": {"after": "20250101T000000Z", "value": "20250530T000000Z"}
+    },
+    {
+      "name": "quartz-nearest-weekday-stays-in-month",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "February 1, 2025 is a Saturday, so 1W is Monday the 3rd.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 1W 2 ?", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1738540800},
+      "utc": {"after": "20250101T000000Z", "value": "20250203T000000Z"}
+    },
+    {
+      "name": "quartz-last-friday",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "6 is Friday, and January 31, 2025 is the last one.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 ? * 6L", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1738281600},
+      "utc": {"after": "20250101T000000Z", "value": "20250131T000000Z"}
+    },
+    {
+      "name": "quartz-fifth-friday",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "After January 31, 2025 the next month with five Fridays is May.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 ? * 6#5", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1738281600, "effort": 100000},
+      "expect": {"status": 0, "value": 1748563200},
+      "utc": {"after": "20250131T000000Z", "value": "20250530T000000Z"}
+    },
+    {
+      "name": "quartz-wrapping-hours",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "22-1 is 22, 23, 0 and 1.",
+      "open": {"format": "cron-quartz", "text": "0 0 22-1 * * ?", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735732800, "end": 1735819200, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735768800, 1735772400, 1735776000, 1735779600], "more": null}},
+      "utc": {"start": "20250101T120000Z", "end": "20250102T120000Z", "items": ["20250101T220000Z", "20250101T230000Z", "20250102T000000Z", "20250102T010000Z"], "more": null}
+    },
+    {
+      "name": "quartz-ends-in-2199",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "Evaluation is confined to 1970 through 2199, with or without a year.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 1 1 ?", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 7226582400, "effort": 100000},
+      "expect": {"status": 2},
+      "utc": {"after": "21990101T000000Z"}
+    },
+    {
+      "name": "quartz-needs-a-question-mark",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "One of the day fields must be ?.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 206},
+      "utc": {}
+    },
+    {
+      "name": "quartz-eight-fields",
+      "source": "docs/cron.md#dialectquartz",
+      "why": "An eighth field is unsupported.",
+      "open": {"format": "cron-quartz", "text": "0 0 0 * * ? 2025 1", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 169},
+      "utc": {}
+    },
+    {
+      "name": "eventbridge-fields-end-with-the-year",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "10:05 on day 1 of every month of 2025.",
+      "open": {"format": "cron-eventbridge", "text": "5 10 1 * ? 2025", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1735725900},
+      "utc": {"after": "20250101T000000Z", "value": "20250101T100500Z"}
+    },
+    {
+      "name": "eventbridge-wrapper",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "The input can be cron(fields).",
+      "open": {"format": "cron-eventbridge", "text": "cron(0 9 * * ? *)", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1735722000},
+      "utc": {"after": "20250101T000000Z", "value": "20250101T090000Z"}
+    },
+    {
+      "name": "eventbridge-weekday",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "2 is Monday.",
+      "open": {"format": "cron-eventbridge", "text": "0 9 ? * 2 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736154000},
+      "utc": {"after": "20250101T000000Z", "value": "20250106T090000Z"}
+    },
+    {
+      "name": "eventbridge-zone-without-policy",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "A zone needs an explicit policy.",
+      "open": {"format": "cron-eventbridge", "text": "30 1 * * ? *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 161},
+      "utc": {}
+    },
+    {
+      "name": "eventbridge-gap-skip-later",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "The interpretation that the section gives for Scheduler skips a missing time.",
+      "open": {"format": "cron-eventbridge", "text": "30 2 * * ? *", "start": null, "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173681000},
+      "utc": {"after": "20070310T120000Z", "value": "20070312T063000Z"}
+    },
+    {
+      "name": "eventbridge-overlap-skip-later",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "It runs once, at the second occurrence.",
+      "open": {"format": "cron-eventbridge", "text": "30 1 * * ? *", "start": null, "zone": "America/New_York", "policy": "skip-later"},
+      "query": {"call": "between", "start": 1194091200, "end": 1194264000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194157800, 1194244200], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071105T120000Z", "items": ["20071104T063000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "eventbridge-year-range",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "Years outside 1970 through 2199 are invalid.",
+      "open": {"format": "cron-eventbridge", "text": "0 0 1 1 ? 1969", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    },
+    {
+      "name": "eventbridge-lowercase",
+      "source": "docs/cron.md#dialecteventbridge",
+      "why": "A lowercase letter is unsupported.",
+      "open": {"format": "cron-eventbridge", "text": "0 0 ? * mon *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 165},
+      "utc": {}
+    },
+    {
+      "name": "kubernetes-gap-default",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "The default skips a gap.",
+      "open": {"format": "cron-kubernetes", "text": "30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173681000},
+      "utc": {"after": "20070310T120000Z", "value": "20070312T063000Z"}
+    },
+    {
+      "name": "kubernetes-overlap-default",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "The default fires at both instants.",
+      "open": {"format": "cron-kubernetes", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1194091200, "end": 1194264000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194157800, 1194244200], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071105T120000Z", "items": ["20071104T053000Z", "20071104T063000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "kubernetes-empty-list-items",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "Empty items are ignored.",
+      "open": {"format": "cron-kubernetes", "text": "0 1,,2 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735693200, 1735696800], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "items": ["20250101T010000Z", "20250101T020000Z"], "more": null}
+    },
+    {
+      "name": "kubernetes-step-from-a-value",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "5/20 is 5-59/20.",
+      "open": {"format": "cron-kubernetes", "text": "5/20 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735776000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735689900, 1735691100, 1735692300], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z", "items": ["20250101T000500Z", "20250101T002500Z", "20250101T004500Z"], "more": null}
+    },
+    {
+      "name": "kubernetes-leap-day-across-2100",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "The example of the section. 2100 is not a leap year.",
+      "open": {"format": "cron-kubernetes", "text": "0 0 29 2 *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 4007836800, "effort": 100000},
+      "expect": {"status": 0, "value": 4233686400},
+      "utc": {"after": "20970101T000000Z", "value": "21040229T000000Z"}
+    },
+    {
+      "name": "kubernetes-zone-in-schedule",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "A schedule with the text TZ is invalid.",
+      "open": {"format": "cron-kubernetes", "text": "TZ=UTC 0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 194},
+      "utc": {}
+    },
+    {
+      "name": "kubernetes-every",
+      "source": "docs/cron.md#dialectkubernetes",
+      "why": "@every denotes no set of instants.",
+      "open": {"format": "cron-kubernetes", "text": "@every 1h", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 164},
+      "utc": {}
+    },
+    {
+      "name": "temporal-day-and-weekday",
+      "source": "docs/temporal.md#field-grammar",
+      "why": "The day fields are conjoined: the first Friday the 13th of 2025 is in June.",
+      "open": {"format": "cron-temporal", "text": "0 0 13 * fri", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1749772800},
+      "utc": {"after": "20250101T000000Z", "value": "20250613T000000Z"}
+    },
+    {
+      "name": "temporal-weekday-1-7-has-sunday",
+      "source": "docs/temporal.md#field-grammar",
+      "why": "7 becomes 0, so 1-7 is every day. January 5, 2025 is a Sunday.",
+      "open": {"format": "cron-temporal", "text": "0 0 * * 1-7", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735948800, "effort": 100000},
+      "expect": {"status": 0, "value": 1736035200},
+      "utc": {"after": "20250104T000000Z", "value": "20250105T000000Z"}
+    },
+    {
+      "name": "temporal-weekday-step-runs-to-7",
+      "source": "docs/temporal.md#field-grammar",
+      "why": "fri/2 is Friday and Sunday.",
+      "open": {"format": "cron-temporal", "text": "0 0 * * fri/2", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1736294400, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1735862400, 1736035200], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250108T000000Z", "items": ["20250103T000000Z", "20250105T000000Z"], "more": null}
+    },
+    {
+      "name": "temporal-sixth-field-is-the-year",
+      "source": "docs/temporal.md#cron-strings",
+      "why": "09:00 on January 1, 2030.",
+      "open": {"format": "cron-temporal", "text": "0 9 1 1 * 2030", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1893488400},
+      "utc": {"after": "20250101T000000Z", "value": "20300101T090000Z"}
+    },
+    {
+      "name": "temporal-seven-fields",
+      "source": "docs/temporal.md#cron-strings",
+      "why": "Seven fields start with the second: 01:10:05 on Mondays of 2025.",
+      "open": {"format": "cron-temporal", "text": "5 10 1 * * mon 2025", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1736125805},
+      "utc": {"after": "20250101T000000Z", "value": "20250106T011005Z"}
+    },
+    {
+      "name": "temporal-comment",
+      "source": "docs/temporal.md#field-grammar",
+      "why": "# starts a comment, so this is every Friday.",
+      "open": {"format": "cron-temporal", "text": "0 0 * * 5#3", "start": null, "zone": null, "policy": null},
+      "query": {"call": "next", "after": 1735689600, "effort": 100000},
+      "expect": {"status": 0, "value": 1735862400},
+      "utc": {"after": "20250101T000000Z", "value": "20250103T000000Z"}
+    },
+    {
+      "name": "temporal-gap-default",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "02:30 on March 11, 2007 is missing: New York goes from -05:00 to -04:00 at 07:00Z. The default is literal-clock, which skips it.",
+      "open": {"format": "cron-temporal", "text": "CRON_TZ=America/New_York 30 2 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "next", "after": 1173528000, "effort": 100000},
+      "expect": {"status": 0, "value": 1173681000},
+      "utc": {"after": "20070310T120000Z", "value": "20070312T063000Z"}
+    },
+    {
+      "name": "temporal-overlap-default",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "01:30 on November 4, 2007 is 05:30Z and 06:30Z: New York goes back at 06:00Z. The default is literal-clock, which takes both.",
+      "open": {"format": "cron-temporal", "text": "30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": {"call": "between", "start": 1194091200, "end": 1194264000, "max_items": 10, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [1194154200, 1194157800, 1194244200], "more": null}},
+      "utc": {"start": "20071103T120000Z", "end": "20071105T120000Z", "items": ["20071104T053000Z", "20071104T063000Z", "20071105T063000Z"], "more": null}
+    },
+    {
+      "name": "temporal-prefix-does-not-supply-the-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "A prefix without a zone is missing-zone.",
+      "open": {"format": "cron-temporal", "text": "CRON_TZ=America/New_York 30 1 * * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 5},
+      "utc": {}
+    },
+    {
+      "name": "temporal-prefix-names-another-zone",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "A prefix with a different zone is invalid.",
+      "open": {"format": "cron-temporal", "text": "TZ=Europe/London 30 1 * * *", "start": null, "zone": "America/New_York", "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 230},
+      "utc": {}
+    },
+    {
+      "name": "temporal-every",
+      "source": "docs/host.md#opening-a-schedule",
+      "why": "@every is unsupported in this format.",
+      "open": {"format": "cron-temporal", "text": "@every 90m", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 4, "reason": 164},
+      "utc": {}
+    },
+    {
+      "name": "temporal-four-fields",
+      "source": "docs/temporal.md#cron-strings",
+      "why": "There must be five, six or seven fields.",
+      "open": {"format": "cron-temporal", "text": "0 0 * *", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3, "reason": 225},
+      "utc": {}
+    },
+    {
+      "name": "temporal-descending-weekdays",
+      "source": "docs/temporal.md#field-grammar",
+      "why": "sun is 0, so the range does not ascend.",
+      "open": {"format": "cron-temporal", "text": "0 0 * * fri-sun", "start": null, "zone": null, "policy": null},
+      "query": null,
+      "expect": {"status": 3},
+      "utc": {}
+    }
+  ]
+}

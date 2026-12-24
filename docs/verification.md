@@ -9,7 +9,9 @@ proofs and replay instructions are preserved on branch
 captures that were never rerun together. They make no claim about the
 current Rust.
 
-CI checks the core Lean model. Kani checks are manual.
+CI checks the core Lean model and the
+[Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
+Kani checks are manual.
 
 ## Core model checks
 
@@ -2773,6 +2775,82 @@ Check Occura’s interpretation of offsets, transitions and errors.
 Keep these assumptions explicit in correspondence claims. Record any
 unverified connection from a checked function to its callers as open.
 
+### Zone provider contract
+
+For a bundled zone the provider is jiff 1.1.1 reading the TZif data in
+jiff-tzdb 1.0.0 (IANA 2026f). [zone.rs](../src/recurrence/zone.rs) relies on
+the following. Ticks run from 0001-01-01 up to but excluding 10000-01-01.
+
+1. **Offset.** The offset at every instant is the one in the data, and it
+   applies from the second of a transition on.
+2. **Label.** Every local label has one image, two on either side of one
+   transition, or none because one transition skips it. The two offsets are
+   those before and after that transition.
+3. **Next change.** The first transition strictly after an instant is
+   reported, also one that keeps the offset. The engine asks only where one
+   follows within two days, or to look ahead up to eight days.
+4. **Neighborhood.** From these, `neighborhood` finds no change in
+   `(lo-3d, lo+4d]`, or one that is alone in `(lo-3d, lo+5d]`, or declines.
+5. **Bounds.** Every offset is less than a day, so `Zone::min` and
+   `Zone::max` of one day hold every image. Transitions are at least two
+   days apart, so a label meets at most one.
+6. **Shift.** From ten days before the end the engine asks about the
+   instant 400 years earlier. That needs every explicit transition to be
+   before that instant and the footer to give the same offsets there.
+7. **Footer.** Every zone has one. Without it RFC 9636 leaves local time
+   after the last transition unspecified.
+
+[zone_data.rs](../design/zone_data.rs) checks the contract against
+[tzif_model.rs](../design/tzif_model.rs), a decoder of the TZif bytes
+and the footer rule written from RFC 9636 alone. It compares jiff, the
+functions of `zone.rs` itself, `Zone::preview`, and `Plan::next` and
+`Plan::window` on daily rules. The [testing guide](testing.md#zone-data)
+lists the probes and counts. `mise run sweeps` covers all 598 names and every
+explicit and footer transition through year 9999, without using a repeating
+cycle to shorten the work.
+
+Occura meets the contract at every probe, without exceptions. The last
+explicit transition of any zone is Asia/Hebron's at 2086-10-25T23:00:00Z,
+far before year 9599. The closest two are 5 days and 2 hours apart, in
+America/Goose_Bay. Offsets run from -57,368 to 54,822 seconds.
+
+**jiff 1.1.1 breaks item 2 for one hour in one zone, and `zone.rs` corrects
+it.** In America/Nuuk and its alias America/Godthab, the last explicit
+transition is at 2023-10-29T01:00:00Z. It keeps the offset -02 and only clears
+the daylight saving flag. The footer rule has its autumn change from -01 to -02
+at the same instant. Each label from 23:00:00 to 23:59:59 on 2023-10-28
+therefore has one image, at -02. jiff applies the footer rule to these labels
+and reports a repeated hour, although its own offset at the first of the two
+instants is -02. RFC 9636 section 3.3 uses the footer only after the last
+transition.
+
+`IanaZone::mapping` accepts a repeated label only if the offset in force at
+the earlier instant is the one that jiff names before the change. Otherwise
+the label has the later image alone. The condition does not name a zone. A
+unit test builds zones whose last transition comes from any of 41 offsets,
+at both changes of a footer rule, and compares each minute around it with an
+inverted clock. [iana_seam.rs](../tests/iana_seam.rs) checks the queries of
+rules, cron and Temporal schedules in Nuuk, previews and zone comparison. The
+sweep still compares jiff itself. It requires jiff to differ in that hour and
+nowhere else, so it fails when a new release makes the correction unnecessary.
+
+Jiff's feature `tz-fat`, which Occura does not enable but Jiff does by default,
+turns the footer's transitions through 2037 into explicit ones and so hides the
+defect. Cargo merges features, so Occura gets that reader in an application
+that uses Jiff with its defaults. The sweep runs in both builds.
+
+Still trusted:
+
+* The bundled bytes. They are compared with neither the IANA source nor
+  another compilation of it, and wrong data would be read alike by all.
+* The interior of a stretch without transitions. It is probed at its middle,
+  a day from its ends and five times in each year, not at every second.
+* The step from an offset change found after the shift back to its real year
+  in `neighborhood`. No bundled zone has a transition in the last days of
+  year 9999, so no bundled zone reaches it.
+* That the author of the decoder read the RFC correctly where both sides
+  agree.
+
 ## Proof boundaries for optimization
 
 The reference contract describes observable answers for a fixed input,
@@ -3187,7 +3265,10 @@ Validation in context and composed parser correspondence remain open.
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
-compiled Rust, timezone data or the rest of the recurrence engine.
+compiled Rust, timezone data or the rest of the recurrence engine. The
+[Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
+the functions it names and states its own trust. Tests check the
+[zone provider](#zone-provider-contract) separately.
 
 ## Dense IANA successor
 
@@ -3245,10 +3326,11 @@ The generic collector handles every declined call.
 
 The proof assumes Jiff's ambiguous-time mapping agrees with `resolve`
 for the two offsets around the change, which the tests check for every
-accepted case. The loop correspondence between `Debit.loop` and the
-closed form is argued in the module comment but not mechanized: the loop
-cannot stop before the minimizing label, and every later label maps
-after the minimum. The [native comparison](../src/recurrence/transition_tests.rs)
+accepted case. The [zone provider check](#zone-provider-contract) covers all
+bundled zones. It found one hour in which Jiff is wrong, which the engine
+corrects. Lean does not connect the closed form to `Debit.loop`.
+[Verus](#verus-proof-of-the-one-change-successor) proves that the Rust
+equals its own model of the loop. The [native comparison](../src/recurrence/transition_tests.rs)
 checks each accepted reply against the collector at exactly the reported
 work and one unit less. The default run covers New York and Lord Howe,
 three rules, two seeds, 27 cursors and all 25 policies. The ignored full
@@ -3262,6 +3344,86 @@ before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
 Deliberate faults in the error cost, error condition, boundary image,
 debit bound, quota cap, relevance bound and overlap branch each fail it.
+
+## Verus proof of the one-change successor
+
+[Verus](https://github.com/verus-lang/verus) checks the Rust body of
+`Lattice::successor` against a [contract](../formal/verus/transition_spec.rs)
+that was written without reading that body. Run `mise run verus`. It takes
+about ten seconds and is part of `mise run verify` and CI.
+
+The contract, in plain words:
+
+* The reply and the cost equal those of a recursive model of the generic
+  loop. The model covers a plain fixed grid, one offset change, one retained
+  hit and no UNTIL, RDATE or EXDATE.
+* A hit is the least resolved image at or after the cursor over every label
+  of the rule. A policy error is the first refused label that could still
+  improve on the earlier hits. Only COUNT exhausts the rule, at a cost equal
+  to COUNT. These restate the first clause without the loop.
+* `None` is returned exactly when a premise fails or the next hit is two
+  days or more past the cursor with no policy error before it. The premises
+  are a stride of at most a day, a seed at least a day before the cursor, a
+  cursor at least four days into the era and more than five days before its
+  end, offsets under a day, and with COUNT a seed at least a day into the
+  era and a policy under which every label counts.
+* No arithmetic overflows.
+
+The helpers `tick`, `index`, `least`, `earlier` and `consumes_every_label`,
+and `period::first_index`, have their own contracts. `calendar::jan` equals
+the floor-division formula for every i32 year, which fixes the value of
+`END`. The [checks](../formal/verus/transition_checks.rs) are hand-derived
+examples and lemmas about the contract itself. The
+[proof](../formal/verus/transition_proof.rs) also shows that the label of a
+reported error lies in `(lo-2d, lo+4d)`, as `window` does for a hit.
+
+Not proved:
+
+* That the model of the loop agrees with `collect_from` in
+  [query.rs](../src/recurrence/query.rs). It was compared by reading, and
+  the [native comparison](#one-change-iana-successor) tests it.
+* That the call site meets `callable`, the preconditions. The same holds for
+  the other callers of `first_index`. Verus does not check unannotated code.
+* `Grid::lattice`, which builds the grid, and `Zone::neighborhood`, which
+  finds the change. Faults there pass Verus.
+* That the zone's local-time mapping agrees with two offsets around one
+  change. See the exception [above](#one-change-iana-successor).
+
+Trusted: Verus, the Z3 it bundles, the pinned rustc, and the specifications
+in vstd for the core library methods used, such as `bool::then`,
+`Iterator::all`, `Range::contains`, `min`, `max`, `cmp` and `try_from`.
+`--no-cheating` rejects `assume`, `admit`, `external_body` and
+`assume_specification` in this crate.
+
+Annotations are attributes behind `cfg(verus_keep_ghost)`, which only Verus
+sets. Ordinary builds drop them, need no extra dependency and never open
+`formal/verus`, so the published package leaves those files out. Verus must
+therefore run in the repository.
+
+A new function is annotated the same way after it is listed in
+[AGENTS.md](../AGENTS.md). Someone who has not read the body writes the
+contract first. Then plant faults in the body and confirm that Verus rejects
+them.
+
+To upgrade, change the release and its Rust version together, since each
+release needs one exact toolchain:
+
+1. Download the new release archive and unpack it. Its `verus --version`
+   names the toolchain.
+2. In the `verus` task of [mise.toml](../mise.toml) set `version` and the
+   `rust` version, and for each platform the `url` and the SHA-256
+   `checksum` of its archive.
+3. Run `mise run verus`. If a proof fails, repair the proof and leave the
+   contract alone.
+
+The task pins linux-x64, which CI runs, and macos-arm64. The macOS archive
+has the same layout and Rust version, but nobody has run it here yet. If
+macOS blocks its programs, the archive has `macos_allow_gatekeeper.sh`.
+
+On any other platform `mise run verus` fails, and so does `mise run verify`,
+which includes it. Rely on the CI job there, or use a linux-x64 container.
+If the release has an archive for the platform, add a `platforms` entry with
+its checksum. The other tasks do not need Verus.
 
 ## Counted weekday cycles
 

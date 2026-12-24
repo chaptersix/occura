@@ -484,14 +484,30 @@ impl IanaZone {
     /// Succeeds for every local label in the civil range.
     fn mapping(&self, local: i64) -> Result<Mapping, Error> {
         use jiff::tz::{AmbiguousOffset, TimeZone};
-        let wall = TimeZone::UTC.to_datetime(stamp(local - cycle(local))?);
+        let cycle = cycle(local);
+        let wall = TimeZone::UTC.to_datetime(stamp(local - cycle)?);
         let utc = |off: jiff::tz::Offset| local - i64::from(off.seconds());
         Ok(match self.zone.to_ambiguous_timestamp(wall).offset() {
             AmbiguousOffset::Unambiguous { offset } => Mapping::Unique(utc(offset)),
-            AmbiguousOffset::Fold { before, after } => Mapping::Overlap {
-                earlier: utc(before),
-                later: utc(after),
-            },
+            // From the last explicit transition on, jiff classifies labels by
+            // the footer rule alone. If the rule has a change at that very
+            // instant, jiff takes the offset before it from the rule, although
+            // the data can give another. America/Nuuk is at -02 on both sides
+            // of 2023-10-29T01:00Z where the rule goes from -01 to -02. The
+            // offset at an instant is right, so ask whether the earlier
+            // instant shows the label. A gap needs no such check: it lies
+            // below the first label that the rule classifies.
+            AmbiguousOffset::Fold { before, after } => {
+                let earlier = utc(before);
+                if self.zone.to_offset(stamp(earlier - cycle)?) == before {
+                    Mapping::Overlap {
+                        earlier,
+                        later: utc(after),
+                    }
+                } else {
+                    Mapping::Unique(utc(after))
+                }
+            }
             AmbiguousOffset::Gap { before, after } => {
                 let backward = utc(after);
                 Mapping::Gap {
@@ -501,6 +517,77 @@ impl IanaZone {
                 }
             }
         })
+    }
+}
+
+/// Zones whose last explicit transition falls on a change of the footer rule
+/// but comes from another offset than the rule has before it.
+#[cfg(all(test, feature = "iana"))]
+mod last_transition {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// A version 2 file with one transition, from `old` to the second type.
+    fn tzif(at: i64, old: i32, new: i32, dst: bool, footer: &str) -> Vec<u8> {
+        let header = |times: u32, types: u32, chars: u32| {
+            let mut out = Vec::from(*b"TZif2");
+            out.extend([0; 15 + 12]);
+            for n in [times, types, chars] {
+                out.extend(n.to_be_bytes());
+            }
+            out
+        };
+        // The version 1 block is a placeholder that readers skip.
+        let mut out = header(0, 1, 4);
+        out.extend([0; 6]);
+        out.extend(*b"-00\0");
+        out.extend(header(1, 2, 8));
+        out.extend(at.to_be_bytes());
+        out.push(1);
+        for (offset, dst, name) in [(old, false, 0), (new, dst, 4)] {
+            out.extend(offset.to_be_bytes());
+            out.extend([u8::from(dst), name]);
+        }
+        out.extend(if dst { *b"OLD\0-01\0" } else { *b"OLD\0-02\0" });
+        out.extend(alloc::format!("\n{footer}\n").bytes());
+        out
+    }
+
+    #[test]
+    fn labels_follow_the_offset_in_force_before_it() {
+        const FOOTER: &str = "<-02>2<-01>,M3.5.0/-1,M10.5.0/0";
+        // 2023-10-29T01:00Z ends the rule's summer, 2024-03-31T01:00Z starts it.
+        for (at, new, dst) in [(1_698_541_200, -7200, false), (1_711_846_800, -3600, true)] {
+            for old in (-6 * 3600..=4 * 3600).step_by(900) {
+                let data = tzif(at, old, new, dst, FOOTER);
+                let zone = IanaZone {
+                    name: "Test",
+                    zone: jiff::tz::TimeZone::tzif("Test", &data).unwrap(),
+                };
+                let at = Instant::from_unix(at).unwrap().0;
+                let (old, new) = (i64::from(old), i64::from(new));
+                for step in -(12 * 60)..=12 * 60 {
+                    let label = at + step * 60;
+                    let (x, y) = (label - old, label - new);
+                    // Invert the clock: `old` before `at`, `new` from it on.
+                    let expected = match (x < at, y >= at) {
+                        (true, true) => Mapping::Overlap {
+                            earlier: x,
+                            later: y,
+                        },
+                        (true, false) => Mapping::Unique(x),
+                        (false, true) => Mapping::Unique(y),
+                        (false, false) => Mapping::Gap {
+                            backward: y,
+                            transition: at,
+                            forward: x,
+                        },
+                    };
+                    let actual = zone.mapping(label);
+                    assert_eq!(actual, Ok(expected), "{old} to {new}, minute {step}");
+                }
+            }
+        }
     }
 }
 
