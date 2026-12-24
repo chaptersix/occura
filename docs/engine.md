@@ -594,9 +594,9 @@ begins at 07:30:00Z and is `MissingTime`.
 
 Queries for starts use the same search with N = 0. The query has three sources.
 
-* **The master before the first range.** Its starts from lower(N) up to b, or up to the
-  key of the first range if that is earlier, without those that are the key of an
-  override.
+* **The master before the first range.** Its starts from lower(N) up to b, or up to
+  the key of the first range, cancelled or not, if that is earlier, without those that
+  are the key of an override.
 * **Each range g that is not cancelled**, over the instances m after its key and
   before the key of the next range, cancelled or not. The start of the item is
   within W of m + D(g). W is 0 for a UTC series or a range without a shift, and
@@ -675,16 +675,18 @@ an item limit, fails over one of these intervals:
 * before the first range, from the bound above through s,
 * for a range, from the bound above through s − D(g) + W.
 
-The interval of a range begins after its key and ends before the key of the next
-range, cancelled or not, if these are tighter. The interval before the first range ends
-before the key of that range. The key of a range is in no interval. (Choice) Take New York under gap
-Error, with `DTSTART;TZID=America/New_York:20240309T001000` and
-`FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift
-of 300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after
-March 10 05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative does
-not stop at the next key. The interval would run through 06:50Z and meet the missing
-02:10, whose first projection is 06:10Z, and the query would fail with `MissingTime`
-for a label that the cancelled range covers.
+The interval of a range begins after its key and ends before the key of the next range,
+cancelled or not, if these are tighter. The interval before the first range ends before
+the key of that range. The key of a range is in no interval. For a counted rule only the
+ends hold: the beginning is DTSTART, as below, and the interval can then contain earlier
+keys. (Choice) Take New York under gap Error, with
+`DTSTART;TZID=America/New_York:20240309T001000` and
+`FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift of
+300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after March 10
+05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative does not stop at
+the next key. The interval would run through 06:50Z and meet the missing 02:10, whose
+first projection is 06:10Z, and the query would fail with `MissingTime` for a label that
+the cancelled range covers.
 
 For the interval before the first range, take a daily event at 02:30 in New York from
 March 7, 2024, gap Error, with a cancelled range at March 9 02:30. The window March 8
