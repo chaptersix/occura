@@ -23,6 +23,22 @@ const WITHOUT_RULES: [&str; 4] = [
     "Series examples",
 ];
 
+/// The cases about an override with a TZID that is not the zone of the series.
+const FOREIGN: [&str; 12] = [
+    "start-in-another-zone",
+    "key-in-another-zone",
+    "key-in-a-zone-of-another-name",
+    "zoned-key-on-a-utc-master",
+    "no-master-two-zones",
+    "no-master-cancelled-key-counts",
+    "no-master-cancelled-start-does-not-count",
+    "step-3-before-step-5",
+    "step-5-goes-by-override",
+    "dropped-dates-are-not-read",
+    "cancelled-dates-are-not-read",
+    "basis-before-end-and-duration",
+];
+
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
@@ -66,8 +82,9 @@ fn ensure(holds: bool, fault: &str) -> Result<(), String> {
     holds.then_some(()).ok_or(fault.into())
 }
 
-/// A property line with a date, as DTSTART, or another one of an override.
-fn property(line: &str, zone: &str) -> Result<(), String> {
+/// A property line of a master or an override. `foreign` permits a TZID other
+/// than the zone of the case.
+fn property(line: &str, zone: &str, foreign: bool) -> Result<(), String> {
     let (head, value) = line
         .split_once(':')
         .ok_or(format!("{line:?} has no value"))?;
@@ -78,7 +95,10 @@ fn property(line: &str, zone: &str) -> Result<(), String> {
     for parameter in parameters {
         match parameter.split_once('=') {
             Some(("VALUE", "DATE")) => date = true,
-            Some(("TZID", id)) => local = id == zone || id.contains('/'),
+            Some(("TZID", id)) => {
+                ensure(id == zone || foreign, &format!("the zone {id:?}"))?;
+                local = true;
+            }
             Some(("RANGE", _)) if name == "RECURRENCE-ID" => {}
             _ => return Err(format!("parameter {parameter:?}")),
         }
@@ -111,11 +131,11 @@ fn names(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn input(series: &Series) -> Result<(), String> {
+fn input(series: &Series, foreign: bool) -> Result<(), String> {
     if let Some(master) = series.master {
         ensure(names(master.text)[0] == "DTSTART", "a master has DTSTART")?;
         for line in master.text.lines() {
-            property(line, series.zone)?;
+            property(line, series.zone, false)?;
         }
     }
     match series.overrides {
@@ -126,7 +146,7 @@ fn input(series: &Series) -> Result<(), String> {
                 let distinct: BTreeSet<_> = names.iter().collect();
                 ensure(distinct.len() == names.len(), "a repeated property")?;
                 for line in text.lines() {
-                    property(line, series.zone)?;
+                    property(line, series.zone, foreign)?;
                 }
             }
         }
@@ -135,11 +155,12 @@ fn input(series: &Series) -> Result<(), String> {
             first,
             step,
             rest,
+            last,
         } => {
             instant(first)?;
             ensure(count > 0 && step >= 0, "count and step")?;
-            for line in rest.lines() {
-                property(line, series.zone)?;
+            for line in rest.lines().chain(last.lines()) {
+                property(line, series.zone, foreign)?;
             }
         }
     }
@@ -151,10 +172,7 @@ fn items(items: &[Item]) -> Result<Vec<(NaiveDateTime, NaiveDateTime)>, String> 
     let mut positions = Vec::new();
     for &(key, start, end) in items {
         let at = position((start, key))?;
-        ensure(
-            end == "-" || instant(end)? >= at.0,
-            "an end before its start",
-        )?;
+        ensure(instant(end)? >= at.0, "an end before its start")?;
         positions.push(at);
     }
     ensure(
@@ -174,7 +192,7 @@ fn overlap(
     let positions = items(found)?;
     ensure(from <= to && found.len() <= page, "window or page size")?;
     for (&(_, _, end), at) in found.iter().zip(&positions) {
-        let meets = at.0 < to && (at.0 >= from || end == "-" || instant(end)? > from);
+        let meets = at.0 < to && (at.0 >= from || instant(end)? > from);
         ensure(meets, "an item outside the window")?;
     }
     if let Some(cursor) = cursor.map(position).transpose()? {
@@ -227,7 +245,7 @@ fn answer(ask: &Ask, expect: &Expect) -> Result<(), String> {
             Expect::Page(found, more),
         ) => {
             for line in others.iter().flat_map(|member| member.text.lines()) {
-                property(line, "UTC")?;
+                property(line, "UTC", false)?;
             }
             let keys_are_starts = found.iter().all(|item| item.0 == item.1);
             ensure(keys_are_starts, "in a set the key is the start")?;
@@ -289,7 +307,14 @@ fn check(case: &Case) -> Result<(), String> {
         other.is_empty() || other.ends_with('.'),
         "the alternative is no sentence",
     )?;
-    input(&case.series)?;
+    let choice = |row| {
+        decisions
+            .get(row)
+            .is_some_and(|basis| basis.contains("Choice"))
+    };
+    let told = !other.is_empty() || !case.rows.iter().any(choice);
+    ensure(told, "a Choice without its alternative")?;
+    input(&case.series, FOREIGN.contains(&case.name))?;
     answer(&case.ask, &case.expect)
 }
 
@@ -306,6 +331,16 @@ fn cases_are_well_formed() {
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The list holds no case that keeps to its zone.
+#[test]
+fn foreign_zones_are_used() {
+    for name in FOREIGN {
+        let case = cases().find(|case| case.name == name);
+        let case = case.unwrap_or_else(|| panic!("no case {name}"));
+        assert!(input(&case.series, false).is_err(), "{name}");
+    }
 }
 
 #[test]
@@ -338,8 +373,8 @@ fn every_rule_has_a_case() {
     }
 }
 
-/// A decision that is a Choice also has a case that names what the alternative
-/// would answer.
+/// A decision that is a Choice also has a case where the alternative would
+/// answer something else.
 #[test]
 fn every_decision_has_a_case() {
     let decisions = decisions();
@@ -351,7 +386,7 @@ fn every_decision_has_a_case() {
         let mut found = cases().filter(|case| case.rows.contains(&row)).peekable();
         assert!(found.peek().is_some(), "no case for decision {row}");
         if basis.contains("Choice") {
-            let told = found.any(|case| !case.otherwise.is_empty());
+            let told = found.any(|case| !["", THE_SAME].contains(&case.otherwise));
             assert!(told, "decision {row} has no case with its alternative");
         }
     }
@@ -373,93 +408,168 @@ fn the_check_finds_faults() {
     let window = |page, cursor| Ask::Overlap("20240814T000000Z", "20240815T000000Z", page, cursor);
     const EARLY: Item = ("20240812T070000Z", "20240813T070000Z", "20240813T090000Z");
     let bad = [
-        Case {
-            name: "Page 1",
-            ..good
-        },
-        Case {
-            rule: Rule::Profile("The three rules"),
-            ..good
-        },
-        Case {
-            rule: Rule::Engine("Series examples"),
-            ..good
-        },
-        Case {
-            rows: &[23],
-            ..good
-        },
-        Case { why: "", ..good },
-        Case {
-            otherwise: "unfinished",
-            ..good
-        },
-        Case {
-            series: listed(&["DTSTART:20240814T070000Z"]),
-            ..good
-        },
-        Case {
-            series: listed(&["RECURRENCE-ID:20240230T070000Z"]),
-            ..good
-        },
-        Case {
-            series: listed(&["RECURRENCE-ID:20240814T070000Z\nSUMMARY:x"]),
-            ..good
-        },
-        Case {
-            series: listed(&["RECURRENCE-ID:20240814T070000Z\nSEQUENCE:1\nSEQUENCE:2"]),
-            ..good
-        },
-        Case {
-            ask: Ask::Items,
-            ..good
-        },
-        Case {
-            ask: window(1, more),
-            ..good
-        },
-        Case {
-            ask: window(2, None),
-            ..good
-        },
-        Case {
-            expect: Expect::Page(&[ITEM], Some((ITEM.0, ITEM.1))),
-            ..good
-        },
-        Case {
-            expect: Expect::Page(&[EARLY], None),
-            ..good
-        },
-        Case {
-            expect: Expect::Page(&[(ITEM.0, ITEM.1, ITEM.0)], None),
-            ..good
-        },
-        Case {
-            expect: Expect::Page(&[("2024-08-12", ITEM.1, ITEM.2)], None),
-            ..good
-        },
-        Case {
-            ask: window(9, None),
-            expect: Expect::Page(&[ITEM, ITEM], None),
-            ..good
-        },
-        Case {
-            ask: window(9, None),
-            expect: Expect::Page(&[ITEM, (ITEM.0, "20240814T080000Z", ITEM.2)], None),
-            ..good
-        },
-        Case {
-            ask: Ask::Next(ITEM.1),
-            expect: Expect::Found(ITEM.1),
-            ..good
-        },
-        Case {
-            ask: Ask::Unmatched,
-            expect: Expect::Keys(&[ITEM.1, ITEM.0]),
-            ..good
-        },
+        (
+            "the name",
+            Case {
+                name: "Page 1",
+                ..good
+            },
+        ),
+        (
+            "no rule \"The three rules\"",
+            Case {
+                rule: Rule::Profile("The three rules"),
+                ..good
+            },
+        ),
+        (
+            "no rule \"Series examples\"",
+            Case {
+                rule: Rule::Engine("Series examples"),
+                ..good
+            },
+        ),
+        (
+            "no decision 23",
+            Case {
+                rows: &[23],
+                ..good
+            },
+        ),
+        ("no derivation", Case { why: "", ..good }),
+        (
+            "the alternative is no sentence",
+            Case {
+                otherwise: "unfinished",
+                ..good
+            },
+        ),
+        (
+            "an override has its key first",
+            Case {
+                series: listed(&["DTSTART:20240814T070000Z"]),
+                ..good
+            },
+        ),
+        (
+            "the date in",
+            Case {
+                series: listed(&["RECURRENCE-ID:20240230T070000Z"]),
+                ..good
+            },
+        ),
+        (
+            "property \"SUMMARY\"",
+            Case {
+                series: listed(&["RECURRENCE-ID:20240814T070000Z\nSUMMARY:x"]),
+                ..good
+            },
+        ),
+        (
+            "a repeated property",
+            Case {
+                series: listed(&["RECURRENCE-ID:20240814T070000Z\nSEQUENCE:1\nSEQUENCE:2"]),
+                ..good
+            },
+        ),
+        (
+            "the answer does not fit the question",
+            Case {
+                ask: Ask::Items,
+                ..good
+            },
+        ),
+        (
+            "an item before the cursor",
+            Case {
+                ask: window(1, more),
+                ..good
+            },
+        ),
+        (
+            "`more` is not the last item",
+            Case {
+                ask: window(2, None),
+                ..good
+            },
+        ),
+        (
+            "`more` is not the last item",
+            Case {
+                expect: Expect::Page(&[ITEM], Some((ITEM.0, ITEM.1))),
+                ..good
+            },
+        ),
+        (
+            "an item outside the window",
+            Case {
+                expect: Expect::Page(&[EARLY], None),
+                ..good
+            },
+        ),
+        (
+            "an end before its start",
+            Case {
+                expect: Expect::Page(&[(ITEM.0, ITEM.1, ITEM.0)], None),
+                ..good
+            },
+        ),
+        (
+            "\"2024-08-12\" is no instant",
+            Case {
+                expect: Expect::Page(&[("2024-08-12", ITEM.1, ITEM.2)], None),
+                ..good
+            },
+        ),
+        (
+            "items out of order",
+            Case {
+                ask: window(9, None),
+                expect: Expect::Page(&[ITEM, ITEM], None),
+                ..good
+            },
+        ),
+        (
+            "a key twice",
+            Case {
+                ask: window(9, None),
+                expect: Expect::Page(&[ITEM, (ITEM.0, "20240814T080000Z", ITEM.2)], None),
+                ..good
+            },
+        ),
+        (
+            "`next` is strict",
+            Case {
+                ask: Ask::Next(ITEM.1),
+                expect: Expect::Found(ITEM.1),
+                ..good
+            },
+        ),
+        (
+            "instants out of order",
+            Case {
+                ask: Ask::Unmatched,
+                expect: Expect::Keys(&[ITEM.1, ITEM.0]),
+                ..good
+            },
+        ),
+        (
+            "the zone \"America/New_York\"",
+            Case {
+                series: listed(&["RECURRENCE-ID;TZID=America/New_York:20240814T070000"]),
+                ..good
+            },
+        ),
+        (
+            "a Choice without its alternative",
+            Case {
+                otherwise: "",
+                ..good
+            },
+        ),
     ];
-    for (number, case) in bad.iter().enumerate() {
-        assert!(check(case).is_err(), "fault {number} is not found");
+    for (reason, case) in &bad {
+        let fault = check(case).expect_err(reason);
+        assert!(fault.starts_with(reason), "{fault:?} is not {reason:?}");
     }
 }

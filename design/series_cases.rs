@@ -26,6 +26,18 @@
 //! repeated on October 27, and in New York on March 10 and from 01:00 to 02:00
 //! on November 3. The offsets of Berlin since the first supported instant lie
 //! between +00:53:28 and +03:00, so its span W is 02:06:32.
+//!
+//! The table cannot express these rules:
+//!
+//! * A `RecurrenceSet`, a cron plan or a Temporal plan is no master. A master
+//!   here is a fragment, and the profile names no error.
+//! * There is no query for the end of one start.
+//! * Building spends no work on the rule. `building-does-not-look-for-keys`
+//!   shows one effect of it.
+//! * A shifted start before year 1. The new start of the range is in a supported
+//!   year and later instances start after it, so no zone here has one.
+//! * The exact work of a query. The cases give a bound that must suffice or one
+//!   that cannot.
 
 /// What a missing reading becomes, by the names of the profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +79,8 @@ pub enum Fault {
     Unsupported,
     /// `Unsupported(Reason::MixedTimeBases)`.
     MixedTimeBases,
+    /// `Error::Unsynchronized`: the DTSTART of the master is no instance of its
+    /// rule.
     Unsynchronized,
     InputLimit,
     MissingTime,
@@ -89,15 +103,20 @@ pub struct Master {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Overrides {
-    /// Each override as its property lines, in the order given.
+    /// Each override as its property lines, in the order given. The runner reads
+    /// them. If the interface under test cannot hold a RANGE value or a property
+    /// such as RRULE, the runner reports the fault itself, at its place in
+    /// "Building a series".
     Listed(&'static [&'static str]),
     /// `count` overrides. Number i, from 0, has the UTC key `first` + i × `step`
-    /// seconds and the lines `rest`.
+    /// seconds and the lines `rest`. If `last` is not empty, it is the last of
+    /// the `count` overrides in place of a generated one.
     Generated {
         count: usize,
         first: &'static str,
         step: i64,
         rest: &'static str,
+        last: &'static str,
     },
 }
 
@@ -105,12 +124,14 @@ pub enum Overrides {
 pub struct Series {
     pub master: Option<Master>,
     pub overrides: Overrides,
-    /// The zone of a TZID or the projection zone. `UTC` for a series in UTC.
+    /// The zone of a TZID or the projection zone. `UTC` means a series whose
+    /// values are all in UTC: a runner may give no zone or one without offset.
     pub zone: &'static str,
     pub policy: Policy,
 }
 
-/// Start and key.
+/// A cursor: start, then key, as the profile writes it. The other way round in
+/// [`Item`].
 pub type Position = (&'static str, &'static str);
 
 /// Another member of a set: a UTC fragment, included or excluded.
@@ -120,11 +141,17 @@ pub struct Member {
     pub text: &'static str,
 }
 
+/// The `work` of a question that is not in `Ask::Within`.
+pub const AMPLE: usize = 10_000_000;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Ask {
-    /// Building the series and nothing else.
+    /// Building the series and nothing else. This includes parsing and compiling
+    /// the master and attaching its length.
     Build,
-    /// Every item of the series.
+    /// Every item of the series: the overlap query from `00010101T000000Z` to
+    /// `99991231T235959Z` with a page of 65,536 items. No item of such a case
+    /// starts in the last second.
     Items,
     /// The overlap query: from, to, page size, cursor.
     Overlap(&'static str, &'static str, usize, Option<Position>),
@@ -144,11 +171,13 @@ pub enum Ask {
         page: usize,
         cursor: Option<Position>,
     },
-    /// Another question with this value of `work`. Without it, work is ample.
+    /// Another question with this value of `work`. Without it, `work` is
+    /// [`AMPLE`].
     Within(usize, &'static Ask),
 }
 
-/// Key, start and end. A dash is an end that is `OutOfRange` when reported.
+/// Key, start and end, as the tables of the profile are written. A cursor,
+/// [`Position`], has the start first.
 pub type Item = (&'static str, &'static str, &'static str);
 
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +208,9 @@ pub enum Rule {
     Engine(&'static str),
 }
 
+/// `otherwise` of a case that does not tell a Choice from its alternative.
+pub const THE_SAME: &str = "The same.";
+
 #[derive(Clone, Copy, Debug)]
 pub struct Case {
     pub name: &'static str,
@@ -190,8 +222,8 @@ pub struct Case {
     pub expect: Expect,
     /// The derivation.
     pub why: &'static str,
-    /// For a Choice, the alternative and the answer it would give. Empty if the
-    /// alternative gives the same answer or the rule is not a Choice.
+    /// For a Choice, the alternative and the answer it would give, or
+    /// [`THE_SAME`]. A case that names no Choice in `rows` can leave it empty.
     pub otherwise: &'static str,
 }
 
@@ -404,7 +436,7 @@ pub const SINGLE: &[Case] = cases![
     "key-under-later", Profile("How a key is matched"), [2],
         berlin_by(LATER, NIGHT_OCTOBER, &["RECURRENCE-ID;TZID=Europe/Berlin:20241027T022000\nSTATUS:CANCELLED"]), Items
         => Are(&[("20241026T002000Z", "20241026T002000Z", "20241026T003500Z"), ("20241028T012000Z", "20241028T012000Z", "20241028T013500Z")]),
-        "Under Later both the instance and R of the key are 01:20Z.", "";
+        "Under Later both the instance and R of the key are 01:20Z.", "The same.";
     "utc-key-of-the-pass-not-chosen", Profile("How a key is matched"), [2],
         berlin_by(LATER, NIGHT_OCTOBER, &["RECURRENCE-ID:20241027T002000Z\nSTATUS:CANCELLED"]), Unmatched
         => Keys(&["20241027T002000Z"]),
@@ -429,7 +461,7 @@ pub const SINGLE: &[Case] = cases![
     "new-start-repeated-later", Profile("Dates written in an override"), [19],
         berlin_by(LATER, NOON_OCTOBER, &["RECURRENCE-ID;TZID=Europe/Berlin:20241027T120000\nDTSTART;TZID=Europe/Berlin:20241027T024000\nDURATION:PT30M"]), Overlap("20241027T000000Z", "20241028T000000Z", 10, None)
         => Page(&[("20241027T110000Z", "20241027T014000Z", "20241027T021000Z")], None),
-        "Later selects one instant, 02:40 CET = 01:40Z.", "";
+        "Later selects one instant, 02:40 CET = 01:40Z.", "The same.";
     "new-start-repeated-error", Profile("Dates written in an override"), [19],
         berlin_by(FOLD_ERROR, NOON_OCTOBER, &["RECURRENCE-ID;TZID=Europe/Berlin:20241027T120000\nDTSTART;TZID=Europe/Berlin:20241027T024000\nDURATION:PT30M"]), Build
         => BuildFails(Fault::RepeatedTime), "02:40 was written and is repeated.",
@@ -437,7 +469,7 @@ pub const SINGLE: &[Case] = cases![
     "new-start-missing-default", Profile("Dates written in an override"), [19],
         berlin(NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT30M"]), Items
         => Are(&[("20240330T110000Z", "20240330T110000Z", "20240330T113000Z"), ("20240331T100000Z", "20240331T014000Z", "20240331T021000Z"), ("20240401T100000Z", "20240401T100000Z", "20240401T103000Z")]),
-        "02:40 is missing. By +01:00, the offset before the gap, it is 01:40Z.", "";
+        "02:40 is missing. By +01:00, the offset before the gap, it is 01:40Z.", "The same.";
     "new-start-missing-skip", Profile("Dates written in an override"), [19],
         berlin_by(GAP_SKIP, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT30M"]), Overlap("20240331T000000Z", "20240401T000000Z", 10, None)
         => Page(&[("20240331T100000Z", "20240331T014000Z", "20240331T021000Z")], None),
@@ -446,21 +478,21 @@ pub const SINGLE: &[Case] = cases![
     "new-start-missing-backward", Profile("Dates written in an override"), [19],
         berlin_by(BACKWARD, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT30M"]), Overlap("20240331T000000Z", "20240401T000000Z", 10, None)
         => Page(&[("20240331T100000Z", "20240331T004000Z", "20240331T011000Z")], None),
-        "By +02:00, the offset after the gap, 02:40 is 00:40Z.", "";
+        "By +02:00, the offset after the gap, 02:40 is 00:40Z.", "The same.";
     "new-start-missing-transition", Profile("Dates written in an override"), [19],
         berlin_by(TRANSITION, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT30M"]), Overlap("20240331T000000Z", "20240401T000000Z", 10, None)
         => Page(&[("20240331T100000Z", "20240331T010000Z", "20240331T013000Z")], None),
-        "The first instant after the gap is 01:00Z.", "";
+        "The first instant after the gap is 01:00Z.", "The same.";
     "new-start-missing-error", Profile("Dates written in an override"), [19],
         berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT30M"]), Build
         => BuildFails(Fault::MissingTime), "02:40 was written and is missing.",
         "The offset before the gap, as for a shifted start: 01:40Z.";
     "key-missing-error", Profile("Dates written in an override"), [19],
         berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T024000\nSTATUS:CANCELLED"]), Build
-        => BuildFails(Fault::MissingTime), "The key is a written label too, also if the override is cancelled.", "";
+        => BuildFails(Fault::MissingTime), "The key is a written label too, also if the override is cancelled.", "The same.";
     "key-repeated-error", Profile("Dates written in an override"), [19],
         berlin_by(FOLD_ERROR, NOON_OCTOBER, &["RECURRENCE-ID;TZID=Europe/Berlin:20241027T024000\nSTATUS:CANCELLED"]), Build
-        => BuildFails(Fault::RepeatedTime), "The key occurs twice.", "";
+        => BuildFails(Fault::RepeatedTime), "The key occurs twice.", "The same.";
     "key-missing-skip", Profile("Dates written in an override"), [5, 19],
         berlin_by(GAP_SKIP, "DTSTART;TZID=Europe/Berlin:20240330T021500\nDURATION:PT20M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T021500\nDTSTART;TZID=Europe/Berlin:20240331T100000\nDURATION:PT20M"]), Items
         => Are(&[("20240330T011500Z", "20240330T011500Z", "20240330T013500Z"), ("20240331T011500Z", "20240331T080000Z", "20240331T082000Z"), ("20240401T001500Z", "20240401T001500Z", "20240401T003500Z"), ("20240402T001500Z", "20240402T001500Z", "20240402T003500Z")]),
@@ -469,14 +501,14 @@ pub const SINGLE: &[Case] = cases![
     "end-repeated-later", Profile("Dates written in an override"), [19],
         berlin_by(LATER, NOON_OCTOBER, &["RECURRENCE-ID;TZID=Europe/Berlin:20241027T120000\nDTSTART;TZID=Europe/Berlin:20241027T013000\nDTEND;TZID=Europe/Berlin:20241027T023000"]), Overlap("20241026T230000Z", "20241027T090000Z", 10, None)
         => Page(&[("20241027T110000Z", "20241026T233000Z", "20241027T013000Z")], None),
-        "01:30 is CEST, 23:30Z on October 26. DTEND 02:30 under Later is CET, 01:30Z. The length is two hours.", "";
+        "01:30 is CEST, 23:30Z on October 26. DTEND 02:30 under Later is CET, 01:30Z. The length is two hours.", "The same.";
     "end-missing-error", Profile("Dates written in an override"), [19],
         berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T013000\nDTEND;TZID=Europe/Berlin:20240331T023000"]), Build
-        => BuildFails(Fault::MissingTime), "A written DTEND is missing.", "";
+        => BuildFails(Fault::MissingTime), "A written DTEND is missing.", "The same.";
     "date-start-without-midnight", Profile("Dates written in an override"), [19],
         series(plan("DTSTART;VALUE=DATE:20240305\nRRULE:FREQ=DAILY;COUNT=2"), &["RECURRENCE-ID;VALUE=DATE:20240306\nDTSTART;VALUE=DATE:20240310"], HAVANA, BACKWARD), Items
         => Are(&[("20240305T050000Z", "20240305T050000Z", "20240306T050000Z"), ("20240306T050000Z", "20240310T040000Z", "20240311T040000Z")]),
-        "Midnight on March 10 is missing in Havana. By −04:00, the offset after the gap, it is 04:00Z, which reads March 9 23:00. Its date is still March 10, so one day ends at midnight on March 11, 04:00Z.", "";
+        "Midnight on March 10 is missing in Havana. By −04:00, the offset after the gap, it is 04:00Z, which reads March 9 23:00. Its date is still March 10, so one day ends at midnight on March 11, 04:00Z.", "The same.";
 
     // The length.
     "start-and-end-across-a-change", Profile("The length of an override"), [],
@@ -511,6 +543,10 @@ pub const SINGLE: &[Case] = cases![
         => Page(&[("20240309T220000Z", "20240309T220000Z", "20240310T000000Z")], None),
         "It starts at its key, 22:00Z, and ends at 19:00 EST, March 10 00:00Z.",
         "`Invalid`, for the missing DTSTART.";
+    "end-alone-date", Profile("The length of an override"), [4],
+        berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTEND;VALUE=DATE:20240815"]), Items
+        => Are(&[("20240804T220000Z", "20240804T220000Z", "20240806T220000Z"), ("20240811T220000Z", "20240811T220000Z", "20240814T220000Z"), ("20240818T220000Z", "20240818T220000Z", "20240820T220000Z")]),
+        "From the key, August 12, to August 15 are three days. Midnight on August 12 is August 11 22:00Z.", "`Invalid`, for the missing DTSTART.";
     "duration-alone", Profile("The length of an override"), [4],
         new_york(FIVE_PM, &["RECURRENCE-ID;TZID=America/New_York:20240309T170000\nDURATION:PT3H"]), Overlap("20240309T000000Z", "20240310T120000Z", 10, None)
         => Page(&[("20240309T220000Z", "20240309T220000Z", "20240310T010000Z")], None),
@@ -574,7 +610,7 @@ pub const KEYS: &[Case] = cases![
     "exdate-and-cancelled", Profile("A key that is no instance"), [8, 14],
         berlin(AUGUST_LESS_13, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
-        "Neither the master nor the cancelled override gives an item on August 13.", "";
+        "Neither the master nor the cancelled override gives an item on August 13.", "An item with a status, at August 13 07:00Z.";
     "no-master", Profile("A key that is no instance"), [7],
         alone(&["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T141000\nDTEND;TZID=Europe/Berlin:20240813T150000", "RECURRENCE-ID;TZID=Europe/Berlin:20240815T090000\nDTSTART;TZID=Europe/Berlin:20240812T080000\nDTEND;TZID=Europe/Berlin:20240812T081500"], B), Items
         => Are(&[("20240815T070000Z", "20240812T060000Z", "20240812T061500Z"), ("20240813T070000Z", "20240813T121000Z", "20240813T130000Z")]),
@@ -661,7 +697,7 @@ pub const KEYS: &[Case] = cases![
     "earlier-instance-moved-into-a-cancelled-range", Profile("Cancelled components"), [16],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240812T090000\nDTSTART;TZID=Europe/Berlin:20240815T120000\nDTEND;TZID=Europe/Berlin:20240815T123000"]), Items
         => Are(&[("20240812T070000Z", "20240815T100000Z", "20240815T103000Z")]),
-        "A range goes by keys. The key of August 12 is before it, whatever the new time.", "";
+        "A range goes by keys. The key of August 12 is before it, whatever the new time.", "Only August 13 is cancelled, and August 14 and 15 stay.";
     "cancelled-range-until-the-next", Profile("Cancelled components"), [13, 16],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T100000\nDTEND;TZID=Europe/Berlin:20240814T103000"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T080000Z", "20240814T083000Z"), ("20240815T070000Z", "20240815T080000Z", "20240815T083000Z")]),
@@ -673,7 +709,7 @@ pub const KEYS: &[Case] = cases![
     "cancelled-inside-a-range", Profile("Cancelled components"), [14],
         utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z\nDTSTART:20240212T150000Z\nDURATION:PT1H", "RECURRENCE-ID:20240219T140000Z\nSTATUS:CANCELLED"]), Items
         => Are(&[("20240205T140000Z", "20240205T140000Z", "20240205T153000Z"), ("20240212T140000Z", "20240212T150000Z", "20240212T160000Z"), ("20240226T140000Z", "20240226T150000Z", "20240226T160000Z")]),
-        "The key names the original start of February 19, which the range would have moved to 15:00Z.", "";
+        "The key names the original start of February 19, which the range would have moved to 15:00Z.", "An item with a status, at February 19 14:00Z.";
 ];
 
 /// RANGE=THISANDFUTURE.
@@ -681,11 +717,11 @@ pub const RANGES: &[Case] = cases![
     "shifts-later-instances", Profile("RANGE=THISANDFUTURE"), [11, 12],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T113000\nDTEND;TZID=Europe/Berlin:20240813T130000"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T093000Z", "20240813T110000Z"), ("20240814T070000Z", "20240814T093000Z", "20240814T110000Z"), ("20240815T070000Z", "20240815T093000Z", "20240815T110000Z")]),
-        "D is 2 h 30 min and the length 90 minutes. August 12 has an earlier key.", "";
+        "D is 2 h 30 min and the length 90 minutes. August 12 has an earlier key.", "The same.";
     "single-inside-a-range", Profile("RANGE=THISANDFUTURE"), [11],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T113000\nDTEND;TZID=Europe/Berlin:20240813T130000", "RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T100000\nDTEND;TZID=Europe/Berlin:20240814T101000"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T093000Z", "20240813T110000Z"), ("20240814T070000Z", "20240814T080000Z", "20240814T081000Z"), ("20240815T070000Z", "20240815T093000Z", "20240815T110000Z")]),
-        "The single of August 14 has its own time and length. August 15 is shifted as before.", "";
+        "The single of August 14 has its own time and length. August 15 is shifted as before.", "The same.";
     "single-without-dates-inside-a-range", Profile("RANGE=THISANDFUTURE"), [4],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T113000\nDTEND;TZID=Europe/Berlin:20240813T130000", "RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000"]), Overlap("20240814T000000Z", "20240815T000000Z", 10, None)
         => Page(&[("20240814T070000Z", "20240814T070000Z", "20240814T074500Z")], None),
@@ -694,7 +730,7 @@ pub const RANGES: &[Case] = cases![
     "earlier-key-moved-behind-a-range", Profile("RANGE=THISANDFUTURE"), [11],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240812T090000\nDTSTART;TZID=Europe/Berlin:20240814T200000\nDTEND;TZID=Europe/Berlin:20240814T210000", "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T100000\nDTEND;TZID=Europe/Berlin:20240813T103000"]), Items
         => Are(&[("20240813T070000Z", "20240813T080000Z", "20240813T083000Z"), ("20240814T070000Z", "20240814T080000Z", "20240814T083000Z"), ("20240812T070000Z", "20240814T180000Z", "20240814T190000Z"), ("20240815T070000Z", "20240815T080000Z", "20240815T083000Z")]),
-        "Subsequent goes by the key. That of August 12 is before the range, so its item stays at 20:00 CEST = 18:00Z.", "";
+        "Subsequent goes by the key. That of August 12 is before the range, so its item stays at 20:00 CEST = 18:00Z.", "The same.";
 
     // The shift, across an offset change.
     "march-25-hours", Profile("The shift of a range"), [11],
@@ -740,7 +776,7 @@ pub const RANGES: &[Case] = cases![
     "utc-seconds", Profile("The shift of a range"), [11],
         utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z\nDTSTART:20240213T151500Z\nDTEND:20240213T171500Z"]), Items
         => Are(&[("20240205T140000Z", "20240205T140000Z", "20240205T153000Z"), ("20240212T140000Z", "20240213T151500Z", "20240213T171500Z"), ("20240219T140000Z", "20240220T151500Z", "20240220T171500Z"), ("20240226T140000Z", "20240227T151500Z", "20240227T171500Z")]),
-        "D is 25 h 15 min, for every later instance.", "";
+        "D is 25 h 15 min, for every later instance.", "The same.";
     "date-days", Profile("The shift of a range"), [11],
         berlin("DTSTART;VALUE=DATE:20240329\nRRULE:FREQ=DAILY;COUNT=4", &["RECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20240330\nDTSTART;VALUE=DATE:20240331\nDTEND;VALUE=DATE:20240402"]), Items
         => Are(&[("20240328T230000Z", "20240328T230000Z", "20240329T230000Z"), ("20240329T230000Z", "20240330T230000Z", "20240401T220000Z"), ("20240330T230000Z", "20240331T220000Z", "20240402T220000Z"), ("20240331T220000Z", "20240401T220000Z", "20240403T220000Z")]),
@@ -754,11 +790,11 @@ pub const RANGES: &[Case] = cases![
     "date-shift-onto-a-missing-midnight", Profile("The shift of a range"), [20],
         series(plan("DTSTART;VALUE=DATE:20240308\nRRULE:FREQ=DAILY;COUNT=3"), &["RECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20240308\nDTSTART;VALUE=DATE:20240309"], HAVANA, DEFAULT), Items
         => Are(&[("20240308T050000Z", "20240309T050000Z", "20240310T050000Z"), ("20240309T050000Z", "20240310T050000Z", "20240311T040000Z"), ("20240310T050000Z", "20240311T040000Z", "20240312T040000Z")]),
-        "Midnight on March 10 is missing in Havana and by −05:00 is 05:00Z. From March 11 midnight is 04:00Z. The instance of March 10, 05:00Z, reads 01:00 and has the date March 10, so it moves to the midnight of March 11.", "";
+        "Midnight on March 10 is missing in Havana and by −05:00 is 05:00Z. From March 11 midnight is 04:00Z. The instance of March 10, 05:00Z, reads 01:00 and has the date March 10, so it moves to the midnight of March 11.", "The same.";
     "date-shift-under-backward", Profile("The shift of a range"), [20],
         series(plan("DTSTART;VALUE=DATE:20240308\nRRULE:FREQ=DAILY;COUNT=3"), &["RECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20240308\nDTSTART;VALUE=DATE:20240309"], HAVANA, BACKWARD), Items
         => Are(&[("20240308T050000Z", "20240309T050000Z", "20240310T040000Z"), ("20240309T050000Z", "20240310T040000Z", "20240311T040000Z"), ("20240310T040000Z", "20240311T040000Z", "20240312T040000Z")]),
-        "By −04:00 the missing midnight is 04:00Z, which reads March 9 23:00. date() is the latest date whose midnight it is, March 10. So the instance of March 10 moves to March 11, not to March 10.", "";
+        "By −04:00 the missing midnight is 04:00Z, which reads March 9 23:00. date() is the latest date whose midnight it is, March 10. So the instance of March 10 moves to March 11, not to March 10.", "The same.";
     "no-shift-keeps-both-passes", Profile("The shift of a range"), [11],
         berlin_by(BOTH, NIGHT_OCTOBER, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241026T022000\nDTSTART;TZID=Europe/Berlin:20241026T022000\nDTEND;TZID=Europe/Berlin:20241026T031000"]), Items
         => Are(&[("20241026T002000Z", "20241026T002000Z", "20241026T011000Z"), ("20241027T002000Z", "20241027T002000Z", "20241027T011000Z"), ("20241027T012000Z", "20241027T012000Z", "20241027T021000Z"), ("20241028T012000Z", "20241028T012000Z", "20241028T021000Z")]),
@@ -767,7 +803,7 @@ pub const RANGES: &[Case] = cases![
     "range-from-the-second-pass", Profile("The shift of a range"), [2, 11],
         berlin_by(BOTH, NIGHT_OCTOBER, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20241027T012000Z\nDTSTART;TZID=Europe/Berlin:20241027T042000\nDURATION:PT15M"]), Items
         => Are(&[("20241026T002000Z", "20241026T002000Z", "20241026T003500Z"), ("20241027T002000Z", "20241027T002000Z", "20241027T003500Z"), ("20241027T012000Z", "20241027T032000Z", "20241027T033500Z"), ("20241028T012000Z", "20241028T032000Z", "20241028T033500Z")]),
-        "K is the second pass and reads 02:20. S is 04:20 CET = 03:20Z, so D is 2 h. The first pass, 00:20Z, is before K. October 28 02:20 gives 04:20 = 03:20Z.", "";
+        "K is the second pass and reads 02:20. S is 04:20 CET = 03:20Z, so D is 2 h. The first pass, 00:20Z, is before K. October 28 02:20 gives 04:20 = 03:20Z.", "Compared as text the UTC key names nothing, and 01:20Z stays as a fifth item.";
     "both-passes-shifted-to-one-start", Profile("The shift of a range"), [10, 20],
         berlin_by(BOTH, NIGHT_OCTOBER, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241026T022000\nDTSTART;TZID=Europe/Berlin:20241027T090000\nDURATION:PT15M"]), Items
         => Are(&[("20241026T002000Z", "20241027T080000Z", "20241027T081500Z"), ("20241027T002000Z", "20241028T080000Z", "20241028T081500Z"), ("20241027T012000Z", "20241028T080000Z", "20241028T081500Z"), ("20241028T012000Z", "20241029T080000Z", "20241029T081500Z")]),
@@ -781,7 +817,7 @@ pub const RANGES: &[Case] = cases![
     "shifted-into-a-gap", Profile("The shift of a range"), [20],
         berlin("DTSTART;TZID=Europe/Berlin:20240330T011000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240330T011000\nDTSTART;TZID=Europe/Berlin:20240330T025000\nDURATION:PT10M"]), Items
         => Are(&[("20240330T001000Z", "20240330T015000Z", "20240330T020000Z"), ("20240331T001000Z", "20240331T015000Z", "20240331T020000Z"), ("20240331T231000Z", "20240401T005000Z", "20240401T010000Z")]),
-        "D is 1 h 40 min. March 31 02:50 is missing and by +01:00 is 01:50Z, 03:50 CEST. April 1 01:10 CEST = March 31 23:10Z moves to 02:50 CEST = 00:50Z.", "";
+        "D is 1 h 40 min. March 31 02:50 is missing and by +01:00 is 01:50Z, 03:50 CEST. April 1 01:10 CEST = March 31 23:10Z moves to 02:50 CEST = 00:50Z.", "The same.";
     "shifted-into-a-gap-error", Profile("The shift of a range"), [20],
         berlin_by(STRICT, "DTSTART;TZID=Europe/Berlin:20240330T011000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240330T011000\nDTSTART;TZID=Europe/Berlin:20240330T025000\nDURATION:PT10M"]), Overlap("20240331T000000Z", "20240331T120000Z", 10, None)
         => Page(&[("20240331T001000Z", "20240331T015000Z", "20240331T020000Z")], None),
@@ -793,23 +829,27 @@ pub const RANGES: &[Case] = cases![
     "shifted-into-a-gap-backward", Profile("The shift of a range"), [20],
         berlin_by(BACKWARD, "DTSTART;TZID=Europe/Berlin:20240330T011000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240330T011000\nDTSTART;TZID=Europe/Berlin:20240330T025000\nDURATION:PT10M"]), Overlap("20240331T000000Z", "20240331T120000Z", 10, None)
         => Page(&[("20240331T001000Z", "20240331T005000Z", "20240331T010000Z")], None),
-        "02:50 by +02:00 is 00:50Z.", "";
+        "02:50 by +02:00 is 00:50Z.", "The same.";
     "shifted-into-a-gap-transition", Profile("The shift of a range"), [20],
         berlin_by(TRANSITION, "DTSTART;TZID=Europe/Berlin:20240330T011000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240330T011000\nDTSTART;TZID=Europe/Berlin:20240330T025000\nDURATION:PT10M"]), Overlap("20240331T000000Z", "20240331T120000Z", 10, None)
         => Page(&[("20240331T001000Z", "20240331T010000Z", "20240331T011000Z")], None),
-        "The first instant after the gap is 01:00Z.", "";
+        "The first instant after the gap is 01:00Z.", "The same.";
     "shifted-into-an-overlap", Profile("The shift of a range"), [20],
         berlin("DTSTART;TZID=Europe/Berlin:20241025T235000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T235000\nDTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT10M"]), Items
         => Are(&[("20241025T215000Z", "20241026T001000Z", "20241026T002000Z"), ("20241026T215000Z", "20241027T001000Z", "20241027T002000Z"), ("20241027T225000Z", "20241028T011000Z", "20241028T012000Z")]),
-        "D is 2 h 20 min. October 27 02:10 is repeated and the first is CEST, 00:10Z. October 27 23:50 CET = 22:50Z moves to October 28 02:10 CET = 01:10Z.", "";
+        "D is 2 h 20 min. October 27 02:10 is repeated and the first is CEST, 00:10Z. October 27 23:50 CET = 22:50Z moves to October 28 02:10 CET = 01:10Z.", "The same.";
     "shifted-into-an-overlap-later", Profile("The shift of a range"), [20],
         berlin_by(LATER, "DTSTART;TZID=Europe/Berlin:20241025T235000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T235000\nDTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT10M"]), Overlap("20241027T000000Z", "20241027T120000Z", 10, None)
         => Page(&[("20241026T215000Z", "20241027T011000Z", "20241027T012000Z")], None),
-        "The second 02:10 is CET, 01:10Z.", "";
+        "The second 02:10 is CET, 01:10Z.", "The same.";
     "shifted-into-an-overlap-both", Profile("The shift of a range"), [20],
         berlin_by(BOTH, "DTSTART;TZID=Europe/Berlin:20241025T235000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T235000\nDTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT10M"]), Overlap("20241027T000000Z", "20241027T120000Z", 10, None)
         => Page(&[("20241026T215000Z", "20241027T001000Z", "20241027T002000Z")], None),
         "One instance moves to one instant, the first 02:10.", "Two items with the key October 26 21:50Z, at 00:10Z and 01:10Z.";
+    "shifted-into-an-overlap-skip", Profile("The shift of a range"), [20],
+        berlin_by(FOLD_SKIP, "DTSTART;TZID=Europe/Berlin:20241025T235000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T235000\nDTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT10M"]), Overlap("20241027T000000Z", "20241027T120000Z", 10, None)
+        => Page(&[("20241026T215000Z", "20241027T001000Z", "20241027T002000Z")], None),
+        "Skip selects no instant for 02:10, so R is the first occurrence, 00:10Z.", "Applied as to a label of the rule, Skip leaves October 27 without an item.";
     "shifted-into-an-overlap-error", Profile("The shift of a range"), [20],
         berlin_by(STRICT, "DTSTART;TZID=Europe/Berlin:20241025T235000\nDURATION:PT10M\nRRULE:FREQ=DAILY;COUNT=3", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T235000\nDTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT10M"]), Overlap("20241027T000000Z", "20241027T120000Z", 10, None)
         => Page(&[("20241026T215000Z", "20241027T001000Z", "20241027T002000Z")], None),
@@ -827,7 +867,7 @@ pub const RANGES: &[Case] = cases![
     "past-the-last-year", Profile("The shift of a range"), [21],
         utc("DTSTART:99991210T060000Z\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4", &["RECURRENCE-ID;RANGE=THISANDFUTURE:99991217T060000Z\nDTSTART:99991225T050000Z\nDURATION:PT1H"]), Items
         => Are(&[("99991210T060000Z", "99991210T060000Z", "99991210T070000Z"), ("99991217T060000Z", "99991225T050000Z", "99991225T060000Z")]),
-        "D is 7 days 23 h. December 24 06:00Z and December 31 06:00Z would start on January 1 05:00Z and January 8 05:00Z of the year 10000. They do not occur.", "";
+        "D is 7 days 23 h. December 24 06:00Z and December 31 06:00Z would start on January 1 05:00Z and January 8 05:00Z of the year 10000. They do not occur.", "`OutOfRange`, since the query reaches the two instances.";
     "next-past-the-last-year", Profile("The shift of a range"), [21],
         utc("DTSTART:99991210T060000Z\nDURATION:PT1H\nRRULE:FREQ=WEEKLY;COUNT=4", &["RECURRENCE-ID;RANGE=THISANDFUTURE:99991217T060000Z\nDTSTART:99991225T050000Z\nDURATION:PT1H"]), Next("99991225T050000Z")
         => Exhausted,
@@ -925,6 +965,9 @@ pub const BUILDING: &[Case] = cases![
     "key-in-another-zone", Profile("Time bases"), [18],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=America/New_York:20240814T030000\nSTATUS:CANCELLED"]), Build
         => BuildFails(Fault::MixedTimeBases), "03:00 EDT is the instant of the instance, but the TZID differs.", "With a second zone, August 14 is cancelled.";
+    "key-in-a-zone-of-another-name", Profile("Time bases"), [18],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Arctic/Longyearbyen:20240814T090000\nSTATUS:CANCELLED"]), Build
+        => BuildFails(Fault::MixedTimeBases), "Longyearbyen is a link to Berlin with the same offsets, but the TZID text differs.", "With zones compared by their rules, August 14 is cancelled.";
     "floating-key-on-a-zoned-master", Profile("Time bases"), [18],
         berlin(AUGUST, &["RECURRENCE-ID:20240814T090000\nSTATUS:CANCELLED"]), Build
         => BuildFails(Fault::MixedTimeBases), "A floating key has another basis than a zoned master.", "Read in the zone, it cancels August 14.";
@@ -936,10 +979,10 @@ pub const BUILDING: &[Case] = cases![
         => BuildFails(Fault::MixedTimeBases), "Only a zoned master takes UTC values.", "As an instant, it cancels August 14.";
     "utc-start-on-a-date-master", Profile("Time bases"), [18],
         berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTSTART:20240813T220000Z"]), Build
-        => BuildFails(Fault::MixedTimeBases), "Only a zoned master takes UTC values.", "";
+        => BuildFails(Fault::MixedTimeBases), "Only a zoned master takes UTC values.", "The same.";
     "timed-start-on-a-date-master", Profile("Time bases"), [18],
         berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTSTART:20240814T090000\nDURATION:PT1H"]), Build
-        => BuildFails(Fault::MixedTimeBases), "An all-day instance cannot become a timed one.", "";
+        => BuildFails(Fault::MixedTimeBases), "An all-day instance cannot become a timed one.", "The same.";
     "zoned-key-on-a-utc-master", Profile("Time bases"), [18],
         utc(FEBRUARY, &["RECURRENCE-ID;TZID=Europe/Berlin:20240212T150000\nSTATUS:CANCELLED"]), Build
         => BuildFails(Fault::MixedTimeBases), "15:00 CET is 14:00Z, but a series in UTC has no zone.", "As an instant, it cancels February 12.";
@@ -954,40 +997,40 @@ pub const BUILDING: &[Case] = cases![
     "no-master-utc-only", Profile("Time bases"), [7, 18],
         alone(&["RECURRENCE-ID:20240330T140000Z\nDURATION:P1D"], "UTC"), Items
         => Are(&[("20240330T140000Z", "20240330T140000Z", "20240331T140000Z")]),
-        "The series is in UTC, where a day is 86,400 seconds.", "";
+        "The series is in UTC, where a day is 86,400 seconds.", "`Invalid`, for the missing master.";
     "no-master-two-zones", Profile("Time bases"), [7, 18],
         alone(&["RECURRENCE-ID;TZID=Europe/Berlin:20240405T100000", "RECURRENCE-ID;TZID=America/New_York:20240406T100000"], B), Build
         => BuildFails(Fault::MixedTimeBases), "Two zones among the keys.", "With a zone for each override both stand.";
     "no-master-utc-and-floating", Profile("Time bases"), [7, 18],
         alone(&["RECURRENCE-ID:20240405T080000Z", "RECURRENCE-ID:20240406T100000"], B), Build
-        => BuildFails(Fault::MixedTimeBases), "UTC goes with one zone and with nothing else.", "";
+        => BuildFails(Fault::MixedTimeBases), "UTC goes with one zone and with nothing else.", "With a basis for each override both stand.";
     "no-master-cancelled-key-counts", Profile("Time bases"), [7, 18],
         alone(&["RECURRENCE-ID;TZID=Europe/Berlin:20240405T100000", "RECURRENCE-ID;TZID=America/New_York:20240406T100000\nSTATUS:CANCELLED"], B), Build
-        => BuildFails(Fault::MixedTimeBases), "Every key gives a basis, also that of a cancelled override.", "";
+        => BuildFails(Fault::MixedTimeBases), "Every key gives a basis, also that of a cancelled override.", "With a zone for each override the first one stands.";
     "no-master-cancelled-start-does-not-count", Profile("Time bases"), [7, 14],
         alone(&["RECURRENCE-ID;TZID=Europe/Berlin:20240405T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240406T100000\nDTSTART;TZID=America/New_York:20240406T100000\nSTATUS:CANCELLED"], B), Items
         => Are(&[("20240405T080000Z", "20240405T080000Z", "20240405T080000Z")]),
-        "The DTSTART of a cancelled override is not read. 10:00 CEST is 08:00Z.", "";
+        "The DTSTART of a cancelled override is not read. 10:00 CEST is 08:00Z.", "`Invalid`, for the missing master.";
 
     // The order of building.
     "master-fault-first", Profile("Building a series"), [],
         utc("DTSTART:20240205T140000Z\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4", &["RECURRENCE-ID;RANGE=THISANDNEXT:20240212T140000Z"]), Build
         => BuildFails(Fault::Unsynchronized), "Step 1 before step 3. February 5 is a Monday and no instance of the rule.", "";
     "master-fault-before-the-limit", Profile("Building a series"), [],
-        Series { master: plan("DTSTART:20240205T140000Z\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4"), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "" }, zone: "UTC", policy: DEFAULT }, Build
+        Series { master: plan("DTSTART:20240205T140000Z\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4"), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "", last: "" }, zone: "UTC", policy: DEFAULT }, Build
         => BuildFails(Fault::Unsynchronized), "Step 1 before step 2.", "";
     "as-many-overrides-as-allowed", Profile("Building a series"), [7],
-        Series { master: None, overrides: Generated { count: 65_536, first: "20240101T000000Z", step: 60, rest: "DURATION:PT1M" }, zone: "UTC", policy: DEFAULT }, Overlap("20240215T121400Z", "20240216T000000Z", 10, None)
+        Series { master: None, overrides: Generated { count: 65_536, first: "20240101T000000Z", step: 60, rest: "DURATION:PT1M", last: "" }, zone: "UTC", policy: DEFAULT }, Overlap("20240215T121400Z", "20240216T000000Z", 10, None)
         => Page(&[("20240215T121400Z", "20240215T121400Z", "20240215T121500Z"), ("20240215T121500Z", "20240215T121500Z", "20240215T121600Z")], None),
         "One override each minute. The last is 65,535 minutes = 45 days 12 h 15 min after January 1. The one of 12:13 ends when the window begins.", "`Invalid`.";
     "one-override-too-many", Profile("Building a series"), [],
-        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "" }, zone: "UTC", policy: DEFAULT }, Build
+        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "", last: "" }, zone: "UTC", policy: DEFAULT }, Build
         => BuildFails(Fault::InputLimit), "One over 65,536.", "Without a limit the series is built.";
     "limit-counts-equal-keys", Profile("Building a series"), [9],
-        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240212T140000Z", step: 0, rest: "" }, zone: "UTC", policy: DEFAULT }, Build
+        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240212T140000Z", step: 0, rest: "", last: "" }, zone: "UTC", policy: DEFAULT }, Build
         => BuildFails(Fault::InputLimit), "All that were given count, although step 4 would keep one.", "Without a limit the series is built.";
     "limit-before-each-override", Profile("Building a series"), [],
-        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "RRULE:FREQ=DAILY" }, zone: "UTC", policy: DEFAULT }, Build
+        Series { master: plan(FEBRUARY), overrides: Generated { count: 65_537, first: "20240101T000000Z", step: 60, rest: "RRULE:FREQ=DAILY", last: "" }, zone: "UTC", policy: DEFAULT }, Build
         => BuildFails(Fault::InputLimit), "Step 2 before step 3.", "";
     "range-value-before-property", Profile("Building a series"), [],
         utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDNEXT:20240212T140000Z\nRRULE:FREQ=DAILY"]), Build
@@ -1017,7 +1060,7 @@ pub const BUILDING: &[Case] = cases![
     "cancelled-dates-are-not-read", Profile("Building a series"), [14],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=America/New_York:20240813T090000\nDTEND;TZID=Europe/Berlin:20240813T010000\nDURATION:PT1H\nSTATUS:CANCELLED"]), Overlap("20240813T000000Z", "20240814T000000Z", 10, None)
         => Page(&[], None),
-        "Neither the zone nor DTEND beside DURATION is reported.", "";
+        "Neither the zone nor DTEND beside DURATION is reported.", "An item with a status.";
     "dropped-range-value-is-read", Profile("Building a series"), [9, 17],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDPRIOR;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:1"]), Build
         => BuildFails(Fault::Unsupported), "Step 3 reads every override, also a cancelled one that step 4 would drop.", "Ignoring it, the series is that of the master.";
@@ -1050,7 +1093,7 @@ pub const BUILDING: &[Case] = cases![
         => BuildFails(Fault::Invalid), "The second override ends before it starts.", "Leaving it out gives a series with August 13 at 07:00Z.";
     "cancelled-master-with-a-fault", Profile("Building a series"), [15],
         series(cancelled(AUGUST), &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T100000\nDTEND;TZID=Europe/Berlin:20240813T093000"], B, DEFAULT), Build
-        => BuildFails(Fault::Invalid), "The status of the master changes no step.", "";
+        => BuildFails(Fault::Invalid), "The status of the master changes no step.", "The same.";
 ];
 
 /// The queries of the engine.
@@ -1074,11 +1117,11 @@ pub const QUERIES: &[Case] = cases![
     "page-ends-between-equal-starts", Engine("The three rules"), [10],
         PILE, Overlap("20240813T000000Z", "20240816T000000Z", 3, None)
         => Page(&[("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240812T070000Z", "20240814T070000Z", "20240814T090000Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z")], Some(("20240814T070000Z", "20240814T070000Z"))),
-        "Two items are left: that of August 20 at the same start, and August 15.", "";
+        "Two items are left: that of August 20 at the same start, and August 15.", "With one item for each start, August 13, 14 and 15 and no `more`.";
     "after-a-page-between-equal-starts", Engine("The three rules"), [10],
         PILE, Overlap("20240813T000000Z", "20240816T000000Z", 3, Some(("20240814T070000Z", "20240814T070000Z")))
         => Page(&[("20240820T070000Z", "20240814T070000Z", "20240814T070000Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")], None),
-        "Strictly after the pair.", "";
+        "Strictly after the pair.", "A cursor that is only the start skips the first of the two.";
     "in-a-set-one-for-each-start", Engine("The three rules"), [10],
         PILE, InSet { included: true, others: &[], from: "20240813T000000Z", to: "20240816T000000Z", page: 10, cursor: None }
         => Page(&[("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T090000Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")], None),
@@ -1086,23 +1129,23 @@ pub const QUERIES: &[Case] = cases![
     "in-a-set-page", Engine("The three rules"), [10],
         PILE, InSet { included: true, others: &[], from: "20240813T000000Z", to: "20240816T000000Z", page: 1, cursor: Some(("20240813T070000Z", "20240813T070000Z")) }
         => Page(&[("20240814T070000Z", "20240814T070000Z", "20240814T090000Z")], Some(("20240814T070000Z", "20240814T070000Z"))),
-        "One occurrence at that start. Its key in the set is the start.", "";
+        "One occurrence at that start. Its key in the set is the start.", "With the keys kept, the page holds one of three items at that start.";
     "in-a-set-with-another-member", Engine("The three rules"), [10],
         PILE, InSet { included: true, others: &[Member { included: true, text: "DTSTART:20240814T070000Z\nDURATION:PT4H" }], from: "20240814T073000Z", to: "20240815T000000Z", page: 10, cursor: None }
         => Page(&[("20240814T070000Z", "20240814T070000Z", "20240814T110000Z")], None),
-        "The other member ends at 11:00Z, later than the 09:00Z of the series.", "";
+        "The other member ends at 11:00Z, later than the 09:00Z of the series.", "With the keys kept, three items: this one and those of August 12 and 14.";
     "in-a-set-excluded-start", Engine("The three rules"), [10],
         PILE, InSet { included: true, others: &[Member { included: false, text: "DTSTART:20240814T070000Z" }], from: "20240813T000000Z", to: "20240816T000000Z", page: 10, cursor: None }
         => Page(&[("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")], None),
-        "An exclusion removes an occurrence by its start, and the three items are one occurrence.", "";
+        "An exclusion removes an occurrence by its start, and the three items are one occurrence.", "The same.";
     "excluded-from-a-set", Engine("The three rules"), [10],
         PILE, InSet { included: false, others: &[Member { included: true, text: "DTSTART:20240812T070000Z\nDURATION:PT15M\nRRULE:FREQ=DAILY;COUNT=5" }], from: "20240812T000000Z", to: "20240817T000000Z", page: 10, cursor: None }
         => Page(&[("20240812T070000Z", "20240812T070000Z", "20240812T071500Z"), ("20240816T070000Z", "20240816T070000Z", "20240816T071500Z")], None),
-        "The starts of the series are August 13, 14 and 15 at 07:00Z. August 12 07:00Z is only a key.", "";
+        "The starts of the series are August 13, 14 and 15 at 07:00Z. August 12 07:00Z is only a key.", "The same.";
     "set-cursor-with-another-key", Engine("The three rules"), [10],
         PILE, InSet { included: true, others: &[], from: "20240813T000000Z", to: "20240816T000000Z", page: 1, cursor: Some(("20240814T070000Z", "20240812T070000Z")) }
         => Fails(Fault::Cursor),
-        "For a set the two values of a cursor are equal.", "";
+        "For a set the two values of a cursor are equal.", "With the keys kept, the cursor is valid.";
 
     // Starts.
     "starts-each-once", Engine("Queries for starts"), [10],
@@ -1116,11 +1159,11 @@ pub const QUERIES: &[Case] = cases![
     "starts-resumed", Engine("Queries for starts"), [10],
         PILE, Starts("20240812T000000Z", "20240816T000000Z", 2, Some("20240814T070000Z"))
         => StartsAre(&["20240815T070000Z"], None),
-        "The cursor is an instant, and the next start is later.", "";
+        "The cursor is an instant, and the next start is later.", "The same.";
     "matches-an-original-start", Engine("Queries for starts"), [1],
         PILE, Matches("20240812T070000Z") => Is(false), "The instance moved to August 14.", "";
     "matches-a-shared-start", Engine("Queries for starts"), [10],
-        PILE, Matches("20240814T070000Z") => Is(true), "Three items start there.", "";
+        PILE, Matches("20240814T070000Z") => Is(true), "Three items start there.", "The same.";
     "next-passes-equal-starts", Engine("Queries for starts"), [10],
         PILE, Next("20240814T070000Z") => Found("20240815T070000Z"), "`next` is strict in the start.", "August 14 07:00Z again.";
     "next-finds-a-moved-start", Engine("Queries for starts"), [1],
@@ -1128,7 +1171,7 @@ pub const QUERIES: &[Case] = cases![
         => Found("20240818T070000Z"), "The key is before the cursor and the start after it.", "";
     "known-empty-master", Engine("Queries for starts"), [14],
         utc("DTSTART:20240205T140000Z\nEXDATE:20240205T140000Z", &["RECURRENCE-ID:20240206T140000Z\nSTATUS:CANCELLED"]), Next("20240101T000000Z")
-        => KnownEmpty, "The master has no RRULE and no date left, and no override that is not cancelled is left.", "";
+        => KnownEmpty, "The master has no RRULE and no date left, and no override that is not cancelled is left.", "An item with a status, at February 6 14:00Z.";
     "override-on-an-empty-master", Engine("Queries for starts"), [5, 8],
         utc("DTSTART:20240205T140000Z\nEXDATE:20240205T140000Z", &["RECURRENCE-ID:20240205T140000Z\nDTSTART:20240205T150000Z"]), Next("20240205T150000Z")
         => Exhausted, "The override stands at 15:00Z, so the series is not empty. Nothing is later.", "If the EXDATE removed the override, `KnownEmpty`.";
@@ -1143,10 +1186,10 @@ pub const QUERIES: &[Case] = cases![
         => KnownEmpty, "A cancelled master, whatever its overrides.", "If the override stood, August 13 12:10Z.";
     "no-master-all-cancelled", Engine("Queries for starts"), [7, 14],
         alone(&["RECURRENCE-ID:20240205T140000Z\nSTATUS:CANCELLED", "RECURRENCE-ID:20240206T140000Z\nSTATUS:CANCELLED"], "UTC"), Next("20240101T000000Z")
-        => KnownEmpty, "The master is absent and no override that is not cancelled is left.", "";
+        => KnownEmpty, "The master is absent and no override that is not cancelled is left.", "`Invalid`, for the missing master.";
     "no-master-exhausted", Engine("Queries for starts"), [7],
         alone(&["RECURRENCE-ID:20240205T140000Z"], "UTC"), Next("20240205T140000Z")
-        => Exhausted, "The only start is not after itself.", "";
+        => Exhausted, "The only start is not after itself.", "`Invalid`, for the missing master.";
 
     // The overlap query.
     "in-progress-by-length", Engine("The overlap query on a series"), [10],
@@ -1198,7 +1241,7 @@ pub const QUERIES: &[Case] = cases![
     "resumed-out-of-the-order-of-keys", Engine("The overlap query on a series"), [10, 11],
         berlin_by(BOTH, "DTSTART;TZID=Europe/Berlin:20241026T021000\nDURATION:PT5M\nRDATE;TZID=Europe/Berlin:20241027T021000,20241027T025000", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241026T021000\nDTSTART;TZID=Europe/Berlin:20241027T051000\nDURATION:PT5M"]), Overlap("20241028T000000Z", "20241029T000000Z", 3, Some(("20241028T045000Z", "20241027T005000Z")))
         => Page(&[("20241027T015000Z", "20241028T045000Z", "20241028T045500Z")], None),
-        "Of the keys after 00:50Z, that of 01:10Z starts at 04:10Z, before the cursor. Only 01:50Z is left.", "";
+        "Of the keys after 00:50Z, that of 01:10Z starts at 04:10Z, before the cursor. Only 01:50Z is left.", "With 28 elapsed hours the keys 01:10Z and 01:50Z follow, at 05:10Z and 05:50Z.";
 
     // The search before the window.
     "moved-in-from-years-away", Engine("The search before the window"), [1],
@@ -1220,11 +1263,27 @@ pub const QUERIES: &[Case] = cases![
     "range-a-year-away", Engine("The search before the window"), [11],
         utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z\nDTSTART:20250212T140000Z\nDURATION:PT90M"]), Overlap("20250219T143000Z", "20250219T150000Z", 10, None)
         => Page(&[("20240219T140000Z", "20250219T140000Z", "20250219T153000Z")], None),
-        "From February 12, 2024 to February 12, 2025 are 366 days, and February 19 + 366 days is February 19, 2025.", "";
+        "From February 12, 2024 to February 12, 2025 are 366 days, and February 19 + 366 days is February 19, 2025.", "The same.";
     "range-a-year-away-original-time", Engine("The search before the window"), [11],
         utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z\nDTSTART:20250212T140000Z\nDURATION:PT90M"]), Overlap("20240212T000000Z", "20240301T000000Z", 10, None)
         => Page(&[], None),
-        "The instances of February 12, 19 and 26 moved to 2025.", "";
+        "The instances of February 12, 19 and 26 moved to 2025.", "The same.";
+    "nominal-day-found-through-v", Engine("The search before the window"), [],
+        berlin("DTSTART;TZID=Europe/Berlin:20241025T100000\nDURATION:P1D\nRRULE:FREQ=DAILY;COUNT=4", &["RECURRENCE-ID;TZID=Europe/Berlin:20241028T100000\nSTATUS:CANCELLED"]), Overlap("20241027T083000Z", "20241027T084000Z", 10, None)
+        => Page(&[("20241026T080000Z", "20241026T080000Z", "20241027T090000Z")], None),
+        "10:00 CEST on October 26 is 08:00Z, and 10:00 CET a day later is 09:00Z: 25 h. The window begins 24 h 30 min after the start, so a search from 08:30Z − 86,400 s + 1 s = October 26 08:30:01Z misses it. V moves the bound earlier. October 27 10:00 CET is after the window.", "";
+    "nominal-day-of-a-range-found-through-v", Engine("The search before the window"), [12],
+        berlin("DTSTART;TZID=Europe/Berlin:20241025T080000\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=4", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T080000\nDTSTART;TZID=Europe/Berlin:20241025T100000\nDURATION:P1D"]), Overlap("20241027T083000Z", "20241027T084000Z", 10, None)
+        => Page(&[("20241026T060000Z", "20241026T080000Z", "20241027T090000Z")], None),
+        "D is 2 h. October 26 08:00 CEST = 06:00Z moves to 10:00 CEST = 08:00Z and ends at 10:00 CET = 09:00Z. The next one starts at October 27 09:00Z.", "With the master's exact kind of length the item ends at October 27 08:00Z and the window is empty.";
+    "shifted-start-found-through-w-before", Engine("The search before the window"), [11],
+        berlin("DTSTART;TZID=Europe/Berlin:20241024T200000\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=5", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20241025T200000\nDTSTART;TZID=Europe/Berlin:20241026T100000\nDURATION:PT5M"]), Overlap("20241027T090000Z", "20241027T090500Z", 10, None)
+        => Page(&[("20241026T180000Z", "20241027T090000Z", "20241027T090500Z")], None),
+        "D is 14 h of reading. October 26 20:00 CEST = 18:00Z moves to October 27 10:00 CET = 09:00Z, 15 h later. 09:00Z − 14 h is 19:00Z, so the instance is found only an offset change earlier.", "With 14 elapsed hours the item starts at 08:00Z and the window is empty.";
+    "shifted-start-found-through-w-after", Engine("The search before the window"), [11],
+        berlin("DTSTART;TZID=Europe/Berlin:20240328T233000\nDURATION:PT25M\nRRULE:FREQ=DAILY;COUNT=5", &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240329T233000\nDTSTART;TZID=Europe/Berlin:20240330T034500\nDURATION:PT25M"]), Overlap("20240331T014500Z", "20240331T015000Z", 10, None)
+        => Page(&[("20240330T223000Z", "20240331T014500Z", "20240331T021000Z")], None),
+        "Derived in berlin-march. The end of the window − 4 h 15 min is March 30 21:35Z, and the instance is at 22:30Z, so it is found only an offset change later.", "With 4 h 15 min elapsed the item starts at 02:45Z and the window is empty.";
     "end-out-of-range-is-built", Engine("The search before the window"), [],
         utc(LAST_DAYS, &["RECURRENCE-ID:99991229T220000Z\nDTSTART:99991231T223000Z\nDURATION:PT3H"]), Overlap("99991228T000000Z", "99991229T000000Z", 10, None)
         => Page(&[("99991228T220000Z", "99991228T220000Z", "99991228T230000Z")], None),
@@ -1244,7 +1303,7 @@ pub const QUERIES: &[Case] = cases![
     "work-for-each-override", Engine("Work on a series"), [7],
         alone(&["RECURRENCE-ID:20240205T140000Z", "RECURRENCE-ID:20240206T140000Z", "RECURRENCE-ID:20240207T140000Z", "RECURRENCE-ID:20240208T140000Z"], "UTC"), Within(4, &Overlap("20240205T000000Z", "20240209T000000Z", 10, None))
         => Page(&[("20240205T140000Z", "20240205T140000Z", "20240205T140000Z"), ("20240206T140000Z", "20240206T140000Z", "20240206T140000Z"), ("20240207T140000Z", "20240207T140000Z", "20240207T140000Z"), ("20240208T140000Z", "20240208T140000Z", "20240208T140000Z")], None),
-        "A query examines at most all four, one unit each, and there is no master to search.", "";
+        "A query examines at most all four, one unit each, and there is no master to search.", "`Invalid`, for the missing master.";
     "too-little-work-for-the-overrides", Engine("Work on a series"), [7],
         alone(&["RECURRENCE-ID:20240205T140000Z", "RECURRENCE-ID:20240206T140000Z", "RECURRENCE-ID:20240207T140000Z", "RECURRENCE-ID:20240208T140000Z"], "UTC"), Within(3, &Overlap("20240205T000000Z", "20240209T000000Z", 10, None))
         => Fails(Fault::BudgetExceeded), "Four items cannot be returned without reading four overrides. There is no partial answer.", "If overrides are free, the page of four.";
@@ -1257,6 +1316,18 @@ pub const QUERIES: &[Case] = cases![
     "cancelled-master-costs-nothing", Engine("Work on a series"), [15],
         series(cancelled(FEBRUARY), &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240205T140000Z", "RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z", "RECURRENCE-ID;RANGE=THISANDFUTURE:20240219T140000Z"], "UTC", DEFAULT), Within(1, &Overlap("20240201T000000Z", "20240301T000000Z", 10, None))
         => Page(&[], None), "It answers without work, so the three ranges are not examined.", "If the overrides stood, their three items.";
+    "work-of-the-master-and-a-range", Engine("Work on a series"), [],
+        utc(FEBRUARY, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240212T140000Z\nDTSTART:20240212T150000Z\nDURATION:PT1H"]), Within(8, &Overlap("20240201T000000Z", "20240301T000000Z", 10, None))
+        => Fails(Fault::BudgetExceeded),
+        "At least nine units: one for each of the instances of February 5, 19 and 26 that the master returns, one for each of their ends, one for each of the two shifted starts and one for the range.", "If overrides and shifted starts are free, six units give the page of four.";
+    "only-overrides-in-reach-are-examined", Engine("Work on a series"), [7],
+        Series { master: None, overrides: Generated { count: 65_536, first: "20240101T000000Z", step: 3_600, rest: "DURATION:PT1M", last: "" }, zone: "UTC", policy: DEFAULT }, Within(35, &Overlap("20240211T160000Z", "20240211T160100Z", 10, None))
+        => Page(&[("20240211T160000Z", "20240211T160000Z", "20240211T160100Z")], None),
+        "One override each hour. E is 60 s, so those that start from 15:59Z to before 16:01Z are in reach: number 1,000, 41 days 16 h after January 1. k + 2 × 16 + 2 = 35.", "`Invalid`, for the missing master.";
+    "a-long-override-puts-others-in-reach", Engine("Work on a series"), [7],
+        Series { master: None, overrides: Generated { count: 65_536, first: "20240101T000000Z", step: 3_600, rest: "DURATION:PT1M", last: "RECURRENCE-ID:20240101T003000Z\nDURATION:P100D" }, zone: "UTC", policy: DEFAULT }, Within(2_435, &Overlap("20240719T000000Z", "20240719T000100Z", 10, None))
+        => Page(&[("20240719T000000Z", "20240719T000000Z", "20240719T000100Z")], None),
+        "July 19 is 200 days = 4,800 h after January 1. E is 100 days = 2,400 h, so numbers 2,400 to 4,800 are in reach, k = 2,401. 2,401 + 2 × 16 + 2 = 2,435. The long one ended on April 10. An index of intervals needs less, which is allowed.", "`Invalid`, for the missing master.";
 
     // DST errors.
     "missing-label-under-a-range", Engine("Errors on a series"), [],
@@ -1290,34 +1361,46 @@ pub const QUERIES: &[Case] = cases![
     "override-does-not-hide-a-missing-label", Engine("Errors on a series"), [],
         berlin_by(GAP_ERROR, HALF_PAST_TWO, &["RECURRENCE-ID:20240331T013000Z\nSTATUS:CANCELLED"]), Overlap("20240331T000000Z", "20240331T060000Z", 10, None)
         => Fails(Fault::MissingTime), "The UTC key raises no error itself. The rule still has the label 02:30 on March 31, and `between` on the master fails.", "An empty page, as under Skip.";
+    "dst-error-before-an-end-out-of-range", Engine("Errors on a series"), [],
+        berlin_by(GAP_ERROR, "DTSTART;TZID=Europe/Berlin:99990325T023000\nDURATION:PT20M\nRRULE:FREQ=DAILY", &["RECURRENCE-ID;TZID=Europe/Berlin:99990330T023000\nDTSTART;TZID=Europe/Berlin:99990330T050000\nDURATION:P300D"]), Overlap("99990327T000000Z", "99990331T000000Z", 10, None)
+        => Fails(Fault::MissingTime),
+        "The gap of 9999 is on Sunday March 28, where 02:30 is missing. The override starts on March 30 at 03:00Z and ends in the year 10000, so T is its start. The search of the master reaches it over March 28.", "";
+    "end-out-of-range-behind-the-dst-error", Engine("Errors on a series"), [],
+        berlin_by(GAP_ERROR, "DTSTART;TZID=Europe/Berlin:99990325T023000\nDURATION:PT20M\nRRULE:FREQ=DAILY", &["RECURRENCE-ID;TZID=Europe/Berlin:99990330T023000\nDTSTART;TZID=Europe/Berlin:99990330T050000\nDURATION:P300D"]), Overlap("99990329T000000Z", "99990331T000000Z", 10, None)
+        => Fails(Fault::OutOfRange),
+        "The same series. The window and its search begin after March 28, so only the end is at fault.", "";
 
     // Keys that name no instance.
     "unmatched-in-order", Engine("Keys that name no instance"), [5, 6, 8],
         berlin(AUGUST_LESS_13, &["RECURRENCE-ID;TZID=Europe/Berlin:20240820T090000", "RECURRENCE-ID;TZID=Europe/Berlin:20240810T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000"]), Unmatched
         => Keys(&["20240810T070000Z", "20240813T070000Z", "20240820T070000Z"]),
-        "August 10 and 20 are outside the rule, and August 13 is excluded. August 14 is an instance. The cancelled one counts too.", "A check when the series is built needs an unbounded search of the master.";
+        "August 10 and 20 are outside the rule, and August 13 is excluded. August 14 is an instance. The cancelled one counts too.", "If the EXDATE removed the override with its instance, August 13 would not be listed.";
     "unmatched-each-once", Engine("Keys that name no instance"), [6, 9],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240820T090000", "RECURRENCE-ID:20240820T070000Z\nSEQUENCE:1", "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T100000\nSTATUS:CANCELLED"]), Unmatched
         => Keys(&["20240813T080000Z", "20240820T070000Z"]),
-        "Two overrides have the key 07:00Z on August 20. The cancelled range is at 08:00Z, which is no instance.", "";
+        "Two overrides have the key 07:00Z on August 20. The cancelled range is at 08:00Z, which is no instance.", "`Invalid`, for the repeated key.";
     "unmatched-ignores-a-range", Engine("Keys that name no instance"), [6],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240815T100000\nSTATUS:CANCELLED"]), Unmatched
         => Keys(&["20240815T080000Z"]),
-        "Keys are compared with the original starts. 10:00 on August 15 is the shifted time and no instance.", "";
+        "Keys are compared with the original starts. 10:00 on August 15 is the shifted time and no instance.", "The same.";
     "unmatched-cancelled-master", Engine("Keys that name no instance"), [6, 15],
         series(cancelled(AUGUST), &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000", "RECURRENCE-ID;TZID=Europe/Berlin:20240820T090000"], B, DEFAULT), Unmatched
         => Keys(&["20240820T070000Z"]),
-        "The status of the master does not change M.", "";
+        "The status of the master does not change M.", "The same.";
     "unmatched-without-a-master", Engine("Keys that name no instance"), [6, 7],
         alone(&["RECURRENCE-ID:20240212T140000Z", "RECURRENCE-ID:20240205T140000Z\nSTATUS:CANCELLED"], "UTC"), Unmatched
         => Keys(&["20240205T140000Z", "20240212T140000Z"]),
-        "M is empty, so every key is returned.", "";
+        "M is empty, so every key is returned.", "`Invalid`, for the missing master.";
     "unmatched-needs-work", Engine("Keys that name no instance"), [6],
         alone(&["RECURRENCE-ID:20240212T140000Z", "RECURRENCE-ID:20240205T140000Z", "RECURRENCE-ID:20240219T140000Z"], "UTC"), Within(2, &Unmatched)
-        => Fails(Fault::BudgetExceeded), "Three keys cost three units. There is no partial list.", "A page with a cursor.";
+        => Fails(Fault::BudgetExceeded), "Three keys cost three units. There is no partial list.", "In pages of two keys, February 5 and 12 and a cursor.";
     "unmatched-at-a-missing-label", Engine("Keys that name no instance"), [6],
         berlin_by(GAP_ERROR, HALF_PAST_TWO, &["RECURRENCE-ID:20240331T010000Z\nSTATUS:CANCELLED"]), Unmatched
-        => Fails(Fault::MissingTime), "`matches` on the master at 01:00Z fails, because the missing 02:30 spans 00:30Z to 01:30Z.", "";
+        => Fails(Fault::MissingTime), "`matches` on the master at 01:00Z fails, because the missing 02:30 spans 00:30Z to 01:30Z.", "A check when the series is built fails there, and no series is left to ask.";
+    "building-does-not-look-for-keys", Engine("Keys that name no instance"), [6],
+        berlin_by(GAP_ERROR, HALF_PAST_TWO, &["RECURRENCE-ID:20240331T010000Z\nSTATUS:CANCELLED"]), Overlap("20240403T000000Z", "20240403T040000Z", 10, None)
+        => Page(&[("20240403T003000Z", "20240403T003000Z", "20240403T005000Z")], None),
+        "The series is built although `matches` fails at its key. 02:30 CEST is 00:30Z, and the search begins after March 31.", "A check when the series is built meets the missing label and fails with `MissingTime`.";
 ];
 
 /// All cases.
