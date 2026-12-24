@@ -2822,11 +2822,16 @@ instant and s is taken, and t is added. The theorems cover:
 
 What is not proved:
 
-* That a table equals a real zone. The label lookup is the inverse of the clock
-  only when changes are at least two days apart, which `ZoneTable.literal`
-  proves. The three facts need no such condition, but for closer changes they
-  speak of that lookup and not of the zone. The
+* That a table equals a real zone. `ZoneTable.literal` proves that the
+  label lookup is the inverse of the clock when changes are at least two days
+  apart and every offset is within ±24 hours. The three facts need no such
+  condition, but without it they may speak of that lookup and not of the zone. The
   [zone provider](#zone-provider-contract) is a separate assumption.
+* That the end is a function of s alone, as the profile says, or that the date of
+  s is the latest date. The model also takes the label as an input and accepts
+  every label that the policy resolves to s. In New York under ShiftForward, a
+  start at 2024-03-10 07:30Z admits 02:30 as well as its clock reading, 03:30.
+  The theorems hold for this larger set of labels.
 * That V as code will compute it from a zone snapshot equals the V of the table.
 * Anything about the search: that it seeks to the bound, tests every start,
   pages correctly, spends the stated work or reports the right error.
