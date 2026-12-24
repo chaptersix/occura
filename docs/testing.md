@@ -40,6 +40,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
+| `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani

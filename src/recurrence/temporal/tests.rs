@@ -732,9 +732,9 @@ fn member_of_a_recurrence_set() {
     let cron = cron.compile().unwrap();
     let window = at("20250101T000000Z")..at("20250104T000000Z");
     let set = RecurrenceSet::new()
-        .include(&temporal)
-        .include(&rule)
-        .exclude(&cron);
+        .include(temporal.clone())
+        .include(rule)
+        .exclude(cron.clone());
     let page = set.between(window.clone(), Limits::default()).unwrap();
     let expected = [
         at("20250101T090000Z"),
@@ -746,7 +746,7 @@ fn member_of_a_recurrence_set() {
     assert_eq!(set.next(expected[2], WORK), hit("20250103T090000Z"));
     assert_eq!(set.matches(expected[0], WORK), Ok(true));
     // As an exclusion.
-    let set = RecurrenceSet::new().include(&cron).exclude(&temporal);
+    let set = RecurrenceSet::new().include(cron).exclude(temporal);
     let page = set.between(window, Limits::default()).unwrap();
     assert!(page.items.is_empty());
 }
@@ -1221,7 +1221,7 @@ fn cron_strings_are_members() {
     // As a member of a recurrence set.
     let spec = crons(&["@daily"]);
     let plan = spec.compile().unwrap();
-    let set = RecurrenceSet::new().include(&plan);
+    let set = RecurrenceSet::new().include(plan);
     assert_eq!(
         set.next(at("20250101T000000Z"), WORK),
         hit("20250102T000000Z")

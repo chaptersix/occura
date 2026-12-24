@@ -253,6 +253,45 @@ run = [
   "cargo build --manifest-path host/Cargo.toml --locked --lib --target wasm32-unknown-unknown",
 ]
 
+# The DuckDB spike. See design/duckdb.md. `check` and `verify` do not run it.
+[tasks.duckdb]
+description = "The DuckDB prototype: lints, tests, examples and conformance cases, on Linux"
+dir = "spikes/duckdb"
+tools = { duckdb = "2.0.1" }
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo test --locked",
+  "cargo build --locked --release",
+  "target/release/package target/release/liboccura.so target/occura.duckdb_extension \"$(duckdb -no-agent -list -noheader -c 'PRAGMA platform')\"",
+  "duckdb -no-agent -box -bail -unsigned -f sql/examples.sql",
+  "duckdb -no-agent -box -bail -unsigned -f sql/conformance.sql",
+]
+
+[tasks.duckdb-bench]
+description = "Time the DuckDB prototype over a million rows: mise run duckdb-bench distinct. Use an idle host"
+dir = "spikes/duckdb"
+depends = ["duckdb"]
+usage = 'arg "<mix>" help="distinct or calendar"'
+tools = { duckdb = "2.0.1" }
+run = [
+  "target/release/rows write {{ usage.mix }} 1000000 target/rows.csv",
+  "target/release/rows time {{ usage.mix }} 1000000 {% if usage.mix == 'calendar' %}due{% endif %}",
+  "for t in 1 $(nproc); do cat sql/bench.sql {% if usage.mix == 'calendar' %}sql/bench-due.sql{% endif %} | duckdb -no-agent -unsigned -cmd \"SET threads = $t\"; done",
+]
+
+[tasks.duckdb-wasm]
+description = "Build the DuckDB prototype for DuckDB-Wasm"
+dir = "spikes/duckdb"
+tools = { emsdk = "6.0.9" }
+run = [
+  "rustup target add wasm32-unknown-emscripten",
+  "cargo build --locked --release --bin package",
+  "cargo rustc --locked --release --lib --crate-type staticlib --target wasm32-unknown-emscripten",
+  "emcc target/wasm32-unknown-emscripten/release/liboccura.a -o target/occura.wasm -O3 -sSIDE_MODULE=2 -sEXPORTED_FUNCTIONS=_occura_init_c_api_v2",
+  "target/release/package target/occura.wasm target/occura.duckdb_extension.wasm wasm_eh",
+]
+
 [tasks.verify]
 description = "Everything CI runs on a push"
 run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]

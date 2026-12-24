@@ -5,7 +5,7 @@
 use super::cron::CronPlan;
 use super::temporal::SpecPlan;
 use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::ops::Range;
 
 /// Successor and membership queries on a set of UTC instants.
@@ -53,17 +53,40 @@ impl Occurrences for SpecPlan {
     }
 }
 
+/// A member chosen at run time can stay behind a pointer.
+impl<T: Occurrences + ?Sized> Occurrences for Box<T> {
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        (**self).next(after, work)
+    }
+    fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error> {
+        (**self).first_in(window, work)
+    }
+    fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        (**self).matches(t, work)
+    }
+}
+
+type Member = Box<dyn Occurrences + Send + Sync>;
+
 /// Inclusions and exclusions drawn from any format.
+///
+/// The set owns its members, so a function can build and return one. Members
+/// are `Send + Sync + 'static`, and so is the set. To use one plan in several
+/// sets, clone it, or implement [`Occurrences`] for a type that shares it. An
+/// `Rc` is not `Send`, so on a target without `Arc` clone the plan.
+///
+/// A set can be a member of another set. Dropping a set recurses once per
+/// level, so do not take the nesting depth from untrusted input.
 ///
 /// ```
 /// use occura::recurrence::cron::{Cron, Dialect};
 /// use occura::recurrence::{Instant, Next, Occurrences, RecurrenceSet, Schedule};
 ///
 /// let days = Schedule::parse("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
-/// let days = days.compile()?;
 /// let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *")?;
-/// let firsts = firsts.compile()?;
-/// let set = RecurrenceSet::new().include(&days).exclude(&firsts);
+/// let set = RecurrenceSet::new()
+///     .include(days.compile()?)
+///     .exclude(firsts.compile()?);
 /// let start: Instant = "20250101T000000Z".parse()?;
 /// assert_eq!(set.next(start, 1_000)?, Next::At("20250102T090000Z".parse()?));
 /// # Ok::<(), occura::recurrence::Error>(())
@@ -73,21 +96,21 @@ impl Occurrences for SpecPlan {
 /// charges one unit for every member query it makes, so a query with
 /// budget `w` makes at most `w` member queries.
 #[derive(Default)]
-pub struct RecurrenceSet<'a> {
-    include: Vec<&'a dyn Occurrences>,
-    exclude: Vec<&'a dyn Occurrences>,
+pub struct RecurrenceSet {
+    include: Vec<Member>,
+    exclude: Vec<Member>,
 }
 
-impl<'a> RecurrenceSet<'a> {
+impl RecurrenceSet {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn include(mut self, member: &'a dyn Occurrences) -> Self {
-        self.include.push(member);
+    pub fn include(mut self, member: impl Occurrences + Send + Sync + 'static) -> Self {
+        self.include.push(Box::new(member));
         self
     }
-    pub fn exclude(mut self, member: &'a dyn Occurrences) -> Self {
-        self.exclude.push(member);
+    pub fn exclude(mut self, member: impl Occurrences + Send + Sync + 'static) -> Self {
+        self.exclude.push(Box::new(member));
         self
     }
     fn charge(work: &mut usize) -> Result<(), Error> {
@@ -125,7 +148,7 @@ impl<'a> RecurrenceSet<'a> {
     }
 }
 
-impl Occurrences for RecurrenceSet<'_> {
+impl Occurrences for RecurrenceSet {
     fn first_in(&self, window: Range<Instant>, mut work: usize) -> Result<Option<Instant>, Error> {
         self.bounded(window, &mut work)
     }
@@ -147,7 +170,7 @@ impl Occurrences for RecurrenceSet<'_> {
     }
 }
 
-impl RecurrenceSet<'_> {
+impl RecurrenceSet {
     fn bounded(
         &self,
         mut window: Range<Instant>,
@@ -231,10 +254,10 @@ mod tests {
         let again = Cron::parse(Dialect::Quartz, "0 0 9 2 1 ?").unwrap();
         let again = again.compile().unwrap();
         let set = RecurrenceSet::new()
-            .include(&weekdays)
-            .include(&saturday)
-            .include(&again)
-            .exclude(&first);
+            .include(weekdays)
+            .include(saturday)
+            .include(again)
+            .exclude(first);
         let page = set
             .between(
                 at("20250101T000000Z")..at("20250106T000000Z"),
@@ -283,7 +306,7 @@ mod tests {
     fn bounded_set_stops_exclusion_retries_at_end() {
         let cron = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
         let plan = cron.compile().unwrap();
-        let set = RecurrenceSet::new().include(&plan).exclude(&plan);
+        let set = RecurrenceSet::new().include(plan.clone()).exclude(plan);
         let start = at("20250101T000000Z");
         let end = at("20250101T000100Z");
         let limits = Limits { items: 1, work: 20 };
@@ -299,7 +322,7 @@ mod tests {
     fn exclusions_are_bounded_by_work() {
         let every = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
         let every = every.compile().unwrap();
-        let set = RecurrenceSet::new().include(&every).exclude(&every);
+        let set = RecurrenceSet::new().include(every.clone()).exclude(every);
         assert_eq!(
             set.next(at("20250101T000000Z"), 100),
             Err(Error::BudgetExceeded)
