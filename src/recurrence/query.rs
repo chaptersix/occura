@@ -439,10 +439,27 @@ impl Plan {
             None => (hi, END),
         };
         if lo < stop {
-            let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap);
+            #[cfg(feature = "iana")]
+            if let Some(near) = self.near(rule, seed, lo) {
+                let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap, near);
+                scan.run(restart, &mut budget, &mut out, reached)?;
+                return Ok(out);
+            }
+            let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap, ());
             scan.run(restart, &mut budget, &mut out, reached)?;
         }
         Ok(out)
+    }
+    /// The offsets near `lo`, if the rule can gain by them. Slower rules have
+    /// at most three periods between the bounds of the zone, which cost less
+    /// than the probe.
+    #[cfg(feature = "iana")]
+    fn near(&self, rule: &RRule, seed: i64, lo: i64) -> Option<Near> {
+        let zone = self.zone.as_ref()?;
+        let offsets = Grid::new(rule, seed)
+            .sub_daily()
+            .then(|| zone.neighborhood(lo))??;
+        Some(Near { lo, offsets })
     }
     /// The scan of a rule in elapsed time. It stays apart from [`Scan`]: a
     /// step is an instant, not a period of local labels, so there is no
@@ -546,9 +563,38 @@ enum Labels<'a> {
     One(i64),
     Many(Product<'a>),
 }
+
+/// Closer bounds on the zone offset than those of the whole zone, if a scan
+/// has any. A type and not an option, so that the scans without them do not
+/// pay for the question at every label.
+trait Nearby {
+    /// As [`Neighborhood::offsets`] at `t`, or `None` to use the whole zone.
+    /// `t` is at least the start of the window.
+    fn offsets(&self, t: i64) -> Option<(i64, i64)>;
+}
+impl Nearby for () {
+    fn offsets(&self, _: i64) -> Option<(i64, i64)> {
+        None
+    }
+}
+/// The offsets in force around the start of the window, `lo`, for rules with
+/// many periods between the bounds of the zone. An IANA zone bounds the offset
+/// by a day on either side, which is 2,880 periods of a minutely rule.
+#[cfg(feature = "iana")]
+struct Near {
+    lo: i64,
+    offsets: Neighborhood,
+}
+#[cfg(feature = "iana")]
+impl Nearby for Near {
+    fn offsets(&self, t: i64) -> Option<(i64, i64)> {
+        (t <= self.lo + Neighborhood::REACH).then(|| self.offsets.offsets(t))
+    }
+}
+
 /// One query of a rule by local labels. Nothing here changes while it runs.
 /// The window `lo..stop` is nonempty and already ends with a UTC UNTIL.
-struct Scan<'a> {
+struct Scan<'a, N> {
     plan: &'a Plan,
     rule: &'a RRule,
     seed: i64,
@@ -560,23 +606,15 @@ struct Scan<'a> {
     limit: i64,
     /// Bounds on the zone offset. The instants of a label x lie in
     /// `x - max..=x - min`.
+    min: i64,
     max: i64,
-    /// `lo + min`. No label before it has an instant in the window.
-    wide: i64,
-    /// Another such label. It is nearer to the window with a neighborhood and
-    /// otherwise the same.
-    floor: i64,
-    /// The offsets in force near `lo`, for rules with many periods between
-    /// the bounds. IANA zones bound the offset by a day on either side, which
-    /// is 2,880 periods of a minutely rule.
-    #[cfg(feature = "iana")]
-    near: Option<Neighborhood>,
+    near: N,
     grid: Grid,
     candidates: Candidates,
     seek: Seek,
 }
 
-impl<'a> Scan<'a> {
+impl<'a, N: Nearby> Scan<'a, N> {
     fn new(
         plan: &'a Plan,
         rule: &'a RRule,
@@ -587,19 +625,10 @@ impl<'a> Scan<'a> {
         }: Range<i64>,
         local_stop: i64,
         cap: usize,
+        near: N,
     ) -> Self {
         let (min, max) = plan.zone.as_ref().map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
-        let wide = lo + min;
-        #[cfg(feature = "iana")]
-        let near = match &plan.zone {
-            Some(zone) if grid.sub_daily() => zone.neighborhood(lo),
-            _ => None,
-        };
-        #[cfg(feature = "iana")]
-        let floor = near.as_ref().map_or(wide, |near| lo + near.offsets(lo).0);
-        #[cfg(not(feature = "iana"))]
-        let floor = wide;
         let plain = rule.plain() && grid.fixed();
         let skippable = rule.count.is_some() && total(plan, seed);
         let candidates = Candidates::of(rule, seed, plain, skippable);
@@ -612,10 +641,8 @@ impl<'a> Scan<'a> {
             local_stop,
             cap,
             limit: quota(rule),
+            min,
             max,
-            wide,
-            floor,
-            #[cfg(feature = "iana")]
             near,
             grid,
             candidates,
@@ -655,9 +682,18 @@ impl<'a> Scan<'a> {
     }
 
     // Seek contracts. Every seek skips only periods whose labels all precede
-    // `floor`, so their instants precede the window. None of them can be
-    // an occurrence, raise an error or meet the cutoff, which is at least
+    // `wide` or `floor`, so their instants precede the window. None of them can
+    // be an occurrence, raise an error or meet the cutoff, which is at least
     // `lo`. A skipped period is not searched, so it costs no work.
+
+    /// No label before this one has an instant in the window.
+    fn wide(&self) -> i64 {
+        self.lo + self.min
+    }
+    /// The same, but nearer to the window if there are closer bounds.
+    fn floor(&self) -> i64 {
+        self.lo + self.near.offsets(self.lo).map_or(self.min, |o| o.0)
+    }
 
     /// Choose the first position. A restart takes precedence.
     fn start(&self, restart: (i64, i64)) -> Place {
@@ -690,7 +726,7 @@ impl<'a> Scan<'a> {
     /// one, for a rule without COUNT. There is no COUNT to keep.
     fn seek_window(&self) -> Place {
         Place {
-            index: self.grid.seek(self.floor),
+            index: self.grid.seek(self.floor()),
             used: 0,
         }
     }
@@ -702,7 +738,7 @@ impl<'a> Scan<'a> {
     /// left, so the scan would not have ended earlier.
     fn seek_cycle(&self, mask: u8) -> Place {
         let hits = i64::from(mask.count_ones());
-        let cycles = (self.grid.seek(self.wide) / 7).min((self.limit - 1) / hits);
+        let cycles = (self.grid.seek(self.wide()) / 7).min((self.limit - 1) / hits);
         Place {
             index: cycles * 7,
             used: cycles * hits,
@@ -718,7 +754,7 @@ impl<'a> Scan<'a> {
     ///
     /// Evaluating the second period to count its candidates is one unit.
     fn seek_uniform(&self, from: Place, budget: &mut Budget) -> Result<Place, Error> {
-        let ahead = self.grid.seek(self.wide) - from.index;
+        let ahead = self.grid.seek(self.wide()) - from.index;
         if ahead <= 0 || from.used >= self.limit {
             return Ok(from);
         }
@@ -761,14 +797,17 @@ impl<'a> Scan<'a> {
     /// within a day of offsets, so their number is bounded.
     #[cfg(feature = "iana")]
     fn approach(&self, from: Place, out: &Retained, reached: &mut impl Reached) -> Place {
-        let ahead = self.grid.seek(self.floor) - from.index;
-        if self.near.is_none() || ahead <= 0 || from.used >= self.limit {
+        if self.near.offsets(self.lo).is_none() {
+            return from;
+        }
+        let ahead = self.grid.seek(self.floor()) - from.index;
+        if ahead <= 0 || from.used >= self.limit {
             return from;
         }
         let skipped = ahead.min(self.limit - from.used - 1);
         if let Some(spacing) = reached.spacing() {
             let step = self.grid.spanning(spacing);
-            let wide = (self.grid.seek(self.wide) - from.index).clamp(0, skipped);
+            let wide = (self.grid.seek(self.wide()) - from.index).clamp(0, skipped);
             let mut i = wide / step * step;
             while i < skipped {
                 if let Some(period) = self.grid.period(from.index + i) {
@@ -876,15 +915,7 @@ impl<'a> Scan<'a> {
     /// A bound on the offset such that no label from `upper` plus it on has an
     /// instant before `upper`, which is at least `lo`.
     fn ahead(&self, upper: i64) -> i64 {
-        #[cfg(feature = "iana")]
-        if let Some(near) = &self.near {
-            if upper <= self.lo + Neighborhood::REACH {
-                return near.offsets(upper).1;
-            }
-        }
-        #[cfg(not(feature = "iana"))]
-        let _ = upper;
-        self.max
+        self.near.offsets(upper).map_or(self.max, |o| o.1)
     }
     /// Retain the instants of a label that are in the window. An error of the
     /// policy counts only if an instant from the window up to `upper` is at

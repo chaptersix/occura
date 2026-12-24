@@ -3579,7 +3579,7 @@ bounds are not wider than needed away from a change. It also compares
 between, resume, matches, the scan of next and cursor pages with a
 `Zone::new` table of the same changes, which has no such probe, under all 25
 policies with COUNT, UNTIL, RDATE and EXDATE. `mise run sweeps` runs the full
-set of 617,400 comparisons. [The collector
+set of 1,029,000 comparisons. [The collector
 comparison](testing.md#collector-comparison) covers 20 zones against an engine
 without this seek, and it compares cursors as text. Seven deliberate faults in
 the bounds, among them a seek one second late, a stop one second early, no

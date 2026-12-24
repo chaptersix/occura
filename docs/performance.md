@@ -362,9 +362,10 @@ BYMONTH, BYYEARDAY or BYWEEKNO, DAILY weekday filters combined with
 clock selectors and subdaily rules with selectors. In a zone it also
 needs an IANA snapshot, PRE_TRANSITION and a seed at least a day
 inside the era. Other policies and caller-supplied zone tables scan.
-Subdaily zoned rules skip only to the conservative two-day envelope
-and walk it, which keeps the minutely fixture in the hundreds of
-microseconds.
+When these figures were taken, subdaily zoned rules skipped only to the
+conservative two-day envelope and walked it, which kept the minutely fixture
+in the hundreds of microseconds. [Windows of sub-daily
+rules](#windows-of-sub-daily-rules) has the figures since.
 
 ## Phase 6.5 transition windows
 
@@ -501,11 +502,48 @@ then stored references. It now copies the fields, in two allocations of 440
 bytes that keep 88. The queries still allocate nothing. The `compile_in`
 timings have not been recorded again.
 
+## Windows of sub-daily rules
+
+Before and after [the seek by the offsets near the
+window](verification.md#offsets-near-a-window), on Linux x86-64, Intel Xeon at
+2.10 GHz, four CPUs, rustc 1.100.1. The machine was a shared VM with nothing
+else of ours running. The two binaries ran in turn, 15 times each, with the
+same benchmark. Each figure is the least of the 15 medians, and each column
+of the files the least of its 15 values:
+[timings before](../design/results/window-seek-base.csv) and
+[after](../design/results/window-seek-time.csv),
+[allocations before](../design/results/window-seek-base-mem.csv) and
+[after](../design/results/window-seek-mem.csv).
+
+| New York | Row | Before | After |
+|---|---|---:|---:|
+| Minutely, `between` | `between_ny_minutely` | 234 µs | 0.54 µs |
+| The same at the spring change | `between_ny_minutely_spring` | 251 µs | 12.2 µs |
+| The same with BYDAY | `between_ny_minutely_byday` | 405 µs | 0.84 µs |
+| Hourly, `between` | `between_ny_hourly` | 4.18 µs | 0.54 µs |
+| Minutely, `resume` | `resume_ny_minutely` | 233 µs | 0.62 µs |
+| Minutely, `matches` | `matches_ny_minutely` | 232 µs | 0.32 µs |
+| Minutely with BYDAY, `next` | `next_ny_minutely_byday` | 406 µs | 0.64 µs |
+| The same at the spring change | `next_ny_minutely_byday_spring` | 529 µs | 11.1 µs |
+| The same with days to the next hit | `next_ny_minutely_byday_far` | 899 µs | 741 µs |
+| Counted with EXDATE, `next` | `count_ny_minutely_exdate_next` | 234 µs | 0.49 µs |
+| Counted with EXDATE, `between` | `count_ny_minutely_exdate_between` | 234 µs | 1.16 µs |
+
+Near a change the scan still walks the hour on either side of it. `next` with
+BYDAY rejects every minute until the next listed day. To skip whole days needs
+a separate design.
+
+Of the other rows, `between_8` went from 237 to 251 ns and `resume_8` from 237
+to 252 ns, both UTC rules that do not use the seek. `cron_parse_vixie`, whose
+code did not change, went from 241 to 255 ns. The rest are within about 3%.
+The first two are likely the placement of code: the scan they run compiles to
+the same size as before, and without the new path they return to about 240 ns.
+
 ## Batches
 
 [Timings](../design/results/batch-time.csv) and
 [memory](../design/results/batch-mem.csv) of the [host API's batch
-calls](host.md#batches) on Linux x86-64, Intel Xeon at 2.30 GHz, four CPUs,
+calls](host.md#batches) on Linux x86-64, Intel Xeon at 2.10 GHz, four CPUs,
 rustc 1.100.1, optimized bench profile. The machine was a shared VM with
 nothing else of ours running. Each mix and mode ran in its own process on one
 thread. Run one with
@@ -534,42 +572,57 @@ most two items per row.
 
 | Mix | Open | `next`, kept | `next`, streamed | `due`, kept | `due`, streamed |
 |---|---:|---:|---:|---:|---:|
-| `distinct` | 0.92 s | 0.17 s | 0.88–0.90 s | 70.4 s | 70.5 s |
-| `change` | 0.90 s | 0.20 s | 0.92–1.35 s | 67.9 s | 74.0 s |
-| `zones` | 1.17 s | 0.22 s | 0.90–0.99 s | 58.7 s | 61.7 s |
-| `repeated` | 0.68 s | 0.07 s | 0.41–0.57 s | 0.17 s | 17.3 s |
-| `calendar` | 2.56 s | 3.73 s | 5.79–6.17 s | 1.66 s | 3.96 s |
-| `costly` | 1.09 s | 1.01 s | 19.0–21.6 s | 0.93 s | 16.2 s |
-| `minutely`, 10,000 rows | 0.01 s | 4.39 s | 4.41–5.40 s | 4.62 s | 4.37 s |
+| `distinct` | 1.22 s | 0.18 s | 1.15 s | 0.36 s | 1.28 s |
+| `change` | 1.23 s | 0.25 s | 1.21–1.24 s | 1.81 s | 2.84 s |
+| `zones` | 1.27 s | 0.18 s | 1.14–1.15 s | 0.33 s | 1.31 s |
+| `repeated` | 0.67 s | 0.07 s | 0.46–0.49 s | 0.14 s | 0.58 s |
+| `calendar` | 3.04 s | 4.01 s | 6.59–6.75 s | 2.02 s | 4.61 s |
+| `costly` | 1.19 s | 1.15 s | 18.0–18.4 s | 0.72 s | 12.5 s |
+| `minutely`, 10,000 rows | 0.01 s | 1.01 s | 1.02–1.04 s | 1.01 s | 1.05 s |
+
+`due` before and after [the seek for windows](#windows-of-sub-daily-rules), on
+this machine and with [equal
+checksums](../design/results/window-seek-batch-base.csv):
+
+| Mix | Kept, before | After | Streamed, before | After |
+|---|---:|---:|---:|---:|
+| `distinct` | 61.1 s | 0.36 s | 63.0 s | 1.28 s |
+| `change` | 68.3 s | 1.81 s | 70.5 s | 2.84 s |
+| `zones` | 46.1 s | 0.33 s | 47.1 s | 1.31 s |
+| `repeated` | 0.20 s | 0.14 s | 15.6 s | 0.58 s |
+| `calendar` | 1.95 s | 2.02 s | 4.42 s | 4.61 s |
+| `costly` | 0.78 s | 0.72 s | 14.4 s | 12.5 s |
+| `minutely` | 5.20 s | 1.01 s | 5.19 s | 1.05 s |
 
 | Mix | Growth of peak memory, kept | Streamed |
 |---|---:|---:|
-| `distinct` | 740 MiB, 776 bytes per row | 3.4 MiB |
-| `repeated` | 43 MiB | 1.1 MiB |
-| `calendar` | 116 MiB | 1.4 MiB |
-| `costly` | 110 MiB | 3.4 MiB |
+| `distinct` | 740 MiB, 776 bytes per row | 3.2 MiB |
+| `repeated` | 43 MiB | 1.0 MiB |
+| `calendar` | 116 MiB | 1.3 MiB |
+| `costly` | 110 MiB | 3.5 MiB |
 
 Growth is over the resident size with every input and output slice in place.
 
 * **Compiling.** A batch keeps plans, so no call compiles. Compiling and
-  dropping a parsed fragment took 0.10 µs per row for `distinct` and up to
-  0.26 µs for `costly`. Opening, which also parses, takes 0.9 to 2.6 µs.
+  dropping a parsed fragment took 0.11 µs per row for `distinct` and up to
+  0.21 µs for `costly`. Opening, which also parses, takes 1.2 to 3.0 µs.
   A streamed call pays for opening every time. Opening each row alone and
-  asking once, over 100,000 rows of `distinct`, took 3.1 µs per row, as each
+  asking once, over 100,000 rows of `distinct`, took 4.0 µs per row, as each
   handle also loads its own zone.
-* **Shared zones.** A loop over 100,000 separately opened handles took 0.54 µs
-  per row against 0.17 µs in the kept batch. Sizes and layouts differ as well,
+* **Shared zones.** A loop over 100,000 separately opened handles took 0.47 µs
+  per row against 0.18 µs in the kept batch. Sizes and layouts differ as well,
   so this is not the cost of a zone alone.
 * **Repeated rows.** Sharing pays most for costly shapes. A kept batch answers
-  the 86,400 distinct rows of `costly` once, at about 12 µs each. Streaming
-  rarely finds equal rows within a chunk there and is about twenty times
-  slower. With plain rules it is `open` that sharing saves.
-* **`earliest` and `least`.** Mostly within the noise of `next`: 0.17 to
-  0.22 s for the three plain mixes.
-* **General scan.** `next` took about 440 µs for a minutely rule with BYDAY an
-  hour before the change, a Sunday, against 0.2 µs for the plain shapes.
-* **Windows.** `due` in `distinct` spends nearly all of its 70 s in the
-  engine's `between`. The daily and weekly rows are cheap, so this is about
-  280 µs for each of the 250,000 minutely rows, to return two items. `next` has
-  a shortcut for these rules that `between` lacks. The core was not changed
-  here.
+  the 86,400 distinct rows of `costly` once, at about 13 µs each. Streaming
+  rarely finds equal rows within a chunk there and is about sixteen
+  times slower. With plain rules it is `open` that sharing saves.
+* **`earliest` and `least`.** Mostly within the noise of `next`: 0.18 to
+  0.25 s for the three plain mixes.
+* **General scan.** `next` takes about 100 µs for a minutely rule with BYDAY an
+  hour before the change, a Sunday, against 0.2 µs for the plain shapes. It
+  took about 520 µs before the seek for windows. What is left is the walk to
+  the next listed day.
+* **Windows.** `due` for the 250,000 minutely rows of `distinct` took most of
+  its 61 s, about 240 µs a row to return two items. The whole mix now takes
+  0.36 µs a row. At the change it takes 1.8 µs a row, as the scan walks the
+  hour on either side.
