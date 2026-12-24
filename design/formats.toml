@@ -13,6 +13,7 @@ source = [
   "src/recurrence/calendar",
   "src/recurrence/calendar.rs",
   "src/recurrence/context.rs",
+  "src/recurrence/length.rs",
   "src/recurrence/mod.rs",
   "src/recurrence/preview.rs",
   "src/recurrence/query_set.rs",
