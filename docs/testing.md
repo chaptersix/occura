@@ -149,6 +149,14 @@ show the last result and its commit.
 * A macOS job that never started counts as not tested.
 * A release needs a macOS job that passed on that exact commit.
 
+To find the result for a commit, look for the run of the "macOS" workflow with
+its hash, or for the check `python (macos-latest)` on the page of the commit. A
+scheduled or manual run tests the head of `main` at that time, so it counts for
+a release only if that head is the release commit.
+
+GitHub turns off the schedule of a public repository after 60 days without
+activity. The run after a push does not depend on the schedule.
+
 ## Host API
 
 [The host crate's tests](../host/tests) run the README and
