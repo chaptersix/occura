@@ -60,11 +60,6 @@ impl BTreeSet<i64> {
             self.first = self.second.take();
         }
     }
-    pub fn extend(&mut self, values: impl IntoIterator<Item = i64>) {
-        for t in values {
-            self.insert(t);
-        }
-    }
     pub fn into_iter(self) -> impl Iterator<Item = i64> {
         self.first.into_iter().chain(self.second)
     }

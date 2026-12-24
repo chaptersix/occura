@@ -251,22 +251,18 @@ impl Product<'_> {
             return self.iter().any(|v| v == t);
         }
         let (mut lo, mut hi) = (0, self.size);
-        #[cfg(all(kani, occura_rank))]
-        let (cut, present) = (self.days[0] as usize, self.days[1] != 0);
-        #[cfg_attr(all(kani, occura_rank), kani::loop_invariant(
-            lo <= cut && cut <= hi && hi <= self.size && (!present || cut < hi)
-        ))]
+        #[cfg_attr(
+            all(kani, occura_rank),
+            kani::loop_invariant(search::narrowed(self, lo, hi))
+        )]
+        #[cfg_attr(all(kani, occura_rank), kani::loop_modifies(&lo, &hi, &search::PROBES))]
         while lo < hi {
-            #[cfg(all(kani, occura_rank))]
-            let before = hi - lo;
             let mid = (lo + hi) / 2;
             match self.at(mid).cmp(&t) {
                 core::cmp::Ordering::Less => lo = mid + 1,
                 core::cmp::Ordering::Greater => hi = mid,
                 core::cmp::Ordering::Equal => return true,
             }
-            #[cfg(all(kani, occura_rank))]
-            assert!(hi - lo <= before / 2);
         }
         false
     }
@@ -873,44 +869,71 @@ fn position_membership() {
 // Only the ordering relative to DTSTART is observable by the search.
 // Encode the insertion rank and presence bit in the harness's day vector.
 #[cfg(all(kani, occura_rank))]
-impl Product<'_> {
-    fn compare_slot(&self, i: usize) -> i64 {
-        assert!(i < self.size);
-        let cut = self.days[0] as usize;
-        if i < cut {
-            -1
-        } else if i == cut && self.days[1] != 0 {
-            0
-        } else {
-            1
+mod search {
+    use super::*;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    // The slots compared so far. Each comparison halves the width.
+    pub static PROBES: AtomicU32 = AtomicU32::new(0);
+
+    fn code(product: &Product<'_>) -> (usize, bool) {
+        (product.days[0] as usize, product.days[1] != 0)
+    }
+
+    pub fn narrowed(product: &Product<'_>, lo: usize, hi: usize) -> bool {
+        let (cut, present) = code(product);
+        let probes = PROBES.load(Relaxed);
+        lo <= cut
+            && cut <= hi
+            && hi <= product.size
+            && (!present || cut < hi)
+            && probes <= 25
+            && hi - lo <= product.size >> probes
+    }
+
+    impl Product<'_> {
+        fn compare_slot(&self, i: usize) -> i64 {
+            assert!(i < self.size);
+            PROBES.store(PROBES.load(Relaxed) + 1, Relaxed);
+            let (cut, present) = code(self);
+            if i < cut {
+                -1
+            } else if i == cut && present {
+                0
+            } else {
+                1
+            }
         }
     }
-}
 
-#[cfg(all(kani, occura_rank))]
-#[kani::proof]
-#[kani::stub(Product::at, Product::compare_slot)]
-fn rank_search() {
-    let size = kani::any::<u32>() as usize;
-    let cut = kani::any::<u32>() as usize;
-    let present: bool = kani::any();
-    kani::assume(size <= 31_622_400 && cut <= size && (!present || cut < size));
-    let product = Product {
-        days: Vec::from([cut as i64, i64::from(present)]),
-        hours: Field::One(0),
-        minutes: Field::One(0),
-        seconds: Field::One(0),
-        positions: Vec::new(),
-        size,
-    };
-    let found = product.contains(0);
-    assert!(found == present);
-    kani::cover!(
-        size == 31_622_400 && cut == size - 1 && found,
-        "last annual slot"
-    );
-    kani::cover!(cut > 0 && cut < size && !found, "internal gap");
-    kani::cover!(size == 0 && !found, "empty product");
+    #[kani::proof]
+    #[kani::stub(Product::at, Product::compare_slot)]
+    fn rank_search() {
+        let size = kani::any::<u32>() as usize;
+        let cut = kani::any::<u32>() as usize;
+        let present: bool = kani::any();
+        kani::assume(size <= 31_622_400 && cut <= size && (!present || cut < size));
+        let product = Product {
+            days: Vec::from([cut as i64, i64::from(present)]),
+            hours: Field::One(0),
+            minutes: Field::One(0),
+            seconds: Field::One(0),
+            positions: Vec::new(),
+            size,
+        };
+        // Loop contracts start statics with arbitrary values.
+        PROBES.store(0, Relaxed);
+        let found = product.contains(0);
+        assert!(found == present);
+        let probes = PROBES.load(Relaxed);
+        assert!(probes <= 25);
+        kani::cover!(
+            size == 31_622_400 && cut == size - 1 && found,
+            "last annual slot"
+        );
+        kani::cover!(cut > 0 && cut < size && !found, "internal gap");
+        kani::cover!(size == 0 && !found, "empty product");
+    }
 }
 
 // A symbolic transcript of one digit read: input rank, remaining rank,

@@ -1521,6 +1521,149 @@ fn a_kani_harness_without_a_runner_test_is_reported() {
     );
 }
 
+/// The verification flags, from the list that Cargo.toml gives the compiler.
+/// `mise run clippy` refuses a flag that is not in it.
+fn flags(repo: &Repo) -> Vec<String> {
+    let manifest = repo.text("Cargo.toml");
+    let names = manifest.split("'cfg(").skip(1);
+    names
+        .filter_map(|rest| Some(rest.split_once(")'")?.0.to_string()))
+        .collect()
+}
+
+/// Uses of a verification flag in `src/` that can change shipped code. Allowed:
+///
+/// * a whole item at the left margin that only a verification build has, but no
+///   `use`, which can replace a type in the code around it. The item can hold
+///   anything. A flag under `not` would remove or replace code, so that is only
+///   for tests;
+/// * on shipped code, `cfg_attr` with a contract, which generates no code that
+///   the function can observe, or with a compiler feature for the whole crate;
+/// * a Verus `proof!` block, which is erased.
+///
+/// It reads lines as rustfmt writes them. It does not judge what a stub does,
+/// or an `impl` that a harness adds to a shipped type.
+fn altered(repo: &Repo) -> Vec<String> {
+    const CONTRACTS: [&str; 6] = [
+        "kani::loop_invariant(",
+        "kani::loop_modifies(",
+        "verus_verify",
+        "vstd::prelude::verus_verify",
+        "verus_spec(",
+        "feature(",
+    ];
+    let flags = flags(repo);
+    let flagged = |text: &str| flags.iter().any(|flag| has_word(text, flag));
+    let mut out = Vec::new();
+    for file in sources(repo, &["src"]) {
+        let text = repo.text(&file);
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let mut attribute = line.trim().to_string();
+            if attribute.starts_with("#[cfg") || attribute.starts_with("#![cfg") {
+                let open = |text: &str| text.matches('[').count() > text.matches(']').count();
+                while open(&attribute) {
+                    let Some(next) = lines.next() else { break };
+                    attribute.push_str(next.trim());
+                }
+            }
+            // Any other use of Kani or Verus does not compile without it.
+            if !flagged(&attribute) || !attribute.contains("cfg") {
+                continue;
+            }
+            let next = lines.peek().map_or("", |next| next.trim());
+            let fine = if let Some((_, rest)) = attribute.split_once("cfg_attr(") {
+                // The condition ends at the first comma outside parentheses.
+                let mut depth = 0;
+                let end = rest.find(|c| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    c == ',' && depth == 0
+                });
+                let then = end.map_or("", |end| rest[end + 1..].trim_start());
+                CONTRACTS.iter().any(|contract| then.starts_with(contract))
+            } else if !attribute.starts_with("#[cfg(") {
+                false
+            } else if line.starts_with(' ') {
+                attribute == "#[cfg(verus_keep_ghost)]" && next.starts_with("proof! {")
+            } else {
+                // What is left of each `not(` that is not about a feature.
+                let mut negated = attribute.split("not(").skip(1);
+                let kept = !negated.any(|rest| !rest.starts_with("feature = "))
+                    || attribute.starts_with("#[cfg(all(test, ");
+                let mut item = "";
+                if has_word(&attribute, "kani") || attribute.contains("occura_") {
+                    for line in lines.by_ref() {
+                        let margin = !line.starts_with([' ', '#', '/']) && !line.is_empty();
+                        if margin && item.is_empty() {
+                            item = line;
+                        }
+                        if margin && line.ends_with(['}', ';']) {
+                            break;
+                        }
+                    }
+                }
+                let import = item.trim_start_matches("pub ").starts_with("use ");
+                kept && !import
+            };
+            if !fine {
+                out.push(format!("{file}: `{attribute}` can change shipped code"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn verification_flags_do_not_change_shipped_code() {
+    let repo = Repo::new();
+    let flags = flags(&repo);
+    for flag in ["kani", "verus_keep_ghost", "occura_loop"] {
+        assert!(flags.iter().any(|name| name == flag), "{flag} is not found");
+    }
+    let found = altered(&repo);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_verification_flag_in_shipped_code_is_reported() {
+    let reported = |text: &str| {
+        let mut repo = Repo::new();
+        let path = "src/added.rs".to_string();
+        repo.edits.insert(path, Some(text.to_string()));
+        altered(&repo).len()
+    };
+    for text in [
+        "fn a() {\n    #[cfg(kani)]\n    seen += 1;\n}\n",
+        "fn a() {\n    #[cfg(all(kani, occura_loop))]\n    let w = 0;\n}\n",
+        "fn a() {\n    #[cfg(not(kani))]\n    let w = 0;\n}\n",
+        "fn a() {\n    if cfg!(kani) {}\n}\n",
+        "fn a() {\n    #[cfg(verus_keep_ghost)]\n    let w = 0;\n}\n",
+        "struct A {\n    #[cfg(kani)]\n    seen: u8,\n}\n",
+        "#[cfg_attr(kani, derive(PartialEq))]\nstruct A;\n",
+        "#[cfg_attr(\n    all(kani, occura_loop),\n    derive(PartialEq)\n)]\nstruct A;\n",
+        "#[cfg(not(all(kani, occura_small_set)))]\nuse alloc::collections::BTreeSet;\n",
+        "#[cfg(all(kani, occura_small_set))]\nuse query_set::BTreeSet;\n",
+        "#[cfg(not(kani))]\nfn a() {}\n",
+        // The item ends before the function.
+        "#[cfg(kani)]\nmod b;\nfn a() {\n    #[cfg(kani)]\n    b();\n}\n",
+    ] {
+        assert_eq!(reported(text), 1, "{text}");
+    }
+    for text in [
+        "#[cfg(kani)]\n#[path = \"b.rs\"]\nmod b;\n",
+        "#[cfg(all(kani, not(feature = \"iana\")))]\nmod b {\n    #[cfg(kani)]\n    use c;\n}\n",
+        "#[cfg(all(test, not(kani)))]\nmod tests {}\n",
+        "fn a() {\n    #[cfg_attr(\n        all(kani, occura_loop),\n        kani::loop_invariant(i < 3)\n    )]\n    while i < 3 {}\n}\n",
+        "fn a() {\n    #[cfg(verus_keep_ghost)]\n    proof! {\n    }\n}\n",
+        "// Kani: kani\n",
+    ] {
+        assert_eq!(reported(text), 0, "{text}");
+    }
+}
+
 /// What docs/verification.md says of a harness in design/unproved.rs.
 const NOT_PROVED: &str = "not currently proved on the nightly runner";
 
