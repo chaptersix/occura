@@ -426,6 +426,24 @@
       "utc": {"start": "20250101T000000Z", "end": "20250102T000000Z"}
     },
     {
+      "name": "page-of-reversed-window",
+      "source": "docs/host.md#pages",
+      "why": "The end is before the start.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735776000, "end": 1735689600, "max_items": 1, "effort": 100000},
+      "expect": {"status": 3, "reason": 106},
+      "utc": {"start": "20250102T000000Z", "end": "20250101T000000Z"}
+    },
+    {
+      "name": "page-of-empty-window",
+      "source": "docs/host.md#pages",
+      "why": "The end equals the start, so the window holds nothing, not even the occurrence at that instant.",
+      "open": {"format": "cron-posix-2017", "text": "0 0 * * *", "start": null, "zone": null, "policy": null},
+      "query": {"call": "between", "start": 1735689600, "end": 1735689600, "max_items": 1, "effort": 100000},
+      "expect": {"status": 0, "value": {"items": [], "more": null}},
+      "utc": {"start": "20250101T000000Z", "end": "20250101T000000Z", "items": [], "more": null}
+    },
+    {
       "name": "effort-zero",
       "source": "docs/cron.md#shared-model",
       "why": "Each civil day that a search inspects is charged, and this one has to inspect a day.",
@@ -1543,7 +1561,7 @@
     {
       "name": "batch-next-cursors-of-a-range",
       "source": "docs/host.md#batches",
-      "why": "The range starts at row 1, and the first cursor belongs to it. Row 1 is asked at its occurrence and row 2 a day before.",
+      "why": "The range starts at row 1, and the first cursor belongs to it. Each row is asked at its occurrence of January 1, so each answers with January 2.",
       "rows": [
         {"format": "cron-posix-2017", "text": "0 6 * * *", "start": null, "zone": null, "policy": null},
         {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
@@ -1551,15 +1569,15 @@
       ],
       "calls": [
         {
-          "query": {"call": "next", "from": 1, "to": 3, "after": [1735722000, 1735689600], "row_effort": 100000, "call_effort": 1000000},
-          "expect": {"rows": [{"status": 0, "value": 1735808400}, {"status": 0, "value": 1735732800}], "resume": null},
-          "utc": {"after": ["20250101T090000Z", "20250101T000000Z"], "rows": ["20250102T090000Z", "20250101T120000Z"]}
+          "query": {"call": "next", "from": 1, "to": 3, "after": [1735722000, 1735732800], "row_effort": 100000, "call_effort": 1000000},
+          "expect": {"rows": [{"status": 0, "value": 1735808400}, {"status": 0, "value": 1735819200}], "resume": null},
+          "utc": {"after": ["20250101T090000Z", "20250101T120000Z"], "rows": ["20250102T090000Z", "20250102T120000Z"]}
         }
       ]
     },
     {
       "name": "batch-due-reversed-window",
-      "source": "docs/host.md#batches",
+      "source": "docs/host.md#pages",
       "why": "A window that ends before it starts is invalid for each row that opens. A row that does not open keeps its status.",
       "rows": [
         {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},
@@ -1575,7 +1593,7 @@
     },
     {
       "name": "batch-due-zero-items",
-      "source": "docs/host.md#batches",
+      "source": "docs/host.md#pages",
       "why": "A max_items of 0 is invalid for each row that opens, and needs no room.",
       "rows": [
         {"format": "cron-posix-2017", "text": "0 9 * * *", "start": null, "zone": null, "policy": null},

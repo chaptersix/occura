@@ -94,7 +94,9 @@ charged. The input limits bound them.
 ## Pages
 
 `max_items` is 1 through 65,536. Zero is `invalid` and more is
-`input-limit`. A page is `ok` even if it has no items. Its cursor is its
+`input-limit`. A window whose end is before its start is `invalid`, and one
+whose end equals its start has no items. The reason for either `invalid` is
+`RangeOrPageSize`. A page is `ok` even if it has no items. Its cursor is its
 last item, and is present only if another occurrence follows in the window.
 
 The cursor is a plain instant and does not record where it came from.
