@@ -31,7 +31,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
-| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and [on macOS](#macos) after a merge |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
@@ -136,6 +136,18 @@ first UTC day against domain enumeration, including duplicates, padded
 digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
+
+## macOS
+
+GitHub often has no macOS runner, and cancels the job before it starts. So
+[a workflow of its own](../.github/workflows/macos.yml) runs `mise run python`
+there on each push to `main`, once a day and by hand, but not on branches.
+[Its runs](https://github.com/chaptersix/occura/actions/workflows/macos.yml)
+show the last result and its commit.
+
+* A passing branch run covers Linux and Windows only.
+* A macOS job that never started counts as not tested.
+* A release needs a macOS job that passed on that exact commit.
 
 ## Host API
 

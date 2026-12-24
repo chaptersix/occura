@@ -1,0 +1,25 @@
+# Apart from ci.yml because GitHub often has no macOS runner, and the job is
+# then cancelled without a start. See docs/testing.md for what a run shows.
+name: macOS
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    name: python (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          sha256: b49fa1881188ddc1b3e79f4667b8f1584be0749a981c4947d1b677fe20fc1ac9
+          install: false # each task installs what it needs
+          cache: false
+      - run: mise run python
