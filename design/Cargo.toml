@@ -126,6 +126,10 @@ name = "durations"
 path = "durations.rs"
 
 [[test]]
+name = "series"
+path = "series.rs"
+
+[[test]]
 name = "series_table"
 path = "series_table.rs"
 
