@@ -67,6 +67,11 @@ impl<T: Occurrences + ?Sized> Occurrences for Box<T> {
 }
 
 /// One plan can be a member of several sets, on targets with atomic pointers.
+///
+/// With `Occurrences` in scope, `plan.next(t, work)` and
+/// `plan.matches(t, work)` on an `Arc<Plan>` or a `Box<Plan>` are the methods
+/// of the trait and accept only an [`Instant`]. For any other boundary write
+/// `(*plan).next(t, work)` and `(*plan).matches(t, work)`.
 #[cfg(target_has_atomic = "ptr")]
 impl<T: Occurrences + ?Sized> Occurrences for alloc::sync::Arc<T> {
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {

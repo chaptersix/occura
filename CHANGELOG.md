@@ -86,6 +86,10 @@ which a query returns `BudgetExceeded`.
   `Arc`. `Box<T>` and, on targets with atomic pointers, `Arc<T>` implement
   `Occurrences` where `T` does. Results and work are unchanged
   (#33).
+  With `Occurrences` in scope, `plan.next(t, work)` and
+  `plan.matches(t, work)` on an `Arc<Plan>` or a `Box<Plan>` are the methods
+  of the trait and accept only an `Instant`. For any other boundary write
+  `(*plan).next(t, work)` and `(*plan).matches(t, work)` (#17).
 - Each query of a `Plan` has one name. `next`, `matches`, `between` and
   `resume` accept any `IntoQueryTime`, so also fractional boundaries, and
   `next_at_or_after` takes a work budget. Calls of the first four with an
