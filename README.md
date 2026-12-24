@@ -70,6 +70,8 @@ intervals, cron strings, exclusions and bounds) are evaluated as described in
 [the architecture](docs/architecture.md) for what the formats share.
 Bindings to other languages share [the host API](docs/host.md), an
 unpublished crate with one entry point and flat status codes.
+A scheduler that stores the next time of each schedule can follow
+[the stored index recipe](docs/stored-index.md).
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 

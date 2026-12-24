@@ -53,6 +53,10 @@ path = "reference.rs"
 name = "cursor"
 path = "cursor.rs"
 
+[[test]]
+name = "stored_index"
+path = "stored_index.rs"
+
 [[bench]]
 name = "performance"
 path = "performance.rs"
