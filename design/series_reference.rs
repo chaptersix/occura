@@ -135,14 +135,23 @@ impl Written {
     }
 
     /// The basis and the label of a date: its parameters, then "a value that breaks
-    /// its grammar", which is its form, then second 60, then no such date.
+    /// its grammar": two of a TZID, VALUE=DATE and a final Z, then its form, then second
+    /// 60, then no such date.
     fn date(&self) -> Result<(Basis, i64), Fault> {
         let (zone, date) = self.kind()?;
         let value = self.value.to_ascii_uppercase();
         let (body, utc) = match value.strip_suffix('Z') {
-            Some(body) if !date => (body, true),
-            _ => (&value[..], false),
+            Some(body) => (body, true),
+            None => (&value[..], false),
         };
+        if [zone.is_some(), date, utc]
+            .iter()
+            .filter(|&&own| own)
+            .count()
+            > 1
+        {
+            return Err(Fault::Invalid);
+        }
         let digits =
             |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_digit());
         let well_formed = match body.split_once('T') {
@@ -163,13 +172,11 @@ impl Written {
         if !supported(label) {
             return Err(Fault::Invalid);
         }
-        let basis = match (zone, date, utc) {
-            (None, true, _) => Basis::Date,
-            (None, false, true) => Basis::Utc,
-            (None, false, false) => Basis::Floating,
-            (Some(name), false, false) => Basis::Zoned(name),
-            // TZID with a DATE or with a value in UTC.
-            _ => return Err(Fault::Invalid),
+        let basis = match zone {
+            Some(name) => Basis::Zoned(name),
+            None if date => Basis::Date,
+            None if utc => Basis::Utc,
+            None => Basis::Floating,
         };
         Ok((basis, label))
     }
@@ -498,6 +505,9 @@ impl Series {
         // 3. RANGE, the properties and the key of each.
         let (mut keys, mut revisions) = (Vec::new(), Vec::new());
         for o in overrides {
+            // "A reader of text first reports a fault in the parameters of the key's
+            // line, since RANGE is one of them."
+            o.key.first().expect("an override has a key").kind()?;
             match o.range.as_deref() {
                 None | Some("THISANDFUTURE") => {}
                 Some("THISANDPRIOR") => return Err(Fault::Parameter),

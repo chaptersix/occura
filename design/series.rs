@@ -565,6 +565,21 @@ fn decision_17_other_values_of_range_are_refused() {
     assert_eq!(with("THISANDFUTURE"), None);
 }
 
+/// "A reader of text first reports a fault in the parameters of the key's line."
+#[test]
+fn the_parameters_of_the_key_come_before_range() {
+    let ask = |head: &str, value: &str| refused(&[&format!("RECURRENCE-ID;{head}:{value}")]);
+    let kind = Some(Fault::ValueType);
+    assert_eq!(ask("RANGE=ALL;VALUE=TIME", "120000"), kind);
+    assert_eq!(ask("VALUE=TIME;RANGE=ALL", "120000"), kind);
+    let parameter = Some(Fault::Parameter);
+    assert_eq!(ask("RANGE=ALL;X-A=1", "20240604T160000Z"), parameter);
+    // RANGE comes before the value, and before an RRULE.
+    assert_eq!(ask("RANGE=THISANDPRIOR", "x"), parameter);
+    let ruled = "20240604T160000Z RRULE:FREQ=DAILY";
+    assert_eq!(ask("RANGE=ALL", ruled), Some(Fault::Invalid));
+}
+
 #[test]
 fn decision_19_a_written_date_is_one_instant_or_an_error() {
     let ask = |text: &str, o: &str, policy: Policy| {
@@ -2001,6 +2016,12 @@ fn second_60_is_unsupported() {
     assert_eq!(refused(&[&format!("{key} DTSTART@20240604T250060")]), leap);
     assert_eq!(refused(&[&format!("{key} DTEND:20240604T170060Z")]), leap);
     // The form comes first, and "no such date" after second 60.
+    // Two of a TZID, VALUE=DATE and a final Z come before it.
+    let clash = "@20240604T160060Z";
+    let invalid = Some(Fault::Invalid);
+    assert_eq!(refused(&[&format!("RECURRENCE-ID{clash}")]), invalid);
+    assert_eq!(refused(&[&format!("{key} DTSTART{clash}")]), invalid);
+    assert_eq!(refused(&[&format!("{key} DTEND{clash}")]), invalid);
     let short = format!("{key} DTSTART@20240604T0060");
     assert_eq!(refused(&[&short]), Some(Fault::Invalid));
     let no_date = "20240631T120060";
