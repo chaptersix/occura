@@ -1236,13 +1236,54 @@ fn page_minute() {
     filtered_case::<false, true, false, true>();
 }
 
+/// One part of the check that `page_minute` does whole. SECONDLY does not fit
+/// in memory unless the query, COUNT, EXDATE and RDATE are fixed. The work
+/// budget stays symbolic. A test in design/formats.rs checks that the parts
+/// cover every combination.
 #[cfg(all(kani, occura_small_set))]
-#[kani::proof]
-#[kani::stub(date, first_day)]
-#[kani::unwind(5)]
-fn page_filtered() {
-    filtered_case::<false, false, false, true>();
+macro_rules! page_part {
+    ($name:ident, $past:literal, $count:literal, $exclude:literal, $add:literal) => {
+        #[kani::proof]
+        #[kani::stub(date, first_day)]
+        #[kani::unwind(5)]
+        fn $name() {
+            filtered_values::<false, false, false, true>($past, $count, $exclude, $add);
+        }
+    };
 }
+
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_1, false, 1, false, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_1_add, false, 1, false, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_1_exclude, false, 1, true, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_1_both, false, 1, true, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_2, false, 2, false, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_2_add, false, 2, false, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_2_exclude, false, 2, true, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_between_2_both, false, 2, true, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_1, true, 1, false, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_1_add, true, 1, false, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_1_exclude, true, 1, true, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_1_both, true, 1, true, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_2, true, 2, false, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_2_add, true, 2, false, true);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_2_exclude, true, 2, true, false);
+#[cfg(all(kani, occura_small_set))]
+page_part!(page_resume_2_both, true, 2, true, true);
 
 /// Whether two schedules have the same parts, with the dates as written. `==`
 /// sorts the dates, and Kani unrolls that sort until it runs out of memory.
@@ -1265,10 +1306,19 @@ fn same(a: &Schedule, b: &Schedule) -> bool {
 
 #[cfg(all(kani, occura_small_set))]
 fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, const PAGE: bool>() {
-    use super::{rule::Freq, RRule};
     let count = if kani::any() { 1 } else { 2 };
-    let exclude: bool = kani::any();
-    let add: bool = kani::any();
+    filtered_values::<COMPILE, MINUTE, POINT, PAGE>(kani::any(), count, kani::any(), kani::any());
+}
+
+/// `past` selects `resume` and only matters for a page.
+#[cfg(all(kani, occura_small_set))]
+fn filtered_values<const COMPILE: bool, const MINUTE: bool, const POINT: bool, const PAGE: bool>(
+    past: bool,
+    count: u32,
+    exclude: bool,
+    add: bool,
+) {
+    use super::{rule::Freq, RRule};
     let work: usize = kani::any();
     let freq = if MINUTE {
         Freq::Minutely
@@ -1333,7 +1383,6 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
     }
     use super::filtered_oracle::{decision, Decision};
     if PAGE {
-        let past: bool = kani::any();
         let limits = Limits { items: 1, work };
         let window = Instant(1)..Instant(4);
         let result = if past {

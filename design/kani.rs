@@ -562,7 +562,10 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                     "--object-bits",
                     "12",
                 ][..]
-            } else if harness == "page_filtered" || harness.starts_with("ranked_next_") {
+            } else if ["page_between_", "page_resume_", "ranked_next_"]
+                .iter()
+                .any(|family| harness.starts_with(family))
+            {
                 &["--object-bits", "14"][..]
             } else if matches!(
                 harness,
@@ -598,7 +601,10 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
         )
         // Equality of singleton i64 date lists can compare eight bytes.
         .args(
-            if matches!(harness, "compile_filtered" | "compile_minute") {
+            if matches!(harness, "compile_filtered" | "compile_minute")
+                || harness.starts_with("page_between_")
+                || harness.starts_with("page_resume_")
+            {
                 &["--unwindset", "memcmp.0:9"][..]
             } else {
                 &[][..]
@@ -1101,25 +1107,67 @@ fn page_minute() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn page_filtered() {
-    check_page("page_filtered");
+    each(
+        &[
+            "page_between_1",
+            "page_between_1_add",
+            "page_between_1_exclude",
+            "page_between_1_both",
+            "page_between_2",
+            "page_between_2_add",
+            "page_between_2_exclude",
+            "page_between_2_both",
+            "page_resume_1",
+            "page_resume_1_add",
+            "page_resume_1_exclude",
+            "page_resume_1_both",
+            "page_resume_2",
+            "page_resume_2_add",
+            "page_resume_2_exclude",
+            "page_resume_2_both",
+        ],
+        |harness| {
+            // The name gives the fixed values. Each witness belongs to the
+            // parts that can reach it.
+            let two = harness.contains("_2");
+            let resume = harness.starts_with("page_resume");
+            let exclude = harness.ends_with("_exclude") || harness.ends_with("_both");
+            let add = harness.ends_with("_add") || harness.ends_with("_both");
+            let mut checks = PAGE.to_vec();
+            for (reached, witness) in [
+                (!resume && two && !exclude && add, "lookahead cursor"),
+                (resume && two && !exclude && add, "resumed addition"),
+                (!resume && two && exclude && !add, "empty page"),
+                (resume && two && add, "resume short"),
+            ] {
+                if reached {
+                    checks.push((witness, "SATISFIED"));
+                }
+            }
+            check("occura_small_set", "stubbing", harness, &checks);
+        },
+    );
 }
 
+const PAGE: [(&str, &str); 4] = [
+    ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
+    ("page.items.len()", "SUCCESS"),
+    ("page.items.first()", "SUCCESS"),
+    ("page.more == cursor", "SUCCESS"),
+];
+
 fn check_page(harness: &str) {
-    check(
-        "occura_small_set",
-        "stubbing",
-        harness,
-        &[
-            ("matches!(result, Err(Error::BudgetExceeded))", "SUCCESS"),
-            ("page.items.len()", "SUCCESS"),
-            ("page.items.first()", "SUCCESS"),
-            ("page.more == cursor", "SUCCESS"),
-            ("lookahead cursor", "SATISFIED"),
-            ("resumed addition", "SATISFIED"),
-            ("empty page", "SATISFIED"),
-            ("resume short", "SATISFIED"),
-        ],
+    let mut checks = PAGE.to_vec();
+    checks.extend(
+        [
+            "lookahead cursor",
+            "resumed addition",
+            "empty page",
+            "resume short",
+        ]
+        .map(|witness| (witness, "SATISFIED")),
     );
+    check("occura_small_set", "stubbing", harness, &checks);
 }
 
 #[test]
