@@ -1,4 +1,4 @@
-// Occurrences that overlap a window, from ical4j. See ends.py for the format.
+// Occurrences that overlap a window, from ical4j. See the README for the format.
 // The argument is the first line of output.
 import java.io.BufferedReader;
 import java.io.InputStreamReader;

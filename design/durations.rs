@@ -506,7 +506,20 @@ fn compare_implementations() {
         }
     }
 
-    let hand = wanted.len();
+    let pairs = |expect: &[(&str, &str)]| {
+        let pair = |(s, e): &(&str, &str)| format!("{} {}", instant(s), instant(e));
+        expect.iter().map(pair).collect::<Vec<_>>().join(",")
+    };
+    let line = |case: &duration_cases::Compared| {
+        let [from, to] = case.3.map(instant);
+        format!("{from} {to}|{}\n", case.2.replace('\n', "\\n"))
+    };
+    for case in duration_cases::COMPARED {
+        input += &line(case);
+        let expect = case.4.map_or("!Refused".into(), pairs);
+        wanted.push((case.0.into(), expect));
+    }
+    let hand = wanted.len() + 1;
     assert!(hand > 60, "{hand}");
     sweep(&command, |body, window, expect| {
         let (from, to) = (window.from.floor(), window.to.floor());
@@ -515,24 +528,16 @@ fn compare_implementations() {
         wanted.push((body.replace('\n', " "), pairs.collect::<Vec<_>>().join(",")));
     });
 
-    let mut words = command.split('|');
-    let mut child = std::process::Command::new(words.next().unwrap())
-        .args(words)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut pipe = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        pipe.write_all(input.as_bytes()).unwrap();
-    });
-    let output = child.wait_with_output().unwrap();
-    writer.join().unwrap();
-    assert!(output.status.success());
-    let output = String::from_utf8(output.stdout).unwrap();
+    let output = answers(&command, input, 600).expect("an answer in ten minutes");
     let (versions, output) = output.split_once('\n').unwrap();
-    let theirs: Vec<&str> = output.lines().collect();
+    let dense = &duration_cases::DENSE;
+    wanted.push((dense.0.into(), pairs(dense.4.unwrap())));
+    let slow = answers(&command, line(dense), 5);
+    let mut theirs: Vec<&str> = output.lines().collect();
+    theirs.push(
+        slow.as_ref()
+            .map_or("!Slow", |all| all.lines().nth(1).unwrap()),
+    );
     assert_eq!(theirs.len(), wanted.len(), "{versions}");
     println!(
         "{versions}: {hand} hand-derived cases, {} in all",
@@ -555,13 +560,42 @@ fn compare_implementations() {
     assert_eq!(differ, pinned.1, "{versions}");
 }
 
+/// What the program prints for these lines, or nothing if it needs longer.
+fn answers(command: &str, input: String, seconds: u64) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut words = command.split('|');
+    let mut child = std::process::Command::new(words.next().unwrap())
+        .args(words)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || pipe.write_all(input.as_bytes()));
+    let mut pipe = child.stdout.take().unwrap();
+    let (sender, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        pipe.read_to_string(&mut text).unwrap();
+        let _ = sender.send(text);
+    });
+    let Ok(output) = output.recv_timeout(std::time::Duration::from_secs(seconds)) else {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        return None;
+    };
+    writer.join().unwrap().unwrap();
+    assert!(child.wait().unwrap().success());
+    Some(output)
+}
+
 /// Generated events with the model's answer. In UTC every program has to agree.
 /// In a zone each one gets the events on which its pinned differences have no
-/// influence: ical4j no days with hours, libical no label in a gap or an
-/// overlap, and recurring-ical-events besides only whole days.
+/// influence: ical4j no days with hours, the others no start in a gap or an
+/// overlap, and libical no window that begins within a longer day.
 fn sweep(command: &str, mut ask: impl FnMut(&str, Window, &[(i64, i64)])) {
     let any_label = command.contains("Ends.java");
-    let any_length = !command.contains("ends.py");
+    let any_window = !command.contains("libical");
     let rules = [
         "",
         "\nRRULE:FREQ=DAILY;INTERVAL=2",
@@ -591,7 +625,7 @@ fn sweep(command: &str, mut ask: impl FnMut(&str, Window, &[(i64, i64)])) {
                 // The programs disagree about the starts of hourly rules at a
                 // change, which is not the subject here.
                 let hourly = rule.contains("HOURLY");
-                if !utc && (hourly || !any_label && time != "120000") {
+                if !utc && (hourly || !any_label && !["120000", "220000"].contains(&time)) {
                     continue;
                 }
                 let start = match utc {
@@ -599,21 +633,17 @@ fn sweep(command: &str, mut ask: impl FnMut(&str, Window, &[(i64, i64)])) {
                     false => format!("DTSTART;TZID={name}:{date}T{time}"),
                 };
                 // ical4j has a pinned difference for days with hours.
-                let more = match (utc, any_label, any_length) {
-                    (false, true, _) => &exact[..2],
-                    (false, _, false) => &[],
-                    _ => &exact[..],
-                };
-                for length in days.iter().chain(more) {
+                let more = if !utc && any_label { 2 } else { 3 };
+                for length in days.iter().chain(&exact[..more]) {
                     let body = format!("{start}{length}{rule}");
                     let plan = read(&body).unwrap().compile(&zone, PRE_TRANSITION);
                     let source = Source::Plan(Box::new(plan.unwrap()));
                     let first = instant(&format!("{date}T000000Z"));
                     // No bound is a start or an end, which the window table
                     // tests. libical misses the 25th hour of a day in progress,
-                    // which is pinned, so only ical4j gets such windows here.
+                    // which is pinned, so it gets no such window in a zone.
                     let inside = [(9 * DAY + 1_801, 4 * DAY), (15 * DAY + 77, 7_200)];
-                    let inside = &inside[..if utc || any_label { 2 } else { 0 }];
+                    let inside = &inside[..if utc || any_window { 2 } else { 0 }];
                     for &(after, long) in [(-2 * DAY, 25 * DAY)].iter().chain(inside) {
                         let window = Window::whole(first + after, first + after + long);
                         let Answer::Page(page) = source.query(window, None, 1_000) else {
