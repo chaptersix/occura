@@ -507,6 +507,14 @@ fn faults_of_one_line() {
             "DTEND;VALUE=PERIOD:20240308T130000Z",
             Error::Unsupported(Reason::ValueType),
         ),
+        (
+            "DTEND;VALUE=DATE-TIME;VALUE=DATE-TIME:20240308T130000Z",
+            invalid(Reason::DuplicateParameter),
+        ),
+        (
+            "DTEND;TZID=Europe/London;TZID=Europe/London:20240308T130000",
+            invalid(Reason::DuplicateParameter),
+        ),
         ("DTEND:20240308T13000Z", invalid(Reason::DateTimeSyntax)),
         (
             "DTEND:20240308T130060Z",
