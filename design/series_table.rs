@@ -24,7 +24,12 @@ const WITHOUT_RULES: [&str; 4] = [
 ];
 
 /// The cases about an override with a TZID that is not the zone of the series.
-const FOREIGN: [&str; 12] = [
+const FOREIGN: [&str; 17] = [
+    "no-master-another-zone",
+    "no-master-first-key-in-another-zone",
+    "no-master-key-before-start",
+    "start-basis-before-duration-value",
+    "basis-before-repetition",
     "start-in-another-zone",
     "key-in-another-zone",
     "key-in-a-zone-of-another-name",
@@ -37,6 +42,16 @@ const FOREIGN: [&str; 12] = [
     "dropped-dates-are-not-read",
     "cancelled-dates-are-not-read",
     "basis-before-end-and-duration",
+];
+
+/// The cases about an override whose text is at fault. Its lines are not checked.
+const MALFORMED: [&str; 6] = [
+    "malformed-key-before-start",
+    "basis-before-repetition",
+    "repeated-start",
+    "forbidden-parameter",
+    "unused-property",
+    "malformed-dtstamp-of-a-dropped-override",
 ];
 
 fn cases() -> impl Iterator<Item = &'static Case> {
@@ -105,7 +120,7 @@ fn property(line: &str, zone: &str, foreign: bool) -> Result<(), String> {
     }
     let dates = match name {
         "RECURRENCE-ID" | "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => true,
-        "RRULE" | "DURATION" | "SEQUENCE" => false,
+        "RRULE" | "EXRULE" | "DURATION" | "SEQUENCE" => false,
         "DTSTAMP" => return instant(value).map(|_| ()),
         "STATUS" => return ensure(["CANCELLED", "TENTATIVE"].contains(&value), "STATUS"),
         _ => return Err(format!("property {name:?}")),
@@ -131,7 +146,7 @@ fn names(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn input(series: &Series, foreign: bool) -> Result<(), String> {
+fn input(series: &Series, foreign: bool, malformed: bool) -> Result<(), String> {
     if let Some(master) = series.master {
         ensure(names(master.text)[0] == "DTSTART", "a master has DTSTART")?;
         for line in master.text.lines() {
@@ -140,7 +155,7 @@ fn input(series: &Series, foreign: bool) -> Result<(), String> {
     }
     match series.overrides {
         Overrides::Listed(overrides) => {
-            for text in overrides {
+            for text in overrides.iter().filter(|_| !malformed) {
                 let names = names(text);
                 ensure(names[0] == "RECURRENCE-ID", "an override has its key first")?;
                 let distinct: BTreeSet<_> = names.iter().collect();
@@ -314,7 +329,11 @@ fn check(case: &Case) -> Result<(), String> {
     };
     let told = !other.is_empty() || !case.rows.iter().any(choice);
     ensure(told, "a Choice without its alternative")?;
-    input(&case.series, FOREIGN.contains(&case.name))?;
+    input(
+        &case.series,
+        FOREIGN.contains(&case.name),
+        MALFORMED.contains(&case.name),
+    )?;
     answer(&case.ask, &case.expect)
 }
 
@@ -333,13 +352,18 @@ fn cases_are_well_formed() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// The list holds no case that keeps to its zone.
+/// The two lists hold no case that would pass without them.
 #[test]
-fn foreign_zones_are_used() {
+fn exceptions_are_needed() {
+    for name in MALFORMED {
+        let case = cases().find(|case| case.name == name);
+        let case = case.unwrap_or_else(|| panic!("no case {name}"));
+        assert!(input(&case.series, true, false).is_err(), "{name}");
+    }
     for name in FOREIGN {
         let case = cases().find(|case| case.name == name);
         let case = case.unwrap_or_else(|| panic!("no case {name}"));
-        assert!(input(&case.series, false).is_err(), "{name}");
+        assert!(input(&case.series, false, false).is_err(), "{name}");
     }
 }
 
