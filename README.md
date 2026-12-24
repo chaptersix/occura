@@ -72,6 +72,8 @@ Bindings to other languages share [the host API](docs/host.md), an
 unpublished crate with one entry point and flat status codes. Two of them are
 [a WebAssembly module](docs/wasm.md) with a TypeScript wrapper and
 [a Python package](bindings/python/README.md), which is unpublished as well.
+A scheduler that stores the next time of each schedule can follow
+[the stored index recipe](docs/stored-index.md).
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 
