@@ -381,7 +381,7 @@ fn collector(harness: &str) -> Option<Output> {
         )
         .unwrap();
     }
-    let mut command = Command::new("kani");
+    let mut command = tool("kani");
     command
         .current_dir(out)
         .env(
@@ -516,7 +516,7 @@ fn subday_product() {
 
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
-    let mut command = Command::new("cargo");
+    let mut command = tool("cargo");
     command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
@@ -606,7 +606,7 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
 /// A harness that needs neither a condition nor a solver option.
 fn plain(harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
-    let mut command = Command::new("cargo");
+    let mut command = tool("cargo");
     command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env_remove("RUSTFLAGS")
@@ -626,7 +626,62 @@ fn each(harnesses: &[&str], check: impl Fn(&str)) {
     assert!(failed.is_empty(), "failed: {failed:?}");
 }
 
-/// Run one harness and print its time, or nothing if another shard has it.
+/// A command that may use the memory that is free now, less one GiB. Without the
+/// limit, a solver that needs more stops the machine of a workflow job, and the
+/// log does not name the harness.
+fn tool(program: &str) -> Command {
+    let free = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        });
+    let Some(free) = free else {
+        return Command::new(program);
+    };
+    let kib = free.saturating_sub(1 << 20).to_string();
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"ulimit -v "$0" && exec "$@""#, &kib, program]);
+    command
+}
+
+/// Why Kani did not succeed. Without a verdict, the harness showed nothing.
+fn cause(log: &str) -> &'static str {
+    let lower = log.to_lowercase();
+    if log.contains("Status: FAILURE") {
+        "a check failed"
+    } else if lower.contains("out of memory") || lower.contains("bad_alloc") {
+        "no verdict, out of memory"
+    } else if log.contains("CBMC timed out") {
+        "no verdict, out of time"
+    } else {
+        "no verdict"
+    }
+}
+
+#[test]
+fn causes_are_told_apart() {
+    for (log, expected) in [
+        ("Check 1: a\n - Status: FAILURE", "a check failed"),
+        (
+            "Out of memory\nCBMC failed with status 6",
+            "no verdict, out of memory",
+        ),
+        (
+            "Solver ran out of memory during propositional reduction",
+            "no verdict, out of memory",
+        ),
+        (
+            "CBMC failed\nCBMC timed out. You may",
+            "no verdict, out of time",
+        ),
+        ("error: could not compile", "no verdict"),
+    ] {
+        assert_eq!(cause(log), expected, "{log}");
+    }
+}
+
+/// Run one harness and print its time and result, or nothing if another shard has it.
 fn run(harness: &str, command: &mut Command) -> Option<Output> {
     if let Ok(shard) = std::env::var("OCCURA_KANI_SHARD") {
         if !in_shard(harness, &shard) {
@@ -636,12 +691,12 @@ fn run(harness: &str, command: &mut Command) -> Option<Output> {
     let start = Instant::now();
     let output = command.output().expect("run Kani");
     let result = if output.status.success() {
-        ""
+        "verified"
     } else {
-        ", failed"
+        cause(&text(&output))
     };
     eprintln!(
-        "kani {harness}: {:.1} s{result}",
+        "kani {harness}: {:.1} s, {result}",
         start.elapsed().as_secs_f64()
     );
     Some(output)
@@ -672,14 +727,18 @@ fn each_harness_is_in_one_shard() {
     }
 }
 
-fn verify(run: Option<Output>, checks: &[(&str, &str)]) {
-    let Some(run) = run else { return };
-    let log = format!(
+fn text(run: &Output) -> String {
+    format!(
         "{}\n{}",
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
-    );
-    assert!(run.status.success(), "{log}");
+    )
+}
+
+fn verify(run: Option<Output>, checks: &[(&str, &str)]) {
+    let Some(run) = run else { return };
+    let log = text(&run);
+    assert!(run.status.success(), "{log}\n{}", cause(&log));
     assert!(
         log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total."),
         "{log}"
@@ -1031,7 +1090,7 @@ fn rule_shape() {
     std::fs::write(out.join("checks.rs"), generated).unwrap();
     std::fs::copy(root.join("rule_shape.rs"), out.join("rule_shape.rs")).unwrap();
     copy_reasons(root, &out);
-    let mut command = Command::new("kani");
+    let mut command = tool("kani");
     command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
@@ -1222,7 +1281,7 @@ fn positioned_lookup() {
         out.join("positioned_lookup.rs"),
     )
     .unwrap();
-    let mut command = Command::new("kani");
+    let mut command = tool("kani");
     command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
@@ -1338,7 +1397,7 @@ fn date_probes() {
     )
     .unwrap();
     std::fs::copy(root.join("date_probes.rs"), out.join("date_probes.rs")).unwrap();
-    let mut command = Command::new("kani");
+    let mut command = tool("kani");
     command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
@@ -1548,7 +1607,7 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let file = format!("{harness}.rs");
     std::fs::copy(root.join(&file), out.join(&file)).unwrap();
     copy_reasons(root, &out);
-    let mut command = Command::new("kani");
+    let mut command = tool("kani");
     command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")

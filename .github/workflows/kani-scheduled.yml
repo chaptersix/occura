@@ -3,17 +3,20 @@ on:
   schedule:
     - cron: '7 6 * * *'
   workflow_dispatch:
+  # Temporary, to show the workflow before it is on main.
+  push:
+    branches: [claude/kani-nightly-72]
 permissions:
   contents: read
 jobs:
   kani:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         # The runner splits by harness name over as many shards as this lists.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2

@@ -3114,8 +3114,10 @@ mise run kani -- numeric_loop product_clock_indices
 A name that matches no test runs nothing and still passes, so read the printed
 times. This also works for each command below that names a `--test kani` test.
 For `cargo kani --harness NAME`, use `mise run kani -- NAME`. The runner requires a successful
-verdict and the listed assertions and witnesses, prints the time of each
-harness and stops a harness after 60 minutes. A design test fails if no test
+verdict and the listed assertions and witnesses, prints the time and result of each
+harness and stops a harness after 60 minutes or before it uses the last GiB of
+free memory. The result tells a failed check from no verdict for lack of time or
+memory. All of them fail the test. A design test fails if no test
 in the runner names a `#[kani::proof]`.
 
 [A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
