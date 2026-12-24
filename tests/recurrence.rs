@@ -938,7 +938,7 @@ fn elapsed_sub_daily_rules_keep_every_instant() {
             let context = Context::new(zone, Profile::Rfc5545V1).with_sub_daily(SubDaily::Elapsed);
             assert_eq!(context.policy(), PRE_TRANSITION.elapsed());
             assert_eq!(context.window(&schedule, window.clone()).unwrap().items, expected);
-            let set = RecurrenceSet::new().include(&plan);
+            let set = RecurrenceSet::new().include(plan);
             assert_eq!(set.between(window, Limits::default()).unwrap().items, expected);
         });
     }
