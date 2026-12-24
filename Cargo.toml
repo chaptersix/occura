@@ -21,7 +21,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["alloc"], opti
 jiff-tzdb = { version = "=1.0.0", optional = true }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(occura_rank)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(occura_rank)'] }
 
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]

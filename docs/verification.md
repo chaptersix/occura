@@ -9,7 +9,9 @@ proofs and replay instructions are preserved on branch
 captures that were never rerun together. They make no claim about the
 current Rust.
 
-CI checks the core Lean model. Kani checks are manual.
+CI checks the core Lean model and the
+[Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
+Kani checks are manual.
 
 ## Core model checks
 
@@ -2773,6 +2775,82 @@ Check Occura’s interpretation of offsets, transitions and errors.
 Keep these assumptions explicit in correspondence claims. Record any
 unverified connection from a checked function to its callers as open.
 
+### Zone provider contract
+
+For a bundled zone the provider is jiff 1.1.1 reading the TZif data in
+jiff-tzdb 1.0.0 (IANA 2026f). [zone.rs](../src/recurrence/zone.rs) relies on
+the following. Ticks run from 0001-01-01 up to but excluding 10000-01-01.
+
+1. **Offset.** The offset at every instant is the one in the data, and it
+   applies from the second of a transition on.
+2. **Label.** Every local label has one image, two on either side of one
+   transition, or none because one transition skips it. The two offsets are
+   those before and after that transition.
+3. **Next change.** The first transition strictly after an instant is
+   reported, also one that keeps the offset. The engine asks only where one
+   follows within two days, or to look ahead up to eight days.
+4. **Neighborhood.** From these, `neighborhood` finds no change in
+   `(lo-3d, lo+4d]`, or one that is alone in `(lo-3d, lo+5d]`, or declines.
+5. **Bounds.** Every offset is less than a day, so `Zone::min` and
+   `Zone::max` of one day hold every image. Transitions are at least two
+   days apart, so a label meets at most one.
+6. **Shift.** From ten days before the end the engine asks about the
+   instant 400 years earlier. That needs every explicit transition to be
+   before that instant and the footer to give the same offsets there.
+7. **Footer.** Every zone has one. Without it RFC 9636 leaves local time
+   after the last transition unspecified.
+
+[zone_data.rs](../design/zone_data.rs) checks the contract against
+[tzif_model.rs](../design/tzif_model.rs), a decoder of the TZif bytes
+and the footer rule written from RFC 9636 alone. It compares jiff, the
+functions of `zone.rs` itself, `Zone::preview`, and `Plan::next` and
+`Plan::window` on daily rules. The [testing guide](testing.md#zone-data)
+lists the probes and counts. `mise run sweeps` covers all 598 names and every
+explicit and footer transition through year 9999, without using a repeating
+cycle to shorten the work.
+
+Occura meets the contract at every probe, without exceptions. The last
+explicit transition of any zone is Asia/Hebron's at 2086-10-25T23:00:00Z,
+far before year 9599. The closest two are 5 days and 2 hours apart, in
+America/Goose_Bay. Offsets run from -57,368 to 54,822 seconds.
+
+**jiff 1.1.1 breaks item 2 for one hour in one zone, and `zone.rs` corrects
+it.** In America/Nuuk and its alias America/Godthab, the last explicit
+transition is at 2023-10-29T01:00:00Z. It keeps the offset -02 and only clears
+the daylight saving flag. The footer rule has its autumn change from -01 to -02
+at the same instant. Each label from 23:00:00 to 23:59:59 on 2023-10-28
+therefore has one image, at -02. jiff applies the footer rule to these labels
+and reports a repeated hour, although its own offset at the first of the two
+instants is -02. RFC 9636 section 3.3 uses the footer only after the last
+transition.
+
+`IanaZone::mapping` accepts a repeated label only if the offset in force at
+the earlier instant is the one that jiff names before the change. Otherwise
+the label has the later image alone. The condition does not name a zone. A
+unit test builds zones whose last transition comes from any of 41 offsets,
+at both changes of a footer rule, and compares each minute around it with an
+inverted clock. [iana_seam.rs](../tests/iana_seam.rs) checks the queries of
+rules, cron and Temporal schedules in Nuuk, previews and zone comparison. The
+sweep still compares jiff itself. It requires jiff to differ in that hour and
+nowhere else, so it fails when a new release makes the correction unnecessary.
+
+Jiff's feature `tz-fat`, which Occura does not enable but Jiff does by default,
+turns the footer's transitions through 2037 into explicit ones and so hides the
+defect. Cargo merges features, so Occura gets that reader in an application
+that uses Jiff with its defaults. The sweep runs in both builds.
+
+Still trusted:
+
+* The bundled bytes. They are compared with neither the IANA source nor
+  another compilation of it, and wrong data would be read alike by all.
+* The interior of a stretch without transitions. It is probed at its middle,
+  a day from its ends and five times in each year, not at every second.
+* The step from an offset change found after the shift back to its real year
+  in `neighborhood`. No bundled zone has a transition in the last days of
+  year 9999, so no bundled zone reaches it.
+* That the author of the decoder read the RFC correctly where both sides
+  agree.
+
 ## Proof boundaries for optimization
 
 The reference contract describes observable answers for a fixed input,
@@ -2787,11 +2865,20 @@ profile and data versions. Keep the following obligations separate.
   next tick or absence of a later tick. This statement assumes resolved
   predicates and does not decide the API's known-empty classification.
 * **Resources.** Prove termination and safe arithmetic for each algorithm.
-  Check the [work accounting contract](engine.md) separately. A new seek
-  may visit fewer periods and succeed where a scan ran out of work. That
-  is a visible difference at a fixed budget. Claim full equivalence only
-  if budget outcomes also agree. A transparent cache must preserve
+  Check the [work contract](engine.md#what-work-promises) separately. A new
+  seek may visit fewer periods and succeed where a scan ran out of work. The
+  contract allows that. It does not allow an uncharged step or an answer that
+  a larger budget loses. A transparent cache must preserve
   observable outcomes, including errors, regardless of cache warmth.
+  The Lean models assign an exact debit to every query, taken from a scan of
+  all visited periods. Their thresholds are facts about that scan and are no
+  longer promises of the engine. Rust still charges as modeled where it
+  scans. Where it skips a prefix or a window by arithmetic, it charges
+  less than the models of [the dense successor](#dense-iana-successor),
+  [one change](#one-change-iana-successor),
+  [weekday cycles](#counted-weekday-cycles) and
+  [a stable COUNT window](#count-on-a-stable-iana-successor-window). For those
+  paths only the statements about answers and errors carry over.
 * **Implementation.** Track correspondence at observable boundaries such
   as collector inputs and returned pages. Keep compiler details out of
   the reference definitions. A semantic profile change requires separate
@@ -3187,7 +3274,10 @@ Validation in context and composed parser correspondence remain open.
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
-compiled Rust, timezone data or the rest of the recurrence engine.
+compiled Rust, timezone data or the rest of the recurrence engine. The
+[Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
+the functions it names and states its own trust. Tests check the
+[zone provider](#zone-provider-contract) separately.
 
 ## Dense IANA successor
 
@@ -3195,9 +3285,8 @@ compiled Rust, timezone data or the rest of the recurrence engine.
 grid under a constant offset. For a stride of at most one day and a
 seed at least a day before the lower bound, it bounds the visited
 local labels between two days before and three days after that bound.
-The debit theorem identifies the final charged period by its start.
-Every earlier period's inherited clock is before this start. The formula
-therefore includes a final visit even when the candidate itself is late.
+The debit theorem identifies the final period that a scan charges, by its
+start. Rust no longer reports that debit. A successful shortcut costs one unit.
 
 The Rust implementation requires an IANA snapshot, an unbounded plain
 fixed rule and empty compiled inclusion and exclusion sets. It checks
@@ -3205,10 +3294,9 @@ for transitions over the extended neighborhood and falls back when
 that check fails. The proof assumes the constant offset. It relies on
 the pinned data, Jiff's transition iterator, absolute offsets below one
 day and correct implementation of the arithmetic. Unit tests compare
-3,060 combinations of lower bound and offset against period-by-period
-charging. Integration tests compare the optimized and explicit-clock
-paths at exact and insufficient budgets across three zones. The
-SECONDLY regression checks the 172,800-unit threshold separately.
+3,060 combinations of lower bound and offset against a period-by-period
+scan. Integration tests compare the answers of the optimized and
+explicit-clock paths over a range of budgets across three zones.
 
 ## One-change IANA successor
 
@@ -3245,12 +3333,13 @@ The generic collector handles every declined call.
 
 The proof assumes Jiff's ambiguous-time mapping agrees with `resolve`
 for the two offsets around the change, which the tests check for every
-accepted case. The loop correspondence between `Debit.loop` and the
-closed form is argued in the module comment but not mechanized: the loop
-cannot stop before the minimizing label, and every later label maps
-after the minimum. The [native comparison](../src/recurrence/transition_tests.rs)
-checks each accepted reply against the collector at exactly the reported
-work and one unit less. The default run covers New York and Lord Howe,
+accepted case. The [zone provider check](#zone-provider-contract) covers all
+bundled zones. It found one hour in which Jiff is wrong, which the engine
+corrects. Lean does not connect the closed form to `Debit.loop`.
+[Verus](#verus-proof-of-the-one-change-successor) proves that the Rust
+equals its own model of the loop. The [native comparison](../src/recurrence/transition_tests.rs)
+checks each accepted reply against the collector without a work limit, and
+that the public query gives it for one unit and not for zero. The default run covers New York and Lord Howe,
 three rules, two seeds, 27 cursors and all 25 policies. The ignored full
 sweep adds Apia (including the 2011 date-line jump), Kathmandu, Dublin's
 negative daylight saving time and Troll's two-hour change, seven rules and
@@ -3260,8 +3349,88 @@ calls with `Overlap::Skip`. The counted sweep accepts 27,130 calls, 7,056
 of them exhausted. It starts Apia in December 2011 so that COUNT can end
 before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
-Deliberate faults in the error cost, error condition, boundary image,
-debit bound, quota cap, relevance bound and overlap branch each fail it.
+Deliberate faults in the error condition, boundary image, quota cap,
+relevance bound and overlap branch each failed it when it was written.
+
+## Verus proof of the one-change successor
+
+[Verus](https://github.com/verus-lang/verus) checks the Rust body of
+`Lattice::successor` against a [contract](../formal/verus/transition_spec.rs)
+that was written without reading that body. Run `mise run verus`. It takes
+about ten seconds and is part of `mise run verify` and CI.
+
+The contract, in plain words:
+
+* The reply equals that of a recursive model of the generic loop. The model
+  covers a plain fixed grid, one offset change, one retained hit and no
+  UNTIL, RDATE or EXDATE. It also counts the steps of that loop, but the
+  function does not return them, so nothing is claimed about work.
+* A hit is the least resolved image at or after the cursor over every label
+  of the rule. A policy error is the first refused label that could still
+  improve on the earlier hits. Only COUNT exhausts the rule. These restate the first clause without the loop.
+* `None` is returned exactly when a premise fails or the next hit is two
+  days or more past the cursor with no policy error before it. The premises
+  are a stride of at most a day, a seed at least a day before the cursor, a
+  cursor at least four days into the era and more than five days before its
+  end, offsets under a day, and with COUNT a seed at least a day into the
+  era and a policy under which every label counts.
+* No arithmetic overflows.
+
+The helpers `tick`, `index`, `least`, `earlier` and `consumes_every_label`,
+and `period::first_index`, have their own contracts. `calendar::jan` equals
+the floor-division formula for every i32 year, which fixes the value of
+`END`. The [checks](../formal/verus/transition_checks.rs) are hand-derived
+examples and lemmas about the contract itself. The
+[proof](../formal/verus/transition_proof.rs) also shows that the label of a
+reported error lies in `(lo-2d, lo+4d)`, as `window` does for a hit.
+
+Not proved:
+
+* That the model of the loop agrees with `collect_from` in
+  [query.rs](../src/recurrence/query.rs). It was compared by reading, and
+  the [native comparison](#one-change-iana-successor) tests it.
+* That the call site meets `callable`, the preconditions. The same holds for
+  the other callers of `first_index`. Verus does not check unannotated code.
+* `Grid::lattice`, which builds the grid, and `Zone::neighborhood`, which
+  finds the change. Faults there pass Verus.
+* That the zone's local-time mapping agrees with two offsets around one
+  change. See the exception [above](#one-change-iana-successor).
+
+Trusted: Verus, the Z3 it bundles, the pinned rustc, and the specifications
+in vstd for the core library methods used, such as `bool::then`,
+`Iterator::all`, `Range::contains`, `min`, `max` and `cmp`.
+`--no-cheating` rejects `assume`, `admit`, `external_body` and
+`assume_specification` in this crate.
+
+Annotations are attributes behind `cfg(verus_keep_ghost)`, which only Verus
+sets. Ordinary builds drop them, need no extra dependency and never open
+`formal/verus`, so the published package leaves those files out. Verus must
+therefore run in the repository.
+
+A new function is annotated the same way after it is listed in
+[AGENTS.md](../AGENTS.md). Someone who has not read the body writes the
+contract first. Then plant faults in the body and confirm that Verus rejects
+them.
+
+To upgrade, change the release and its Rust version together, since each
+release needs one exact toolchain:
+
+1. Download the new release archive and unpack it. Its `verus --version`
+   names the toolchain.
+2. In the `verus` task of [mise.toml](../mise.toml) set `version` and the
+   `rust` version, and for each platform the `url` and the SHA-256
+   `checksum` of its archive.
+3. Run `mise run verus`. If a proof fails, repair the proof and leave the
+   contract alone.
+
+The task pins linux-x64, which CI runs, and macos-arm64. The macOS archive
+has the same layout and Rust version, but nobody has run it here yet. If
+macOS blocks its programs, the archive has `macos_allow_gatekeeper.sh`.
+
+On any other platform `mise run verus` fails, and so does `mise run verify`,
+which includes it. Rely on the CI job there, or use a linux-x64 container.
+If the release has an archive for the platform, add a `platforms` entry with
+its checksum. The other tasks do not need Verus.
 
 ## Counted weekday cycles
 
@@ -3276,7 +3445,7 @@ per period. Mapping the parsed weekday list to the Rust bit mask and
 identifying these slots in the compiled collector are open obligations.
 
 The [native test](../tests/audit.rs)
-`counted_weekday_cycles_match_generic_at_every_debit` compares a rule
+`counted_weekday_cycles_match_generic_at_any_budget` compares a rule
 using the shortcut with the equivalent explicit BYSECOND rule at 34
 budgets, four intervals, three weekday sets and five counts across
 next, matches, between and resume. It includes RDATE and EXDATE.
@@ -3309,8 +3478,8 @@ differential testing. Treat the argument below as a proof obligation.
 
 The [collector](../src/recurrence/query.rs) separates seeking from
 scanning. `Seek::choose` picks one seek for a rule. Each seek returns a
-period index, the COUNT used before it and the work owed for the periods
-it skips. Its contract is stated at the method. `Scan::visit` then
+period index and the COUNT used before it. The periods it skips cost no
+work. The contract of each seek is stated at its method. `Scan::visit` then
 searches one period at a time in a single loop, and `Scan::candidate`
 examines one label of it. Neither depends on the seek. `Candidates` says
 which labels a period can hold: one tick, a tick on the days of a
@@ -3325,9 +3494,9 @@ end the scan or fail. A cursor restart at the second period seeks too,
 and a later restart scans. The candidate count is read from the second
 period. Every later period that ends at or before the lower bound less
 the largest offset holds that many candidates, all at or after DTSTART
-and all before the window. Each skipped period debits one unit plus one
-per additional candidate and spends one COUNT slot per candidate. The
-skip stops one slot short of COUNT so the ordinary guards handle
+and all before the window. The skip costs one unit if it has to evaluate
+the second period, and each skipped period spends one COUNT slot per
+candidate. It stops one slot short of COUNT so the ordinary guards handle
 exhaustion. Explicit exclusions do not affect COUNT and skipped labels
 precede the window, so explicit sets do not disable it.
 
@@ -3343,11 +3512,11 @@ at least a day inside the era, as for the
 The weekday cycle skip now runs under the same zone conditions.
 
 [UTC](../tests/audit.rs) and [zoned](../tests/recurrence.rs) tests
-named `counted_uniform_periods_match_generic_at_every_debit` and
-`counted_zone_skip_matches_generic_at_every_debit` compare each
+named `counted_uniform_periods_match_generic_at_any_budget` and
+`counted_zone_skip_matches_generic_at_any_budget` compare each
 accepted shape with the same rule listing all twelve months, which
-selects the same dates and disables the skip. They cover every budget
-through the first success across next, matches, between and resume,
+selects the same dates and disables the skip. They cover budgets
+on both sides of the first success across next, matches, between and resume,
 with RDATE and EXDATE, both built-in policies and starts in a gap and
 a fold. Rejected shapes such as a fifth weekday or mixed ordinal signs
 are included to show they still agree.

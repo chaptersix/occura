@@ -383,6 +383,8 @@ fn compare_zone_page_bounds() {
 // ---- work budgets ----
 
 /// `work` units give the unlimited answer and one fewer is BudgetExceeded.
+/// Use it where the document implies both. A UTC rule plan must examine one
+/// label for each instant that a page returns or looks ahead to.
 fn needs<T: PartialEq + std::fmt::Debug>(work: usize, query: impl Fn(usize) -> Result<T, Error>) {
     let full = query(1_000_000).unwrap();
     assert_eq!(query(work), Ok(full), "work {work}");
@@ -391,7 +393,7 @@ fn needs<T: PartialEq + std::fmt::Debug>(work: usize, query: impl Fn(usize) -> R
 
 #[test]
 fn work_budget_rule_plans() {
-    // One unit for each period visited. A page looks one item ahead.
+    // Every instant is one period of one label. A page looks one item ahead.
     let s = schedule(EVERY_SECOND);
     let plan = s.compile().unwrap();
     let start = t("20250101T000000Z");

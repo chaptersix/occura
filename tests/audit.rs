@@ -1,4 +1,6 @@
 #![cfg(feature = "recurrence")]
+#[macro_use]
+mod support;
 use occura::recurrence::*;
 fn t(s: &str) -> Instant {
     s.parse().unwrap()
@@ -395,17 +397,13 @@ fn budget_charges_distinct_additions_empty_period_and_lookahead() {
     let window = t("20250101T000000Z")..t("20250501T000000Z");
     // One distinct RDATE, two January candidates (one excluded), one
     // empty February, then two March candidates displacing the RDATE.
-    let expected = Page {
+    let expected = Ok(Page {
         items: vec![t("20250131T090000Z"), t("20250331T090000Z")],
         more: Some(t("20250331T090000Z")),
-    };
+    });
     for work in 0..=8 {
         let got = plan.between(window.clone(), Limits { work, items: 2 });
-        if work < 6 {
-            assert_eq!(got, Err(Error::BudgetExceeded), "work={work}");
-        } else {
-            assert_eq!(got.unwrap(), expected);
-        }
+        assert_outcome!(got, expected, enough: work >= 6, "work={work}");
     }
 }
 
@@ -431,12 +429,11 @@ fn charged_candidate_precedes_dst_error() {
         )
         .unwrap();
     for work in 0..=4 {
-        let error = if work < 2 {
-            Error::BudgetExceeded
-        } else {
-            Error::MissingTime
-        };
-        assert_eq!(plan.next(instant(-900), work), Err(error));
+        assert_outcome!(
+            plan.next(instant(-900), work),
+            Err(Error::MissingTime),
+            enough: work >= 2
+        );
     }
 }
 
@@ -473,9 +470,15 @@ fn backward_gap_shift_crosses_the_exclusive_window_end() {
             }),
             "{bound}"
         );
-        assert_eq!(
+        assert_kept!(
             plan.between(start..after, Limits { work: 1, ..limits }),
-            Err(Error::BudgetExceeded)
+            plan.between(
+                start..after,
+                Limits {
+                    work: usize::MAX,
+                    ..limits
+                }
+            )
         );
     }
 }
@@ -493,9 +496,15 @@ fn dynamic_cutoff_stops_before_the_duplicate_lookahead() {
     let second = t("20250102T000000Z");
     let window = first..t("20250201T000000Z");
     let limits = Limits { items: 1, work: 3 };
-    assert_eq!(
+    assert_kept!(
         p.between(window.clone(), Limits { work: 2, ..limits }),
-        Err(Error::BudgetExceeded)
+        p.between(
+            window.clone(),
+            Limits {
+                work: usize::MAX,
+                ..limits
+            }
+        )
     );
     let page = p.between(window.clone(), limits).unwrap();
     assert_eq!(page.items, [first]);
@@ -503,15 +512,13 @@ fn dynamic_cutoff_stops_before_the_duplicate_lookahead() {
     assert_eq!(p.next(first, 1), Ok(Next::At(second)));
     // On resume the duplicate is below the initial cutoff. It takes a
     // further distinct rule hit to replace the January 10 lookahead.
-    assert_eq!(
-        p.resume(window.clone(), first, limits),
-        Err(Error::BudgetExceeded)
-    );
+    let short = p.resume(window.clone(), first, limits);
     let resumed = p
         .resume(window, first, Limits { work: 4, ..limits })
         .unwrap();
     assert_eq!(resumed.items, [second]);
     assert_eq!(resumed.more, Some(second));
+    assert_kept!(short, Ok(resumed));
 }
 
 #[test]
@@ -540,9 +547,15 @@ fn shifted_gap_displaces_both_retained_hits_inside_one_period() {
     let window = t("20240310T000000Z")..t("20240311T000000Z");
     let first = t("20240310T010000Z");
     let limits = Limits { items: 1, work: 6 };
-    assert_eq!(
+    assert_kept!(
         plan.between(window.clone(), Limits { work: 5, ..limits }),
-        Err(Error::BudgetExceeded)
+        plan.between(
+            window.clone(),
+            Limits {
+                work: usize::MAX,
+                ..limits
+            }
+        )
     );
     let page = plan.between(window.clone(), limits).unwrap();
     assert_eq!(page.items, [first]);
@@ -594,15 +607,15 @@ fn budget_at_gap_depends_on_page_lookahead_and_exclusion() {
             let threshold = if reaches_gap { 3 } else { 2 };
             for work in [0, 1, 2, 3, 4, usize::MAX] {
                 let result = plan.between(window.clone(), Limits { items, work });
-                if work < threshold {
-                    assert_eq!(result, Err(Error::BudgetExceeded));
-                } else if reaches_gap {
-                    assert_eq!(result, Err(Error::MissingTime));
+                let expected = if reaches_gap {
+                    Err(Error::MissingTime)
                 } else {
-                    let page = result.unwrap();
-                    assert_eq!(page.items, [first]);
-                    assert_eq!(page.more, Some(first));
-                }
+                    Ok(Page {
+                        items: vec![first],
+                        more: Some(first),
+                    })
+                };
+                assert_outcome!(result, expected, enough: work >= threshold);
             }
         }
     }
@@ -621,17 +634,11 @@ fn empty_month_then_first_candidate_at_exclusive_cutoff() {
     for (end, threshold) in [("20250301T000000Z", 2), ("20250331T090000Z", 3)] {
         for work in 0..=4 {
             let result = plan.between(start..t(end), Limits { items: 1, work });
-            if work < threshold {
-                assert_eq!(result, Err(Error::BudgetExceeded));
-            } else {
-                assert_eq!(
-                    result,
-                    Ok(Page {
-                        items: vec![january],
-                        more: None
-                    })
-                );
-            }
+            let expected = Page {
+                items: vec![january],
+                more: None,
+            };
+            assert_outcome!(result, Ok(expected), enough: work >= threshold);
         }
     }
 }
@@ -664,17 +671,11 @@ fn hidden_first_group_counts_before_visible_backward_shift() {
     let plan = schedule.compile_in(zone, policy).unwrap();
     for work in 0..=4 {
         let page = plan.between(window.clone(), Limits { items: 1, work });
-        if work < 2 {
-            assert_eq!(page, Err(Error::BudgetExceeded));
-        } else {
-            assert_eq!(
-                page,
-                Ok(Page {
-                    items: vec![t("20240310T010000Z")],
-                    more: None
-                })
-            );
-        }
+        let expected = Page {
+            items: vec![t("20240310T010000Z")],
+            more: None,
+        };
+        assert_outcome!(page, Ok(expected), enough: work >= 2);
     }
     assert_eq!(plan.matches(t("20240310T011500Z"), 2), Ok(false));
 }
@@ -690,9 +691,15 @@ fn civil_until_charges_empty_february_before_stopping() {
     let window = t("20250101T000000Z")..t("20250401T000000Z");
     // The only positioned candidate before March is January 31. February
     // still costs a visit, and March starts beyond the inclusive bound.
-    assert_eq!(
+    assert_kept!(
         plan.between(window.clone(), Limits { items: 1, work: 1 }),
-        Err(Error::BudgetExceeded)
+        plan.between(
+            window.clone(),
+            Limits {
+                items: 1,
+                work: usize::MAX
+            }
+        )
     );
     assert_eq!(
         plan.between(window, Limits { items: 1, work: 2 }),
@@ -724,9 +731,15 @@ fn civil_until_excludes_gap_before_policy_and_keeps_later_addition() {
         )
         .unwrap();
     let window = t("20250309T000000Z")..t("20250310T000000Z");
-    assert_eq!(
+    assert_kept!(
         plan.between(window.clone(), Limits { items: 2, work: 1 }),
-        Err(Error::BudgetExceeded)
+        plan.between(
+            window.clone(),
+            Limits {
+                items: 2,
+                work: usize::MAX
+            }
+        )
     );
     assert_eq!(
         plan.between(window, Limits { items: 2, work: 2 }),
@@ -748,7 +761,7 @@ fn distant_zoned_seek_keeps_the_first_tick_at_the_minimum_offset() {
     let plan = schedule.compile_in(zone, LITERAL_CLOCK).unwrap();
     let edge = t("99991231T003000Z");
     assert_eq!(plan.matches(edge, 1), Ok(true));
-    assert_eq!(plan.next(edge, 1), Err(Error::BudgetExceeded));
+    assert_kept!(plan.next(edge, 1), plan.next(edge, usize::MAX));
     assert_eq!(plan.next(edge, 2), Ok(Next::At(t("99991231T003300Z"))));
     let gap = t("99991231T003200Z");
     assert_eq!(plan.next(gap, 2), Ok(Next::At(t("99991231T003300Z"))));
@@ -796,15 +809,11 @@ fn ranked_count_skips_history_but_charges_exclusions_and_duplicate_additions() {
         // two additions and three visits, including a duplicate and a removal.
         for work in 0..=6 {
             let result = plan.between(at(40)..at(45), Limits { items: 2, work });
-            let expected = if work < 5 {
-                Err(Error::BudgetExceeded)
-            } else {
-                Ok(Page {
-                    items: vec![at(41), at(42)],
-                    more: Some(at(42)),
-                })
+            let expected = Page {
+                items: vec![at(41), at(42)],
+                more: Some(at(42)),
             };
-            assert_eq!(result, expected, "{freq} work={work}");
+            assert_outcome!(result, Ok(expected), enough: work >= 5, "{freq} work={work}");
         }
         assert_eq!(plan.matches(at(43), 0), Ok(false), "{freq}");
         assert_eq!(plan.next(at(42), 1), Ok(Next::At(at(44))), "{freq}");
@@ -827,21 +836,17 @@ fn ranked_weekly_count_charges_the_last_partial_period_only_when_visited() {
             let visit = count == 2 && interval == 1 && !matches!(wkst, "SA" | "SU");
             for work in 0..=1 {
                 let short = visit && work == 0;
-                let next = if short {
-                    Err(Error::BudgetExceeded)
-                } else {
-                    Ok(Next::Exhausted)
+                assert_outcome!(
+                    plan.next(seed, work),
+                    Ok(Next::Exhausted),
+                    enough: !short,
+                    "{source} work={work}"
+                );
+                let page = Page {
+                    items: vec![seed],
+                    more: None,
                 };
-                assert_eq!(plan.next(seed, work), next, "{source} work={work}");
-                let page = if short {
-                    Err(Error::BudgetExceeded)
-                } else {
-                    Ok(Page {
-                        items: vec![seed],
-                        more: None,
-                    })
-                };
-                assert_eq!(
+                assert_outcome!(
                     plan.between(
                         seed..end,
                         Limits {
@@ -849,7 +854,8 @@ fn ranked_weekly_count_charges_the_last_partial_period_only_when_visited() {
                             work: work + 1
                         }
                     ),
-                    page,
+                    Ok(page),
+                    enough: !short,
                     "{source} work={work}"
                 );
             }
@@ -885,19 +891,15 @@ fn capped_explicit_dates_are_charged_before_the_first_gap_error() {
     // between takes items + 1 for lookahead. The counted scan then
     // debits the seed before attempting midnight in the gap.
     for work in 0..=6 {
-        let error = |extras| {
-            if work < extras + 2 {
-                Error::BudgetExceeded
-            } else {
-                Error::MissingTime
-            }
-        };
-        assert_eq!(plan.next(instant(-900), work), Err(error(1)));
+        let enough = |extras| work >= extras + 2;
+        let error = Err(Error::MissingTime);
+        assert_outcome!(plan.next(instant(-900), work), error, enough: enough(1));
         for items in 1..=4 {
             let result = plan.between(instant(-899)..instant(16200), Limits { items, work });
-            assert_eq!(
+            assert_outcome!(
                 result,
-                Err(error((items + 1).min(3))),
+                Err(Error::MissingTime),
+                enough: enough((items + 1).min(3)),
                 "items={items} work={work}"
             );
         }
@@ -1005,15 +1007,10 @@ fn final_offset_extremum_controls_the_exact_query_budget() {
                 Limits { items: 1, work },
             )
         };
-        assert_eq!(query(1), Err(Error::BudgetExceeded));
+        assert_kept!(query(1), query(usize::MAX));
         assert_eq!(query(2).unwrap().items, vec![target]);
         // matches can stop early when the first candidate is the hit.
-        let first = if new < old {
-            Ok(true)
-        } else {
-            Err(Error::BudgetExceeded)
-        };
-        assert_eq!(plan.matches(target, 1), first);
+        assert_outcome!(plan.matches(target, 1), Ok(true), enough: new < old);
     }
 }
 
@@ -1039,9 +1036,9 @@ fn overlap_crossing_the_civil_end_checks_the_entire_relevant_pair() {
     let plan = source.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
     // Local 23:15 resolves to 23:15 and 00:15 the following year.
     let before = t("99991231T231459Z");
-    assert_eq!(plan.matches(before, 1), Err(Error::BudgetExceeded));
+    assert_kept!(plan.matches(before, 1), plan.matches(before, usize::MAX));
     assert_eq!(plan.matches(before, 2), Ok(false));
-    assert_eq!(plan.matches(early, 1), Err(Error::BudgetExceeded));
+    assert_kept!(plan.matches(early, 1), plan.matches(early, usize::MAX));
     assert_eq!(plan.matches(early, 2), Err(Error::OutOfRange));
     assert_eq!(plan.next(seed, 2), Err(Error::OutOfRange));
     for (overlap, expected) in [
@@ -1087,22 +1084,14 @@ fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
             // A duplicate RDATE costs one debit, then two daily visits
             // suffice for a one-item page and its distinct lookahead.
             let page = plan.between(window.clone(), Limits { items: 1, work });
-            if work < 3 {
-                assert_eq!(page, Err(Error::BudgetExceeded));
-            } else {
-                assert_eq!(
-                    page,
-                    Ok(Page {
-                        items: vec![first],
-                        more: Some(first)
-                    })
-                );
-            }
+            let expected = Page {
+                items: vec![first],
+                more: Some(first),
+            };
+            assert_outcome!(page, Ok(expected), enough: work >= 3);
             // A two-item page needs a third visit only if COUNT permits it.
             let page = plan.between(window.clone(), Limits { items: 2, work });
-            let expected = if work < 3 || (count == 3 && work == 3) {
-                Err(Error::BudgetExceeded)
-            } else if count == 3 {
+            let expected = if count == 3 {
                 Err(Error::MissingTime)
             } else {
                 Ok(Page {
@@ -1110,7 +1099,8 @@ fn counted_page_exposes_a_gap_only_after_the_lookahead_charge() {
                     more: None,
                 })
             };
-            assert_eq!(page, expected, "work={work} count={count}");
+            let enough = work >= if count == 3 { 4 } else { 3 };
+            assert_outcome!(page, expected, enough: enough, "work={work} count={count}");
         }
     }
 }
@@ -1127,7 +1117,7 @@ fn known_empty_and_exhausted_have_distinct_work_requirements() {
 
     let counted = Schedule::parse(&format!("{seed}\nRRULE:FREQ=DAILY;COUNT=1")).unwrap();
     let plan = counted.compile().unwrap();
-    assert_eq!(plan.next(before, 0), Err(Error::BudgetExceeded));
+    assert_kept!(plan.next(before, 0), plan.next(before, 100));
     assert_eq!(plan.next(before, 100), Ok(Next::Exhausted));
 }
 
@@ -1191,9 +1181,9 @@ fn tightened_lookahead_hides_gap_at_equality_until_resume() {
     // Two additions, then midnight displaces 03:00 UTC. The duplicate
     // 01:00 costs one visit. The gap's earliest image equals the new
     // 01:00 cutoff, so no fifth debit or resolution is allowed.
-    assert_eq!(
+    assert_kept!(
         plan.between(window.clone(), limits(3)),
-        Err(Error::BudgetExceeded)
+        plan.between(window.clone(), limits(usize::MAX))
     );
     assert_eq!(
         plan.between(window.clone(), limits(4)),
@@ -1204,9 +1194,9 @@ fn tightened_lookahead_hides_gap_at_equality_until_resume() {
     );
     // The cursor now excludes midnight. COUNT still visits it, but
     // the retained maximum stays at 03:00 and the gap becomes relevant.
-    assert_eq!(
+    assert_kept!(
         plan.resume(window.clone(), midnight, limits(4)),
-        Err(Error::BudgetExceeded)
+        plan.resume(window.clone(), midnight, limits(usize::MAX))
     );
     assert_eq!(
         plan.resume(window, midnight, limits(5)),
@@ -1253,23 +1243,21 @@ fn counted_point_queries_charge_through_the_first_eligible_hit() {
                             }
                         }
                         for work in 0..=3 {
-                            let result = if work < cost {
-                                Err(Error::BudgetExceeded)
-                            } else {
-                                Ok(due.map(at))
-                            };
+                            let found = due.map(at);
                             if point {
-                                assert_eq!(
-                                    plan.matches(at(cursor), work),
-                                    result.map(|x| x.is_some()),
-                                    "{source} cursor={cursor} work={work}"
-                                );
+                                assert_outcome!(
+                                                                   plan.matches(at(cursor), work),
+                                                                   Ok(found.is_some()),
+                                enough: work >= cost,
+                                                                   "{source} cursor={cursor} work={work}"
+                                                               );
                             } else {
-                                assert_eq!(
-                                    plan.next(at(cursor), work),
-                                    result.map(|x| x.map_or(Next::Exhausted, Next::At)),
-                                    "{source} cursor={cursor} work={work}"
-                                );
+                                assert_outcome!(
+                                                                   plan.next(at(cursor), work),
+                                                                   Ok(found.map_or(Next::Exhausted, Next::At)),
+                                enough: work >= cost,
+                                                                   "{source} cursor={cursor} work={work}"
+                                                               );
                             }
                         }
                     }
@@ -1310,9 +1298,9 @@ fn interleaved_fold_successors_charge_per_local_group() {
                     .iter()
                     .find(|&&x| x > cursor)
                     .map_or(Next::Exhausted, |&x| Next::At(instant(x)));
-                assert_eq!(
+                assert_kept!(
                     plan.next(instant(cursor), cost - 1),
-                    Err(Error::BudgetExceeded)
+                    plan.next(instant(cursor), usize::MAX)
                 );
                 assert_eq!(plan.next(instant(cursor), cost), Ok(expected));
             }
@@ -1372,9 +1360,9 @@ fn gap_count_two_distinguishes_skips_duplicates_and_reordering() {
                 } else {
                     (2, Err(Error::MissingTime))
                 };
-                assert_eq!(
+                assert_kept!(
                     plan.next(instant(cursor), work - 1),
-                    Err(Error::BudgetExceeded),
+                    plan.next(instant(cursor), usize::MAX),
                     "{gap:?} {step} {cursor}"
                 );
                 assert_eq!(
@@ -1507,9 +1495,9 @@ fn distant_exclusion_debits_retry_only_while_count_remains() {
         let schedule = Schedule::parse(&fragment).unwrap();
         let plan = schedule.compile().unwrap();
         let cursor = instant(2000000000);
-        assert_eq!(plan.next(cursor, 0), Err(Error::BudgetExceeded));
+        assert_kept!(plan.next(cursor, 0), plan.next(cursor, usize::MAX));
         if retries {
-            assert_eq!(plan.next(cursor, 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.next(cursor, 1), plan.next(cursor, usize::MAX));
             assert_eq!(plan.next(cursor, 2), Ok(Next::At(instant(2000000002))));
         } else {
             assert_eq!(plan.next(cursor, 1), Ok(Next::Exhausted));
@@ -1538,7 +1526,7 @@ fn clock_periods_charge_filtered_days_before_count_exhaustion() {
         );
         let schedule = Schedule::parse(&source).unwrap();
         let p = schedule.compile().unwrap();
-        assert_eq!(p.next(monday, 2), Err(Error::BudgetExceeded), "{freq}");
+        assert_kept!(p.next(monday, 2), p.next(monday, usize::MAX), "{freq}");
         assert_eq!(p.next(monday, 3), Ok(Next::At(wednesday)), "{freq}");
         assert_eq!(p.next(wednesday, 3), Ok(Next::Exhausted), "{freq}");
         assert_eq!(p.matches(friday, 3), Ok(false), "{freq}");
@@ -1546,7 +1534,11 @@ fn clock_periods_charge_filtered_days_before_count_exhaustion() {
         // Wednesday result displaces that addition for a strict next.
         let added = Schedule::parse(&format!("{source}\nRDATE:{friday},{friday}")).unwrap();
         let plan = added.compile().unwrap();
-        assert_eq!(plan.next(monday, 3), Err(Error::BudgetExceeded), "{freq}");
+        assert_kept!(
+            plan.next(monday, 3),
+            plan.next(monday, usize::MAX),
+            "{freq}"
+        );
         assert_eq!(plan.next(monday, 4), Ok(Next::At(wednesday)), "{freq}");
         assert_eq!(plan.next(wednesday, 4), Ok(Next::At(friday)), "{freq}");
         let limits = Limits { items: 1, work: 4 };
@@ -1559,18 +1551,11 @@ fn clock_periods_charge_filtered_days_before_count_exhaustion() {
         assert_eq!(last.more, None);
         for work in [2, 3] {
             let page = p.between(monday..friday, Limits { items: 1, work });
-            if work == 2 {
-                assert_eq!(page, Err(Error::BudgetExceeded), "{freq}");
-            } else {
-                assert_eq!(
-                    page,
-                    Ok(Page {
-                        items: vec![wednesday],
-                        more: None
-                    }),
-                    "{freq}"
-                );
-            }
+            let expected = Page {
+                items: vec![wednesday],
+                more: None,
+            };
+            assert_outcome!(page, Ok(expected), enough: work == 3, "{freq}");
         }
     }
 }
@@ -1602,9 +1587,9 @@ fn filtered_and_expanded_seconds_agree_with_different_visit_costs() {
                     let schedule = Schedule::parse(&source).unwrap();
                     let plan = schedule.compile().unwrap();
                     let cost = usize::from(add) + if count == 1 { 1 } else { visits };
-                    assert_eq!(
+                    assert_kept!(
                         plan.next(start, cost - 1),
-                        Err(Error::BudgetExceeded),
+                        plan.next(start, usize::MAX),
                         "{source}"
                     );
                     assert_eq!(plan.next(start, cost).as_ref(), Ok(&expected), "{source}");
@@ -1841,7 +1826,7 @@ fn daily_count_uses_local_rank_across_multiple_transitions() {
                     .collect();
                 let work = visits + if add == remove { 0 } else { by_day[add].len() };
                 let query = |work| plan.between(window.clone(), Limits { work, items: 64 });
-                assert_eq!(query(work - 1), Err(Error::BudgetExceeded), "{input}");
+                assert_kept!(query(work - 1), query(usize::MAX), "{input}");
                 let page = query(work).unwrap();
                 assert_eq!(page.items, expected, "{input}");
                 assert_eq!(page.more, None);
@@ -1891,9 +1876,7 @@ fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
                     let cost = usize::from(duplicate) + 2 + usize::from(fault);
                     for work in 0..=5 {
                         let result = plan.between(window.clone(), Limits { items, work });
-                        let expected = if work < cost {
-                            Err(Error::BudgetExceeded)
-                        } else if fault {
+                        let expected = if fault {
                             Err(Error::OutOfRange)
                         } else {
                             Ok(Page {
@@ -1907,7 +1890,7 @@ fn counted_civil_failure_depends_on_quota_lookahead_and_preload() {
                                 more: filled.then_some(first),
                             })
                         };
-                        assert_eq!(result, expected, "{source} items={items} work={work}");
+                        assert_outcome!(result, expected, enough: work >= cost, "{source} items={items} work={work}");
                     }
                 }
             }
@@ -1985,9 +1968,7 @@ fn counted_policy_and_civil_faults_follow_first_funded_visit() {
                     )
                 };
                 for work in 0..=6 {
-                    let expected = if work < 1 + visits {
-                        Err(Error::BudgetExceeded)
-                    } else if let Some(e) = fault.clone() {
+                    let expected = if let Some(e) = fault.clone() {
                         Err(e)
                     } else {
                         Ok(Page {
@@ -1995,9 +1976,7 @@ fn counted_policy_and_civil_faults_follow_first_funded_visit() {
                             more: None,
                         })
                     };
-                    assert_eq!(
-                        p.between(window.clone(), Limits { items: 8, work }),
-                        expected,
+                    assert_outcome!(p.between(window.clone(), Limits { items: 8, work }), expected, enough: work > visits,
                         "{count} {policy:?} work={work}"
                     );
                 }
@@ -2070,9 +2049,7 @@ fn utc_until_seeks_into_overlap_before_charging_rule_work() {
                         expected.push(extra);
                     }
                     for work in 0..=3 {
-                        let answer = if work < cost {
-                            Err(Error::BudgetExceeded)
-                        } else if reject {
+                        let answer = if reject {
                             Err(Error::RepeatedTime)
                         } else {
                             Ok(Page {
@@ -2080,9 +2057,7 @@ fn utc_until_seeks_into_overlap_before_charging_rule_work() {
                                 more: None,
                             })
                         };
-                        assert_eq!(
-                            plan.between(lo..end, Limits { items: 4, work }),
-                            answer,
+                        assert_outcome!(plan.between(lo..end, Limits { items: 4, work }), answer, enough: work >= cost,
                             "{input} {overlap:?} {lo} work={work}"
                         );
                     }
@@ -2131,10 +2106,10 @@ fn distant_period_guard_stops_at_equality_across_frequencies() {
         let s = Schedule::parse(&source).unwrap();
         let plan = s.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
         let query = |end, work| plan.between(seed..end, Limits { items: 1, work });
-        assert_eq!(query(target, 0), Err(Error::BudgetExceeded), "{freq}");
+        assert_kept!(query(target, 0), query(target, usize::MAX), "{freq}");
         assert!(query(target, 1).unwrap().items.is_empty(), "{freq}");
         let later = instant(target.unix_seconds() + 1);
-        assert_eq!(query(later, 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_kept!(query(later, 1), query(later, usize::MAX), "{freq}");
         assert_eq!(query(later, 2).unwrap().items, [target], "{freq}");
     }
 }
@@ -2156,46 +2131,35 @@ fn ranked_count_matches_zero_offset_traversal_at_civil_edges() {
                     .unwrap();
                     let ranked = utc.compile().unwrap();
                     let ordinary = local.compile_in(zone.clone(), LITERAL_CLOCK).unwrap();
-                    for work in 0..=4 {
-                        // The ordinary path pays for the seed that UTC skips after it.
-                        let case = format!("{seed} {rule} work={work}");
-                        assert_eq!(
-                            ranked.next(seed, work),
-                            ordinary.next(seed, work + 1),
-                            "{case}"
+                    // The ordinary path also visits the seed.
+                    let case = format!("{seed} {rule}");
+                    let after = instant(seed.unix_seconds() + 1);
+                    let limits = |work| Limits { items: 2, work };
+                    support::assert_agree(
+                        0..=5,
+                        &case,
+                        |w| ranked.next(seed, w),
+                        |w| ordinary.next(seed, w),
+                    );
+                    support::assert_agree(
+                        0..=5,
+                        &case,
+                        |w| ranked.matches(after, w),
+                        |w| ordinary.matches(after, w),
+                    );
+                    support::assert_agree(
+                        0..=5,
+                        &case,
+                        |w| ranked.resume(seed..end, seed, limits(w)),
+                        |w| ordinary.resume(seed..end, seed, limits(w)),
+                    );
+                    for lo in [seed, after] {
+                        support::assert_agree(
+                            0..=5,
+                            &case,
+                            |w| ranked.between(lo..end, limits(w)),
+                            |w| ordinary.between(lo..end, limits(w)),
                         );
-                        let after = instant(seed.unix_seconds() + 1);
-                        assert_eq!(
-                            ranked.matches(after, work),
-                            ordinary.matches(after, work + 1),
-                            "{case}"
-                        );
-                        assert_eq!(
-                            ranked.resume(seed..end, seed, Limits { items: 2, work }),
-                            ordinary.resume(
-                                seed..end,
-                                seed,
-                                Limits {
-                                    items: 2,
-                                    work: work + 1
-                                }
-                            ),
-                            "{case}"
-                        );
-                        for skip in [0, 1] {
-                            let lo = instant(seed.unix_seconds() + skip);
-                            assert_eq!(
-                                ranked.between(lo..end, Limits { items: 2, work }),
-                                ordinary.between(
-                                    lo..end,
-                                    Limits {
-                                        items: 2,
-                                        work: work + skip as usize
-                                    }
-                                ),
-                                "{case} skip={skip}"
-                            );
-                        }
                     }
                 }
             }
@@ -2223,7 +2187,7 @@ fn ranked_until_charges_later_additions_independently() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile().unwrap();
         // The inclusive last hit and the surviving addition each cost one.
-        assert_eq!(plan.next(at(3), 1), Err(Error::BudgetExceeded), "{freq}");
+        assert_kept!(plan.next(at(3), 1), plan.next(at(3), usize::MAX), "{freq}");
         assert_eq!(plan.next(at(3), 2), Ok(Next::At(last)), "{freq}");
         assert_eq!(plan.next(last, 0), Err(Error::BudgetExceeded), "{freq}");
         assert_eq!(plan.next(last, 1), Ok(Next::At(extra)), "{freq}");
@@ -2262,30 +2226,25 @@ fn open_ended_window_matches_inclusive_last_second() {
     // affected labels so a rejection must originate in the query itself.
     let check = |open: &Plan, capped: &Plan, end: i64, policy: Policy| {
         let tick = instant(end - 1);
-        for work in 0..=14 {
-            assert_eq!(
-                open.matches(tick, work),
-                capped.matches(tick, work),
-                "{tick} {policy:?} work={work}"
-            );
-        }
+        let case = format!("{tick} {policy:?}");
+        support::assert_agree(
+            0..=14,
+            &case,
+            |w| capped.matches(tick, w),
+            |w| open.matches(tick, w),
+        );
         for start in [-3601, -1, 0, end - 1] {
-            for work in 0..=14 {
-                let limits = Limits { items: 3, work };
-                let window = instant(start)..instant(end);
-                let actual = open.between(window.clone(), limits);
-                let expected = capped.between(window.clone(), limits);
-                assert_eq!(actual, expected, "{window:?} {policy:?} work={work}");
-                if let Ok(Page {
-                    more: Some(last), ..
-                }) = actual
-                {
-                    assert_eq!(
-                        open.resume(window.clone(), last, limits),
-                        capped.resume(window.clone(), last, limits),
-                        "{window:?} {policy:?} work={work}"
-                    );
-                }
+            let window = instant(start)..instant(end);
+            let case = format!("{window:?} {policy:?}");
+            let limits = |work| Limits { items: 3, work };
+            let page = |p: &Plan, w| p.between(window.clone(), limits(w));
+            support::assert_agree(0..=14, &case, |w| page(capped, w), |w| page(open, w));
+            if let Ok(Page {
+                more: Some(last), ..
+            }) = page(open, 100)
+            {
+                let rest = |p: &Plan, w| p.resume(window.clone(), last, limits(w));
+                support::assert_agree(0..=14, &case, |w| rest(capped, w), |w| rest(open, w));
             }
         }
     };
@@ -2374,16 +2333,12 @@ fn civil_until_guards_midnight_before_policy_errors() {
                 // bound permits charging and resolving the transition label.
                 let extra = instant(2 * 86400 - i64::from(new));
                 for work in 0..=3 {
-                    let expected = if work == 0 || (included && work == 1) {
-                        Err(Error::BudgetExceeded)
-                    } else if included {
+                    let expected = if included {
                         Err(fault.clone())
                     } else {
                         Ok(Next::At(extra))
                     };
-                    assert_eq!(
-                        plan.next(instant(-1), work),
-                        expected,
+                    assert_outcome!(plan.next(instant(-1), work), expected, enough: work > usize::from(included),
                         "{source} work={work} old={old}"
                     );
                 }
@@ -2447,14 +2402,12 @@ fn floating_secondly_seeks_to_last_transition_label() {
                             };
                             for work in 0..=2 {
                                 let result = plan.next(instant(local - 1), work);
-                                if work < 1 + usize::from(included) {
-                                    assert_eq!(result, Err(Error::BudgetExceeded));
-                                } else {
-                                    assert_eq!(
-                                        result, funded,
-                                        "{source} {policy:?} old={old} local={local}"
-                                    );
-                                }
+                                assert_outcome!(
+                                    result,
+                                    funded,
+                                    enough: work > usize::from(included),
+                                    "{source} {policy:?} old={old} local={local}"
+                                );
                             }
                         }
                     }
@@ -2516,7 +2469,7 @@ fn floating_first_day_checks_every_affected_second() {
                     };
                     let after = instant(local - 1);
                     let cost = 1 + usize::from(included);
-                    assert_eq!(plan.next(after, cost - 1), Err(Error::BudgetExceeded));
+                    assert_kept!(plan.next(after, cost - 1), plan.next(after, usize::MAX));
                     assert_eq!(
                         plan.next(after, cost),
                         expected,
@@ -2577,23 +2530,24 @@ fn parsed_seconds_match_every_certified_budget_class() {
                     assert_eq!(schedule.source(), source);
                     let plan = schedule.compile().unwrap();
                     for work in [0, 1, 2, 3, 4, usize::MAX] {
-                        let expected = match decision(minute, count, exclude, add, work.min(4)) {
-                            Decision::Budget => Err(Error::BudgetExceeded),
+                        // The oracle's budget class says which work suffices.
+                        let enough = |add| {
+                            decision(minute, count, exclude, add, work.min(4)) != Decision::Budget
+                        };
+                        let expected = match decision(minute, count, exclude, add, 4) {
+                            Decision::Budget => unreachable!("four units suffice"),
                             Decision::Second => Ok(Next::At(second)),
                             Decision::Addition => Ok(Next::At(extra)),
                             Decision::Exhausted => Ok(Next::Exhausted),
                         };
-                        assert_eq!(plan.next(seed, work), expected, "{source}, work={work}");
-                        let membership = match decision(minute, count, exclude, false, work.min(4))
-                        {
-                            Decision::Budget => Err(Error::BudgetExceeded),
+                        assert_outcome!(plan.next(seed, work), expected, enough: enough(add), "{source}, work={work}");
+                        let membership = match decision(minute, count, exclude, false, 4) {
+                            Decision::Budget => unreachable!("four units suffice"),
                             Decision::Second => Ok(true),
                             Decision::Exhausted => Ok(false),
                             Decision::Addition => unreachable!("addition outside point window"),
                         };
-                        assert_eq!(
-                            plan.matches(second, work),
-                            membership,
+                        assert_outcome!(plan.matches(second, work), membership, enough: enough(false),
                             "{source}, work={work}"
                         );
                     }
@@ -2637,7 +2591,7 @@ fn counted_pages_recharge_the_prefix_on_resume() {
                                 Some(last) => plan.resume(window.clone(), last, limits),
                             }
                         };
-                        assert_eq!(page(cost - 1), Err(Error::BudgetExceeded), "{source}, {i}");
+                        assert_kept!(page(cost - 1), page(usize::MAX), "{source}, {i}");
                         let result = page(cost).unwrap();
                         assert_eq!(result.items, [item], "{source}, {i}");
                         assert_eq!(result.more, (i + 1 < expected.len()).then_some(item));
@@ -2674,9 +2628,6 @@ fn filtered_lookahead_and_resume_share_a_counted_prefix() {
                     for work in [0, 1, 2, 3, 4, usize::MAX] {
                         let limits = Limits { items: 1, work };
                         let expected = |past_two: bool| {
-                            if work < cost {
-                                return Err(Error::BudgetExceeded);
-                            }
                             let mut hits = vec![];
                             if !past_two && count == 2 && !exclude {
                                 hits.push(two);
@@ -2689,9 +2640,9 @@ fn filtered_lookahead_and_resume_share_a_counted_prefix() {
                                 items: hits.into_iter().take(1).collect(),
                             })
                         };
-                        assert_eq!(plan.between(one..end, limits), expected(false));
-                        assert_eq!(plan.resume(seed..end, seed, limits), expected(false));
-                        assert_eq!(plan.resume(one..end, two, limits), expected(true));
+                        assert_outcome!(plan.between(one..end, limits), expected(false), enough: work >= cost);
+                        assert_outcome!(plan.resume(seed..end, seed, limits), expected(false), enough: work >= cost);
+                        assert_outcome!(plan.resume(one..end, two, limits), expected(true), enough: work >= cost);
                     }
                 }
             }
@@ -2749,9 +2700,9 @@ fn variable_page_sizes_retry_without_losing_the_counted_prefix() {
                     .filter(|x| freq == "SECONDLY" || x % 2 == 0)
                     .count();
                 let cost = preload + visits;
-                assert_eq!(
+                assert_kept!(
                     request(size, cost - 1),
-                    Err(Error::BudgetExceeded),
+                    request(size, usize::MAX),
                     "{freq} {last:?} {size}"
                 );
                 let page = request(size, cost).unwrap();
@@ -2785,9 +2736,15 @@ fn explicit_pages_retry_at_both_cursor_boundaries() {
             let (a, b) = (t(a), t(b));
             let window = a..end;
             for items in [1, 2, 65536] {
-                assert_eq!(
+                assert_kept!(
                     plan.between(window.clone(), Limits { items, work: 1 }),
-                    Err(Error::BudgetExceeded)
+                    plan.between(
+                        window.clone(),
+                        Limits {
+                            items,
+                            work: usize::MAX
+                        }
+                    )
                 );
                 let first = plan
                     .between(window.clone(), Limits { items: 1, work: 2 })
@@ -2832,9 +2789,7 @@ fn ranked_pages_cross_the_inclusive_bound_with_an_explicit_suffix() {
             for items in [1, 2, 65536] {
                 for work in [0, 1, 2, usize::MAX] {
                     let limits = Limits { items, work };
-                    let expected = if work < 2 {
-                        Err(Error::BudgetExceeded)
-                    } else if items == 1 {
+                    let expected = if items == 1 {
                         Ok(Page {
                             items: vec![last],
                             more: Some(last),
@@ -2845,16 +2800,12 @@ fn ranked_pages_cross_the_inclusive_bound_with_an_explicit_suffix() {
                             more: None,
                         })
                     };
-                    assert_eq!(plan.between(last..end, limits), expected, "{input}");
-                    let tail = if work == 0 {
-                        Err(Error::BudgetExceeded)
-                    } else {
-                        Ok(Page {
-                            items: vec![extra],
-                            more: None,
-                        })
-                    };
-                    assert_eq!(plan.resume(last..end, last, limits), tail, "{input}");
+                    assert_outcome!(plan.between(last..end, limits), expected, enough: work >= 2, "{input}");
+                    let tail = Ok(Page {
+                        items: vec![extra],
+                        more: None,
+                    });
+                    assert_outcome!(plan.resume(last..end, last, limits), tail, enough: work > 0, "{input}");
                     assert_eq!(
                         plan.resume(last..end, extra, limits),
                         Ok(Page {
@@ -2902,9 +2853,15 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
             let source = format!("DTSTART{start}\nRRULE:FREQ=DAILY{end}");
             let schedule = Schedule::parse(&source).unwrap();
             let p = schedule.compile_in(zone.clone(), policy).unwrap();
-            assert_eq!(
+            assert_kept!(
                 p.between(window.clone(), Limits { items: 2, work: 2 }),
-                Err(Error::BudgetExceeded),
+                p.between(
+                    window.clone(),
+                    Limits {
+                        items: 2,
+                        work: usize::MAX
+                    }
+                ),
                 "{source}"
             );
             let page = p
@@ -2934,9 +2891,16 @@ fn zoned_retry_changes_lookahead_before_reaching_a_rejected_transition() {
                 }
             }
             for items in [1, 2, 65536] {
-                assert_eq!(
+                assert_kept!(
                     p.resume(window.clone(), cursor, Limits { items, work: 2 }),
-                    Err(Error::BudgetExceeded),
+                    p.resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items,
+                            work: usize::MAX
+                        }
+                    ),
                     "{source}"
                 );
                 assert_eq!(
@@ -2987,7 +2951,7 @@ fn repeated_label_consumes_one_count_across_page_boundaries() {
                 let guard = 86400 - i64::from(width);
                 let work = 1 + usize::from(count == 2 && guard < local);
                 let one = Limits { items: 1, work };
-                assert_eq!(
+                assert_kept!(
                     plan.between(
                         window.clone(),
                         Limits {
@@ -2995,13 +2959,19 @@ fn repeated_label_consumes_one_count_across_page_boundaries() {
                             work: work - 1
                         }
                     ),
-                    Err(Error::BudgetExceeded)
+                    plan.between(
+                        window.clone(),
+                        Limits {
+                            items: 1,
+                            work: usize::MAX
+                        }
+                    )
                 );
                 let first = plan.between(window.clone(), one).unwrap();
                 assert_eq!(first.items, [early]);
                 assert_eq!(first.more, Some(early));
                 let cursor = first.more.unwrap();
-                assert_eq!(
+                assert_kept!(
                     plan.resume(
                         window.clone(),
                         cursor,
@@ -3010,7 +2980,14 @@ fn repeated_label_consumes_one_count_across_page_boundaries() {
                             work: count - 1
                         }
                     ),
-                    Err(Error::BudgetExceeded)
+                    plan.resume(
+                        window.clone(),
+                        cursor,
+                        Limits {
+                            items: 1,
+                            work: usize::MAX
+                        }
+                    )
                 );
                 let second = plan
                     .resume(
@@ -3065,25 +3042,9 @@ fn daily_gap_costs_a_visit_but_preserves_the_remaining_count() {
                     let limits = Limits { items: 1, work };
                     let first = plan.between(window.clone(), limits);
                     let rest = plan.resume(window.clone(), seed, limits);
-                    if work < cost {
-                        assert_eq!(first, Err(Error::BudgetExceeded));
-                        assert_eq!(rest, Err(Error::BudgetExceeded));
-                    } else {
-                        assert_eq!(
-                            first.unwrap(),
-                            Page {
-                                items: vec![seed],
-                                more: (count == 2).then_some(seed)
-                            }
-                        );
-                        assert_eq!(
-                            rest.unwrap(),
-                            Page {
-                                items: if count == 2 { vec![next] } else { vec![] },
-                                more: None
-                            }
-                        );
-                    }
+                    let page = |items, more| Ok(Page { items, more });
+                    assert_outcome!(first, page(vec![seed], (count == 2).then_some(seed)), enough: work >= cost);
+                    assert_outcome!(rest, page(if count == 2 { vec![next] } else { vec![] }, None), enough: work >= cost);
                 }
                 assert_eq!(
                     plan.next(seed, cost),
@@ -3123,25 +3084,9 @@ fn shifted_start_and_successor_share_a_hit_but_spend_two_counts() {
                     let limits = Limits { items: 1, work };
                     let first = plan.between(window.clone(), limits);
                     let rest = plan.resume(window.clone(), seed, limits);
-                    if work < cost {
-                        assert_eq!(first, Err(Error::BudgetExceeded));
-                        assert_eq!(rest, Err(Error::BudgetExceeded));
-                    } else {
-                        assert_eq!(
-                            first.unwrap(),
-                            Page {
-                                items: vec![seed],
-                                more: (count == 3).then_some(seed)
-                            }
-                        );
-                        assert_eq!(
-                            rest.unwrap(),
-                            Page {
-                                items: if count == 3 { vec![next] } else { vec![] },
-                                more: None
-                            }
-                        );
-                    }
+                    let page = |items, more| Ok(Page { items, more });
+                    assert_outcome!(first, page(vec![seed], (count == 3).then_some(seed)), enough: work >= cost);
+                    assert_outcome!(rest, page(if count == 3 { vec![next] } else { vec![] }, None), enough: work >= cost);
                 }
                 assert_eq!(
                     plan.next(seed, cost),
@@ -3231,7 +3176,7 @@ fn excluded_gap_images_do_not_refill_quota_or_leave_phantom_cursors() {
                 });
                 let first = expected.next();
                 let more = expected.next().and(first);
-                assert_eq!(query(count - 1), Err(Error::BudgetExceeded));
+                assert_kept!(query(count - 1), query(usize::MAX));
                 assert_eq!(
                     query(count),
                     Ok(Page {
@@ -3363,17 +3308,17 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
                 .unwrap();
             // Capacity one lets the addition hide the fault from next(seed).
             // Advancing past the addition exposes it on the second visit.
-            assert_eq!(plan.next(seed, 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.next(seed, 1), plan.next(seed, usize::MAX));
             assert_eq!(plan.next(seed, 2), Ok(Next::At(extra)));
-            assert_eq!(plan.next(extra, 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.next(extra, 1), plan.next(extra, usize::MAX));
             assert_eq!(plan.next(extra, 2), Err(Error::MissingTime));
-            assert_eq!(plan.matches(extra, 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.matches(extra, 1), plan.matches(extra, usize::MAX));
             assert_eq!(plan.matches(extra, 2), Ok(true));
             // The rule must visit the seed even where its hit is clipped.
             assert_eq!(plan.matches(instant(threshold - 1), 1), Ok(false));
-            assert_eq!(
+            assert_kept!(
                 plan.matches(instant(threshold), 1),
-                Err(Error::BudgetExceeded)
+                plan.matches(instant(threshold), usize::MAX)
             );
             assert_eq!(plan.matches(instant(threshold), 2), Err(Error::MissingTime));
             assert_eq!(plan.next(t("99991231T235959Z"), 0), Ok(Next::Exhausted));
@@ -3386,7 +3331,7 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
                 assert_eq!(first.items, [seed]);
                 assert_eq!(first.more, Some(seed));
                 let resume = |work| plan.resume(window.clone(), seed, Limits { items: 3, work });
-                assert_eq!(resume(1), Err(Error::BudgetExceeded));
+                assert_kept!(resume(1), resume(usize::MAX));
                 if delta == 0 {
                     assert_eq!(
                         resume(2),
@@ -3397,7 +3342,7 @@ fn resumed_page_at_zone_guard_preserves_budget_and_fault_order() {
                     );
                 } else {
                     // The backward edge of the rejected gap is now relevant.
-                    assert_eq!(resume(2), Err(Error::BudgetExceeded));
+                    assert_kept!(resume(2), resume(usize::MAX));
                     assert_eq!(resume(3), Err(Error::MissingTime));
                 }
             }
@@ -3520,7 +3465,7 @@ fn explicit_zoned_cancellation_and_exhaustion_across_gap_and_fold() {
                         };
                         let cost = remaining.len().min(2);
                         if cost > 0 {
-                            assert_eq!(get(cost - 1), Err(Error::BudgetExceeded));
+                            assert_kept!(get(cost - 1), get(usize::MAX));
                         }
                         let page = get(cost).unwrap();
                         assert_eq!(page.items, &remaining[..remaining.len().min(1)]);
@@ -3553,7 +3498,7 @@ fn first_minute_position_changes_work_without_changing_membership() {
             // The minute visit includes its first candidate. A later
             // candidate costs work only inside the upper bound.
             let cost = if second < 2 { 1 } else { hit_cost };
-            assert_eq!(plan.matches(tick, cost - 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.matches(tick, cost - 1), plan.matches(tick, usize::MAX));
             assert_eq!(plan.matches(tick, cost), Ok(second == 2));
         }
     }
@@ -3577,9 +3522,9 @@ fn terminal_calendar_probe_never_costs_a_visit() {
                 let reaches_last = interval < periods;
                 let after = if reaches_last { last } else { seed };
                 let cost = if counted && reaches_last { 2 } else { 1 };
-                assert_eq!(
+                assert_kept!(
                     plan.next(after, cost - 1),
-                    Err(Error::BudgetExceeded),
+                    plan.next(after, usize::MAX),
                     "{text}"
                 );
                 assert_eq!(plan.next(after, cost), Ok(Next::Exhausted), "{text}");
@@ -3631,9 +3576,9 @@ fn calendar_history_and_seek_at_exact_page_budgets() {
             // The addition is preloaded. The excluded hit and cursor both
             // cost work. The next period's first hit completes lookahead.
             let cost = history + 4;
-            assert_eq!(
+            assert_kept!(
                 plan.between(window.clone(), limits(cost - 1)),
-                Err(Error::BudgetExceeded),
+                plan.between(window.clone(), limits(usize::MAX)),
                 "{text}"
             );
             assert_eq!(
@@ -3646,7 +3591,7 @@ fn calendar_history_and_seek_at_exact_page_budgets() {
             );
             // Resume still visits both candidates in the cursor period.
             let retry = |work| plan.resume(window.clone(), cursor, limits(work));
-            assert_eq!(retry(cost), Err(Error::BudgetExceeded), "{text}");
+            assert_kept!(retry(cost), retry(usize::MAX), "{text}");
             assert_eq!(
                 retry(cost + 1),
                 Ok(Page {
@@ -3657,9 +3602,9 @@ fn calendar_history_and_seek_at_exact_page_budgets() {
             );
             // Membership has its own lower bound and excludes the addition.
             let point_cost = if history == 0 { 2 } else { 6 };
-            assert_eq!(
+            assert_kept!(
                 plan.matches(second, point_cost - 1),
-                Err(Error::BudgetExceeded),
+                plan.matches(second, usize::MAX),
                 "{text}"
             );
             assert_eq!(plan.matches(second, point_cost), Ok(true), "{text}");
@@ -3670,9 +3615,9 @@ fn calendar_history_and_seek_at_exact_page_budgets() {
                 ";COUNT=6" => 7,
                 _ => 1,
             };
-            assert_eq!(
+            assert_kept!(
                 plan.next(second, tail - 1),
-                Err(Error::BudgetExceeded),
+                plan.next(second, usize::MAX),
                 "{text}"
             );
             assert_eq!(plan.next(second, tail), Ok(Next::At(extra)), "{text}");
@@ -3715,11 +3660,11 @@ fn fixed_rank_and_replay_same_hits_distinct_work() {
             let plan = schedule.compile().unwrap();
             let early = if replay { 3 } else { 0 };
             // The excluded fourth hit still consumes COUNT.
-            assert_eq!(plan.next(hit(2), early + 1), Err(Error::BudgetExceeded));
+            assert_kept!(plan.next(hit(2), early + 1), plan.next(hit(2), usize::MAX));
             assert_eq!(plan.next(hit(2), early + 2), Ok(Next::At(hit(4))));
-            assert_eq!(
+            assert_kept!(
                 plan.matches(hit(5), if replay { 5 } else { 0 }),
-                Err(Error::BudgetExceeded)
+                plan.matches(hit(5), usize::MAX)
             );
             assert_eq!(plan.matches(hit(5), if replay { 6 } else { 1 }), Ok(true));
             assert_eq!(
@@ -3727,7 +3672,7 @@ fn fixed_rank_and_replay_same_hits_distinct_work() {
                 Ok(Next::Exhausted)
             );
             let page = |work| plan.between(hit(3)..hit(7), Limits { items: 1, work });
-            assert_eq!(page(early + 2), Err(Error::BudgetExceeded));
+            assert_kept!(page(early + 2), page(usize::MAX));
             assert_eq!(
                 page(early + 3),
                 Ok(Page {
@@ -3768,7 +3713,7 @@ fn ranked_retry_recomputes_quota_after_explicit_cursor() {
             assert_eq!(first.more, Some(cursor));
             // Two additions and three visits, including the excluded hit.
             let retry = |work| plan.resume(window.clone(), cursor, Limits { items: 3, work });
-            assert_eq!(retry(4), Err(Error::BudgetExceeded), "{input}");
+            assert_kept!(retry(4), retry(usize::MAX), "{input}");
             // Retry with a different capacity, then follow only cursors
             // returned by the engine, always using the original window.
             let mut page = first;
@@ -3825,9 +3770,9 @@ fn ranked_next_after_two_hits() {
                         _ => (2, Next::At(fourth)),
                     };
                     if cost > 0 {
-                        assert_eq!(
+                        assert_kept!(
                             plan.next(cursor, cost - 1),
-                            Err(Error::BudgetExceeded),
+                            plan.next(cursor, usize::MAX),
                             "{input}"
                         );
                     }
@@ -3872,11 +3817,7 @@ fn ranked_utc_preload_debits_only_surviving_prefix() {
                     Some(last) => plan.resume(window.clone(), last, limits),
                 }
             };
-            assert_eq!(
-                request(cost - 1),
-                Err(Error::BudgetExceeded),
-                "{source} at {hit}"
-            );
+            assert_kept!(request(cost - 1), request(usize::MAX), "{source} at {hit}");
             let page = request(cost).unwrap();
             assert_eq!(page.items, [at(hit)], "{source}");
             assert_eq!(page.more, more.then_some(at(hit)));
@@ -3910,14 +3851,14 @@ fn ranked_points_with_duplicate_final_second() {
             // Exclusion removes the preload but leaves a charged rule visit.
             let cost = if excluded || width == 1 { 1 } else { 2 };
             assert_eq!(plan.next(last, 0), Ok(Next::Exhausted), "{source}");
-            assert_eq!(
+            assert_kept!(
                 plan.matches(last, cost - 1),
-                Err(Error::BudgetExceeded),
+                plan.matches(last, usize::MAX),
                 "{source}"
             );
-            assert_eq!(
+            assert_kept!(
                 plan.next(before, cost - 1),
-                Err(Error::BudgetExceeded),
+                plan.next(before, usize::MAX),
                 "{source}"
             );
             assert_eq!(plan.matches(last, cost), Ok(!excluded), "{source}");
@@ -3963,7 +3904,7 @@ fn ranked_public_window_guards_precede_work() {
     }
     // An off-grid cursor is a lower bound, independent of prior pages.
     let resume = |items, work| plan.resume(seed..at(9), at(3), Limits { items, work });
-    assert_eq!(resume(1, 1), Err(Error::BudgetExceeded));
+    assert_kept!(resume(1, 1), resume(1, usize::MAX));
     assert_eq!(
         resume(1, 2),
         Ok(Page {
@@ -3992,7 +3933,7 @@ fn cutoff_charges_a_new_period_but_skips_a_late_additional_candidate() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile().unwrap();
         let page = |end, work| plan.between(first..end, Limits { items: 1, work });
-        assert_eq!(page(second, cost - 1), Err(Error::BudgetExceeded));
+        assert_kept!(page(second, cost - 1), page(second, usize::MAX));
         assert_eq!(
             page(second, cost),
             Ok(Page {
@@ -4001,7 +3942,7 @@ fn cutoff_charges_a_new_period_but_skips_a_late_additional_candidate() {
             })
         );
         let later = instant(second.unix_seconds() + 1);
-        assert_eq!(page(later, 1), Err(Error::BudgetExceeded));
+        assert_kept!(page(later, 1), page(later, usize::MAX));
         assert_eq!(
             page(later, 2),
             Ok(Page {
@@ -4034,7 +3975,7 @@ fn maximum_count_and_work_on_filtered_candidates() {
         // Preload the addition, charge the period whose first hit is
         // excluded, then pay separately for the second candidate.
         for work in 0..3 {
-            assert_eq!(page(work), Err(Error::BudgetExceeded));
+            assert_kept!(page(work), page(3));
         }
         for work in [3, usize::MAX] {
             assert_eq!(
@@ -4065,7 +4006,7 @@ fn ranked_seek_beyond_maximum_count_charges_only_surviving_additions() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile().unwrap();
         let page = |lo, work| plan.between(lo..end, Limits { items: 1, work });
-        assert_eq!(page(last, 1), Err(Error::BudgetExceeded));
+        assert_kept!(page(last, 1), page(last, usize::MAX));
         let first = page(last, 2).unwrap();
         assert_eq!(first.items, [last]);
         let suffix = Page {
@@ -4098,14 +4039,14 @@ fn ranked_weekly_inherits_seed_weekday_across_every_week_start() {
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile().unwrap();
         let after = instant(third.unix_seconds() - 1);
-        assert_eq!(plan.next(after, 1), Err(Error::BudgetExceeded), "{wkst}");
+        assert_kept!(plan.next(after, 1), plan.next(after, usize::MAX), "{wkst}");
         assert_eq!(plan.next(after, 2), Ok(Next::At(fourth)), "{wkst}");
         assert_eq!(plan.next(fourth, 0), Ok(Next::Exhausted), "{wkst}");
     }
 }
 
 #[test]
-fn counted_weekday_cycles_match_generic_at_every_debit() {
+fn counted_weekday_cycles_match_generic_at_any_budget() {
     let start = t("20240101T012317Z"); // Monday
     let at = |days: i64| instant(start.unix_seconds() + days * 86400);
     for interval in [1, 2, 7, 13] {
@@ -4125,32 +4066,27 @@ fn counted_weekday_cycles_match_generic_at_every_debit() {
                 let slow = b.compile().unwrap();
                 let lo = at(21 * interval);
                 let window = lo..at(30 * interval);
-                for work in 0..=33 {
-                    let limits = Limits { items: 1, work };
-                    assert_eq!(fast.next(lo, work), slow.next(lo, work), "{rule} {work}");
-                    assert_eq!(
-                        fast.matches(lo, work),
-                        slow.matches(lo, work),
-                        "{rule} {work}"
-                    );
-                    assert_eq!(
-                        fast.between(window.clone(), limits),
-                        slow.between(window.clone(), limits),
-                        "{rule} {work}"
-                    );
-                    assert_eq!(
-                        fast.resume(window.clone(), at(22 * interval), limits),
-                        slow.resume(window.clone(), at(22 * interval), limits),
-                        "{rule} {work}"
-                    );
-                }
+                let page =
+                    |plan: &Plan, work| plan.between(window.clone(), Limits { items: 1, work });
+                let rest = |plan: &Plan, work| {
+                    plan.resume(window.clone(), at(22 * interval), Limits { items: 1, work })
+                };
+                support::assert_agree(0..=33, &rule, |w| fast.next(lo, w), |w| slow.next(lo, w));
+                support::assert_agree(
+                    0..=33,
+                    &rule,
+                    |w| fast.matches(lo, w),
+                    |w| slow.matches(lo, w),
+                );
+                support::assert_agree(0..=33, &rule, |w| page(&fast, w), |w| page(&slow, w));
+                support::assert_agree(0..=33, &rule, |w| rest(&fast, w), |w| rest(&slow, w));
             }
         }
     }
 }
 
 #[test]
-fn counted_uniform_periods_match_generic_at_every_debit() {
+fn counted_uniform_periods_match_generic_at_any_budget() {
     // Listing every month keeps the same candidates but disables the skip.
     let start = t("20240101T012317Z"); // Monday
     let at = |days: i64| instant(start.unix_seconds() + days * 86400);
@@ -4187,19 +4123,16 @@ fn counted_uniform_periods_match_generic_at_every_debit() {
                 let slow = Schedule::parse(&b).unwrap();
                 let (fast, slow) = (fast.compile().unwrap(), slow.compile().unwrap());
                 let window = lo..at((periods + 3) * step);
-                for work in 0..=45 {
-                    let limits = Limits { items: 2, work };
-                    assert_eq!(fast.next(lo, work), slow.next(lo, work), "{a} {work}");
-                    assert_eq!(fast.matches(lo, work), slow.matches(lo, work), "{a} {work}");
-                    let page = fast.between(window.clone(), limits);
-                    assert_eq!(page, slow.between(window.clone(), limits), "{a} {work}");
-                    if let Ok(Page { more: Some(m), .. }) = page {
-                        assert_eq!(
-                            fast.resume(window.clone(), m, limits),
-                            slow.resume(window.clone(), m, limits),
-                            "{a} {work}"
-                        );
-                    }
+                let page =
+                    |plan: &Plan, work| plan.between(window.clone(), Limits { items: 2, work });
+                support::assert_agree(0..=45, &a, |w| fast.next(lo, w), |w| slow.next(lo, w));
+                support::assert_agree(0..=45, &a, |w| fast.matches(lo, w), |w| slow.matches(lo, w));
+                support::assert_agree(0..=45, &a, |w| page(&fast, w), |w| page(&slow, w));
+                if let Some(m) = page(&slow, 1000).unwrap().more {
+                    let rest = |plan: &Plan, work| {
+                        plan.resume(window.clone(), m, Limits { items: 2, work })
+                    };
+                    support::assert_agree(0..=45, &a, |w| rest(&fast, w), |w| rest(&slow, w));
                 }
             }
         }
@@ -4207,24 +4140,17 @@ fn counted_uniform_periods_match_generic_at_every_debit() {
 }
 
 #[test]
-fn counted_skip_makes_distant_queries_cheap_without_changing_the_debit() {
-    // Sixty years of weeks cost 3,131 logical periods but need no scan.
-    // The fifth weekday of each skipped week is charged as an extra candidate.
-    let s = Schedule::parse(
-        "DTSTART:19900101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000\nEXDATE:20500103T090000Z",
-    )
-    .unwrap();
-    let plan = s.compile().unwrap();
+fn counted_skip_makes_distant_queries_cheap() {
+    // Sixty years of weeks hold 3,131 periods. The skip searches none of them.
+    let rule = "DTSTART:19900101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000";
+    let exdate = "EXDATE:20500103T090000Z";
+    let plan = Schedule::parse(&format!("{rule}\n{exdate}")).unwrap();
+    let plan = plan.compile().unwrap();
     let after = t("20500101T090000Z");
-    let cost = (0..40000)
-        .find(|&w| plan.next(after, w) != Err(Error::BudgetExceeded))
-        .unwrap();
-    assert_eq!(plan.next(after, cost), Ok(Next::At(t("20500104T090000Z"))));
-    let generic = Schedule::parse(
-        "DTSTART:19900101T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=20000;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12\nEXDATE:20500103T090000Z",
-    )
-    .unwrap();
-    let generic = generic.compile().unwrap();
-    assert_eq!(generic.next(after, cost - 1), Err(Error::BudgetExceeded));
-    assert_eq!(generic.next(after, cost), plan.next(after, cost));
+    assert_eq!(plan.next(after, 20), Ok(Next::At(t("20500104T090000Z"))));
+    // Listing every month disables the skip and keeps the set.
+    let generic = format!("{rule};BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12\n{exdate}");
+    let generic = Schedule::parse(&generic).unwrap().compile().unwrap();
+    assert_kept!(generic.next(after, 20), plan.next(after, 20));
+    assert_eq!(generic.next(after, 20_000), plan.next(after, 20));
 }

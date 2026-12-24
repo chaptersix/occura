@@ -88,7 +88,7 @@ A query that would need more returns `budget-exceeded` and no partial answer.
 The bound is the whole promise. A larger limit never loses or changes an
 answer. The least limit that suffices is not specified: it depends on how
 the engine evaluates a rule and can change in any version
-([#9](https://github.com/chaptersix/occura/issues/9)). Do not tune a limit
+([the promises](engine.md#what-work-promises)). Do not tune a limit
 to the least value that works. Reading the text and compiling are not
 charged. The input limits bound them.
 

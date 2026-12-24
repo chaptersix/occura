@@ -100,7 +100,9 @@ With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
 system zone files. It covers years 0001–9999, like caller tables, although
-Jiff timestamps end earlier.
+Jiff timestamps end earlier. It
+[corrects Jiff](verification.md#zone-provider-contract) where the last listed
+transition of a zone meets its rule for later years.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
@@ -164,10 +166,9 @@ half-hourly rule across a one-hour change. There a repeated label spends one
 COUNT and yields two instants: HOURLY;COUNT=5 from 23:00 on 2 November 2024
 in New York returns six. Longer steps are not evenly spaced across a change.
 
-Each step visited costs one work unit. A rule without BY parts starts at the
-query by arithmetic, with or without COUNT, and the prefix is not charged. A
-filtered rule without COUNT starts at the query and charges the steps it
-rejects. With COUNT it is counted from DTSTART. The shortcuts for local
+Each step tested costs one work unit. A rule without BY parts starts at the
+query by arithmetic, with or without COUNT. A filtered rule without COUNT
+starts at the query and pays for the steps it rejects. With COUNT it is counted from DTSTART. The shortcuts for local
 labels described below are not used.
 
 ### Preview a local time
@@ -200,22 +201,18 @@ are distinct error paths.
   Use resume with the same window and Page.more. The cursor is exclusive.
   Pages hold at most 65,536 results and require a positive cap. A one-item
   lookahead distinguishes more results from an exactly full final page.
-* Queries charge one unit per visited period, additional candidate in that
-  period, or explicit addition read
-  from the compiled set. Compile cost is bounded separately by input limits.
+* `work` is an upper bound, with [two promises](#what-work-promises).
   Insufficient work returns BudgetExceeded without a partial answer.
+  Compile cost is bounded separately by input limits.
 * `Page.more` is an instant and holds no COUNT, so each resume of a counted
-  rule generally charges the prefix from DTSTART again. Reading such a
-  series in pages costs roughly pages × prefix in work units, and the budget
-  must cover the history before the last page. Prefer large pages for these
-  rules, or use a cursor as below.
-  UTC rules from SECONDLY through WEEKLY and elapsed-time rules, both
-  without BY selectors, are the exception: their rank is computed directly
-  and the prefix is not charged.
+  rule counts from DTSTART again. If the engine cannot skip the prefix by
+  arithmetic, reading such a series in pages costs roughly pages × prefix in
+  work units, and the budget must cover the history before the last page.
+  Prefer large pages for these rules, or use a cursor as below.
 * `first_page` and `next_page` avoid that cost. Their `Cursor` also holds a
   restart: a period index and the COUNT used before that period. The next
-  page is charged from there, so each page costs about the periods it spans.
-  It never costs more than resume. The restart is the last period that no
+  page is searched from there, so each page costs about the periods it spans.
+  The restart is the last period that no
   earlier label can outrun: a period with local start S is safe for a last
   item L if S is at most L + 1 + the least zone offset. Labels from S on are
   resolved again and filtered by L. An IANA zone uses an offset bound of one
@@ -224,7 +221,7 @@ are distinct error paths.
   The cursor holds no rank of the last item, because a later label can have
   an earlier instant and labels can merge, split or vanish at a DST change.
   Uncounted rules, schedules without a rule, ranked UTC rules and
-  elapsed-time rules have no restart and cost the same as with resume. A
+  elapsed-time rules have no restart and are searched as with resume. A
   filtered elapsed-time rule with COUNT is therefore still counted from
   DTSTART for every page, even with a cursor. Cron plans and `RecurrenceSet`
   have only the instant form.
@@ -239,8 +236,8 @@ are distinct error paths.
   and resume with explicit dates. In a zone they need an IANA snapshot
   and PRE_TRANSITION. For next, plain IANA grids with strides up to a
   day can also skip stable windows.
-  A counted rule is charged for the skipped prefix as if it were scanned.
-  A computed rank, an uncounted seek and a cursor restart charge nothing for it.
+  A skipped prefix is not searched and costs no work. Which rules have a
+  shortcut can change in any version.
   Other counted cases can scan from the seed under budget. Monthly, yearly and
   multi-weekday periods inspect up to 366 dates. BYSETPOS selects by rank
   without materializing the full date and clock product. Sparse schedules
@@ -249,6 +246,44 @@ are distinct error paths.
   evaluation, speculative candidates wholly beyond the requested window or
   current result cutoff cannot raise a DST error. Counted rules may need to
   resolve earlier candidates to establish rank.
+
+### What work promises
+
+A query on a plan keeps two promises.
+
+1. It never does more than `work` units of physical effort.
+2. An outcome other than BudgetExceeded under one budget is the outcome under
+   every larger one.
+
+One unit is one of these steps:
+
+* read one explicit date from the compiled set,
+* evaluate one period of the rule and resolve the first label in it,
+* resolve one further label in that period,
+* test one step of a rule in elapsed time.
+
+Evaluating a period covers its BY parts on at most 366 dates. Resolving a
+label covers its lookup in the zone. A period that turns out to be empty still
+costs its unit, as does one that is evaluated only to learn how many labels it
+holds. Choosing where to start by arithmetic, looking at the next start or
+label to see that the search is over, and validating the arguments are not
+units. Their cost does not grow with the distance of the window. The arithmetic
+takes a bounded number of operations per call or per unit. A page with a cursor
+also hashes the schedule source and the zone name and version on every call.
+The source is at most 65,536 bytes, but a zone built with `Zone::new` can have a
+name and version of any length. A unit is a step, not a duration.
+
+Nothing else is promised. Two rules with the same occurrences can cost
+different amounts, and the least budget that suffices can change in any
+version. Choose a budget for the effort a call may take, not from the least
+value that worked. An instant that a UTC query returns has cost at least one
+unit, so a page of n instants needs a budget of at least n.
+
+Cron plans keep the second promise and define [their own unit](cron.md). A
+`RecurrenceSet` and a Temporal plan keep the second promise. Their unit is one
+member query, and each member query has the remaining budget for itself, so the
+first promise holds for each member query and not for their sum. See
+[the bound](architecture.md) for the total.
 
 ### When a DST error affects a query
 

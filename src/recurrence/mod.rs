@@ -1,6 +1,9 @@
 //! RFC 5545 recurrence fragments. See the repository's docs/engine.md for the subset.
 use alloc::{string::String, vec::Vec};
 use core::fmt;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
 mod calendar;
 mod context;
 pub mod cron;
@@ -24,6 +27,7 @@ pub use rule::RRule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Error {
     /// The input breaks the grammar or a range.
     Invalid(Reason),
@@ -284,7 +288,7 @@ mod resolution;
 mod set;
 pub use set::{Occurrences, RecurrenceSet};
 pub mod temporal;
-#[cfg(feature = "iana")]
+#[cfg(any(feature = "iana", verus_keep_ghost))]
 mod transition;
 mod zone;
 pub use query::{Limits, Next, Page, Plan};

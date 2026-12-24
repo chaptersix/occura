@@ -7,6 +7,9 @@ use super::{
 };
 use crate::days_in_month;
 use alloc::vec::Vec;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct Period {
@@ -35,7 +38,18 @@ fn month_start(m: i64) -> i64 {
 }
 
 // Rank of the first fixed-grid occurrence at or after the query lower bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 < stride,
+        lower > seed ==> lower - seed + stride <= i64::MAX,
+    ensures
+        r == super::transition::spec_index(seed as int, lower as int, stride as int),
+))]
 pub(super) fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(super::transition::spec_index);
+    }
     if lower <= seed {
         return 0;
     }
@@ -105,46 +119,31 @@ impl Grid {
     // With no selectors the seed's position in the aligned period
     // repeats, including in weeks whose unclipped origin is negative.
     pub fn plain_tick(&self, seed: i64, index: i64) -> Option<i64> {
+        super::query::effort::spend();
         let tick = seed + index * self.stride;
         (tick < END).then_some(tick)
     }
     #[cfg(feature = "iana")]
-    pub fn counted_next(
-        &self,
-        seed: i64,
-        lo: i64,
-        offset: i64,
-        limit: i64,
-    ) -> Option<(Option<i64>, usize)> {
+    pub fn counted_next(&self, seed: i64, lo: i64, offset: i64, limit: i64) -> Option<Option<i64>> {
         // Every prefix label must be resolvable and spend exactly one slot.
         // Keep all its possible images inside the supported instant domain.
         if seed < DAY {
             return None;
         }
-        let (rank, hit, stop) = self.dense_bounds(seed, lo, offset)?;
-        Some((
-            (rank < limit).then_some(hit),
-            usize::try_from(stop.min(limit)).ok()?,
-        ))
+        let (rank, hit) = self.dense_hit(seed, lo, offset)?;
+        Some((rank < limit).then_some(hit))
     }
     #[cfg(feature = "iana")]
-    pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, usize)> {
-        let (_, hit, stop) = self.dense_bounds(seed, lo, offset)?;
-        let visits = stop - self.seek(lo - DAY);
-        Some((hit, usize::try_from(visits).ok()?))
+    pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<i64> {
+        self.dense_hit(seed, lo, offset).map(|(_, hit)| hit)
     }
     #[cfg(feature = "iana")]
-    fn dense_bounds(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, i64, i64)> {
+    fn dense_hit(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, i64)> {
         if self.months || self.stride > DAY || seed > lo - DAY {
             return None;
         }
         let rank = first_index(seed, lo + offset, self.stride);
-        let hit = seed + rank * self.stride - offset;
-        // The next period guard is free. If its start passes the guard
-        // but its inherited clock is late, the period was already charged.
-        let bound = hit + DAY;
-        let stop = first_index(self.base, bound, self.stride);
-        Some((rank, hit, stop))
+        Some((rank, seed + rank * self.stride - offset))
     }
 }
 
@@ -268,6 +267,7 @@ impl RRule {
             .is_some_and(|p| p.contains(seed))
     }
     pub(super) fn product(&self, seed: i64, anchor: Date, p: Period) -> Option<Product<'_>> {
+        super::query::effort::spend();
         let part = |unit, radix| ((seed / unit) % radix) as u8;
         let now = |unit, radix| ((p.start / unit) % radix) as u8;
         let hours = Field::select(
@@ -1668,16 +1668,15 @@ fn calendar_day_arguments() {
 
 #[cfg(all(test, feature = "iana"))]
 #[test]
-fn dense_grid_counts_final_partial_period() {
+fn dense_grid_matches_a_scan_of_the_offset_envelope() {
     let rule = RRule::parse("FREQ=MINUTELY;INTERVAL=17").unwrap();
     let seed = 17;
     let grid = Grid::new(&rule, seed);
     for offset in [-18000, 20700, 39600] {
         for delta in 0..1020 {
             let lo = 10 * DAY + delta;
-            let (hit, cost) = grid.dense_next(seed, lo, offset).unwrap();
+            let hit = grid.dense_next(seed, lo, offset).unwrap();
             let mut expected = None;
-            let mut visits = 0;
             let mut i = grid.seek(lo - DAY);
             loop {
                 let period = grid.period(i).unwrap();
@@ -1685,7 +1684,6 @@ fn dense_grid_counts_final_partial_period() {
                 if period.start - DAY >= upper {
                     break;
                 }
-                visits += 1;
                 let tick = grid.plain_tick(seed, i).unwrap();
                 if tick - DAY >= upper {
                     break;
@@ -1695,22 +1693,19 @@ fn dense_grid_counts_final_partial_period() {
                 }
                 i += 1;
             }
-            assert_eq!((Some(hit), cost), (expected, visits));
+            assert_eq!(Some(hit), expected);
         }
     }
 }
 
 #[cfg(all(test, feature = "iana"))]
 #[test]
-fn dense_count_clips_visits_and_answer_independently() {
+fn dense_count_clips_the_answer() {
     let rule = RRule::parse("FREQ=SECONDLY;COUNT=99999999").unwrap();
     let grid = Grid::new(&rule, DAY);
     let lo = 10 * DAY;
     for limit in [1, 9 * DAY, 9 * DAY + 1, 11 * DAY] {
         let expected = (limit > 9 * DAY).then_some(lo);
-        assert_eq!(
-            grid.counted_next(DAY, lo, 0, limit),
-            Some((expected, limit.min(10 * DAY) as usize))
-        );
+        assert_eq!(grid.counted_next(DAY, lo, 0, limit), Some(expected));
     }
 }
