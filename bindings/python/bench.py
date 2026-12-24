@@ -37,6 +37,7 @@ def rule(peer, zone):
     """`next` of a daily rule after sixty years, as design/comparisons/next.py."""
     from zoneinfo import ZoneInfo
 
+    zone = zone or None
     where = ZoneInfo(zone or "UTC")
     cursor = datetime(2050, 1, 1, 9, tzinfo=UTC)
     want = datetime(2050, 1, 1 if zone else 2, 9, tzinfo=where)
@@ -62,6 +63,7 @@ def cron(peer, zone):
     """`next` of a cron schedule that is open, and with opening it."""
     from zoneinfo import ZoneInfo
 
+    zone = zone or None
     where = ZoneInfo(zone or "UTC")
     cursor = datetime(2050, 1, 1, 9, tzinfo=UTC)
     # 2050-01-01 is a Saturday.
