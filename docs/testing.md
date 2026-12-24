@@ -41,7 +41,7 @@ included.
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
-| `mise run compare-ends` | [The comparison of the overlap model](#event-ends-and-overlap) with libical, ical4j and recurring-ical-events. Needs a C compiler. Not part of `verify` |
+| `mise run compare-ends` | [The comparison of the overlap model](#event-ends-and-overlap) with ical-rs, ical4j and libical. Needs a C compiler. Not part of `verify` |
 | `mise run kani` | [Every Kani harness](verification.md#running-the-kani-harnesses), on Linux x64. Hours of work, so a nightly workflow runs it in shards. Not part of `verify` |
 | `mise run kani-unproved` | The Kani harnesses that are not proved, and whether their issues are open. Needs `GH_TOKEN`. Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
@@ -173,9 +173,9 @@ cargo test --locked --manifest-path design/Cargo.toml --test durations
 mise run compare-ends
 ```
 
-The second command compares cases and windows with libical, ical4j and
-recurring-ical-events, which share no recurrence or time zone library. It pins
-every answer that differs. [Its README](../design/comparisons/ends/README.md)
+The second command compares cases and windows with ical-rs, ical4j and libical,
+which share no recurrence or time zone library with each other. It pins every
+answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
