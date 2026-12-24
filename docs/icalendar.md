@@ -53,7 +53,7 @@ any answer. *Refused* means an error.
 | RECUR | §3.3.10 | Read |
 | INTEGER | §3.3.8 | Read in SEQUENCE |
 | TEXT, with its escapes | §3.3.11 | Read in UID. STATUS, VERSION, CALSCALE and METHOD are compared or given without decoding, since their values have no escapes |
-| PERIOD | §3.3.9 | Handed to the fragment profile, which [refuses it today](rfc5545.md#exclusions-and-sets) |
+| PERIOD | §3.3.9 | Handed to the fragment profile, by [its rules for periods](rfc5545.md#rdate-with-periods) |
 | BINARY, BOOLEAN, CAL-ADDRESS, FLOAT, TIME, URI, UTC-OFFSET | §3.3.1 to §3.3.3, §3.3.7, §3.3.12 to §3.3.14 | Skipped with their properties. No property that is read has one |
 
 ### Parameters by name
@@ -569,6 +569,7 @@ that the fragment profile leaves to a caller are answered like this:
 | Correct an UNTIL whose type does not match | Does not. The row is `Invalid(UntilType)`. RFC §3.3.10: the types MUST match |
 | Drop a DTEND that equals DTSTART, or `DURATION:PT0S` | Does not. The row is `Invalid`. RFC §3.8.2.2 and §3.8.2.5 |
 | Decide on a second RRULE or EXRULE | Hands them on, and they are refused |
+| Decide on an RDATE with periods | Hands it on. [Periods](rfc5545.md#rdate-with-periods) and [UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start) are accepted as that profile specifies |
 | Handle `Unsynchronized` | Does not. The row has that error. RFC §3.8.5.3 calls the set undefined |
 
 ### Ends
@@ -822,7 +823,9 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | A: 9 + `RRULE:FREQ=WEEKLY` | Row `Unsupported(MultipleRules)`, line 4 |
 | A: 9 = `RRULE:FREQ=DAILY;UNTIL=20240607` | Row `Invalid(UntilType)`, line 4 |
 | A: 9 = `RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5` | Row `Unsynchronized`, line 4 |
-| A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT1H` | Row `Unsupported(ValueType)`, line 4, until the fragment profile accepts it |
+| A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT2H` | June 3 to 7 from 16:00Z to 17:00Z, and June 10 from 16:00Z to 18:00Z |
+| A: 9 + `EXDATE;VALUE=PERIOD:20240604T160000Z/PT2H` | Row `Unsupported(ValueType)`, line 10 |
+| A: 9 + `EXDATE:20240604T160000Z` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
 | B: 13 + `DTSTAMP:20240601T000000` | Row `Unsupported(ExpectedUtc)`, line 14 |
 | B: 13 + `DTSTAMP:2024` | Row `Unsupported(ExpectedUtc)`, line 14 |
 | B: 13 + `DTSTAMP:2024Z` | Row `Invalid(DateTimeSyntax)`, line 14 |
