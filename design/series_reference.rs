@@ -11,8 +11,9 @@
 //! 1970-01-01T00:00:00 on a wall clock.
 //!
 //! `Override::read` takes unfolded lines, as a convenience for tests. The syntax
-//! of calendar files is not part of the profile, so a malformed date or a line
-//! that the model does not know is `NotModelled`.
+//! of calendar files is not part of the profile. It leaves out properties that the
+//! profile does not use, and keeps the others as text until a step of the building
+//! reads them.
 //!
 //! A failed query lists every fault that may be reported, because the profile
 //! leaves the choice open when several intervals fail.
@@ -39,8 +40,11 @@ pub const MOST_OVERRIDES: usize = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
     Invalid,
-    /// `Unsupported` for RANGE=THISANDPRIOR or a property of an override.
-    Unsupported,
+    /// `Unsupported(Reason::Property)`.
+    Property,
+    /// `Unsupported(Reason::Parameter)`.
+    Parameter,
+    MissingZone,
     /// `Unsupported(Reason::MixedTimeBases)`.
     MixedTimeBases,
     MissingTime,
@@ -55,6 +59,9 @@ pub enum Fault {
     Master(duration_reference::Fault),
     /// The input is outside this model, whatever its meaning.
     NotModelled,
+    /// The profile does not settle the outcome. A comparison must skip such a
+    /// case and count it.
+    Open(&'static str),
 }
 
 impl From<duration_reference::Fault> for Fault {
@@ -62,6 +69,7 @@ impl From<duration_reference::Fault> for Fault {
         use duration_reference::Fault as Of;
         match fault {
             Of::Invalid => Fault::Invalid,
+            Of::Parameter => Fault::Parameter,
             Of::MixedTimeBases => Fault::MixedTimeBases,
             Of::MissingTime => Fault::MissingTime,
             Of::RepeatedTime => Fault::RepeatedTime,
@@ -86,7 +94,7 @@ enum Basis {
     Date,
 }
 
-/// The value of a date property, with the parameters TZID and VALUE.
+/// One occurrence of a property.
 #[derive(Clone, Debug)]
 pub struct Written {
     parameters: Vec<String>,
@@ -94,110 +102,152 @@ pub struct Written {
 }
 
 impl Written {
-    /// The basis and the label.
-    fn read(&self) -> Result<(Basis, i64), Fault> {
+    /// The basis and the label of a date: "a parameter that it may not carry",
+    /// then "a value that breaks its grammar".
+    fn date(&self) -> Result<(Basis, i64), Fault> {
         let (mut zone, mut date) = (None, false);
         for parameter in &self.parameters {
             match parameter.split_once('=') {
                 Some(("TZID", name)) => zone = Some(name.to_string()),
                 Some(("VALUE", "DATE")) => date = true,
                 Some(("VALUE", "DATE-TIME")) => {}
-                _ => return Err(Fault::NotModelled),
+                // Another value type, or a parameter without a value.
+                Some(("VALUE" | "RANGE", _)) | None => return Err(Fault::NotModelled),
+                _ => return Err(Fault::Parameter),
             }
         }
-        let (body, utc) = match self.value.strip_suffix('Z') {
-            Some(body) => (body, true),
-            None => (&self.value[..], false),
+        let value = self.value.to_ascii_uppercase();
+        let (body, utc) = match value.strip_suffix('Z') {
+            Some(body) if !date => (body, true),
+            _ => (&value[..], false),
         };
-        let basis = match (zone, date, utc) {
-            (None, true, false) => Basis::Date,
-            (None, false, true) => Basis::Utc,
-            (None, false, false) => Basis::Floating,
-            (Some(name), false, false) => Basis::Zoned(name),
-            _ => return Err(Fault::NotModelled),
+        let digits =
+            |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_digit());
+        let well_formed = match body.split_once('T') {
+            Some((day, time)) => !date && digits(day, 8) && digits(time, 6),
+            None => date && digits(body, 8),
         };
+        if !well_formed {
+            return Err(Fault::Invalid);
+        }
         let midnight = if date { "T000000" } else { "" };
         let form = "%Y%m%dT%H%M%S";
         let label = chrono::NaiveDateTime::parse_from_str(&format!("{body}{midnight}"), form);
-        let label = label.map_err(|_| Fault::NotModelled)?;
-        Ok((basis, label.and_utc().timestamp()))
+        let label = label.map_err(|_| Fault::Invalid)?.and_utc().timestamp();
+        if !supported(label) {
+            return Err(Fault::Invalid);
+        }
+        let basis = match (zone, date, utc) {
+            (None, true, _) => Basis::Date,
+            (None, false, true) => Basis::Utc,
+            (None, false, false) => Basis::Floating,
+            (Some(name), false, false) => Basis::Zoned(name),
+            // TZID with a DATE or with a value in UTC.
+            _ => return Err(Fault::NotModelled),
+        };
+        Ok((basis, label))
+    }
+
+    /// The value of a property without parameters.
+    fn plain(&self) -> Result<&str, Fault> {
+        match self.parameters.is_empty() {
+            true => Ok(&self.value),
+            false => Err(Fault::Parameter),
+        }
     }
 }
 
-/// A component with a RECURRENCE-ID. DTSTART, DTEND and DURATION stay as they
-/// were written, because those of a dropped or cancelled one are never read.
+/// "Faults of one value" of a date, up to its second occurrence.
+fn date(written: &[Written], bases: &mut Bases) -> Result<Option<(Basis, i64)>, Fault> {
+    let Some(first) = written.first() else {
+        return Ok(None);
+    };
+    let date = first.date()?;
+    bases.admit(&date.0)?;
+    once(written)?;
+    Ok(Some(date))
+}
+
+fn once(written: &[Written]) -> Result<(), Fault> {
+    match written.len() {
+        0 | 1 => Ok(()),
+        _ => Err(Fault::Invalid),
+    }
+}
+
+/// A component with a RECURRENCE-ID. Each property holds every occurrence of it as
+/// text, because those of a dropped or cancelled override are not all read.
 #[derive(Clone, Debug)]
 pub struct Override {
-    pub key: Written,
-    /// The value of RANGE.
+    /// RECURRENCE-ID, without its RANGE. Never empty.
+    pub key: Vec<Written>,
     pub range: Option<String>,
-    pub start: Option<Written>,
-    pub end: Option<Written>,
-    pub duration: Option<String>,
-    pub sequence: u64,
-    /// DTSTAMP as an instant.
-    pub stamp: Option<i64>,
+    pub start: Vec<Written>,
+    pub end: Vec<Written>,
+    pub duration: Vec<Written>,
+    pub sequence: Vec<Written>,
+    pub stamp: Vec<Written>,
     pub cancelled: bool,
-    /// Whether it has RRULE, RDATE or EXDATE.
+    /// Whether it has RRULE, RDATE, EXDATE or EXRULE.
     pub recurs: bool,
 }
 
 impl Override {
     pub fn read(text: &str) -> Result<Override, Fault> {
-        let mut lines = BTreeMap::new();
+        let mut lines: BTreeMap<String, Vec<Written>> = BTreeMap::new();
         for line in text.lines() {
             let (head, value) = line.split_once(':').ok_or(Fault::NotModelled)?;
             let mut head = head.split(';').map(String::from);
             let name = head.next().unwrap();
-            let written = Written {
+            lines.entry(name).or_default().push(Written {
                 parameters: head.collect(),
                 value: value.into(),
-            };
-            if lines.insert(name, written).is_some() {
-                return Err(Fault::NotModelled);
-            }
+            });
         }
-        let mut key = lines.remove("RECURRENCE-ID").ok_or(Fault::NotModelled)?;
+        let mut take = |name: &str| lines.remove(name).unwrap_or_default();
+        let mut key = take("RECURRENCE-ID");
+        let first = key.first_mut().ok_or(Fault::NotModelled)?;
         let ranges = |p: &String| p.starts_with("RANGE=");
-        let range = key.parameters.iter().position(ranges);
-        let range = range.map(|at| key.parameters.remove(at)["RANGE=".len()..].to_string());
-        let mut plain = |name: &str| match lines.remove(name) {
-            Some(line) if !line.parameters.is_empty() => Err(Fault::NotModelled),
-            line => Ok(line.map(|line| line.value)),
-        };
-        let duration = plain("DURATION")?;
-        let sequence = match plain("SEQUENCE")? {
-            Some(value) => value.parse().map_err(|_| Fault::NotModelled)?,
-            None => 0,
-        };
-        let cancelled = plain("STATUS")?.is_some_and(|status| status == "CANCELLED");
-        let stamp = match lines.remove("DTSTAMP").map(|line| line.read()) {
-            Some(Ok((Basis::Utc, stamp))) => Some(stamp),
-            Some(_) => return Err(Fault::NotModelled),
-            None => None,
-        };
-        let recurs = ["RRULE", "RDATE", "EXDATE"].map(|name| lines.remove(name).is_some());
-        let (start, end) = (lines.remove("DTSTART"), lines.remove("DTEND"));
-        if !lines.is_empty() {
-            return Err(Fault::NotModelled);
-        }
+        let range = first.parameters.iter().position(ranges);
+        let range = range.map(|at| first.parameters.remove(at)["RANGE=".len()..].to_string());
+        let status = take("STATUS");
+        let recurs = ["RRULE", "RDATE", "EXDATE", "EXRULE"].map(|name| !take(name).is_empty());
         Ok(Override {
             key,
             range,
-            start,
-            end,
-            duration,
-            sequence,
-            stamp,
-            cancelled,
+            start: take("DTSTART"),
+            end: take("DTEND"),
+            duration: take("DURATION"),
+            sequence: take("SEQUENCE"),
+            stamp: take("DTSTAMP"),
+            cancelled: status.iter().any(|status| status.value == "CANCELLED"),
             recurs: recurs.contains(&true),
         })
     }
 
-    /// Whether this one counts and not `other`, which has the same key and was
-    /// given earlier. "Two overrides with one key".
-    fn outranks(&self, other: &Override) -> bool {
-        (self.sequence, self.stamp) >= (other.sequence, other.stamp)
+    /// What "Two overrides with one key" compares: SEQUENCE, 0 if missing, then
+    /// DTSTAMP, of which a missing one is the least.
+    fn revision(&self) -> Result<(i64, Option<i64>), Fault> {
+        let sequence = match self.sequence.first() {
+            None => 0,
+            Some(first) => {
+                let value: i64 = first.plain()?.parse().map_err(|_| Fault::Invalid)?;
+                if value < 0 {
+                    return Err(Fault::Invalid);
+                }
+                value
+            }
+        };
+        once(&self.sequence)?;
+        let stamp = match self.stamp.first() {
+            None => None,
+            Some(first) => match first.date()? {
+                (Basis::Utc, stamp) => Some(stamp),
+                _ => return Err(Fault::Invalid),
+            },
+        };
+        once(&self.stamp)?;
+        Ok((sequence, stamp))
     }
 }
 
@@ -247,20 +297,36 @@ pub struct Series {
 struct Bases {
     of_master: bool,
     known: Option<Basis>,
+    /// The name of the given zone.
+    zone: String,
 }
 
 impl Bases {
     fn admit(&mut self, own: &Basis) -> Result<(), Fault> {
-        let known = self.known.get_or_insert_with(|| own.clone());
-        match (&*known, own) {
-            (a, b) if a == b => Ok(()),
-            (Basis::Zoned(_), Basis::Utc) => Ok(()),
-            (Basis::Utc, Basis::Zoned(_)) if !self.of_master => {
-                *known = own.clone();
-                Ok(())
+        let fits = match (&self.known, own) {
+            (None, _) | (Some(Basis::Zoned(_)), Basis::Utc) => true,
+            (Some(Basis::Utc), Basis::Zoned(_)) => !self.of_master,
+            (Some(known), own) => known == own,
+        };
+        // "The first value with a TZID stands in the master's place."
+        if let (false, Basis::Zoned(name)) = (self.of_master, own) {
+            let first = !matches!(self.known, Some(Basis::Zoned(_)));
+            if first && *name != self.zone {
+                return Err(match fits {
+                    true => Fault::MissingZone,
+                    false => {
+                        Fault::Open("a first TZID of another zone after a floating or DATE key")
+                    }
+                });
             }
-            _ => Err(Fault::MixedTimeBases),
         }
+        if !fits {
+            return Err(Fault::MixedTimeBases);
+        }
+        if self.known.is_none() || matches!(own, Basis::Zoned(_)) {
+            self.known = Some(own.clone());
+        }
+        Ok(())
     }
 }
 
@@ -313,18 +379,13 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         length,
         cancelled: master.cancelled,
     };
-    Ok((compiled, start.read()?.0))
+    Ok((compiled, start.date()?.0))
 }
 
 /// A label as one instant, or the error of an Error policy.
 fn instant(label: i64, basis: &Basis, zone: &Zone, policy: Policy) -> Result<i64, Fault> {
     if *basis == Basis::Utc {
         return Ok(label);
-    }
-    if let Basis::Zoned(name) = basis {
-        if *name != zone.name {
-            return Err(Fault::NotModelled);
-        }
     }
     zone.resolve(label, policy)?;
     let t = zone.one(label, policy);
@@ -358,56 +419,60 @@ impl Series {
         let mut bases = Bases {
             of_master: known.is_some(),
             known,
+            zone: zone.name.clone(),
         };
         // 2. The limit.
         if overrides.len() > MOST_OVERRIDES {
             return Err(Fault::InputLimit);
         }
         // 3. RANGE, the properties and the key of each.
-        let mut keys = Vec::new();
+        let (mut keys, mut revisions) = (Vec::new(), Vec::new());
         for o in overrides {
             match o.range.as_deref() {
                 None | Some("THISANDFUTURE") => {}
-                Some("THISANDPRIOR") => return Err(Fault::Unsupported),
+                Some("THISANDPRIOR") => return Err(Fault::Parameter),
                 Some(_) => return Err(Fault::Invalid),
             }
             if o.recurs {
-                return Err(Fault::Unsupported);
+                return Err(Fault::Property);
             }
-            let (basis, label) = o.key.read()?;
-            bases.admit(&basis)?;
-            keys.push(instant(label, &basis, zone, policy)?);
+            let (basis, label) = date(&o.key, &mut bases)?.expect("an override has a key");
+            keys.push((instant(label, &basis, zone, policy)?, label));
+            revisions.push(o.revision()?);
         }
         // 4. One of each key.
         let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
-        for (at, key) in keys.iter().enumerate() {
+        for (at, (key, _)) in keys.iter().enumerate() {
             let holder = counts.entry(*key).or_insert(at);
-            if overrides[at].outranks(&overrides[*holder]) {
+            // Of two equal ones the last that was given.
+            if revisions[at] >= revisions[*holder] {
                 *holder = at;
             }
         }
         // 5. The dates of each that is left, in the order given.
         let inherited = master.as_ref().map(|master| master.length);
         let mut read = Vec::new();
-        for (at, &key) in keys.iter().enumerate() {
+        for (at, &(key, label)) in keys.iter().enumerate() {
             if counts[&key] != at {
                 continue;
             }
             let o = &overrides[at];
             let dates = match o.cancelled {
                 true => None,
-                false => Some(dates(o, key, &mut bases, inherited, zone, policy)?),
+                false => Some(dates(o, (key, label), &mut bases, inherited, zone, policy)?),
             };
             read.push((key, o.range.is_some(), dates));
         }
         let basis = bases.known.unwrap_or(Basis::Utc);
-        if basis == Basis::Utc && zone.name != "UTC" {
-            return Err(Fault::NotModelled);
-        }
+        // Values in UTC alone make a series in UTC, whatever zone is given.
+        let zone = match basis {
+            Basis::Utc => Zone::utc(),
+            _ => zone.clone(),
+        };
         let mut series = Series {
             master,
             basis,
-            zone: zone.clone(),
+            zone,
             policy,
             overrides: BTreeMap::new(),
         };
@@ -434,30 +499,31 @@ impl Series {
     }
 }
 
-/// Step 5 for one override: S(o) and "The length of an override".
+/// Step 5 for one override: S(o) and "The length of an override". `key` is K(o)
+/// and the label that was written for it.
 fn dates(
     o: &Override,
-    key: i64,
+    key: (i64, i64),
     bases: &mut Bases,
     inherited: Option<Length>,
     zone: &Zone,
     policy: Policy,
 ) -> Result<(i64, Length), Fault> {
-    let start = o.start.as_ref().map(Written::read).transpose()?;
-    let end = o.end.as_ref().map(Written::read).transpose()?;
-    if let Some((basis, _)) = &start {
-        bases.admit(basis)?;
-    }
-    if let Some((basis, _)) = &end {
-        bases.admit(basis)?;
-        // "Both in UTC or both in the zone."
-        if start.as_ref().is_some_and(|start| start.0 != *basis) {
+    let start = date(&o.start, bases)?;
+    // "Both in UTC or both in the zone" is part of the basis of DTEND.
+    if let (Some((own, _)), Some(end)) = (&start, o.end.first()) {
+        let (basis, _) = end.date()?;
+        bases.admit(&basis)?;
+        if basis != *own {
             return Err(Fault::MixedTimeBases);
         }
     }
-    // The value of DURATION, before DTEND together with DURATION.
-    let duration = o.duration.as_deref().map(duration_reference::duration);
-    let duration = duration.transpose()?;
+    let end = date(&o.end, bases)?;
+    let duration = match o.duration.first() {
+        Some(first) => Some(duration_reference::duration(first.plain()?)?),
+        None => None,
+    };
+    once(&o.duration)?;
     if end.is_some() && duration.is_some() {
         return Err(Fault::Invalid);
     }
@@ -468,7 +534,7 @@ fn dates(
     let resolve = |(basis, label): &(Basis, i64)| instant(*label, basis, zone, policy);
     let from = match &start {
         Some(start) => resolve(start)?,
-        None => key,
+        None => key.0,
     };
     let standard = Length::new(i64::from(date), 0);
     let length = match (&end, duration) {
@@ -476,7 +542,7 @@ fn dates(
         (Some((_, until)), _) if date => {
             let first = match &start {
                 Some((_, label)) => *label,
-                None => o.key.read()?.1,
+                None => key.1,
             };
             Length::new((until - first) / DAY, 0)
         }

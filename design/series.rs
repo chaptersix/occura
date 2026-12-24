@@ -58,7 +58,11 @@ fn show(item: &Item) -> String {
 
 fn zone(name: &str) -> Zone {
     thread_local!(static LOADED: RefCell<BTreeMap<String, Zone>> = RefCell::default());
-    let make = || Zone::load(name);
+    let make = || match name {
+        // The zone fixed at +14:00 of several examples.
+        "Test/East" => Zone::table(name, 14 * 3_600, &[]),
+        _ => Zone::load(name),
+    };
     LOADED.with_borrow_mut(|loaded| loaded.entry(name.into()).or_insert_with(make).clone())
 }
 
@@ -556,7 +560,7 @@ fn decision_17_other_values_of_range_are_refused() {
         let o = format!("RECURRENCE-ID;RANGE={value}@20240605T120000 DTSTART@20240605T130000");
         build(JUNE, &[&o], "America/New_York", PRE_TRANSITION).err()
     };
-    assert_eq!(with("THISANDPRIOR"), Some(Fault::Unsupported));
+    assert_eq!(with("THISANDPRIOR"), Some(Fault::Parameter));
     assert_eq!(with("THISONLY"), Some(Fault::Invalid));
     assert_eq!(with("THISANDFUTURE"), None);
 }
@@ -592,11 +596,12 @@ fn decision_22_an_override_cannot_recur() {
         "RRULE:FREQ=DAILY",
         "RDATE@20240604T180000",
         "EXDATE@20240604T180000",
+        "EXRULE:FREQ=DAILY",
     ] {
         for status in ["", " STATUS:CANCELLED"] {
             let o = format!("{JUNE_4} {line}{status}");
             let series = build(JUNE, &[&o], "America/New_York", PRE_TRANSITION);
-            assert_eq!(series.unwrap_err(), Fault::Unsupported, "{o}");
+            assert_eq!(series.unwrap_err(), Fault::Property, "{o}");
         }
     }
 }
@@ -728,6 +733,20 @@ fn decision_20_a_shifted_start_in_a_gap_or_overlap_is_one_instant() {
 }
 
 #[test]
+fn both_passes_can_move_to_one_start_with_two_keys() {
+    let daily = "DTSTART@20241101T013000 RRULE:FREQ=DAILY;COUNT=3";
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20241102T013000 DTSTART@20241102T023000";
+    let series = build(daily, &[range], "America/New_York", fold(Fold::Both)).unwrap();
+    let want = [
+        ("1101T0530", "1101T0530"),
+        ("1102T0530", "1102T0630"),
+        ("1103T0530", "1103T0730"),
+        ("1103T0630", "1103T0730"),
+    ];
+    starts_by_key(&series, &want);
+}
+
+#[test]
 fn the_shift_uses_the_reading_after_resolution() {
     let key_in_gap = "DTSTART@20240309T023000 RRULE:FREQ=DAILY;COUNT=3";
     let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240310T023000 DTSTART@20240310T040000";
@@ -774,6 +793,20 @@ fn decision_21_the_instant_decides_and_not_the_label() {
     let all = series.items(LAST + 1);
     let starts: Vec<String> = all.iter().map(|item| shown(item.start)).collect();
     assert_eq!(starts, ["99991230T2000", "99991231T2000"]);
+    // The example of the profile, at +14:00.
+    let east = |date: &str| format!(";TZID=Test/East:9999123{date}T050000");
+    let daily = format!("DTSTART{} RRULE:FREQ=DAILY", east("0"));
+    let (key, start) = (east("0"), east("1"));
+    let range = format!("RECURRENCE-ID;RANGE=THISANDFUTURE{key} DTSTART{start}");
+    let series = build(&daily, &[&range], "Test/East", PRE_TRANSITION).unwrap();
+    let want = [
+        "99991229T1500: 99991230T1500-99991230T1500",
+        "99991230T1500: 99991231T1500-99991231T1500",
+    ];
+    assert_eq!(
+        series.items(LAST + 1).iter().map(show).collect::<Vec<_>>(),
+        want
+    );
 }
 
 #[test]
@@ -960,12 +993,12 @@ fn building_reports_the_first_fault_in_the_order_of_the_steps() {
     let all = "RECURRENCE-ID;RANGE=THISONLY;TZID=Europe/Berlin:20240310T023000 RRULE:X";
     assert_eq!(refused(&[all]), Some(Fault::Invalid));
     let all = all.replace("RANGE=THISONLY;", "");
-    assert_eq!(refused(&[&all]), Some(Fault::Unsupported));
+    assert_eq!(refused(&[&all]), Some(Fault::Property));
     let all = all.replace(" RRULE:X", "");
     assert_eq!(refused(&[&all]), Some(Fault::MixedTimeBases));
     assert_eq!(refused(&[MISSING_KEY]), Some(Fault::MissingTime));
     // Between overrides, the order given.
-    assert_eq!(refused(&[RECURS, BAD_RANGE]), Some(Fault::Unsupported));
+    assert_eq!(refused(&[RECURS, BAD_RANGE]), Some(Fault::Property));
     assert_eq!(refused(&[BAD_RANGE, RECURS]), Some(Fault::Invalid));
     // 3 of the last before 5 of the first.
     let mixed = Some(Fault::MixedTimeBases);
@@ -1082,6 +1115,22 @@ fn a_date_whose_midnight_is_missing_or_repeated_has_an_end() {
             &want,
         );
     }
+    // The example: March 9 moves to March 10, alone and as a range.
+    let daily = "DTSTART;VALUE=DATE:20240308 RRULE:FREQ=DAILY;COUNT=3";
+    for (range, last) in [
+        ("", "0311T0400-0312T0400"),
+        (";RANGE=THISANDFUTURE", "0312T0400-0313T0400"),
+    ] {
+        let o = format!("RECURRENCE-ID{range};VALUE=DATE:20240309 DTSTART;VALUE=DATE:20240310");
+        let series = build(daily, &[&o], "America/Havana", gap(Gap::Skip)).unwrap();
+        // No instance of March 10 under Skip, and it spends no COUNT.
+        let want = [
+            "0308T0500: 0308T0500-0309T0500",
+            "0309T0500: 0310T0500-0311T0400",
+            &format!("0311T0400: {last}"),
+        ];
+        items(&series, &want);
+    }
     // Under Both the second midnight of November 3 is November 3 too.
     let daily = "DTSTART;VALUE=DATE:20241102 RRULE:FREQ=DAILY;COUNT=2";
     let o = "RECURRENCE-ID;RANGE=THISANDFUTURE;VALUE=DATE:20241102 DURATION:P1D";
@@ -1092,6 +1141,149 @@ fn a_date_whose_midnight_is_missing_or_repeated_has_an_end() {
         "1103T0500: 1103T0500-1104T0500",
     ];
     items(&series, &want);
+}
+
+#[test]
+fn the_order_of_the_faults_of_one_value() {
+    let ask = |o: &str| refused(&[o]);
+    let key = "RECURRENCE-ID@20240604T120000";
+    let berlin = "DTSTART;TZID=Europe/Berlin:20240604T210000";
+    // DTSTART is read before DTEND.
+    let mixed = Some(Fault::MixedTimeBases);
+    assert_eq!(ask(&format!("{key} {berlin} DTEND@20240604T2500")), mixed);
+    // The key is read in step 3.
+    let invalid = Some(Fault::Invalid);
+    let short = format!("RECURRENCE-ID@20240604T12 {berlin}");
+    assert_eq!(ask(&short), invalid);
+    // A parameter before the grammar, the grammar before the basis, and the
+    // basis before a second occurrence. DTSTART is wholly before DTEND.
+    let parameter = Some(Fault::Parameter);
+    assert_eq!(ask("RECURRENCE-ID;X-A=1;TZID=Europe/Berlin:x"), parameter);
+    assert_eq!(ask(&format!("{key} DTSTART;X-A=1:x")), parameter);
+    assert_eq!(ask("RECURRENCE-ID;TZID=Europe/Berlin:x"), invalid);
+    assert_eq!(ask(&format!("{key} {berlin} {berlin}")), mixed);
+    let twice = "DTSTART@20240604T150000 DTSTART@20240604T150000";
+    assert_eq!(ask(&format!("{key} {twice}")), invalid);
+    let end = "DTEND;TZID=Europe/Berlin:20240604T230000";
+    assert_eq!(ask(&format!("{key} {twice} {end}")), invalid);
+    // The key twice, in step 3 and before its label, also if it is cancelled.
+    let twice = format!("{MISSING_KEY} {MISSING_KEY} STATUS:CANCELLED");
+    assert_eq!(ask(&twice), invalid);
+    // DURATION carries no parameter, and comes after DTEND.
+    assert_eq!(ask(&format!("{key} DURATION;X-A=1:PT0S")), parameter);
+    assert_eq!(ask(&format!("{key} {end} DURATION;X-A=1:P")), mixed);
+}
+
+#[test]
+fn faults_of_sequence_and_dtstamp_come_in_step_3() {
+    let late = "RECURRENCE-ID@20240604T120000 DTSTART@20240604T150000 DTEND@20240604T140000";
+    for status in ["", " STATUS:CANCELLED"] {
+        for fault in ["SEQUENCE:-1", "SEQUENCE:x", "DTSTAMP:x"] {
+            // The basis of the next key is a fault of step 3 as well, but later.
+            let o = format!("{late} {fault}{status}");
+            assert_eq!(refused(&[&o, BERLIN_KEY]), Some(Fault::Invalid), "{o}");
+        }
+        // After the label of the key.
+        let o = format!("{MISSING_KEY} SEQUENCE:-1{status}");
+        assert_eq!(refused(&[&o]), Some(Fault::MissingTime));
+    }
+    let o = format!("{JUNE_4} STATUS:NONSENSE SUMMARY:x");
+    assert_eq!(refused(&[&o]), None);
+}
+
+#[test]
+fn labels_at_the_edges_of_the_years() {
+    let honolulu = |end: &str| {
+        let at = |date: &str| format!(";TZID=Pacific/Honolulu:9999123{date}");
+        let daily = format!("DTSTART{} RRULE:FREQ=DAILY", at("0T120000"));
+        let (key, start, end) = (at("1T120000"), at("1T130000"), at(end));
+        let o = format!("RECURRENCE-ID{key} DTSTART{start} DTEND{end}");
+        let series = build(&daily, &[&o], "Pacific/Honolulu", PRE_TRANSITION)?;
+        Ok(show(series.items(LAST + 1).last().unwrap()))
+    };
+    assert_eq!(honolulu("1T140000"), Err(Fault::OutOfRange));
+    let last = "99991231T2200: 99991231T2300-99991231T235959";
+    assert_eq!(honolulu("1T135959"), Ok(last.to_string()));
+    let east = |o: &str| {
+        let o = o.replace('+', ";TZID=Test/East:");
+        let daily = "DTSTART;TZID=Test/East:00010102T000000 RRULE:FREQ=DAILY;COUNT=2";
+        build(daily, &[&o], "Test/East", PRE_TRANSITION).err()
+    };
+    let early = Some(Fault::OutOfRange);
+    assert_eq!(east("RECURRENCE-ID+00010101T000000"), early);
+    // DTSTART is January 1 01:00Z and DTEND the day before at 23:00Z.
+    let key = "RECURRENCE-ID+00010102T000000";
+    let o = format!("{key} DTSTART+00010101T150000 DTEND+00010101T130000");
+    assert_eq!(east(&o), early);
+    assert_eq!(east(key), None);
+}
+
+#[test]
+fn without_a_master_the_first_tzid_stands_for_its_zone() {
+    let ny = "RECURRENCE-ID@20240605T120000";
+    let built = |with: &[&str], name: &str| alone(with, name).err();
+    let (new_york, berlin) = ("America/New_York", "Europe/Berlin");
+    let (missing, mixed) = (Some(Fault::MissingZone), Some(Fault::MixedTimeBases));
+    assert_eq!(built(&[BERLIN_KEY], new_york), missing);
+    assert_eq!(built(&[BERLIN_KEY], berlin), None);
+    assert_eq!(built(&[BERLIN_KEY, ny], new_york), missing);
+    assert_eq!(built(&[BERLIN_KEY, ny], berlin), mixed);
+    assert_eq!(built(&[ny, BERLIN_KEY], new_york), mixed);
+    assert_eq!(built(&[ny, BERLIN_KEY], berlin), missing);
+    // Every key is read before any DTSTART.
+    let start = "RECURRENCE-ID:20240604T160000Z DTSTART;TZID=Europe/Berlin:20240604T210000";
+    assert_eq!(built(&[start, ny], new_york), mixed);
+    assert_eq!(built(&[start, ny], berlin), missing);
+    assert_eq!(built(&[start], new_york), missing);
+    assert_eq!(built(&[start], berlin), None);
+    // Left open: the first TZID is of another zone and has another basis than the
+    // key before it.
+    for key in [
+        "RECURRENCE-ID:20240604T120000",
+        "RECURRENCE-ID;VALUE=DATE:20240604",
+    ] {
+        let both = built(&[key, BERLIN_KEY], new_york);
+        assert!(matches!(both, Some(Fault::Open(_))), "{both:?}");
+        assert_eq!(built(&[key, ny], new_york), mixed);
+    }
+    // Values in UTC alone are a series in UTC in any zone.
+    let day = "RECURRENCE-ID:20240309T170000Z DTSTART:20240309T180000Z DURATION:P1D";
+    let series = alone(&[day], new_york).unwrap();
+    items(&series, &["0309T1700: 0309T1800-0310T1800"]);
+}
+
+#[test]
+fn a_series_of_nothing_can_be_built() {
+    let empty = || alone(&[], "America/New_York").unwrap();
+    let series = empty();
+    assert_eq!(next(&series, "0601T0000").unwrap(), "KnownEmpty");
+    assert_eq!(series.matches(at("0601T0000")), Ok(false));
+    let none: [&str; 0] = [];
+    assert_eq!(starts(&series, "0601T0000", "0701T0000").unwrap(), none);
+    assert_eq!(overlap(&series, "0601T0000", "0701T0000").unwrap(), none);
+    assert_eq!(listed(&series).unwrap(), none);
+    let set = Set(vec![
+        (Side::Include, empty()),
+        (Side::Include, ny(JUNE, &[])),
+    ]);
+    let page = set.overlapping(window("0601T0000", "0701T0000"), None, 9);
+    assert_eq!(page.unwrap().items.len(), 5);
+}
+
+#[test]
+fn a_date_length_counts_the_written_dates() {
+    // Kwajalein had no August 21, 1993.
+    let daily = "DTSTART;VALUE=DATE:19930819 RRULE:FREQ=DAILY;COUNT=1";
+    let ask = |end: &str| {
+        let o = format!("RECURRENCE-ID;VALUE=DATE:19930821 DTEND;VALUE=DATE:{end}");
+        let series = build(daily, &[&o], "Pacific/Kwajalein", PRE_TRANSITION).unwrap();
+        show(series.items(LAST + 1).last().unwrap())
+    };
+    let two = "19930821T1200: 19930821T1200-19930823T1200";
+    assert_eq!(ask("19930823"), two);
+    // One day: date(s) is August 22, so the end is the midnight of August 23.
+    let one = "19930821T1200: 19930821T1200-19930822T1200";
+    assert_eq!(ask("19930822"), one);
 }
 
 #[test]
@@ -1365,6 +1557,82 @@ fn the_own_item_of_a_range_is_not_an_item_of_its_source() {
     let series = strict_range("FREQ=DAILY");
     let asked = next(&series, "0308T0730");
     assert_eq!(asked, Err(vec![Fault::MissingTime]));
+    assert_eq!(series.matches(at("0309T1900")), Ok(true));
+    let item = ["0309T0730: 0309T1900-0309T1930"];
+    assert_eq!(overlap(&series, "0309T1900", "0309T1901").unwrap(), item);
+}
+
+#[test]
+fn a_cursor_of_one_instant_raises_the_bound_to_the_next_second() {
+    let series = strict_range("FREQ=DAILY");
+    assert_eq!(next(&series, "0310T200000").unwrap(), "0311T1800");
+    let early = next(&series, "0310T195959");
+    assert_eq!(early, Err(vec![Fault::MissingTime]));
+}
+
+#[test]
+fn an_interval_ends_before_the_key_of_the_next_range() {
+    // The example with 300 seconds: read through 06:50Z it would meet 06:10Z.
+    let rule = "DTSTART@20240309T001000 RRULE:FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50";
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240309T001000 DTSTART@20240309T001500";
+    let cancelled = "RECURRENCE-ID;RANGE=THISANDFUTURE:20240310T060000Z STATUS:CANCELLED";
+    let strict = gap(Gap::Reject);
+    let series = build(rule, &[range, cancelled], "America/New_York", strict).unwrap();
+    assert_eq!(next(&series, "0310T0554").unwrap(), "0310T0555");
+    let series = build(rule, &[range], "America/New_York", strict).unwrap();
+    let missing = Err(vec![Fault::MissingTime]);
+    assert_eq!(next(&series, "0310T0554"), missing);
+    // The master before the first range.
+    let daily = "DTSTART@20240307T023000 RRULE:FREQ=DAILY";
+    let cancelled = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240309T023000 STATUS:CANCELLED";
+    let ask = |with: &[&str]| {
+        let series = build(daily, with, "America/New_York", strict).unwrap();
+        overlap(&series, "0308T0000", "0312T0000")
+    };
+    let first = vec!["0308T0730: 0308T0730-0308T0730".to_string()];
+    assert_eq!(ask(&[cancelled]), Ok(first));
+    assert_eq!(ask(&[]), Err(vec![Fault::MissingTime]));
+}
+
+#[test]
+fn a_series_in_a_set_is_searched_past_the_point_where_the_set_stops() {
+    let one = utc("DTSTART:20240309T200000Z", &[]);
+    let set = Set(vec![
+        (Side::Include, strict_range("FREQ=DAILY")),
+        (Side::Include, one),
+    ]);
+    let page = set.overlapping(window("0309T1800", "0312T0000"), None, 1);
+    assert_eq!(page, Err(vec![Fault::MissingTime]));
+}
+
+#[test]
+fn matches_at_the_last_supported_second() {
+    let o = "RECURRENCE-ID:99991231T235958Z DTSTART:99991231T235959Z";
+    let series = utc("DTSTART:99991231T235958Z", &[o]);
+    assert_eq!(series.matches(LAST), Ok(true));
+    assert_eq!(series.matches(LAST - 1), Ok(false));
+}
+
+#[test]
+fn unmatched_reports_the_fault_of_the_least_key() {
+    let rule = "DTSTART@20240309T013000 RRULE:FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30";
+    let with = [
+        "RECURRENCE-ID:20241103T060000Z STATUS:CANCELLED",
+        "RECURRENCE-ID:20240310T070000Z STATUS:CANCELLED",
+    ];
+    for cancelled in [false, true] {
+        let master = Master {
+            cancelled,
+            ..master(rule)
+        };
+        let ask = |with: &[&str]| {
+            let zone = zone("America/New_York");
+            let series = Series::build(Some(master.clone()), &overrides(with), &zone, STRICT);
+            listed(&series.unwrap())
+        };
+        assert_eq!(ask(&with), Err(Fault::MissingTime));
+        assert_eq!(ask(&with[..1]), Err(Fault::RepeatedTime));
+    }
 }
 
 #[test]

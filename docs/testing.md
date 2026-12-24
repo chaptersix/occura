@@ -211,7 +211,10 @@ join to one larger page, and `next` walks the starts of `between`.
 cargo test --locked --manifest-path design/Cargo.toml --test series
 ```
 
-A failed query returns every fault that it may report. Accept any of them.
+A failed query returns every fault that it may report. Accept any of them. For
+`Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
+One is left: a series without a master whose first TZID is of another zone and
+follows a floating or DATE key.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
 a set that are cron or Temporal plans, and an `OutOfRange` label of the master at
