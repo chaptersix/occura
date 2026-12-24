@@ -148,9 +148,10 @@ compares ISO week numbers over a full Gregorian cycle.
 
 ### Event ends and overlap
 
-The engine does not have [event ends](rfc5545.md#event-ends-and-durations) or
-[the overlap query](engine.md#occurrences-that-overlap-a-window) yet. Their
-independent model came first.
+[Event ends](rfc5545.md#event-ends-and-durations) and
+[the overlap query](engine.md#occurrences-that-overlap-a-window) have
+[tests of their examples](../tests/spans.rs) in the engine. Their independent model
+came first, and no test compares the two yet.
 [duration_reference.rs](../design/duration_reference.rs) was written from those
 two sections alone. It reads a fragment, computes each end and answers a window
 query in two ways: by a filter over every occurrence since DTSTART, and by the

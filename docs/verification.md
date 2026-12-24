@@ -2784,9 +2784,8 @@ leap year and on February 29, then removes each seed's second.
 
 [Spans](../formal/Spans.lean) proves three facts about the profile in
 [Event ends and durations](rfc5545.md#event-ends-and-durations) and
-[the overlap query](engine.md#occurrences-that-overlap-a-window). Neither is
-implemented yet. No Rust code exists for these theorems to describe, and
-nothing links them to any.
+[the overlap query](engine.md#occurrences-that-overlap-a-window). The theorems are
+about the profile. Nothing links them to the Rust code that implements it.
 
 The length is d days and t seconds, both zero or more. A zone is the table of
 [ZoneTable](../formal/ZoneTable.lean): a first offset and a list of changes. UTC

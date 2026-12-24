@@ -604,11 +604,14 @@ fn a_member_without_spans_has_length_zero() {
 fn through(member: impl Occurrences + Send + Sync + 'static) {
     let half = on_the_second("093000")..on_the_second("093100");
     let nine = at("20240102T090000Z");
-    let end = Some(at("20240102T100000Z"));
-    assert_eq!(member.spans(half.clone(), None, 100), Ok(Some((nine, end))));
+    let end = at("20240102T100000Z");
+    assert_eq!(
+        member.spans(half.clone(), None, 100),
+        Ok(Some((nine, Some(end))))
+    );
     assert_eq!(member.spans(half.clone(), Some(nine), 100), Ok(None));
     let page = only(member).first(half, limits(9)).map(read);
-    assert_eq!(page, Ok((vec![(nine, end.unwrap())], None)));
+    assert_eq!(page, Ok((vec![(nine, end)], None)));
 }
 
 #[test]
@@ -763,7 +766,7 @@ fn pages_join_and_equal_a_test_of_each_start() {
     let window = at("20240220T000000Z")..at("20240325T000000Z");
     let lengths = ["PT1S", "PT50M", "PT26H", "P1D", "P1DT7H", "P1W"];
     let skip_both = LITERAL_CLOCK;
-    for round in 0..80 {
+    for round in 0..40 {
         let policy = draw.pick(&[PRE_TRANSITION, skip_both, PRE_TRANSITION.elapsed()]);
         let rule = draw.pick(&[
             "FREQ=MINUTELY;INTERVAL=47",

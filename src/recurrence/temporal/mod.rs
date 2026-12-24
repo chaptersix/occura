@@ -51,8 +51,10 @@ use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::{Cron, Labels, TemporalCron};
 use super::length::{Ends, Span};
+use super::spans::{self, Items, Overlap, Search, View};
 use super::{
-    Error, Instant, Length, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
+    Error, Instant, IntoQueryTime, Length, Limits, LocalDateTime, Next, Page, Policy, Reason,
+    Spans, Zone, LITERAL_CLOCK,
 };
 use alloc::boxed::Box;
 use alloc::collections::binary_heap::{BinaryHeap, PeekMut};
@@ -853,5 +855,85 @@ impl SpecPlan {
     pub fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
         self.ends()
             .query(self.length, start, work, |work| self.matches(start, work))
+    }
+    /// The first page of the occurrences that overlap a window, `start` up to
+    /// but not including `end`: every one that starts in it, whatever its
+    /// length, and every one in progress at `start`. An empty window overlaps
+    /// nothing. Without a length every
+    /// occurrence has length zero.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a window that ends before it starts or a page of zero
+    /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
+    /// ends after year 9999. A local time that the policy rejects fails the
+    /// query from the earliest start that could overlap the window through the
+    /// last one that the page needs. Each end costs one unit of `work`,
+    /// as each query of a member does.
+    pub fn overlapping<T: IntoQueryTime>(
+        &self,
+        window: ops::Range<T>,
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, None, limits)
+    }
+    /// Continue strictly after `last`, the pair from [`Spans::more`], with the
+    /// same window. The pair can lie before the window, where an occurrence in
+    /// progress can start. It is `Invalid` at or after the end of the window, or
+    /// if its two values differ.
+    pub fn resume_overlapping<T: IntoQueryTime>(
+        &self,
+        window: ops::Range<T>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, Some(last), limits)
+    }
+}
+
+impl Overlap for SpecPlan {
+    /// Merge the inclusions as `between` does, in rounds. A round asks each for
+    /// as many starts as are missing. It differs in two ways. A start can be
+    /// taken without becoming an item, and a rejected label of one inclusion
+    /// fails the query only if it is not later than the last start tested.
+    fn search(&self, view: View, want: usize, mut work: usize) -> Result<Items, Error> {
+        let ends = self.ends();
+        let mut search = Search::new(view, want, ends, self.length);
+        let mut window = Instant(search.least).max(self.domain.start)
+            ..Instant(search.stop()).min(self.domain.end);
+        while !window.is_empty() {
+            let mut known = window.end.0;
+            for calendar in &self.calendars {
+                Self::charge(&mut work)?;
+                if let Some(labels) = self.member(calendar, HORIZON) {
+                    known = known.min(labels.report(&window, &mut search, work)?);
+                }
+            }
+            let mut hits = Hits::new();
+            for interval in &self.intervals {
+                Self::charge(&mut work)?;
+                if let Some(t) = interval.first_in(&window) {
+                    hits.push(Reverse((t, interval.every)));
+                }
+            }
+            known = known.min(search.cutoff());
+            while let Some(&Reverse((t, _))) = hits.peek() {
+                if t.0 >= known {
+                    break;
+                }
+                search.insert(t.0);
+                advance(&mut hits, t);
+                known = known.min(search.cutoff());
+            }
+            while let Some(t) = search.next(known)? {
+                if self.excluded(Instant(t), &mut work)? {
+                    search.skip();
+                } else if !search.take(t, ends, &mut work)? {
+                    return Ok(search.items);
+                }
+            }
+            window.start = Instant(known);
+        }
+        Ok(search.items)
     }
 }

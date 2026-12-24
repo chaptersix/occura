@@ -1,14 +1,16 @@
 use super::{
     calendar::{date, Date, DAY, END},
     elapsed::Steps,
+    length::Ends,
     period::{Grid, Period, Product},
+    spans::{Items, Search},
     zone::hits,
-    Error, Instant, Policy, RRule, Reason, Schedule, Zone, PRE_TRANSITION,
+    Error, Gap, Instant, Overlap, Policy, RRule, Reason, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
 use super::{transition::Reply, zone::Neighborhood};
-use alloc::{collections::BTreeSet, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
 #[cfg(all(kani, occura_small_set))]
 #[path = "query_set.rs"]
 mod query_set;
@@ -148,6 +150,9 @@ instants!(query_set::BTreeSet<i64>);
 pub(super) enum Retained<S = BTreeSet<i64>> {
     Point(Option<i64>),
     Page(S),
+    /// All starts found, in a search for spans, which decides how many of them
+    /// it needs. No cap applies.
+    Spans(Box<Search>),
 }
 
 impl<S: Instants> Retained<S> {
@@ -169,6 +174,7 @@ impl<S: Instants> Retained<S> {
                     set.pop_last();
                 }
             }
+            Self::Spans(search) => search.insert(t),
         }
     }
     /// Insert `t` unless it is one of the `removed` instants.
@@ -200,6 +206,7 @@ impl<S: Instants> Retained<S> {
         match self {
             Self::Point(Some(t)) => stop.min(*t),
             Self::Page(set) if set.len() == cap => stop.min(*set.last().unwrap()),
+            Self::Spans(search) => stop.min(search.cutoff()),
             _ => stop,
         }
     }
@@ -208,7 +215,7 @@ impl<S: Instants> Retained<S> {
     pub(super) fn last_item(&self, cap: usize) -> Option<i64> {
         match self {
             Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
-            Self::Point(_) => None,
+            Self::Point(_) | Self::Spans(_) => None,
         }
         .copied()
     }
@@ -414,12 +421,24 @@ impl<S: Instants> Plan<S> {
         }
         let mut budget = Budget(work);
         out.preload(&self.extra, lo..hi, cap, &mut budget)?;
+        self.generate(restart, reached, lo..hi, cap, &mut budget, &mut out)?;
+        Ok(out)
+    }
+    /// Add the instants of the rule to `out`.
+    fn generate(
+        &self,
+        restart: (i64, i64),
+        reached: &mut impl Reached,
+        Range { start: lo, end: hi }: Range<i64>,
+        cap: usize,
+        budget: &mut Budget,
+        out: &mut Retained<S>,
+    ) -> Result<(), Error> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
-            return Ok(out);
+            return Ok(());
         };
         if let Some(steps) = Steps::new(rule, self.zone.as_ref(), self.policy, seed)? {
-            self.step(rule, &steps, lo..hi, cap, &mut budget, &mut out)?;
-            return Ok(out);
+            return self.step(rule, &steps, lo..hi, cap, budget, out);
         }
         let (stop, local_stop) = match rule.until {
             Some(Until::Utc(t)) => (hi.min(t.0 + 1), END),
@@ -430,13 +449,64 @@ impl<S: Instants> Plan<S> {
             #[cfg(feature = "iana")]
             if let Some(near) = self.near(rule, seed, lo) {
                 let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap, near);
-                scan.run(restart, &mut budget, &mut out, reached)?;
-                return Ok(out);
+                return scan.run(restart, budget, out, reached);
             }
             let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap, ());
-            scan.run(restart, &mut budget, &mut out, reached)?;
+            scan.run(restart, budget, out, reached)?;
         }
-        Ok(out)
+        Ok(())
+    }
+    /// What the ends of the occurrences depend on.
+    pub(super) fn ends(&self) -> Ends<'_> {
+        Ends {
+            zone: self.zone.as_ref(),
+            policy: self.policy,
+            date: self.schedule.basis == Basis::Date,
+        }
+    }
+    /// The occurrences that overlap the window of a search. The scan settles
+    /// them as it goes, and here once it has found every start.
+    pub(super) fn overlaps(&self, mut search: Search, work: usize) -> Result<Items, Error> {
+        search.strict = self.policy.gap == Gap::Error || self.policy.overlap == Overlap::Error;
+        let window = search.least..search.stop();
+        let mut budget = Budget(work);
+        let mut out = Retained::Spans(Box::new(search));
+        self.settle(i64::MIN, &mut budget, &mut out)?;
+        self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
+        self.settle(window.end, &mut budget, &mut out)?;
+        let Retained::Spans(search) = out else {
+            unreachable!()
+        };
+        Ok(search.items)
+    }
+    /// Take the starts of a search for spans up to its cutoff `known`. Read an
+    /// explicit date for each item that is wanted and one more for each start
+    /// that is not an item, as a query for as many starts does. Returns whether
+    /// to continue, which no other query does.
+    fn settle(
+        &self,
+        known: i64,
+        budget: &mut Budget,
+        out: &mut Retained<S>,
+    ) -> Result<bool, Error> {
+        let Retained::Spans(search) = out else {
+            return Ok(false);
+        };
+        while search.items.missing() > 0 {
+            while let Some(from) = search.unread() {
+                let next = self.extra.range(from..search.stop()).next().copied();
+                if next.is_some() {
+                    budget.charge()?;
+                    effort::end();
+                }
+                search.read(next);
+            }
+            let Some(start) = search.next(known)? else {
+                return Ok(true);
+            };
+            search.take(start, self.ends(), &mut budget.0)?;
+        }
+        Ok(false)
     }
     /// The offsets near `lo`, if the rule can gain by them. Slower rules have
     /// at most three periods between the bounds of the zone, which cost less
@@ -472,7 +542,17 @@ impl<S: Instants> Plan<S> {
             0
         };
         let mut used = if plain { index } else { 0 };
-        while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
+        if lo >= stop {
+            return Ok(());
+        }
+        loop {
+            let upper = out.cutoff(cap, stop);
+            if used >= limit || steps.at(index) >= upper {
+                if self.settle(upper, budget, out)? && upper < stop {
+                    continue;
+                }
+                break;
+            }
             budget.charge()?;
             effort::spend();
             let t = steps.at(index);
@@ -559,6 +639,11 @@ trait Nearby {
     /// As [`Neighborhood::offsets`] at `t`, or `None` to use the whole zone.
     /// `t` is at least the start of the window.
     fn offsets(&self, t: i64) -> Option<(i64, i64)>;
+    /// The first instant after a change from which on [`Self::offsets`] knows
+    /// one offset again, if it does.
+    fn settled(&self) -> Option<i64> {
+        None
+    }
 }
 impl Nearby for () {
     fn offsets(&self, _: i64) -> Option<(i64, i64)> {
@@ -577,6 +662,12 @@ struct Near {
 impl Nearby for Near {
     fn offsets(&self, t: i64) -> Option<(i64, i64)> {
         (t <= self.lo + Neighborhood::REACH).then(|| self.offsets.offsets(t))
+    }
+    fn settled(&self) -> Option<i64> {
+        match self.offsets {
+            Neighborhood::Stable(_) => None,
+            Neighborhood::Change(shift) => Some(shift.at + (shift.after - shift.before).abs() + 1),
+        }
     }
 }
 
@@ -844,7 +935,7 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
             return Ok(false);
         };
         reached.reached(at.index, at.used, period.start, out);
-        if self.ended(period.start, at.used, out.cutoff(self.cap, self.stop)) {
+        if self.open(period.start, at.used, budget, out)?.is_none() {
             return Ok(false);
         }
         budget.charge()?;
@@ -880,10 +971,9 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         budget: &mut Budget,
         out: &mut Retained<S>,
     ) -> Result<bool, Error> {
-        let upper = out.cutoff(self.cap, self.stop);
-        if self.ended(label, *used, upper) {
+        let Some(upper) = self.open(label, *used, budget, out)? else {
             return Ok(false);
-        }
+        };
         if !first {
             budget.charge()?;
         }
@@ -891,6 +981,54 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
             *used += 1;
         }
         Ok(true)
+    }
+    /// The bound for the instants of `label` that matter, or `None` if neither
+    /// it nor a later label can change the result.
+    #[inline(always)]
+    fn open(
+        &self,
+        label: i64,
+        used: i64,
+        budget: &mut Budget,
+        out: &mut Retained<S>,
+    ) -> Result<Option<i64>, Error> {
+        if let Retained::Spans(_) = out {
+            return self.open_spans(label, used, budget, out);
+        }
+        let upper = out.cutoff(self.cap, self.stop);
+        Ok((!self.ended(label, used, upper)).then_some(upper))
+    }
+    /// The same in a search for spans, which can need further starts once those
+    /// before the cutoff are settled. So the whole window matters.
+    #[inline(never)]
+    fn open_spans(
+        &self,
+        label: i64,
+        used: i64,
+        budget: &mut Budget,
+        out: &mut Retained<S>,
+    ) -> Result<Option<i64>, Error> {
+        loop {
+            let upper = out.cutoff(self.cap, self.stop);
+            if !self.ended(label, used, upper) && label < self.past(upper) {
+                return Ok(Some(self.stop));
+            }
+            if !self.plan.settle(upper, budget, out)? || upper >= self.stop {
+                return Ok(None);
+            }
+        }
+    }
+    /// No label from this one on has an instant before `upper`. After a change
+    /// to a lesser offset that can be nearer than [`Self::ahead`] says, and a
+    /// search with a later cutoff would use it.
+    fn past(&self, upper: i64) -> i64 {
+        match self.near.settled() {
+            Some(t) if upper <= t => match self.near.offsets(t) {
+                Some((_, max)) => t + max,
+                None => i64::MAX,
+            },
+            _ => i64::MAX,
+        }
     }
     /// Whether no label from `label` on can change the result, given the COUNT
     /// used and the cutoff.
@@ -914,7 +1052,16 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         };
         let zone = self.plan.zone.as_ref();
         effort::label();
-        let candidate = super::zone::relevant_hits(zone, self.plan.policy, label, from..upper)?;
+        let found = super::zone::relevant_hits(zone, self.plan.policy, label, from..upper);
+        let candidate = match (found, &mut *out, zone) {
+            (Ok(candidate), ..) => candidate,
+            // It counts only if the search needs a start that is no earlier.
+            (Err(error), Retained::Spans(search), Some(zone)) => {
+                search.reject(zone.mapping(label)?, error);
+                return Ok(false);
+            }
+            (Err(error), ..) => return Err(error),
+        };
         let [first, second] = candidate.hits;
         self.offer(first, out);
         self.offer(second, out);
@@ -994,8 +1141,11 @@ pub(super) mod effort {
     /// One label resolved. The first after a step belongs to that step.
     #[cfg(not(test))]
     pub fn label() {}
+    /// One end computed or date read, which no label belongs to.
+    #[cfg(not(test))]
+    pub fn end() {}
     #[cfg(test)]
-    pub use counted::{label, measure, spend};
+    pub use counted::{end, label, measure, spend};
     #[cfg(test)]
     mod counted {
         extern crate std;
@@ -1007,6 +1157,9 @@ pub(super) mod effort {
         pub fn spend() {
             SPENT.with(|n| n.set(n.get() + 1));
             FIRST.with(|first| first.set(true));
+        }
+        pub fn end() {
+            SPENT.with(|n| n.set(n.get() + 1));
         }
         pub fn label() {
             if !FIRST.with(|first| first.replace(false)) {

@@ -30,6 +30,8 @@ types = [    "Schedule",
     "Handle",
     "Batch",
     "Rows",
+    "Spans",
+    "Occurrence",
 ]
 
 [exempt]
@@ -81,6 +83,11 @@ types = [    "Schedule",
 "Length::from_str" = "checks no limit, which lasting and Schedule::parse do"
 "Length::days" = "accessor of a stored number"
 "Length::seconds" = "accessor of a stored number"
+"Spans::items" = "accessor of a value that was already checked"
+"Spans::more" = "accessor of a value that was already checked"
+"Occurrence::key" = "accessor of a value that was already checked"
+"Occurrence::start" = "accessor of a value that was already checked"
+"Occurrence::end" = "accessor of a value that was already checked"
 "Spec::calendars" = "accessor of a value that was already checked"
 "Spec::intervals" = "accessor of a value that was already checked"
 "Spec::exclusions" = "accessor of a value that was already checked"
@@ -386,6 +393,20 @@ points = ["Plan::end_of", "CronPlan::end_of", "SpecPlan::end_of"]
 at = "tests/limits.rs::an_end_at_the_last_second"
 past = "tests/limits.rs::an_end_at_the_last_second"
 
+[[limit.entry]]
+points = [
+    "Plan::overlapping",
+    "Plan::resume_overlapping",
+    "CronPlan::overlapping",
+    "CronPlan::resume_overlapping",
+    "SpecPlan::overlapping",
+    "SpecPlan::resume_overlapping",
+    "RecurrenceSet::overlapping",
+    "RecurrenceSet::resume_overlapping",
+]
+at = "tests/limits.rs::an_item_that_ends_at_the_last_second"
+past = "tests/limits.rs::an_item_that_ends_at_the_last_second"
+
 [[limit]]
 id = "page-size-cap"
 doc = "docs/engine.md"
@@ -396,20 +417,29 @@ constant = [
     "src/recurrence/cron/mod.rs::items > 65536",
     "src/recurrence/temporal/mod.rs::items > 65536",
     "src/recurrence/set.rs::items > 65536",
+    "src/recurrence/spans.rs::items > 65536",
 ]
 
 [[limit.entry]]
 points = [
     "Plan::between",
     "Plan::resume",
+    "Plan::overlapping",
+    "Plan::resume_overlapping",
     "Plan::first_page",
     "Plan::next_page",
     "CronPlan::between",
     "CronPlan::resume",
+    "CronPlan::overlapping",
+    "CronPlan::resume_overlapping",
     "SpecPlan::between",
     "SpecPlan::resume",
+    "SpecPlan::overlapping",
+    "SpecPlan::resume_overlapping",
     "RecurrenceSet::between",
     "RecurrenceSet::resume",
+    "RecurrenceSet::overlapping",
+    "RecurrenceSet::resume_overlapping",
 ]
 at = "tests/limits.rs::page_size_cap"
 past = "tests/limits.rs::page_size_cap"
@@ -425,20 +455,29 @@ doc = "docs/engine.md"
 phrase = "require a positive cap"
 constant = [
     "src/recurrence/query.rs::l.items == 0",
+    "src/recurrence/spans.rs::limits.items == 0",
 ]
 
 [[limit.entry]]
 points = [
     "Plan::between",
     "Plan::resume",
+    "Plan::overlapping",
+    "Plan::resume_overlapping",
     "Plan::first_page",
     "Plan::next_page",
     "CronPlan::between",
     "CronPlan::resume",
+    "CronPlan::overlapping",
+    "CronPlan::resume_overlapping",
     "SpecPlan::between",
     "SpecPlan::resume",
+    "SpecPlan::overlapping",
+    "SpecPlan::resume_overlapping",
     "RecurrenceSet::between",
     "RecurrenceSet::resume",
+    "RecurrenceSet::overlapping",
+    "RecurrenceSet::resume_overlapping",
 ]
 at = "tests/limits.rs::page_size_floor"
 past = "tests/limits.rs::page_size_floor"
@@ -491,6 +530,8 @@ points = [
     "Plan::end_of",
     "Plan::between",
     "Plan::resume",
+    "Plan::overlapping",
+    "Plan::resume_overlapping",
     "Plan::next_at_or_after",
     "Plan::first_page",
     "Plan::next_page",
@@ -517,6 +558,8 @@ points = [
     "CronPlan::end_of",
     "CronPlan::between",
     "CronPlan::resume",
+    "CronPlan::overlapping",
+    "CronPlan::resume_overlapping",
 ]
 at = "tests/limits.rs::work_budget_cron_plans"
 past = "tests/limits.rs::work_budget_cron_plans"
@@ -533,6 +576,8 @@ points = [
     "SpecPlan::end_of",
     "SpecPlan::between",
     "SpecPlan::resume",
+    "SpecPlan::overlapping",
+    "SpecPlan::resume_overlapping",
 ]
 at = "tests/limits.rs::work_budget_temporal_plans"
 past = "tests/limits.rs::work_budget_temporal_plans"
@@ -548,6 +593,8 @@ points = [
     "RecurrenceSet::matches",
     "RecurrenceSet::between",
     "RecurrenceSet::resume",
+    "RecurrenceSet::overlapping",
+    "RecurrenceSet::resume_overlapping",
 ]
 at = "tests/limits.rs::work_budget_sets"
 past = "tests/limits.rs::work_budget_sets"

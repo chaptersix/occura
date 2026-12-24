@@ -4,7 +4,11 @@
 //! compared by instant, as RDATE and EXDATE are within one fragment.
 use super::cron::CronPlan;
 use super::temporal::SpecPlan;
-use super::{Error, Instant, Limits, Next, Page, Plan, Reason};
+use super::{
+    calendar::END,
+    spans::{self, Items, Overlap, View},
+    Error, Instant, IntoQueryTime, Limits, Next, Page, Plan, QueryTime, Reason, Spans,
+};
 use alloc::{boxed::Box, vec::Vec};
 use core::ops::Range;
 
@@ -15,6 +19,40 @@ pub trait Occurrences {
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error>;
     /// Least occurrence inside a half-open window. Empty windows have no hit.
     fn first_in(&self, window: Range<Instant>, work: usize) -> Result<Option<Instant>, Error>;
+    /// The first occurrence that overlaps `window` and starts after `after`,
+    /// as its start and its end. The end is `None` if it is later than the
+    /// last supported instant. This is how a [`RecurrenceSet`] searches its
+    /// members. An empty window overlaps nothing.
+    ///
+    /// Without an implementation of its own, every occurrence has length zero.
+    /// This one passes [`first_in`](Self::first_in) a window that can end one
+    /// second after the last supported instant.
+    fn spans(
+        &self,
+        window: Range<QueryTime>,
+        after: Option<Instant>,
+        work: usize,
+    ) -> Result<Option<(Instant, Option<Instant>)>, Error> {
+        let Some(view) = View::new(window, after) else {
+            return Ok(None);
+        };
+        let starts = Instant(view.least(0))..Instant(view.stop());
+        Ok(self.first_in(starts, work)?.map(|t| (t, Some(t))))
+    }
+}
+
+/// Answer [`Occurrences::spans`] by the search of the type itself.
+macro_rules! own_spans {
+    () => {
+        fn spans(
+            &self,
+            window: Range<QueryTime>,
+            after: Option<Instant>,
+            work: usize,
+        ) -> Result<Option<(Instant, Option<Instant>)>, Error> {
+            spans::first(self, window, after, work)
+        }
+    };
 }
 
 impl Occurrences for Plan {
@@ -27,6 +65,7 @@ impl Occurrences for Plan {
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         Plan::matches(self, t, work)
     }
+    own_spans!();
 }
 
 impl Occurrences for CronPlan {
@@ -39,6 +78,7 @@ impl Occurrences for CronPlan {
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         CronPlan::matches(self, t, work)
     }
+    own_spans!();
 }
 
 impl Occurrences for SpecPlan {
@@ -51,6 +91,7 @@ impl Occurrences for SpecPlan {
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         SpecPlan::matches(self, t, work)
     }
+    own_spans!();
 }
 
 /// A member chosen at run time can stay behind a pointer.
@@ -63,6 +104,14 @@ impl<T: Occurrences + ?Sized> Occurrences for Box<T> {
     }
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         (**self).matches(t, work)
+    }
+    fn spans(
+        &self,
+        window: Range<QueryTime>,
+        after: Option<Instant>,
+        work: usize,
+    ) -> Result<Option<(Instant, Option<Instant>)>, Error> {
+        (**self).spans(window, after, work)
     }
 }
 
@@ -82,6 +131,14 @@ impl<T: Occurrences + ?Sized> Occurrences for alloc::sync::Arc<T> {
     }
     fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         (**self).matches(t, work)
+    }
+    fn spans(
+        &self,
+        window: Range<QueryTime>,
+        after: Option<Instant>,
+        work: usize,
+    ) -> Result<Option<(Instant, Option<Instant>)>, Error> {
+        (**self).spans(window, after, work)
     }
 }
 
@@ -187,6 +244,40 @@ impl Occurrences for RecurrenceSet {
         }
         Ok(included && !self.excluded(t, &mut work)?)
     }
+    own_spans!();
+}
+
+impl Overlap for RecurrenceSet {
+    /// Merge the members by start, each from its own lower bound. A start of
+    /// several members has the latest of their ends.
+    fn search(&self, view: View, want: usize, mut work: usize) -> Result<Items, Error> {
+        let mut items = Items::new(want);
+        let mut rest = Some(view);
+        while let Some(view) = rest {
+            let mut best: Option<(Instant, i64)> = None;
+            for member in &self.include {
+                Self::charge(&mut work)?;
+                let found = member.spans(view.window.clone(), view.after, work)?;
+                if let Some((start, end)) = found {
+                    let end = end.map_or(END, |t| t.0);
+                    best = Some(match best {
+                        Some((s, e)) if s == start => (s, e.max(end)),
+                        Some(least) if least.0 < start => least,
+                        _ => (start, end),
+                    });
+                }
+            }
+            let Some((start, end)) = best else { break };
+            if !self.excluded(start, &mut work)? {
+                items.push(start.0, end)?;
+                if items.missing() == 0 {
+                    break;
+                }
+            }
+            rest = View::new(view.window, Some(start));
+        }
+        Ok(items)
+    }
 }
 
 impl RecurrenceSet {
@@ -245,6 +336,39 @@ impl RecurrenceSet {
             remaining.start = Instant(t.0 + 1);
         }
         Ok(Page { items, more })
+    }
+    /// The first page of the occurrences that overlap a window, `start` up to
+    /// but not including `end`: every one that starts in it, whatever its
+    /// length, and every one in progress at `start`. An empty window overlaps
+    /// nothing. Occurrences of several
+    /// members at one start are one item with the latest of their ends.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a window that ends before it starts or a page of zero
+    /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
+    /// ends after year 9999. A local time that the policy rejects fails the
+    /// query from the earliest start that could overlap the window through the
+    /// last one that the page needs. Each
+    /// member query costs one unit of `work`.
+    pub fn overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, None, limits)
+    }
+    /// Continue strictly after `last`, the pair from [`Spans::more`], with the
+    /// same window. The pair can lie before the window, where an occurrence in
+    /// progress can start. It is `Invalid` at or after the end of the window, or
+    /// if its two values differ.
+    pub fn resume_overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, Some(last), limits)
     }
 }
 

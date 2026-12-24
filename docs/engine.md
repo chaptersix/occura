@@ -332,13 +332,17 @@ without a query cutoff.
 
 ## Occurrences that overlap a window
 
-**Specified, not implemented**, except that `end_of` gives the end of one
-occurrence from its start. All other queries are about starts.
-This section is the profile for a query that
-[issue 55](https://github.com/chaptersix/occura/issues/55) will add. Lengths and
-ends are defined in
-[Event ends and durations](rfc5545.md#event-ends-and-durations). Names and types
-of the API are not decided here.
+`overlapping` gives a page of the occurrences that overlap a window, and
+`resume_overlapping` the page after it. `Plan`, `CronPlan`, `SpecPlan` and
+`RecurrenceSet` have both. They return [`Spans`](../src/recurrence/spans.rs), and
+`Page` below stands for it. `end_of` gives the end of one occurrence from its
+start, and all other queries are about starts. A member of a set that does not
+override `Occurrences::spans` has only occurrences of length zero.
+[The tests](../tests/spans.rs) hold every example below. Lengths and ends are
+defined in [Event ends and durations](rfc5545.md#event-ends-and-durations). This
+section was the profile for
+[issue 55](https://github.com/chaptersix/occura/issues/55). The queries on a
+series are not implemented.
 
 ### Meaning
 
