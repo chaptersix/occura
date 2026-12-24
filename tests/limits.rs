@@ -55,6 +55,88 @@ fn fragment_bytes_parse_past() {
     );
 }
 
+/// The greatest length: the distance from the first supported second to the
+/// last, 3,652,058 days and 86,399 seconds.
+const LONGEST: u64 = AXIS - 1;
+
+#[test]
+fn longest_duration_in_a_fragment() {
+    assert_eq!(LONGEST, 315_537_897_599);
+    let parse = |start: &str, value: &str| {
+        Schedule::parse(&format!("DTSTART{start}\nDURATION:{value}")).map(|_| ())
+    };
+    let timed = ":00010101T000000Z";
+    for (at, past) in [
+        ("PT315537897599S", "PT315537897600S"),
+        ("P3652058DT86399S", "P3652058DT86400S"),
+        ("P3652058DT23H59M59S", "P3652059D"),
+        // Beyond 64 bits.
+        ("P521722W", "P99999999999999999999999999W"),
+        ("PT87649415H", "PT18446744073709551616H"),
+    ] {
+        assert_eq!(parse(timed, at), Ok(()), "{at}");
+        assert_eq!(parse(timed, past), Err(Error::OutOfRange), "{past}");
+    }
+    let date = ";VALUE=DATE:00010101";
+    assert_eq!(parse(date, "P3652058D"), Ok(()));
+    assert_eq!(parse(date, "P3652059D"), Err(Error::OutOfRange));
+}
+
+/// A plan of each format, each with a start at 1970-01-01T00:00:00Z.
+macro_rules! each_plan {
+    (|$plan:ident| $check:block) => {{
+        let $plan = schedule("DTSTART:19700101T000000Z").compile().unwrap();
+        $check
+        let cron = Cron::parse(Dialect::Posix2017, "0 0 * * *").unwrap();
+        let $plan = cron.compile().unwrap();
+        $check
+        let spec = Spec::new().interval(Interval::new(86_400, 0).unwrap());
+        let $plan = spec.unwrap().compile().unwrap();
+        $check
+    }};
+}
+
+#[test]
+fn longest_attached_length() {
+    each_plan!(|plan| {
+        for at in [Length::exact(LONGEST), Length::nominal(3_652_058, 86_399)] {
+            assert!(plan.clone().lasting(at).is_ok());
+        }
+        for past in [
+            Length::exact(LONGEST + 1),
+            Length::nominal(3_652_058, 86_400),
+            Length::nominal(3_652_059, 0),
+            Length::nominal(u64::MAX, u64::MAX),
+        ] {
+            let refused = plan.clone().lasting(past).map(|_| ());
+            assert_eq!(refused, Err(Error::OutOfRange), "{past:?}");
+        }
+    });
+}
+
+#[test]
+fn shortest_attached_length() {
+    let start = t("19700101T000000Z");
+    each_plan!(|plan| {
+        let shortest = plan.clone().lasting(Length::exact(1)).unwrap();
+        assert_eq!(shortest.end_of(start, 100), Ok(Some(plus(start, 1))));
+        let refused = plan.lasting(Length::nominal(0, 0)).map(|_| ());
+        assert_eq!(refused, Err(Error::Invalid(Reason::ZeroLength)));
+    });
+}
+
+#[test]
+fn an_end_at_the_last_second() {
+    let start = t("19700101T000000Z");
+    let last = LAST as u64;
+    each_plan!(|plan| {
+        let at = plan.clone().lasting(Length::exact(last)).unwrap();
+        assert_eq!(at.end_of(start, 100), Ok(Some(t("99991231T235959Z"))));
+        let past = plan.lasting(Length::exact(last + 1)).unwrap();
+        assert_eq!(past.end_of(start, 100), Err(Error::OutOfRange));
+    });
+}
+
 /// `from_local` with a source of exactly `len` bytes, using COUNT digits.
 fn local_of(len: usize) -> Result<Schedule, Error> {
     let start = LocalDateTime::new(2025, 1, 1, 0, 0, 0).unwrap();
@@ -399,6 +481,8 @@ fn work_budget_rule_plans() {
     needs(1, |w| plan.next(start, w));
     needs(1, |w| plan.next_at_or_after(start, w));
     needs(1, |w| plan.matches(start, w));
+    // The start and then its end.
+    needs(2, |w| plan.end_of(start, w));
     needs(6, |w| plan.between(window.clone(), limits(5, w)));
     needs(6, |w| plan.resume(window.clone(), start, limits(5, w)));
     needs(6, |w| plan.first_page(window.clone(), limits(5, w)));
@@ -430,6 +514,8 @@ fn work_budget_cron_plans() {
     // The day before the cursor and its clock fields.
     needs(2, |w| plan.previous(start, w));
     needs(2, |w| plan.matches(start, w));
+    // The start and then its end.
+    needs(3, |w| plan.end_of(start, w));
     needs(12, |w| plan.between(window.clone(), limits(5, w)));
     needs(12, |w| plan.resume(window.clone(), start, limits(5, w)));
     needs(2, |w| {
@@ -446,6 +532,8 @@ fn work_budget_temporal_plans() {
     let plan = spec.compile().unwrap();
     needs(1, |w| plan.next(start, w));
     needs(1, |w| plan.matches(start, w));
+    // The start and then its end.
+    needs(2, |w| plan.end_of(start, w));
     needs(1, |w| plan.between(window.clone(), limits(5, w)));
     needs(1, |w| plan.resume(window.clone(), start, limits(5, w)));
 
@@ -459,6 +547,7 @@ fn work_budget_temporal_plans() {
     let plan = spec.compile().unwrap();
     needs(3, |w| plan.next(start, w));
     needs(3, |w| plan.matches(start, w));
+    needs(4, |w| plan.end_of(start, w));
     // A spec page of five asks each calendar for six labels, and that page
     // searches for a seventh: 1 + 7 x 2.
     needs(15, |w| plan.between(window.clone(), limits(5, w)));

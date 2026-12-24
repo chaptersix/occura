@@ -19,8 +19,10 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   match on. The displayed text can change. An unknown property name is
   Unsupported, whatever its value.
 * Empty input denotes the empty set. Otherwise require exactly one DTSTART,
-  at most one RRULE and any number of RDATE and EXDATE lists. A standalone
-  DTSTART is a single occurrence. All dates share a time basis.
+  at most one RRULE, at most one of
+  [DTEND and DURATION](rfc5545.md#reading-dtend-and-duration), and any number
+  of RDATE and EXDATE lists. A standalone DTSTART is a single occurrence. All
+  dates share a time basis.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   The TZID can be quoted. The quotes are not part of the name.
@@ -106,12 +108,12 @@ transition of a zone meets its rule for later years.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
-Send and Sync. The crate does no reference counting of its own: wrap a plan
-in Arc, or whatever the target offers, to share it. Compilation copies the
-schedule and takes the zone. Clone a zone to compile several plans with it.
-That copies the whole table of a `Zone::new` zone, 16 bytes per transition,
-into each plan. Zones from `as_zone()` share the loaded data and clone
-without allocating.
+Send and Sync. Wrap a plan in Arc to share it, also between recurrence sets.
+Compilation copies the schedule and takes the zone. Clone a zone to compile
+several plans with it. The clones share the loaded data or the table of
+`Zone::new` and do not allocate. A target without atomic pointers, such as
+thumbv6m, has no Arc. There each clone of a `Zone::new` zone copies the table,
+16 bytes per transition.
 
 PRE_TRANSITION follows the pre-transition offset. LITERAL_CLOCK skips
 missing times and emits both branches of overlaps. A custom Policy controls
@@ -274,7 +276,8 @@ One unit is one of these steps:
 * read one explicit date from the compiled set,
 * evaluate one period of the rule and resolve the first label in it,
 * resolve one further label in that period,
-* test one step of a rule in elapsed time.
+* test one step of a rule in elapsed time,
+* compute the end of an occurrence.
 
 Evaluating a period covers its BY parts on at most 366 dates. Resolving a
 label covers its lookup in the zone. A period that turns out to be empty still
@@ -329,7 +332,8 @@ without a query cutoff.
 
 ## Occurrences that overlap a window
 
-**Specified, not implemented.** The engine answers queries about starts only.
+**Specified, not implemented**, except that `end_of` gives the end of one
+occurrence from its start. All other queries are about starts.
 This section is the profile for a query that
 [issue 55](https://github.com/chaptersix/occura/issues/55) will add. Lengths and
 ends are defined in

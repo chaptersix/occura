@@ -13,6 +13,7 @@ source = [
   "src/recurrence/calendar",
   "src/recurrence/calendar.rs",
   "src/recurrence/context.rs",
+  "src/recurrence/length.rs",
   "src/recurrence/mod.rs",
   "src/recurrence/preview.rs",
   "src/recurrence/query_set.rs",
@@ -43,8 +44,8 @@ source = [
   "src/recurrence/work_tests.rs",
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
-model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs"]
-tests = ["reference", "properties", "cursor", "durations"]
+model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs", "design/series_reference.rs"]
+tests = ["reference", "properties", "cursor", "durations", "series"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
 fuzz = ["parse", "model", "cursor"]
