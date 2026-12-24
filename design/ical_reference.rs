@@ -14,12 +14,10 @@
 //! of a master is written again here, because that model reads neither periods, nor
 //! UTC dates on a zoned start, nor the reason of a fault.
 //!
-//! Three answers are not results:
+//! Two answers are not whole results:
 //!
-//! * `Fault::Open`: the profile can be read in two ways for this input. A comparison
-//!   must skip such a case and count it.
-//! * `Fault::Elsewhere`: the input has a fault that only the profile of RRULE
-//!   decides, and the sections read here do not name its class.
+//! * `Fault::Open`: one value has two faults and the profile does not say which is
+//!   reported. A comparison must skip such a case and count it.
 //! * A reason of `None`: the profile gives the class of the error alone.
 
 #[allow(dead_code)]
@@ -57,7 +55,6 @@ pub enum Fault {
     RepeatedTime,
     OutOfRange,
     Open(&'static str),
-    Elsewhere(&'static str),
 }
 use Fault::*;
 
@@ -125,13 +122,9 @@ impl Line {
         self.is_utf8() && !self.split().0.is_empty() && self.delimited()
     }
 
-    fn bracket(&self) -> bool {
-        matches!(self.name().as_str(), "BEGIN" | "END")
-    }
-
-    /// "A line that is not UTF-8 is never structure."
+    /// "if it is well formed and its name is BEGIN or END".
     fn structure(&self) -> bool {
-        self.bracket() && self.is_utf8() && self.delimited()
+        self.well_formed() && matches!(self.name().as_str(), "BEGIN" | "END")
     }
 }
 
@@ -340,10 +333,6 @@ fn nest(lines: &[Line]) -> (Vec<Node>, Option<(usize, Error)>) {
             continue;
         };
         if !line.structure() {
-            if line.bracket() && line.is_utf8() && is_read(&nodes, inner) {
-                let why = "a BEGIN or END without `:` in a component that is read";
-                return (nodes, failed(Open(why)));
-            }
             nodes[inner].direct.push(place);
             continue;
         }
@@ -364,10 +353,6 @@ fn nest(lines: &[Line]) -> (Vec<Node>, Option<(usize, Error)>) {
         let inside_whole = kind(&nodes[inner].name).is_some() && whole.contains(&name.as_str());
         if name == "VCALENDAR" || inside_whole && is_read(&nodes, inner) {
             return (nodes, failed(STRUCTURE));
-        }
-        if inside_whole {
-            let why = "an event directly in an event, both in a skipped component";
-            return (nodes, failed(Open(why)));
         }
         if open.len() == MOST_OPEN {
             return (nodes, failed(InputLimit));
@@ -454,11 +439,7 @@ impl Property {
     /// Faults 1 and 2 of "Faults of one line", without the control character.
     fn unreadable(&self) -> Result<(), Fault> {
         if !self.counted {
-            // Whether a BEGIN that is not UTF-8 counts as a property is not said.
-            return Err(match self.line.bracket() {
-                true => Open("a BEGIN or END that is not UTF-8, beyond 4,096 properties"),
-                false => InputLimit,
-            });
+            return Err(InputLimit);
         }
         match self.line.well_formed() {
             true => Ok(()),
@@ -515,8 +496,9 @@ pub struct Component {
     properties: Vec<Property>,
     /// The lines in it that are not UTF-8 and stand in a skipped component.
     undecodable: Vec<usize>,
-    /// Every content line between its BEGIN and its END.
-    pub inside: Vec<Line>,
+    /// Its content lines from BEGIN to END, for the caller. None if one of them is
+    /// not UTF-8. (Choice 43)
+    pub lines: Option<Vec<Line>>,
 }
 
 /// "a list of rows": every component with one key.
@@ -643,9 +625,10 @@ pub fn read_stream(stream: &[u8]) -> Result<Vec<Row>, Error> {
             line: begin,
             components: Vec::new(),
         });
-        let inside = &lines[node.begin + 1..node.end.min(lines.len())];
+        // A component without its END is in no list that is given.
+        let whole = &lines[node.begin..lines.len().min(node.end.saturating_add(1))];
         let own: BTreeSet<usize> = node.direct.iter().map(|&p| lines[p].number).collect();
-        let undecodable = inside
+        let undecodable = whole
             .iter()
             .filter(|line| !line.is_utf8() && !own.contains(&line.number));
         row.components.push(Component {
@@ -653,7 +636,7 @@ pub fn read_stream(stream: &[u8]) -> Result<Vec<Row>, Error> {
             line: begin,
             properties,
             undecodable: undecodable.map(|line| line.number).collect(),
-            inside: inside.to_vec(),
+            lines: whole.iter().all(Line::is_utf8).then(|| whole.to_vec()),
         });
         // The METHOD of the object can stand after the component.
         let method = nodes[parent].direct.iter().map(|&place| &lines[place]);
@@ -759,7 +742,7 @@ fn any_of(faults: Vec<Fault>, why: &'static str) -> Result<(), Fault> {
         [first, rest @ ..] if rest.iter().all(|fault| class(fault) == class(first)) => {
             Err(class(first))
         }
-        _ => Err(Elsewhere(why)),
+        _ => Err(Open(why)),
     }
 }
 
@@ -833,129 +816,110 @@ struct Fragment {
     exclusions: Vec<When>,
 }
 
-/// The value of an RRULE, checked in part. The UNTIL is not compared with the start.
-fn rule(value: &str, date: bool) -> Result<(Rule, Option<usize>, Option<When>), Fault> {
-    let mut rule = Rule::new(Frequency::Yearly);
-    let (mut count, mut until) = (None, None);
-    let mut faults = Vec::new();
+/// An RRULE after steps 1 to 4 of "The faults of a rule".
+struct Recur {
+    rule: Rule,
+    count: Option<usize>,
+    until: Option<When>,
+    /// BYSETPOS beside clock parts alone, which a DATE start ignores.
+    alone: bool,
+}
+
+/// `[plus / minus] 1*ndigit`: a fault of its form, and then of its value.
+fn number(
+    text: &str,
+    signed: bool,
+    digits: usize,
+    range: std::ops::RangeInclusive<i64>,
+    names: (&'static str, &'static str),
+) -> Result<i64, Fault> {
+    let bare = match signed {
+        true => text.strip_prefix(['+', '-']).unwrap_or(text),
+        false => text,
+    };
+    if matches!(text, "+" | "-") && names.0 == "SelectorSyntax" {
+        // "A sign without a digit [...] is the second one".
+        return Err(Invalid(Some(names.1)));
+    }
+    let formed = (1..=digits).contains(&bare.len()) && bare.bytes().all(|d| d.is_ascii_digit());
+    if !formed {
+        return Err(Invalid(Some(names.0)));
+    }
+    // A COUNT can have any number of zeros in front.
+    let size = bare.trim_start_matches('0');
+    let size = match size.len() {
+        0 => 0,
+        1..=18 => size.parse().unwrap(),
+        _ => i64::MAX,
+    };
+    match range.contains(&size) {
+        true if text.starts_with('-') => Ok(-size),
+        true => Ok(size),
+        false => Err(Invalid(Some(names.1))),
+    }
+}
+
+/// Steps 1 to 4 of "The faults of a rule".
+fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
+    if !value.is_ascii() {
+        return Err(Invalid(Some("NonAsciiRule")));
+    }
+    let mut out = Recur {
+        rule: Rule::new(Frequency::Yearly),
+        count: None,
+        until: None,
+        alone: false,
+    };
     let mut seen = BTreeSet::new();
-    let days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-    /// `1*DIGIT` from `low` to `high`, after a sign if one is allowed.
-    fn number(text: &str, low: i64, high: i64, signed: bool) -> Option<i64> {
-        let digits = match signed {
-            true => text.strip_prefix(['+', '-']).unwrap_or(text),
-            false => text,
-        };
-        if digits.is_empty() || !digits.bytes().all(|d| d.is_ascii_digit()) {
-            return None;
-        }
-        let cap = |n: i64, d: u8| (n * 10 + i64::from(d - b'0')).min(i64::MAX / 100);
-        let size = digits.bytes().fold(0, cap);
-        let sign = if text.starts_with('-') { -1 } else { 1 };
-        (low..=high).contains(&size).then_some(sign * size)
-    }
-    fn list(text: &str, low: i64, high: i64, signed: bool) -> Option<Vec<i64>> {
-        let items = text.split(',').map(|item| number(item, low, high, signed));
-        items.collect()
-    }
-    let narrow = |list: Vec<i64>| list.into_iter().map(|n| n as u32).collect::<Vec<_>>();
-    let whole = |list: Vec<i64>| list.into_iter().map(|n| n as i32).collect::<Vec<_>>();
-    for part in value.split(';') {
-        let Some((name, value)) = part.split_once('=') else {
-            faults.push(Invalid(None));
+    for text in value.split(';') {
+        let Err(faults) = part(text, date, &mut seen, &mut out) else {
             continue;
         };
-        let (name, value) = (name.to_ascii_uppercase(), value.to_ascii_uppercase());
-        let value = value.as_str();
-        let good = match name.as_str() {
-            "FREQ" => {
-                let all = [
-                    ("SECONDLY", Frequency::Secondly),
-                    ("MINUTELY", Frequency::Minutely),
-                    ("HOURLY", Frequency::Hourly),
-                    ("DAILY", Frequency::Daily),
-                    ("WEEKLY", Frequency::Weekly),
-                    ("MONTHLY", Frequency::Monthly),
-                    ("YEARLY", Frequency::Yearly),
-                ];
-                let found = all.iter().find(|(name, _)| *name == value);
-                found.map(|(_, freq)| {
-                    rule.freq = *freq;
-                })
+        let blank = value.contains([' ', '\t']);
+        return Err(match faults[..] {
+            _ if blank && faults.iter().all(|fault| matches!(fault, Invalid(_))) => {
+                Invalid(Some("RuleWhitespace"))
             }
-            "COUNT" => number(value, 1, 2_147_483_647, false).map(|n| count = Some(n as usize)),
-            "INTERVAL" => number(value, 1, 2_147_483_647, false).map(|n| rule.interval = n as u32),
-            "UNTIL" => match when(value, None, value.len() == 8) {
-                Ok(bound) => {
-                    until = Some(bound);
-                    Some(())
-                }
-                Err(Invalid(_)) => None,
-                Err(fault) => {
-                    faults.push(fault);
-                    Some(())
-                }
-            },
-            "WKST" => {
-                let found = days.iter().position(|day| *day == value);
-                found.map(|day| rule.wkst = day as u32)
-            }
-            "BYDAY" => {
-                let item = |item: &str| {
-                    let split = item.len().checked_sub(2)?;
-                    let (ordinal, day) = item.split_at_checked(split)?;
-                    let day = days.iter().position(|name| *name == day)?;
-                    let ordinal = match ordinal {
-                        "" => 0,
-                        ordinal => number(ordinal, 1, 53, true)?,
-                    };
-                    Some((ordinal as i32, day as u32))
-                };
-                let all: Option<Vec<_>> = value.split(',').map(item).collect();
-                all.map(|all| rule.weekdays = all)
-            }
-            "BYMONTH" => list(value, 1, 12, false).map(|all| rule.months = narrow(all)),
-            "BYMONTHDAY" => list(value, 1, 31, true).map(|all| rule.month_days = whole(all)),
-            "BYYEARDAY" => list(value, 1, 366, true).map(|all| rule.year_days = whole(all)),
-            "BYWEEKNO" => list(value, 1, 53, true).map(|all| rule.weeks = whole(all)),
-            "BYHOUR" => list(value, 0, 23, false).map(|all| rule.hours = narrow(all)),
-            "BYMINUTE" => list(value, 0, 59, false).map(|all| rule.minutes = narrow(all)),
-            "BYSECOND" => list(value, 0, 60, false).map(|all| rule.seconds = narrow(all)),
-            "BYSETPOS" => list(value, 1, 366, true).map(|all| rule.positions = whole(all)),
-            _ => {
-                faults.push(Elsewhere("an unknown part of RRULE"));
-                Some(())
-            }
-        };
-        if good.is_none() || !seen.insert(name) {
-            faults.push(Invalid(None));
-        }
+            [first, ref rest @ ..] if rest.iter().all(|fault| *fault == first) => first,
+            _ => Open("one part of a rule has two faults"),
+        });
     }
-    let has = |name: &str| seen.contains(name);
-    if !has("FREQ") || has("COUNT") && has("UNTIL") {
-        faults.push(Invalid(None));
-    }
+
     use Frequency::*;
-    let clocks = ["BYHOUR", "BYMINUTE", "BYSECOND", "BYSETPOS"];
-    let selectors: Vec<&String> = seen.iter().filter(|n| n.starts_with("BY")).collect();
-    let beside = |n: &&String| *n != "BYSETPOS" && !(date && clocks.contains(&n.as_str()));
+    let rule = &mut out.rule;
+    let has = |name: &str| seen.contains(name);
     let ordinal = rule.weekdays.iter().any(|day| day.0 != 0);
-    let refused = date && matches!(rule.freq, Secondly | Minutely | Hourly)
-        || has("BYWEEKNO") && rule.freq != Yearly
-        || has("BYMONTHDAY") && rule.freq == Weekly
-        || has("BYYEARDAY") && matches!(rule.freq, Daily | Weekly | Monthly)
-        || ordinal && (!matches!(rule.freq, Monthly | Yearly) || has("BYWEEKNO"))
-        || has("BYSETPOS") && !selectors.iter().any(beside);
-    if refused {
-        faults.push(Elsewhere("a combination of parts that RRULE cannot have"));
+    let clocks = ["BYHOUR", "BYMINUTE", "BYSECOND"];
+    let others = seen
+        .iter()
+        .filter(|n| n.starts_with("BY") && *n != "BYSETPOS");
+    let others: Vec<&str> = others.map(String::as_str).collect();
+    let refused = [
+        (!has("FREQ"), "MissingFrequency"),
+        (has("COUNT") && has("UNTIL"), "CountWithUntil"),
+        (has("BYMONTHDAY") && rule.freq == Weekly, "WeeklyMonthDay"),
+        (
+            ordinal && (!matches!(rule.freq, Monthly | Yearly) || has("BYWEEKNO")),
+            "OrdinalWeekday",
+        ),
+        (
+            has("BYWEEKNO") && rule.freq != Yearly,
+            "WeekNumberFrequency",
+        ),
+        (
+            has("BYYEARDAY") && matches!(rule.freq, Daily | Weekly | Monthly),
+            "YearDayFrequency",
+        ),
+        (has("BYSETPOS") && others.is_empty(), "PositionAlone"),
+    ];
+    if let Some((_, reason)) = refused.iter().find(|(refused, _)| *refused) {
+        return Err(Invalid(Some(reason)));
     }
     if date {
         // "For DATE, validate clock selectors and ignore them".
         (rule.hours, rule.minutes, rule.seconds) = (vec![], vec![], vec![]);
-    } else if rule.seconds.contains(&60) {
-        faults.push(Unsupported(None));
+        out.alone = has("BYSETPOS") && others.iter().all(|name| clocks.contains(name));
     }
-    any_of(faults, "several faults in one RRULE")?;
     // More periods than the supported years have are as good as any number.
     let most = match rule.freq {
         Yearly => 10_000,
@@ -966,7 +930,138 @@ fn rule(value: &str, date: bool) -> Result<(Rule, Option<usize>, Option<When>), 
         Minutely | Secondly => u32::MAX,
     };
     rule.interval = rule.interval.min(most);
-    Ok((rule, count, until))
+    Ok(out)
+}
+
+/// Step 2: "its form, its name or value, and then whether it is a repetition". The
+/// profile orders the parts of a rule and not what stands in one part, so there can be
+/// several faults of which any can be the first.
+fn part(
+    text: &str,
+    date: bool,
+    seen: &mut BTreeSet<String>,
+    out: &mut Recur,
+) -> Result<(), Vec<Fault>> {
+    const SELECTOR: (&str, &str) = ("SelectorSyntax", "SelectorRange");
+    const ORDINAL: (&str, &str) = ("OrdinalSyntax", "OrdinalRange");
+    const CLOCK: (&str, &str) = ("ClockSyntax", "ClockRange");
+    const POSITIVE: (&str, &str) = ("PositiveInteger", "PositiveInteger");
+    let invalid = |reason: &'static str| vec![Invalid(Some(reason))];
+
+    let one = |fault| vec![fault];
+    let (name, value) = text.split_once('=').ok_or(invalid("RulePart"))?;
+    if name.is_empty() || value.is_empty() {
+        return Err(invalid("EmptyRulePart"));
+    }
+    let (name, value) = (name.to_ascii_uppercase(), value.to_ascii_uppercase());
+    let value = value.as_str();
+    let weekday = |name: &str| {
+        let days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+        let day = days.iter().position(|day| *day == name);
+        day.map(|day| day as u32).ok_or(invalid("Weekday"))
+    };
+    let clock = |item: &str, most: i64| match item {
+        "" => Err(invalid(CLOCK.1)),
+        "60" if most == 59 && name == "BYSECOND" => match date {
+            true => Ok(60),
+            false => Err(vec![Unsupported(Some("LeapSecond"))]),
+        },
+        item => number(item, false, 2, 0..=most, CLOCK)
+            .map(|n| n as u32)
+            .map_err(one),
+    };
+    let signed = |item: &str, digits: usize, most: i64, names| {
+        number(item, true, digits, 1..=most, names)
+            .map(|n| n as i32)
+            .map_err(one)
+    };
+    let rule = &mut out.rule;
+    match name.as_str() {
+        "FREQ" => {
+            rule.freq = match value {
+                "SECONDLY" => Frequency::Secondly,
+                "MINUTELY" => Frequency::Minutely,
+                "HOURLY" => Frequency::Hourly,
+                "DAILY" => Frequency::Daily,
+                "WEEKLY" => Frequency::Weekly,
+                "MONTHLY" => Frequency::Monthly,
+                "YEARLY" => Frequency::Yearly,
+                _ => return Err(invalid("Frequency")),
+            }
+        }
+        "COUNT" | "INTERVAL" => {
+            let n = number(value, false, usize::MAX, 1..=2_147_483_647, POSITIVE).map_err(one)?;
+            match name.as_str() {
+                "COUNT" => out.count = Some(n as usize),
+                _ => rule.interval = n as u32,
+            }
+        }
+        "UNTIL" => {
+            let day = value.len() == 8 && value.bytes().all(|d| d.is_ascii_digit());
+            out.until = Some(when(value, None, day).map_err(one)?);
+        }
+        "WKST" => {
+            rule.wkst = match value.len() {
+                2 => weekday(value)?,
+                _ => return Err(invalid("WeekStart")),
+            }
+        }
+        "BYDAY" => {
+            rule.weekdays = list(value, |item| {
+                let (ordinal, day) = item.split_at(item.len().saturating_sub(2));
+                let ordinal = match ordinal {
+                    "" => Ok(0),
+                    ordinal => signed(ordinal, 2, 53, SELECTOR),
+                };
+                match (ordinal, weekday(day)) {
+                    (Ok(ordinal), Ok(day)) => Ok((ordinal, day)),
+                    (ordinal, day) => Err([ordinal.err(), day.err()]
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .collect()),
+                }
+            })?
+        }
+        "BYMONTH" => {
+            let month = |item: &str| {
+                number(item, false, 2, 1..=12, SELECTOR)
+                    .map(|n| n as u32)
+                    .map_err(one)
+            };
+            rule.months = list(value, month)?
+        }
+        "BYMONTHDAY" => rule.month_days = list(value, |item| signed(item, 2, 31, SELECTOR))?,
+        "BYWEEKNO" => rule.weeks = list(value, |item| signed(item, 2, 53, SELECTOR))?,
+        "BYYEARDAY" => rule.year_days = list(value, |item| signed(item, 3, 366, ORDINAL))?,
+        "BYSETPOS" => rule.positions = list(value, |item| signed(item, 3, 366, ORDINAL))?,
+        "BYHOUR" => rule.hours = list(value, |item| clock(item, 23))?,
+        "BYMINUTE" => rule.minutes = list(value, |item| clock(item, 59))?,
+        "BYSECOND" => rule.seconds = list(value, |item| clock(item, 59))?,
+        _ => return Err(vec![Unsupported(Some("RulePart"))]),
+    }
+    match seen.insert(name) {
+        true => Ok(()),
+        false => Err(invalid("DuplicateRulePart")),
+    }
+}
+
+/// The items of a list, or every fault in them.
+fn list<T>(
+    value: &str,
+    item: impl Fn(&str) -> Result<T, Vec<Fault>>,
+) -> Result<Vec<T>, Vec<Fault>> {
+    let (mut good, mut faults) = (Vec::new(), Vec::new());
+    for text in value.split(',') {
+        match item(text) {
+            Ok(item) => good.push(item),
+            Err(more) => faults.extend(more),
+        }
+    }
+    match faults.is_empty() {
+        true => Ok(good),
+        false => Err(faults),
+    }
 }
 
 fn civil(label: i64) -> chrono::NaiveDateTime {
@@ -1031,7 +1126,10 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
                     _ => &mut dtend,
                 };
                 if slot.replace(when).is_some() {
-                    return Err(Invalid(None));
+                    return Err(Invalid(match name.as_str() {
+                        "DTSTART" => Some("DuplicateStart"),
+                        _ => None,
+                    }));
                 }
             }
             "DURATION" => {
@@ -1076,13 +1174,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
     let date = start
         .as_ref()
         .is_some_and(|s: &When| s.basis == Basis::Date);
-    if let (None, Some(text)) = (&start, rule_text) {
-        if rule(text, true).err() != rule(text, false).err() {
-            return Err(Elsewhere(
-                "an RRULE whose fault needs the DTSTART that is missing",
-            ));
-        }
-    }
+    // Without a DTSTART the start is no DATE.
     let rule = rule_text.map(|text| rule(text, date)).transpose()?;
     let start = start.ok_or(Invalid(Some("MissingStart")))?;
     if dtend.is_some() && length.is_some() {
@@ -1105,7 +1197,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
     {
         return Err(OutOfRange);
     }
-    let rule = rule.map(|parsed| bind(parsed, &start)).transpose()?;
+    let rule = rule.map(|recur| bind(recur, &start)).transpose()?;
     Ok(Fragment {
         lines,
         start,
@@ -1116,35 +1208,41 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
     })
 }
 
-/// For a zoned start `compile` finds it.
-const EARLY: Fault = Elsewhere("UNTIL before DTSTART");
-
-/// "last the present checks that bind the rule to its start".
-fn bind(parsed: (Rule, Option<usize>, Option<When>), start: &When) -> Result<(Rule, Bound), Fault> {
-    let (rule, count, until) = parsed;
-    let mut faults = Vec::new();
+/// Step 5 of "The faults of a rule". For a zoned start `compile` compares the UNTIL.
+fn bind(recur: Recur, start: &When) -> Result<(Rule, Bound), Fault> {
+    let Recur {
+        rule,
+        count,
+        until,
+        alone,
+    } = recur;
+    let wanted = match start.basis {
+        Basis::Utc | Basis::Zoned(_) => Basis::Utc,
+        Basis::Floating => Basis::Floating,
+        Basis::Date => Basis::Date,
+    };
     let bound = match (count, until) {
         (Some(count), _) => Bound::Count(count),
         (None, None) => Bound::None,
-        (None, Some(until)) => {
-            let wanted = match start.basis {
-                Basis::Utc | Basis::Zoned(_) => Basis::Utc,
-                Basis::Floating => Basis::Floating,
-                Basis::Date => Basis::Date,
-            };
-            if until.basis != wanted {
-                faults.push(Invalid(Some("UntilType")));
-            } else if until.basis == start.basis && until.label < start.label {
-                faults.push(EARLY);
-            }
-            Bound::Until(until.label)
+        (None, Some(until)) if until.basis != wanted => {
+            return Err(Invalid(Some("UntilType")));
         }
+        (None, Some(until)) if start.basis == wanted && until.label < start.label => {
+            return Err(Invalid(Some("UntilBeforeStart")));
+        }
+        (None, Some(until)) => Bound::Until(until.label),
     };
+    use Frequency::*;
+    if start.basis == Basis::Date && matches!(rule.freq, Hourly | Minutely | Secondly) {
+        return Err(Unsupported(Some("SubdailyDate")));
+    }
+    if alone {
+        return Err(Invalid(Some("PositionWithoutDate")));
+    }
     let first = civil(start.label);
     if rule.enumerate(first, first, 1) != Ok(vec![first]) {
-        faults.push(Unsynchronized);
+        return Err(Unsynchronized);
     }
-    any_of(faults, "two faults of a rule with its start")?;
     Ok((rule, bound))
 }
 
@@ -1188,25 +1286,42 @@ struct Clock {
 }
 
 impl Clock {
-    /// Every instant that the policy selects for a label that is written.
-    fn resolve(&self, when: &When) -> Result<Vec<i64>, Fault> {
+    /// The instants that the policy selects for a label, in the supported years or not.
+    fn selected(&self, when: &When) -> Result<Vec<i64>, Fault> {
         if when.basis == Basis::Utc {
             return Ok(vec![when.label]);
         }
         let hits = self.zone.resolve(when.label, self.policy);
-        let hits = hits.map_err(|fault| match fault {
+        hits.map_err(|fault| match fault {
             duration_reference::Fault::MissingTime => MissingTime,
             _ => RepeatedTime,
-        })?;
+        })
+    }
+
+    /// The same for a label of a master, which has every instant or a fault.
+    fn resolve(&self, when: &When) -> Result<Vec<i64>, Fault> {
+        let hits = self.selected(when)?;
         match hits.iter().all(|t| (FIRST..=LAST).contains(t)) {
             true => Ok(hits),
             false => Err(OutOfRange),
         }
     }
 
+    /// The earliest of the projections of a label, with either offset at a change.
+    fn earliest(&self, when: &When) -> i64 {
+        if when.basis == Basis::Utc {
+            return when.label;
+        }
+        let with = |gap| {
+            let fold = Fold::Earlier;
+            self.zone.one(when.label, Policy { gap, fold })
+        };
+        with(Gap::Forward).min(with(Gap::Backward))
+    }
+
     /// R of a label that is written: one instant, or the fault of an error policy.
     fn written(&self, when: &When) -> Result<i64, Fault> {
-        self.resolve(when)?;
+        self.selected(when)?;
         if when.basis == Basis::Utc {
             return Ok(when.label);
         }
@@ -1271,7 +1386,8 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
     if let Some((_, Bound::Until(until))) = fragment.rule {
         let first = clock.zone.one(fragment.start.label, clock.policy);
         if matches!(fragment.start.basis, Basis::Zoned(_)) && until < first {
-            return Err(EARLY);
+            // `docs/engine.md`: "An UNTIL before the DTSTART instant is Invalid".
+            return Err(Invalid(None));
         }
     }
     let length = match &fragment.end {
@@ -1336,7 +1452,17 @@ impl Master {
                     if *bound == Bound::Count(used) {
                         break;
                     }
+                    // A fault counts only for a label that can matter to the query.
                     let zoned = matches!(start.basis, Basis::Utc | Basis::Zoned(_));
+                    let earliest = clock.earliest(&at(label));
+                    let beyond = match *bound {
+                        Bound::Until(until) if zoned => earliest > until,
+                        Bound::Until(until) => label > until,
+                        _ => false,
+                    };
+                    if beyond || earliest > through {
+                        continue;
+                    }
                     let hits = clock.resolve(&at(label))?;
                     used += usize::from(!hits.is_empty());
                     out.extend(hits.into_iter().filter(|&t| match *bound {
@@ -1674,10 +1800,8 @@ impl Component {
         let written_key = cut.when().map_err(|fault| first.at(fault))?;
         bases.admit(&written_key.basis).map_err(whole)?;
         if let Some(second) = keys.next() {
-            return Err(second.at(match second.controlled() {
-                Err(_) => Open("a control character in a second RECURRENCE-ID"),
-                Ok(()) => REPEATED,
-            }));
+            let fault = second.controlled().and(second.repeated());
+            return Err(second.at(fault.expect_err("it is the second")));
         }
         let key = bases.clock().written(&written_key).map_err(whole)?;
         Ok(Override {
@@ -1703,16 +1827,13 @@ impl Component {
                 let cut = property.once(self.kind);
                 let when = cut.and_then(|cut| cut.when());
                 let when = when.map_err(|fault| property.at(fault))?;
-                if let (1, Some(start)) = (slot, &dtstart) {
-                    let first = !bases.master && bases.zone.is_none();
-                    match (&start.basis, &when.basis) {
-                        (Basis::Utc, Basis::Zoned(_)) if first => {
-                            let why = "no master, DTSTART in UTC and DTEND with the first TZID";
-                            return Err(whole(Open(why)));
-                        }
-                        (start, end) if start != end => return Err(whole(MIXED)),
-                        _ => {}
-                    }
+                // "both in UTC or both in the zone", whatever the zone.
+                if slot == 1
+                    && dtstart
+                        .as_ref()
+                        .is_some_and(|start| start.basis != when.basis)
+                {
+                    return Err(whole(MIXED));
                 }
                 bases.admit(&when.basis).map_err(whole)?;
                 match slot {
@@ -1741,17 +1862,10 @@ impl Component {
         }
         o.length = match (&dtend, length) {
             (Some(end), _) => {
-                let instant = clock.written(end);
-                let (from, to) = match (date, &dtstart) {
-                    // "For a DATE the dates are the written ones".
-                    (true, start) => {
-                        if instant.is_err() {
-                            let why = "a DATE DTEND of an override whose midnight has a fault";
-                            return Err(whole(Open(why)));
-                        }
-                        (start.as_ref().unwrap_or(&o.written_key).label, end.label)
-                    }
-                    (false, _) => (o.start, instant.map_err(whole)?),
+                // "For a DATE the dates are the written ones", and none is resolved.
+                let (from, to) = match date {
+                    true => (dtstart.as_ref().unwrap_or(&o.written_key).label, end.label),
+                    false => (o.start, clock.written(end).map_err(whole)?),
                 };
                 if to <= from {
                     return Err(whole(Invalid(None)));

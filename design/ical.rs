@@ -7,10 +7,13 @@
 //! hand from that document, from `docs/rfc5545.md` and from a calendar. Never paste
 //! what the model printed.
 mod ical_reference;
+#[allow(dead_code, unused_imports, clippy::duplicate_mod)]
+mod series_reference;
 
 use ical_reference::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 const PROFILE: &str = include_str!("../docs/icalendar.md");
 
@@ -525,6 +528,11 @@ examples! {
             r#"The June series"#,
             Stated
         );
+        choice_43_lines_of_an_undecodable_component(
+            r#"A: 9 + `SUMMARY:Caf<E9>`"#,
+            r#"Row `Invalid(ContentLine)`, line 10. The component gives no lines"#,
+            Stated
+        );
 }
 
 examples! {
@@ -592,6 +600,31 @@ examples! {
         first_line_cannot_continue(
             r#"A: 1 = `<20>BEGIN:VCALENDAR`"#,
             r#"Stream `Invalid(IcalStructure)`, line 1"#,
+            Stated
+        );
+        end_without_a_colon(
+            r#"A: 9 + `END`"#,
+            r#"Row `Invalid(ContentLine)`, line 10"#,
+            Stated
+        );
+        end_without_a_colon_in_the_object(
+            r#"A: 3 + `END`"#,
+            r#"Stream `Invalid(ContentLine)`, line 4"#,
+            Stated
+        );
+        begin_without_a_colon(
+            r#"A: 4 = `BEGIN VEVENT`"#,
+            r#"Stream `Invalid(ContentLine)`, line 4"#,
+            Stated
+        );
+        end_without_a_colon_in_an_alarm(
+            r#"A: 9 + `BEGIN:VALARM`, `END`, `END:VALARM`"#,
+            r#"The June series"#,
+            Stated
+        );
+        undecodable_end_closes_nothing(
+            r#"A: 10 = `END:VEVENT<E9>`"#,
+            r#"Stream `Invalid(IcalStructure)`, line 11. Line 10 closes nothing"#,
             Stated
         );
 }
@@ -745,6 +778,16 @@ examples! {
         components_in_a_skipped_component(
             r#"A: 9 + `BEGIN:PARTICIPANT`, `UID:p`, `DTSTART:x`, `BEGIN:VLOCATION`, `END:VLOCATION`, `END:PARTICIPANT`"#,
             r#"The June series"#,
+            Stated
+        );
+        event_in_an_event_in_a_skipped_component(
+            r#"A: 3 + `BEGIN:X-A`, `BEGIN:VEVENT`, `BEGIN:VEVENT`, `END:VEVENT`, `END:VEVENT`, `END:X-A`"#,
+            r#"The June series"#,
+            Stated
+        );
+        begin_with_a_parameter_in_a_skipped_component(
+            r#"A: 3 + `BEGIN:X-A`, `BEGIN;X-B=1:VEVENT`, `END:VEVENT`, `END:X-A`"#,
+            r#"Stream `Invalid(IcalStructure)`, line 5"#,
             Stated
         );
 }
@@ -1193,92 +1236,91 @@ examples! {
             r#"Two rows. `Invalid(ContentLine)`, line 10, and one item, June 3 at 16:00Z with zero length"#,
             Rows(&[(4, Err("Invalid(ContentLine) at 10")), (12, Ok(&["0603 1600-1600"]))])
         );
+        second_dtstart(
+            r#"A: 9 + `DTSTART;TZID=America/New_York:20240604T120000`"#,
+            r#"Row `Invalid(DuplicateStart)`, line 4. The basis is compared first"#,
+            Stated
+        );
+        unknown_part_of_a_rule(
+            r#"A: 9 = `RRULE:FREQ=DAILY;X-A=1`"#,
+            r#"Row `Unsupported(RulePart)`, line 4, by [the faults of a rule](rfc5545.md#the-faults-of-a-rule)"#,
+            Stated
+        );
+        tzid_on_a_dtstamp(
+            r#"B: 13 + `DTSTAMP;TZID=America/New_York:20240601T000000Z`"#,
+            r#"The moved series"#,
+            Stated
+        );
+        control_character_in_a_second_key(
+            r#"B: 13 + `RECURRENCE-ID:2024<01>`"#,
+            r#"Row `Invalid(ContentLine)`, line 14"#,
+            Stated
+        );
+        bad_parameter_in_a_second_key(
+            r#"B: 13 + `RECURRENCE-ID;TZID=:2024`"#,
+            r#"Row `Invalid(IcalRepeated)`, line 14"#,
+            Stated
+        );
+        utc_start_and_zoned_end_without_a_master(
+            r#"B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z`"#,
+            r#"Row `Unsupported(MixedTimeBases)`, line 4"#,
+            Stated
+        );
+        utc_start_and_end_in_an_unknown_zone_without_a_master(
+            r#"B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z` and 15 = `DTEND;TZID=Nowhere/Town:20240604T163000`"#,
+            r#"Row `Unsupported(MixedTimeBases)`, line 4, and not `MissingZone`"#,
+            Stated
+        );
 }
 
-/// The examples that have no change of the usual form. Each names its test.
-const BY_HAND: &[(&str, &str, fn())] = &[
-    (
-        r#"A with LF in the place of each CRLF"#,
-        r#"The June series"#,
-        choice_03_line_feed_alone_ends_a_line,
-    ),
-    (
-        r#"A without the last CRLF"#,
-        r#"The June series"#,
-        choice_04_last_line_needs_no_end,
-    ),
-    (
-        r#"A: 9 + one empty line"#,
-        r#"The June series"#,
-        choice_06_empty_line_is_skipped,
-    ),
-    (
-        r#"A"#,
-        r#"The June series"#,
-        choice_35_tzid_without_a_definition,
-    ),
-    (
-        r#"A: 9 + 4,092 lines `COMMENT:x`"#,
-        r#"Row `InputLimit`, line 4,101"#,
-        property_limit_of_a_component,
-    ),
-    (r#"[Below](#limits)"#, r#""#, fragment_limit_in_dates),
-    (
-        r#"Nothing, or empty lines only"#,
-        r#"Stream `Invalid(IcalStructure)`, line 1"#,
-        empty_stream,
-    ),
-    (
-        r#"The same, projected to New York"#,
-        r#"The June series"#,
-        floating_with_a_projection,
-    ),
-    (
-        r#"A, with LF appended until the stream has *n* octets"#,
-        r#"16,777,216: the June series | 16,777,217: Stream `InputLimit`, line 1"#,
-        size_limit,
-    ),
-    (
-        r#"A: 9 + *n* lines `BEGIN:X-N` and then *n* lines `END:X-N`"#,
-        r#"6: the June series | 7: Stream `InputLimit`, line 16"#,
-        depth_limit,
-    ),
-    (
-        r#"A: lines 4 to 10 replaced by *n* times `BEGIN:VTODO`, `UID:`*k*, `END:VTODO` for *k* from 1"#,
-        r#"65,536: as many rows without occurrences | 65,537: Stream `InputLimit`, line 196,612"#,
-        row_limit,
-    ),
-    (
-        r#"A: 9 + *n* lines `COMMENT:x`"#,
-        r#"4,091: the June series | 4,092: Row `InputLimit`, line 4,101"#,
-        property_limit_of_a_component,
-    ),
-    (
-        r#"A: 3 + *n* lines `X-A:1`"#,
-        r#"4,094: the June series | 4,095: Stream `InputLimit`, line 4,098"#,
-        property_limit_of_an_object,
-    ),
-    (
-        r#"A: 7 = `DTSTART`, *n* times `;X-A=1`, `;TZID=America/New_York:20240603T120000` in one line"#,
-        r#"63: the June series | 64: Row `InputLimit`, line 7"#,
-        parameter_limit,
-    ),
-    (
-        r#"B: lines 11 to 16 replaced by *n* times `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID:20240604T160000Z`, `STATUS:CANCELLED`, `END:VEVENT`"#,
-        r#"65,536: June 3, 5, 6 and 7 from 16:00Z to 17:00Z | 65,537: Row `InputLimit`, line 327,691"#,
-        override_limit,
-    ),
-    (
-        r#"A: 7 = `DTSTART:20240603T160000Z` and 8 − and 9 = `RRULE:FREQ=DAILY;COUNT=`, *n* times `0`, `5` in one line"#,
-        r#"65,486: June 3 to 7 at 16:00Z with zero length | 65,487: Row `InputLimit`, line 4"#,
-        fragment_limit_in_a_rule,
-    ),
-    (
-        r#"A: 7 = `DTSTART;VALUE=DATE:20240603` and 8 − and 9 = `EXDATE;VALUE=DATE:` with *n* times `20240604`, separated by commas, in one line, projected to New York"#,
-        r#"7,276: June 3 04:00Z to June 4 04:00Z | 7,277: Row `InputLimit`, line 4"#,
-        fragment_limit_in_dates,
-    ),
-];
+macro_rules! by_hand {
+    ($($name:ident: $(($input:expr, $outcome:expr))*;)*) => {
+        mod by_hand {
+            pub const TEXTS: &[(&str, &str)] = &[$($(($input, $outcome),)*)*];
+
+            $(#[test]
+            fn $name() {
+                super::$name();
+            })*
+        }
+    };
+}
+
+// The examples that have no change of the usual form, each with its test.
+by_hand! {
+    choice_03_line_feed_alone_ends_a_line:
+        (r#"A with LF in the place of each CRLF"#, r#"The June series"#);
+    choice_04_last_line_needs_no_end:
+        (r#"A without the last CRLF"#, r#"The June series"#);
+    choice_06_empty_line_is_skipped:
+        (r#"A: 9 + one empty line"#, r#"The June series"#);
+    choice_35_tzid_without_a_definition:
+        (r#"A"#, r#"The June series"#);
+    property_limit_of_a_component:
+        (r#"A: 9 + 4,092 lines `COMMENT:x`"#, r#"Row `InputLimit`, line 4,101"#)
+        (r#"A: 9 + *n* lines `COMMENT:x`"#, r#"4,091: the June series | 4,092: Row `InputLimit`, line 4,101"#);
+    fragment_limit_in_dates:
+        (r#"[Below](#limits)"#, r#""#)
+        (r#"A: 7 = `DTSTART;VALUE=DATE:20240603` and 8 − and 9 = `EXDATE;VALUE=DATE:` with *n* times `20240604`, separated by commas, in one line, projected to New York"#, r#"7,276: June 3 04:00Z to June 4 04:00Z | 7,277: Row `InputLimit`, line 4"#);
+    empty_stream:
+        (r#"Nothing, or empty lines only"#, r#"Stream `Invalid(IcalStructure)`, line 1"#);
+    floating_with_a_projection:
+        (r#"The same, projected to New York"#, r#"The June series"#);
+    size_limit:
+        (r#"A, with LF appended until the stream has *n* octets"#, r#"16,777,216: the June series | 16,777,217: Stream `InputLimit`, line 1"#);
+    depth_limit:
+        (r#"A: 9 + *n* lines `BEGIN:X-N` and then *n* lines `END:X-N`"#, r#"6: the June series | 7: Stream `InputLimit`, line 16"#);
+    row_limit:
+        (r#"A: lines 4 to 10 replaced by *n* times `BEGIN:VTODO`, `UID:`*k*, `END:VTODO` for *k* from 1"#, r#"65,536: as many rows without occurrences | 65,537: Stream `InputLimit`, line 196,612"#);
+    property_limit_of_an_object:
+        (r#"A: 3 + *n* lines `X-A:1`"#, r#"4,094: the June series | 4,095: Stream `InputLimit`, line 4,098"#);
+    parameter_limit:
+        (r#"A: 7 = `DTSTART`, *n* times `;X-A=1`, `;TZID=America/New_York:20240603T120000` in one line"#, r#"63: the June series | 64: Row `InputLimit`, line 7"#);
+    override_limit:
+        (r#"B: lines 11 to 16 replaced by *n* times `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID:20240604T160000Z`, `STATUS:CANCELLED`, `END:VEVENT`"#, r#"65,536: June 3, 5, 6 and 7 from 16:00Z to 17:00Z | 65,537: Row `InputLimit`, line 327,691"#);
+    fragment_limit_in_a_rule:
+        (r#"A: 7 = `DTSTART:20240603T160000Z` and 8 − and 9 = `RRULE:FREQ=DAILY;COUNT=`, *n* times `0`, `5` in one line"#, r#"65,486: June 3 to 7 at 16:00Z with zero length | 65,487: Row `InputLimit`, line 4"#);
+}
 
 /// The tables of examples of the document: the input and the cells after it.
 fn stated() -> Vec<(String, String)> {
@@ -1323,16 +1365,16 @@ fn the_examples_are_those_of_the_profile() {
         faults::TEXTS,
     ];
     let texts = tables.into_iter().flatten().copied();
-    let texts = texts.chain(BY_HAND.iter().map(|row| (row.0, row.1)));
+    let texts = texts.chain(by_hand::TEXTS.iter().copied());
     let mut listed: Vec<_> = texts.map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let mut stated = stated();
     listed.sort();
     stated.sort();
-    assert_eq!(listed.len(), 181);
+    assert_eq!(listed.len(), 196);
     for (listed, stated) in listed.iter().zip(&stated) {
         assert_eq!(listed, stated);
     }
-    assert_eq!(stated.len(), 181);
+    assert_eq!(stated.len(), 196);
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -1480,34 +1522,6 @@ fn fragment_limit_in_dates() {
     };
     assert_eq!(row(&times(3_853)), items(&["0603 1600-1600"]));
     assert_eq!(row(&times(3_854)), fault("InputLimit at 3"));
-}
-
-macro_rules! by_hand {
-    ($($name:ident)*) => {
-        mod by_hand {
-            $(#[test]
-            fn $name() {
-                super::$name();
-            })*
-        }
-    };
-}
-by_hand! {
-    choice_03_line_feed_alone_ends_a_line
-    choice_04_last_line_needs_no_end
-    choice_06_empty_line_is_skipped
-    choice_35_tzid_without_a_definition
-    empty_stream
-    floating_with_a_projection
-    size_limit
-    depth_limit
-    row_limit
-    property_limit_of_a_component
-    property_limit_of_an_object
-    parameter_limit
-    override_limit
-    fragment_limit_in_a_rule
-    fragment_limit_in_dates
 }
 
 // ---------------------------------------------------------------- files of one's own
@@ -1668,22 +1682,46 @@ fn unfolding_undoes_a_fold_at_every_octet() {
 
 #[test]
 fn a_caller_can_read_the_lines_of_a_component() {
-    let text = change("A: 6 = `SUM`, `<20>MARY:x` and 8 − and 9 + `BEGIN:X-A`, `END:X-A`");
+    let numbers = |text: &[u8]| -> Vec<Option<Vec<usize>>> {
+        let rows = read_stream(text).unwrap();
+        let components = rows.iter().flat_map(|row| &row.components);
+        let number = |lines: &Vec<Line>| lines.iter().map(|line| line.number).collect();
+        components.map(|c| c.lines.as_ref().map(number)).collect()
+    };
+    assert_eq!(numbers(&stream(&FILE_A)), [Some((4..=10).collect())]);
+    let empty = change("A: 9 + ``");
+    assert_eq!(numbers(&empty), [Some(vec![4, 5, 6, 7, 8, 9, 11])]);
+    // Unfolded and not decoded, with the skipped components and malformed lines.
+    let text =
+        change("A: 6 = `SUM`, `<20>MARY:a\\,b` and 8 − and 9 + `BEGIN:X-A`, `END`, `END:X-A`");
     let rows = read_stream(&text).unwrap();
-    let lines = &rows[0].components[0].inside;
+    let lines = rows[0].components[0].lines.as_ref().unwrap();
     let lines: Vec<_> = lines
         .iter()
         .map(|l| (l.number, String::from_utf8(l.octets.clone()).unwrap()))
         .collect();
     let want = [
+        (4, "BEGIN:VEVENT"),
         (5, "UID:a@example.com"),
-        (6, "SUMMARY:x"),
+        (6, "SUMMARY:a\\,b"),
         (8, "DTSTART;TZID=America/New_York:20240603T120000"),
         (9, "RRULE:FREQ=DAILY;COUNT=5"),
         (10, "BEGIN:X-A"),
-        (11, "END:X-A"),
+        (11, "END"),
+        (12, "END:X-A"),
+        (13, "END:VEVENT"),
     ];
     assert_eq!(lines, want.map(|(n, text)| (n, text.to_string())));
+    // Not UTF-8, directly or in a skipped component: none, and the others give theirs.
+    let after = Some((12..=17).collect());
+    for line in ["`SUMMARY:<E9>`", "`BEGIN:X-A`, `X<E9>`, `END:X-A`"] {
+        let extra = line.split(", ").count();
+        let text = change(&format!("B: 9 + {line}"));
+        let last: Option<Vec<usize>> = after
+            .as_ref()
+            .map(|lines: &Vec<usize>| lines.iter().map(|n| n - 1 + extra).collect());
+        assert_eq!(numbers(&text), [None, last], "{line}");
+    }
 }
 
 // ---------------------------------------------------------------- parameters
@@ -1923,7 +1961,7 @@ fn nesting_comes_before_depth() {
     assert_eq!(row(&change(&format!("A: 9 + {beside}"))), items(JUNE));
 }
 
-/// The nesting by recursion: the line of the first fault, or `Open`.
+/// The nesting by recursion: the line of the first fault.
 fn descend(lines: &[&str], at: &mut usize, outer: &[&str]) -> Result<(), String> {
     let here = format!("Invalid(IcalStructure) at {}", *at + 1);
     let begin = lines[*at].strip_prefix("BEGIN:").ok_or(here.clone())?;
@@ -1931,9 +1969,6 @@ fn descend(lines: &[&str], at: &mut usize, outer: &[&str]) -> Result<(), String>
     let held = parent == Some("VEVENT") && begin == "VEVENT";
     if (begin == "VCALENDAR") != outer.is_empty() || held && outer.len() == 2 {
         return Err(here);
-    }
-    if held {
-        return Err(format!("Open at {}", *at + 1));
     }
     let own = *at + 1;
     *at += 1;
@@ -2327,7 +2362,7 @@ fn faults_of_a_fragment_in_their_order() {
         // The rule, then a missing start.
         (
             &["RRULE:FREQ=DAILY;COUNT=0", "DTEND:20240603T160000Z"],
-            "Invalid",
+            "Invalid(PositiveInteger)",
         ),
         (
             &["DTEND:20240603T160000Z", "DURATION:PT1H"],
@@ -2362,7 +2397,7 @@ fn faults_of_a_fragment_in_their_order() {
             "Invalid(UntilType)",
         ),
         // Something twice.
-        (&[start, start], "Invalid"),
+        (&[start, start], "Invalid(DuplicateStart)"),
         (&[start, "DURATION:PT1H", "DURATION:PT1H"], "Invalid"),
         (
             &[start, "DTEND:20240603T170000Z", "DTEND:20240603T170000Z"],
@@ -3683,64 +3718,549 @@ fn a_definition_in_the_file_is_not_used() {
     assert_eq!(row(&text), fault("MissingZone at 12"));
 }
 
-// ---------------------------------------------------------------- open points
+// ---------------------------------------------------------------- the faults of a rule
 
-/// The profile can be read in two ways for these. The model says so.
-#[test]
-fn open_points() {
-    // "It must be well formed", against "A line whose name is BEGIN or END is
-    // structure. It must have no parameter, and its value must be a name".
-    assert_eq!(rows(&change("A: 9 + `BEGIN`")), Err("Open at 10".into()));
-    assert_eq!(
-        rows(&change("A: 3 + `END VEVENT`")),
-        Err("Open at 4".into())
-    );
-    // "VEVENT [...] do not open directly in a VEVENT", against "Inside it [...] are
-    // checked and nothing else".
-    let nested = "`BEGIN:X-A`, `BEGIN:VEVENT`, `BEGIN:VEVENT`, `END:VEVENT`, `END:VEVENT`";
-    let text = change(&format!("A: 3 + {nested}, `END:X-A`"));
-    assert_eq!(rows(&text), Err("Open at 6".into()));
-    // Fault 2 of one line, against "a second RECURRENCE-ID, Invalid(IcalRepeated)".
-    let text = change("B: 13 + `RECURRENCE-ID:x<01>`");
-    assert_eq!(row(&text), fault("Open at 14"));
-    // Whether a line that is no structure can be a BEGIN that does not count.
-    let comments = repeated("COMMENT:x", 4_091);
-    let text = change(&format!("A: 9 + {comments}, `BEGIN:<FF>`"));
-    assert_eq!(row(&text), fault("Open at 4101"));
-    // "both in UTC or both in the zone", which is said of a zoned master.
-    let body = [
-        "RECURRENCE-ID:20240604T160000Z",
-        "DTSTART:20240604T190000Z",
-        "DTEND;NY:20240604T163000",
-    ];
-    assert_eq!(row(&alone(&[&body])), fault("Open at 3"));
-    // "RECURRENCE-ID, DTSTART and DTEND are resolved with R", against "A DATE DTEND
-    // [...] is never resolved". Havana has no midnight on March 10, 2024.
-    let place = place("America/Havana", REJECT);
-    let body = [
-        "RECURRENCE-ID;VALUE=DATE:20240309",
-        "DTEND;VALUE=DATE:20240310",
-    ];
-    let text = series(&["DTSTART;VALUE=DATE:20240309"], &[&body]);
-    assert_eq!(row_in(&text, place.context()), fault("Open at 7"));
+fn rule_of(start: &str, rule: &str) -> Built {
+    row_in(
+        &event(&[start, &format!("RRULE:{rule}")]),
+        new_york().context(),
+    )
 }
 
-/// Faults of RRULE without a class in the sections that the model follows.
-#[test]
-fn faults_that_the_profile_of_rrule_decides() {
-    let start = "DTSTART:20240603T160000Z";
-    for rule in [
-        "FREQ=DAILY;BYEASTER=1",
-        "FREQ=DAILY;BYWEEKNO=1",
-        "FREQ=DAILY;BYSETPOS=1",
-        "FREQ=DAILY;UNTIL=20240602T160000Z",
-    ] {
-        let text = event(&[start, &format!("RRULE:{rule}")]);
-        let row = &read_stream(&text).unwrap()[0];
-        let error = row.compile(context(&bundled)).err().unwrap();
-        let elsewhere = matches!(error.fault, Fault::Elsewhere(_));
-        assert!(elsewhere && error.line == 3, "{rule}: {error:?}");
+const UTC: &str = "DTSTART:20240603T160000Z";
+const FLOATING: &str = "DTSTART:20240603T120000";
+const DATE: &str = "DTSTART;VALUE=DATE:20240603";
+
+fn rule_faults(start: &str, cases: &[(&str, &str)]) {
+    for (rule, want) in cases {
+        assert_eq!(rule_of(start, rule), Err(format!("{want} at 3")), "{rule}");
     }
+}
+
+#[test]
+fn examples_of_the_faults_of_a_rule() {
+    rule_faults(
+        UTC,
+        &[
+            ("FREQ=DAILY;X-A=1;COUNT=0", "Unsupported(RulePart)"),
+            ("COUNT=0;X-A=1", "Invalid(PositiveInteger)"),
+            ("FREQ=DAILY;COUNT= 2", "Invalid(RuleWhitespace)"),
+            ("FREQ=DAILY; COUNT=2", "Unsupported(RulePart)"),
+            ("FREQ=DAILY;FREQ=x", "Invalid(Frequency)"),
+            (
+                "COUNT=2;UNTIL=20240604T000000Z",
+                "Invalid(MissingFrequency)",
+            ),
+            (
+                "FREQ=WEEKLY;BYMONTHDAY=1;COUNT=2;UNTIL=20240604T000000Z",
+                "Invalid(CountWithUntil)",
+            ),
+            (
+                "FREQ=WEEKLY;BYWEEKNO=2;BYYEARDAY=3",
+                "Invalid(WeekNumberFrequency)",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn faults_of_the_parts_of_a_rule() {
+    rule_faults(
+        UTC,
+        &[
+            // The whole value, before its parts.
+            ("X;FREQ=DÄILY", "Invalid(NonAsciiRule)"),
+            ("FREQ=DAILY ;X-A=Ä", "Invalid(NonAsciiRule)"),
+            // The form.
+            ("", "Invalid(RulePart)"),
+            ("FREQ=DAILY;", "Invalid(RulePart)"),
+            ("FREQ=DAILY;;COUNT=2", "Invalid(RulePart)"),
+            ("FREQ", "Invalid(RulePart)"),
+            ("=DAILY", "Invalid(EmptyRulePart)"),
+            ("FREQ=", "Invalid(EmptyRulePart)"),
+            ("X-A=", "Invalid(EmptyRulePart)"),
+            ("X-A=1", "Unsupported(RulePart)"),
+            ("RSCALE=GREGORIAN;FREQ=x", "Unsupported(RulePart)"),
+            // The values.
+            ("FREQ=FORTNIGHTLY", "Invalid(Frequency)"),
+            ("COUNT=2147483648", "Invalid(PositiveInteger)"),
+            ("COUNT=+1", "Invalid(PositiveInteger)"),
+            ("COUNT=1=2", "Invalid(PositiveInteger)"),
+            ("INTERVAL=0", "Invalid(PositiveInteger)"),
+            (
+                "INTERVAL=99999999999999999999999",
+                "Invalid(PositiveInteger)",
+            ),
+            ("BYMONTH=+1", "Invalid(SelectorSyntax)"),
+            ("BYMONTH=001", "Invalid(SelectorSyntax)"),
+            ("BYMONTH=1,", "Invalid(SelectorSyntax)"),
+            ("BYMONTH=13", "Invalid(SelectorRange)"),
+            ("BYMONTH=0", "Invalid(SelectorRange)"),
+            ("BYMONTHDAY=x", "Invalid(SelectorSyntax)"),
+            ("BYMONTHDAY=-32", "Invalid(SelectorRange)"),
+            ("BYMONTHDAY=--1", "Invalid(SelectorSyntax)"),
+            ("BYWEEKNO=54", "Invalid(SelectorRange)"),
+            ("BYDAY=0MO", "Invalid(SelectorRange)"),
+            ("BYDAY=-54MO", "Invalid(SelectorRange)"),
+            ("BYDAY=+MO", "Invalid(SelectorRange)"),
+            ("BYMONTHDAY=-", "Invalid(SelectorRange)"),
+            ("BYMONTH=+", "Invalid(SelectorRange)"),
+            ("BYYEARDAY=+", "Invalid(OrdinalSyntax)"),
+            ("BYDAY=001MO", "Invalid(SelectorSyntax)"),
+            ("BYDAY=1XX", "Invalid(Weekday)"),
+            ("BYDAY=M", "Invalid(Weekday)"),
+            ("BYDAY=MO,", "Invalid(Weekday)"),
+            ("BYYEARDAY=367", "Invalid(OrdinalRange)"),
+            ("BYYEARDAY=0001", "Invalid(OrdinalSyntax)"),
+            ("BYSETPOS=0", "Invalid(OrdinalRange)"),
+            ("BYSETPOS=a", "Invalid(OrdinalSyntax)"),
+            ("BYHOUR=24", "Invalid(ClockRange)"),
+            ("BYHOUR=+1", "Invalid(ClockSyntax)"),
+            ("BYHOUR=1,", "Invalid(ClockRange)"),
+            ("BYMINUTE=60", "Invalid(ClockRange)"),
+            ("BYSECOND=61", "Invalid(ClockRange)"),
+            ("BYSECOND=000", "Invalid(ClockSyntax)"),
+            ("BYSECOND=60", "Unsupported(LeapSecond)"),
+            ("WKST=XX", "Invalid(Weekday)"),
+            ("WKST=MON", "Invalid(WeekStart)"),
+            ("WKST=1MO", "Invalid(WeekStart)"),
+            ("UNTIL=2024", "Invalid(DateTimeSyntax)"),
+            ("UNTIL=20240604Z", "Invalid(DateTimeSyntax)"),
+            ("UNTIL=2024060x", "Invalid(DateTimeSyntax)"),
+            ("UNTIL=20240230", "Invalid(DateOrTime)"),
+            ("UNTIL=20240230T000060Z", "Unsupported(LeapSecond)"),
+            // The repetition last, whatever the case of the name.
+            ("FREQ=DAILY;freq=daily", "Invalid(DuplicateRulePart)"),
+            ("COUNT=1;COUNT=0", "Invalid(PositiveInteger)"),
+            ("COUNT=1;COUNT=1;X-A=1", "Invalid(DuplicateRulePart)"),
+            // A blank anywhere, for an `Invalid` fault of a part alone.
+            ("COUNT=0;X- A=1", "Invalid(RuleWhitespace)"),
+            ("COUNT=1;COUNT=1;FREQ= DAILY", "Invalid(RuleWhitespace)"),
+            ("BYSECOND=60;FREQ= DAILY", "Unsupported(LeapSecond)"),
+            ("BYMONTH=13,x;FREQ=DAILY ", "Invalid(RuleWhitespace)"),
+            ("FREQ=\tDAILY", "Invalid(RuleWhitespace)"),
+        ],
+    );
+}
+
+#[test]
+fn refused_combinations_of_a_rule_in_their_order() {
+    let bounds = "COUNT=1;UNTIL=20240604T000000Z";
+    rule_faults(
+        UTC,
+        &[
+            ("INTERVAL=2;BYSETPOS=1", "Invalid(MissingFrequency)"),
+            (
+                &format!("FREQ=DAILY;BYSETPOS=1;{bounds}"),
+                "Invalid(CountWithUntil)",
+            ),
+            (
+                "FREQ=WEEKLY;BYMONTHDAY=3;BYDAY=1MO",
+                "Invalid(WeeklyMonthDay)",
+            ),
+            (
+                "FREQ=WEEKLY;BYDAY=1MO;BYWEEKNO=1",
+                "Invalid(OrdinalWeekday)",
+            ),
+            ("FREQ=DAILY;BYDAY=MO,-1MO", "Invalid(OrdinalWeekday)"),
+            (
+                "FREQ=YEARLY;BYDAY=1MO;BYWEEKNO=23",
+                "Invalid(OrdinalWeekday)",
+            ),
+            (
+                "FREQ=MONTHLY;BYWEEKNO=23;BYYEARDAY=155",
+                "Invalid(WeekNumberFrequency)",
+            ),
+            ("FREQ=DAILY;BYYEARDAY=155", "Invalid(YearDayFrequency)"),
+            (
+                "FREQ=WEEKLY;BYYEARDAY=155;BYSETPOS=1",
+                "Invalid(YearDayFrequency)",
+            ),
+            ("FREQ=MONTHLY;BYYEARDAY=155", "Invalid(YearDayFrequency)"),
+            ("FREQ=DAILY;BYSETPOS=1", "Invalid(PositionAlone)"),
+        ],
+    );
+    // June 3 is day 155 of 2024, and a Monday.
+    let one = items(&["0603 1600-1600"]);
+    for rule in [
+        "FREQ=HOURLY;BYYEARDAY=155;COUNT=1",
+        "FREQ=YEARLY;BYDAY=MO;BYWEEKNO=23;COUNT=1",
+        "FREQ=DAILY;BYHOUR=16;BYSETPOS=1;COUNT=1",
+        "count=01;freq=daily;wkst=su",
+    ] {
+        assert_eq!(rule_of(UTC, rule), one, "{rule}");
+    }
+}
+
+#[test]
+fn faults_of_a_rule_with_its_start_in_their_order() {
+    rule_faults(
+        UTC,
+        &[
+            ("FREQ=WEEKLY;BYDAY=TU;UNTIL=20240601", "Invalid(UntilType)"),
+            (
+                "FREQ=WEEKLY;BYDAY=TU;UNTIL=20240603T155959Z",
+                "Invalid(UntilBeforeStart)",
+            ),
+            (
+                "FREQ=WEEKLY;BYDAY=TU;UNTIL=20240603T160000Z",
+                "Unsynchronized",
+            ),
+        ],
+    );
+    rule_faults(
+        FLOATING,
+        &[
+            ("FREQ=DAILY;UNTIL=20240603T160000Z", "Invalid(UntilType)"),
+            (
+                "FREQ=DAILY;UNTIL=20240603T115959",
+                "Invalid(UntilBeforeStart)",
+            ),
+        ],
+    );
+    rule_faults(
+        DATE,
+        &[
+            ("FREQ=HOURLY;UNTIL=20240602T000000", "Invalid(UntilType)"),
+            ("FREQ=HOURLY;UNTIL=20240602", "Invalid(UntilBeforeStart)"),
+            (
+                "FREQ=HOURLY;BYHOUR=1;BYSETPOS=1",
+                "Unsupported(SubdailyDate)",
+            ),
+            ("FREQ=SECONDLY;BYDAY=TU", "Unsupported(SubdailyDate)"),
+            (
+                "FREQ=YEARLY;BYHOUR=1;BYSETPOS=2",
+                "Invalid(PositionWithoutDate)",
+            ),
+            ("FREQ=WEEKLY;BYHOUR=1;BYDAY=TU;BYSETPOS=1", "Unsynchronized"),
+            ("FREQ=DAILY;BYSECOND=61", "Invalid(ClockRange)"),
+        ],
+    );
+    let two = items(&["0603 0400-0604 0400", "0604 0400-0605 0400"]);
+    assert_eq!(rule_of(DATE, "FREQ=DAILY;BYSECOND=60;COUNT=2"), two);
+    // Without a DTSTART there is no DATE start.
+    let got = row(&event(&["RRULE:FREQ=DAILY;BYSECOND=60"]));
+    assert_eq!(got, fault("Unsupported(LeapSecond) at 3"));
+    // A zoned start is compared as an instant, when the row is compiled.
+    let zoned = "DTSTART;NY:20240603T120000";
+    let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T155959Z");
+    assert_eq!(got, fault("Invalid at 3"));
+    let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T160000Z");
+    assert_eq!(got, items(&["0603 1600-1600"]));
+}
+
+#[test]
+fn an_until_is_inclusive() {
+    let three = items(&["0603 1600-1600", "0604 1600-1600", "0605 1600-1600"]);
+    let two = items(&["0603 1600-1600", "0604 1600-1600"]);
+    // Noon in New York for the floating and the zoned start.
+    for (start, at, before) in [
+        (UTC, "20240605T160000Z", "20240605T155959Z"),
+        (FLOATING, "20240605T120000", "20240605T115959"),
+        (
+            "DTSTART;NY:20240603T120000",
+            "20240605T160000Z",
+            "20240605T155959Z",
+        ),
+    ] {
+        assert_eq!(rule_of(start, &format!("FREQ=DAILY;UNTIL={at}")), three);
+        assert_eq!(rule_of(start, &format!("FREQ=DAILY;UNTIL={before}")), two);
+    }
+    let days = [
+        "0603 0400-0604 0400",
+        "0604 0400-0605 0400",
+        "0605 0400-0606 0400",
+    ];
+    let days = days.map(String::from).to_vec();
+    assert_eq!(rule_of(DATE, "FREQ=DAILY;UNTIL=20240605"), Ok(days.clone()));
+    assert_eq!(
+        rule_of(DATE, "FREQ=DAILY;UNTIL=20240604"),
+        Ok(days[..2].to_vec())
+    );
+}
+
+/// The profile orders the parts of a rule and not two faults inside one part.
+#[test]
+fn open_points() {
+    for part in ["BYDAY=0XX", "BYDAY=MON", "BYMONTH=13,x", "BYSECOND=61,60"] {
+        let got = rule_of(UTC, &format!("FREQ=DAILY;{part}"));
+        assert_eq!(got, fault("Open at 3"), "{part}");
+    }
+    let period = "RDATE;VALUE=PERIOD:20240604T160060Z/PT0S";
+    assert_eq!(row(&event(&[UTC, period])), fault("Open at 3"));
+}
+
+// ---------------------------------------------------------------- at the end of a query
+
+#[test]
+fn a_date_end_of_an_override_is_not_resolved() {
+    // Havana has no midnight on March 10, 2024. Its offset before is -05:00.
+    let place = place("America/Havana", REJECT);
+    let master = ["DTSTART;VALUE=DATE:20240301", "RRULE:FREQ=WEEKLY;COUNT=2"];
+    let body = [
+        "RECURRENCE-ID;VALUE=DATE:20240308",
+        "DTEND;VALUE=DATE:20240310",
+    ];
+    let want = items(&["0301 0500-0302 0500", "0308 0500-0310 0500"]);
+    assert_eq!(row_in(&series(&master, &[&body]), place.context()), want);
+    // Its DTSTART is.
+    let body = [
+        "RECURRENCE-ID;VALUE=DATE:20240308",
+        "DTSTART;VALUE=DATE:20240310",
+    ];
+    let got = row_in(&series(&master, &[&body]), place.context());
+    assert_eq!(got, fault("MissingTime at 8"));
+}
+
+#[test]
+fn a_label_with_one_instant_after_the_last_second() {
+    let change = instant("99991231T233000Z");
+    let end = |_: &str| Ok(Zone::table("End", 0, &[(change, -2 * 3_600)]));
+    let context = Context {
+        zones: &end,
+        projection: None,
+        policy: BOTH,
+    };
+    let build = |text: &[u8]| read_stream(text).unwrap()[0].compile(context);
+    let master = [
+        "DTSTART;TZID=End:99991230T230000",
+        "RRULE:FREQ=DAILY;COUNT=2",
+    ];
+    let starts = |text: &[u8], through: &str| {
+        let items = build(text).unwrap().items(instant(through));
+        items.map(|items| items.iter().map(|item| item.start).collect::<Vec<_>>())
+    };
+    let first = instant("99991230T230000Z");
+    let text = event(&master);
+    assert_eq!(starts(&text, "99991231T210000Z"), Ok(vec![first]));
+    assert_eq!(starts(&text, "99991231T225959Z"), Ok(vec![first]));
+    assert_eq!(starts(&text, "99991231T230000Z"), Err(Fault::OutOfRange));
+    // An override takes the first instant alone.
+    let body = [
+        "RECURRENCE-ID;TZID=End:99991230T230000",
+        "DTSTART;TZID=End:99991231T230000",
+    ];
+    let text = series(&master, &[&body]);
+    let moved = instant("99991231T230000Z");
+    assert_eq!(starts(&text, "99991231T210000Z"), Ok(vec![moved]));
+    // DTSTART, RDATE and EXDATE fail where the master is compiled.
+    let late = "TZID=End:99991231T230000";
+    for lines in [
+        vec![format!("DTSTART;{late}")],
+        vec![master[0].into(), format!("RDATE;{late}")],
+        vec![master[0].into(), format!("EXDATE;{late}")],
+    ] {
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let error = build(&event(&lines)).err().map(said);
+        assert_eq!(error, Some("OutOfRange at 3".into()), "{lines:?}");
+    }
+}
+
+#[test]
+fn a_rejected_label_fails_the_queries_that_it_can_change() {
+    // March 10 02:30 is missing: 06:30Z with the later offset, 07:30Z with the earlier.
+    let place = place("America/New_York", REJECT);
+    let text = event(&["DTSTART;NY:20240308T023000", "RRULE:FREQ=DAILY;COUNT=5"]);
+    let row = &read_stream(&text).unwrap()[0];
+    let series = row.compile(place.context()).unwrap();
+    let found = series.items(instant("20240310T062959Z")).unwrap();
+    assert_eq!(found.len(), 2);
+    let found = series.items(instant("20240310T063000Z"));
+    assert_eq!(found, Err(Fault::MissingTime));
+}
+
+// ---------------------------------------------------------------- the model of a series
+
+/// The date `day` at `hour` in one of the four bases.
+fn written(basis: &str, day: u32, hour: u32) -> String {
+    match basis {
+        "zoned" => format!(";TZID=America/New_York:202403{day:02}T{hour:02}3000"),
+        "utc" => format!(":202403{day:02}T{hour:02}3000Z"),
+        "floating" => format!(":202403{day:02}T{hour:02}3000"),
+        _ => format!(";VALUE=DATE:202403{day:02}"),
+    }
+}
+
+/// `design/series_reference.rs` was written from the same profile by another author
+/// and shares the expansion of a master. It has no periods, and no RDATE or EXDATE in
+/// UTC on a zoned start.
+#[test]
+fn the_other_model_of_a_series_agrees() {
+    use series_reference as other;
+    let (mut built_both, mut refused, mut compared) = (0, 0, 0);
+    for basis in ["zoned", "utc", "floating", "date"] {
+        let at = |day, hour| written(basis, day, hour);
+        let key = |day| format!("RECURRENCE-ID{}", at(day, 2));
+        let range = |day| format!("RECURRENCE-ID;RANGE=THISANDFUTURE{}", at(day, 2));
+        let start = |day, hour| format!("DTSTART{}", at(day, hour));
+        let end = |day, hour| format!("DTEND{}", at(day, hour));
+        let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let of = |lines: &[String]| lines.to_vec();
+        // Around March 10, when 02:30 is missing in New York.
+        let masters = [
+            None,
+            Some(vec![start(8, 2), "RRULE:FREQ=DAILY;COUNT=6".into()]),
+            Some(vec![
+                start(8, 2),
+                end(9, 3),
+                "RRULE:FREQ=DAILY;COUNT=5".into(),
+            ]),
+            Some(vec![
+                start(7, 2),
+                "DURATION:P1D".into(),
+                "RRULE:FREQ=WEEKLY;UNTIL=20240328T233000Z".replace(
+                    "20240328T233000Z",
+                    match basis {
+                        "floating" => "20240328T233000",
+                        "date" => "20240328",
+                        _ => "20240328T233000Z",
+                    },
+                ),
+                format!("RDATE{}", at(9, 2)),
+                format!("EXDATE{}", at(14, 2)),
+            ]),
+        ];
+        let bodies = [
+            of(&[key(9)]),
+            of(&[key(9), start(10, 2)]),
+            of(&[key(9), start(9, 5), end(10, 6)]),
+            of(&[
+                key(9),
+                start(11, 2),
+                "DURATION:P2D".into(),
+                "SEQUENCE:1".into(),
+            ]),
+            of(&[
+                key(9),
+                "STATUS:CANCELLED".into(),
+                "DTSTAMP:20240301T000000Z".into(),
+            ]),
+            of(&[key(10), end(12, 3)]),
+            of(&[key(20), start(21, 1)]),
+            of(&[range(9), start(10, 3), "DURATION:P1D".into()]),
+            of(&[range(11), start(9, 1)]),
+            of(&[range(10), "STATUS:CANCELLED".into()]),
+            of(&[range(12)]),
+            // Refused.
+            of(&[key(9), start(9, 5), end(8, 2)]),
+            of(&[key(9), "DURATION:PT1H".into(), end(10, 2)]),
+            of(&[key(9), "RRULE:FREQ=DAILY".into()]),
+            own(&["RECURRENCE-ID:20240309T073000Z", "DTSTART:20240309T120000Z"]),
+            own(&[
+                "RECURRENCE-ID:20240309T073000Z",
+                "DTSTART;TZID=America/New_York:20240309T120000",
+                "DTEND:20240309T190000Z",
+            ]),
+        ];
+        let mut lists: Vec<Vec<&Vec<String>>> = vec![vec![]];
+        for one in &bodies {
+            lists.push(vec![one]);
+            lists.extend(bodies.iter().map(|two| vec![one, two]));
+        }
+        for master in &masters {
+            for list in &lists {
+                if master.is_none() && list.is_empty() {
+                    continue;
+                }
+                let all: Vec<Vec<String>> = master
+                    .iter()
+                    .cloned()
+                    .chain(list.iter().map(|l| l.to_vec()))
+                    .collect();
+                let all: Vec<Vec<&str>> = all
+                    .iter()
+                    .map(|c| c.iter().map(String::as_str).collect())
+                    .collect();
+                let events: Vec<(&str, &[&str])> = all.iter().map(|c| ("VEVENT", &c[..])).collect();
+                let text = object(&events);
+                let row = &read_stream(&text).unwrap()[0];
+                let texts: Vec<String> = list.iter().map(|lines| lines.join("\n")).collect();
+                for (gap, fold, gap2, fold2) in [
+                    (
+                        Gap::Forward,
+                        Fold::Earlier,
+                        other::Gap::Forward,
+                        other::Fold::Earlier,
+                    ),
+                    (Gap::Skip, Fold::Both, other::Gap::Skip, other::Fold::Both),
+                    (
+                        Gap::Backward,
+                        Fold::Later,
+                        other::Gap::Backward,
+                        other::Fold::Later,
+                    ),
+                    (
+                        Gap::Reject,
+                        Fold::Reject,
+                        other::Gap::Reject,
+                        other::Fold::Reject,
+                    ),
+                ] {
+                    let place = place("America/New_York", Policy { gap, fold });
+                    let mine = row.compile(place.context());
+                    let zone = other_zone(basis == "utc" && master.is_some());
+                    let master = master.as_ref().map(|lines| other::Master {
+                        fragment: lines.join("\n"),
+                        attached: None,
+                        cancelled: false,
+                    });
+                    let overrides: Vec<_> = texts
+                        .iter()
+                        .map(|t| other::Override::read(t).unwrap())
+                        .collect();
+                    let policy = other::Policy {
+                        gap: gap2,
+                        fold: fold2,
+                    };
+                    let theirs = other::Series::build(master, &overrides, zone, policy);
+                    let what = format!("{} {gap:?}", String::from_utf8_lossy(&text));
+                    let (mine, theirs) = match (mine, theirs) {
+                        (Ok(mine), Ok(theirs)) => (mine, theirs),
+                        (Err(mine), Err(theirs)) => {
+                            let mine = name_of(mine.fault);
+                            let mine = match mine.split_once('(') {
+                                Some(("Invalid", _)) => "Invalid".to_string(),
+                                _ => mine,
+                            };
+                            let theirs = match theirs {
+                                other::Fault::Property => "Unsupported(Property)".into(),
+                                other::Fault::MixedTimeBases => {
+                                    "Unsupported(MixedTimeBases)".into()
+                                }
+                                fault => format!("{fault:?}"),
+                            };
+                            assert_eq!(mine, theirs, "{what}");
+                            refused += 1;
+                            continue;
+                        }
+                        (mine, theirs) => panic!("{what}: {:?} {:?}", mine.err(), theirs.err()),
+                    };
+                    built_both += 1;
+                    if matches!(gap, Gap::Reject) {
+                        continue;
+                    }
+                    let until = instant("20240401T000000Z");
+                    let mine = mine.items(until).unwrap();
+                    let mine = mine.iter().map(|i| (i.start, i.key, i.end));
+                    let theirs = theirs.items(until);
+                    let theirs: Vec<_> = theirs.iter().map(|i| (i.start, i.key, i.end)).collect();
+                    assert_eq!(mine.collect::<Vec<_>>(), theirs, "{what}");
+                    compared += theirs.len();
+                }
+            }
+        }
+    }
+    assert!(built_both > 1_000 && refused > 1_000 && compared > 10_000);
+}
+
+/// The zone that a caller gives to the other model: UTC for a master in UTC.
+fn other_zone(utc: bool) -> &'static series_reference::Zone {
+    static ZONES: OnceLock<[series_reference::Zone; 2]> = OnceLock::new();
+    let load = || {
+        use series_reference::Zone;
+        [Zone::load("America/New_York"), Zone::utc()]
+    };
+    &ZONES.get_or_init(load)[usize::from(utc)]
 }
 
 // ---------------------------------------------------------------- damaged files

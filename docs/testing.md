@@ -787,13 +787,16 @@ exists yet. The tests are of these kinds:
   to six characters of a small alphabet, nesting by recursion for every sequence of
   up to six lines of a small set, folds at every octet of a file, and plans that
   `duration_reference.rs` reads from their text.
+* A comparison with [the model of a series](../design/series_reference.rs), by another
+  author, around the March change in New York: up to two overrides in each time basis,
+  with and without a master, under four policies. That model has no periods and no UTC
+  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
 * A file with one octet replaced, at every place. Only the absence of a panic and
   the order of the rows are checked.
 
-The model answers `Open` where the document can be read in two ways, and `Elsewhere`
-where a fault of RRULE has no class in the sections above. A comparison must count
-these cases and compare nothing in them. The test `open_points` lists the first kind.
-It does not cover the definitions in a VTIMEZONE, which the document skips, the
+The model answers `Open` where one part of a rule or one period has two different
+faults, because the document does not order them. A comparison must count these cases
+and compare nothing in them. The test `open_points` lists them. The model does not cover the definitions in a VTIMEZONE, which the document skips, the
 queries of a series, or the work of the reader.
 
 ```sh
