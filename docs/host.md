@@ -94,7 +94,9 @@ charged. The input limits bound them.
 ## Pages
 
 `max_items` is 1 through 65,536. Zero is `invalid` and more is
-`input-limit`. A page is `ok` even if it has no items. Its cursor is its
+`input-limit`. A window whose end is before its start is `invalid`, and one
+whose end equals its start has no items. The reason for either `invalid` is
+`RangeOrPageSize`. A page is `ok` even if it has no items. Its cursor is its
 last item, and is present only if another occurrence follows in the window.
 
 The cursor is a plain instant and does not record where it came from.
@@ -156,8 +158,9 @@ its last item to `resume` of its handle.
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row
 `NO_ROW`, which is 2⁶⁴ − 1 and also marks a group without a result. A group is
-an index, so number the group keys from 0 first. Of equal instants the lower
-row wins. Do not pass a row twice. Neither reduction reports rows that failed:
+an index, so number the group keys from 0 first. The results of
+`earliest` are in ascending order of instant and then row. Of equal instants
+the lower row wins. Do not pass a row twice. Neither reduction reports rows that failed:
 read their statuses before relying on a least time.
 
 **Ranges.** Rows are numbered from the first of the batch, in the results too.
@@ -191,7 +194,7 @@ must pass on a number that it does not know. Names are stable as well.
 | Code | Name | Meaning |
 |---|---|---|
 | 0 | `ok` | The call has a value: a handle, an instant, a truth value or a page |
-| 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor: none were given, or each was excluded or skipped in a gap |
+| 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor in range: none were given, or each was excluded or skipped in a gap |
 | 2 | `exhausted` | `next` only. No later occurrence through year 9999, and not `known-empty`. This is the answer after the last date of a schedule without a rule |
 | 3 | `invalid` | The input breaks the grammar or a range. See the reason |
 | 4 | `unsupported` | The input is outside the supported subset. See the reason |
