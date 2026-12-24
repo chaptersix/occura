@@ -7,6 +7,9 @@ use super::{
 };
 use crate::days_in_month;
 use alloc::vec::Vec;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct Period {
@@ -35,7 +38,18 @@ fn month_start(m: i64) -> i64 {
 }
 
 // Rank of the first fixed-grid occurrence at or after the query lower bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 < stride,
+        lower > seed ==> lower - seed + stride <= i64::MAX,
+    ensures
+        r == super::transition::spec_index(seed as int, lower as int, stride as int),
+))]
 pub(super) fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(super::transition::spec_index);
+    }
     if lower <= seed {
         return 0;
     }
