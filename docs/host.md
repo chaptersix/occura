@@ -191,8 +191,8 @@ must pass on a number that it does not know. Names are stable as well.
 | Code | Name | Meaning |
 |---|---|---|
 | 0 | `ok` | The call has a value: a handle, an instant, a truth value or a page |
-| 1 | `known-empty` | `next` only. The schedule has no rule and no dates left |
-| 2 | `exhausted` | `next` only. No later occurrence through year 9999 |
+| 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor: none were given, or each was excluded or skipped in a gap |
+| 2 | `exhausted` | `next` only. No later occurrence through year 9999, and not `known-empty`. This is the answer after the last date of a schedule without a rule |
 | 3 | `invalid` | The input breaks the grammar or a range. See the reason |
 | 4 | `unsupported` | The input is outside the supported subset. See the reason |
 | 5 | `missing-zone` | The zone is absent, unknown or not the one that the text needs |
@@ -216,6 +216,11 @@ it finds closed. Those conditions do not exist here.
 The secondary code says why an input is `invalid` or `unsupported`, and is 0
 for every other status. The same rules apply to these numbers. `Display`
 gives the text, which can change.
+
+A year outside 1970–2199 has the reason `CronYearRange` in both formats with
+that range. The status differs: `unsupported` for `cron-quartz` and `invalid`
+for `cron-eventbridge`. The other fields of these formats use `CronValueRange`,
+and so does the year of `cron-temporal`, whose range is 2000–2100.
 
 | Code | Reason | Text |
 |---|---|---|
