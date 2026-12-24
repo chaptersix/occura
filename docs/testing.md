@@ -160,8 +160,9 @@ hand cover late fires and what a new snapshot moves. `mise run host` also runs
 ### Conformance cases
 
 [host/conformance.json](../host/conformance.json) holds one list of cases for
-every host: this crate and each binding. [The test](../host/tests/conformance.rs)
-runs it here. Each case has:
+every host: this crate and each binding. `cases` has single calls and
+`batches` has [batch calls](#batch-cases). [The test](../host/tests/conformance.rs)
+runs it here. Each member of `cases` has:
 
 | Member | Contents |
 |---|---|
@@ -191,12 +192,49 @@ public interface:
   `open` has to succeed and the query has to give it.
 * Compare the status number, the reason number if there is one, and the whole
   value. A page without a cursor has `more` set to `null`.
-* Do not skip a case. Fail on a `version` or a call that it does not know.
+* Do not skip a case. A binding without batch calls runs `cases` alone and says
+  so. Fail on a `version` or a call that it does not know.
 * For a mismatch, report the name of the case, the `tzdb` of the file and the
   one from `versions()`. If they differ, the cause can be new zone data.
 
+`version` changes when the meaning of an existing member changes. New cases and
+new members leave it as it is.
+
 When an update of the zone data moves an expected instant, derive it again from
 the new data and update `tzdb`. If no case fails, update only `tzdb`.
+
+#### Batch cases
+
+The rules above hold for `batches` too. `name`, `source` and `why` are the same.
+`rows` lists the arguments of `open` for each row, and `calls` the
+[calls](host.md#batches) to make over them in order. Each call has:
+
+| Member | Contents |
+|---|---|
+| `query` | `call` is `next`, `due`, `earliest` or `least`, over the rows `from` up to but not including `to`. `row_effort` and `call_effort` are the two limits |
+| `query.after` | One cursor, or a list with one for each row of the range |
+| `query.start`, `end`, `max_items`, `room` | For `due`: the window, the items per row and the number of pairs that the output holds |
+| `query.most` | For `earliest`: the number of results to keep |
+| `query.group`, `groups` | For `least`: the group of each row of the range, and the number of groups |
+| `expect.rows` | For each row of the range, what `expect` of a single call has: `status`, `reason` if the documents fix it, and for status 0 the `value` |
+| `expect.resume` | The row to continue from, or `null`. It is never left out |
+| `expect.best` | For `earliest` and `least`: a row and an instant for each result, or `null` for a group without one |
+| `utc` | The instants in readable form. `null` stands for a row without a value and for a number that is no instant |
+
+The `value` of a row of `due` is a page of the pairs that the call wrote for it,
+with the last item as `more` if the row has more. Pairs come in the order of
+rows. `from`, `to`, `resume` and the rows in `best` count from the first row of
+the case. `after`, `group` and `expect.rows` count from the first of the range.
+Every number in the file is below 2⁵³ in magnitude, so a reader with only
+doubles is exact. `best` starts empty in each case and passes from each call to the next.
+Make the calls both on kept schedules and streamed, if a binding has both. The
+test checks that the batches cover each kind of call with one that stops and
+one that continues it, and good and failing rows in one call.
+
+The file has no call that is refused because its arguments do not fit together
+(`BatchShape`). What can be passed wrongly depends on the binding, so each
+tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
+crate.
 
 ## Fuzzing
 
