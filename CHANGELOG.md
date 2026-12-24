@@ -50,6 +50,15 @@ which a query returns `BudgetExceeded`.
   and plain rules in an IANA zone answer for far less. A counted rule whose
   second period is evaluated only to size a skip is charged one unit for it,
   which it was not before (#9).
+- In America/Nuuk and America/Godthab, local times from 23:00 to 23:59:59 on
+  2023-10-28 resolve to one instant, at offset -02. They were read as
+  repeated, because jiff 1.1.1 applies the zone's rule for later years too
+  early. `between`, `resume`, `window`, `matches`, cursor pages, `preview` and
+  `compare_zone` gave an instant one hour early, or two, or `RepeatedTime`
+  under `Overlap::Error`. `next` could disagree with them. Cron and Temporal
+  plans were affected when a search started more than three days before.
+  Applications that also enable jiff's default feature `tz-fat` were not
+  affected.
 
 ### API changes to the unreleased recurrence module
 
