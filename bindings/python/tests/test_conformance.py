@@ -2,7 +2,6 @@
 
 import json
 import unittest
-from collections import Counter
 from pathlib import Path
 
 import occura
@@ -45,77 +44,68 @@ def column(rows, name):
     return [row[name] for row in rows]
 
 
-def batch(source, query, rows):
-    """Status, reason and value of each row. A page is as in the file."""
-    effort = query["row_effort"]
-    if query["call"] == "due":
-        window = query["start"], query["end"]
-        got = source.due(*window, query["max_items"], effort=effort)
-        items = [[] for _ in range(rows)]
-        for row, unix in zip(got.row, got.unix):
-            items[row].append(unix)
+def batch(source, query, best):
+    """The rows, `resume` and `best` of a call as in the file, and its `best`
+    to pass on. The fields of `query` that are left over are an error."""
+    query = dict(query)
+    kind, first, end = (query.pop(name) for name in ("call", "from", "to"))
+    options = {
+        "effort": query.pop("row_effort"),
+        "call_effort": query.pop("call_effort"),
+        "rows": range(first, end),
+    }
+    if kind == "due":
+        got = source.due(max_pairs=query.pop("room"), **query, **options)
+        items = [[] for _ in range(end - first)]
+        for row, unix in zip(got.row, got.unix, strict=True):
+            items[row - first].append(unix)
         values = [
             {"items": page, "more": page[-1] if more else None}
-            for page, more in zip(items, got.more)
+            for page, more in zip(items, got.more, strict=True)
         ]
-    else:
-        # `earliest` and `least` give each row what `next` does.
-        got = source.next(query["after"], effort=effort)
+    elif kind == "next":
+        got = source.next(**query, **options)
         values = got.unix
-    return [
+    elif kind in ("earliest", "least"):
+        got = getattr(source, kind)(best=best, **query, **options)
+        values, best = got.unix, got.best
+    else:
+        raise AssertionError(f"unknown call {kind}")
+    rows = [
         (status, reason, value if status == 0 else None)
-        for status, reason, value in zip(got.status, got.reason, values)
+        for status, reason, value in zip(got.status, got.reason, values, strict=True)
     ]
+    found = None
+    if kind in ("earliest", "least"):
+        pairs = zip(best.row, best.unix, strict=True)
+        found = [None if row == -1 else [row, unix] for row, unix in pairs]
+    return rows, got.resume, found, best
 
 
 class Conformance(unittest.TestCase):
     def test_every_batch(self):
-        """The rows of every batch call, kept and streamed.
-
-        The package has no limit for a call, no room for pairs and neither
-        reduction. So a row that the file leaves to a later call is answered at
-        once, and `resume` and `best` have nothing to be compared with. The
-        output counts what is left out.
-        """
+        """Every batch call, kept and streamed."""
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertGreater(len(file["batches"]), 0)
-        names = occura.STATUS_NAMES.items()
-        left = {number for number, name in names if name == "not-attempted"}
-        calls, stopped = Counter(), 0
         for case in file["batches"]:
-            asked, answered = set(), set()
-            for i, call in enumerate(case["calls"]):
-                query, expect = call["query"], call["expect"]
-                self.assertIn(query["call"], {"next", "due", "earliest", "least"})
-                calls[query["call"]] += 1
-                stopped += expect["resume"] is not None
-                asked.update(range(query["from"], query["to"]))
-                rows = case["rows"][query["from"] : query["to"]]
-                self.assertEqual(len(rows), len(expect["rows"]))
-                names = ("format", "text", "start", "zone", "policy")
-                columns = occura.Rows(*(column(rows, name) for name in names))
-                for source in (columns, columns.open()):
-                    got = batch(source, query, len(rows))
-                    self.assertEqual(len(got), len(rows))
-                    for row, (one, want) in enumerate(zip(got, expect["rows"])):
-                        if want["status"] in left:
-                            continue
-                        answered.add(query["from"] + row)
+            names = ("format", "text", "start", "zone", "policy")
+            columns = occura.Rows(*(column(case["rows"], name) for name in names))
+            for source in (columns, columns.open()):
+                best = None
+                for i, call in enumerate(case["calls"]):
+                    expect = call["expect"]
+                    self.assertLessEqual(expect.keys(), {"rows", "resume", "best"})
+                    rows, resume, found, best = batch(source, call["query"], best)
+                    with self.subTest(case["name"], call=i):
+                        self.assertEqual(resume, expect["resume"])
+                        self.assertEqual(found, expect.get("best"))
+                        self.assertEqual(len(rows), len(expect["rows"]))
+                    for row, (one, want) in enumerate(zip(rows, expect["rows"])):
                         status, reason, value = one
                         with self.subTest(case["name"], call=i, row=row):
                             self.assertEqual(status, want["status"])
                             self.assertEqual(value, want.get("value"))
                             self.assertEqual(reason, want.get("reason", reason))
-            # Every row that is asked for is compared in some call. One case is about
-            # the limit of a call alone and answers no row.
-            if case["name"] != "batch-next-nothing-attempted":
-                self.assertEqual(answered, asked, case["name"])
-        print(
-            f"\nbatches: {len(file['batches'])} cases, calls {dict(calls)}. Not bound: "
-            f"earliest and least, so {calls['earliest'] + calls['least']} calls are "
-            f"compared by row without `best`, and the limits of a call, so {stopped} "
-            "calls are compared without `resume`"
-        )
 
     def test_every_case(self):
         file = json.loads(FILE.read_text(encoding="utf-8"))
