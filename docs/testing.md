@@ -217,8 +217,11 @@ One is left: a series without a master whose first TZID is of another zone and
 follows a floating or DATE key.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
-a set that are cron or Temporal plans, and an `OutOfRange` label of the master at
-the edge of the supported years.
+a set that are cron or Temporal plans, an `OutOfRange` label of the master at the
+edge of the supported years, and a master with
+[periods](rfc5545.md#periods-in-a-series) or
+[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), which the
+model of event ends does not read.
 
 ## CI
 

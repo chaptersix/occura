@@ -21,7 +21,10 @@
 //! Work is not counted: there is no budget, and no `BudgetExceeded`. The other
 //! limits are those of `duration_reference.rs`. In a zone, a label of the master
 //! whose instant falls outside the supported years is dropped here and not
-//! reported as `OutOfRange` ("Civil range errors at a transition").
+//! reported as `OutOfRange` ("Civil range errors at a transition"). A master with
+//! an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned start, cannot
+//! be read, because that model does not read one. "Periods in a series" is thus
+//! not modelled.
 
 #[allow(dead_code)]
 #[path = "duration_reference.rs"]
