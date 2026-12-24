@@ -100,7 +100,8 @@ pub(in crate::recurrence) open spec fn under(quota: Option<int>, n: int) -> bool
 // `collect_from` for: plain fixed grid, no UNTIL, no additions or exceptions,
 // cap == 1, stop == local_stop == END, zone envelope (-1d, +1d).
 // Left out because they cannot matter here: the `local < seed` skip (i >= 0),
-// and the `uniform` prefix jump, which charges what these steps charge.
+// and the `uniform` prefix jump, which gives the same verdict. The count of
+// steps is the charge of this plain loop. `successor` does not report it.
 pub(in crate::recurrence) enum Verdict { At(int), Exhausted, Fail(Fault) }
 
 pub(in crate::recurrence) enum Step {
@@ -326,23 +327,23 @@ pub(in crate::recurrence) open spec fn callable(g: Lattice, lo: int, s: Shift, q
     &&& i64::MIN + DAY <= lo
     // Zone::neighborhood: first change after lo-3d, kept only up to lo+4d.
     &&& lo - 3 * DAY < s.at <= lo + 4 * DAY
-    // rule.count is Option<u32>, widened by i64::from. This also makes every
-    // cost fit a 32-bit usize, so there is no None clause for that.
+    // rule.count is Option<u32>, widened by i64::from.
     &&& quota matches Some(q) ==> 0 <= q <= u32::MAX
 }
 
 /// The whole postcondition. The first two clauses fix the result completely.
+/// The work of the plain loop appears only inside the model: the function
+/// does not return it, since a query pays for what it does and not for that.
 /// The third is redundant given them; it is there to be read, and so that
 /// trust need not rest on `run` alone.
 pub(in crate::recurrence) open spec fn contract(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<int>,
-    r: Option<(Reply, usize)>) -> bool
+    r: Option<Reply>) -> bool
 {
     &&& r is None <==> declines(g, lo, s, p, quota)
-    &&& r matches Some((reply, cost)) ==>
-            says(reply, collector(g, lo, s, p, quota).0)
-            && cost == collector(g, lo, s, p, quota).1
-    &&& r matches Some((reply, cost)) ==>
-            exists|v: Verdict| #[trigger] says(reply, v) && readable(g, lo, s, p, quota, v, cost as int)
+    &&& r matches Some(reply) ==> says(reply, collector(g, lo, s, p, quota).0)
+    &&& r matches Some(reply) ==>
+            exists|v: Verdict| #[trigger] says(reply, v)
+                && readable(g, lo, s, p, quota, v, collector(g, lo, s, p, quota).1)
 }
 
 } // verus!

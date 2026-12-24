@@ -714,12 +714,10 @@ pub(super) proof fn debits(g: Lattice, lo: int, s: Shift, p: Policy, quota: Opti
         h < lo + 2 * DAY,
     ensures
         debit(g, lo, count(quota), h, stop(g, quota, h) - g.first(lo, count(quota))),
-        stop(g, quota, h) <= if quota is None { g.first(lo, None) + 5 * DAY } else { cap(quota) },
 {
     let q = count(quota);
     let f = g.first(lo, q);
     let d = g.stride as int;
-    let e = index(g.base as int, h + DAY, d);
     index_bounds(g.base as int, h + DAY, d);
     runs(g, lo, s, f);
     assert forall|i: int| f <= i implies
@@ -732,12 +730,6 @@ pub(super) proof fn debits(g: Lattice, lo: int, s: Shift, p: Policy, quota: Opti
     runs(g, lo, s, k);
     starts(g, lo, s, quota, k);
     below(g.base as int, h + DAY, d, k);
-    if quota is None && f + 5 * DAY < e {
-        let i = f + 5 * DAY;
-        below(g.base as int, h + DAY, d, i);
-        assert(i * d == f * d + 5 * DAY * d) by (nonlinear_arith) requires i == f + 5 * DAY;
-        starts(g, lo, s, quota, f);
-    }
 }
 
 // --- The answer ---
@@ -758,14 +750,14 @@ pub(in crate::recurrence) open spec fn answer(g: Lattice, lo: int, s: Shift, p: 
         }
     }
 }
-/// `answer` as the code returns it.
+/// `answer` as the code returns it, without the work of the loop.
 pub(in crate::recurrence) open spec fn answered(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>,
-    r: Option<(Reply, usize)>) -> bool
+    r: Option<Reply>) -> bool
 {
     if !premises(g, lo, s, p, count(quota)) { r is None }
     else {
         match (answer(g, lo, s, p, quota), r) {
-            (Some((x, n)), Some((y, m))) => x == y && n == m,
+            (Some((x, _)), Some(y)) => x == y,
             (None, None) => true,
             _ => false,
         }
@@ -776,26 +768,22 @@ pub(in crate::recurrence) open spec fn answered(g: Lattice, lo: int, s: Shift, p
 pub(super) proof fn closed_form(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>)
     requires callable(g, lo, s, quota),
     ensures
-        forall|r: Option<(Reply, usize)>| answered(g, lo, s, p, quota, r)
+        forall|r: Option<Reply>| answered(g, lo, s, p, quota, r)
             ==> #[trigger] contract(g, lo, s, p, count(quota), r),
         env(g, lo, s, p, quota) ==> bounded(g, lo, s, p, quota),
 {
     reveal(answer);
     if premises(g, lo, s, p, count(quota)) { accepted(g, lo, s, p, quota); }
 }
-/// The cost fits, and only COUNT ends the rule.
+/// Only COUNT ends the rule.
 pub(in crate::recurrence) open spec fn bounded(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>) -> bool {
-    &&& answer(g, lo, s, p, quota) matches Some((_, n)) ==> 0 <= n <= u32::MAX
-    &&& answer(g, lo, s, p, quota) matches Some((Reply::Exhausted, _)) ==> quota is Some
+    answer(g, lo, s, p, quota) matches Some((Reply::Exhausted, _)) ==> quota is Some
 }
 pub(super) proof fn accepted(g: Lattice, lo: int, s: Shift, p: Policy, quota: Option<i64>)
     requires env(g, lo, s, p, quota),
     ensures
         match answer(g, lo, s, p, quota) {
-            Some((r, n)) => {
-                &&& 0 <= n <= u32::MAX
-                &&& contract(g, lo, s, p, count(quota), Some((r, n as usize)))
-            },
+            Some((r, _)) => contract(g, lo, s, p, count(quota), Some(r)),
             None => contract(g, lo, s, p, count(quota), None),
         },
         !refused(g, lo, s, p, quota) && hit(g, lo, s, p, quota) is None ==> quota is Some,
@@ -811,7 +799,6 @@ pub(super) proof fn accepted(g: Lattice, lo: int, s: Shift, p: Policy, quota: Op
         let e = refusal(s, p).unwrap();
         readable_fail(g, lo, s, p, quota);
         agree_fail(g, lo, s, p, quota, e, j, f, 0, None);
-        few(g, lo, s, j);
         let n = j - f + 1;
         assert(readable(g, lo, s, p, q, Verdict::Fail(e), n));
         assert(says(answer(g, lo, s, p, quota).unwrap().0, Verdict::Fail(e)));
@@ -842,20 +829,6 @@ pub(super) proof fn accepted(g: Lattice, lo: int, s: Shift, p: Policy, quota: Op
         }
     }
 }
-/// Labels up to a fault are few.
-pub(super) proof fn few(g: Lattice, lo: int, s: Shift, j: int)
-    requires
-        covered(g, lo, s, None), g.stride <= DAY, g.seed <= lo - DAY,
-        g.first(lo, None) <= j < turn(g, lo, s, high(s)),
-    ensures j - g.first(lo, None) + 1 <= 10 * DAY,
-{
-    let f = g.first(lo, None);
-    turns(g, lo, s);
-    runs(g, lo, s, j);
-    runs(g, lo, s, f);
-    assert(j * g.stride - f * g.stride >= j - f) by (nonlinear_arith) requires f <= j, 1 <= g.stride;
-}
-
 /// The label of a reported policy error lies in the window with the one
 /// change. The counterpart of `checks::window`, which covers a hit.
 proof fn fault_window(g: Lattice, lo: int, s: Shift, p: Policy)

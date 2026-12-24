@@ -23,7 +23,20 @@ mod transition_tests;
 
 #[derive(Debug, Copy, Clone)]
 pub struct Limits {
+    /// The most units of effort one call on a [`Plan`] may use. Sets, cron
+    /// plans and Temporal plans have other units, and a set or Temporal plan
+    /// can use more in total: see "What work promises" in `docs/engine.md`.
+    ///
+    /// For a [`Plan`] a unit is one explicit date read, one period of the rule
+    /// evaluated with its first label, one further label in it, or one step in
+    /// elapsed time.
+    ///
+    /// If the budget is not enough, the call returns
+    /// [`Error::BudgetExceeded`]. A larger budget never loses or changes an
+    /// answer. The least budget that suffices is not specified and can change
+    /// in any version.
     pub work: usize,
+    /// The most instants in a page, from 1 through 65,536.
     pub items: usize,
 }
 impl Default for Limits {
@@ -51,11 +64,9 @@ pub struct Page {
 struct Budget(usize);
 
 impl Budget {
-    /// Spend `units`, or fail and spend nothing if fewer are left. A number
-    /// too large for the platform is more than any budget.
-    fn charge(&mut self, units: i64) -> Result<(), Error> {
-        let units = usize::try_from(units).map_err(|_| Error::BudgetExceeded)?;
-        self.0 = self.0.checked_sub(units).ok_or(Error::BudgetExceeded)?;
+    /// Pay for one unit of effort, directly before it is done.
+    fn charge(&mut self) -> Result<(), Error> {
+        self.0 = self.0.checked_sub(1).ok_or(Error::BudgetExceeded)?;
         Ok(())
     }
 }
@@ -109,7 +120,8 @@ impl Retained {
         budget: &mut Budget,
     ) -> Result<(), Error> {
         for &t in extra.range(window).take(cap) {
-            budget.charge(1)?;
+            budget.charge()?;
+            effort::spend();
             self.insert(t, cap);
         }
         Ok(())
@@ -313,28 +325,27 @@ impl Plan {
                 let quota = rule.count.map(i64::from);
                 let shortcut = zone.neighborhood(lo).and_then(|n| match n {
                     Neighborhood::Stable(offset) => match quota {
-                        None => grid
-                            .dense_next(seed, lo, offset)
-                            .map(|(t, n)| (Reply::At(t), n)),
+                        None => grid.dense_next(seed, lo, offset).map(Reply::At),
                         // No historical gap or fold can error or skip a slot.
-                        Some(n) if self.policy == PRE_TRANSITION => grid
+                        Some(n) if one_instant(self.policy) => grid
                             .counted_next(seed, lo, offset, n)
-                            .map(|(t, n)| (t.map_or(Reply::Exhausted, Reply::At), n)),
+                            .map(|t| t.map_or(Reply::Exhausted, Reply::At)),
                         _ => None,
                     },
                     Neighborhood::Change(shift) => {
                         grid.lattice(seed)?.successor(lo, shift, self.policy, quota)
                     }
                 });
-                if let Some((reply, cost)) = shortcut {
-                    return if work < cost {
-                        Err(Error::BudgetExceeded)
-                    } else {
-                        match reply {
-                            Reply::At(t) => Ok(Next::At(Instant(t))),
-                            Reply::Exhausted => Ok(Next::Exhausted),
-                            Reply::Fail(e) => Err(e),
-                        }
+                if let Some(reply) = shortcut {
+                    // Computing one period and its label is one unit.
+                    if work == 0 {
+                        return Err(Error::BudgetExceeded);
+                    }
+                    effort::spend();
+                    return match reply {
+                        Reply::At(t) => Ok(Next::At(Instant(t))),
+                        Reply::Exhausted => Ok(Next::Exhausted),
+                        Reply::Fail(e) => Err(e),
                     };
                 }
             }
@@ -363,17 +374,13 @@ impl Plan {
     /// Continue a window strictly after `last`, the cursor from [`Page::more`].
     /// Use the same window and a plan with the same [`Plan::snapshot`].
     ///
-    /// A rule with COUNT is generally counted from DTSTART again, so each call
-    /// charges the prefix before the cursor to `limits.work`, even where the
-    /// engine skips the scan. Reading such a series in pages costs roughly the
-    /// number of pages times the prefix. To avoid this, page with
+    /// A rule with COUNT is counted from DTSTART again. Where the engine cannot
+    /// skip the prefix before the cursor by arithmetic, each call spends
+    /// `limits.work` on it, and reading such a series in pages costs roughly
+    /// the number of pages times the prefix. To avoid this, page with
     /// [`Plan::first_page`] and [`Plan::next_page`], except for filtered rules
     /// in elapsed time. Otherwise prefer large pages, with a work limit that
     /// covers the history before the last page.
-    ///
-    /// The exceptions are a UTC rule from SECONDLY through WEEKLY and a rule
-    /// in elapsed time, both without BY selectors. Their rank is computed
-    /// directly and the prefix is not charged.
     pub fn resume(
         &self,
         window: Range<Instant>,
@@ -458,7 +465,8 @@ impl Plan {
         };
         let mut used = if plain { index } else { 0 };
         while lo < stop && used < limit && steps.at(index) < out.cutoff(cap, stop) {
-            budget.charge(1)?;
+            budget.charge()?;
+            effort::spend();
             let t = steps.at(index);
             index += 1;
             if plain || steps.admits(rule, t)? {
@@ -493,12 +501,6 @@ impl Reached for () {
 struct Place {
     index: i64,
     used: i64,
-}
-
-/// Where a seek lands and the work it owes for the periods it skipped.
-struct Landing {
-    place: Place,
-    debit: i64,
 }
 
 /// How a scan finds its first period without a restart.
@@ -596,18 +598,14 @@ impl<'a> Scan<'a> {
         out: &mut Retained,
         reached: &mut impl Reached,
     ) -> Result<(), Error> {
-        let start = self.start(restart);
-        budget.charge(start.debit)?;
-        let mut at = start.place;
+        let mut at = self.start(restart);
         loop {
             // DTSTART clips the first period, so its share of COUNT is known
             // only after a visit, which can also end the scan or fail. The
             // uniform seek is therefore a second seek, made at period one: a
             // scan that starts there or arrives there makes it once.
             if at.index == 1 && matches!(self.seek, Seek::Uniform) {
-                let next = self.seek_uniform(at);
-                budget.charge(next.debit)?;
-                at = next.place;
+                at = self.seek_uniform(at, budget)?;
             }
             if !self.visit(&mut at, budget, out, reached)? {
                 return Ok(());
@@ -618,10 +616,10 @@ impl<'a> Scan<'a> {
     // Seek contracts. Every seek skips only periods whose labels all precede
     // `lo + min`, so their instants precede the window. None of them can be
     // an occurrence, raise an error or meet the cutoff, which is at least
-    // `lo`. The seeks differ in what they owe for the skipped periods.
+    // `lo`. A skipped period is not searched, so it costs no work.
 
     /// Choose the first position. A restart takes precedence.
-    fn start(&self, restart: (i64, i64)) -> Landing {
+    fn start(&self, restart: (i64, i64)) -> Place {
         if restart.0 > 0 {
             return self.seek_restart(restart);
         }
@@ -629,113 +627,92 @@ impl<'a> Scan<'a> {
             Seek::Ranked => self.seek_ranked(),
             Seek::Window => self.seek_window(),
             Seek::Cycle(mask) => self.seek_cycle(mask),
-            Seek::Uniform | Seek::First => Landing {
-                place: Place { index: 0, used: 0 },
-                debit: 0,
-            },
+            Seek::Uniform | Seek::First => Place { index: 0, used: 0 },
         }
     }
     /// Continue at the restart of a cursor.
     ///
     /// The caller has checked that the period starts at or before `lo + min`.
     /// The COUNT is what the scans of the earlier pages had used there.
-    /// Those pages paid for the skipped periods, so this owes nothing.
-    fn seek_restart(&self, (index, used): (i64, i64)) -> Landing {
-        Landing {
-            place: Place { index, used },
-            debit: 0,
-        }
+    fn seek_restart(&self, (index, used): (i64, i64)) -> Place {
+        Place { index, used }
     }
     /// The first period whose only label is at or after `lo`, without a zone.
     ///
     /// Every period spends one COUNT, so the index is the COUNT a scan would
-    /// have used, or at least the limit if that scan would have ended. By
-    /// contract with callers a ranked query is not charged for the prefix.
-    fn seek_ranked(&self) -> Landing {
+    /// have used, or at least the limit if that scan would have ended.
+    fn seek_ranked(&self) -> Place {
         let index = self.grid.first_grid_hit(self.seed, self.lo);
-        Landing {
-            place: Place { index, used: index },
-            debit: 0,
-        }
+        Place { index, used: index }
     }
     /// The last period that starts at or before `lo + min`, or else the first
-    /// one, for a rule without COUNT.
-    ///
-    /// There is no COUNT to keep. An uncounted query is not charged for the
-    /// prefix.
-    fn seek_window(&self) -> Landing {
-        Landing {
-            place: Place {
-                index: self.grid.seek(self.lo + self.min),
-                used: 0,
-            },
-            debit: 0,
+    /// one, for a rule without COUNT. There is no COUNT to keep.
+    fn seek_window(&self) -> Place {
+        Place {
+            index: self.grid.seek(self.lo + self.min),
+            used: 0,
         }
     }
     /// Skip whole cycles of seven daily periods before the one that holds
     /// `lo + min`.
     ///
-    /// Each cycle has one candidate for every bit of `mask`. A scan charges
-    /// one unit for each period, with or without its single candidate, and
-    /// spends one COUNT for each candidate. This owes and uses the same.
-    /// At least one COUNT is left, so the scan would not have ended earlier.
-    fn seek_cycle(&self, mask: u8) -> Landing {
+    /// Each cycle has one candidate for every bit of `mask`. A scan spends one
+    /// COUNT for each candidate, and this uses the same. At least one COUNT is
+    /// left, so the scan would not have ended earlier.
+    fn seek_cycle(&self, mask: u8) -> Place {
         let hits = i64::from(mask.count_ones());
         let cycles = (self.grid.seek(self.lo + self.min) / 7).min((self.limit - 1) / hits);
-        let index = cycles * 7;
-        Landing {
-            place: Place {
-                index,
-                used: cycles * hits,
-            },
-            debit: index,
+        Place {
+            index: cycles * 7,
+            used: cycles * hits,
         }
     }
     /// Skip periods from the second one, at `from`, to the one that holds
     /// `lo + min`.
     ///
     /// All of them have as many candidates as the second period, none before
-    /// DTSTART. A scan charges each period one unit, plus one for each
-    /// candidate after the first, and spends one COUNT for each candidate.
-    /// This owes and uses the same. At least one COUNT is left, so the scan
-    /// would not have ended earlier. The period in which COUNT runs out is
-    /// not skipped.
-    fn seek_uniform(&self, from: Place) -> Landing {
-        let stay = Landing {
-            place: from,
-            debit: 0,
-        };
+    /// DTSTART. A scan spends one COUNT for each candidate, and this uses the
+    /// same. At least one COUNT is left, so the scan would not have ended
+    /// earlier. The period in which COUNT runs out is not skipped.
+    ///
+    /// Evaluating the second period to count its candidates is one unit.
+    fn seek_uniform(&self, from: Place, budget: &mut Budget) -> Result<Place, Error> {
         let ahead = self.grid.seek(self.lo + self.min) - from.index;
         if ahead <= 0 || from.used >= self.limit {
-            return stay;
+            return Ok(from);
         }
         let Some(period) = self.grid.period(from.index) else {
-            return stay;
+            return Ok(from);
         };
-        let each = match self.labels(from.index, period) {
-            Labels::None => 0,
-            Labels::One(_) => 1,
-            Labels::Many(product) => product.len() as i64,
+        let each = match self.candidates {
+            Candidates::Tick => 1,
+            _ => {
+                budget.charge()?;
+                match self.labels(from.index, period) {
+                    Labels::None => 0,
+                    Labels::One(_) => 1,
+                    Labels::Many(product) => product.len() as i64,
+                }
+            }
         };
         let skipped = if each == 0 {
             ahead
         } else {
             ahead.min((self.limit - from.used - 1) / each)
         };
-        Landing {
-            place: Place {
-                index: from.index + skipped,
-                used: from.used + skipped * each,
-            },
-            // At most one unit per second of the era, so this fits.
-            debit: skipped * each.max(1),
-        }
+        Ok(Place {
+            index: from.index + skipped,
+            used: from.used + skipped * each,
+        })
     }
 
     /// The candidates of a period, which may precede DTSTART in the first.
     fn labels(&self, index: i64, period: Period) -> Labels<'a> {
         match self.candidates {
-            Candidates::Cycle(mask) if mask & (1 << (index % 7)) == 0 => Labels::None,
+            Candidates::Cycle(mask) if mask & (1 << (index % 7)) == 0 => {
+                effort::spend();
+                Labels::None
+            }
             Candidates::Tick | Candidates::Cycle(_) => {
                 match self.grid.plain_tick(self.seed, index) {
                     Some(label) => Labels::One(label),
@@ -769,18 +746,17 @@ impl<'a> Scan<'a> {
         if self.ended(period.start, at.used, out.cutoff(self.cap, self.stop)) {
             return Ok(false);
         }
-        budget.charge(1)?;
+        budget.charge()?;
         let labels = self.labels(at.index, period);
         at.index += 1;
         match labels {
             Labels::None => {}
-            Labels::One(label) => return self.candidate(label, 0, &mut at.used, budget, out),
+            Labels::One(label) => return self.candidate(label, true, &mut at.used, budget, out),
             Labels::Many(product) => {
                 let count = product.len();
                 let mut i = 0;
                 while i < count {
-                    let cost = i64::from(i > 0);
-                    if !self.candidate(product.label(i), cost, &mut at.used, budget, out)? {
+                    if !self.candidate(product.label(i), i == 0, &mut at.used, budget, out)? {
                         return Ok(false);
                     }
                     i += 1;
@@ -789,7 +765,8 @@ impl<'a> Scan<'a> {
         }
         Ok(true)
     }
-    /// Examine one candidate, which costs `cost` unless it ends the scan.
+    /// Examine one candidate. The `first` of a period is paid for with it. Any
+    /// other costs one unit unless it ends the scan.
     /// False ends the scan: neither this label nor a later one can change the
     /// result. A label before DTSTART is no occurrence and spends no COUNT.
     // Two callers otherwise keep it out of line, at 13% on a page of 16.
@@ -797,7 +774,7 @@ impl<'a> Scan<'a> {
     fn candidate(
         &self,
         label: i64,
-        cost: i64,
+        first: bool,
         used: &mut i64,
         budget: &mut Budget,
         out: &mut Retained,
@@ -806,7 +783,9 @@ impl<'a> Scan<'a> {
         if self.ended(label, *used, upper) {
             return Ok(false);
         }
-        budget.charge(cost)?;
+        if !first {
+            budget.charge()?;
+        }
         if label >= self.seed && self.resolve(label, upper, out)? {
             *used += 1;
         }
@@ -828,6 +807,7 @@ impl<'a> Scan<'a> {
             self.lo
         };
         let zone = self.plan.zone.as_ref();
+        effort::label();
         let candidate = super::zone::relevant_hits(zone, self.plan.policy, label, from..upper)?;
         let [first, second] = candidate.hits;
         self.offer(first, out);
@@ -845,10 +825,10 @@ impl<'a> Scan<'a> {
 }
 
 /// Whether every label from DTSTART on resolves without an error and spends
-/// one COUNT. PRE_TRANSITION resolves every gap and fold to one instant.
+/// one COUNT.
 fn total(plan: &Plan, seed: i64) -> bool {
     match &plan.zone {
-        Some(zone) => zone.total() && plan.policy == PRE_TRANSITION && seed >= DAY,
+        Some(zone) => zone.total() && one_instant(plan.policy) && seed >= DAY,
         None => true,
     }
 }
@@ -891,6 +871,54 @@ impl Seek {
         }
     }
 }
+
+/// Whether local labels resolve as under `PRE_TRANSITION`, which gives every
+/// gap and fold one instant. Rules that step in elapsed time do not get here,
+/// so `sub_daily` does not matter.
+fn one_instant(policy: Policy) -> bool {
+    policy.gap == PRE_TRANSITION.gap && policy.overlap == PRE_TRANSITION.overlap
+}
+
+/// Units of work done, counted where the work happens and not where it is
+/// charged, so that tests can compare the two.
+pub(super) mod effort {
+    /// One step other than resolving a label.
+    #[cfg(not(test))]
+    pub fn spend() {}
+    /// One label resolved. The first after a step belongs to that step.
+    #[cfg(not(test))]
+    pub fn label() {}
+    #[cfg(test)]
+    pub use counted::{label, measure, spend};
+    #[cfg(test)]
+    mod counted {
+        extern crate std;
+        use core::cell::Cell;
+        std::thread_local! {
+            static SPENT: Cell<usize> = const { Cell::new(0) };
+            static FIRST: Cell<bool> = const { Cell::new(false) };
+        }
+        pub fn spend() {
+            SPENT.with(|n| n.set(n.get() + 1));
+            FIRST.with(|first| first.set(true));
+        }
+        pub fn label() {
+            if !FIRST.with(|first| first.replace(false)) {
+                SPENT.with(|n| n.set(n.get() + 1));
+            }
+        }
+        pub fn measure<T>(call: impl FnOnce() -> T) -> (T, usize) {
+            SPENT.with(|n| n.set(0));
+            FIRST.with(|first| first.set(false));
+            let out = call();
+            (out, SPENT.with(Cell::get))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "work_tests.rs"]
+mod work_tests;
 
 #[cfg(all(kani, occura_partition, not(feature = "iana")))]
 mod contracts {
