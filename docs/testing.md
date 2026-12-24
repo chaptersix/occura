@@ -27,7 +27,6 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run fresh-properties` | [Every property from a new seed](#fresh-seeds). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
-| `mise run builds` | `bench`, `msrv` and `no-std` |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
@@ -145,8 +144,8 @@ compares ISO week numbers over a full Gregorian cycle.
 
 [ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
 push and pull request, one job for each task in its matrix. `mise run TASK`
-repeats a job. The groups `crate`, `bindings`, `builds` and `sweep-*` exist
-only to give the jobs similar lengths. [The format gate](#format-gate) expands
+repeats a job. The groups `crate`, `short` and `sweep-*` exist only to give
+the jobs similar lengths. [The format gate](#format-gate) expands
 `verify` into its tasks and fails if ci.yml leaves one out.
 
 The Temporal sweep is too long for one job. One half runs the tests whose path
@@ -160,10 +159,12 @@ of the one before it on the same branch or pull request. Runs on `main` are
 never cancelled.
 
 A commit pushed to an open pull request starts two runs. The one for the push
-tests the branch alone, and the other tests its merge with `main`. The first
-stops if it finds the second. If it finds none, for example because of a merge
-conflict, or cannot tell, it runs everything. The result of a run for a branch
-is named `ci (branch)`, so that it cannot stand for the required `ci`.
+tests the branch alone, and the other tests its merge with the base. The first
+stops early if the pull request already has the commit and can be merged. If
+there is a conflict, or it cannot tell, it runs everything. `ci` is the name of
+the last job only in the run for the pull request. In the other it is
+`branch-ci`, which is skipped after an early stop, never green. Changing the
+base of a pull request starts no run, so push again after doing that.
 
 ### Fresh seeds
 
@@ -171,6 +172,7 @@ The cron and Temporal properties draw from a fixed seed, so `check` and
 `sweeps` repeat the same cases every time. Once a day
 [another workflow](../.github/workflows/properties-scheduled.yml) runs every
 property of the design crate with the case count of the sweeps and a new seed.
+It also draws new rows for [the UTC sample](#extended-audit) and keeps them if it fails.
 The first line of its output has the seed. To repeat a run at the same commit:
 
 ```sh

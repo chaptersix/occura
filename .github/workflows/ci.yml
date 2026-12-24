@@ -8,16 +8,17 @@ permissions:
 # A new commit replaces the run of the last one, except on main. The group of
 # each run there is its own, because a shared one also drops a waiting run.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
-  # Whether a run for a pull request already tests this commit. Any doubt means
-  # no, and then this run tests it.
+  # A commit pushed to an open pull request also starts a run that tests its
+  # merge with main. The run for the push then stops here. GitHub starts no
+  # such run for a conflict. Any error or doubt runs everything.
   covered:
+    name: covered by pull request
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read
       pull-requests: read
     outputs:
       found: ${{ steps.find.outputs.found }}
@@ -27,14 +28,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
-          REPO: repos/${{ github.repository }}
         run: |
-          count() { gh api -X GET "$@" || echo 0; }
-          open=$(count "$REPO/pulls" -f state=open -f head="$HEAD" --jq length)
-          [ "$open" -gt 0 ] || exit 0
+          pulls="repos/$GITHUB_REPOSITORY/pulls"
+          number=$(gh api -X GET "$pulls" -f state=open -f head="$HEAD" --jq '.[0].number // empty') || exit 0
+          [ -n "$number" ] || exit 0
+          # The new commit and whether it can be merged take a moment to show.
           for _ in 1 2 3 4 5 6; do
-            runs=$(count "$REPO/actions/workflows/ci.yml/runs" -f event=pull_request -f head_sha="$GITHUB_SHA" --jq .total_count)
-            if [ "$runs" -gt 0 ]; then echo found=true >> "$GITHUB_OUTPUT"; exit 0; fi
+            now=$(gh api "$pulls/$number" --jq '[.state, .head.repo.full_name, .head.sha, .mergeable] | map(tostring) | join(" ")') || exit 0
+            case "$now" in
+              "open $GITHUB_REPOSITORY $GITHUB_SHA true")
+                echo found=true >> "$GITHUB_OUTPUT"
+                echo "No tests ran here. The run of [pull request $number]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number) tests this commit merged with its base." >> "$GITHUB_STEP_SUMMARY"
+                exit 0 ;;
+              "open $GITHUB_REPOSITORY $GITHUB_SHA false") exit 0 ;;
+            esac
             sleep 5
           done
   linux:
@@ -56,9 +63,7 @@ jobs:
           - task: sweep-temporal
           - task: crate
           - task: design
-          - task: builds
-          - task: bindings
-          - task: verus
+          - task: short
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -69,10 +74,14 @@ jobs:
           cache: false
       - run: mise run ${{ matrix.task }}
       - uses: actions/upload-artifact@v4
-        if: failure() && matrix.task == 'fuzz'
+        if: failure()
         with:
-          name: fuzz-failures
-          path: fuzz/artifacts/
+          name: ${{ matrix.task }}-failures
+          # Fuzz inputs, and the random rows of `mise run sweep-fixed`.
+          path: |
+            fuzz/artifacts/
+            design/target/utc-sample.bin
+          if-no-files-found: ignore
   python:
     name: python (${{ matrix.os }})
     needs: covered
@@ -81,11 +90,10 @@ jobs:
       fail-fast: false
       matrix:
         # The checksum is that of the mise binary for the platform.
+        # macos.yml has the macOS job.
         include:
           - os: ubuntu-latest
             sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
-          - os: macos-latest
-            sha256: b49fa1881188ddc1b3e79f4667b8f1584be0749a981c4947d1b677fe20fc1ac9
           - os: windows-latest
             sha256: 1031dfb5ea7d261cde6c3a7c485ac9c7013997b8bb963ec407b7146707a92e66
     runs-on: ${{ matrix.os }}
@@ -100,9 +108,11 @@ jobs:
           cache: false
       - run: mise run python
   # The one result to require. It fails unless every job above succeeded, so
-  # also if one was skipped or cancelled.
+  # also if one was skipped or cancelled. Only a run for a pull request may
+  # call it `ci`: a run for a push that stops early skips this job, and GitHub
+  # can take a skipped check for a passed one.
   ci:
-    name: ci${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && ' (branch)' || '' }}
+    name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}
     if: always() && needs.covered.outputs.found != 'true'
     needs: [covered, linux, python]
     runs-on: ubuntu-latest

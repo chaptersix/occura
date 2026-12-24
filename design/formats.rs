@@ -588,7 +588,7 @@ fn tasks_run(text: &str) -> Vec<String> {
     out
 }
 
-/// The tasks that no workflow runs, neither by name nor by all their parts.
+/// The tasks that are not among `runs`, neither by name nor by all their parts.
 fn not_run(repo: &Repo, name: &str, runs: &[String]) -> Vec<String> {
     if runs.iter().any(|r| r == name) {
         return Vec::new();
@@ -632,6 +632,14 @@ fn one_result(repo: &Repo) -> Vec<String> {
         }
     }
     let always = "if: always() && needs.covered.outputs.found != 'true'";
+    // A skipped `ci` could count as passed, so a run that may skip it has
+    // another name for it.
+    let named = "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}";
+    if !last.iter().any(|l| l == named) {
+        out.push(format!(
+            "{dir}/ci.yml: a run for a push may call its last job ci"
+        ));
+    }
     let verdict = "all(.[]; .result == \"success\")";
     if !last.iter().any(|l| l == always) || !last.iter().any(|l| l.contains(verdict)) {
         out.push(format!(
@@ -641,10 +649,9 @@ fn one_result(repo: &Repo) -> Vec<String> {
     out
 }
 
-/// `mise run verify` and the workflows must run the same tasks.
+/// ci.yml must run every task of `mise run verify`. Workflows may run more.
 fn workflows(repo: &Repo) -> Vec<String> {
     let dir = ".github/workflows";
-    let mut runs = Vec::new();
     let mut out = Vec::new();
     for file in repo.names(dir) {
         for (i, line) in repo.text(&format!("{dir}/{file}")).lines().enumerate() {
@@ -655,7 +662,6 @@ fn workflows(repo: &Repo) -> Vec<String> {
                 ));
             }
         }
-        runs.extend(tasks_run(&repo.text(&format!("{dir}/{file}"))));
     }
     let manifest = repo.text("Cargo.toml");
     let minimum = manifest
@@ -668,6 +674,16 @@ fn workflows(repo: &Repo) -> Vec<String> {
             "the msrv task in mise.toml does not use Rust {minimum}, the rust-version in Cargo.toml"
         ));
     }
+    // A scheduled run comes too late for a pull request, so it does not count.
+    let mut runs = tasks_run(&repo.text(&format!("{dir}/ci.yml")));
+    let mut next = 0;
+    while next < runs.len() {
+        let body = task(repo, &runs[next]);
+        let parts = subtasks(&body).into_iter().map(str::to_string);
+        let new: Vec<String> = parts.filter(|p| !runs.contains(p)).collect();
+        runs.extend(new);
+        next += 1;
+    }
     let verify = task(repo, "verify");
     let tasks = subtasks(&verify);
     if tasks.is_empty() {
@@ -675,7 +691,7 @@ fn workflows(repo: &Repo) -> Vec<String> {
     }
     for name in tasks {
         let missing = not_run(repo, name, &runs).into_iter();
-        out.extend(missing.map(|name| format!("no workflow runs `mise run {name}`")));
+        out.extend(missing.map(|name| format!("ci.yml does not run `mise run {name}`")));
     }
     out.extend(one_result(repo));
     let mut tests = commands(repo, "verify");
@@ -986,7 +1002,7 @@ fn each_requirement_is_enforced() {
     );
     case(
         &[(".github/workflows/ci.yml", "- task: proofs", "- os: proofs")],
-        &["no workflow runs `mise run proofs`"],
+        &["ci.yml does not run `mise run proofs`"],
     );
     case(
         &[(
@@ -1001,36 +1017,42 @@ fn each_requirement_is_enforced() {
     // that no step reads.
     case(
         &[(ci, "- task: sweep-temporal-heavy\n", "")],
-        &["no workflow runs `mise run sweep-temporal-heavy`"],
+        &["ci.yml does not run `mise run sweep-temporal-heavy`"],
     );
+    let weekly = "jobs:\n  a:\n    steps:\n      - run: mise run proofs\n";
+    let mut repo = Repo::new();
+    edit(&mut repo, ci, "- task: proofs", "- os: proofs");
+    let extra = ".github/workflows/extra.yml".to_string();
+    repo.edits.insert(extra, Some(weekly.to_string()));
+    assert_eq!(added(&repo), ["ci.yml does not run `mise run proofs`"]);
     case(
         &[(
             "mise.toml",
             "run = [{ task = \"crate\" }, ",
             "run = [\"true\", { task = \"crate\" }, ",
         )],
-        &["no workflow runs `mise run check`"],
+        &["ci.yml does not run `mise run check`"],
     );
     case(
         &[(ci, "mise run ${{ matrix.task }}", "true")],
         &[
-            "no workflow runs `mise run fmt`",
-            "no workflow runs `mise run clippy`",
-            "no workflow runs `mise run test`",
-            "no workflow runs `mise run package`",
-            "no workflow runs `mise run design`",
-            "no workflow runs `mise run host`",
-            "no workflow runs `mise run wasm`",
-            "no workflow runs `mise run wasm-demo`",
-            "no workflow runs `mise run sweep-fixed`",
-            "no workflow runs `mise run sweep-temporal`",
-            "no workflow runs `mise run sweep-temporal-heavy`",
-            "no workflow runs `mise run bench`",
-            "no workflow runs `mise run msrv`",
-            "no workflow runs `mise run no-std`",
-            "no workflow runs `mise run proofs`",
-            "no workflow runs `mise run verus`",
-            "no workflow runs `mise run fuzz`",
+            "ci.yml does not run `mise run fmt`",
+            "ci.yml does not run `mise run clippy`",
+            "ci.yml does not run `mise run test`",
+            "ci.yml does not run `mise run package`",
+            "ci.yml does not run `mise run design`",
+            "ci.yml does not run `mise run host`",
+            "ci.yml does not run `mise run wasm`",
+            "ci.yml does not run `mise run wasm-demo`",
+            "ci.yml does not run `mise run sweep-fixed`",
+            "ci.yml does not run `mise run sweep-temporal`",
+            "ci.yml does not run `mise run sweep-temporal-heavy`",
+            "ci.yml does not run `mise run bench`",
+            "ci.yml does not run `mise run msrv`",
+            "ci.yml does not run `mise run no-std`",
+            "ci.yml does not run `mise run proofs`",
+            "ci.yml does not run `mise run verus`",
+            "ci.yml does not run `mise run fuzz`",
         ],
     );
 
@@ -1046,6 +1068,10 @@ fn each_requirement_is_enforced() {
     case(
         &[(ci, "if: always()", "if: success()")],
         &[".github/workflows/ci.yml: the job ci does not check every result"],
+    );
+    case(
+        &[(ci, " || 'branch-ci' }}", " || 'ci' }}")],
+        &[".github/workflows/ci.yml: a run for a push may call its last job ci"],
     );
     case(
         &[(

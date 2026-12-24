@@ -19,3 +19,9 @@ jobs:
           cache: false
       # The first line of the output has the seed. See docs/testing.md.
       - run: mise run fresh-properties
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: utc-sample
+          path: design/target/utc-sample.bin
+          if-no-files-found: ignore

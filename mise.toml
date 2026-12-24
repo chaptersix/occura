@@ -41,9 +41,9 @@ run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "packa
 description = "The host API, the WebAssembly module and the demo page"
 run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
 
-[tasks.builds]
-description = "Benchmark answers and builds for other toolchains and targets"
-run = [{ task = "bench" }, { task = "msrv" }, { task = "no-std" }]
+[tasks.short]
+description = "Checks too short for a CI job each"
+run = [{ task = "bindings" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }]
 
 [tasks.fmt]
 description = "Check formatting"
@@ -178,9 +178,11 @@ run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --t
 # The sweeps draw the same cases every time. CI runs this once a day.
 [tasks.fresh-properties]
 description = "Every property of the design crate from a new seed: PROPTEST_RNG_SEED=N mise run fresh-properties repeats a run"
-env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", PROPTEST_RNG_SEED = "{{ get_env(name='PROPTEST_RNG_SEED', default=exec(command='od -An -N4 -tu4 /dev/urandom')) | trim }}" }
+env = { OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin", PROPTEST_CASES = "{{ vars.sweep_cases }}", PROPTEST_RNG_SEED = "{{ get_env(name='PROPTEST_RNG_SEED', default=exec(command='od -An -N4 -tu4 /dev/urandom')) | trim }}" }
 run = [
   "echo \"PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED PROPTEST_CASES=$PROPTEST_CASES\"",
+  "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit fixed_size_utc_sample -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test properties",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test reference",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cursor",
@@ -391,4 +393,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "builds" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
