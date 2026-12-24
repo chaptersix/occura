@@ -232,8 +232,11 @@ distinct error paths.
 * Uncounted rules seek to the window using conservative offset bounds.
   For an IANA zone these are a day on either side. A sub-daily rule in local
   labels uses the offsets in force around the start of the window instead,
-  for its seek and for its end, unless the zone changes twice within about a
-  week there. The [conditions](verification.md#offsets-near-a-window) hold for
+  for its seek and for its end. It still uses the day on either side in three
+  cases: the zone changes twice within about a week there, the window starts in
+  the first four or the last five days of the supported range, or, for the end
+  alone, the cutoff is more than two days after the start of the window. The
+  [conditions](verification.md#offsets-near-a-window) hold for
   counted rules too, where they can skip a prefix. A cursor of such a rule
   still names a restart by the day on either side, but the next page does not
   search the periods from there to its own start.
