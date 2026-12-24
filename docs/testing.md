@@ -31,7 +31,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
-| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and [on macOS](#macos) after a merge |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and nightly [on macOS](#macos) |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
@@ -141,21 +141,22 @@ compares ISO week numbers over a full Gregorian cycle.
 
 GitHub often has no macOS runner, and cancels the job before it starts. So
 [a workflow of its own](../.github/workflows/macos.yml) runs `mise run python`
-there on each push to `main`, once a day and by hand, but not on branches.
+there, nightly and by hand. Branches, pull requests and merges start no macOS
+job, and neither `check` nor `verify` needs a Mac.
 [Its runs](https://github.com/chaptersix/occura/actions/workflows/macos.yml)
 show the last result and its commit.
 
-* A passing branch run covers Linux and Windows only.
+* A passing run of a branch or of `main` covers Linux and Windows only.
 * A macOS job that never started counts as not tested.
-* A release needs a macOS job that passed on that exact commit.
+* A release needs a macOS job that passed on that exact commit. Start the
+  workflow by hand on a branch or tag that points to it.
 
 To find the result for a commit, look for the run of the "macOS" workflow with
-its hash, or for the check `python (macos-latest)` on the page of the commit. A
-scheduled or manual run tests the head of `main` at that time, so it counts for
-a release only if that head is the release commit.
+its hash, or for the check `python (macos-latest)` on the page of the commit.
+Most commits have none. The nightly run tests the head of `main` at that time.
 
 GitHub turns off the schedule of a public repository after 60 days without
-activity. The run after a push does not depend on the schedule.
+activity. Then nothing tests macOS until someone turns the workflow on again.
 
 ## Host API
 
