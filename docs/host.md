@@ -394,3 +394,12 @@ and so does the year of `cron-temporal`, whose range is 2000–2100.
 | 237 | `CronShortInterval` | interval below one second |
 | 238 | `CronIntervalPhase` | phase at or beyond the interval |
 | 239 | `TemporalZoneConflict` | conflicting time zone names |
+| 240 | `DuplicateEnd` | duplicate DTEND |
+| 241 | `DuplicateDuration` | duplicate DURATION |
+| 242 | `EndWithDuration` | DTEND with DURATION |
+| 243 | `EndNotLater` | DTEND not later than DTSTART |
+| 244 | `DurationSyntax` | duration syntax |
+| 245 | `NegativeDuration` | negative duration |
+| 246 | `ZeroLength` | length of zero |
+| 247 | `DateLength` | DATE with a length in hours, minutes or seconds |
+| 248 | `ExistingLength` | plan with a length already |
