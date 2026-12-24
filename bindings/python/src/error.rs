@@ -50,7 +50,7 @@ macro_rules! statuses {
 }
 
 statuses! {
-    KnownEmpty: NoOccurrence = "The schedule has no rule and no dates left.",
+    KnownEmpty: NoOccurrence = "The schedule has no rule and holds no dates at all.",
     Exhausted: NoOccurrence = "No later occurrence through year 9999.",
     Invalid: OccuraError = "The input breaks the grammar or a range.",
     Unsupported: OccuraError = "The input is outside the supported subset.",

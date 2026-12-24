@@ -1,8 +1,9 @@
 use crate::instant;
 use pyo3::buffer::{PyBuffer, PyUntypedBuffer};
-use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyIterator, PyMemoryView, PyString};
+use pyo3::types::{PyByteArray, PyBytes, PyIterator, PyMemoryView, PyString};
+use std::ops::Range;
 
 /// A column of strings. It holds the caller's `str` objects, which cannot
 /// change, and not the sequence that they came in, which can.
@@ -27,6 +28,21 @@ fn string(name: &str, value: &Bound<'_, PyAny>, row: Option<usize>) -> PyResult<
     Ok(string.clone().unbind())
 }
 
+/// An empty vector with room for `n` values.
+pub fn room<T>(n: usize, name: &str) -> PyResult<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(n)
+        .map_err(|_| PyMemoryError::new_err(format!("no memory for {name}")))?;
+    Ok(out)
+}
+
+/// `n` times the value.
+pub fn filled<T: Clone>(value: T, n: usize, name: &str) -> PyResult<Vec<T>> {
+    let mut out = room(n, name)?;
+    out.resize(n, value);
+    Ok(out)
+}
+
 /// Read the items of an iterable, which can be endless. It ends with an error
 /// after `rows` items if that is known, and otherwise on a signal or without
 /// memory.
@@ -41,7 +57,7 @@ fn collect<T>(
     for (row, item) in items.enumerate() {
         if rows.is_some_and(|rows| row >= rows) {
             return Err(PyValueError::new_err(format!(
-                "{name} has more rows than text, which has {row}"
+                "{name} has more than {row} rows"
             )));
         }
         if row % 4096 == 0 {
@@ -62,7 +78,7 @@ fn length(name: &str, len: usize, rows: usize) -> PyResult<()> {
         return Ok(());
     }
     Err(PyValueError::new_err(format!(
-        "{name} has {len} rows and text has {rows}"
+        "{name} has {len} rows, not {rows}"
     )))
 }
 
@@ -101,12 +117,23 @@ impl Column {
         collect(name, value.try_iter()?, Some(rows), read).map(Self::Each)
     }
 
-    /// One entry per row. The strings are those of the `str` objects.
-    pub fn view<'a>(&'a self, py: Python<'a>, rows: usize) -> PyResult<Vec<Option<&'a str>>> {
+    /// The entries of the given rows. The strings are those of the `str`
+    /// objects.
+    pub fn view<'a>(
+        &'a self,
+        py: Python<'a>,
+        rows: Range<usize>,
+    ) -> PyResult<Vec<Option<&'a str>>> {
         let str = |s: &'a Option<Py<PyString>>| s.as_ref().map(|s| s.to_str(py)).transpose();
         match self {
-            Self::All(value) => Ok(vec![str(value)?; rows]),
-            Self::Each(values) => values.iter().map(str).collect(),
+            Self::All(value) => filled(str(value)?, rows.len(), "the columns"),
+            Self::Each(values) => {
+                let mut out = room(rows.len(), "the columns")?;
+                for value in &values[rows] {
+                    out.push(str(value)?);
+                }
+                Ok(out)
+            }
         }
     }
 }
@@ -124,27 +151,78 @@ pub enum Cursors {
     Each(Vec<i64>),
 }
 
+/// The numbers of a buffer of int64.
+fn int64(name: &str, value: &Bound<'_, PyAny>, rows: usize) -> PyResult<Option<Vec<i64>>> {
+    // A NumPy scalar is a buffer without dimensions, and one number.
+    let buffer = PyBuffer::<i64>::get(value).ok();
+    let Some(buffer) = buffer.filter(|b| b.dimensions() > 0 && native(b)) else {
+        return Ok(None);
+    };
+    if buffer.dimensions() > 1 {
+        let text = format!("{name} has more than one dimension");
+        return Err(PyValueError::new_err(text));
+    }
+    length(name, buffer.item_count(), rows)?;
+    let mut out = filled(0, rows, name)?;
+    buffer.copy_to_slice(value.py(), &mut out)?;
+    Ok(Some(out))
+}
+
+/// Whether the value is raw memory. Its items are ints, but they are parts of
+/// the int64 values that the caller meant.
+fn raw(value: &Bound<'_, PyAny>) -> bool {
+    value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+        || value.is_instance_of::<PyMemoryView>() && single_bytes(value)
+}
+
+fn single_bytes(value: &Bound<'_, PyAny>) -> bool {
+    let buffer = PyUntypedBuffer::get(value).ok();
+    buffer.is_some_and(|b| b.dimensions() > 0 && b.item_size() == 1)
+}
+
+fn not_int64(name: &str) -> PyErr {
+    PyTypeError::new_err(format!("{name} is a buffer of single bytes, not of int64"))
+}
+
+/// Read the group of each row, from a buffer of int64 or an iterable of int.
+pub fn groups(value: &Bound<'_, PyAny>, rows: usize, count: usize) -> PyResult<Vec<usize>> {
+    let wrong = |row: usize, group: &dyn std::fmt::Display| {
+        let text = format!("group in row {row} is {group}, not one of the {count} groups");
+        PyValueError::new_err(text)
+    };
+    let check = |row, group: i64| {
+        let index = usize::try_from(group).ok().filter(|&g| g < count);
+        index.ok_or_else(|| wrong(row, &group))
+    };
+    if let Some(groups) = int64("group", value, rows)? {
+        let mut out = room(rows, "group")?;
+        for (row, group) in groups.into_iter().enumerate() {
+            out.push(check(row, group)?);
+        }
+        return Ok(out);
+    }
+    // Arrays of int8 are common for few groups.
+    if raw(value) {
+        return Err(not_int64("group"));
+    }
+    let read = |row, item: &Bound<'_, PyAny>| match item.extract() {
+        Ok(group) => check(row, group),
+        Err(error) if error.is_instance_of::<PyOverflowError>(item.py()) => Err(wrong(row, item)),
+        Err(error) => Err(error),
+    };
+    collect("group", value.try_iter()?, Some(rows), read)
+}
+
 impl Cursors {
     /// Read one instant for every row, a buffer of int64, or an iterable of
     /// instants.
     pub fn read(value: &Bound<'_, PyAny>, rows: usize) -> PyResult<Self> {
-        // A NumPy scalar is a buffer without dimensions, and one instant.
-        let buffer = PyBuffer::<i64>::get(value).ok();
-        let buffer = buffer.filter(|b| b.dimensions() > 0 && native(b));
-        if let Some(buffer) = buffer {
-            if buffer.dimensions() > 1 {
-                return Err(PyValueError::new_err("after has more than one dimension"));
-            }
-            length("after", buffer.item_count(), rows)?;
-            return Ok(Self::Each(buffer.to_vec(value.py())?));
+        if let Some(cursors) = int64("after", value, rows)? {
+            return Ok(Self::Each(cursors));
         }
-        // The items of `bytes` are ints too, but they are parts of the int64
-        // values that the caller meant.
-        let bytes = PyUntypedBuffer::get(value).ok();
-        if bytes.is_some_and(|b| b.dimensions() > 0 && b.item_size() == 1) {
-            return Err(PyTypeError::new_err(
-                "after is a buffer of single bytes, not of int64",
-            ));
+        if single_bytes(value) {
+            return Err(not_int64("after"));
         }
         let items = match value.try_iter() {
             Ok(items) => items,

@@ -15,6 +15,7 @@ __all__ = [
     "STATUS_NAMES",
     "Answers",
     "Batch",
+    "Best",
     "BudgetExceeded",
     "Due",
     "Exhausted",
@@ -27,6 +28,7 @@ __all__ = [
     "OccuraError",
     "OutOfRange",
     "Page",
+    "Reduced",
     "RepeatedTime",
     "Rows",
     "Schedule",
@@ -114,15 +116,47 @@ class Rows:
     def __len__(self) -> int: ...
     def open(self) -> Batch: ...
     def next(
-        self, after: _Cursors, *, effort: int = 100_000, threads: int = 1
+        self,
+        after: _Cursors,
+        *,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
     ) -> Answers: ...
+    def earliest(
+        self,
+        after: _Cursors,
+        most: int,
+        *,
+        best: Best | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Reduced: ...
+    def least(
+        self,
+        after: _Cursors,
+        group: Buffer | Iterable[SupportsIndex],
+        groups: int,
+        *,
+        best: Best | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Reduced: ...
     def due(
         self,
         start: _AnyInstant,
         end: _AnyInstant,
         max_items: int,
         *,
+        max_pairs: int | None = None,
         effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
         threads: int = 1,
     ) -> Due: ...
 
@@ -130,15 +164,47 @@ class Rows:
 class Batch:
     def __len__(self) -> int: ...
     def next(
-        self, after: _Cursors, *, effort: int = 100_000, threads: int = 1
+        self,
+        after: _Cursors,
+        *,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
     ) -> Answers: ...
+    def earliest(
+        self,
+        after: _Cursors,
+        most: int,
+        *,
+        best: Best | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Reduced: ...
+    def least(
+        self,
+        after: _Cursors,
+        group: Buffer | Iterable[SupportsIndex],
+        groups: int,
+        *,
+        best: Best | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Reduced: ...
     def due(
         self,
         start: _AnyInstant,
         end: _AnyInstant,
         max_items: int,
         *,
+        max_pairs: int | None = None,
         effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
         threads: int = 1,
     ) -> Due: ...
 
@@ -149,6 +215,30 @@ class Answers:
     def status(self) -> memoryview: ...
     @property
     def reason(self) -> memoryview: ...
+    @property
+    def unix(self) -> memoryview: ...
+    @property
+    def resume(self) -> int | None: ...
+
+@final
+class Reduced:
+    def __len__(self) -> int: ...
+    @property
+    def status(self) -> memoryview: ...
+    @property
+    def reason(self) -> memoryview: ...
+    @property
+    def unix(self) -> memoryview: ...
+    @property
+    def resume(self) -> int | None: ...
+    @property
+    def best(self) -> Best: ...
+
+@final
+class Best:
+    def __len__(self) -> int: ...
+    @property
+    def row(self) -> memoryview: ...
     @property
     def unix(self) -> memoryview: ...
 
@@ -164,6 +254,8 @@ class Due:
     def row(self) -> memoryview: ...
     @property
     def unix(self) -> memoryview: ...
+    @property
+    def resume(self) -> int | None: ...
 
 class OccuraError(Exception):
     status: int

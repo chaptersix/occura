@@ -3,9 +3,6 @@ on:
   schedule:
     - cron: '7 6 * * *'
   workflow_dispatch:
-  # Temporary, to show the workflow before it is on main.
-  push:
-    branches: [claude/kani-nightly-72]
 permissions:
   contents: read
 jobs:

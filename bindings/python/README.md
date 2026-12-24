@@ -46,8 +46,9 @@ A status other than `ok` is an exception with the numbers `status` and
 | `Unsynchronized`, `MissingTime`, `RepeatedTime` | 9 to 11 |
 
 Arguments that no status describes, such as a naive `datetime`, a wrong type
-or text that has no UTF-8 form, are a `ValueError` or `TypeError`. An `effort`
-or `max_items` outside 0 through 2³² − 1 is an `OverflowError`.
+or text that has no UTF-8 form, are a `ValueError` or `TypeError`. A limit
+or count that its integer type cannot hold is an `OverflowError`, such as an
+`effort` or `max_items` outside 0 through 2³² − 1.
 
 ## Batches
 
@@ -70,13 +71,50 @@ what `open` means with its values.
 |---|---|
 | `rows.open()` | A `Batch`, which has the same calls as `Rows` and keeps the compiled schedules |
 | `next(after)` | `Answers` with the columns `status`, `reason` and `unix` |
+| `earliest(after, most)` | `Reduced`: what `next` gives, and in `best` the `most` least results as the columns `row` and `unix`, in ascending order |
+| `least(after, group, groups)` | `Reduced`: what `next` gives, and in `best` the least result of each group. A group without one has the row -1 |
 | `due(start, end, max_items)` | `Due` with `status`, `reason` and `more` for each row, and all occurrences as the columns `row` and `unix` |
 
 Use `Rows` for one call and `Batch` for several. `Batch` needs more memory. No
 schedule can fail a call. A row has its codes in `status` and `reason`, and
 `STATUS_NAMES` has the names. `after` is one instant, a buffer of int64 or an
-iterable of instants. `effort` limits each row and not the call, whose work is
-at most `effort` times the number of rows.
+iterable of instants. `group` is a buffer of int64 or an iterable of int with
+the group of each row, from 0 and below `groups`. Unlike `after`, it can also be
+an array of int8 or uint8. Of equal instants the lower
+row wins. `earliest` and `least` leave out rows that failed: read their
+statuses.
+
+**Limits and continuing.** `effort` limits each row. `call_effort` limits the
+call: every row that is attempted takes `effort` from it, whatever it needs, so
+a call attempts at most `call_effort / effort` rows. With an `effort` of 0 it has
+no effect. If it is less than `effort`, the call attempts no row, `resume` is the
+first one, and a loop over the parts would not end. For `due`, `max_pairs`
+limits the occurrences of the call, and a row is written whole or not at all.
+It must be at least `max_items`. The row that does not fit is evaluated again in
+the next call. With several threads, so are some rows after it. A call that stops at a limit has the row to
+continue from in `resume`, which is otherwise None. That row and those after it
+have the status 12, `not-attempted`.
+
+`rows` is a `range` of the rows to ask, and all of them by default. The results,
+and `after` and `group` if they are columns, have one entry for each of its
+rows. `row` and `resume` count from the first row of the batch. Pass `best` to
+the next call to go on with it, and each row only once. The results have an entry
+for every row asked, attempted or not, so ask a part of a large batch at a time.
+The parts together equal one call without a limit:
+
+```python
+>>> best, first = None, 0
+>>> while first < len(rows):
+...     asked = range(first, min(first + 10_000, len(rows)))
+...     part = rows.earliest(
+...         1_798_761_600, 2, best=best, call_effort=200_000, rows=asked
+...     )
+...     best = part.best
+...     first = asked.stop if part.resume is None else part.resume
+>>> best.row.tolist(), best.unix.tolist()
+([0, 1], [1798794000, 1799053200])
+
+```
 
 `due` takes 16 bytes for each occurrence, so `max_items` and the window bound
 its memory. If memory runs out, a batch call is a `MemoryError` if this crate
@@ -109,15 +147,13 @@ such blocks. If costly schedules repeat, pass each once.
 
 **Threads and the interpreter lock.** A batch call releases the lock while it
 evaluates, and so does `rows.open()`. It holds the lock while it reads the
-columns and copies the results. `threads` splits the rows over that many
+columns of the rows that it attempts and copies the results. `threads` splits the rows over that many
 threads, at most one for each processor. It never changes a result.
-`rows.open()` uses one thread. Ctrl-C ends `next` and `due` after the rows in
-work, at most 16,384 for each thread, but not `rows.open()`. A single call
+`rows.open()` uses one thread. Ctrl-C ends the other batch calls after the
+rows in work, at most 16,384 for each thread, and fewer for `due` with a
+`max_items` over 16. It does not end `rows.open()`. A single call
 releases the lock only if its `effort` is over the default, and it does not look
 for signals.
-
-The host calls `earliest` and `least` are not here, since array libraries
-reduce `unix` directly.
 
 ## Development
 
@@ -127,10 +163,8 @@ mise run python-bench  # compare with python-dateutil and croniter
 ```
 
 The tests run [the conformance cases](../../docs/testing.md#conformance-cases).
-Of the batch cases they compare the status, reason and value of each row.
-`earliest`, `least` and the limits of a whole call are not bound, so the `best`
-and `resume` of a case are not compared. The test prints how many calls that
-concerns, and fails on a kind of call that it does not know.
+They compare every member of every case, single and batch, and fail on a kind of
+call that they do not know.
 [Measurements](../../docs/performance.md#python-package) are with the others.
 There is no unsafe code in this crate, and the compiler enforces that. The
 wheel uses the stable ABI, so each platform has one for all versions. That ABI

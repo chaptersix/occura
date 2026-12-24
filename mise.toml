@@ -66,8 +66,11 @@ description = "Independent models, properties, recorded results and the gates"
 run = "cargo test --manifest-path design/Cargo.toml --locked"
 
 [tasks.host]
-description = "The host API crate: status codes, dispatch and documented tables"
-run = "cargo test --manifest-path host/Cargo.toml --locked"
+description = "The host API crate: status codes, dispatch, documented tables and the example"
+run = [
+  "cargo test --manifest-path host/Cargo.toml --locked",
+  "cargo run --manifest-path host/Cargo.toml --locked --example stored_index",
+]
 
 [tasks.wasm-build]
 description = "Build the WebAssembly module and its TypeScript wrapper"

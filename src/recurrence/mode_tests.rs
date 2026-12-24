@@ -84,11 +84,17 @@ const NEW_YORK: &str = "America/New_York";
 #[cfg(feature = "iana")]
 #[rustfmt::skip]
 const IANA_ROWS: &[Row] = &[
-    row("tick window", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;INTERVAL=5"),
-    row("tick uniform", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;INTERVAL=5;COUNT=200"),
+    row("tick window near", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;INTERVAL=5"),
+    row("tick window near", NEW_YORK, PRE, NIGHT, "FREQ=MINUTELY;INTERVAL=90;UNTIL=20240713T013000Z"),
+    row("tick window near", NEW_YORK, PRE, NIGHT, "FREQ=MINUTELY;INTERVAL=30;UNTIL=20240320T013000Z"),
+    row("tick window near", NEW_YORK, LIT, NIGHT, "FREQ=HOURLY;UNTIL=20240320T013000Z"),
+    row("tick uniform near", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;INTERVAL=5;COUNT=200"),
+    row("tick uniform near", NEW_YORK, PRE, NIGHT, "FREQ=MINUTELY;INTERVAL=90;COUNT=400"),
     row("tick uniform", NEW_YORK, REAL, NIGHT, "FREQ=DAILY;COUNT=40"),
     row("tick uniform", NEW_YORK, PRE, NIGHT, "FREQ=WEEKLY;COUNT=8;WKST=SU"),
-    row("tick first", NEW_YORK, LIT, NIGHT, "FREQ=HOURLY;INTERVAL=5;COUNT=200"),
+    row("tick first near", NEW_YORK, LIT, NIGHT, "FREQ=HOURLY;INTERVAL=5;COUNT=200"),
+    row("product window near", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;BYMINUTE=0,30;BYDAY=TU,TH,SU;UNTIL=20240713T013000Z"),
+    row("product first near", NEW_YORK, PRE, NIGHT, "FREQ=HOURLY;BYHOUR=1,2,3;COUNT=20"),
     row("product window", NEW_YORK, PRE, NIGHT, "FREQ=MONTHLY;BYDAY=3TH,2SU;BYHOUR=1,2,3"),
     row("weekday cycle", NEW_YORK, PRE, NIGHT, "FREQ=DAILY;BYDAY=TU,TH,SU;COUNT=15"),
     row("product uniform", NEW_YORK, PRE, NIGHT, "FREQ=DAILY;BYHOUR=1,2,3;COUNT=100"),
@@ -106,7 +112,23 @@ const ELAPSED: [&str; 4] = [
     "FREQ=HOURLY;BYHOUR=1,2,3;COUNT=90",
 ];
 
-fn name(candidates: Candidates, seek: Seek) -> &'static str {
+/// `near` tells whether the scan uses the offsets near the window. That is not
+/// a form of [`Seek`]: it moves the bounds of the seek and of the stop.
+fn name(candidates: Candidates, seek: Seek, near: bool) -> &'static str {
+    if near {
+        return match (candidates, seek) {
+            (Candidates::Tick, Seek::Window) => "tick window near",
+            (Candidates::Tick, Seek::Uniform) => "tick uniform near",
+            (Candidates::Tick, Seek::First) => "tick first near",
+            (Candidates::Product(_), Seek::Window) => "product window near",
+            (Candidates::Product(_), Seek::First) => "product first near",
+            // Rules with periods of less than a day in a zone are not ranked,
+            // have no cycle, and are uniform only without BY parts.
+            (_, Seek::Ranked | Seek::Cycle(_))
+            | (Candidates::Cycle(_), Seek::Window | Seek::Uniform | Seek::First)
+            | (Candidates::Product(_), Seek::Uniform) => "never chosen",
+        };
+    }
     // Without a wildcard, so that a new form does not compile without a name.
     match (candidates, seek) {
         (Candidates::Tick, Seek::Ranked) => "tick ranked",
@@ -195,7 +217,7 @@ fn chosen(
     (found.map(list), marks)
 }
 
-fn scan(plan: &Plan, Range { start: lo, end: hi }: Range<i64>, cap: usize) -> Option<Scan<'_>> {
+fn scan(plan: &Plan, Range { start: lo, end: hi }: Range<i64>, cap: usize) -> Option<Scan<'_, ()>> {
     let (rule, seed) = (
         plan.schedule.rule.as_ref().unwrap(),
         plan.schedule.start.unwrap(),
@@ -206,7 +228,21 @@ fn scan(plan: &Plan, Range { start: lo, end: hi }: Range<i64>, cap: usize) -> Op
         Some(_) => unreachable!(),
         None => hi,
     };
-    (lo < stop).then(|| Scan::new(plan, rule, seed, lo..stop, END, cap))
+    (lo < stop).then(|| Scan::new(plan, rule, seed, lo..stop, END, cap, ()))
+}
+
+/// Whether a search from DTSTART, far from a change, uses the offsets there.
+fn near(plan: &Plan) -> bool {
+    #[cfg(feature = "iana")]
+    {
+        let (rule, seed) = (&plan.schedule.rule, plan.schedule.start.unwrap());
+        plan.near(rule.as_ref().unwrap(), seed, seed).is_some()
+    }
+    #[cfg(not(feature = "iana"))]
+    {
+        let _ = plan;
+        false
+    }
 }
 
 /// The same search in its general form.
@@ -255,7 +291,11 @@ fn check(row: &Row, dates: bool) {
     let plan = plan(row, dates);
     let case = format!("{} {} dates={dates}", row.zone, row.rule);
     let mode = scan(&plan, 0..END, 1).unwrap();
-    assert_eq!(name(mode.candidates, mode.seek), row.mode, "{case}");
+    assert_eq!(
+        name(mode.candidates, mode.seek, near(&plan)),
+        row.mode,
+        "{case}"
+    );
     // Cursors of other rules hold no restart.
     let restarts = mode.rule.count.is_some() && !matches!(mode.seek, Seek::Ranked);
     for (window, cap) in windows() {
@@ -296,7 +336,7 @@ fn every_mode_has_a_row() {
     while let Some(c) = candidates {
         let mut seek = Some(Seek::Ranked);
         while let Some(s) = seek {
-            named.insert(name(c, s));
+            named.extend([false, true].map(|near| name(c, s, near)));
             // Without a wildcard, so that a new form does not compile until an
             // earlier one leads to it.
             seek = match s {

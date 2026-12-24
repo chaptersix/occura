@@ -33,7 +33,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
 | `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on macOS and Windows |
 | `mise run verify` | All of the above, which is what CI runs |
-| `mise run host` | The tests of [the host API](host.md) crate |
+| `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
@@ -156,6 +156,16 @@ kept and streamed. They repeat each batch in random ranges with small limits
 and compare the parts with the whole. Unit tests in
 [tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
 a chunk.
+
+[stored_index.rs](../design/stored_index.rs) simulates [a stored index of next
+times](stored-index.md). It applies generated clock steps, fires, skips, edits
+and version changes to generated schedules, and compares the stored values with
+a full recompute after each. The expected cursors come from a separate log. The
+zone data changes between two synthetic snapshots, which the host API cannot
+take, so that part uses the core API and recomputes in a loop. With the bundled
+data the test instead spoils the rows, and batch calls that stop early repair
+them. Tests by hand cover late fires and what a new snapshot moves.
+`mise run host` also runs [the example](../host/examples/stored_index.rs).
 
 ### Conformance cases
 
@@ -420,10 +430,27 @@ must not change results, errors or visited periods. Work can differ,
 because the old engine charges for prefixes that it skips. Under any budget
 the new engine must give the outcome that the old one reaches with enough
 work, or `BudgetExceeded`. It may need at most one unit more than the old
-engine, which it spends to count the candidates of a uniform period. It
-also skips from a restart later than the second period, so it can visit fewer
-periods there and its next cursor can name another restart. That cursor must
-lead to the same page. It copies both trees under
+engine, which it spends to count the candidates of a uniform period.
+
+For a rule with COUNT and as many candidates in every period, the new engine
+also skips from a restart later than the second period. Its visited periods must
+then be the end of those of the old one, and its next cursor can name another
+restart, which must lead to the same page. For no other rule may the cursors
+differ.
+
+For a sub-daily rule in an IANA zone the new engine
+[visits fewer periods](verification.md#offsets-near-a-window). Its visited
+periods must then be a part of those of the old one without a gap, with the same
+instants retained at each. It can end sooner. It can start later only if the
+rule has no COUNT or is uniform. A uniform rule may visit its first period and
+then skip. A scan that ends at the period it skipped to may do so past the old
+end. `used` is compared from the first shared period if the rule
+has no COUNT. The old engine may read up to 4,500 more periods for these rules,
+so that it can finish. Where it cannot, such as with SECONDLY, the case is
+counted as cut short and only the public queries that the old engine answers are
+compared.
+
+The command copies both trees under
 `design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
 to each copy and links them into one [runner](../design/collector_diff/main.rs).
 If the signature of `collect_from` changes, edit the new probe only. A

@@ -88,6 +88,17 @@ struct Trace {
     items: Vec<i64>,
 }
 impl Trace {
+    /// The same calls with `used` counted from where `all` has it at the first
+    /// of them. A seek without COUNT starts at zero, and nothing reads it.
+    fn aligned(&self, all: &Self) -> Self {
+        let mut out = self.clone();
+        if let Some(&(index, used, ..)) = self.steps.first() {
+            let same = all.steps.iter().find(|s| s.0 == index);
+            let ahead = same.map_or(0, |s| s.1 - used);
+            out.steps.iter_mut().for_each(|s| s.1 += ahead);
+        }
+        out
+    }
     /// Whether every call of `self` is in `all`, in the same order. If `whole`,
     /// none may be left out but those after the last.
     fn within(&self, all: &Self, whole: bool) -> bool {
@@ -99,6 +110,38 @@ impl Trace {
             at = found.map_or(at, |j| j + 1);
             found.is_some()
         })
+    }
+    /// Whether `self` is a part of `all` without a gap, as for a scan that
+    /// starts nearer to the window and stops sooner after it. With COUNT only
+    /// a uniform rule may start later, and it visits the first period before it
+    /// skips. The last call may be for a period past the end of `all` if the
+    /// scan arrives there by a skip: a seek can go beyond UNTIL or the window,
+    /// where the scan ends without a search.
+    fn inside(&self, all: &Self, counted: bool, uniform: bool) -> bool {
+        if counted && !uniform {
+            return self.within(all, true);
+        }
+        let part = if counted {
+            self.clone()
+        } else {
+            self.aligned(all)
+        };
+        let first = part.steps.first().is_some_and(|s| s.0 == 0);
+        if first && step(&part, 0) != step(all, 0) {
+            return false;
+        }
+        let at = usize::from(first && counted);
+        let rest = &part.steps[at..];
+        let past = |s: &(i64, i64, i64, usize)| all.steps.last().is_some_and(|l| l.0 < s.0);
+        match rest {
+            [] => true,
+            [one] if past(one) => true,
+            _ => {
+                let from = (0..all.steps.len()).find(|&j| step(&part, at) == step(all, j));
+                let same = |j| (0..rest.len()).all(|i| step(&part, at + i) == step(all, j + i));
+                from.is_some_and(same)
+            }
+        }
     }
     /// Whether `self` is `all` from some call on, or if `cut` the start of that.
     fn ends(&self, all: &Self, cut: bool) -> bool {
@@ -334,6 +377,11 @@ struct Pair {
     /// The policy steps in elapsed time and the rule ignores that. Only the
     /// new engine then takes the shortcuts of PRE_TRANSITION.
     ignored: bool,
+    /// The rule steps by local labels less than a day apart in an IANA zone.
+    /// The new engine then starts nearer to the window and stops sooner after
+    /// it, so its trace is only a part of the old one.
+    nearer: bool,
+    counted: bool,
     /// The old engine finds the rule uniform. Only then may the new one skip
     /// from any restart.
     uniform: bool,
@@ -359,7 +407,7 @@ impl Pair {
     /// Count the comparisons in which only one engine had enough work.
     fn note(&mut self, cut: bool, sooner: bool, later: bool, checked: bool) {
         let name = match (cut, sooner, later, checked) {
-            (true, ..) => "old scan cut short where new skips",
+            (true, ..) => "old scan cut short where new skips more",
             (_, true, _, true) => "only new answers, as old does with more",
             (_, true, _, false) => "only new answers, not checked",
             (_, _, true, _) => "new needs one unit more",
@@ -396,11 +444,12 @@ impl Pair {
             self.new
                 .probe(restart, window, cap, work, self.longest, &mut spare)
         };
-        // From a restart past period one only the new engine skips. The old
-        // one can be cut short in a scan that the new one skips.
+        // Near the window, and from a restart past period one, only the new
+        // engine skips. The old one can be cut short in a scan that the new
+        // one skips.
         let jumped = b.steps.first().is_some_and(|s| s.0 > restart.0);
         let jumped = self.uniform && restart.0 > 1 && jumped;
-        let skips = self.ignored || jumped;
+        let skips = self.ignored || self.nearer || jumped;
         let stopped = known.is_some_and(|p| p.1 == Err(Fail::Cut));
         let cut = skips && (old == Err(Fail::Cut) || stopped);
         let same = if cut {
@@ -409,10 +458,10 @@ impl Pair {
             // A scan that ends for lack of work leaves the start of a trace.
             let full = known.map_or(&*a, |p| &p.2);
             let traced = match (&old, &new) {
-                _ if jumped && !self.ignored => {
-                    known.is_none() || b.ends(full, new == Err(Fail::Budget))
-                }
-                _ if skips => known.is_none() || b.within(full, false),
+                _ if skips && known.is_none() => true,
+                _ if self.ignored => b.within(full, false),
+                _ if self.nearer => b.inside(full, self.counted, self.uniform),
+                _ if jumped => b.ends(full, new == Err(Fail::Budget)),
                 (Err(Fail::Budget), _) if known.is_none() => a.within(b, true) || b.within(a, true),
                 (_, Err(Fail::Budget)) => b.within(full, true),
                 _ => b == full,
@@ -727,7 +776,18 @@ fn run_case(seed: u64, case: u64, counts: &mut Counts, show: bool) -> Result<(),
     let far = if rng.chance(6) { 8 } else { 1 };
     let longest = LONGEST_SCAN.map(|n| n * far);
     let mut draft = draw(rng, &longest);
-    let longest = longest[draft.freq];
+    let nearer = draft.freq < 3
+        && draft.stride < DAY
+        && !draft.policy.elapsed
+        && matches!(draft.zone, ZoneSpec::Iana(_));
+    let mut longest = longest[draft.freq];
+    if nearer {
+        // The old engine reads a day of periods on both sides of a window.
+        // Let it finish, or no answer would be checked. The least interval of
+        // a SECONDLY rule that can finish is about 40.
+        let around = (2 * DAY / draft.stride) as usize;
+        longest += if around <= 4500 { around } else { 0 };
+    }
     if draft.wants_positions {
         let policy = draft.policy;
         position(rng, &mut draft, policy);
@@ -844,6 +904,8 @@ fn run_case(seed: u64, case: u64, counts: &mut Counts, show: bool) -> Result<(),
         counts: std::mem::take(counts),
         elapsed: shape.elapsed,
         ignored: draft.policy.elapsed && !shape.elapsed,
+        nearer,
+        counted: shape.limit.is_some(),
         longest,
         probed: None,
         called: None,

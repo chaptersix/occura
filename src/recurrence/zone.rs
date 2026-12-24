@@ -38,6 +38,44 @@ pub(super) enum Neighborhood {
     Change(Shift),
 }
 
+#[cfg(feature = "iana")]
+impl Neighborhood {
+    /// How far past the cursor a bound `t` of [`Self::offsets`] can lie.
+    pub(super) const REACH: i64 = 2 * DAY;
+
+    /// Bounds on the offset for instants at `t`, from the cursor of this
+    /// neighborhood through [`Self::REACH`] past it. With the result
+    /// `(min, max)` and under every policy
+    ///
+    /// * a label before `t + min` has no instant at or after `t`, and
+    /// * a label at or after `t + max` has none before `t`.
+    ///
+    /// Both hold for each side of a gap or fold as well, so the policy error
+    /// of such a label is not relevant beyond `t` either.
+    ///
+    /// Each instant of a label x is x less one of the two offsets, or lies
+    /// between those two differences. Farther from the change than the two
+    /// offsets differ, the instants on the wrong side of it cannot come near
+    /// `t`, and the offset at `t` alone decides. The offsets are less than a
+    /// day, so everything compared here is within two days of `t`, where the
+    /// neighborhood has no other change.
+    pub(super) fn offsets(&self, t: i64) -> (i64, i64) {
+        match *self {
+            Self::Stable(offset) => (offset, offset),
+            Self::Change(Shift { at, before, after }) => {
+                let width = (after - before).abs();
+                if t < at - width {
+                    (before, before)
+                } else if t > at + width {
+                    (after, after)
+                } else {
+                    (before.min(after), before.max(after))
+                }
+            }
+        }
+    }
+}
+
 /// At this UTC instant the offset changes to the new number of seconds east of UTC.
 #[derive(Debug, Clone, Copy)]
 pub struct Transition {
