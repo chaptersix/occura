@@ -204,7 +204,9 @@ public interface:
 * Compare the status number, the reason number if there is one, and the whole
   value. A page without a cursor has `more` set to `null`.
 * Do not skip a case. A binding without batch calls runs `cases` alone and says
-  so. Fail on a `version` or a call that it does not know.
+  so. A binding that lacks a call leaves out the cases of that call by its name,
+  prints how many, and says so in its document. Fail on a `version` or a call
+  that it does not know, even then.
 * For a mismatch, report the name of the case, the `tzdb` of the file and the
   one from `versions()`. If they differ, the cause can be new zone data.
 
