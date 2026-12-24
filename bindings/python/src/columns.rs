@@ -1,8 +1,8 @@
 use crate::instant;
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyMemoryView, PyString};
+use pyo3::types::{PyBytes, PyIterator, PyMemoryView, PyString};
 
 /// A column of strings. It holds the caller's `str` objects, which cannot
 /// change, and not the sequence that they came in, which can.
@@ -12,15 +12,49 @@ pub enum Column {
     Each(Vec<Option<Py<PyString>>>),
 }
 
+/// Accept a `str` that can be read as UTF-8, so that no later call fails.
 fn string(name: &str, value: &Bound<'_, PyAny>, row: Option<usize>) -> PyResult<Py<PyString>> {
-    value
-        .cast::<PyString>()
-        .map(|s| s.clone().unbind())
-        .map_err(|_| {
-            let kind = value.get_type();
-            let place = row.map_or(String::new(), |row| format!(" in row {row}"));
-            PyTypeError::new_err(format!("{name}{place} has type {kind}, not str"))
-        })
+    let place = || row.map_or(String::new(), |row| format!(" in row {row}"));
+    let Ok(string) = value.cast::<PyString>() else {
+        let (place, kind) = (place(), value.get_type());
+        let text = format!("{name}{place} has type {kind}, not str");
+        return Err(PyTypeError::new_err(text));
+    };
+    if string.to_str().is_err() {
+        let text = format!("{name}{} has no UTF-8 form", place());
+        return Err(PyValueError::new_err(text));
+    }
+    Ok(string.clone().unbind())
+}
+
+/// Read the items of an iterable, which can be endless. It ends with an error
+/// after `rows` items if that is known, and otherwise on a signal or without
+/// memory.
+fn collect<T>(
+    name: &str,
+    items: Bound<'_, PyIterator>,
+    rows: Option<usize>,
+    read: impl Fn(usize, &Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let py = items.py();
+    let mut out = Vec::new();
+    for (row, item) in items.enumerate() {
+        if rows.is_some_and(|rows| row >= rows) {
+            return Err(PyValueError::new_err(format!(
+                "{name} has more rows than text, which has {row}"
+            )));
+        }
+        if row % 4096 == 0 {
+            py.check_signals()?;
+            out.try_reserve(4096)
+                .map_err(|_| PyMemoryError::new_err(format!("no memory for {name}")))?;
+        }
+        out.push(read(row, &item?)?);
+    }
+    if let Some(rows) = rows {
+        length(name, out.len(), rows)?;
+    }
+    Ok(out)
 }
 
 fn length(name: &str, len: usize, rows: usize) -> PyResult<()> {
@@ -39,9 +73,9 @@ pub fn texts(value: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyString>>> {
             "text is one str. A batch needs a sequence of them",
         ));
     }
-    let rows = value.try_iter()?.enumerate();
-    rows.map(|(row, item)| string("text", &item?, Some(row)))
-        .collect()
+    collect("text", value.try_iter()?, None, |row, item| {
+        string("text", item, Some(row))
+    })
 }
 
 impl Column {
@@ -58,16 +92,13 @@ impl Column {
         if value.is_instance_of::<PyString>() || value.is_none() {
             return Ok(Self::All(Some(string(name, value, None)?)));
         }
-        let items = value.try_iter()?.enumerate().map(|(row, item)| {
-            let item = item?;
+        let read = |row, item: &Bound<'_, PyAny>| {
             if optional && item.is_none() {
                 return Ok(None);
             }
-            string(name, &item, Some(row)).map(Some)
-        });
-        let items = items.collect::<PyResult<Vec<_>>>()?;
-        length(name, items.len(), rows)?;
-        Ok(Self::Each(items))
+            string(name, item, Some(row)).map(Some)
+        };
+        collect(name, value.try_iter()?, Some(rows), read).map(Self::Each)
     }
 
     /// One entry per row. The strings are those of the `str` objects.
@@ -107,13 +138,15 @@ impl Cursors {
             length("after", buffer.item_count(), rows)?;
             return Ok(Self::Each(buffer.to_vec(value.py())?));
         }
-        let Ok(items) = value.try_iter() else {
-            return Ok(Self::All(instant::read(value)?.0));
+        let items = match value.try_iter() {
+            Ok(items) => items,
+            Err(error) if error.is_instance_of::<PyTypeError>(value.py()) => {
+                return Ok(Self::All(instant::read(value)?.0));
+            }
+            Err(error) => return Err(error),
         };
-        let items = items.map(|item| Ok(instant::read(&item?)?.0));
-        let items = items.collect::<PyResult<Vec<_>>>()?;
-        length("after", items.len(), rows)?;
-        Ok(Self::Each(items))
+        let read = |_, item: &Bound<'_, PyAny>| Ok(instant::read(item)?.0);
+        collect("after", items, Some(rows), read).map(Self::Each)
     }
 }
 

@@ -1,3 +1,4 @@
+import itertools
 import random
 import signal
 import sys
@@ -172,6 +173,16 @@ class Arguments(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "threads is 0"):
             rows.next(AFTER, threads=0)
 
+    def test_endless_iterables(self):
+        with self.assertRaisesRegex(ValueError, "zone has more rows than text"):
+            occura.Rows("cron-vixie", self.text, zone=itertools.repeat("UTC"))
+        with self.assertRaisesRegex(ValueError, "after has more rows than text"):
+            occura.Rows("cron-vixie", self.text).next(itertools.count())
+
+    def test_text_without_utf8(self):
+        with self.assertRaisesRegex(ValueError, "text in row 1 has no UTF-8 form"):
+            occura.Rows("cron-vixie", ["* * * * *", "\ud800"])
+
     def test_types(self):
         with self.assertRaisesRegex(TypeError, "text is one str"):
             occura.Rows("cron-vixie", "0 9 * * *")
@@ -238,12 +249,15 @@ def slow(count):
 class Lock(unittest.TestCase):
     def test_other_threads_run_during_a_call(self):
         rows = occura.Rows("rrule-fragment", slow(1_000), zone="America/New_York")
-        for source in (rows, rows.open()):
+        many = occura.Rows("rrule-fragment", slow(86_400) * 3, zone="America/New_York")
+        kept = rows.open()
+        calls = [lambda: rows.next(AFTER), lambda: kept.next(AFTER), many.open]
+        for work in calls:
             times = []
 
             def call():
                 times.append(time.perf_counter())
-                source.next(AFTER)
+                work()
                 times.append(time.perf_counter())
 
             thread = threading.Thread(target=call)
@@ -268,6 +282,10 @@ class Lock(unittest.TestCase):
 
         old = signal.signal(signal.SIGALRM, handler)
         try:
+            # A column of unknown length is read until a signal.
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            with self.assertRaises(Stop):
+                occura.Rows("cron-vixie", itertools.repeat("* * * * *"))
             # 40 blocks of 16,384 rows that take about 0.4 s each.
             text = [t for slowest in slow(1_024) for t in [slowest] + [""] * 15] * 40
             rows = occura.Rows("rrule-fragment", text, zone="America/New_York")

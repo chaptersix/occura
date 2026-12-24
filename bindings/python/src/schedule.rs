@@ -3,7 +3,7 @@ use crate::instant::{read, read_window, Form};
 use crate::EFFORT;
 use occura_host::{Format, Handle, NamedPolicy, Stop};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyTuple, PyType};
 
 /// An open schedule. It is immutable and can be shared between threads.
 #[pyclass(frozen, module = "occura")]
@@ -63,6 +63,16 @@ impl Page {
 
 #[pymethods]
 impl Page {
+    /// `Page[int]` and `Page[datetime]`, for annotations.
+    #[classmethod]
+    fn __class_getitem__<'py>(
+        class: &Bound<'py, PyType>,
+        item: Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let types = class.py().import("types")?;
+        types.call_method1("GenericAlias", (class, item))
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         let items = self.items.bind(py).repr()?;
         let more = self.more.as_ref().map(|more| more.bind(py).repr());

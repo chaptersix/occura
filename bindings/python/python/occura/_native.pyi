@@ -1,13 +1,15 @@
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Generic, SupportsIndex, TypeVar, final
+from types import GenericAlias
+from typing import Any, Generic, SupportsIndex, TypeVar, final, overload
 
 from typing_extensions import Buffer
 
 _Instant = TypeVar("_Instant", int, datetime)
+_AnyInstant = SupportsIndex | datetime
 _Strings = str | Iterable[str]
 _Optional = str | Iterable[str | None] | None
-_Cursors = SupportsIndex | datetime | Buffer | Iterable[SupportsIndex | datetime]
+_Cursors = _AnyInstant | Buffer | Iterable[_AnyInstant]
 
 __all__ = [
     "STATUS_NAMES",
@@ -57,6 +59,7 @@ def open(
 
 @final
 class Page(Generic[_Instant]):
+    def __class_getitem__(cls, item: Any) -> GenericAlias: ...
     @property
     def items(self) -> tuple[_Instant, ...]: ...
     @property
@@ -64,20 +67,39 @@ class Page(Generic[_Instant]):
 
 @final
 class Schedule:
-    def next(self, after: _Instant, *, effort: int = 100_000) -> _Instant: ...
-    def matches(self, at: int | datetime, *, effort: int = 100_000) -> bool: ...
+    @overload
+    def next(self, after: SupportsIndex, *, effort: int = 100_000) -> int: ...
+    @overload
+    def next(self, after: datetime, *, effort: int = 100_000) -> datetime: ...
+    def matches(self, at: _AnyInstant, *, effort: int = 100_000) -> bool: ...
+    @overload
     def between(
-        self, start: _Instant, end: _Instant, max_items: int, *, effort: int = 100_000
-    ) -> Page[_Instant]: ...
+        self, start: SupportsIndex, end: SupportsIndex, max_items: int, *, effort: int = 100_000
+    ) -> Page[int]: ...
+    @overload
+    def between(
+        self, start: datetime, end: datetime, max_items: int, *, effort: int = 100_000
+    ) -> Page[datetime]: ...
+    @overload
     def resume(
         self,
-        start: _Instant,
-        end: _Instant,
-        last: _Instant,
+        start: SupportsIndex,
+        end: SupportsIndex,
+        last: SupportsIndex,
         max_items: int,
         *,
         effort: int = 100_000,
-    ) -> Page[_Instant]: ...
+    ) -> Page[int]: ...
+    @overload
+    def resume(
+        self,
+        start: datetime,
+        end: datetime,
+        last: datetime,
+        max_items: int,
+        *,
+        effort: int = 100_000,
+    ) -> Page[datetime]: ...
 
 @final
 class Rows:
@@ -96,8 +118,8 @@ class Rows:
     ) -> Answers: ...
     def due(
         self,
-        start: _Instant,
-        end: _Instant,
+        start: _AnyInstant,
+        end: _AnyInstant,
         max_items: int,
         *,
         effort: int = 100_000,
@@ -112,8 +134,8 @@ class Batch:
     ) -> Answers: ...
     def due(
         self,
-        start: _Instant,
-        end: _Instant,
+        start: _AnyInstant,
+        end: _AnyInstant,
         max_items: int,
         *,
         effort: int = 100_000,

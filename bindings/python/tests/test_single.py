@@ -3,7 +3,6 @@ import threading
 import unittest
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import occura
 
@@ -39,11 +38,17 @@ class Forms(unittest.TestCase):
         page = daily(NEW_YORK).between(1_762_061_400, 1_762_065_000, 5)
         self.assertEqual((page.items, page.more), ((1_762_061_400,), None))
         self.assertEqual(repr(page), "Page(items=(1762061400,), more=None)")
+        self.assertIs(occura.Page[int].__origin__, occura.Page)
 
     def test_other_zones_name_the_same_instant(self):
+        class Overlap(tzinfo):
+            """New York on that night. Windows has no data for zoneinfo."""
+
+            def utcoffset(self, when):
+                return timedelta(hours=-5 if when.fold else -4)
+
         # fold separates the two readings of 01:30.
-        zone = ZoneInfo(NEW_YORK)
-        local = datetime(2025, 11, 2, 1, 30, tzinfo=zone)
+        local = datetime(2025, 11, 2, 1, 30, tzinfo=Overlap())
         self.assertEqual(daily(NEW_YORK).next(local), self.second)
         after = daily(NEW_YORK).next(local.replace(fold=1))
         self.assertEqual(after, datetime(2025, 11, 3, 6, 30, tzinfo=UTC))
@@ -97,6 +102,14 @@ class Refusals(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "whole seconds"):
                 call()
 
+    def test_a_subclass_with_finer_fractions(self):
+        class Fine(datetime):  # As pandas.Timestamp.
+            nanosecond = 500
+
+        for call in self.calls(Fine(2025, 1, 1, tzinfo=UTC)):
+            with self.assertRaisesRegex(ValueError, "whole seconds"):
+                call()
+
     def test_other_types(self):
         for value in (1.0, "20250101T000000Z", None, datetime(2025, 1, 1).date()):
             for call in self.calls(value):
@@ -115,6 +128,15 @@ class Refusals(unittest.TestCase):
 
         with self.assertRaises(KeyError):
             daily().next(datetime(2025, 1, 1, tzinfo=Broken()))
+
+    def test_error_from_an_index(self):
+        class Broken:
+            def __index__(self):
+                raise KeyError("mine")
+
+        for call in self.calls(Broken()):
+            with self.assertRaises(KeyError):
+                call()
 
 
 class Errors(unittest.TestCase):

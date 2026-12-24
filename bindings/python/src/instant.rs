@@ -48,6 +48,7 @@ pub fn read(value: &Bound<'_, PyAny>) -> PyResult<(i64, Form)> {
         Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
             Ok((i64::MAX, Form::Seconds))
         }
+        Err(error) if !error.is_instance_of::<PyTypeError>(value.py()) => Err(error),
         Err(_) => Err(PyTypeError::new_err(format!(
             "an instant is an int of Unix seconds or an aware datetime, not {}",
             value.get_type().name()?
@@ -76,7 +77,13 @@ fn seconds(value: &Bound<'_, PyDateTime>) -> PyResult<i64> {
         ));
     }
     let since = value.sub(epoch(py)?)?;
-    if since.getattr("microseconds")?.extract::<i64>()? != 0 {
+    // A subclass can be finer than its base. pandas.Timestamp is.
+    let finer = match value.cast_exact::<PyDateTime>() {
+        Ok(_) => None,
+        Err(_) => value.getattr_opt("nanosecond")?,
+    };
+    let finer = finer.map_or(Ok(0), |n| n.extract::<i64>())?;
+    if finer != 0 || since.getattr("microseconds")?.extract::<i64>()? != 0 {
         return Err(PyValueError::new_err(
             "datetime with a fraction of a second: instants are whole seconds. \
              Round it, for example with .replace(microsecond=0)",

@@ -26,8 +26,8 @@ schedule can be shared between threads.
 ## Instants
 
 An instant is an int of Unix seconds or an aware `datetime`. Results have the
-form of the arguments, and a `datetime` result is in UTC. All instants of one
-call must have the same form.
+form of the arguments, and a `datetime` result is in UTC. The ends of a window
+and its cursor must have the same form.
 
 A naive `datetime` is a `ValueError`, since it does not name one instant. So
 is a `datetime` with a fraction of a second. Rounding down never changes the
@@ -46,7 +46,8 @@ A status other than `ok` is an exception with the numbers `status` and
 | `Unsynchronized`, `MissingTime`, `RepeatedTime` | 9 to 11 |
 
 Arguments that no status describes, such as a naive `datetime`, a wrong type
-or text that has no UTF-8 form, are a `ValueError` or `TypeError`.
+or text that has no UTF-8 form, are a `ValueError` or `TypeError`. An `effort`
+or `max_items` outside 0 through 2³² − 1 is an `OverflowError`.
 
 ## Batches
 
@@ -72,10 +73,14 @@ what `open` means with its values.
 | `due(start, end, max_items)` | `Due` with `status`, `reason` and `more` for each row, and all occurrences as the columns `row` and `unix` |
 
 Use `Rows` for one call and `Batch` for several. `Batch` needs more memory. No
-row can fail a call. A row has its codes in `status` and `reason`, and
+schedule can fail a call. A row has its codes in `status` and `reason`, and
 `STATUS_NAMES` has the names. `after` is one instant, a buffer of int64 or an
 iterable of instants. `effort` limits each row and not the call, whose work is
 at most `effort` times the number of rows.
+
+`due` takes 16 bytes for each occurrence, so `max_items` and the window bound
+its memory. If memory runs out, `due` is a `MemoryError` if this crate notices
+first. The engine cannot report it, and then the process ends.
 
 **Arrays.** Every result column is a read-only `memoryview` over one block of
 memory. `status` and `reason` are uint32, `unix` and `row` are int64 and `more`

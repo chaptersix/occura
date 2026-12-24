@@ -136,12 +136,13 @@ impl Division {
 
 /// Pass every block to `work` without the interpreter lock, on the calling
 /// thread and up to `threads - 1` others. All of them end before this returns.
-/// A pending signal ends the call after the blocks that are in work.
+/// A pending signal ends the call after the blocks that are in work, and so
+/// does a block for which `work` returns false.
 fn divide<T: Send>(
     py: Python<'_>,
     threads: usize,
     blocks: impl Iterator<Item = T> + Send,
-    work: impl Fn(T) + Sync,
+    work: impl Fn(T) -> bool + Sync,
 ) -> PyResult<()> {
     py.detach(|| {
         let blocks = Mutex::new(blocks);
@@ -151,6 +152,11 @@ fn divide<T: Send>(
                 return None;
             }
             blocks.lock().unwrap_or_else(PoisonError::into_inner).next()
+        };
+        let work = |block| {
+            if !work(block) {
+                stop.store(true, Ordering::Relaxed);
+            }
         };
         thread::scope(|scope| {
             for _ in 1..threads {
@@ -207,6 +213,7 @@ fn next(
         };
         let rest = call!(source, next(range, after, limit(effort), &mut out));
         debug_assert_eq!(rest, None);
+        true
     })?;
     Ok(Answers {
         status: array(py, "I", &[&status], u32::to_ne_bytes)?,
@@ -301,6 +308,8 @@ fn due(
                 more,
             };
             *found = due_block(source, range, query, out);
+            // Leave memory for the MemoryError.
+            found.is_ok()
         },
     )?;
     let found: Vec<Found> = found
