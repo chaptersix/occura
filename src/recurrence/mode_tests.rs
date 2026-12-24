@@ -65,6 +65,7 @@ const UTC_ROWS: &[Row] = &[
     row("product first", UTC, PRE, "20240101T013000", "FREQ=YEARLY;BYYEARDAY=1,366;COUNT=12"),
     row("product first", UTC, PRE, "20201231T013000", "FREQ=YEARLY;BYWEEKNO=53;COUNT=4"),
     row("product first", UTC, PRE, "20240229T013000", "FREQ=YEARLY;COUNT=3"),
+    row("product first", UTC, PRE, "20240129T013000", "FREQ=MONTHLY;COUNT=60"),
     row("product first", UTC, PRE, NIGHT, "FREQ=MONTHLY;BYDAY=3TH,5TH;COUNT=30"),
     row("product first", UTC, PRE, NIGHT, "FREQ=MONTHLY;BYMONTHDAY=15,29;COUNT=30"),
 ];
@@ -291,17 +292,26 @@ fn every_mode_has_a_row() {
         .map(|row| row.mode)
         .collect();
     let mut named = BTreeSet::new();
-    let product = Candidates::Product(date(0));
-    for candidates in [Candidates::Tick, Candidates::Cycle(1), product] {
-        for seek in [
-            Seek::Ranked,
-            Seek::Window,
-            Seek::Cycle(1),
-            Seek::Uniform,
-            Seek::First,
-        ] {
-            named.insert(name(candidates, seek));
+    let mut candidates = Some(Candidates::Tick);
+    while let Some(c) = candidates {
+        let mut seek = Some(Seek::Ranked);
+        while let Some(s) = seek {
+            named.insert(name(c, s));
+            // Without a wildcard, so that a new form does not compile until an
+            // earlier one leads to it.
+            seek = match s {
+                Seek::Ranked => Some(Seek::Window),
+                Seek::Window => Some(Seek::Cycle(1)),
+                Seek::Cycle(_) => Some(Seek::Uniform),
+                Seek::Uniform => Some(Seek::First),
+                Seek::First => None,
+            };
         }
+        candidates = match c {
+            Candidates::Tick => Some(Candidates::Cycle(1)),
+            Candidates::Cycle(_) => Some(Candidates::Product(date(0))),
+            Candidates::Product(_) => None,
+        };
     }
     named.remove("never chosen");
     assert_eq!(covered, named);
