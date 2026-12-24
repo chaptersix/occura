@@ -32,7 +32,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
-| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. CI also does so on Windows, and nightly [on macOS](#macos) |
+| `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. A nightly run also does so [on macOS and Windows](#macos-and-windows) |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
@@ -40,14 +40,18 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
+| `mise run kani` | [Every Kani harness](verification.md#running-the-kani-harnesses), on Linux x64. Hours of work, so a nightly workflow runs it in shards. Not part of `verify` |
+| `mise run kani-unproved` | The Kani harnesses that are not proved, and whether their issues are open. Needs `GH_TOKEN`. Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
 [CI](#ci) runs the parts of these tasks side by side.
 
-A design test fails if an `#[ignore]` test is run by no mise task. The Kani
-checks are run by hand and are listed there as the exception.
+A design test fails if an `#[ignore]` test is run by no mise task. Another
+fails if a Kani harness is run by no test in [the runner](../design/kani.rs),
+or if [the list of unproved harnesses](../design/unproved.rs) and the
+verification document differ.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
@@ -188,26 +192,31 @@ PROPTEST_RNG_SEED=N mise run fresh-properties
 
 Keep a failure as a named test, as for any other counterexample.
 
-## macOS
+## macOS and Windows
 
-GitHub often has no macOS runner, and cancels the job before it starts. So
-[a workflow of its own](../.github/workflows/macos.yml) runs `mise run python`
-there, nightly and by hand. Branches, pull requests and merges start no macOS
-job, and neither `check` nor `verify` needs a Mac.
-[Its runs](https://github.com/chaptersix/occura/actions/workflows/macos.yml)
-show the last result and its commit.
+[A workflow of its own](../.github/workflows/platforms.yml) runs
+`mise run python` on macOS and Windows, nightly and by hand. Branches, pull
+requests and merges run on Linux only, and neither `check` nor `verify` needs
+another system.
+[Its runs](https://github.com/chaptersix/occura/actions/workflows/platforms.yml)
+show the last results and their commit.
 
-* A passing run of a branch or of `main` covers Linux and Windows only.
-* A macOS job that never started counts as not tested.
-* A release needs a macOS job that passed on that exact commit. Start the
-  workflow by hand on a branch or tag that points to it.
+* A passing run of a branch or of `main` covers Linux only. The nightly run
+  finds a fault that only one of the others shows. An example is a test that
+  measures short times, since the CPU clock of Windows has steps of 16 ms.
+* A job that never started counts as not tested. GitHub often has no macOS
+  runner, and cancels that job before it starts.
+* A release needs a macOS and a Windows job that passed on that exact commit.
+  Start the workflow by hand on a branch or tag that points to it.
 
-To find the result for a commit, look for the run of the "macOS" workflow with
-its hash, or for the check `python (macos-latest)` on the page of the commit.
-Most commits have none. The nightly run tests the head of `main` at that time.
+To find the results for a commit, look for the run of the "Platforms" workflow
+with its hash, or for the checks `python (macos-latest)` and
+`python (windows-latest)` on the page of the commit. Most commits have none.
+The nightly run tests the head of `main` at that time.
 
 GitHub turns off the schedule of a public repository after 60 days without
-activity. Then nothing tests macOS until someone turns the workflow on again.
+activity. Then nothing tests macOS and Windows until someone turns the workflow
+on again.
 
 ## Host API
 
