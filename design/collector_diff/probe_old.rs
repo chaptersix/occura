@@ -30,3 +30,11 @@ impl Plan {
         Ok(all)
     }
 }
+impl Plan {
+    /// Whether the rule has COUNT and as many candidates in every period.
+    pub fn uniform(&self) -> bool {
+        let (rule, seed) = (self.schedule.rule.as_ref(), self.schedule.start);
+        rule.zip(seed)
+            .is_some_and(|(rule, seed)| rule.count.is_some() && rule.uniform(date(seed / DAY)))
+    }
+}

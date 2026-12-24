@@ -1,0 +1,12 @@
+case,allocations,allocated_bytes,retained_heap_bytes,inline_bytes
+clock,0,0,0,8
+cron_next_utc_minutely,0,0,0,16
+cron_next_ny_daily,0,0,0,16
+cron_next_ny_minutely_spring,0,0,0,16
+cron_next_quartz_lw,0,0,0,16
+cron_next_sparse_feb29,0,0,0,16
+cron_previous_utc_minutely,0,0,0,16
+cron_previous_ny_daily,0,0,0,16
+cron_previous_ny_minutely_spring,0,0,0,16
+cron_previous_quartz_lw,0,0,0,16
+cron_previous_sparse_feb29,0,0,0,16
