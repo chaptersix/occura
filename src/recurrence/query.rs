@@ -659,16 +659,14 @@ impl<'a, N: Nearby> Scan<'a, N> {
         reached: &mut impl Reached,
     ) -> Result<(), Error> {
         let mut at = self.start(restart);
-        #[cfg(feature = "iana")]
-        if at.index > 1 && matches!(self.seek, Seek::Uniform) {
-            at = self.approach(at, out, reached);
-        }
+        // DTSTART clips the first period, so its share of COUNT is known only
+        // after a visit, which can also end the scan or fail. The uniform seek
+        // is therefore a second seek, made once from the first later period: a
+        // restart, which can lie well before the window, or period one.
+        let mut uniform = matches!(self.seek, Seek::Uniform);
         loop {
-            // DTSTART clips the first period, so its share of COUNT is known
-            // only after a visit, which can also end the scan or fail. The
-            // uniform seek is therefore a second seek, made at period one: a
-            // scan that starts there or arrives there makes it once.
-            if at.index == 1 && matches!(self.seek, Seek::Uniform) {
+            if uniform && at.index > 0 {
+                uniform = false;
                 at = self.seek_uniform(at, budget)?;
                 #[cfg(feature = "iana")]
                 {
@@ -744,15 +742,15 @@ impl<'a, N: Nearby> Scan<'a, N> {
             used: cycles * hits,
         }
     }
-    /// Skip periods from the second one, at `from`, to the one that holds
-    /// `wide`.
+    /// Skip periods from `from`, which is not the first one, to the one that
+    /// holds `wide`.
     ///
-    /// All of them have as many candidates as the second period, none before
+    /// All of them have as many candidates as that period, none before
     /// DTSTART. A scan spends one COUNT for each candidate, and this uses the
     /// same. At least one COUNT is left, so the scan would not have ended
     /// earlier. The period in which COUNT runs out is not skipped.
     ///
-    /// Evaluating the second period to count its candidates is one unit.
+    /// Evaluating that period to count its candidates is one unit.
     fn seek_uniform(&self, from: Place, budget: &mut Budget) -> Result<Place, Error> {
         let ahead = self.grid.seek(self.wide()) - from.index;
         if ahead <= 0 || from.used >= self.limit {
@@ -783,18 +781,17 @@ impl<'a, N: Nearby> Scan<'a, N> {
         })
     }
 
-    /// Skip periods of a sub-daily uniform rule from any but the first, at
-    /// `from`, to the one that holds `floor`.
+    /// Skip periods of a sub-daily uniform rule from `from`, where
+    /// [`Self::seek_uniform`] ends, to the one that holds `floor`.
     ///
-    /// Such a rule is plain, so each period spends one COUNT, as in
-    /// [`Self::seek_uniform`]. At least one COUNT is left here too.
+    /// Such a rule is plain, so each period spends one COUNT. At least one
+    /// COUNT is left here too.
     ///
     /// A cursor can need a restart among these periods. A visit of each would
     /// keep `from` and then the first one that starts far enough after the
     /// last one kept. Periods are equally long, so those are a fixed number
-    /// apart and no others are reported. Of those up to `wide` only the last
-    /// can be used, because the last item is at least `lo`. The rest are
-    /// within a day of offsets, so their number is bounded.
+    /// apart and no others are reported. `from` holds `wide` or is later,
+    /// unless COUNT ends the skip, so their number is bounded.
     #[cfg(feature = "iana")]
     fn approach(&self, from: Place, out: &Retained, reached: &mut impl Reached) -> Place {
         if self.near.offsets(self.lo).is_none() {
@@ -807,8 +804,7 @@ impl<'a, N: Nearby> Scan<'a, N> {
         let skipped = ahead.min(self.limit - from.used - 1);
         if let Some(spacing) = reached.spacing() {
             let step = self.grid.spanning(spacing);
-            let wide = (self.grid.seek(self.wide()) - from.index).clamp(0, skipped);
-            let mut i = wide / step * step;
+            let mut i = 0;
             while i < skipped {
                 if let Some(period) = self.grid.period(from.index + i) {
                     reached.reached(from.index + i, from.used + i, period.start, out);

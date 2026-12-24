@@ -191,11 +191,13 @@ determines which resolved instants actually appear.
 ## Costs and outcomes
 
 Queries operate on the finite instant domain above. Exhausted means no later
-representable occurrence in this domain. KnownEmpty is returned when a
-plan without an RRULE has no remaining explicit dates. A matching rule
-whose entire output was excluded can instead yield Exhausted. Invalid
-dates, unsupported features, missing zones, arithmetic range and work limits
-are distinct error paths.
+representable occurrence in this domain. KnownEmpty is returned, for every
+cursor, when a plan without an RRULE holds no dates at all: none were given,
+or each one was excluded or skipped in a gap by the policy. If any date is
+left, the answer after the last one is Exhausted. A plan with an RRULE never
+yields KnownEmpty, even if its entire output was excluded. Invalid dates,
+unsupported features, missing zones, arithmetic range and work limits are
+distinct error paths.
 
 * next is strict. matches tests exact membership. between uses [start,end).
   Use resume with the same window and Page.more. The cursor is exclusive.

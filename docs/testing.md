@@ -226,6 +226,9 @@ The file has no call that is refused because its arguments do not fit together
 tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
 crate.
 
+`mise run wasm` runs the file through the
+[TypeScript wrapper](wasm.md) in Node.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
@@ -392,11 +395,14 @@ The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 
 `mise run compare-collector` compares `Plan::collect_from` and the queries
 above it with the engine at commit 95ae3af. Use it for a refactoring that
-must not change results, errors, visited periods or cursors. Work can differ,
+must not change results, errors or visited periods. Work can differ,
 because the old engine charges for prefixes that it skips. Under any budget
 the new engine must give the outcome that the old one reaches with enough
 work, or `BudgetExceeded`. It may need at most one unit more than the old
-engine, which it spends to count the candidates of a uniform period.
+engine, which it spends to count the candidates of a uniform period. It
+also skips from a restart later than the second period, so it can visit fewer
+periods there and its next cursor can name another restart. That cursor must
+lead to the same page.
 
 For a sub-daily rule in an IANA zone the new engine
 [visits fewer periods](verification.md#offsets-near-a-window). Its visited
