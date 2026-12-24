@@ -142,7 +142,8 @@ for (const rruleString of process.argv.slice(1)) {
             let plan = schedule.compile_in(zone.as_zone(), policy).unwrap();
             let page = plan
                 .between(
-                    "20230101T000000Z".parse().unwrap().."20400101T000000Z".parse().unwrap(),
+                    "20230101T000000Z".parse::<Instant>().unwrap()
+                        .."20400101T000000Z".parse().unwrap(),
                     Limits {
                         items: 12,
                         work: 10000,

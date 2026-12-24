@@ -27,11 +27,17 @@ fn nanosecond_oracle() -> Result<(), Error> {
                     Next::At(Instant::from_unix(s).unwrap())
                 })
         };
-        assert_eq!(plan.next_after(t)?, next(false));
-        assert_eq!(plan.next_at_or_after(t)?, next(true));
-        assert_eq!(plan.contains(t)?, ticks.iter().any(|&s| ns(s) == a));
+        assert_eq!(plan.next(t, Limits::default().work)?, next(false));
+        assert_eq!(
+            plan.next_at_or_after(t, Limits::default().work)?,
+            next(true)
+        );
+        assert_eq!(
+            plan.matches(t, Limits::default().work)?,
+            ticks.iter().any(|&s| ns(s) == a)
+        );
         for &b in &bounds {
-            let actual = plan.window(t..query(b));
+            let actual = plan.between(t..query(b), Limits::default());
             if b < a {
                 assert!(matches!(actual, Err(Error::Invalid(_))));
                 continue;
@@ -54,15 +60,21 @@ fn edges_and_budgets() -> Result<(), Error> {
     let s = Schedule::parse("DTSTART:00010101T000000Z\nRDATE:99991231T235959Z")?;
     let p = s.compile()?;
     let end = QueryTime::from_unix(last.unix_seconds(), 1)?;
-    assert_eq!(p.next_at_or_after(first)?, Next::At(first));
-    assert_eq!(p.next_after(end)?, Next::Exhausted);
-    assert_eq!(p.window(QueryTime::from(first)..end)?.items, [first, last]);
     assert_eq!(
-        p.next_at_or_after_with(first, 0),
-        Err(Error::BudgetExceeded)
+        p.next_at_or_after(first, Limits::default().work)?,
+        Next::At(first)
     );
+    assert_eq!(p.next(end, Limits::default().work)?, Next::Exhausted);
     assert_eq!(
-        Schedule::default().compile()?.next_at_or_after(first)?,
+        p.between(QueryTime::from(first)..end, Limits::default())?
+            .items,
+        [first, last]
+    );
+    assert_eq!(p.next_at_or_after(first, 0), Err(Error::BudgetExceeded));
+    assert_eq!(
+        Schedule::default()
+            .compile()?
+            .next_at_or_after(first, Limits::default().work)?,
         Next::KnownEmpty
     );
     assert!(QueryTime::from_unix(0, 1_000_000_000).is_err());
@@ -83,9 +95,9 @@ fn system_clock_boundaries() -> Result<(), Error> {
         for t in [UNIX_EPOCH - delta, UNIX_EPOCH + delta] {
             let q = QueryTime::try_from(t)?;
             assert_eq!(SystemTime::try_from(q)?, t);
-            assert_eq!(p.contains(t)?, t == UNIX_EPOCH);
+            assert_eq!(p.matches(t, Limits::default().work)?, t == UNIX_EPOCH);
             assert_eq!(
-                p.next_after(t)?,
+                p.next(t, Limits::default().work)?,
                 if t < UNIX_EPOCH {
                     Next::At(Instant::from_unix(0)?)
                 } else {
@@ -104,13 +116,13 @@ fn fractional_window_preserves_lookahead_and_cursor() -> Result<(), Error> {
     let plan = s.compile()?;
     let window = QueryTime::from_unix(-1, 1)?..QueryTime::from_unix(1, 1)?;
     let limits = Limits { items: 1, work: 2 };
-    let first = plan.window_with(window.clone(), limits)?;
+    let first = plan.between(window.clone(), limits)?;
     assert_eq!(first.items, [Instant::from_unix(0)?]);
-    let second = plan.resume_window(window.clone(), first.more.unwrap(), limits)?;
+    let second = plan.resume(window.clone(), first.more.unwrap(), limits)?;
     assert_eq!(second.items, [Instant::from_unix(1)?]);
     assert_eq!(second.more, None);
     assert_eq!(
-        plan.resume_window(window, Instant::from_unix(-1)?, limits),
+        plan.resume(window, Instant::from_unix(-1)?, limits),
         Err(Error::Invalid(Reason::Cursor))
     );
     Ok(())
