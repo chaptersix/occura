@@ -32,6 +32,10 @@ fn local_authoring_and_policies() -> Result<(), Error> {
     assert_eq!(plan.next(after, limits.work)?, Next::At(next));
     assert_eq!(plan.next_at_or_after(next, limits.work)?, Next::At(next));
     assert!(plan.matches(next, limits.work)?);
+    // The window excludes its end.
+    let end = Instant::from_unix(84601)?;
+    assert_eq!(plan.between(after..next, limits)?.items, []);
+    assert_eq!(plan.between(after..end, limits)?.items, [next]);
     assert_eq!(
         context.with_gap(Gap::Error).compile(&s).unwrap_err(),
         Error::MissingTime
