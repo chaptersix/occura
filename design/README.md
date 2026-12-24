@@ -7,6 +7,8 @@ schema, RPC service, global clock, or runtime dependency is required.
 
 The [editor and DST proposal](editors.md) covers visual authoring, lossless edits and shared clock policies.
 
+The [calendar plan](calendar.md) covers event lengths, overrides and reading iCalendar files. Nothing in it is implemented.
+
 The [survey](survey.md) explains why. The [language contracts](languages.md)
 describe what each adapter must preserve. The [wire proposal](wire.md)
 defines a small interchange experiment. This is design work outside the

@@ -1,0 +1,1042 @@
+{
+ "r1_unterminated": {
+  "rie": [
+   "EXIT 1: BEG [...]",
+   0.12
+  ],
+  "ical": [
+   "EXIT 1: ical.exceptions.CalendarParseError: Calendar contents are not valid ICS format, see the detailed_error for more information",
+   0.56
+  ],
+  "khal": [
+   "EXIT 1: BEG [...]",
+   0.77
+  ],
+  "dateutil": [
+   "(note: rruleset without RRULE yields RDATE only) | (none)",
+   0.18
+  ],
+  "icalevents": [
+   "EXIT 1: BEGIN: [...]",
+   0.3
+  ],
+  "ics": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#None",
+   0.32
+  ],
+  "icaljs": [
+   "ERROR ParserError: invalid ical body. component began but did not end",
+   0.11
+  ],
+  "icalexpander": [
+   "ERROR ParserError: invalid ical body. component began but did not end",
+   0.16
+  ],
+  "gjsify": [
+   "ERROR ParserError: invalid ical body. component began but did not end",
+   0.11
+  ],
+  "nodeical": [
+   "(none)",
+   0.11
+  ],
+  "sdxc": [
+   "ERROR ICalendarParseError: Line 4: BEGIN:VEVENT is never closed",
+   0.09
+  ],
+  "icalendarevents": [
+   "(none)",
+   0.27
+  ],
+  "procedures": [
+   "(none)",
+   0.54
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | ERROR TypeError: bl is not iterable",
+   0.09
+  ],
+  "rrulejs": [
+   "(none)",
+   0.14
+  ],
+  "rruletemporal": [
+   "ERROR Error: RRULE must include FREQ",
+   0.07
+  ],
+  "rrulenet": [
+   "2024-06-03T12:00Z/?",
+   0.17
+  ],
+  "rrulets": [
+   "ERROR Error: parse: \"no RRULE found in input\"",
+   0.14
+  ],
+  "rrulerust": [
+   "(none)",
+   0.14
+  ],
+  "calcard": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.01
+  ],
+  "calcardnext": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.02
+  ],
+  "icalrs": [
+   "ERROR MissingEnd(\"VEVENT\")",
+   0.01
+  ],
+  "kernoid": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.01
+  ],
+  "sabreport": [
+   "ERROR Eof(\"End of document reached prematurely\")",
+   0.01
+  ],
+  "davbay": [
+   "ERROR UnclosedComponent(\"VEVENT\")",
+   0.02
+  ],
+  "caldata": [
+   "ERROR NotComplete",
+   0.0
+  ],
+  "ical_rust": [
+   "ERROR BlockParseError(UnclosedBlock { name: \"VEVENT\" })",
+   0.02
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.validation.failed\"), issues: [Issue { code: IssueCode(\"unclosed-component\"), level: Error }, Issue { code: IssueCode(\"unclosed-component\"), level: Error }] }",
+   0.01
+  ],
+  "icalendar": [
+   "ERROR error: 0: at line 4, in Satisfy: | BEGIN:VEVENT | ^ |  | 1: at line 4, in property cannot be END or BEGIN: | BEGIN:VEVENT | ^ |  | 2: at line 4, in property: | BEGIN:VEVENT | ^ |  | 3: at line 4, in component: | BEGIN:VEVENT | ^",
+   0.02
+  ],
+  "rrule": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.01
+  ],
+  "rrule2": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.01
+  ],
+  "occur": [
+   "2024-06-03T12:00Z/?",
+   0.01
+  ]
+ },
+ "r2_10mb_line": {
+  "rie": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   3.07
+  ],
+  "ical": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   1.22
+  ],
+  "khal": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#PROTO",
+   9.01
+  ],
+  "dateutil": [
+   "(note: rruleset without RRULE yields RDATE only) | (none)",
+   0.24
+  ],
+  "icalevents": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   3.37
+  ],
+  "ics": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   1.09
+  ],
+  "icaljs": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.21
+  ],
+  "icalexpander": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.13
+  ],
+  "gjsify": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.11
+  ],
+  "nodeical": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.24
+  ],
+  "sdxc": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.14
+  ],
+  "icalendarevents": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.13
+  ],
+  "procedures": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.39
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | 2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.15
+  ],
+  "rrulejs": [
+   "(none)",
+   0.12
+  ],
+  "rruletemporal": [
+   "ERROR Error: RRULE must include FREQ",
+   0.13
+  ],
+  "rrulenet": [
+   "2024-06-03T12:00Z/?",
+   0.08
+  ],
+  "rrulets": [
+   "ERROR Error: parse: \"no RRULE found in input\"",
+   0.08
+  ],
+  "rrulerust": [
+   "(none)",
+   0.12
+  ],
+  "calcard": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.08
+  ],
+  "calcardnext": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.05
+  ],
+  "icalrs": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.03
+  ],
+  "kernoid": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.01
+  ],
+  "sabreport": [
+   "ERROR LimitExceeded { limit: \"max_line_bytes\", detail: \"line length exceeded 65536 bytes\" }",
+   0.02
+  ],
+  "davbay": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.02
+  ],
+  "caldata": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.04
+  ],
+  "ical_rust": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.02
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.parse.resource-limit\"), issues: [Issue { code: IssueCode(\"icalkit.parse.resource-limit\"), level: Error }] }",
+   0.01
+  ],
+  "icalendar": [
+   "2024-06-03T12:00Z/?#X",
+   0.04
+  ],
+  "rrule": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.03
+  ],
+  "rrule2": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.04
+  ],
+  "occur": [
+   "2024-06-03T12:00Z/?",
+   0.07
+  ]
+ },
+ "r3_deep_nesting": {
+  "rie": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   2.0
+  ],
+  "ical": [
+   "EXIT 1: RecursionError: maximum recursion depth exceeded",
+   0.88
+  ],
+  "khal": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#PROTO",
+   2.37
+  ],
+  "dateutil": [
+   "(note: rruleset without RRULE yields RDATE only) | (none)",
+   0.14
+  ],
+  "icalevents": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   2.96
+  ],
+  "ics": [
+   "EXIT 1: RecursionError: maximum recursion depth exceeded",
+   0.48
+  ],
+  "icaljs": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.17
+  ],
+  "icalexpander": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.26
+  ],
+  "gjsify": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.26
+  ],
+  "nodeical": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   1.26
+  ],
+  "sdxc": [
+   "ERROR RangeError: Maximum call stack size exceeded",
+   0.26
+  ],
+  "icalendarevents": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.17
+  ],
+  "procedures": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.5
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | 2024-06-03T12:00Z/2024-06-03T13:00Z",
+   0.08
+  ],
+  "rrulejs": [
+   "(none)",
+   0.05
+  ],
+  "rruletemporal": [
+   "ERROR Error: RRULE must include FREQ",
+   0.07
+  ],
+  "rrulenet": [
+   "2024-06-03T12:00Z/?",
+   0.12
+  ],
+  "rrulets": [
+   "ERROR Error: parse: \"no RRULE found in input\"",
+   0.08
+  ],
+  "rrulerust": [
+   "(none)",
+   0.11
+  ],
+  "calcard": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.05
+  ],
+  "calcardnext": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.03
+  ],
+  "icalrs": [
+   "ERROR TooDeep(\"X-N\")",
+   0.01
+  ],
+  "kernoid": [
+   "ERROR Error(\"components nested too deep\")",
+   0.02
+  ],
+  "sabreport": [
+   "ERROR LimitExceeded { limit: \"max_component_depth\", detail: \"component nesting exceeded 16\" }",
+   0.01
+  ],
+  "davbay": [
+   "ERROR UnclosedComponent(\"component nesting depth exceeds maximum (32)\")",
+   0.06
+  ],
+  "caldata": [
+   "ERROR InvalidComponent(\"X-N\")",
+   0.01
+  ],
+  "ical_rust": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X",
+   0.06
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.parse.resource-limit\"), issues: [Issue { code: IssueCode(\"icalkit.parse.resource-limit\"), level: Error }] }",
+   0.01
+  ],
+  "icalendar": [
+   "EXIT -6: fatal runtime error: stack overflow, aborting [CRASH thread 'main' (13779) has overflowed its stack fatal runtime error: stack overflow, aborting]",
+   0.02
+  ],
+  "rrule": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.01
+  ],
+  "rrule2": [
+   "ERROR ParserError(MissingDateGenerationRules)",
+   0.01
+  ],
+  "occur": [
+   "2024-06-03T12:00Z/?",
+   0.01
+  ]
+ },
+ "r4_secondly_1e9_far": {
+  "rie": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "ical": [
+   "TIMEOUT >20s",
+   20.05
+  ],
+  "khal": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "dateutil": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "icalevents": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "ics": [
+   "2024-01-01T00:00Z/2024-01-01T00:00:01Z#X",
+   0.13
+  ],
+  "icaljs": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "icalexpander": [
+   "(none)",
+   0.11
+  ],
+  "gjsify": [
+   "(cuts [{\"uid\":\"u1\",\"kept\":0,\"cut\":0,\"exact\":false}]) | (none)",
+   3.53
+  ],
+  "nodeical": [
+   "ERROR Error: Maximum iterations (10000) exceeded in all()",
+   0.37
+  ],
+  "sdxc": [
+   "ERROR RecurrenceRuleError: expansion stopped after 500000 periods without reaching the window",
+   0.35
+  ],
+  "icalendarevents": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "procedures": [
+   "(none)",
+   0.39
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | (60+ results) 2024-01-01T00:00:01Z/2024-01-01T00:00:02Z 2024-01-01T00:00:02Z/2024-01-01T00:00:03Z 2024-01-01T00:00:03Z/2024-01-01T00:00:04Z 2024-01-01T00:00:04Z/2024-01-01T00:00:05Z ...",
+   0.11
+  ],
+  "rrulejs": [
+   "TIMEOUT >20s",
+   20.05
+  ],
+  "rruletemporal": [
+   "ERROR Error: Maximum iterations (10000) exceeded in all()",
+   0.04
+  ],
+  "rrulenet": [
+   "2050-01-01T00:00:01Z/? 2050-01-01T00:00:02Z/? 2050-01-01T00:00:03Z/? 2050-01-01T00:00Z/?",
+   0.06
+  ],
+  "rrulets": [
+   "(none)",
+   0.08
+  ],
+  "rrulerust": [
+   "(none)",
+   0.07
+  ],
+  "calcard": [
+   "(none)",
+   0.02
+  ],
+  "calcardnext": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "icalrs": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "kernoid": [
+   "(incomplete) | (none)",
+   0.01
+  ],
+  "sabreport": [
+   "ERROR MaxInstancesExceeded(3500)",
+   0.01
+  ],
+  "davbay": [
+   "(none)",
+   0.01
+  ],
+  "caldata": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "ical_rust": [
+   "ERROR VEventParseError(RRuleParseError(FrequencyParseError { err: UnrecognizedFrequency { freq: \"SECONDLY\" } }))",
+   0.01
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.recurrence.budget-exhausted\"), issues: [Issue { code: IssueCode(\"icalkit.recurrence.budget-exhausted\"), level: Error }] }",
+   2.24
+  ],
+  "icalendar": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "rrule": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "rrule2": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "occur": [
+   "(none)",
+   0.01
+  ]
+ },
+ "r5_year9999": {
+  "rie": [
+   "EXIT 1: OverflowError: date value out of range",
+   0.11
+  ],
+  "ical": [
+   "EXIT 1: OverflowError: date value out of range",
+   0.31
+  ],
+  "khal": [
+   "(none)",
+   0.35
+  ],
+  "dateutil": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.06
+  ],
+  "icalevents": [
+   "EXIT 1: OverflowError: date value out of range",
+   0.25
+  ],
+  "ics": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X",
+   0.15
+  ],
+  "icaljs": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.09
+  ],
+  "icalexpander": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.08
+  ],
+  "gjsify": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.05
+  ],
+  "nodeical": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.11
+  ],
+  "sdxc": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.05
+  ],
+  "icalendarevents": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+010000-01-01T12:00Z#X",
+   0.09
+  ],
+  "procedures": [
+   "9999-12-30T12:00Z/9999-12-30T13:00Z#X 9999-12-31T12:00Z/9999-12-31T13:00Z#X",
+   0.24
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | (60+ results) +010000-01-01T12:00Z/+010000-01-02T12:00Z +010000-01-02T12:00Z/+010000-01-03T12:00Z +010000-01-03T12:00Z/+010000-01-04T12:00Z +010000-01-04T12:00Z/+010000-01-05T12:00Z ...",
+   0.08
+  ],
+  "rrulejs": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.04
+  ],
+  "rruletemporal": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.06
+  ],
+  "rrulenet": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.07
+  ],
+  "rrulets": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.08
+  ],
+  "rrulerust": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.06
+  ],
+  "calcard": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+10000-01-01T12:00Z#X",
+   0.01
+  ],
+  "calcardnext": [
+   "EXIT 101: note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace [CRASH thread 'main' (19330) panicked at src/main.rs:43:145: called `Result::unwrap()` on an `Err` value: parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200]",
+   0.01
+  ],
+  "icalrs": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z 9999-12-31T12:00Z/+10000-01-01T00:00Z",
+   0.0
+  ],
+  "kernoid": [
+   "EXIT 101: note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace [CRASH thread 'main' (19332) panicked at src/main.rs:58:136: called `Result::unwrap()` on an `Err` value: parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200]",
+   0.0
+  ],
+  "sabreport": [
+   "EXIT 101: note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace [CRASH thread 'main' (19333) panicked at src/main.rs:63:140: called `Result::unwrap()` on an `Err` value: parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200]",
+   0.0
+  ],
+  "davbay": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z 9999-12-31T12:00Z/+10000-01-01T12:00Z",
+   0.0
+  ],
+  "caldata": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+10000-01-01T12:00Z#X",
+   0.01
+  ],
+  "ical_rust": [
+   "9999-12-30T12:00Z/9999-12-31T12:00Z#X 9999-12-31T12:00Z/+10000-01-01T12:00Z#X",
+   0.0
+  ],
+  "icalkit": [
+   "EXIT 101: note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace [CRASH thread 'main' (19337) panicked at src/main.rs:72:101: called `Result::unwrap()` on an `Err` value: parameter 'Unix timestamp seconds' is not in the required range of -377705023201..=253402207200]",
+   0.0
+  ],
+  "icalendar": [
+   "9999-12-30T12:00Z/?#X 9999-12-31T12:00Z/?#X",
+   0.0
+  ],
+  "rrule": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.0
+  ],
+  "rrule2": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.0
+  ],
+  "occur": [
+   "9999-12-30T12:00Z/? 9999-12-31T12:00Z/?",
+   0.0
+  ]
+ },
+ "r6_neg_duration": {
+  "rie": [
+   "2024-06-03T11:00Z/2024-06-03T12:00Z#X 2024-06-04T11:00Z/2024-06-04T12:00Z#X",
+   0.1
+  ],
+  "ical": [
+   "EXIT 1: ical.exceptions.CalendarParseError: The calendar is not valid: Failed to parse EVENT component: Value error, Expected duration to be positive but was -1 day, 23:00:00",
+   0.29
+  ],
+  "khal": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#PROTO 2024-06-04T12:00Z/2024-06-04T11:00Z#PROTO",
+   0.27
+  ],
+  "dateutil": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.06
+  ],
+  "icalevents": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.17
+  ],
+  "ics": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X",
+   0.11
+  ],
+  "icaljs": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.08
+  ],
+  "icalexpander": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.06
+  ],
+  "gjsify": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.04
+  ],
+  "nodeical": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.11
+  ],
+  "sdxc": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.05
+  ],
+  "icalendarevents": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.09
+  ],
+  "procedures": [
+   "2024-06-03T12:00Z/2024-06-03T13:00Z#X 2024-06-04T12:00Z/2024-06-04T13:00Z#X",
+   0.23
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | 2024-06-03T12:00Z/2024-06-03T13:00Z 2024-06-04T12:00Z/2024-06-04T13:00Z",
+   0.07
+  ],
+  "rrulejs": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.04
+  ],
+  "rruletemporal": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.04
+  ],
+  "rrulenet": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.06
+  ],
+  "rrulets": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.05
+  ],
+  "rrulerust": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.06
+  ],
+  "calcard": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "calcardnext": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "icalrs": [
+   "2024-06-03T11:00Z/2024-06-03T12:00Z 2024-06-04T11:00Z/2024-06-04T12:00Z",
+   0.0
+  ],
+  "kernoid": [
+   "2024-06-03T12:00Z/2024-06-03T12:00Z#X 2024-06-04T12:00Z/2024-06-04T12:00Z#X",
+   0.0
+  ],
+  "sabreport": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.0
+  ],
+  "davbay": [
+   "2024-06-03T12:00Z/2024-06-03T12:00Z 2024-06-04T12:00Z/2024-06-04T12:00Z",
+   0.0
+  ],
+  "caldata": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "ical_rust": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.0
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.validation.failed\"), issues: [Issue { code: IssueCode(\"icalkit.validation.invalid-duration\"), level: Error }] }",
+   0.0
+  ],
+  "icalendar": [
+   "2024-06-03T12:00Z/?#X 2024-06-04T12:00Z/?#X",
+   0.01
+  ],
+  "rrule": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.01
+  ],
+  "rrule2": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.01
+  ],
+  "occur": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.01
+  ]
+ },
+ "r7_dtend_before": {
+  "rie": [
+   "2024-06-03T11:00Z/2024-06-03T12:00Z#X 2024-06-04T11:00Z/2024-06-04T12:00Z#X",
+   0.1
+  ],
+  "ical": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.3
+  ],
+  "khal": [
+   "EXIT 1: ValueError: The event's end time (DTEND) is older than the event's start time (DTSTART).",
+   0.27
+  ],
+  "dateutil": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.06
+  ],
+  "icalevents": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.17
+  ],
+  "ics": [
+   "EXIT 1: ValueError: Begin must be before end",
+   0.11
+  ],
+  "icaljs": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.1
+  ],
+  "icalexpander": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.06
+  ],
+  "gjsify": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.05
+  ],
+  "nodeical": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.12
+  ],
+  "sdxc": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.05
+  ],
+  "icalendarevents": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.09
+  ],
+  "procedures": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.22
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | ERROR Error: When providing an datetime argument to VEvent#duration, the datetime must be after the start time",
+   0.06
+  ],
+  "rrulejs": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.04
+  ],
+  "rruletemporal": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.05
+  ],
+  "rrulenet": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.06
+  ],
+  "rrulets": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.05
+  ],
+  "rrulerust": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.07
+  ],
+  "calcard": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "calcardnext": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "icalrs": [
+   "2024-06-03T11:00Z/2024-06-03T12:00Z 2024-06-04T11:00Z/2024-06-04T12:00Z",
+   0.0
+  ],
+  "kernoid": [
+   "2024-06-03T12:00Z/2024-06-03T12:00Z#X 2024-06-04T12:00Z/2024-06-04T12:00Z#X",
+   0.0
+  ],
+  "sabreport": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.01
+  ],
+  "davbay": [
+   "2024-06-03T12:00Z/2024-06-03T12:00Z 2024-06-04T12:00Z/2024-06-04T12:00Z",
+   0.0
+  ],
+  "caldata": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.0
+  ],
+  "ical_rust": [
+   "2024-06-03T12:00Z/2024-06-03T11:00Z#X 2024-06-04T12:00Z/2024-06-04T11:00Z#X",
+   0.0
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.validation.failed\"), issues: [Issue { code: IssueCode(\"icalkit.validation.invalid-time-range\"), level: Error }] }",
+   0.0
+  ],
+  "icalendar": [
+   "2024-06-03T12:00Z/?#X 2024-06-04T12:00Z/?#X",
+   0.01
+  ],
+  "rrule": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.01
+  ],
+  "rrule2": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.01
+  ],
+  "occur": [
+   "2024-06-03T12:00Z/? 2024-06-04T12:00Z/?",
+   0.0
+  ]
+ },
+ "r8_impossible_rule": {
+  "rie": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z#X",
+   6.9
+  ],
+  "ical": [
+   "(none)",
+   6.7
+  ],
+  "khal": [
+   "(none)",
+   9.11
+  ],
+  "dateutil": [
+   "(none)",
+   8.07
+  ],
+  "icalevents": [
+   "(none)",
+   6.83
+  ],
+  "ics": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z#X",
+   0.14
+  ],
+  "icaljs": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "icalexpander": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "gjsify": [
+   "TIMEOUT >20s",
+   20.02
+  ],
+  "nodeical": [
+   "(none)",
+   0.12
+  ],
+  "sdxc": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z#X",
+   0.07
+  ],
+  "icalendarevents": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "procedures": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z#X",
+   0.23
+  ],
+  "rschedule": [
+   "(each VEVENT passed alone, LF line ends) | ERROR Error: Failed to find a matching occurrence in 50 iterations. Last iterated date: \"2049-02-01T00:00:00.000Z\"",
+   0.06
+  ],
+  "rrulejs": [
+   "(none)",
+   7.64
+  ],
+  "rruletemporal": [
+   "(none)",
+   0.05
+  ],
+  "rrulenet": [
+   "(none)",
+   0.11
+  ],
+  "rrulets": [
+   "TIMEOUT >20s",
+   20.03
+  ],
+  "rrulerust": [
+   "(none)",
+   0.21
+  ],
+  "calcard": [
+   "(none)",
+   0.02
+  ],
+  "calcardnext": [
+   "(none)",
+   0.04
+  ],
+  "icalrs": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z",
+   0.09
+  ],
+  "kernoid": [
+   "(incomplete) | 2024-01-01T00:00Z/2024-01-01T01:00Z#X",
+   0.01
+  ],
+  "sabreport": [
+   "ERROR MaxInstancesExceeded(3500)",
+   0.02
+  ],
+  "davbay": [
+   "2024-01-01T00:00Z/2024-01-01T01:00Z",
+   0.01
+  ],
+  "caldata": [
+   "(expand_recurrence returned None) | (none)",
+   0.03
+  ],
+  "ical_rust": [
+   "ERROR VEventParseError(RRuleParseError(FrequencyParseError { err: UnrecognizedFrequency { freq: \"SECONDLY\" } }))",
+   0.01
+  ],
+  "icalkit": [
+   "ERROR Error { code: IssueCode(\"icalkit.recurrence.budget-exhausted\"), issues: [Issue { code: IssueCode(\"icalkit.recurrence.budget-exhausted\"), level: Error }] }",
+   4.91
+  ],
+  "icalendar": [
+   "(none)",
+   0.03
+  ],
+  "rrule": [
+   "(none)",
+   0.03
+  ],
+  "rrule2": [
+   "(none)",
+   0.03
+  ],
+  "occur": [
+   "2024-01-01T00:00Z/?",
+   0.01
+  ]
+ }
+}
