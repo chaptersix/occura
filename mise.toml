@@ -143,6 +143,27 @@ checksum = "sha256:797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd
 url = "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-aarch64-apple-darwin.tar.gz"
 checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6"
 
+# Each Verus release needs one exact Rust toolchain, so change both together.
+# Without the iana feature the run needs no dependencies. The macOS build
+# is pinned but has not been run. See docs/verification.md.
+[tasks.verus]
+description = "Verify the one-change successor with Verus"
+run = "verus src/lib.rs --crate-type lib --crate-name occura --edition 2021 --cfg 'feature=\"recurrence\"' --no-cheating"
+
+[tasks.verus.tools]
+rust = { version = "1.100.1", profile = "minimal" }
+
+[tasks.verus.tools."http:verus"]
+version = "0.2026.12.20.7c69201"
+
+[tasks.verus.tools."http:verus".platforms.linux-x64]
+url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip"
+checksum = "sha256:eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365"
+
+[tasks.verus.tools."http:verus".platforms.macos-arm64]
+url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-arm64-macos.zip"
+checksum = "sha256:2b4d17369c8e8e19d20455cda8ac057685c0f0735483ea964f99f4c7ba56627c"
+
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
@@ -229,6 +250,45 @@ run = [
   "cargo build --manifest-path host/Cargo.toml --locked --lib --target wasm32-unknown-unknown",
 ]
 
+# The DuckDB spike. See design/duckdb.md. `check` and `verify` do not run it.
+[tasks.duckdb]
+description = "The DuckDB prototype: lints, tests, examples and conformance cases, on Linux"
+dir = "spikes/duckdb"
+tools = { duckdb = "2.0.1" }
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo test --locked",
+  "cargo build --locked --release",
+  "target/release/package target/release/liboccura.so target/occura.duckdb_extension \"$(duckdb -no-agent -list -noheader -c 'PRAGMA platform')\"",
+  "duckdb -no-agent -box -bail -unsigned -f sql/examples.sql",
+  "duckdb -no-agent -box -bail -unsigned -f sql/conformance.sql",
+]
+
+[tasks.duckdb-bench]
+description = "Time the DuckDB prototype over a million rows: mise run duckdb-bench distinct. Use an idle host"
+dir = "spikes/duckdb"
+depends = ["duckdb"]
+usage = 'arg "<mix>" help="distinct or calendar"'
+tools = { duckdb = "2.0.1" }
+run = [
+  "target/release/rows write {{ usage.mix }} 1000000 target/rows.csv",
+  "target/release/rows time {{ usage.mix }} 1000000 {% if usage.mix == 'calendar' %}due{% endif %}",
+  "for t in 1 $(nproc); do cat sql/bench.sql {% if usage.mix == 'calendar' %}sql/bench-due.sql{% endif %} | duckdb -no-agent -unsigned -cmd \"SET threads = $t\"; done",
+]
+
+[tasks.duckdb-wasm]
+description = "Build the DuckDB prototype for DuckDB-Wasm"
+dir = "spikes/duckdb"
+tools = { emsdk = "6.0.9" }
+run = [
+  "rustup target add wasm32-unknown-emscripten",
+  "cargo build --locked --release --bin package",
+  "cargo rustc --locked --release --lib --crate-type staticlib --target wasm32-unknown-emscripten",
+  "emcc target/wasm32-unknown-emscripten/release/liboccura.a -o target/occura.wasm -O3 -sSIDE_MODULE=2 -sEXPORTED_FUNCTIONS=_occura_init_c_api_v2",
+  "target/release/package target/occura.wasm target/occura.duckdb_extension.wasm wasm_eh",
+]
+
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
