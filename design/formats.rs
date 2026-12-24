@@ -860,8 +860,8 @@ struct Ignored {
     name: String,
 }
 
-/// The Rust files under `src/`, `tests/` and `design/`.
-fn sources(repo: &Repo) -> Vec<String> {
+/// The Rust files under the directories.
+fn sources(repo: &Repo, dirs: &[&str]) -> Vec<String> {
     fn walk(repo: &Repo, dir: &str, out: &mut Vec<String>) {
         for name in repo.names(dir) {
             let path = format!("{dir}/{name}");
@@ -873,7 +873,7 @@ fn sources(repo: &Repo) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    for dir in ["src", "tests", "design"] {
+    for dir in dirs {
         walk(repo, dir, &mut out);
     }
     out
@@ -890,7 +890,7 @@ fn declared(line: &str) -> Option<&str> {
 /// attribute must start its line, and the next `fn` names the test.
 fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
     let mut out = Vec::new();
-    for file in sources(repo) {
+    for file in sources(repo, &["src", "tests", "design"]) {
         let mut pending = false;
         for line in repo.text(&file).lines().map(str::trim) {
             pending |= line.starts_with("#[ignore");
@@ -1017,19 +1017,31 @@ fn an_orphaned_ignored_test_is_reported() {
     );
 }
 
-/// The Kani harnesses, by file. The attribute must start its line, and the
-/// next `fn` names the harness. A macro that writes harnesses takes the name
-/// as its first argument.
-fn harnesses(repo: &Repo) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for file in sources(repo) {
+/// The harness attribute, split so that this file does not contain it.
+const PROOF: &str = concat!("kani::", "proof");
+
+/// The Kani harnesses of every crate, by file, and what cannot be read. The
+/// attribute must be on its own line, and the next `fn` names the harness. A
+/// macro that writes a harness takes the name as its first argument.
+fn harnesses(repo: &Repo) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
+    let dirs = [
+        "src", "tests", "design", "host", "bindings", "fuzz", "spikes",
+    ];
+    for file in sources(repo, &dirs) {
         let text = repo.text(&file);
         let (mut pending, mut rules) = (false, "");
         for line in text.lines().map(str::trim) {
             if let Some(rest) = line.strip_prefix("macro_rules! ") {
                 rules = rest.trim_end_matches([' ', '{']);
             }
-            pending |= line.starts_with("#[") && line.contains("kani::proof");
+            if line.contains(PROOF) && !line.starts_with("//") {
+                if pending || !line.starts_with("#[") || line.contains("fn ") {
+                    unread.push(format!("{file}: cannot read the harness at `{line}`"));
+                }
+                pending = true;
+                continue;
+            }
             let Some(name) = declared(line) else { continue };
             if !std::mem::take(&mut pending) {
                 continue;
@@ -1038,16 +1050,24 @@ fn harnesses(repo: &Repo) -> Vec<(String, String)> {
                 out.push((file.clone(), name.to_string()));
                 continue;
             }
-            for call in text.split(&format!("{rules}!(")).skip(1) {
+            let calls: Vec<_> = text.split(&format!("{rules}!(")).skip(1).collect();
+            if calls.is_empty() || text.contains(&format!("{rules}! ")) {
+                unread.push(format!("{file}: cannot read the harnesses of {rules}!"));
+            }
+            for call in calls {
                 let end = call.find([',', ')']).unwrap_or(call.len());
                 out.push((file.clone(), call[..end].trim().to_string()));
             }
         }
+        if pending {
+            unread.push(format!("{file}: a harness attribute has no function"));
+        }
     }
-    out
+    (out, unread)
 }
 
-/// Harnesses whose quoted name is in no ignored test of design/kani.rs.
+/// Harnesses that no ignored test of design/kani.rs passes to Kani, and names
+/// that two harnesses share, because one test cannot stand for both.
 fn unproved(repo: &Repo) -> Vec<String> {
     let runner = repo.text("design/kani.rs");
     let (mut pending, mut inside) = (false, false);
@@ -1058,21 +1078,39 @@ fn unproved(repo: &Repo) -> Vec<String> {
             inside = std::mem::take(&mut pending);
         }
         if inside && !line.trim_start().starts_with("//") {
-            bodies.push_str(line);
+            bodies.push_str(line.trim());
         }
         inside &= line != "}";
     }
-    harnesses(repo)
-        .iter()
-        .filter(|(_, name)| !bodies.contains(&format!("\"{name}\"")))
-        .map(|(file, name)| format!("{file}: no test in design/kani.rs runs the harness {name}"))
-        .collect()
+    // The name in a comparison, or as the text of a check, runs nothing.
+    let named = |name: &str| {
+        let quoted = format!("\"{name}\"");
+        bodies.match_indices(&quoted).any(|(at, _)| {
+            let after = bodies[at + quoted.len()..].trim_start_matches([',', ' ']);
+            !bodies[..at].trim_end().ends_with("==")
+                && !["\"SUCCESS\"", "\"SATISFIED\""]
+                    .iter()
+                    .any(|status| after.starts_with(status))
+        })
+    };
+    let (found, mut out) = harnesses(repo);
+    let mut seen = BTreeSet::new();
+    for (file, name) in &found {
+        if !seen.insert(name) {
+            out.push(format!("{file}: another harness is named {name}"));
+        } else if !named(name) {
+            out.push(format!(
+                "{file}: no test in design/kani.rs runs the harness {name}"
+            ));
+        }
+    }
+    out
 }
 
 #[test]
 fn every_kani_harness_is_run() {
     let repo = Repo::new();
-    let names = harnesses(&repo);
+    let (names, _) = harnesses(&repo);
     for name in ["unix_public", "product_clock_hms", "part_assembly"] {
         assert!(names.iter().any(|(_, n)| n == name), "{name} is not found");
     }
@@ -1082,33 +1120,68 @@ fn every_kani_harness_is_run() {
 
 #[test]
 fn a_kani_harness_without_a_runner_test_is_reported() {
-    // Split so that this file does not contain the attribute at a line start.
-    let proof = concat!("#[", "kani::proof]\n");
-    let mut repo = Repo::new();
-    let text = format!(
-        "{proof}#[kani::unwind(3)]\nfn alone() {{}}\n\
-         macro_rules! many {{\n($name:ident) => {{\n{proof}fn $name() {{}}\n}};\n}}\n\
-         many!(first);\nmany!(second);\n"
+    let case = |path: &str, text: String, expected: &[&str]| {
+        let mut repo = Repo::new();
+        repo.edits.insert(path.to_string(), Some(text));
+        assert_eq!(unproved(&repo), expected);
+    };
+    let missing = "src/orphan.rs: no test in design/kani.rs runs the harness";
+    case(
+        "src/orphan.rs",
+        format!(
+            "#[{PROOF}]\n#[kani::unwind(3)]\nfn alone() {{}}\n\
+             macro_rules! many {{\n($name:ident) => {{\n#[{PROOF}]\nfn $name() {{}}\n}};\n}}\n\
+             many!(first);\nmany!(second);\n"
+        ),
+        &["alone", "first", "second"]
+            .map(|name| format!("{missing} {name}"))
+            .each_ref()
+            .map(String::as_str),
     );
-    repo.edits.insert("src/orphan.rs".to_string(), Some(text));
-    assert_eq!(
-        unproved(&repo),
-        ["alone", "first", "second"].map(|name| format!(
-            "src/orphan.rs: no test in design/kani.rs runs the harness {name}"
-        ))
+    // The text of a check in the runner has this name.
+    case(
+        "src/orphan.rs",
+        format!("#[{PROOF}]\nfn interior() {{}}\n"),
+        &[&format!("{missing} interior")],
+    );
+    case(
+        "host/src/orphan.rs",
+        format!("#[{PROOF}]\nfn unix_public() {{}}\n"),
+        &["host/src/orphan.rs: another harness is named unix_public"],
+    );
+    case(
+        "src/orphan.rs",
+        format!("use {PROOF};\n"),
+        &[
+            &format!("src/orphan.rs: cannot read the harness at `use {PROOF};`"),
+            "src/orphan.rs: a harness attribute has no function",
+        ],
+    );
+    case(
+        "src/orphan.rs",
+        format!(
+            "macro_rules! m {{\n($n:ident) => {{\n#[{PROOF}]\nfn $n() {{}}\n}};\n}}\nm! {{ a }}\n"
+        ),
+        &["src/orphan.rs: cannot read the harnesses of m!"],
     );
 
-    // The name in a helper or a comment runs nothing.
-    let mut repo = Repo::new();
-    let runner = repo.text("design/kani.rs").replace(
-        "collector(\"collector_page\")",
-        "// \"collector_page\"\ncollector(\"other\")",
+    let runner = |from: &str, to: &str| {
+        let text = Repo::new().text("design/kani.rs");
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    case(
+        "design/kani.rs",
+        runner(
+            "collector(\"collector_page\")",
+            "// \"collector_page\"\ncollector(\"other\")",
+        ),
+        &["design/collector.rs: no test in design/kani.rs runs the harness collector_page"],
     );
-    repo.edits
-        .insert("design/kani.rs".to_string(), Some(runner));
-    assert_eq!(
-        unproved(&repo),
-        ["design/collector.rs: no test in design/kani.rs runs the harness collector_page"]
+    case(
+        "design/kani.rs",
+        runner("        \"product_clock_indices\",\n", ""),
+        &["src/recurrence/period.rs: no test in design/kani.rs runs the harness product_clock_indices"],
     );
 }
 

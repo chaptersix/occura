@@ -662,6 +662,16 @@ fn in_shard(harness: &str, shard: &str) -> bool {
     hash % count == index
 }
 
+#[test]
+fn each_harness_is_in_one_shard() {
+    for harness in ["unix_public", "product_clock_hms", "collector_page"] {
+        for count in 1..=20 {
+            let shards = (0..count).filter(|k| in_shard(harness, &format!("{k}/{count}")));
+            assert_eq!(shards.count(), 1, "{harness} of {count}");
+        }
+    }
+}
+
 fn verify(run: Option<Output>, checks: &[(&str, &str)]) {
     let Some(run) = run else { return };
     let log = format!(
@@ -1761,9 +1771,9 @@ fn calendar_day_arguments() {
     );
 }
 
-/// The check in core that every `assert_eq!` failure reaches. Its message is
-/// the same for all of them.
-const EQUAL: &str = "core::panicking::assert_failed_inner.assertion.1";
+/// The check in core that the failure of any `assert_eq!` reaches. It shows
+/// that the harness contains one, not which.
+const EQUAL: &str = "core::panicking::assert_failed_inner.assertion.2";
 
 #[test]
 #[ignore = "requires Kani 0.68.0"]

@@ -3111,8 +3111,9 @@ in the crate and in `design/`. To run some of them, name their tests in the
 mise run kani -- numeric_loop product_clock_indices
 ```
 
-This also works for each command below that names a `--test kani` test. For
-`cargo kani --harness NAME`, use `mise run kani -- NAME`. The runner requires a successful
+A name that matches no test runs nothing and still passes, so read the printed
+times. This also works for each command below that names a `--test kani` test.
+For `cargo kani --harness NAME`, use `mise run kani -- NAME`. The runner requires a successful
 verdict and the listed assertions and witnesses, prints the time of each
 harness and stops a harness after 60 minutes. A design test fails if no test
 in the runner names a `#[kani::proof]`.
@@ -3126,9 +3127,10 @@ while any harness fails. [The recorded times](kani-times.md) are from the
 first full run.
 
 mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
-and its dependencies against the lock file in its package. rustup installs
+against the crates.io index and its dependencies against its lock file. rustup installs
 nightly-2026-08-21, the compiler that the bundle needs, and checks it against
-the channel manifest, not against a checksum recorded here.
+the channel manifest. No checksum for kani-verifier or the nightly is recorded
+here. The Z3 build needs glibc 2.38 or later.
 
 ### Public Unix conversion with Kani
 

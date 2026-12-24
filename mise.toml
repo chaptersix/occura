@@ -16,6 +16,7 @@ cargo_fuzz = "0.13.2"
 # near this much. The scheduled workflow passes the same two flags.
 fuzz_limits = "-rss_limit_mb=1024 -malloc_limit_mb=256"
 cargo_mutants = "27.1.0"
+kani = "0.68.0"
 maturin = "1.17.0"
 # One release for the oldest and the newest Python of the package's tests.
 numpy = "2.3.5"
@@ -196,19 +197,19 @@ checksum = "sha256:2b4d17369c8e8e19d20455cda8ac057685c0f0735483ea964f99f4c7ba566
 description = "Check every Kani harness, on Linux x64"
 env = { KANI_HOME = "{{ config_root }}/design/target/kani-home" }
 run = [
-  "mkdir -p \"$KANI_HOME\" && bundle=$(dirname \"$(dirname \"$(command -v kani-driver)\")\") && ln -sfn \"$bundle\" \"$KANI_HOME/kani-0.68.0\" && ln -sfn \"$(rustc --print sysroot)\" \"$bundle/toolchain\"",
+  "mkdir -p \"$KANI_HOME\" && bundle=$(dirname \"$(dirname \"$(command -v kani-driver)\")\") && ln -sfn \"$bundle\" \"$KANI_HOME/kani-{{ vars.kani }}\" && ln -sfn \"$(rustc --print sysroot)\" \"$bundle/toolchain\"",
   "cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored --nocapture --test-threads=1",
 ]
 
 [tasks.kani.tools]
 rust = { version = "nightly-2026-08-21", profile = "minimal" }
-"cargo:kani-verifier" = "0.68.0"
+"cargo:kani-verifier" = "{{ vars.kani }}"
 
 [tasks.kani.tools."http:kani"]
-version = "0.68.0"
+version = "{{ vars.kani }}"
 
 [tasks.kani.tools."http:kani".platforms.linux-x64]
-url = "https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz"
+url = "https://github.com/model-checking/kani/releases/download/kani-{{ vars.kani }}/kani-{{ vars.kani }}-x86_64-unknown-linux-gnu.tar.gz"
 checksum = "sha256:32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"
 
 [tasks.kani.tools."http:z3"]
