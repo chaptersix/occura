@@ -211,11 +211,23 @@ struct Surface {
     known: BTreeSet<String>,
 }
 
+/// The engine and the host API.
+const CODE: [&str; 2] = ["src", "host/src"];
+
+fn in_code(path: &str) -> bool {
+    CODE.iter().any(|dir| {
+        path.strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
 fn scan(repo: &Repo) -> Surface {
     let mut files = Vec::new();
-    sources(&repo.root.join("src"), &mut files, "src");
+    for dir in CODE {
+        sources(&repo.root.join(dir), &mut files, dir);
+    }
     for edited in repo.edits.keys() {
-        if edited.starts_with("src/") && !files.contains(edited) {
+        if in_code(edited) && !files.contains(edited) {
             files.push(edited.clone());
         }
     }
@@ -349,8 +361,7 @@ fn check(repo: &Repo, allow_pending: bool) -> Vec<String> {
                 }
                 for constant in block.many("constant") {
                     let found = constant.split_once("::").is_some_and(|(file, needle)| {
-                        file.starts_with("src/")
-                            && repo.read(file).is_some_and(|t| t.contains(needle))
+                        in_code(file) && repo.read(file).is_some_and(|t| t.contains(needle))
                     });
                     if !found {
                         out.push(format!("[{id}] constant not found: {constant}"));

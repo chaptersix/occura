@@ -26,10 +26,22 @@ types = [    "Schedule",
     "Cursor",
     "RRuleBuilder",
     "ScheduleBuilder",
+    "Handle",
+    "Batch",
+    "Rows",
 ]
 
 [exempt]
 # No documented limit can be reached through these.
+"Rows::new" = "stores slices of any length"
+"Rows::len" = "accessor of a value that was already checked"
+"Rows::is_empty" = "accessor of a value that was already checked"
+"Rows::open" = "gives each row the status of open, whose limits belong to the engine"
+"Batch::len" = "accessor of a value that was already checked"
+"Batch::is_empty" = "accessor of a value that was already checked"
+"Batch::get" = "gives none past the last row"
+"Handle::matches" = "passes its arguments to the engine, whose limits it has"
+"Handle::next" = "passes its arguments to the engine, whose limits it has"
 "Schedule::basis" = "accessor of a value that was already checked"
 "Schedule::source" = "accessor of a value that was already checked"
 "Schedule::rule" = "accessor of a value that was already checked"
@@ -935,3 +947,72 @@ phrase = "For every integer y representable as i32"
 points = ["days_in_month", "is_valid_date"]
 at = "tests/limits.rs::calendar_months_and_extreme_years"
 past = "tests/limits.rs::calendar_months_and_extreme_years"
+
+# ---------------------------------------------------------------- host API
+
+[[limit]]
+id = "host-page-items"
+doc = "docs/host.md"
+phrase = "`max_items` is 1 through 65,536."
+
+[[limit.entry]]
+points = ["Handle::between"]
+at = "host/tests/contract.rs::query_arguments"
+past = "host/tests/contract.rs::query_arguments"
+
+[[limit.entry]]
+points = ["Handle::resume"]
+at = "host/tests/contract.rs::query_arguments"
+past = "host/tests/contract.rs::query_arguments"
+
+[[limit.entry]]
+points = ["Batch::due", "Rows::due"]
+at = "host/tests/batch.rs::row_items_at_the_limit"
+past = "host/tests/batch.rs::row_items_past_the_limit"
+
+[[limit]]
+id = "host-batch-effort"
+doc = "docs/host.md"
+phrase = "A call therefore attempts at most `call / row` rows"
+
+[[limit.entry]]
+points = [
+    "Batch::next",
+    "Batch::due",
+    "Batch::earliest",
+    "Batch::least",
+    "Rows::next",
+    "Rows::due",
+    "Rows::earliest",
+    "Rows::least",
+]
+at = "host/tests/batch.rs::effort_of_a_call"
+past = "host/tests/batch.rs::effort_of_a_call"
+
+[[limit]]
+id = "host-batch-shared-length"
+doc = "docs/host.md"
+phrase = "Rows with text over 65,536 bytes or a name or start over 255 are refused one by one."
+constant = [
+    "host/src/batch/open.rs::TEXT_BYTES: usize = 65_536",
+    "host/src/batch/open.rs::NAME_BYTES: usize = 255",
+]
+
+[[limit.entry]]
+points = ["Rows::next"]
+at = "host/src/batch/tests.rs::rows_too_long_are_not_shared"
+past = "host/src/batch/tests.rs::rows_too_long_are_not_shared"
+
+[[limit]]
+id = "host-batch-chunk"
+doc = "docs/host.md"
+phrase = "a chunk of at most 4,096 rows, which ends early once its text has 1 MiB"
+constant = [
+    "host/src/batch/call.rs::CHUNK_ROWS: usize = 4096",
+    "host/src/batch/call.rs::CHUNK_BYTES: usize = 1 << 20",
+]
+
+[[limit.entry]]
+points = ["Rows::next", "Rows::due", "Rows::earliest", "Rows::least"]
+at = "host/src/batch/tests.rs::chunks_end_at_their_limits"
+past = "host/src/batch/tests.rs::chunks_end_at_their_limits"

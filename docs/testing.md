@@ -128,6 +128,54 @@ code tables with `docs/host.md` and read the engine's source to find an
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
 
+[The batch tests](../host/tests/batch.rs) compare each batch call with the
+single calls, row by row, for 400 generated batches of valid and invalid rows,
+kept and streamed. They repeat each batch in random ranges with small limits
+and compare the parts with the whole. Unit tests in
+[tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
+a chunk.
+
+### Conformance cases
+
+[host/conformance.json](../host/conformance.json) holds one list of cases for
+every host: this crate and each binding. [The test](../host/tests/conformance.rs)
+runs it here. Each case has:
+
+| Member | Contents |
+|---|---|
+| `name` | Unique. `gap-POLICY` and `overlap-POLICY` cover the named policies |
+| `source`, `why` | The heading that fixes the result, and how the result follows from it |
+| `open` | The arguments of `open`. `null` is an absent argument |
+| `query` | The call and its arguments, or `null` if `open` has to fail |
+| `expect` | `status`, the `reason` if the documents fix it, and for status 0 the `value`: an instant, a truth value, or a page with `items` and `more` |
+| `utc` | The instants of `query` and `expect` in readable form, for reviewers |
+
+To add a case, derive the result by hand from the source, as
+[rule 2](formats.md#rules) says. Write the readable instants first and convert
+them. Never paste what an implementation printed, Occura included. If Occura
+disagrees, report it and change neither side to make the test pass. Do not use
+an input whose meaning is still open. The test checks that the readable
+instants equal the numbers, that each source exists, that every format, named
+policy and status code of a single call is covered, and that any change to an
+expected value is reported.
+
+A binding must read this file, not a copy, and run every case through its own
+public interface:
+
+* Pass `format` and `policy` as names and `text` unchanged, including line
+  ends, NUL and characters outside ASCII.
+* Keep instants and `effort` exact. They need 64 signed and 32 unsigned bits.
+* If `query` is `null`, `open` has to fail with the expected status. Otherwise
+  `open` has to succeed and the query has to give it.
+* Compare the status number, the reason number if there is one, and the whole
+  value. A page without a cursor has `more` set to `null`.
+* Do not skip a case. Fail on a `version` or a call that it does not know.
+* For a mismatch, report the name of the case, the `tzdb` of the file and the
+  one from `versions()`. If they differ, the cause can be new zone data.
+
+When an update of the zone data moves an expected instant, derive it again from
+the new data and update `tzdb`. If no case fails, update only `tzdb`.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
@@ -495,7 +543,7 @@ A documented limit has a test at it and one past it for every public method
 that can reach it. [limits.toml](../design/limits.toml) lists them and
 [limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
 document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
 `Type::method`, and either the tests `at` and `past` as `file::function`, a
 `waiver` with the reason, or `pending = true` for a test still being written.
 A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.
