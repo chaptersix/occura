@@ -202,8 +202,9 @@ That is no measurable difference.
   Compiling A explicit dates builds two ordered sets in O(A log(A+1))
   work plus timezone lookups, with at most two projections per date.
   The plan owns a copy of the schedule, including its text and explicit
-  dates, and its zone. A bundled IANA zone shares its data. A caller
-  table of up to 65,536 transitions is copied with each clone of its zone.
+  dates, and its zone. Clones of a zone share its data. Only on a
+  target without atomic pointers is a caller table of up to 65,536
+  transitions copied with each clone.
   A Temporal plan copies the fields of each calendar. Each compile
   makes these copies again.
 * Plain UTC fixed-grid point queries without additions or exceptions

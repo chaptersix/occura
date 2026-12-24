@@ -24,6 +24,9 @@ pub mod vec {
 pub mod boxed {
     pub use std::boxed::Box;
 }
+pub mod sync {
+    pub use std::sync::Arc;
+}
 pub mod collections;
 mod reason;
 use reason::Reason;
