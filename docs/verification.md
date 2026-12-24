@@ -3490,12 +3490,12 @@ step by instant and have a scan of their own, `Plan::step`.
 `Scan::seek_uniform` skips whole periods of a counted rule when
 [RRule::uniform](../src/recurrence/rule.rs) holds. The first period is
 visited before the seek because DTSTART clips it. That visit can also
-end the scan or fail. A cursor restart at the second period seeks too,
-and a later restart scans. The candidate count is read from the second
-period. Every later period that ends at or before the lower bound less
+end the scan or fail. A cursor restart at a later period seeks from there,
+so that a page never needs more work than `resume`. The candidate count is
+read from the second period or the restart. Every later period that ends at or before the lower bound less
 the largest offset holds that many candidates, all at or after DTSTART
 and all before the window. The skip costs one unit if it has to evaluate
-the second period, and each skipped period spends one COUNT slot per
+that period, and each skipped period spends one COUNT slot per
 candidate. It stops one slot short of COUNT so the ordinary guards handle
 exhaustion. Explicit exclusions do not affect COUNT and skipped labels
 precede the window, so explicit sets do not disable it.
