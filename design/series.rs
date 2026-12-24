@@ -1178,7 +1178,7 @@ fn the_order_of_the_faults_of_one_value() {
 fn faults_of_sequence_and_dtstamp_come_in_step_3() {
     let late = "RECURRENCE-ID@20240604T120000 DTSTART@20240604T150000 DTEND@20240604T140000";
     for status in ["", " STATUS:CANCELLED"] {
-        for fault in ["SEQUENCE:-1", "SEQUENCE:x", "DTSTAMP:x"] {
+        for fault in ["SEQUENCE:-1", "SEQUENCE:x", "DTSTAMP:xZ"] {
             // The basis of the next key is a fault of step 3 as well, but later.
             let o = format!("{late} {fault}{status}");
             assert_eq!(refused(&[&o, BERLIN_KEY]), Some(Fault::Invalid), "{o}");
@@ -1958,8 +1958,11 @@ fn a_tzid_on_a_utc_or_date_value_is_invalid() {
         assert_eq!(refused(&[&format!("RECURRENCE-ID{value}")]), invalid);
         assert_eq!(refused(&[&format!("{key} DTSTART{value}")]), invalid);
         assert_eq!(refused(&[&format!("{key} DTEND{value}")]), invalid);
-        assert_eq!(refused(&[&format!("{key} DTSTAMP{value}")]), invalid);
     }
+    // A DTSTAMP without a final Z is refused for that first.
+    let stamped = |value: &str| refused(&[&format!("{key} DTSTAMP;TZID=America/New_York{value}")]);
+    assert_eq!(stamped(":20240604T160000Z"), invalid);
+    assert_eq!(stamped(";VALUE=DATE:20240604"), Some(Fault::ExpectedUtc));
 }
 
 #[test]
@@ -1997,8 +2000,13 @@ fn second_60_is_unsupported() {
     assert_eq!(refused(&["RECURRENCE-ID@20240604T120060"]), leap);
     assert_eq!(refused(&[&format!("{key} DTSTART@20240604T250060")]), leap);
     assert_eq!(refused(&[&format!("{key} DTEND:20240604T170060Z")]), leap);
+    // The form comes first, and "no such date" after second 60.
     let short = format!("{key} DTSTART@20240604T0060");
     assert_eq!(refused(&[&short]), Some(Fault::Invalid));
+    let no_date = "20240631T120060";
+    assert_eq!(refused(&[&format!("RECURRENCE-ID@{no_date}")]), leap);
+    assert_eq!(refused(&[&format!("{key} DTSTART:{no_date}Z")]), leap);
+    assert_eq!(refused(&[&format!("{key} DTEND@{no_date}")]), leap);
     let other = format!("{key} DTSTART@20240604T120061");
     assert_eq!(refused(&[&other]), Some(Fault::Invalid));
 }
@@ -2013,7 +2021,8 @@ fn sequence_is_an_integer_of_the_rfc() {
     }
 }
 
-/// A DTSTAMP is read as the DTSTART of a fragment in UTC.
+/// A DTSTAMP is read as the DTSTART of a fragment in UTC: its parameters, the final
+/// Z, the form, second 60, and then whether there is such a date.
 #[test]
 fn dtstamp_is_a_date_time_in_utc() {
     let ask = |rest: &str| refused(&[&format!("{JUNE_4} DTSTAMP{rest}")]);
@@ -2023,7 +2032,14 @@ fn dtstamp_is_a_date_time_in_utc() {
     assert_eq!(ask(";VALUE=DATE:20240601"), Some(Fault::ExpectedUtc));
     assert_eq!(ask(":20240601T235960Z"), Some(Fault::LeapSecond));
     assert_eq!(ask(":20240631T120000Z"), Some(Fault::Invalid));
-    assert_eq!(ask(":x"), Some(Fault::Invalid));
+    assert_eq!(ask(":x"), Some(Fault::ExpectedUtc));
+    assert_eq!(ask(":xZ"), Some(Fault::Invalid));
+    assert_eq!(ask(":20240601t120000z"), None);
+    assert_eq!(ask(":20240601T235960"), Some(Fault::ExpectedUtc));
+    assert_eq!(ask(":20240601T0060Z"), Some(Fault::Invalid));
+    assert_eq!(ask(":20240631T250060Z"), Some(Fault::LeapSecond));
+    assert_eq!(ask(";X-A=1:20240601T120000"), Some(Fault::Parameter));
+    assert_eq!(ask(";VALUE=TEXT:x"), Some(Fault::ValueType));
 }
 
 /// "The key is in the zone and DTEND may be in UTC." 16:00Z is the key and 18:30Z

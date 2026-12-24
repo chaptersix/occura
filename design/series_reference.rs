@@ -117,9 +117,9 @@ pub struct Written {
 }
 
 impl Written {
-    /// The basis and the label of a date: "a parameter that it may not carry",
-    /// then "a value that breaks its grammar".
-    fn date(&self) -> Result<(Basis, i64), Fault> {
+    /// The TZID of a date and whether it is a DATE: "a parameter that it may not
+    /// carry".
+    fn kind(&self) -> Result<(Option<String>, bool), Fault> {
         let (mut zone, mut date) = (None, false);
         for parameter in &self.parameters {
             match parameter.split_once('=') {
@@ -131,6 +131,13 @@ impl Written {
                 _ => return Err(Fault::Parameter),
             }
         }
+        Ok((zone, date))
+    }
+
+    /// The basis and the label of a date: its parameters, then "a value that breaks
+    /// its grammar", which is its form, then second 60, then no such date.
+    fn date(&self) -> Result<(Basis, i64), Fault> {
+        let (zone, date) = self.kind()?;
         let value = self.value.to_ascii_uppercase();
         let (body, utc) = match value.strip_suffix('Z') {
             Some(body) if !date => (body, true),
@@ -260,10 +267,14 @@ impl Override {
         once(&self.sequence)?;
         let stamp = match self.stamp.first() {
             None => None,
-            Some(first) => match first.date()? {
-                (Basis::Utc, stamp) => Some(stamp),
-                _ => return Err(Fault::ExpectedUtc),
-            },
+            Some(first) => {
+                first.kind()?;
+                // A reader of UTC looks for the final Z before the form.
+                if !first.value.ends_with(['Z', 'z']) {
+                    return Err(Fault::ExpectedUtc);
+                }
+                Some(first.date()?.1)
+            }
         };
         once(&self.stamp)?;
         Ok((sequence, stamp))
