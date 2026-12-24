@@ -1,11 +1,14 @@
-name: Fuzz smoke tests
-on: [push, pull_request, workflow_dispatch]
+name: Scheduled properties
+on:
+  schedule:
+    - cron: '29 5 * * *'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  fuzz:
+  properties:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -14,9 +17,11 @@ jobs:
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
           cache: false
-      - run: mise run fuzz
+      # The first line of the output has the seed. See docs/testing.md.
+      - run: mise run fresh-properties
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: fuzz-failures
-          path: fuzz/artifacts/
+          name: utc-sample
+          path: design/target/utc-sample.bin
+          if-no-files-found: ignore

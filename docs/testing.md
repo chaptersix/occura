@@ -25,6 +25,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
+| `mise run fresh-properties` | [Every property from a new seed](#fresh-seeds). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
@@ -42,6 +43,8 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+[CI](#ci) runs the parts of these tasks side by side.
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani
 checks are run by hand and are listed there as the exception.
@@ -136,6 +139,54 @@ first UTC day against domain enumeration, including duplicates, padded
 digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
+
+## CI
+
+[ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
+push and pull request, one job for each task in its matrix. `mise run TASK`
+repeats a job. The groups `crate`, `short` and `sweep-*` exist only to give
+the jobs similar lengths. [The format gate](#format-gate) expands
+`verify` into its tasks and fails if ci.yml leaves one out.
+It also lists every condition in ci.yml, so changing one means changing
+`DECIDES` in design/formats.rs too.
+
+The Temporal sweep is too long for one job. One half runs the tests whose path
+contains `props::heavy::` and the other skips the same text, so every test is
+in exactly one half, and a new one needs no entry anywhere. The gate accepts a
+sweep that selects by name only beside its opposite.
+
+The job `ci` is the one result to require. It fails unless every other job
+succeeded, also if one was cancelled or skipped. A new commit cancels the run
+of the one before it on the same branch or pull request. Runs on `main` are
+never cancelled.
+
+A commit pushed to an open pull request starts two runs. The one for the push
+tests the branch alone, and the other tests its merge with the base. The first
+stops early if the pull request already has the commit and can be merged. If
+there is a conflict, or it cannot tell, it runs everything. The run for the
+pull request never depends on that lookup.
+
+`ci` is the name of the last job only in the run for the pull request. In the
+other it is `branch-ci`. After an early stop that job is skipped, and GitHub
+shows it under the text of the expression for its name. The run as a whole is
+then green although it ran no test, so look at `ci`. Changing the base of a
+pull request starts no run, so push again after doing that.
+
+### Fresh seeds
+
+The cron and Temporal properties draw from a fixed seed, so `check` and
+`sweeps` repeat the same cases every time. Once a day
+[another workflow](../.github/workflows/properties-scheduled.yml) runs every
+property of the design crate with the case count of the sweeps and a new seed.
+It also draws new rows for [the UTC sample](#extended-audit) and keeps them if
+it fails. The first line of its output has the seed. To repeat a run at the same
+commit:
+
+```sh
+PROPTEST_RNG_SEED=N mise run fresh-properties
+```
+
+Keep a failure as a named test, as for any other counterexample.
 
 ## macOS
 
@@ -565,7 +616,9 @@ whole specs. Each check runs through the model and through Occura. The
 properties in temporal.rs generate cron text from the grammar, with names,
 steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
 and mix the strings with calendars, intervals and exclusions in pages,
-`next` chains and `matches`. Two more compare the class of error and the
+`next` chains and `matches`. The slowest properties divide their cases among
+all cores with `on_every_core` in [the kit](#shared-test-kit). The seed, the
+cases and their number are those of one thread. Two more compare the class of error and the
 selected labels for generated text, for mutations of it and for arbitrary
 strings.
 
@@ -662,7 +715,8 @@ itself refuses one of the ten, a footer that contradicts the last transition.
 [kit.rs](../design/kit.rs) holds what the format targets have in common:
 real offset changes read from jiff, pages through `between` and `resume`,
 walks over `next`, membership at the instants where it tends to go wrong,
-and the comparison with recorded upstream results. The models do not use
+a way to check the cases of one property on every core, and the comparison
+with recorded upstream results. The models do not use
 it, because it calls Occura.
 
 ## Format gate

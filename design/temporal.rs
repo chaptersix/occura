@@ -1083,6 +1083,7 @@ mod props {
     use chrono::{Datelike, Timelike};
     use kit::Stop;
     use proptest::strategy::Union;
+    use proptest::test_runner::{Config, TestRunner};
 
     const DAY: i64 = 86_400;
     /// Occurrences beyond this many are cut off the end of a window.
@@ -2005,28 +2006,82 @@ mod props {
         })
     }
 
-    proptest! {
-        #![proptest_config(config(160))]
-
-        #[test]
-        fn cron_pages_agree(c in cron_case(1..=4)) {
-            if !model_only() {
-                check_list(&c);
-            }
+    /// A property too slow for one core, with the cases of `proptest!`.
+    fn slow<S: Strategy>(
+        cases: u32,
+        strategy: impl Fn() -> S + Sync,
+        check: impl Fn(S::Value) + Sync,
+    ) {
+        if !model_only() {
+            kit::on_every_core(config(cases), file!(), strategy, check);
         }
+    }
 
-        #[test]
-        fn cron_next_chain_agrees(c in cron_case(1..=4)) {
-            if !model_only() {
-                check_next(&c);
-            }
+    fn words(count: usize) -> impl Strategy<Value = Vec<u32>> {
+        prop::collection::vec(any::<u32>(), count)
+    }
+
+    #[test]
+    fn cron_pages_agree() {
+        slow(160, || cron_case(1..=4), |c| check_list(&c));
+    }
+
+    #[test]
+    fn cron_next_chain_agrees() {
+        slow(160, || cron_case(1..=4), |c| check_next(&c));
+    }
+
+    #[test]
+    fn cron_matches_agrees() {
+        let strategy = || (cron_case(1..=4), words(16));
+        slow(160, strategy, |(c, random)| check_matches(&c, &random));
+    }
+
+    /// The threads must check the cases that one thread checks, each once.
+    #[test]
+    fn every_core_together_checks_the_same_cases() {
+        let config = || Config {
+            failure_persistence: None,
+            ..config(300)
+        };
+        let strategy = || (cron_case(1..=4), words(16));
+        let seen = std::sync::Mutex::new(Vec::new());
+        let note = |case| seen.lock().unwrap().push(format!("{case:?}"));
+        let sorted = || {
+            let mut cases = std::mem::take(&mut *seen.lock().unwrap());
+            cases.sort();
+            cases
+        };
+        let mut runner = TestRunner::new(config());
+        let one = runner.run(&strategy(), |case| {
+            note(case);
+            Ok(())
+        });
+        one.unwrap();
+        let one = sorted();
+        assert!(one.len() >= config().cases as usize);
+        for threads in [1, 2, 7] {
+            kit::on_threads(threads, config(), file!(), strategy, note);
+            assert!(sorted() == one, "{threads} threads");
         }
+    }
 
-        #[test]
-        fn cron_matches_agrees(c in cron_case(1..=4), random in prop::collection::vec(any::<u32>(), 16)) {
-            if !model_only() {
-                check_matches(&c, &random);
-            }
+    /// A failure must stop the test and shrink as far as on one thread.
+    #[test]
+    fn a_failure_on_any_core_is_shrunk() {
+        let fails = |n: u32| assert!(n < 1_000, "too large");
+        for threads in [1, 4] {
+            let config = Config {
+                failure_persistence: None,
+                ..config(300)
+            };
+            let run = || kit::on_threads(threads, config, file!(), any::<u32>, fails);
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_err();
+            let message = panic.downcast_ref::<String>().unwrap();
+            assert!(
+                message.contains("minimal failing input: 1000\n"),
+                "{message}"
+            );
         }
     }
 
@@ -2051,34 +2106,23 @@ mod props {
     /// Heavy sweep: more cases and wider windows.
     mod heavy {
         use super::*;
-        proptest! {
-            #![proptest_config(config(2000))]
 
-            #[test]
-            #[ignore]
-            fn wide_window_sweep(
-                c in case(1..=40),
-                random in prop::collection::vec(any::<u32>(), 64),
-            ) {
-                if !model_only() {
-                    check_list(&c);
-                    check_next(&c);
-                    check_matches(&c, &random);
-                }
-            }
+        fn check_all((c, random): (Case, Vec<u32>)) {
+            check_list(&c);
+            check_next(&c);
+            check_matches(&c, &random);
+        }
 
-            #[test]
-            #[ignore]
-            fn cron_wide_window_sweep(
-                c in cron_case(1..=40),
-                random in prop::collection::vec(any::<u32>(), 64),
-            ) {
-                if !model_only() {
-                    check_list(&c);
-                    check_next(&c);
-                    check_matches(&c, &random);
-                }
-            }
+        #[test]
+        #[ignore]
+        fn wide_window_sweep() {
+            slow(2000, || (case(1..=40), words(64)), check_all);
+        }
+
+        #[test]
+        #[ignore]
+        fn cron_wide_window_sweep() {
+            slow(2000, || (cron_case(1..=40), words(64)), check_all);
         }
     }
 }

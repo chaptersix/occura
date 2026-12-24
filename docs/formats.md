@@ -137,7 +137,7 @@ evaluator nor the model.
 * **Properties.** Generated inputs, compared through pages with `resume`,
   walks over `next`, `matches`, local matching and `KnownEmpty`. Place
   windows around real offset changes and the edges of the domain. Add an
-  ignored sweep with wider windows and list it in the sweeps task.
+  ignored sweep with wider windows and list it in a task that `sweeps` runs.
 * **Recorded results.** Implement `recorded::Case` for one line and pin a
   count for each group and class. `classify` names a deviation from the
   profile or returns None, which fails the test.
