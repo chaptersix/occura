@@ -217,9 +217,9 @@ under the alternative.
 | 27 | No UID, or an empty one | `Invalid`, as a row of its own | A series of its own |
 | 28 | A UID that breaks the TEXT grammar | Read, see [UID](#uid) | `Invalid` |
 | 29 | Two components with one UID and no RECURRENCE-ID | `Invalid` | The later revision, as for [overrides](rfc5545.md#two-overrides-with-one-key) |
-| 30 | A to-do without DTSTART | No occurrences | One at DUE |
+| 30 | A to-do without DTSTART and without a property that makes it recur | No occurrences | One at DUE |
 | 31 | A to-do with a DATE as DTSTART and no end | One day | Zero length, from RFC 4791 §9.9 |
-| 32 | Several faults in one series | Those of the lines first, then those of meaning | All in the order of the lines |
+| 32 | Several faults in one series | Lines that cannot be read first, then each value [where it is used](#faults-of-a-row) | All in the order of the lines |
 | 33 | The line of a fault of meaning | The BEGIN of the component | The property |
 | 34 | A bad SEQUENCE or DTSTAMP in an override | The series fails | It counts as missing |
 | 35 | A TZID without a VTIMEZONE in the file | Accepted | `Invalid`, as §3.2.19 requires one |
@@ -229,6 +229,7 @@ under the alternative.
 | 39 | A limit on one component or series | That series fails | The stream fails |
 | 40 | The number of RDATE and EXDATE values | Bounded by the size of the fragment alone | A limit of its own, 65,536 |
 | 41 | Octets that are not UTF-8 in a skipped component | A fault, as everywhere | Ignored with the component |
+| 42 | A component without DTSTAMP | Accepted | `Invalid`, as §3.6.1 to §3.6.3 require one |
 
 | # | File and change | Outcome | With the alternative |
 |---|---|---|---|
@@ -273,9 +274,13 @@ under the alternative.
 | 39 | A: 9 + 4,092 lines `COMMENT:x` | Row `InputLimit`, line 4,101 | Stream `InputLimit` on that line |
 | 40 | [Below](#limits) | | |
 | 41 | A: 9 + `BEGIN:VALARM`, `X-A:<E9>`, `END:VALARM` | Row `Invalid(ContentLine)`, line 11 | The June series |
+| 42 | A: 6 − | The June series | `Invalid` |
 
-Close calls are 25, 27 and 29.
+Close calls are 7, 25, 27 and 29.
 
+* **7.** A blank after `END:VCALENDAR` makes that line a fault of the nesting, so one invisible
+  character fails the whole stream. The alternative for this case alone is to ignore blanks
+  at the end of a BEGIN or END line. It is left to the owner to decide.
 * **25.** A UID is meant to be unique everywhere, which speaks for one series. But a
   TZID has the scope of an object (§3.8.3.1), so two halves of a series could mean
   different zones by one name. RFC 4791 §4.1 keeps the components of one UID in one
@@ -306,7 +311,8 @@ caller with text passes its octets.
    This is one pass from the start, on octets, before any decoding.
 4. The result is a sequence of **content lines**. The **number** of a content line is
    the number of the physical line where it begins, counted from 1.
-5. A content line of no octets is skipped. (Choice 6) A physical line that holds only
+5. A content line of no octets is skipped, wherever it is. (Choice 6) It is no property and does
+   not count for any limit but the size of the text. A physical line that holds only
    one SPACE is a fold and not an empty line.
 
 A content line has a **name**: its longest prefix of letters, digits and `-` in ASCII.
@@ -421,14 +427,16 @@ value must be a name of one or more letters, digits or `-`. Otherwise it is
 
 * `BEGIN:X` opens the component X inside the innermost open one. `END:X` closes the
   innermost open component, whose name must be X in any case.
-* VCALENDAR opens only outside every other component. (RFC §3.4)
+* VCALENDAR opens only outside every other component. (RFC §3.4) `BEGIN:VCALENDAR` inside a
+  skipped component is a fault too.
 * VEVENT, VTODO, VJOURNAL, VFREEBUSY and VTIMEZONE do not open directly in a VEVENT,
   VTODO or VJOURNAL. §3.6.1 to §3.6.4 say of each that it "cannot be nested within
   another calendar component", and §3.6.5 says the same in other words. (RFC. That the
   stream fails is Choice 16)
 * Any other component there, and any component other than VEVENT, VTODO and VJOURNAL in
-  a VCALENDAR, is skipped with all that it contains. Inside it only the nesting and its
-  depth are followed, so a VEVENT in an `X-` component is skipped too.
+  a VCALENDAR, is skipped with all that it contains. Inside it the encoding, the nesting, its
+  depth and `BEGIN:VCALENDAR` are checked and nothing else, so a VEVENT in an `X-` component is
+  skipped too.
 * At the end of the stream no component is open.
 
 A fault here fails the stream, because the lines after it cannot be assigned to
@@ -448,6 +456,8 @@ an event with certainty. (Choice 17) The components of a stream over
 | A: 9 + `END:VALARM` | Stream `Invalid(IcalStructure)`, line 10 |
 | A: 10 − and 11 − | Stream `Invalid(IcalStructure)`, line 4 |
 | A: 3 + `BEGIN:VCALENDAR` | Stream `Invalid(IcalStructure)`, line 4 |
+| A: 3 + `BEGIN:X-A`, `BEGIN:VCALENDAR`, `END:VCALENDAR`, `END:X-A` | Stream `Invalid(IcalStructure)`, line 5 |
+| A: 11 = `END:VCALENDAR<20>` | Stream `Invalid(IcalStructure)`, line 11 |
 | A: 3 + `BEGIN:X-A`, `BEGIN:VEVENT`, `END:VEVENT`, `END:X-A` | The June series |
 | A: 9 + `BEGIN:PARTICIPANT`, `UID:p`, `DTSTART:x`, `BEGIN:VLOCATION`, `END:VLOCATION`, `END:PARTICIPANT` | The June series |
 
@@ -468,7 +478,8 @@ only recommends the front.
 
 A fault in one of these, a malformed line directly in the object, or a line that is not UTF-8 in
 a component that is skipped there, fails the
-stream. (Choice 23)
+stream. (Choice 23) An object without components has no row that could carry the fault, so the
+alternative would have to lose it.
 
 | Input | Outcome |
 |---|---|
@@ -556,6 +567,7 @@ that the fragment profile leaves to a caller are answered like this:
 | Extract the properties and drop the rest | Does it |
 | Remove other parameters | Does it. §3.2 says to ignore them |
 | Correct an UNTIL whose type does not match | Does not. The row is `Invalid(UntilType)`. RFC §3.3.10: the types MUST match |
+| Drop a DTEND that equals DTSTART, or `DURATION:PT0S` | Does not. The row is `Invalid`. RFC §3.8.2.2 and §3.8.2.5 |
 | Decide on a second RRULE or EXRULE | Hands them on, and they are refused |
 | Handle `Unsynchronized` | Does not. The row has that error. RFC §3.8.5.3 calls the set undefined |
 
@@ -581,6 +593,11 @@ time. For a VTODO this is Choice 30: §3.6.2 associates one with neither DTSTART
 with "each successive calendar date", and one with only DUE has a point at which it is
 due and no time that it takes. RFC 10051 §11.1 allows a DURATION alone.
 
+A to-do or journal without DTSTART but with RRULE, RDATE, EXDATE or EXRULE is not undated. It is
+built from its fragment, and so has a fault. §3.8.2.4 says that DTSTART is REQUIRED with an
+RRULE. For the other three properties this is part of Choice 30: without a start they define no
+set.
+
 Any other master without DTSTART has the fault of its fragment. Without an earlier one that is
 `Invalid(MissingStart)`, also if the fragment is empty. The fragment profile reads an empty
 text as an empty schedule, and an event is none. (RFC §3.6.1: DTSTART is REQUIRED)
@@ -596,11 +613,23 @@ RECURRENCE-ID, RANGE, DTSTART, DTEND or DUE, DURATION, STATUS, SEQUENCE and DTST
 handed to [the profile of overrides](rfc5545.md#overrides). DUE has the place of DTEND.
 An override is cancelled if its STATUS is `CANCELLED` in any case, and so is a master.
 
-The value of RECURRENCE-ID, DTSTART, DTEND and DUE is read as the fragment profile reads
-that of DTSTART, and is one value. SEQUENCE is an optional sign and one or more digits, from
-−2,147,483,648 to 2,147,483,647 (RFC §3.3.8), otherwise `Invalid(IcalSequence)`. DTSTAMP is a
-date-time in UTC. Without the `Z` it is `Unsupported(ExpectedUtc)`, and one that is no
-date-time is `Invalid(DateTimeSyntax)`. (Choice 34)
+The value of RECURRENCE-ID, DTSTART, DTEND, DUE and DTSTAMP is one date or time, as in DTSTART of
+a fragment. `T` and `Z` can be lowercase. Its faults are, in this order:
+
+| Fault | Error |
+|---|---|
+| A DTSTAMP that does not end in `Z` or `z`, empty and with the wrong form included | `Unsupported(ExpectedUtc)` |
+| A TZID with `VALUE=DATE`, or with a value that ends in `Z` | `Invalid(DateParameters)`. Not for DTSTAMP, where a TZID is skipped |
+| Another form than eight digits for a DATE, or eight digits, `T`, six digits and an optional `Z` for a DATE-TIME. A list with a comma is such a form | `Invalid(DateSyntax)` for a DATE, else `Invalid(DateTimeSyntax)` |
+| The seconds are 60 | `Unsupported(LeapSecond)` |
+| No such date or time, or the year 0000 | `Invalid(DateOrTime)` |
+
+SEQUENCE is an optional sign and one or more digits (RFC §3.3.8) with a value from 0 to
+2,147,483,647. Anything else is `Invalid(IcalSequence)`. `+1` is 1 and `-0` is 0. A negative one is
+[a fault by the profile of overrides](rfc5545.md#building-a-series). That profile calls a fault in
+DTSTAMP `Invalid`. For the text of a file the class is the one in the table. A missing SEQUENCE is
+0. A missing DTSTAMP is accepted (Choice 42) and [comes before any
+other](rfc5545.md#two-overrides-with-one-key).
 
 ### Examples of rows
 
@@ -638,7 +667,7 @@ supply a closure. `IanaZones` answers the names of the bundled data, spelled exa
   projection zone. Any other error of the resolver is the error of the row.
 * The zone is used whatever its own name is, so a closure can map names of Windows zones.
   (Choice 38) The fragment is then also written with the name of the zone. Its limit
-  applies to that text too.
+  applies to that text too, [after the zone is known](#faults-of-a-row).
 * A VTIMEZONE is not consulted, whether the name is known or not. §3.2.19 says that one
   "MUST be specified" for each TZID. Its absence is no fault. (Choice 35)
 * TZIDs are compared as they are written, once decoded. Two names are two time bases, also
@@ -655,9 +684,11 @@ none. Without a master, or with an undated one:
    order, and the DTSTART and the DTEND or DUE of each. The first TZID gives the name.
 4. Else there is no zone.
 
-A value whose line has [a fault of its own](#faults-of-one-line), or that cannot be read, is
-passed over here. Whether the values fit together
-is checked afterwards, by [the rules for bases](rfc5545.md#time-bases).
+The zone is asked for when the basis of that value is checked, just after it is compared with the
+values before it. A missing zone is so a fault of the override that needs it first, and faults
+before that value come first. This is the order of [the overrides](rfc5545.md#building-a-series).
+A zone that the resolver returns stands for the given zone there, so an override's TZID is never
+`MissingZone` because of the zone's own name.
 
 | Input | Outcome |
 |---|---|
@@ -704,8 +735,8 @@ A property that is read can have these faults, reported in this order:
 
 The first two also hold for a property that is skipped, except for the control character.
 EXRULE is examined like a skipped property. All of these name the line itself. The value of
-a time property or of RECURRENCE-ID is not checked here, but [with the
-row](#faults-of-a-row).
+a time property or of RECURRENCE-ID comes after these. Where in the order of the row
+all of them are reported is said [below](#faults-of-a-row).
 
 ### Faults of the stream
 
@@ -735,36 +766,55 @@ A row does not affect the others. (RFC does not say. [Overrides](rfc5545.md#buil
 decide that one faulty component fails its whole series) The first fault in these steps is
 the one reported.
 
-1. **The lines.** The components are taken in order, and the faults of each. Those are the
-   faults of one line, and the lines that are not UTF-8 in the components skipped inside it,
-   in the order of the lines, and after them a missing UID,
-   `Invalid(IcalUid)`, which names the BEGIN line. In an override the lines DTSTART, DTEND,
-   DUE and DURATION have to be well formed and within the 4,096. Their other faults wait for
-   step 5. RRULE, RDATE and EXDATE in an override are examined like skipped properties, and
-   are refused in step 5.
+1. **The lines.** The components are taken in order, and in each its lines in their order:
+   * the first two faults of one line, for every property, but without the control character in
+     an override's RECURRENCE-ID, SEQUENCE, DTSTAMP, DTSTART, DTEND, DUE and DURATION,
+   * a line that is not UTF-8 in a component skipped inside it,
+   * the other faults of one line, for UID and STATUS, and in a master also for the time
+     properties. In an override those of the seven properties above wait for step 4.
+
+   After the lines of a component comes its missing UID, `Invalid(IcalUid)`, which names the BEGIN
+   line.
 2. **A second master.** `Invalid(IcalMaster)`, naming the BEGIN line of the second component
    without RECURRENCE-ID.
 3. **The master**, unless it is undated: the faults of [its fragment](#the-fragment-of-a-master),
-   then those of its zone, then those of compiling it. They name the BEGIN line of the master.
-   (Choice 33)
-4. **The zone of a row without a master**, or with an undated one. The fault names the BEGIN
-   line of the component whose value [gave the name](#zones-and-daylight-saving-time) or is the
-   first floating or DATE key.
-5. **The overrides**, by steps 2 to 5 of [building a series](rfc5545.md#building-a-series). Too
-   many name the BEGIN line of the first one beyond the limit. Every other fault names the
-   BEGIN line of the override that has it, except these two, which name the property:
-   * the value of RECURRENCE-ID. It is checked in step 3 there, just before its basis,
-   * the faults of one line, and those of the value, of DTSTART, DTEND, DUE and DURATION. They
-     are checked first in step 5 there, in the order of the lines. So a dropped or a cancelled
-     override reports none of them. An RRULE, RDATE, EXDATE or EXRULE in it is reported
-     even so.
+   then those of its zone, then `InputLimit` for the fragment with the zone's own name, then those
+   of compiling it. They name the BEGIN line of the master. (Choice 33)
+4. **The overrides**, by steps 2 to 5 of [building a series](rfc5545.md#building-a-series), in the
+   order given there. Too many name the BEGIN line of the first one beyond the limit.
 
-Steps 1 and 3 are separate so that a reader can hand the fragment on as one text.
-(Choice 32)
+Steps 3 and 5 there each take one override after the other, and finish one before the next. Read
+from lines, they are:
+
+* **Step 3 there**, for every override, a cancelled or dropped one included:
+  1. the faults of one line of the first RECURRENCE-ID. The parameters have to be read before RANGE,
+  2. a bad RANGE value,
+  3. an RRULE, RDATE, EXDATE or EXRULE, `Unsupported(Property)`,
+  4. the value of the key, its basis, and its zone if this value names it,
+  5. a second RECURRENCE-ID, `Invalid(IcalRepeated)`,
+  6. the label of the key,
+  7. SEQUENCE, then DTSTAMP. For each, the lines in their order, with their faults of one line and
+     of the value.
+* **Step 5 there**, for every override that is kept and not cancelled:
+  1. the lines of DTSTART, then those of DTEND and DUE together, then those of DURATION. For each
+     line, in their order: its faults of one line, its value, its basis, and its zone if this value
+     names it,
+  2. the comparisons and labels that are listed there after the faults of the three properties.
+
+A fault of one line, a repeated property included, and a fault of a value name the line of the
+property. Every other fault of an override, with that of its RANGE, basis or zone, names its BEGIN
+line. A DURATION that is negative or zero is a fault of its value. A dropped or a cancelled
+override reports nothing of step 5 there, also no control character in its DTSTART.
+
+Step 1 lets a reader refuse a component that it cannot read before it compiles anything. (Choice 32)
 
 | Input | Outcome |
 |---|---|
-| B: 7 = `DTSTART;TZID=America/New_York:2024` and 13 = `RECURRENCE-ID;TZID=:20240604T120000` | Row `Invalid(EmptyParameter)`, line 13 |
+| B: 13 = `RECURRENCE-ID;TZID=:20240604T120000` | Row `Invalid(EmptyParameter)`, line 13 |
+| B: 7 = `DTSTART;TZID=America/New_York:2024` and 13 = `RECURRENCE-ID;TZID=:20240604T120000` | Row `Invalid(DateTimeSyntax)`, line 4. The master comes before the overrides |
+| B: 7 = `DTSTART;TZID=America/New_York:2024` and 15 + `Room 4` | Row `Invalid(ContentLine)`, line 16 |
+| A: 8 = `DTEND;TZID=America/New_York:20240603T120000` | Row `Invalid`, line 4 |
+| A: 8 = `DURATION:PT0S` | Row `Invalid`, line 4 |
 | A: 5 = `UID:` | Row `Invalid(IcalUid)`, line 5 |
 | A: 5 + `UID:b` | Row `Invalid(IcalRepeated)`, line 6 |
 | B: 13 + `RECURRENCE-ID:20240604T160000Z` | Row `Invalid(IcalRepeated)`, line 14 |
@@ -774,20 +824,35 @@ Steps 1 and 3 are separate so that a reader can hand the fragment on as one text
 | A: 9 = `RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5` | Row `Unsynchronized`, line 4 |
 | A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT1H` | Row `Unsupported(ValueType)`, line 4, until the fragment profile accepts it |
 | B: 13 + `DTSTAMP:20240601T000000` | Row `Unsupported(ExpectedUtc)`, line 14 |
-| B: 13 + `DTSTAMP:2024` | Row `Invalid(DateTimeSyntax)`, line 14 |
+| B: 13 + `DTSTAMP:2024` | Row `Unsupported(ExpectedUtc)`, line 14 |
+| B: 13 + `DTSTAMP:2024Z` | Row `Invalid(DateTimeSyntax)`, line 14 |
+| B: 13 + `DTSTAMP:20240630T235960Z` | Row `Unsupported(LeapSecond)`, line 14 |
+| B: 13 + `DTSTAMP:20240230T000000Z` | Row `Invalid(DateOrTime)`, line 14 |
+| B: 13 + `DTSTAMP:20240601t000000z` | The moved series |
+| B: 13 + `SEQUENCE:-1` | Row `Invalid(IcalSequence)`, line 14 |
+| B: 13 + `SEQUENCE:-0` | The moved series |
 | B: 13 + `SEQUENCE:2147483647` | The moved series |
 | B: 13 + `SEQUENCE:2147483648` | Row `Invalid(IcalSequence)`, line 14 |
 | B: 13 = `RECURRENCE-ID;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 13 |
-| B: 13 = `RECURRENCE-ID;RANGE=THISANDPRIOR;TZID=America/New_York:20240604T120000` | Row `Unsupported`, line 11 |
-| B: 13 = `RECURRENCE-ID;RANGE=ALL;TZID=America/New_York:20240604T120000` | Row `Invalid`, line 11 |
+| B: 13 = `RECURRENCE-ID:20240604T160000Z,20240605T160000Z` | Row `Invalid(DateTimeSyntax)`, line 13 |
+| B: 13 = `RECURRENCE-ID;TZID=America/New_York:2024` and 15 + `RRULE:FREQ=DAILY` | Row `Unsupported(Property)`, line 11 |
+| B: 13 + `RECURRENCE-ID:20240604T160000Z`, `SEQUENCE:one` | Row `Invalid(IcalRepeated)`, line 14 |
+| B: 13 = `RECURRENCE-ID;RANGE=THISANDPRIOR;TZID=America/New_York:20240604T120000` | Row `Unsupported(Parameter)`, line 11 |
+| B: 13 = `RECURRENCE-ID;RANGE=ALL;TZID=America/New_York:20240604T120000` | Row `Invalid(Parameter)`, line 11 |
 | B: 13 = `RECURRENCE-ID;VALUE=DATE:20240604` | Row `Unsupported(MixedTimeBases)`, line 11 |
-| B: 15 + `RRULE:FREQ=DAILY` | Row `Unsupported`, line 11 |
+| B: 15 + `RRULE:FREQ=DAILY` | Row `Unsupported(Property)`, line 11 |
+| B: 15 + `EXRULE:FREQ=DAILY`, `STATUS:CANCELLED` | Row `Unsupported(Property)`, line 11 |
 | B: 14 = `DTSTART;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 14 |
 | B: 14 = `DTSTART;TZID=America/New_York:2024` and 15 + `STATUS:CANCELLED` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
+| B: 14 = `DTSTART:2024<01>` and 15 + `STATUS:CANCELLED` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
+| B: 14 = `DTSTART;TZID=Europe/Berlin:20240604T210000` and 15 = `DTEND:2024` | Row `Unsupported(MixedTimeBases)`, line 11. DTSTART comes before DTEND |
+| B: 14 = `DTSTART;TZID=Europe/Berlin:20240604T210000` and 16 + `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID:20240605T160000Z`, `DTSTART:2024`, `END:VEVENT` | Row `Unsupported(MixedTimeBases)`, line 11. The first override comes before the second |
+| B: 14 = `DTEND:2024` and 15 = `DTSTART;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 15. DTSTART comes first, whatever the order of the lines |
 | B: 15 + `DTEND;TZID=America/New_York:20240604T170000` | Row `Invalid(IcalRepeated)`, line 16 |
 | B: 15 = `DTEND;TZID=America/New_York:20240604T140000` | Row `Invalid`, line 11 |
 | B: 15 = `DUE;TZID=America/New_York:20240604T163000` | Row `Invalid(Property)`, line 15 |
 | B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID;TZID=Nowhere/Town:20240604T120000` | Row `MissingZone`, line 4 |
+| B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID;TZID=Nowhere/Town:20240604T120000` and 15 + `RDATE:20240604T160000Z` | Row `Unsupported(Property)`, line 4. The zone is needed later |
 | B: 9 + `Room 4` and 10 + `BEGIN:VEVENT`, `UID:b`, `DTSTART:20240603T160000Z`, `END:VEVENT` | Two rows. `Invalid(ContentLine)`, line 10, and one item, June 3 at 16:00Z with zero length |
 
 ## Limits
@@ -849,9 +914,13 @@ enumerate the master. The queries, their budget and their errors are those of
   series without a master.
 * `BudgetExceeded` comes only from a query, and never from reading or compiling.
 
-A to-do follows the window of [the overlap query](engine.md#meaning), and not the wider one of
-RFC 4791 §9.9, where a to-do with DUE also matches a window that begins at the time it is
-due after a DURATION. A caller who needs CalDAV's answer tests the end that the item carries.
+An undated component without overrides is [a series without a master and without
+overrides](rfc5545.md#time-bases).
+
+A to-do is found by [the overlap query](engine.md#meaning) like an event. RFC 4791 §9.9 has a
+wider rule for one with DTSTART and DURATION: it also matches a window that begins exactly at its
+end. Here it does not. A caller who needs that match can ask for a window that begins one second
+earlier and keep the items that end at or after the wanted start.
 
 ## Observed product behaviour
 
@@ -891,7 +960,8 @@ product.
 * The use of a VTIMEZONE. Package Z1 adds it, with the two limits that it brings. Until then
   an event whose zone is defined only in its file is `MissingZone`.
 * How often real files have the faults that this profile refuses, such as a missing UID, a DATE
-  as UNTIL on a zoned start, or a DTEND in another zone. The vendored files of the plan will
+  as UNTIL on a zoned start, a DTEND in another zone, or a DTEND equal to DTSTART. The last one
+  and `DURATION:PT0S` are likely to be common. The vendored files of the plan will
   show some of it.
 * No outside result supports the Choices that have no row in the table above. Only the examples
   here do.
