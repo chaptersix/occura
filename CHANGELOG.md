@@ -66,6 +66,8 @@ which a query returns `BudgetExceeded`.
   plans were affected when a search started more than three days before.
   Applications that also enable jiff's default feature `tz-fat` were not
   affected.
+- `Schedule::parse` reads one DTEND or DURATION. Both were
+  `Unsupported(Reason::Property)`. They change no start and no work (#89).
 
 ### API changes to the unreleased recurrence module
 
@@ -87,6 +89,11 @@ which a query returns `BudgetExceeded`.
 
 ### Added
 
+- `Length`, the length of an occurrence in days and seconds. A plan takes it
+  from DTEND or DURATION, or from `lasting` on `Plan`, `CronPlan` and
+  `SpecPlan`, and `end_of` on them gives the end of the occurrence at a start.
+  The host API has numbers for the new reasons and no call for lengths yet
+  (#89).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.

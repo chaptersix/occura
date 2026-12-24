@@ -77,11 +77,11 @@ fn set(values: &[i64]) -> Cow<'_, [i64]> {
     Cow::Owned(sorted)
 }
 
-/// Equal schedules have the same basis, DTSTART, rule and sets of RDATE and
-/// EXDATE values. Layout, property order and the order or repetition of dates
+/// Equal schedules have the same basis, DTSTART, rule, sets of RDATE and
+/// EXDATE values, and DTEND or DURATION. Layout, property order and the order or repetition of dates
 /// do not matter. Schedules with the same occurrences but different parts,
-/// such as an EXDATE that excludes nothing, are unequal. TZID names are
-/// compared as written.
+/// such as an EXDATE that excludes nothing, or a DTEND in place of a DURATION
+/// of the same length, are unequal. TZID names are compared as written.
 impl PartialEq for Schedule {
     fn eq(&self, other: &Self) -> bool {
         let Self {
@@ -91,12 +91,14 @@ impl PartialEq for Schedule {
             rule,
             additions,
             exceptions,
+            end,
         } = self;
         *basis == other.basis
             && *start == other.start
             && *rule == other.rule
             && set(additions) == set(&other.additions)
             && set(exceptions) == set(&other.exceptions)
+            && *end == other.end
     }
 }
 impl Eq for Schedule {}
@@ -109,12 +111,14 @@ impl Hash for Schedule {
             rule,
             additions,
             exceptions,
+            end,
         } = self;
         basis.hash(state);
         start.hash(state);
         rule.hash(state);
         set(additions).hash(state);
         set(exceptions).hash(state);
+        end.hash(state);
     }
 }
 

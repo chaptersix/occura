@@ -19,8 +19,10 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   match on. The displayed text can change. An unknown property name is
   Unsupported, whatever its value.
 * Empty input denotes the empty set. Otherwise require exactly one DTSTART,
-  at most one RRULE and any number of RDATE and EXDATE lists. A standalone
-  DTSTART is a single occurrence. All dates share a time basis.
+  at most one RRULE, at most one of
+  [DTEND and DURATION](rfc5545.md#reading-dtend-and-duration), and any number
+  of RDATE and EXDATE lists. A standalone DTSTART is a single occurrence. All
+  dates share a time basis.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   The TZID can be quoted. The quotes are not part of the name.
@@ -274,7 +276,8 @@ One unit is one of these steps:
 * read one explicit date from the compiled set,
 * evaluate one period of the rule and resolve the first label in it,
 * resolve one further label in that period,
-* test one step of a rule in elapsed time.
+* test one step of a rule in elapsed time,
+* compute the end of an occurrence.
 
 Evaluating a period covers its BY parts on at most 366 dates. Resolving a
 label covers its lookup in the zone. A period that turns out to be empty still
@@ -329,7 +332,8 @@ without a query cutoff.
 
 ## Occurrences that overlap a window
 
-**Specified, not implemented.** The engine answers queries about starts only.
+**Specified, not implemented**, except that `end_of` gives the end of one
+occurrence from its start. All other queries are about starts.
 This section is the profile for a query that
 [issue 55](https://github.com/chaptersix/occura/issues/55) will add. Lengths and
 ends are defined in

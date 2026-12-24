@@ -19,6 +19,7 @@ types = [    "Schedule",
     "Calendar",
     "Range",
     "Interval",
+    "Length",
     "Spec",
     "SpecPlan",
     "RecurrenceSet",
@@ -75,6 +76,11 @@ types = [    "Schedule",
 "Range::step" = "accessor of a value that was already checked"
 "Interval::every" = "accessor of a value that was already checked"
 "Interval::phase" = "accessor of a value that was already checked"
+"Length::exact" = "unchecked storage, validated by lasting"
+"Length::nominal" = "unchecked storage, validated by lasting"
+"Length::from_str" = "checks no limit, which lasting and Schedule::parse do"
+"Length::days" = "accessor of a stored number"
+"Length::seconds" = "accessor of a stored number"
 "Spec::calendars" = "accessor of a value that was already checked"
 "Spec::intervals" = "accessor of a value that was already checked"
 "Spec::exclusions" = "accessor of a value that was already checked"
@@ -334,6 +340,54 @@ at = "tests/limits.rs::cron_in_an_iana_zone_at_the_last_hour"
 past = "tests/limits.rs::cron_in_an_iana_zone_at_the_last_hour"
 
 [[limit]]
+id = "length-most"
+doc = "docs/rfc5545.md"
+phrase = "86,400 d + t is at most 315,537,897,599 seconds"
+constant = [
+    "src/recurrence/length.rs::total < END as u64",
+]
+
+[[limit.entry]]
+points = ["Schedule::parse"]
+at = "tests/limits.rs::longest_duration_in_a_fragment"
+past = "tests/limits.rs::longest_duration_in_a_fragment"
+
+[[limit.entry]]
+points = ["Plan::lasting", "CronPlan::lasting", "SpecPlan::lasting"]
+at = "tests/limits.rs::longest_attached_length"
+past = "tests/limits.rs::longest_attached_length"
+
+[[limit]]
+id = "length-least"
+doc = "docs/rfc5545.md"
+phrase = "An attached length is positive. Zero is `Invalid`"
+
+[[limit.entry]]
+points = ["Plan::lasting", "CronPlan::lasting", "SpecPlan::lasting"]
+at = "tests/limits.rs::shortest_attached_length"
+past = "tests/limits.rs::shortest_attached_length"
+
+[[limit]]
+id = "dtend-range"
+doc = "docs/rfc5545.md"
+phrase = "An instant outside the supported years is `OutOfRange`"
+
+[[limit.entry]]
+points = ["Schedule::compile_in"]
+at = "tests/durations.rs::a_dtend_after_the_last_second"
+past = "tests/durations.rs::a_dtend_after_the_last_second"
+
+[[limit]]
+id = "end-range"
+doc = "docs/rfc5545.md"
+phrase = "an end after the last supported second is `OutOfRange`"
+
+[[limit.entry]]
+points = ["Plan::end_of", "CronPlan::end_of", "SpecPlan::end_of"]
+at = "tests/limits.rs::an_end_at_the_last_second"
+past = "tests/limits.rs::an_end_at_the_last_second"
+
+[[limit]]
 id = "page-size-cap"
 doc = "docs/engine.md"
 phrase = "Pages hold at most 65,536 results"
@@ -447,6 +501,7 @@ phrase = "Insufficient work returns BudgetExceeded without a partial answer"
 points = [
     "Plan::next",
     "Plan::matches",
+    "Plan::end_of",
     "Plan::between",
     "Plan::resume",
     "Plan::next_after_with",
@@ -476,6 +531,7 @@ points = [
     "CronPlan::next",
     "CronPlan::previous",
     "CronPlan::matches",
+    "CronPlan::end_of",
     "CronPlan::between",
     "CronPlan::resume",
 ]
@@ -491,6 +547,7 @@ phrase = "The plan charges one unit for each query it makes"
 points = [
     "SpecPlan::next",
     "SpecPlan::matches",
+    "SpecPlan::end_of",
     "SpecPlan::between",
     "SpecPlan::resume",
 ]

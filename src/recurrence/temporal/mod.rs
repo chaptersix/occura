@@ -50,8 +50,9 @@ mod tests;
 use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::{Cron, Labels, TemporalCron};
+use super::length::{Ends, Span};
 use super::{
-    Error, Instant, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
+    Error, Instant, Length, Limits, LocalDateTime, Next, Page, Policy, Reason, Zone, LITERAL_CLOCK,
 };
 use alloc::boxed::Box;
 use alloc::collections::binary_heap::{BinaryHeap, PeekMut};
@@ -586,6 +587,7 @@ impl Spec {
             zone,
             policy,
             domain: self.start.unwrap_or(Instant(UNIX_EPOCH))..Instant(end),
+            length: None,
         }
     }
 }
@@ -609,9 +611,17 @@ pub struct SpecPlan {
     policy: Policy,
     /// Half-open, and empty if the spec ends before it starts.
     domain: ops::Range<Instant>,
+    length: Option<Span>,
 }
 
 impl SpecPlan {
+    fn ends(&self) -> Ends<'_> {
+        Ends {
+            zone: self.zone.as_ref(),
+            policy: self.policy,
+            date: false,
+        }
+    }
     /// The occurrences of one calendar for labels below `bound`.
     fn member<'a>(&'a self, calendar: &'a Option<Fields>, bound: i64) -> Option<Labels<'a>> {
         let fields = calendar.as_ref()?;
@@ -814,5 +824,34 @@ impl SpecPlan {
             }
         }
         Ok(false)
+    }
+    /// This plan with a length for its occurrences. It changes no start. Read
+    /// the end of an occurrence with [`SpecPlan::end_of`].
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` if the plan has a length already or if the length is zero.
+    /// `OutOfRange` for a length of more than 315,537,897,599 seconds, with
+    /// 86,400 for each day.
+    pub fn lasting(mut self, length: Length) -> Result<Self, Error> {
+        self.length = Some(length.attach(self.length, false)?);
+        Ok(self)
+    }
+    /// The end of the occurrence that starts at `start`, or `None` if none
+    /// does. It is exclusive, and equals `start` for an occurrence of length
+    /// zero. That is every occurrence of a plan without a length.
+    ///
+    /// An interval ignores the zone for its starts. The days of a length still
+    /// use it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`SpecPlan::matches`]. `OutOfRange` if the end is after year
+    /// 9999. A local time that the policy rejects never fails as an end: it
+    /// is read as RFC 5545 section 3.3.5 says. The end costs one unit of
+    /// `work` more than the search for the start.
+    pub fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
+        self.ends()
+            .query(self.length, start, work, |work| self.matches(start, work))
     }
 }
