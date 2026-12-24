@@ -94,6 +94,11 @@ exports! { m:
         m.next(handle, after, effort, out)
     }
 
+    /// [`Module::previous`].
+    fn occura_previous(handle: u64, before: i64, effort: u32, out: usize) -> u32 {
+        m.previous(handle, before, effort, out)
+    }
+
     /// [`Module::matches`].
     fn occura_matches(handle: u64, at: i64, effort: u32, out: usize) -> u32 {
         m.matches(handle, at, effort, out)

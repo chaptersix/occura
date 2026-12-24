@@ -6,6 +6,10 @@ for formal proofs and the definitions they require, except as listed under
 permitted for comparisons against external implementations. Keep those
 comparisons separate from the engine.
 
+A binding may use the language it serves for its wrapper, types, tests,
+benchmarks and demo: Python in `bindings/python`, TypeScript and JavaScript in
+`bindings/wasm`. Recurrence logic stays in Rust.
+
 Run `mise run check` before every commit and `mise run verify` for
 everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
 external tool. Add new tools and CI commands there. See

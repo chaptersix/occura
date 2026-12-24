@@ -91,6 +91,20 @@ impl Schedule {
         form.write(py, found)
     }
 
+    /// The greatest occurrence strictly before `before`, in the form of
+    /// `before`. The cron formats alone have it.
+    #[pyo3(signature = (before, *, effort=100_000))]
+    fn previous(
+        &self,
+        py: Python<'_>,
+        before: &Bound<'_, PyAny>,
+        effort: u32,
+    ) -> PyResult<Py<PyAny>> {
+        let (before, form) = read(before)?;
+        let found = query(py, effort, || self.0.previous(before, effort))?;
+        form.write(py, found)
+    }
+
     /// Whether `at` is an occurrence.
     #[pyo3(signature = (at, *, effort=100_000))]
     fn matches(&self, py: Python<'_>, at: &Bound<'_, PyAny>, effort: u32) -> PyResult<bool> {
