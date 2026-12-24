@@ -5,9 +5,9 @@ use super::super::{
     calendar::{parse_local, DAY, END},
     resolution::{Gap, Mapping, Overlap, Policy, LITERAL_CLOCK, PRE_TRANSITION},
     zone::Neighborhood,
-    Error, IanaZone, Instant, Schedule, Transition, Zone,
+    Error, IanaZone, Instant, Plan, Schedule, Transition, Zone,
 };
-use super::{effort::measure, Budget, Limits, Next, Page, Plan, Reached, Retained, Scan};
+use super::{effort::measure, Budget, Instants, Limits, Next, Page, Reached, Retained, Scan};
 use alloc::{
     format,
     string::{String, ToString},
@@ -152,7 +152,8 @@ fn outcomes(plan: &Plan, lo: i64, hi: i64, items: usize) -> Vec<Result<Page, Err
         plan.resume(window(), Instant(lo), limits),
         plan.matches(Instant(lo), usize::MAX)
             .map(|hit| if hit { one(lo) } else { none() }),
-        plan.collect(lo, super::END, 1, usize::MAX)
+        plan.0
+            .collect(lo, super::END, 1, usize::MAX)
             .map(|found| found.point().map_or_else(none, one)),
     ]);
     let mut page = plan.first_page(window(), limits);
@@ -413,7 +414,7 @@ impl Reached for Kept {
     fn spacing(&self) -> Option<i64> {
         Some(5400)
     }
-    fn reached(&mut self, period: i64, used: i64, start: i64, _: &Retained) {
+    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, _: &Retained<S>) {
         if self.0.last().is_none_or(|last| last.2 + 5400 <= start) {
             self.0.push((period, used, start));
         }
@@ -448,7 +449,7 @@ fn a_skip_keeps_the_restarts_of_a_visit() {
                 let source =
                     format!("DTSTART;TZID=America/New_York:20500101T000000\nRRULE:FREQ={rule};COUNT={count}");
                 let schedule = Schedule::parse(&source).unwrap();
-                let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
+                let plan: super::Plan = schedule.plan_in(zone.clone(), PRE_TRANSITION).unwrap();
                 let case = format!("{source} from {lo}");
                 let (rule, window) = (plan.schedule.rule.as_ref().unwrap(), lo..lo + DAY);
                 let near = plan.near(rule, day, lo).expect("one change at most");

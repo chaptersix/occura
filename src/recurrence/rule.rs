@@ -97,44 +97,16 @@ fn positive_bytes(raw: &[u8]) -> Result<u32, Error> {
 fn positive_scan(raw: &[u8]) -> Option<u32> {
     let mut acc = 0;
     let mut i = 0;
-    // Only the loop-contract harness tracks a second, widened prefix.
-    #[cfg(all(kani, occura_loop))]
-    let (mut remaining, mut value) = (raw.len(), 0u64);
-    #[cfg_attr(all(kani, occura_loop), kani::loop_invariant(
-        i <= raw.len() && 0 <= acc && acc <= 2_147_483_647
-        && remaining == raw.len() - i && value == acc as u64
-    ))]
+    #[cfg_attr(
+        all(kani, occura_loop),
+        kani::loop_invariant(numeric::scanned(raw, i, acc))
+    )]
+    #[cfg_attr(all(kani, occura_loop), kani::loop_modifies(&i, &acc, &numeric::SEEN))]
     while i < raw.len() {
-        let next = positive_step(acc, raw[i]);
-        #[cfg(all(kani, occura_loop))]
-        let (before, expected) = {
-            let expected = reference_digit(value, raw[raw.len() - remaining]);
-            assert_eq!(next.map(|v| v as u64), expected);
-            value = expected.unwrap_or_default();
-            let old = remaining;
-            remaining -= 1;
-            (old, expected)
-        };
-        let Some(n) = next else {
-            #[cfg(all(kani, occura_loop))]
-            assert!(expected.is_none());
-            return None;
-        };
-        acc = n;
+        acc = positive_step(acc, raw[i])?;
         i += 1;
-        #[cfg(all(kani, occura_loop))]
-        {
-            assert_eq!(expected, Some(acc as u64));
-            assert!(raw.len() - i < before);
-        }
     }
-    let answer = positive_finish(acc);
-    #[cfg(all(kani, occura_loop))]
-    {
-        assert_eq!(remaining, 0);
-        assert_eq!(answer.map(u64::from), (value > 0).then_some(value));
-    }
-    answer
+    positive_finish(acc)
 }
 
 fn number(raw: &str, max: i8, signed: bool) -> Result<i8, Error> {
@@ -690,6 +662,8 @@ fn positive_step_domain() {
         None
     };
     assert_eq!(positive_step(acc, b), expected);
+    // numeric_loop answers with this in place of positive_step.
+    assert_eq!(reference_digit(acc as u64, b).map(|v| v as i64), expected);
 }
 
 #[cfg(kani)]
@@ -703,22 +677,89 @@ fn positive_finish_domain() {
     );
 }
 
+// Observe the loop of positive_scan through its calls of positive_step. The
+// stub keeps a second cursor and a widened prefix, and answers as the reference
+// does. positive_step_domain checks that positive_step gives the same answer.
 #[cfg(all(kani, occura_loop))]
-#[kani::proof]
-#[kani::unwind(20)]
-fn numeric_loop() {
-    let raw = kani::arbitrary::any_slice_ref_unbounded::<u8>();
-    kani::assume(raw.len() <= 65536);
-    kani::cover!(raw.len() == 65536, "full input budget");
-    let result = positive_bytes(raw);
-    match result {
-        Ok(n) => assert!((1..=2_147_483_647).contains(&n)),
-        Err(e) => assert_eq!(e, Error::Invalid(Reason::PositiveInteger)),
+mod numeric {
+    use super::*;
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
+
+    // Written in the loop.
+    pub struct Seen {
+        /// Bytes not yet read, counted down from the length.
+        remaining: AtomicUsize,
+        /// The value of the bytes read so far.
+        value: AtomicU64,
+        rejected: AtomicBool,
+    }
+    pub static SEEN: Seen = Seen {
+        remaining: AtomicUsize::new(0),
+        value: AtomicU64::new(0),
+        rejected: AtomicBool::new(false),
+    };
+    // One arbitrary byte of the input, by its distance from the end.
+    static PROBE: AtomicUsize = AtomicUsize::new(0);
+    static BYTE: AtomicU8 = AtomicU8::new(0);
+
+    pub fn scanned(raw: &[u8], i: usize, acc: i64) -> bool {
+        i <= raw.len()
+            && (0..=2_147_483_647).contains(&acc)
+            && SEEN.remaining.load(Relaxed) == raw.len() - i
+            && SEEN.value.load(Relaxed) == acc as u64
+            && !SEEN.rejected.load(Relaxed)
+    }
+
+    fn observed_step(acc: i64, b: u8) -> Option<i64> {
+        let value = SEEN.value.load(Relaxed);
+        assert!(acc >= 0 && acc as u64 == value);
+        let remaining = SEEN.remaining.load(Relaxed);
+        if remaining == PROBE.load(Relaxed) {
+            assert!(b == BYTE.load(Relaxed));
+        }
+        SEEN.remaining.store(remaining - 1, Relaxed);
+        let expected = reference_digit(value, b);
+        SEEN.value.store(expected.unwrap_or_default(), Relaxed);
+        SEEN.rejected.store(expected.is_none(), Relaxed);
+        expected.map(|v| v as i64)
+    }
+
+    #[kani::proof]
+    #[kani::stub(positive_step, observed_step)]
+    #[kani::unwind(20)]
+    fn numeric_loop() {
+        let raw = kani::arbitrary::any_slice_ref_unbounded::<u8>();
+        kani::assume(raw.len() <= 65536);
+        kani::cover!(raw.len() == 65536, "full input budget");
+        // Loop contracts start statics with arbitrary values.
+        SEEN.remaining.store(raw.len(), Relaxed);
+        SEEN.value.store(0, Relaxed);
+        SEEN.rejected.store(false, Relaxed);
+        let probe: usize = kani::any();
+        PROBE.store(0, Relaxed);
+        if 0 < probe && probe <= raw.len() {
+            PROBE.store(probe, Relaxed);
+            BYTE.store(raw[raw.len() - probe], Relaxed);
+        }
+        let result = positive_bytes(raw);
+        let value = SEEN.value.load(Relaxed);
+        let rejected = SEEN.rejected.load(Relaxed);
+        assert!(rejected || SEEN.remaining.load(Relaxed) == 0);
+        match result {
+            Ok(n) => {
+                assert!(!rejected && u64::from(n) == value && (1..=2_147_483_647).contains(&n))
+            }
+            Err(e) => {
+                assert!(rejected || value == 0);
+                assert_eq!(e, Error::Invalid(Reason::PositiveInteger));
+            }
+        }
+        kani::cover!(rejected, "rejected byte");
     }
 }
 
 // Positive.scan checks the bound before accumulating the digit.
-#[cfg(occura_loop)]
+#[cfg(kani)]
 fn reference_digit(value: u64, byte: u8) -> Option<u64> {
     match byte {
         48..=57 => {
@@ -733,8 +774,8 @@ fn reference_digit(value: u64, byte: u8) -> Option<u64> {
     }
 }
 
-// Shared by the Kani reference.
-#[cfg(occura_loop)]
+// Shared by the Kani references.
+#[cfg(kani)]
 fn reference_fits(value: u64, d: u64) -> bool {
     value < 214_748_364 || (value == 214_748_364 && d <= 7)
 }

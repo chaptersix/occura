@@ -34,6 +34,7 @@ source = [
   "src/recurrence/mode_tests.rs",
   "src/recurrence/nearby_tests.rs",
   "src/recurrence/period.rs",
+  "src/recurrence/plan.rs",
   "src/recurrence/query.rs",
   "src/recurrence/rule.rs",
   "src/recurrence/rule_api.rs",
