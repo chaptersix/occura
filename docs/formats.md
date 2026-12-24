@@ -70,6 +70,10 @@ A key that cannot apply takes `{ missing = "reason" }`, for example
 judges the reason. The gate sees that evidence exists and is wired in, not
 that it is good.
 
+While a format is built in several packages, a waiver may name the package
+that will remove it. That package replaces the waiver with the artifact. A
+finished format has no such waiver.
+
 To extend a format, change its profile first and then go through the same
 stages for the new part. The manifest changes only if there are new files.
 
