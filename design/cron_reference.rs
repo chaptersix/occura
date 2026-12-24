@@ -721,23 +721,6 @@ fn dec(s: &str) -> u64 {
     }
     v
 }
-fn alnum_runs(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = None;
-    for (i, c) in s.char_indices() {
-        if c.is_ascii_alphanumeric() {
-            if start.is_none() {
-                start = Some(i);
-            }
-        } else if let Some(st) = start.take() {
-            out.push(&s[st..i]);
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
-}
 fn stepped(from: u32, to: u32, n: u32) -> impl Iterator<Item = u32> {
     (from..=to).step_by(n.max(1) as usize)
 }
@@ -1349,282 +1332,207 @@ fn parse_quartz(text: &str, eb: bool) -> Result<RefCron, RefError> {
     })
 }
 
-/// A run such as `L`, `W`, `LW`, `15W`, `6L` or `FRIL`: syntax that belongs
-/// to the day fields' special forms.
-fn special_run(run: &str) -> bool {
+/// What one operand of an item is, in the words of the profile. An operand
+/// is the text between `,`, `/` and `-`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Operand {
+    /// Nothing between the separators.
+    Missing,
+    /// Contains `#`. Nothing else in it is checked.
+    Hash,
+    /// Digits, not yet checked against the field.
+    Number(u64),
+    /// A three-letter name of the field.
+    Name(u32),
+    /// `L`, `W`, `LW`, `nL` or `nW` with `n` digits or a weekday name.
+    Special,
+    /// Four or more letters that start with a name of the field.
+    LongName,
+    /// Anything else, including an operand with `*` or `?`.
+    Other,
+}
+
+fn special_token(run: &str) -> bool {
     let up = run.to_ascii_uppercase();
-    if up == "L" || up == "W" || up == "LW" {
+    if ["L", "W", "LW"].contains(&up.as_str()) {
         return true;
     }
-    if let Some(p) = up.strip_suffix('L').or_else(|| up.strip_suffix('W')) {
-        return all_digits(p) || DAYS.contains(&p);
+    match up.strip_suffix(['L', 'W']) {
+        Some(n) => all_digits(n) || DAYS.contains(&n),
+        None => false,
     }
-    false
+}
+
+fn operand(text: &str, f: &Fld) -> Operand {
+    let letters = text.bytes().all(|b| b.is_ascii_alphabetic());
+    if text.is_empty() {
+        Operand::Missing
+    } else if text.contains('#') {
+        Operand::Hash
+    } else if all_digits(text) {
+        Operand::Number(dec(text))
+    } else if let Some(v) = f.name(text) {
+        Operand::Name(v)
+    } else if special_token(text) {
+        Operand::Special
+    } else if letters && text.len() >= 4 && f.name(&text[..3]).is_some() {
+        Operand::LongName
+    } else {
+        Operand::Other
+    }
+}
+
+/// Classifies an operand used as a value or range end. The value is returned
+/// only when it is valid.
+fn q_value(op: Operand, kind: K, eb: bool, diag: &mut Diag) -> Option<u32> {
+    let f = kind.fld();
+    match op {
+        Operand::Number(v) if v >= u64::from(f.min) && v <= u64::from(f.max) => Some(v as u32),
+        // Quartz accepts other years, but not with one meaning.
+        Operand::Number(_) if kind == K::Year && !eb => {
+            diag.uns();
+            None
+        }
+        Operand::Name(v) => Some(v),
+        Operand::Special | Operand::Hash | Operand::LongName => {
+            diag.uns();
+            None
+        }
+        Operand::Number(_) | Operand::Missing | Operand::Other => {
+            diag.inv();
+            None
+        }
+    }
 }
 
 fn q_field(text: &str, kind: K, eb: bool, diag: &mut Diag) -> QRes {
-    let day_kind = matches!(kind, K::Dom | K::Dow);
-    if text == "?" {
-        if day_kind {
-            return QRes::Question;
-        }
-        diag.inv();
-        return QRes::Set(Set::new());
+    if text == "?" && matches!(kind, K::Dom | K::Dow) {
+        return QRes::Question;
     }
-    if kind == K::Dom {
-        if let Some(r) = dom_special(text, eb, diag) {
-            return r;
-        }
+    let special = match kind {
+        K::Dom => dom_special(text, eb, diag),
+        K::Dow => dow_special(text, eb, diag),
+        _ => None,
+    };
+    if let Some(r) = special {
+        return r;
     }
-    if kind == K::Dow {
-        if let Some(r) = dow_special(text, eb, diag) {
-            return r;
-        }
-    }
-    let f = kind.fld();
     let mut set = Set::new();
     for item in text.split(',') {
-        if item.is_empty() || item.contains('?') {
-            diag.inv();
-            continue;
-        }
-        if item.contains('#') || alnum_runs(item).iter().any(|r| special_run(r)) {
-            diag.uns();
-            // Other tokens are still validated, except after a `#`.
-            if !item.contains('#') {
-                for run in alnum_runs(item) {
-                    if special_run(run) {
-                        continue;
-                    }
-                    if all_digits(run) {
-                        let v = dec(run);
-                        if v < u64::from(f.min) || v > u64::from(f.max) {
-                            if kind == K::Year && !eb {
-                                diag.uns();
-                            } else {
-                                diag.inv();
-                            }
-                        }
-                    } else if run.len() == 3 && f.name(run).is_some() {
-                    } else if run.len() >= 4
-                        && run.bytes().all(|b| b.is_ascii_alphabetic())
-                        && f.name(&run[..3]).is_some()
-                    {
-                        diag.uns();
-                    } else {
-                        diag.inv();
-                    }
-                }
-            } else {
-                for run in alnum_runs(item) {
-                    if kind != K::Year && all_digits(run) {
-                        let v = dec(run);
-                        if v < u64::from(f.min) || v > u64::from(f.max) {
-                            diag.inv();
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        q_item(item, kind, &f, eb, diag, &mut set);
+        q_item(item, kind, eb, diag, &mut set);
     }
     QRes::Set(set)
 }
 
-enum Atom {
-    Val(u64),
-    Bad,
-}
-
-fn q_item(item: &str, kind: K, f: &Fld, eb: bool, diag: &mut Diag, out: &mut Set) {
+/// One list item that is not a whole-field special form. Every rule is
+/// checked on its own, so an Invalid part is found beside an Unsupported one.
+fn q_item(item: &str, kind: K, eb: bool, diag: &mut Diag, out: &mut Set) {
+    let f = kind.fld();
     let year = kind == K::Year;
-    let mut flagged = false;
-    let halves: Vec<&str> = item.split('/').collect();
-    if halves.len() > 2 {
+    let parts: Vec<&str> = item.split('/').collect();
+    if parts.len() > 2 {
         diag.inv();
         return;
     }
-    let range = halves[0];
-    let star = range == "*";
-    let atoms: Vec<&str> = if star {
+
+    // The range part: `*`, or operands separated by `-`.
+    let star = parts[0] == "*";
+    let ends: Vec<Operand> = if star {
         vec![]
     } else {
-        range.split('-').collect()
+        parts[0].split('-').map(|t| operand(t, &f)).collect()
     };
-    if !star && (atoms.len() > 2 || atoms.iter().any(|a| a.is_empty() || a.contains('*'))) {
-        diag.inv();
-        return;
-    }
-    // Atoms.
-    let mut vals: Vec<u64> = Vec::new();
-    for a in &atoms {
-        let r = if all_digits(a) {
-            Atom::Val(dec(a))
-        } else if !a.bytes().all(|b| b.is_ascii_alphabetic()) {
-            Atom::Bad
-        } else if a.len() == 3 && f.name(a).is_some() {
-            if eb && **a != a.to_ascii_uppercase() {
-                diag.uns();
-                flagged = true;
-                continue;
-            }
-            Atom::Val(u64::from(f.name(a).unwrap()))
-        } else if a.len() >= 4 && f.name(&a[..3]).is_some() {
+    let vals: Vec<Option<u32>> = ends.iter().map(|&e| q_value(e, kind, eb, diag)).collect();
+    if ends.len() > 2 {
+        if ends
+            .iter()
+            .any(|e| matches!(e, Operand::Special | Operand::Hash))
+        {
             diag.uns();
-            flagged = true;
-            continue;
-        } else {
-            Atom::Bad
-        };
-        match r {
-            Atom::Val(v) => vals.push(v),
-            Atom::Bad => {
-                diag.inv();
-                flagged = true;
-            }
-        }
-    }
-    // Step token.
-    let step: Option<u64> = if halves.len() == 2 {
-        if all_digits(halves[1]) {
-            Some(dec(halves[1]))
         } else {
             diag.inv();
-            flagged = true;
-            None
-        }
-    } else {
-        None
-    };
-    // Range checks.
-    for &v in &vals {
-        if v < u64::from(f.min) || v > u64::from(f.max) {
-            if year && !eb {
-                diag.uns();
-            } else {
-                diag.inv();
-            }
-            flagged = true;
         }
     }
-    if flagged {
-        return;
-    }
-    if !eb && !star {
-        let named = atoms.iter().filter(|a| f.name(a).is_some()).count();
-        if named > 0 && named != atoms.len() {
+
+    // The step part. A range is not a step, whatever its ends are.
+    let mut step: Option<u64> = None;
+    if let Some(text) = parts.get(1) {
+        match operand(text, &f) {
+            _ if text.contains('-') => diag.inv(),
+            Operand::Number(n) => step = Some(n),
+            Operand::Special | Operand::Hash => diag.uns(),
+            Operand::Missing | Operand::Name(_) | Operand::LongName | Operand::Other => diag.inv(),
+        }
+        if eb && kind == K::Dow {
             diag.inv();
-            return;
-        }
-        if named > 0 && step.is_some() {
-            diag.uns();
         }
     }
-    if eb && kind == K::Dow && step.is_some() {
-        diag.inv();
-        return;
-    }
-    let (min, max) = (f.min, f.max);
-    let step_bad_eb = |n: u64| n == 0 || n > u64::from(kind.step_max());
-    if star {
-        match step {
-            None => out.extend(min..=max),
-            Some(n) => {
-                if eb {
-                    if step_bad_eb(n) {
-                        diag.uns();
-                        return;
-                    }
-                } else if year && n == 0 {
-                    diag.uns();
-                    return;
-                } else if !year && n > u64::from(kind.step_max()) {
-                    diag.inv();
-                    return;
-                }
-                if n == 0 {
-                    out.extend(min..=max);
-                } else {
-                    out.extend(stepped(min, max, n.min(1 << 20) as u32));
-                }
-            }
+
+    // Rules about two ends together. They need the kinds of the ends and
+    // their order, not that both are inside the field.
+    let named = ends.iter().any(|e| matches!(e, Operand::Name(_)));
+    match ends[..] {
+        [Operand::Number(_), Operand::Name(_)] | [Operand::Name(_), Operand::Number(_)] if !eb => {
+            diag.inv();
         }
-        return;
+        [Operand::Number(a), Operand::Number(b)] if year && !eb && a > b => diag.inv(),
+        _ => {}
     }
-    if vals.len() == 1 {
-        let a = vals[0] as u32;
-        match step {
-            None => {
-                out.insert(a);
-            }
-            Some(n) => {
-                if eb {
-                    if step_bad_eb(n) {
-                        diag.uns();
-                        return;
-                    }
-                } else if year && n == 0 {
-                    diag.uns();
-                    return;
-                } else if !year && n > u64::from(kind.step_max()) {
-                    diag.inv();
-                    return;
-                }
-                if n == 0 {
-                    out.insert(a);
-                } else {
-                    out.extend(stepped(a, max, n.min(1 << 20) as u32));
-                }
-            }
-        }
-        return;
-    }
-    let (a, b) = (vals[0] as u32, vals[1] as u32);
-    if eb {
-        if let Some(n) = step {
-            if step_bad_eb(n) {
-                diag.uns();
-                return;
-            }
-        }
-    }
-    if a <= b {
-        match step {
-            None => out.extend(a..=b),
-            Some(0) => diag.uns(),
-            Some(n) => out.extend(stepped(a, b, n.min(1 << 20) as u32)),
-        }
-        return;
-    }
-    // a > b: wrap.
-    if year {
+
+    // Rules about the size of a step.
+    if let Some(n) = step {
+        let above = n > u64::from(kind.step_max());
+        let single = ends.len() == 1 && vals[0].is_some();
         if eb {
-            diag.uns();
+            if n == 0 || above {
+                diag.uns();
+            }
         } else {
-            diag.inv();
+            if (star || single) && !year && above {
+                diag.inv();
+            }
+            // `a-b/0`, and any year step of 0.
+            if n == 0 && (year || ends.len() == 2) {
+                diag.uns();
+            }
+            if named {
+                diag.uns();
+            }
         }
+    }
+
+    // The meaning, for items whose parts are all valid. A step of 0 is left
+    // only after `*` and a single value, where it changes nothing.
+    if vals.iter().any(|v| v.is_none()) || vals.len() > 2 {
         return;
     }
-    if eb && (kind != K::Hour || step.is_some()) {
-        diag.uns();
+    let n = step.map(|n| n.min(1 << 20) as u32);
+    let (from, to) = match vals[..] {
+        [] => (f.min, f.max),
+        [Some(a)] => match n {
+            None | Some(0) => (a, a),
+            Some(_) => (a, f.max),
+        },
+        [Some(a), Some(b)] => (a, b),
+        _ => unreachable!(),
+    };
+    if from <= to {
+        out.extend(stepped(from, to, n.unwrap_or(1)));
         return;
     }
-    if step.is_some() {
+    // A wrapping range.
+    if year || step.is_some() || (eb && kind != K::Hour) {
         diag.uns();
         return;
     }
     let m = kind.modulus();
-    let one_based = f.min == 1;
-    for v in a..=b + m {
-        let mut x = v % m;
-        if x == 0 && one_based {
-            x = m;
-        }
-        out.insert(x);
+    for v in from..=to + m {
+        let x = v % m;
+        out.insert(if x == 0 && f.min == 1 { m } else { x });
     }
 }
 
+/// The whole-field forms of day of month: `L`, `L-n`, `LW` and `nW`.
 fn dom_special(text: &str, eb: bool, diag: &mut Diag) -> Option<QRes> {
     let up = text.to_ascii_uppercase();
     let none = || Some(QRes::Set(Set::new()));
@@ -1669,71 +1577,35 @@ fn dom_special(text: &str, eb: bool, diag: &mut Diag) -> Option<QRes> {
     None
 }
 
+/// The whole-field forms of day of week: `L`, `nL` and `n#k`.
 fn dow_special(text: &str, eb: bool, diag: &mut Diag) -> Option<QRes> {
     let f = K::Dow.fld();
     let none = || Some(QRes::Set(Set::new()));
-    // n as digits or a three-letter name. EventBridge wants uppercase names.
-    // Anything else is not a special form and falls through to the generic
-    // item parser, which classifies it as an unsupported use of `L` or `#`.
-    enum W {
-        Day(u32),
-        Flagged,
-        NotSpecial,
-    }
-    let weekday_of = |tok: &str, diag: &mut Diag| -> W {
-        if all_digits(tok) {
-            let v = dec(tok);
-            if (1..=7).contains(&v) {
-                W::Day(v as u32 - 1)
-            } else {
-                diag.inv();
-                W::Flagged
-            }
-        } else if tok.len() == 3 && tok.bytes().all(|b| b.is_ascii_alphabetic()) {
-            match f.name(tok) {
-                None => {
-                    diag.inv();
-                    W::Flagged
-                }
-                Some(_) if eb && tok != tok.to_ascii_uppercase() => {
-                    diag.uns();
-                    W::Flagged
-                }
-                Some(v) => W::Day(v - 1),
-            }
-        } else {
-            W::NotSpecial
-        }
-    };
-    if text.eq_ignore_ascii_case("L") {
+    let up = text.to_ascii_uppercase();
+    if up == "L" {
         return Some(QRes::Dow(DowSpec::Set([6].into())));
     }
-    if let Some(p) = text.strip_suffix(['L', 'l']) {
-        match weekday_of(p, diag) {
-            W::Day(w) => return Some(QRes::Dow(DowSpec::LastOf(w))),
-            W::Flagged => return none(),
-            W::NotSpecial => {}
+    if let Some(n) = up.strip_suffix('L') {
+        if all_digits(n) || DAYS.contains(&n) {
+            return match q_value(operand(n, &f), K::Dow, eb, diag) {
+                Some(w) => Some(QRes::Dow(DowSpec::LastOf(w - 1))),
+                None => none(),
+            };
         }
     }
-    if let Some((n, k)) = text.split_once('#') {
-        if all_digits(k) {
-            match weekday_of(n, diag) {
-                W::Day(w) => {
-                    let kv = dec(k);
-                    if (1..=5).contains(&kv) {
-                        return Some(QRes::Dow(DowSpec::Nth(w, kv as u32)));
-                    }
-                    diag.inv();
-                    return none();
-                }
-                W::Flagged => {
-                    if !(1..=5).contains(&dec(k)) {
-                        diag.inv();
-                    }
-                    return none();
-                }
-                W::NotSpecial => {}
+    if let Some((n, k)) = up.split_once('#') {
+        let one_run = !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric());
+        if all_digits(k) && one_run && !special_token(n) {
+            let day = q_value(operand(n, &f), K::Dow, eb, diag);
+            let k = dec(k);
+            if !(1..=5).contains(&k) {
+                diag.inv();
+                return none();
             }
+            return match day {
+                Some(w) => Some(QRes::Dow(DowSpec::Nth(w - 1, k as u32))),
+                None => none(),
+            };
         }
     }
     None
@@ -1844,6 +1716,326 @@ mod tests {
                 class(Dialect::Kubernetes, &f.join(" "), Unsupported);
             }
         }
+    }
+
+    #[track_caller]
+    fn class_is(d: Dialect, text: &str, want: Option<RefError>) {
+        assert_eq!(RefCron::parse(d, text).err(), want, "{d:?} `{text}`");
+    }
+
+    /// Classes derived by hand from the profile, one reason per group.
+    #[test]
+    fn quartz_and_eventbridge_hand_classes() {
+        use Dialect::{EventBridge as E, Quartz as Q};
+        use RefError::{Invalid, Unsupported};
+        for (d, e) in [
+            // Neither a number, a name of the field, a long name nor a
+            // special token.
+            (Q, "0 0 XL ? * 2"),
+            (Q, "0 0 LON ? * 2"),
+            (Q, "0 0 0 ? * JULL"),
+            (Q, "0 0 0 ? WL 2"),
+            (Q, "0 0 0 ? WW 2"),
+            (Q, "0 0 0 ? LL 2"),
+            (Q, "0 0 0 ? * 0LL"),
+            (Q, "0 0 0 1LW * ?"),
+            (Q, "0 30 L1 W * ?"),
+            (Q, "0 30 1 HW * ?"),
+            (Q, "0 30 1 aW * ?"),
+            (Q, "L L L L0 4 ?"),
+            (Q, "0 0 0 ? * CAL-#"),
+            (E, "0 0 ? * MONL2 *"),
+            // A step that is a name, a long name, a range, `*` or such a run.
+            (Q, "0 0 0 ? * */XL"),
+            (Q, "0 0 0 ? * */JUL"),
+            (Q, "0 0 0 ? */JANL 2"),
+            (Q, "0 0 0 ? */L-1 2"),
+            (Q, "0 0 0 ? */2#1-3 2"),
+            (Q, "0 0 0 ? L/* 2"),
+            (Q, "0 0 0 ? L/JAN 2"),
+            (Q, "0 0 0 ? * #/WL"),
+            (Q, "0 0 0 ? * 1/-L"),
+            (Q, "00   */7JUL #  ? * 1 71UU0#3"),
+            // A missing value, range end or step.
+            (Q, "0 0 -# ? * 2"),
+            (Q, "0 0 -L ? * 2"),
+            (Q, "0 0 L/ ? * 2"),
+            (Q, "0 0 /# ? * 2"),
+            // The operand beside a `#` or a special token is checked.
+            (Q, "0 0 FOO/2#2 ? * 2"),
+            (Q, "0 0 0 ? * WW/#"),
+            (Q, "0 0 2-L-99 ? * 2"),
+            (E, "0 0 ? * 2 1/1#1"),
+            // Mixed ends and a descending year range, beside such a step.
+            (Q, "0 0 0 ? 2-JAN/L 2"),
+            (Q, "0 0 12 ? * 1 2030-2020/L"),
+            (Q, "0 0 12 ? * 1 2300-2250"),
+            // Whole-field `n#k`.
+            (Q, "0 0 0 ? * MONDAYL#0"),
+            (Q, "0 0 0 ? * MONDAY#6"),
+            (Q, "0 0 0 ? * S#2"),
+            (Q, "0 0 0 ? * A#2"),
+            (Q, "0 0 0 ? * W6#3"),
+            (Q, "0 0 0 ? * XL#2"),
+            (Q, "0 0 0 ? * 0#2"),
+            (Q, "5 0 12 ? * 3THU#3"),
+            // `*` that is not the whole range part.
+            (Q, "0 0 0 ? W* 2"),
+            (Q, "0 0 0 ? *XL 2"),
+            (Q, "0 0 0 ? *L 2"),
+            (Q, "0 0 0 ? *-W 2"),
+            (Q, "0 0 0 ? *-2#1 2"),
+            (Q, "0 30 1 LW*- * ?"),
+            // Too many ends or steps.
+            (Q, "0 0 2-2-2 ? * 2"),
+            (Q, "0 0 2-2-2/L ? * 2"),
+            (Q, "0 0 2/2/L ? * 2"),
+            // Steps in EventBridge's day of week.
+            (E, "0 0 ? * L/2 *"),
+            (E, "0 0 ? * MONDAY/2 *"),
+            (E, "0 0 ? * 2#1/2 *"),
+            (E, "0 0 ? * 1,l/2 *"),
+        ] {
+            class(d, e, Invalid);
+        }
+        for (d, e) in [
+            // A numeric step beside an Unsupported operand is not checked.
+            (Q, "0 0 0 ? L/0 2"),
+            (Q, "0 0 0 ? L/99 2"),
+            (Q, "0 0 0 ? * MONDAY/99"),
+            (E, "0 0 ? L/99 2 *"),
+            (E, "0 0 ? * 2 L/1"),
+            // More than two ends, one of them special.
+            (Q, "0 0 2-L-2 ? * 2"),
+            (E, "0 0 3-L-8/15 * ? *"),
+            // The text of an operand with `#` is not checked.
+            (Q, "0 0 0 ? #0 2"),
+            (Q, "0 0 0 ? #99 2"),
+            (Q, "0 0 0 ? 2#99 2"),
+            (Q, "0 0 0 ? *#XL 2"),
+            (Q, "0 0 0 ? * A#2,1"),
+            (Q, "0 0 0 ? * 99#X"),
+            // The left side is a special token, so this is not `n#k`.
+            (Q, "0 0 0 ? * W#0"),
+            (Q, "0 0 0 ? * 6L#9"),
+            (Q, "0 0 0 ? * MONDAY#2"),
+            (Q, "0 0 0 ? * */MONL"),
+            (E, "0 0 ? * mon#2 *"),
+        ] {
+            class(d, e, Unsupported);
+        }
+    }
+
+    /// The class of an item found a second way: each operand has a class
+    /// written down by hand, and the item takes the worst class of its
+    /// operands and of the rules about them together.
+    #[test]
+    fn quartz_and_eventbridge_item_compositions() {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+        enum C {
+            Ok,
+            Uns,
+            Inv,
+        }
+        use C::{Inv, Ok as Fine, Uns};
+        // Operands that mean the same in every field.
+        let common = [
+            ("", Inv),
+            ("XL", Inv),
+            ("LL", Inv),
+            ("1LW", Inv),
+            ("L1", Inv),
+            ("LON", Inv),
+            ("7A", Inv),
+            ("*L", Inv),
+            ("L*", Inv),
+            ("**", Inv),
+            ("L", Uns),
+            ("W", Uns),
+            ("LW", Uns),
+            ("99L", Uns),
+            ("0W", Uns),
+            ("FRIL", Uns),
+            ("SUNW", Uns),
+            ("#", Uns),
+            ("#99", Uns),
+            ("*#", Uns),
+            ("XL#X", Uns),
+        ];
+        let tokens = ["L", "W", "LW", "99L", "0W", "FRIL", "SUNW"];
+        // Field, two valid numbers in order, one number outside the field,
+        // two names, a long name, a name of another field and the largest
+        // step after `*` or one value.
+        let fields = [
+            (K::Sec, ["3", "09"], "60", None, 59),
+            (K::Min, ["3", "09"], "60", None, 59),
+            (K::Hour, ["3", "09"], "24", None, 23),
+            (K::Dom, ["3", "09"], "0", None, 31),
+            (
+                K::Month,
+                ["3", "09"],
+                "13",
+                Some(["JAN", "DEC", "JANL", "MON"]),
+                12,
+            ),
+            (
+                K::Dow,
+                ["3", "07"],
+                "8",
+                Some(["MON", "FRI", "MONDAY", "JAN"]),
+                7,
+            ),
+            (K::Year, ["1970", "2199"], "2200", None, 2199),
+        ];
+        let mut count = 0;
+        for eb in [false, true] {
+            for (kind, [lo, hi], outside, names, max) in fields {
+                if eb && kind == K::Sec {
+                    continue;
+                }
+                let year = kind == K::Year;
+                let mut ops: Vec<(&str, C)> = common.to_vec();
+                ops.extend([(lo, Fine), (hi, Fine)]);
+                ops.push((outside, if year && !eb { Uns } else { Inv }));
+                if let Some([a, b, long, foreign]) = names {
+                    ops.extend([(a, Fine), (b, Fine), (long, Uns), (foreign, Inv)]);
+                } else {
+                    ops.extend([("JAN", Inv), ("MONDAY", Inv)]);
+                }
+                let is_name = |s: &str| names.is_some_and(|n| n[..2].contains(&s));
+                let special = |s: &str| s.contains('#') || tokens.contains(&s);
+
+                // Range parts with their class.
+                let mut ranges: Vec<(String, C)> = vec![("*".into(), Fine)];
+                for &(a, ca) in &ops {
+                    ranges.push((a.into(), ca));
+                    for &(b, cb) in &ops {
+                        let mut c = ca.max(cb);
+                        let numbers = all_digits(a) && all_digits(b);
+                        let mixed = (is_name(a) && all_digits(b)) || (all_digits(a) && is_name(b));
+                        if mixed && !eb {
+                            c = Inv;
+                        }
+                        let value = |s: &str| match names {
+                            Some([x, y, ..]) if s == x => [1, 2][usize::from(y == "FRI")],
+                            Some([_, y, ..]) if s == y => [12, 6][usize::from(y == "FRI")],
+                            _ => dec(s),
+                        };
+                        if year && !eb && numbers && dec(a) > dec(b) {
+                            c = Inv;
+                        } else if c == Fine && value(a) > value(b) && eb && kind != K::Hour {
+                            c = Uns;
+                        }
+                        ranges.push((format!("{a}-{b}"), c));
+                        // Three ends: every middle, between a few outer ends.
+                        let outer = ["", "XL", "L", "#99", lo, outside];
+                        if !outer.contains(&a) || !outer.contains(&b) {
+                            continue;
+                        }
+                        for &(m, cm) in &ops {
+                            let any = [a, m, b].iter().any(|s| special(s));
+                            let c = ca.max(cm).max(cb).max(if any { Uns } else { Inv });
+                            ranges.push((format!("{a}-{m}-{b}"), c));
+                        }
+                    }
+                }
+
+                let mut check = |item: &str, want: C| {
+                    // In a list, so that no item is a whole-field form.
+                    let field = if count % 2 == 0 {
+                        format!("{lo},{item}")
+                    } else {
+                        format!("{item},{lo},{hi}")
+                    };
+                    let err = match want {
+                        Fine => None,
+                        Uns => Some(RefError::Unsupported),
+                        Inv => Some(RefError::Invalid),
+                    };
+                    let mut diag = Diag::default();
+                    q_field(&field, kind, eb, &mut diag);
+                    assert_eq!(diag.finish().err(), err, "eb {eb} `{field}`");
+                    count += 1;
+                    if count % 101 != 0 {
+                        return;
+                    }
+                    // Some of them as whole expressions, in both cases.
+                    let mut f = ["0", "0", "0", "?", "*", "2", "*"];
+                    if kind == K::Dom {
+                        f[5] = "?";
+                    }
+                    f[kind as usize] = &field;
+                    let text = f[usize::from(eb)..].join(" ");
+                    let d = [Dialect::Quartz, Dialect::EventBridge][usize::from(eb)];
+                    class_is(d, &text, err);
+                    // Lowercase text in EventBridge is at best Unsupported.
+                    let low = text.to_ascii_lowercase();
+                    if eb && low != text && want != Inv {
+                        class_is(d, &low, Some(RefError::Unsupported));
+                    } else {
+                        class_is(d, &low, err);
+                    }
+                };
+                for (range, cr) in &ranges {
+                    check(range, *cr);
+                    let three = range.matches('-').count() == 2;
+                    // Steps that are not numbers. Three ends take only a few.
+                    for (s, cs) in [("L", Uns), ("#0", Uns), ("*", Inv), ("L-1", Inv), ("", Inv)] {
+                        let mut c = (*cr).max(cs);
+                        if eb && kind == K::Dow {
+                            c = Inv;
+                        }
+                        check(&format!("{range}/{s}"), c);
+                    }
+                    if three {
+                        check(
+                            &format!("{range}/2"),
+                            if eb && kind == K::Dow { Inv } else { *cr },
+                        );
+                        continue;
+                    }
+                    for (s, cs) in ops.iter().filter(|o| !all_digits(o.0)) {
+                        // Names and long names are valid operands but no steps.
+                        let is_step = *cs == Uns && special(s);
+                        let mut c = (*cr).max(if is_step { Uns } else { Inv });
+                        if eb && kind == K::Dow {
+                            c = Inv;
+                        }
+                        check(&format!("{range}/{s}"), c);
+                    }
+                    let pair = range.contains('-');
+                    let ends: Vec<&str> = range.split('-').collect();
+                    let named = ends.iter().any(|e| is_name(e));
+                    // Whether the ends run backwards, in a range that is
+                    // accepted without a step.
+                    let wraps = pair && ends == [hi, lo]
+                        || names.is_some_and(|[a, b, ..]| ends == [b, a])
+                        || (eb
+                            && kind == K::Month
+                            && [["09", "JAN"], ["DEC", "3"], ["DEC", "09"]]
+                                .iter()
+                                .any(|e| ends == *e));
+                    for n in [0, 1, max, max + 1, 99_999] {
+                        let mut c = *cr;
+                        if eb && kind == K::Dow {
+                            c = Inv;
+                        } else if *cr == Fine {
+                            let above = n > max;
+                            if eb && (n == 0 || above || wraps) {
+                                c = Uns;
+                            } else if !eb && !pair && above && !year {
+                                c = Inv;
+                            } else if !eb && (named || wraps || (n == 0 && (pair || year))) {
+                                c = Uns;
+                            }
+                        }
+                        check(&format!("{range}/{n}"), c);
+                        check(&format!("{range}/{n}/{n}"), Inv);
+                    }
+                }
+            }
+        }
+        assert_eq!(count, 467_277);
     }
 
     #[test]

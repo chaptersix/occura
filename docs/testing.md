@@ -35,6 +35,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
@@ -126,6 +127,13 @@ code tables with `docs/host.md` and read the engine's source to find an
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
 
+[The batch tests](../host/tests/batch.rs) compare each batch call with the
+single calls, row by row, for 400 generated batches of valid and invalid rows,
+kept and streamed. They repeat each batch in random ranges with small limits
+and compare the parts with the whole. Unit tests in
+[tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
+a chunk.
+
 ### Conformance cases
 
 [host/conformance.json](../host/conformance.json) holds one list of cases for
@@ -145,10 +153,9 @@ To add a case, derive the result by hand from the source, as
 [rule 2](formats.md#rules) says. Write the readable instants first and convert
 them. Never paste what an implementation printed, Occura included. If Occura
 disagrees, report it and change neither side to make the test pass. Do not use
-an input whose meaning is still open, such as the ones in
-[#29](https://github.com/chaptersix/occura/issues/29). The test checks that the
-readable instants equal the numbers, that each source exists, that every
-format, status code and named policy is covered, and that any change to an
+an input whose meaning is still open. The test checks that the readable
+instants equal the numbers, that each source exists, that every format, named
+policy and status code of a single call is covered, and that any change to an
 expected value is reported.
 
 A binding must read this file, not a copy, and run every case through its own
@@ -330,6 +337,19 @@ To isolate week numbering from weekday inheritance in dateutil, use
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
 
+## Collector comparison
+
+`mise run compare-collector` compares `Plan::collect_from` and the queries
+above it with the engine at commit 95ae3af. Use it for a refactoring that
+must not change results, errors, work or cursors. It copies both trees under
+`design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
+to each copy and links them into one [runner](../design/collector_diff/main.rs).
+If the signature of `collect_from` changes, edit the new probe only. A
+difference prints the schedule, both answers and a replay command. Set
+COLLECTOR_CASES and COLLECTOR_SEED for other cases, and OCCURA_NEW to the
+absolute path of another tree. The old engine is not an authority on
+recurrence: a bug that both sides share is not reported.
+
 ## Cron
 
 [cron_reference.rs](../design/cron_reference.rs) is an independent model of
@@ -353,6 +373,11 @@ emits invalid and unsupported tokens, and compare the parse class,
 `matches_local`, `next_local`, UTC `next`, `between` and `matches`, and zoned
 queries in a window around a real transition with the default and with
 random explicit policies. Work counts are not compared.
+
+For Quartz and EventBridge a second generator puts one odd item in an
+otherwise valid expression: up to three range ends and up to two steps, each
+a value, a special token, a near miss of one, `*` joined to other text, text
+around `#` or nothing. Only that item can then decide the class.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test cron
@@ -473,7 +498,7 @@ A documented limit has a test at it and one past it for every public method
 that can reach it. [limits.toml](../design/limits.toml) lists them and
 [limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
 document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
 `Type::method`, and either the tests `at` and `past` as `file::function`, a
 `waiver` with the reason, or `pending = true` for a test still being written.
 A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.

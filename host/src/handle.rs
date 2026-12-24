@@ -1,28 +1,21 @@
 use crate::{Detail, Format, NamedPolicy, Status, Stop};
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::ops::Range;
 use occura::recurrence::cron::{Cron, CronPlan};
 use occura::recurrence::{
-    self as engine, Error, IanaZone, Instant, Limits, LocalDateTime, Next, Plan, Policy, RRule,
-    Reason, Schedule, PRE_TRANSITION,
+    self as engine, Error, IanaZone, Instant, Limits, LocalDateTime, Next, Plan, RRule, Reason,
+    Schedule, PRE_TRANSITION,
 };
 
 #[derive(Debug)]
-enum Source {
-    Rule(Schedule),
-    Cron(Cron),
+enum Query {
+    Rule(Box<Plan>),
+    Cron(CronPlan),
 }
 
-/// An open schedule. It owns its text, zone and policy, and never changes.
-///
-/// Each query compiles a plan from them. The effort limit does not cover
-/// that cost, which the input limits bound.
+/// An open schedule. It owns its compiled plan and never changes.
 #[derive(Debug)]
-pub struct Handle {
-    source: Source,
-    zone: Option<IanaZone>,
-    policy: Option<Policy>,
-}
+pub struct Handle(Query);
 
 /// Occurrences of a window in ascending order, as Unix seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,18 +26,12 @@ pub struct Page {
     pub more: Option<i64>,
 }
 
-/// Evaluate `$body` with the plan of either kind of source.
+/// Evaluate `$body` with the plan of either kind.
 macro_rules! with_plan {
     ($handle:expr, $plan:ident => $body:expr) => {
-        match &$handle.source {
-            Source::Rule(schedule) => {
-                let $plan = $handle.rule_plan(schedule)?;
-                $body
-            }
-            Source::Cron(cron) => {
-                let $plan = $handle.cron_plan(cron)?;
-                $body
-            }
+        match &$handle.0 {
+            Query::Rule($plan) => $body,
+            Query::Cron($plan) => $body,
         }
     };
 }
@@ -70,21 +57,40 @@ pub fn open(
     zone: Option<&str>,
     policy: Option<NamedPolicy>,
 ) -> Result<Handle, Stop> {
+    open_in(format, text, start, zone, policy, IanaZone::load)
+}
+
+/// [`open`], with the zone from `load`.
+pub(crate) fn open_in<'z>(
+    format: Format,
+    text: &str,
+    start: Option<&str>,
+    zone: Option<&'z str>,
+    policy: Option<NamedPolicy>,
+    load: impl FnOnce(&'z str) -> Result<IanaZone, Error>,
+) -> Result<Handle, Stop> {
     if start.is_some() && format != Format::RruleValue {
         return Err(Stop::new(Status::Invalid, Detail::UnexpectedStart));
     }
-    let source = match format.dialect() {
-        Some(dialect) => Source::Cron(Cron::parse(dialect, text)?),
-        None if format == Format::RruleValue => Source::Rule(rule_value(text, start, zone)?),
-        None => Source::Rule(Schedule::parse(text)?),
+    let policy = policy.map(NamedPolicy::policy);
+    if let Some(dialect) = format.dialect() {
+        let cron = Cron::parse(dialect, text)?;
+        let plan = match zone.map(load).transpose()? {
+            Some(zone) => cron.compile_in(zone.as_zone(), policy),
+            None => cron.compile(),
+        };
+        return Ok(Handle(Query::Cron(plan?)));
+    }
+    let schedule = if format == Format::RruleValue {
+        rule_value(text, start, zone)?
+    } else {
+        Schedule::parse(text)?
     };
-    let handle = Handle {
-        source,
-        zone: zone.map(IanaZone::load).transpose()?,
-        policy: policy.map(NamedPolicy::policy),
+    let plan = match zone.map(load).transpose()? {
+        Some(zone) => schedule.compile_in(zone.as_zone(), policy.unwrap_or(PRE_TRANSITION)),
+        None => schedule.compile(),
     };
-    with_plan!(handle, plan => { let _ = plan; });
-    Ok(handle)
+    Ok(Handle(Query::Rule(Box::new(plan?))))
 }
 
 fn rule_value(text: &str, start: Option<&str>, zone: Option<&str>) -> Result<Schedule, Error> {
@@ -154,22 +160,6 @@ impl Handle {
         let last = Instant::from_unix(last)?;
         let limits = limits(max_items, effort);
         Ok(with_plan!(self, plan => plan.resume(window, last, limits)?).into())
-    }
-
-    fn rule_plan(&self, schedule: &Schedule) -> Result<Plan, Error> {
-        match &self.zone {
-            Some(zone) => {
-                schedule.compile_in(zone.as_zone(), self.policy.unwrap_or(PRE_TRANSITION))
-            }
-            None => schedule.compile(),
-        }
-    }
-
-    fn cron_plan(&self, cron: &Cron) -> Result<CronPlan, Error> {
-        match &self.zone {
-            Some(zone) => cron.compile_in(zone.as_zone(), self.policy),
-            None => cron.compile(),
-        }
     }
 }
 

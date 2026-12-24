@@ -20,10 +20,12 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod batch;
 mod format;
 mod handle;
 mod status;
 
+pub use batch::{After, Answers, Batch, Due, Earliest, Effort, Groups, Pairs, Rows, NO_ROW};
 pub use format::{versions, Format, NamedPolicy, Versions};
 pub use handle::{open, Handle, Page};
 pub use status::{Detail, Status, Stop};

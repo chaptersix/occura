@@ -1493,8 +1493,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani matches_offset
 The [native test](../tests/audit.rs) checks parsed schedules with the real
 calendar and sets at and one below the threshold for each second of
 minute zero. The two [Kani harnesses](../src/recurrence/query.rs) start with
-a supplied plan and check the production product, iterator, collector
-and membership query against the same formula for every first-minute
+a supplied plan and check the production product, its lookup by index, the
+collector and membership query against the same formula for every first-minute
 second and machine work budget. They use the day-zero date stub and
 bounded set model described below. For BYSETPOS=-1 the harness also
 replaces slice sorting with an identity operation after asserting the
@@ -2643,15 +2643,16 @@ cargo test --locked --lib positioned_iteration_at_capacity
 ```
 
 The [runner](../design/kani.rs) extracts the body of the range map from
-`Product::iter`. The [harness](../design/positioned_lookup.rs) checks the
-rank supplied to `at` at any valid iterator index, for product sizes up
-to 31,622,400 and up to 732 stored ranks. It assumes the probed stored
-rank is in bounds, observes that rank in place of decoding it and uses
-a slice for the vector. Empty selections have no valid index. A cover
-checks that this case is reachable. The native test exercises the real
-iterator and decoder at both maximum sizes. Source extraction, slice
-equivalence, the range and map contracts and the translation to Lean
-are trusted.
+`Product::iter`. The [harness](../design/positioned_lookup.rs) checks
+the rank supplied to `at` at any valid iterator index, for product sizes
+up to 31,622,400 and up to 732 stored ranks. It assumes the probed
+stored rank is in bounds, observes that rank in place of decoding it and
+uses a slice for the vector. The collector reads the same expression
+through `Product::label`, which a native test compares with the
+iterator. Empty selections have no valid index. A cover checks that this
+case is reachable. The native test exercises the real iterator and
+decoder at both maximum sizes. Source extraction, slice equivalence, the
+range and map contracts and the translation to Lean are trusted.
 
 `Positions.collection` proves the result of a manual transcription of
 `collect_positions` given the rank and standard library contracts.
@@ -3306,16 +3307,29 @@ PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
 No Lean theorem or Kani harness covers this skip yet. The evidence is
 differential testing. Treat the argument below as a proof obligation.
 
-The collector skips whole periods of a counted rule when
-[RRule::uniform](../src/recurrence/rule.rs) holds. The first period
-runs normally because DTSTART clips it. The candidate count is read
-from the second period. Every later period that ends at or before the
-lower bound less the largest offset holds that many candidates, all at
-or after DTSTART and all before the window. Each skipped period debits
-one unit plus one per additional candidate and spends one COUNT slot
-per candidate. The skip stops one slot short of COUNT so the ordinary
-guards handle exhaustion. Explicit exclusions do not affect COUNT and
-skipped labels precede the window, so explicit sets do not disable it.
+The [collector](../src/recurrence/query.rs) separates seeking from
+scanning. `Seek::choose` picks one seek for a rule. Each seek returns a
+period index, the COUNT used before it and the work owed for the periods
+it skips. Its contract is stated at the method. `Scan::visit` then
+searches one period at a time in a single loop, and `Scan::candidate`
+examines one label of it. Neither depends on the seek. `Candidates` says
+which labels a period can hold: one tick, a tick on the days of a
+weekday mask, or a calendar product. It is separate from the seek so
+that a model checker can fix it for a given rule. Rules in elapsed time
+step by instant and have a scan of their own, `Plan::step`.
+
+`Scan::seek_uniform` skips whole periods of a counted rule when
+[RRule::uniform](../src/recurrence/rule.rs) holds. The first period is
+visited before the seek because DTSTART clips it. That visit can also
+end the scan or fail. A cursor restart at the second period seeks too,
+and a later restart scans. The candidate count is read from the second
+period. Every later period that ends at or before the lower bound less
+the largest offset holds that many candidates, all at or after DTSTART
+and all before the window. Each skipped period debits one unit plus one
+per additional candidate and spends one COUNT slot per candidate. The
+skip stops one slot short of COUNT so the ordinary guards handle
+exhaustion. Explicit exclusions do not affect COUNT and skipped labels
+precede the window, so explicit sets do not disable it.
 
 The predicate rejects BYMONTH, BYYEARDAY and BYWEEKNO. It accepts
 WEEKLY without ordinals, DAILY without date selectors, MONTHLY with

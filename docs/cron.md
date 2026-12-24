@@ -184,7 +184,8 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
 * A range `a-b` with `a > b` wraps: it denotes `a`, `a+1`, … taken
   modulo 60, 60, 24, 31, 12 or 7 for the six fields, mapping 0 to the
   maximum in fields that start at 1, through `b`. A step on a wrapping
-  range is `Unsupported`. Year ranges must be ascending.
+  range is `Unsupported`. Year ranges must be ascending. A descending one is
+  `Invalid`, even when an end is outside 1970–2199.
 * Ranges must use two numbers or two names. Mixed endpoints are
   `Invalid`. A step on a name or named range is `Unsupported`. Both
   Quartz 2.3.2 and main silently ignore the step, reading `JAN/2` as
@@ -214,6 +215,28 @@ hour, day of month, month, day of week (1–7, 1 = Sunday), optional year.
 * An `L`, `nL`, `n#k`, `L-n`, `LW` or `nW` form is read as such only when
   it is the whole field. Otherwise the field is read as a list, so an
   invalid item beside such a form makes the field `Invalid`.
+* A *special token* is exactly `L`, `W`, `LW`, or `nL` or `nW` where `n` is
+  digits or a weekday name. Any other run of letters and digits that is not
+  a number, a name or a long name (four or more letters that start with a
+  name of the field) is `Invalid`, even if it contains `L` or `W`.
+* In an item that is not a whole-field special form, a missing value, range
+  end or step is `Invalid`, and so is a step that is not a number, a special
+  token or an operand that contains `#`. A long name or a range as a step is
+  therefore `Invalid`.
+* `*` is valid only as the whole range part of an item. Joined to other text
+  or used as a range end it is `Invalid`, unless it is in the same operand
+  as a `#`.
+* More than one `/` in an item is `Invalid`. A range with more than two ends
+  is `Invalid`, unless one of its ends is a special token or contains `#`,
+  when it is `Unsupported`.
+* Outside a whole-field `n#k`, an operand that contains `#` (the text between
+  `,`, `/` and `-`) is `Unsupported` and its text is not checked further, even
+  if it contains `?`. The other operands of the item are still checked.
+* A day-of-week field is read as `n#k` when `k` is digits and `n` is one run
+  of letters and digits other than a special token. `n` is then classified
+  as it would be alone in a list, and `k` outside 1–5 is `Invalid`.
+* The step limit applies only after `*` or a valid number or name. Beside an
+  `Unsupported` operand a numeric step is not checked.
 * Year values outside 1970–2199 are `Unsupported`: Quartz accepts them but
   stops evaluating at a year that depends on when the class was loaded.
   Year steps accept any `n ≥ 1`; year `n = 0` is `Unsupported`.
@@ -240,7 +263,8 @@ fields. Six fields: minute, hour, day of month, month, day of week (1–7,
 * Items as Quartz, including `a/n`. Mixed range endpoints and steps on
   names are permitted here, except that day of week does not
   accept steps. A step of 0, or above the field maximum, is
-  `Unsupported`: the guide does not define it.
+  `Unsupported`: the guide does not define it. Any step in the day-of-week
+  field is `Invalid`, whatever its value or the item beside it.
 * Day of month and day of week must not both be values or `*`
   (`Invalid`). Both `?` is `Unsupported`.
 * Day of month: `L` and `nW` (`1 ≤ n ≤ 28`) as in Quartz, as the only

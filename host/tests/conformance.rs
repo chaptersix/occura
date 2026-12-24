@@ -279,7 +279,9 @@ fn coverage() {
             .any(|c| c.open.format == format.name() && c.expect.value.is_some());
         assert!(answered, "no case with a value for {}", format.name());
     }
-    for status in Status::ALL {
+    // Only a batch leaves a row unattempted, and every case is a single call.
+    let single = Status::ALL.iter().filter(|s| **s != Status::NotAttempted);
+    for status in single {
         let found = cases.iter().any(|c| c.expect.status == status.code());
         assert!(found, "no case for status {status:?}");
     }
