@@ -11,8 +11,11 @@ looked at again.
 | Implementation | Its recurrence rules and zones | Zone data |
 |---|---|---|
 | libical 4.0.5, `icalcomponent_foreach_recurrence` | its own, both in C | tzdata 2026c, built in |
-| ical4j 4.5.2, `calculateRecurrenceSet` | its own rules, zones by `java.time` | 2026e, from Temurin 21.0.13 |
+| ical4j 4.5.2, `calculateRecurrenceSet` | its own, zones from VTIMEZONE definitions | 2026e, bundled. The JDK's data is not used |
 | recurring-ical-events 3.10.3, `between` | python-dateutil 2.9.0.post0, zones by `zoneinfo` | tzdata 2026.6, the Python package |
+
+The compared cases lie between 2011 and 2024. No answer differs because of the
+zone data.
 
 No two of them share a recurrence or time zone library. Occura and its model are
 not used by any of the programs here.

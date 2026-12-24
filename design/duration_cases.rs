@@ -735,7 +735,7 @@ pub const DIFFERENCES: &[(&str, &[&str])] = &[
         "zero 090000 to 100000: ",
         "zero 090000 to 090000: 20240102T090000Z-20240102T090000Z",
     ]),
-    ("ical4j 4.5.2, Java 21, tzdb 2026e", &[
+    ("ical4j 4.5.2, tzdb 2026e bundled", &[
         "apia-days: D20111229-D20111230 D20111230-D20111231 D20111231-D20120101",
         "mixed-across-march: 20240309T170000Z-20240310T190000Z",
         "mixed-across-november: 20241102T160000Z-20241103T180000Z",

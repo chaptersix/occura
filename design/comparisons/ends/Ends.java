@@ -1,11 +1,11 @@
 // Occurrences that overlap a window, from ical4j. See ends.py for the format.
+// The argument is the first line of output.
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.Temporal;
-import java.time.zone.ZoneRulesProvider;
 import java.util.ArrayList;
 import java.util.List;
 import net.fortuna.ical4j.data.CalendarBuilder;
@@ -23,9 +23,7 @@ class Ends {
     }
 
     public static void main(String[] arguments) throws Exception {
-        String rules = ZoneRulesProvider.getVersions("America/New_York").lastKey();
-        System.out.println("ical4j " + arguments[0] + ", Java " + Runtime.version().feature()
-                + ", tzdb " + rules);
+        System.out.println(arguments[0]);
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
         for (String line; (line = input.readLine()) != null;) {
             String[] parts = line.split("\\|");

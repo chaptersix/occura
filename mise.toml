@@ -249,7 +249,7 @@ env = { UV_PYTHON = "3.13", UV_NO_PROJECT = "1" }
 run = [
   "OCCURA_ENDS='uv|run|--with|recurring-ical-events==3.10.3|--with|icalendar==7.3.3|--with|python-dateutil==2.9.0.post0|--with|tzdata==2026.6|--|python|comparisons/ends/ends.py' {{ vars.compare_ends }}",
   "mvn -q -B -f design/comparisons/ends/pom.xml dependency:copy-dependencies -DoutputDirectory={{ config_root }}/design/target/ends/ical4j",
-  "OCCURA_ENDS='java|-cp|target/ends/ical4j/*|comparisons/ends/Ends.java|4.5.2' {{ vars.compare_ends }}",
+  "OCCURA_ENDS='java|-cp|target/ends/ical4j/*|comparisons/ends/Ends.java|ical4j 4.5.2, tzdb 2026e bundled' {{ vars.compare_ends }}",
   "cmake -G Ninja -S $(mise where http:libical) -B design/target/ends/build -DCMAKE_INSTALL_PREFIX={{ config_root }}/design/target/ends/libical -DCMAKE_BUILD_TYPE=Release -DLIBICAL_STATIC=ON -DLIBICAL_ENABLE_BUILTIN_TZDATA=ON -DLIBICAL_GLIB=OFF -DLIBICAL_GOBJECT_INTROSPECTION=OFF -DLIBICAL_JAVA_BINDINGS=OFF -DLIBICAL_CXX_BINDINGS=OFF -DLIBICAL_BUILD_DOCS=OFF -DLIBICAL_BUILD_EXAMPLES=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ICU=ON -DCMAKE_DISABLE_FIND_PACKAGE_BerkeleyDB=ON",
   "ninja -C design/target/ends/build install",
   "cc -O1 -Wall -I design/target/ends/libical/include design/comparisons/ends/ends.c design/target/ends/libical/lib/libical.a -lpthread -lm -o design/target/ends/ends",
