@@ -1,0 +1,9 @@
+{
+  "extends": "../js/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2022", "esnext.disposable", "dom", "dom.iterable"],
+    "rootDir": "..",
+    "outDir": "../target/demo"
+  },
+  "files": ["page.ts"]
+}

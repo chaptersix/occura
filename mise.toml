@@ -27,7 +27,7 @@ cargo.binstall = false
 
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
-run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "host" }, { task = "wasm" }, { task = "package" }]
+run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "host" }, { task = "wasm" }, { task = "wasm-demo" }, { task = "package" }]
 
 [tasks.fmt]
 description = "Check formatting"
@@ -94,6 +94,18 @@ run = [
   "cargo test --manifest-path bindings/wasm/Cargo.toml --locked",
   { task = "wasm-build" },
   "node --test bindings/wasm/js/test.mjs",
+]
+
+# target/demo is the whole site. Any static file server can serve it.
+[tasks.wasm-demo]
+description = "Build the demo page in bindings/wasm/target/demo and check its examples"
+tools = { node = "24.22.3", "npm:typescript" = "7.1.2" }
+run = [
+  { task = "wasm-build" },
+  "rm -rf bindings/wasm/target/demo",
+  "tsc --project bindings/wasm/demo",
+  "cp bindings/wasm/demo/index.html bindings/wasm/demo/style.css bindings/wasm/target/wasm32-unknown-unknown/release/occura_wasm.wasm bindings/wasm/target/demo",
+  "node --test bindings/wasm/demo/test.mjs",
 ]
 
 [tasks.wasm-bench]
