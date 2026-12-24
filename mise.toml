@@ -21,6 +21,8 @@ maturin = "1.17.0"
 numpy = "2.3.5"
 mypy = "2.5.0"
 compare_ends = "cargo test --locked --manifest-path design/Cargo.toml --test durations compare_implementations -- --ignored --nocapture"
+# Cases of each property in the sweeps.
+sweep_cases = "{{ get_env(name='PROPTEST_CASES', default='2000') }}"
 
 [settings]
 # Build cargo tools from crates.io with their lock file, not from a binary.
@@ -28,7 +30,21 @@ cargo.binstall = false
 
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
-run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "design" }, { task = "host" }, { task = "wasm" }, { task = "wasm-demo" }, { task = "package" }]
+run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }]
+
+# The groups below exist because CI runs each in a job of its own. A test in
+# design/formats.rs checks that the workflows run everything `verify` does.
+[tasks.crate]
+description = "Formatting, lints, the crate's tests and packaging"
+run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "package" }]
+
+[tasks.bindings]
+description = "The host API, the WebAssembly module and the demo page"
+run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
+
+[tasks.short]
+description = "Checks too short for a CI job each"
+run = [{ task = "bindings" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }]
 
 [tasks.fmt]
 description = "Check formatting"
@@ -131,18 +147,50 @@ run = "cargo package --locked"
 
 [tasks.sweeps]
 description = "Ignored long tests, optimized with overflow checks and debug assertions"
-env = { PROPTEST_CASES = "{{ get_env(name='PROPTEST_CASES', default='2000') }}", OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin" }
+run = [{ task = "sweep-fixed" }, { task = "sweep-temporal" }, { task = "sweep-temporal-heavy" }]
+
+[tasks.sweep-fixed]
+description = "The sweeps of the crate, cron, the zone data and the audit"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin" }
 run = [
   "cargo test --locked --profile sweep --lib all_signed_week_numbers -- --ignored",
   "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
   "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
-  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test zone_data -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --features tz-fat --test zone_data -- --include-ignored",
   # fixed_size_utc_sample checks fresh random rows. The file stays for replay.
   "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit -- --include-ignored",
+]
+
+# These two split one target by a name and its opposite, so that every test,
+# also a new one, is in exactly one of them. design/formats.rs checks that.
+[tasks.sweep-temporal]
+description = "The Temporal sweep without the wide windows"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
+run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored --skip props::heavy::"
+
+[tasks.sweep-temporal-heavy]
+description = "The Temporal sweep over wide windows"
+env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
+run = "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored props::heavy::"
+
+# The sweeps draw the same cases every time. CI runs this once a day.
+[tasks.fresh-properties]
+description = "Every property of the design crate from a new seed: PROPTEST_RNG_SEED=N mise run fresh-properties repeats a run"
+env = { OCCURA_SAMPLE = "{{ config_root }}/design/target/utc-sample.bin", PROPTEST_CASES = "{{ vars.sweep_cases }}", PROPTEST_RNG_SEED = "{{ get_env(name='PROPTEST_RNG_SEED', default=exec(command='od -An -N4 -tu4 /dev/urandom')) | trim }}" }
+run = [
+  "echo \"PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED PROPTEST_CASES=$PROPTEST_CASES\"",
+  "mkdir -p design/target && head -c 120000 /dev/urandom > \"$OCCURA_SAMPLE\"",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test audit fixed_size_utc_sample -- --ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test properties",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test reference",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cursor",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test stored_index",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test durations",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
 ]
 
 [tasks.bench]

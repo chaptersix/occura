@@ -1,10 +1,71 @@
-name: Rust
-on: [push, pull_request]
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# A new commit replaces the run of the last one, except on main. The group of
+# each run there is its own, because a shared one also drops a waiting run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
-  check:
+  # A commit pushed to an open pull request also starts a run that tests its
+  # merge with main. The run for the push then stops here. GitHub starts no
+  # such run for a conflict. If the lookup finds nothing or gets an error,
+  # everything runs.
+  # A run for a pull request never depends on this lookup.
+  covered:
+    name: covered by pull request
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - id: find
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
+        run: |
+          pulls="repos/$GITHUB_REPOSITORY/pulls"
+          number=$(gh api -X GET "$pulls" -f state=open -f head="$HEAD" --jq '.[0].number // empty') || exit 0
+          [ -n "$number" ] || exit 0
+          # The new commit and whether it can be merged take a moment to show.
+          for _ in 1 2 3 4 5 6; do
+            now=$(gh api "$pulls/$number" --jq '[.state, .head.repo.full_name, .head.sha, .mergeable] | map(tostring) | join(" ")') || exit 0
+            case "$now" in
+              "open $GITHUB_REPOSITORY $GITHUB_SHA true")
+                echo found=true >> "$GITHUB_OUTPUT"
+                echo "No tests ran here. The run of [pull request $number]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number) tests this commit merged with its base." >> "$GITHUB_STEP_SUMMARY"
+                exit 0 ;;
+              "open $GITHUB_REPOSITORY $GITHUB_SHA false") exit 0 ;;
+            esac
+            sleep 5
+          done
+  linux:
+    name: ${{ matrix.task }}
+    needs: covered
+    if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Slowest first. A test in design/formats.rs checks that these are all
+        # of `mise run verify`.
+        include:
+          - task: fuzz
+          - task: sweep-fixed
+          - task: sweep-temporal-heavy
+          - task: proofs
+          - task: sweep-temporal
+          - task: crate
+          - task: design
+          - task: short
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -13,33 +74,20 @@ jobs:
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
           cache: false
-      - run: mise run check
-      - run: mise run sweeps
-      - run: mise run bench
-  msrv:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run ${{ matrix.task }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
         with:
-          version: 2026.12.15
-          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
-          install: false # each task installs what it needs
-          cache: false
-      - run: mise run msrv
-  no-std:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.15
-          sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
-          install: false # each task installs what it needs
-          cache: false
-      - run: mise run no-std
+          name: ${{ matrix.task }}-failures
+          # Fuzz inputs, and the random rows of `mise run sweep-fixed`.
+          path: |
+            fuzz/artifacts/
+            design/target/utc-sample.bin
+          if-no-files-found: ignore
   python:
     name: python (${{ matrix.os }})
+    needs: covered
+    if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -61,3 +109,17 @@ jobs:
           install: false # each task installs what it needs
           cache: false
       - run: mise run python
+  # The one result to require. It fails unless every job above succeeded, so
+  # also if one was skipped or cancelled. Only a run for a pull request may
+  # call it `ci`: a run for a push that stops early skips this job, and GitHub
+  # can take a skipped check for a passed one.
+  ci:
+    name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}
+    if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')
+    needs: [covered, linux, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$NEEDS" | jq --exit-status 'length > 0 and all(.[]; .result == "success")'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
