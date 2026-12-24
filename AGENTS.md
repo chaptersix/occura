@@ -1,14 +1,15 @@
 # Occura development
 
 Use Rust for implementation, prototypes, tests and tooling. Use Lean only
-for formal proofs and the definitions they require. Other languages are
+for formal proofs and the definitions they require, except as listed under
+[Verus](#verus). Other languages are
 permitted for comparisons against external implementations. Keep those
 comparisons separate from the engine.
 
 Run `mise run check` before every commit and `mise run verify` for
 everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
 external tool. Add new tools and CI commands there. See
-[verification](docs/verification.md) for the Lean checks.
+[verification](docs/verification.md) for the Lean and Verus checks.
 
 Keep commits on the GitHub noreply identity. Do not publish a crate release
 without explicit authorization for that release.
@@ -18,6 +19,18 @@ current implementation. Check the expected result against the relevant profile.
 Keep the smallest counterexample as a regression. Extend the independent
 model for new semantics before updating the evaluator. See docs/testing.md
 for shrink, replay, differential and fuzz commands.
+
+## Verus
+
+Lean stays the tool for models and mathematics. Use Verus only to prove the
+production functions listed here:
+
+* `Lattice::successor`, with its helpers `tick`, `index`, `least`, `earlier`,
+  `consumes_every_label`, `first_index` and `jan`.
+
+Adding a function needs the user's agreement. Keep `--no-cheating` on. Do not
+weaken a contract to make a proof pass. Keep the ordinary tests. See
+[the Verus checks](docs/verification.md#verus-proof-of-the-one-change-successor).
 
 ## Limits
 

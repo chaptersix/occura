@@ -39,6 +39,7 @@ jobs:
           cache: false
       - run: mise run no-std
   python:
+    name: python (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:

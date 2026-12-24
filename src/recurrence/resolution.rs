@@ -1,5 +1,9 @@
 //! Independent policy experiment for an isolated transition. All quantities
 //! are whole seconds. No parsing, clock, host zone or IANA dependency.
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gap {
     Skip,
@@ -8,6 +12,7 @@ pub enum Gap {
     Transition,
     Error,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Overlap {
     Earlier,
@@ -17,6 +22,7 @@ pub enum Overlap {
     Error,
 }
 /// How a SECONDLY, MINUTELY or HOURLY rule steps in a zone.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SubDaily {
     /// Step through local clock labels, then resolve each label.
@@ -28,6 +34,7 @@ pub enum SubDaily {
 }
 /// How local times resolve to instants. `sub_daily` only affects RRULEs
 /// evaluated in a zone. Previews and cron plans ignore it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub gap: Gap,

@@ -1,8 +1,16 @@
 use super::{Error, Reason};
 use crate::{days_in_month, is_valid_date};
 use core::{fmt, str::FromStr};
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const DAY: i64 = 86400;
+// Spec division is floor division, so this holds in every i32 year.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == 365 * (y - 1) + (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400,
+))]
 pub(super) const fn jan(y: i32) -> i64 {
     let n = y as i64 - 1;
     // For y <= 0 and positive d, trunc(y / d) - 1 = floor((y - 1) / d).
@@ -11,6 +19,7 @@ pub(super) const fn jan(y: i32) -> i64 {
     let adjust = if y > 0 { 0 } else { 1 };
     365 * n + k / 4 - k / 100 + k / 400 - adjust
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures END == 315537897600))]
 pub(super) const END: i64 = jan(10000) * DAY;
 const EPOCH: i64 = jan(1970) * DAY;
 

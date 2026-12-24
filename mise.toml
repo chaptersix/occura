@@ -40,6 +40,8 @@ run = [
 
 [tasks.clippy]
 description = "Lint with warnings as errors"
+# The package's crate needs no interpreter to be checked, and an old one fails.
+env = { PYO3_NO_PYTHON = "1", PYO3_BUILD_EXTENSION_MODULE = "1" }
 run = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
@@ -117,6 +119,27 @@ checksum = "sha256:797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd
 [tasks.proofs.tools."http:elan".platforms.macos-arm64]
 url = "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-aarch64-apple-darwin.tar.gz"
 checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6"
+
+# Each Verus release needs one exact Rust toolchain, so change both together.
+# Without the iana feature the run needs no dependencies. The macOS build
+# is pinned but has not been run. See docs/verification.md.
+[tasks.verus]
+description = "Verify the one-change successor with Verus"
+run = "verus src/lib.rs --crate-type lib --crate-name occura --edition 2021 --cfg 'feature=\"recurrence\"' --no-cheating"
+
+[tasks.verus.tools]
+rust = { version = "1.100.1", profile = "minimal" }
+
+[tasks.verus.tools."http:verus"]
+version = "0.2026.12.20.7c69201"
+
+[tasks.verus.tools."http:verus".platforms.linux-x64]
+url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip"
+checksum = "sha256:eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365"
+
+[tasks.verus.tools."http:verus".platforms.macos-arm64]
+url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-arm64-macos.zip"
+checksum = "sha256:2b4d17369c8e8e19d20455cda8ac057685c0f0735483ea964f99f4c7ba56627c"
 
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
@@ -232,4 +255,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
