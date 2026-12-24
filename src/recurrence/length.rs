@@ -261,7 +261,8 @@ pub(super) struct Ends<'a> {
 
 impl Ends<'_> {
     /// The end of the occurrence at `start`, or `None` if `matches` finds none
-    /// there. `matches` gets the budget less the unit that the end costs.
+    /// there. `matches` gets the budget less the unit that the end costs. It
+    /// finds no start without a unit of its own, so that unit was there.
     pub(super) fn query(
         self,
         span: Option<Span>,
@@ -271,9 +272,6 @@ impl Ends<'_> {
     ) -> Result<Option<Instant>, Error> {
         if !matches(work.saturating_sub(1))? {
             return Ok(None);
-        }
-        if work == 0 {
-            return Err(Error::BudgetExceeded);
         }
         effort::spend();
         let span = span.unwrap_or(Span::default_for(self.date));
@@ -297,7 +295,8 @@ impl Ends<'_> {
     ///
     /// Offsets are within a day of UTC, so the label is less than a day from
     /// `start`. At most two midnights are that near, and one of them resolves
-    /// to `start`. A label that the policy rejects does not.
+    /// to `start`. A label that the policy rejects does not, and the midnight
+    /// after year 9999 is of no date.
     fn midnight(self, start: i64) -> i64 {
         let later = (start + DAY - 1) / DAY * DAY;
         let found = later < END
@@ -372,11 +371,7 @@ mod tests {
                     let (got, effort) = measure(|| plan.end_of(t, work));
                     assert!(effort <= work, "{effort} units for work={work}");
                     let start = plan.matches(t, work.saturating_sub(1));
-                    let expected = match start {
-                        Ok(true) if work == 0 => Err(Error::BudgetExceeded),
-                        start => start.map(|_| full),
-                    };
-                    assert_eq!(got, expected, "work={work}");
+                    assert_eq!(got, start.map(|_| full), "work={work}");
                 }
             }
         }
@@ -411,5 +406,49 @@ mod tests {
             }
         }
         assert_eq!(answered, [true; 2]);
+    }
+
+    /// `Ends::query` relies on this: no plan finds a start for nothing.
+    #[test]
+    fn no_start_is_found_without_work() {
+        let start = Instant::utc(2024, 3, 8, 9, 0, 0).unwrap();
+        let none = Err(Error::BudgetExceeded);
+        let zone = Zone::new("Z", "v", 0, &[]).unwrap();
+        for (dates, policy) in [
+            ("DTSTART;TZID=Z:20240308T090000", PRE_TRANSITION),
+            (
+                "DTSTART;TZID=Z:20240307T000000\nRDATE;TZID=Z:20240308T090000",
+                PRE_TRANSITION,
+            ),
+            (
+                "DTSTART;TZID=Z:20240308T090000\nRRULE:FREQ=DAILY",
+                PRE_TRANSITION,
+            ),
+            (
+                "DTSTART;TZID=Z:20240308T090000\nRRULE:FREQ=HOURLY",
+                PRE_TRANSITION.elapsed(),
+            ),
+        ] {
+            let schedule = Schedule::parse(dates).unwrap();
+            let plan = schedule.compile_in(zone.clone(), policy).unwrap();
+            assert_eq!(plan.end_of(start, 9), Ok(Some(start)), "{dates}");
+            assert_eq!(plan.matches(start, 0), Err(Error::BudgetExceeded));
+            assert_eq!(plan.end_of(start, 0), none, "{dates}");
+        }
+        let cron = cron::Cron::parse(cron::Dialect::Posix2017, "0 9 * * *").unwrap();
+        let cron = cron.compile().unwrap();
+        assert_eq!(cron.end_of(start, 9), Ok(Some(start)));
+        assert_eq!(cron.matches(start, 0), Err(Error::BudgetExceeded));
+        assert_eq!(cron.end_of(start, 0), none);
+        let every = temporal::Interval::new(86_400, 32_400).unwrap();
+        for spec in [
+            temporal::Spec::new().interval(every),
+            temporal::Spec::new().cron_string(temporal::CronString::parse("0 9 * * *").unwrap()),
+        ] {
+            let spec = spec.unwrap().compile().unwrap();
+            assert_eq!(spec.end_of(start, 9), Ok(Some(start)));
+            assert_eq!(spec.matches(start, 0), Err(Error::BudgetExceeded));
+            assert_eq!(spec.end_of(start, 0), none);
+        }
     }
 }
