@@ -69,9 +69,9 @@ intervals, cron strings, exclusions and bounds) are evaluated as described in
 [Temporal schedule specs](docs/temporal.md). See
 [the architecture](docs/architecture.md) for what the formats share.
 Bindings to other languages share [the host API](docs/host.md), an
-unpublished crate with one entry point and flat status codes. The
-[Python package](bindings/python/README.md) is built on it and is unpublished
-as well.
+unpublished crate with one entry point and flat status codes. Two of them are
+[a WebAssembly module](docs/wasm.md) with a TypeScript wrapper and
+[a Python package](bindings/python/README.md), which is unpublished as well.
 See [performance measurements](docs/performance.md) for query latency,
 allocation checks and the million-schedule workload.
 

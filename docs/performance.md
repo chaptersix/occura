@@ -633,3 +633,36 @@ A loop that opens and asks each row alone, on one thread:
 
 A batch of `cron` takes 3.4 µs per row on one thread and 0.8 µs on four. It
 loads the zone once for a block and makes no object for a row.
+
+## WebAssembly in Node
+
+`mise run wasm-bench` times the [module](wasm.md) through its TypeScript
+wrapper on Linux x86-64, Intel Xeon at 2.10 GHz, a shared VM with four CPUs
+and nothing else of ours running, Node 24.22.3 and rustc 1.100.1, on one
+thread. Each row of the [driver](../bindings/wasm/js/bench.mjs) is the median
+of 21 samples of at least 20 ms, after a warmup, with the range of the
+samples. Times include the wrapper's checks and, for pages and batches, the
+copies into and out of the module.
+
+| One schedule | `next` | `matches` | `between`, 8 items | Open and close |
+|---|---:|---:|---:|---:|
+| UTC daily RRULE | 134 ns (133–172) | 97 ns (96–105) | 613 ns (607–691) | 1.5 µs |
+| New York daily RRULE | 270 ns (253–278) | 335 ns (328–344) | 1.7 µs | 9.9 µs |
+| New York weekday cron | 490 ns (485–540) | 343 ns (342–344) | 4.1 µs | 8.5 µs |
+
+A batch of 10,000 different rows, a third of each shape, takes per row:
+
+| Call | Per row | Whole call |
+|---|---:|---:|
+| `next`, plans kept | 379 ns (345–396) | 3.8 ms |
+| `next`, opened again by each call | 1,489 ns (1,474–1,503) | 14.9 ms |
+| `due` in one day, plans kept | 417 ns (407–440) | 4.2 ms |
+| Open and close | 1,642 ns (1,576–1,875) | 16.4 ms |
+| `next` of 10,000 open schedules in a loop | 1,092 ns (1,065–1,203) | 10.9 ms |
+
+The times are of a build before the last changes to the binding. The kept batch
+`next` of both builds, run in turn, was equal within 1%.
+
+The module has 606,938 bytes, or 212,139 after Node's `gzipSync` at level 9.
+In an earlier build, an `opt-level` of `s` saved 5% of the latter and made
+these calls 1.2 to 2.3 times as slow.

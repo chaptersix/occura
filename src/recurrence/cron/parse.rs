@@ -532,8 +532,11 @@ fn quartz_operand(
         if (f.min..=f.max).contains(&v) {
             return Ok(Operand::Number(v));
         }
-        if f.kind != Kind::Year || flavor == Flavor::EventBridge {
+        if f.kind != Kind::Year {
             return invalid(Reason::CronValueRange);
+        }
+        if flavor == Flavor::EventBridge {
+            return invalid(Reason::CronYearRange);
         }
         Reason::CronYearRange
     } else if let Some(i) = name_index(f.names, t) {
