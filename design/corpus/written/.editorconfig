@@ -1,0 +1,8 @@
+# The files are octets. Some have no last line end, bare LF or invalid UTF-8.
+root = true
+
+[*.ics]
+charset = unset
+end_of_line = unset
+insert_final_newline = false
+trim_trailing_whitespace = false
