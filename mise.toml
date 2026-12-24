@@ -62,6 +62,10 @@ run = "cargo test --manifest-path host/Cargo.toml --locked"
 
 [tasks.wasm-build]
 description = "Build the WebAssembly module and its TypeScript wrapper"
+# Panic messages name source files. Without the paths of the checkout and of
+# Cargo, the module and its size are the same in every directory. U+001F
+# separates the flags.
+env = { CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix={{ config_root }}/=\u001f--remap-path-prefix={{ get_env(name='CARGO_HOME', default=env.HOME ~ '/.cargo') }}/=" }
 tools = { node = "24.22.3", "npm:typescript" = "7.1.2" }
 run = [
   "rustup target add wasm32-unknown-unknown",

@@ -185,6 +185,16 @@ UTC plan takes 499 bytes, and the original schedule can be dropped. Keeping
 both takes 862 bytes. Compiling that fixture makes two allocations. The
 512-byte gate now measures the compiled plan alone.
 
+Later still, `RecurrenceSet` came to own its members. The allocation check
+measures the same Plan at 448 bytes and 51 of text. A set of a daily rule
+minus a Kubernetes cron plan (`set_build`) takes 48 bytes inline and 803 on
+the heap: 499 for the rule, 176 for the cron plan and 128 for the two member
+lists, which start with room for four members each. Building it from clones
+of the plans makes six allocations. `next` on it still allocates nothing.
+Its median was 228 to 256 ns in four runs, against 229 to 259 ns in four runs
+when the set borrowed its members, on a shared Intel Xeon VM at 2.10 GHz.
+That is no measurable difference.
+
 ## Cost and regression checks
 
 * For a fragment of B bytes, parsing uses O(B) space and at most
@@ -590,6 +600,9 @@ A batch of 10,000 different rows, a third of each shape, takes per row:
 | Open and close | 1,642 ns (1,576–1,875) | 16.4 ms |
 | `next` of 10,000 open schedules in a loop | 1,092 ns (1,065–1,203) | 10.9 ms |
 
-The module has 605,792 bytes, or 211,547 after Node's `gzipSync` at level 9.
+The times are of a build before the last changes to the binding. The kept batch
+`next` of both builds, run in turn, was equal within 1%.
+
+The module has 606,938 bytes, or 212,139 after Node's `gzipSync` at level 9.
 In an earlier build, an `opt-level` of `s` saved 5% of the latter and made
 these calls 1.2 to 2.3 times as slow.

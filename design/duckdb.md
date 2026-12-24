@@ -33,8 +33,8 @@ All take `zone`, `dtstart`, `policy` and `effort` by name. The two scalars call
 the [batch API](../docs/host.md#batches) once per DuckDB vector of 2,048 rows,
 or once per run of rows with an equal window and effort. The table function
 uses a handle, as it has one schedule. Every
-[conformance case](../host/conformance.json) gives the expected status, reason
-and instants [through SQL](../spikes/duckdb/sql/conformance.sql), 143 of 143.
+[single-call conformance case](../host/conformance.json) gives the expected status, reason
+and instants [through SQL](../spikes/duckdb/sql/conformance.sql), 145 of 145.
 SQL has no `matches` or `resume`: the script asks `occura_due` for a window of
 one second and for the window after the cursor.
 

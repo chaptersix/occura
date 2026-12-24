@@ -6,13 +6,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+#[path = "conformance/batch.rs"]
+mod batch;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     version: u32,
     /// The IANA release that the expected instants were derived for.
     tzdb: String,
+    /// Single calls.
     cases: Vec<Case>,
+    /// Calls over many rows.
+    batches: Vec<batch::Case>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -227,6 +233,19 @@ fn every_changed_expectation_is_reported() {
     }
 }
 
+/// The numbers of readable instants, in the same arrangement.
+fn number(value: &Value) -> Value {
+    match value {
+        Value::String(text) => json!(text.parse::<Instant>().unwrap().unix_seconds()),
+        Value::Array(items) => items.iter().map(number).collect(),
+        Value::Object(members) => {
+            let members = members.iter().map(|(k, v)| (k.clone(), number(v)));
+            Value::Object(members.collect())
+        }
+        other => other.clone(),
+    }
+}
+
 /// The readable instants are the numbers, all of them and nothing else.
 #[test]
 fn readable_instants_equal_the_numbers() {
@@ -250,13 +269,6 @@ fn readable_instants_equal_the_numbers() {
             }
             _ => {}
         }
-        fn number(value: &Value) -> Value {
-            match value {
-                Value::String(text) => json!(text.parse::<Instant>().unwrap().unix_seconds()),
-                Value::Array(items) => items.iter().map(number).collect(),
-                other => other.clone(),
-            }
-        }
         let got: Map<_, _> = case
             .utc
             .iter()
@@ -279,7 +291,7 @@ fn coverage() {
             .any(|c| c.open.format == format.name() && c.expect.value.is_some());
         assert!(answered, "no case with a value for {}", format.name());
     }
-    // Only a batch leaves a row unattempted, and every case is a single call.
+    // Only a batch leaves a row unattempted. See batch_coverage.
     let single = Status::ALL.iter().filter(|s| **s != Status::NotAttempted);
     for status in single {
         let found = cases.iter().any(|c| c.expect.status == status.code());
@@ -312,9 +324,12 @@ fn coverage() {
 #[test]
 fn sources_exist() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-    for case in load().cases {
-        assert!(!case.why.is_empty(), "{}", case.name);
-        let (path, anchor) = case.source.split_once('#').expect(&case.name);
+    let file = load();
+    let single = file.cases.into_iter().map(|c| (c.name, c.source, c.why));
+    let batches = file.batches.into_iter().map(|c| (c.name, c.source, c.why));
+    for (name, source, why) in single.chain(batches) {
+        assert!(!why.is_empty(), "{name}");
+        let (path, anchor) = source.split_once('#').expect(&name);
         let text = std::fs::read_to_string(format!("{root}/{path}")).expect(path);
         let found = text.lines().filter(|l| l.starts_with('#')).any(|line| {
             let title = line.trim_start_matches('#').trim().to_lowercase();
@@ -324,6 +339,6 @@ fn sources_exist() {
             kept.map(|c| if c == ' ' { '-' } else { c })
                 .eq(anchor.chars())
         });
-        assert!(found, "{}: no heading for {}", case.name, case.source);
+        assert!(found, "{name}: no heading for {source}");
     }
 }

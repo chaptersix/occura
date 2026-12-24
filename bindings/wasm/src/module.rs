@@ -88,10 +88,6 @@ impl Span {
     fn range(self) -> Range<usize> {
         self.start as usize..self.end as usize
     }
-    /// 0 if the range is reversed, which the host API refuses.
-    fn len(self) -> usize {
-        self.end.saturating_sub(self.start) as usize
-    }
     fn effort(self) -> Effort {
         Effort {
             row: self.row_effort,
@@ -423,6 +419,21 @@ impl Module {
         })
     }
 
+    /// The number of rows of a range within the batch. Checked before any
+    /// column is copied, since that takes memory in proportion to the range.
+    fn rows_in(&self, handle: u64, span: Span) -> Result<usize, Problem> {
+        let rows = match self.objects.get(&handle) {
+            Some(Object::Batch(batch)) => batch.len(),
+            Some(Object::Rows(rows)) => rows.0.len(),
+            _ => return Err(Problem::Own(Own::ClosedHandle)),
+        };
+        let range = span.range();
+        if range.start > range.end || range.end > rows {
+            return Err(SHAPE);
+        }
+        Ok(range.len())
+    }
+
     fn cursors(&self, cursors: Cursors, n: usize) -> Result<Option<Vec<i64>>, Problem> {
         if cursors.each == 0 {
             return Ok(None);
@@ -465,7 +476,7 @@ impl Module {
         columns: Columns,
         out: usize,
     ) -> u32 {
-        self.answers(span, cursors, columns, out, |m, after, answers| {
+        self.answers(handle, span, cursors, columns, out, |m, after, answers| {
             with_batch!(m, handle, batch => {
                 let row = batch.next(span.range(), after, span.effort(), answers)?;
                 Ok(Record::resume(0, row))
@@ -477,6 +488,7 @@ impl Module {
     /// anything beside the answers.
     fn answers(
         &mut self,
+        handle: u64,
         span: Span,
         cursors: Cursors,
         columns: Columns,
@@ -484,7 +496,7 @@ impl Module {
         call: impl FnOnce(&mut Self, After<'_>, &mut Answers<'_>) -> Result<Record, Problem>,
     ) -> u32 {
         self.simple(out, |m| {
-            let n = span.len();
+            let n = m.rows_in(handle, span)?;
             m.check_columns::<i64>(columns, n)?;
             let each = m.cursors(cursors, n)?;
             let after = each.as_deref().map_or(After::All(cursors.all), After::Each);
@@ -515,7 +527,14 @@ impl Module {
         len: u32,
         out: usize,
     ) -> u32 {
-        self.answers(span, cursors, columns, out, |m, after, answers| {
+        self.answers(handle, span, cursors, columns, out, |m, after, answers| {
+            m.check_found(best)?;
+            // No more entries than these can be in use after the call.
+            let most = len.saturating_add(span.range().len() as u32);
+            let best = Found {
+                room: best.room.min(most),
+                ..best
+            };
             let (mut row, mut unix) = m.load_found(best)?;
             let mut least = Earliest {
                 row: &mut row,
@@ -544,8 +563,8 @@ impl Module {
         best: Found,
         out: usize,
     ) -> u32 {
-        self.answers(span, cursors, columns, out, |m, after, answers| {
-            let group = m.memory.load::<u32>(group, span.len())?;
+        self.answers(handle, span, cursors, columns, out, |m, after, answers| {
+            let group = m.memory.load::<u32>(group, span.range().len())?;
             let (mut row, mut unix) = m.load_found(best)?;
             let mut least = Groups {
                 row: &mut row,
@@ -572,9 +591,13 @@ impl Module {
         out: usize,
     ) -> u32 {
         self.simple(out, |m| {
-            let (n, room) = (span.len(), pairs.room as usize);
+            let n = m.rows_in(handle, span)?;
             m.check_columns::<u8>(columns, n)?;
             m.check_found(pairs)?;
+            // The rows cannot have more pairs than this, and the host API
+            // asks for room for one row even if there is none.
+            let most = max_items.saturating_mul(n.max(1) as u32);
+            let room = pairs.room.min(most) as usize;
             let (mut status, mut reason, mut more) = (vec![0; n], vec![0; n], vec![false; n]);
             let (mut row, mut unix) = (vec![0; room], vec![0; room]);
             let mut due = Due {

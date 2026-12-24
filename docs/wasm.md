@@ -46,7 +46,8 @@ copied as it is. For a `Date`, use `new Date(Number(instant) * 1000)`.
 **Answers.** `next` returns the instant, or `"known-empty"` or `"exhausted"`
 if there is none. A call without a value throws `OccuraError` with `status`,
 `reason` and the text of both as `message`. The batch calls give a status for
-each row instead. They throw only if their arguments do not fit together.
+each row instead. They throw only if their arguments do not fit together or
+the batch is closed (`closed-handle`).
 `Status` has the number of each status by name.
 
 **Limits.** `effort` is 100,000 unless given, as in the Rust crate, and

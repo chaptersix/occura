@@ -1,11 +1,11 @@
 #![cfg(feature = "recurrence")]
-//! Compiled plans own their data and outlive what they were compiled from.
+//! Compiled plans and sets own their data and outlive what they were compiled from.
 use occura::recurrence::{
     cron::{Cron, CronPlan, Dialect},
     temporal::{Calendar, Field, Range, Spec, SpecPlan},
     *,
 };
-use std::{collections::HashMap, thread};
+use std::{collections::HashMap, sync::Arc, thread};
 
 // Fails to compile if a plan borrows, or cannot move to or be shared with
 // another thread.
@@ -14,6 +14,7 @@ const _: () = {
     owned::<Plan>();
     owned::<CronPlan>();
     owned::<SpecPlan>();
+    owned::<RecurrenceSet>();
     owned::<Zone>();
     owned::<Context>();
     owned::<Preview>();
@@ -69,6 +70,17 @@ fn spec(hour: i32) -> Result<SpecPlan, Error> {
         .compile_in(new_york(), None)
 }
 
+/// 09:00 every day from 31 October 2025, except the second of a month and
+/// Saturdays at 13:00 UTC, which is 09:00 until the clocks change.
+fn set() -> Result<RecurrenceSet, Error> {
+    let daily = zoned_rule("DTSTART;TZID=America/New_York:20251031T090000\nRRULE:FREQ=DAILY")?;
+    let weekend = Schedule::parse("DTSTART:20251101T130000Z\nRRULE:FREQ=WEEKLY")?;
+    Ok(RecurrenceSet::new()
+        .include(daily)
+        .exclude(cron("0 9 2 * *")?)
+        .exclude(weekend.compile()?))
+}
+
 #[test]
 fn a_function_parses_compiles_and_returns_a_plan() {
     let plan = utc_rule("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY;COUNT=2").unwrap();
@@ -93,6 +105,12 @@ fn a_function_parses_compiles_and_returns_a_plan() {
     assert_eq!(plan.next(saturday, 100), Ok(Next::At(sunday)));
     let plan = spec(9).unwrap();
     assert_eq!(plan.next(after, 100), Ok(Next::At(sunday)));
+    // Saturday 1 and Sunday 2 November are both excluded.
+    let monday = at("20251103T140000Z");
+    let set = set().unwrap();
+    assert_eq!(set.next(after, 100), Ok(Next::At(monday)));
+    assert_eq!(set.matches(saturday, 100), Ok(false));
+    assert_eq!(set.matches(sunday, 100), Ok(false));
 }
 
 #[test]
@@ -102,6 +120,8 @@ fn plans_live_in_a_cache_and_move_to_a_thread() {
     cache.insert("rule", Box::new(zoned_rule(rule).unwrap()));
     cache.insert("cron", Box::new(cron("0 9 * * *").unwrap()));
     cache.insert("spec", Box::new(spec(9).unwrap()));
+    let nested = RecurrenceSet::new().include(spec(9).unwrap());
+    cache.insert("set", Box::new(nested));
     let found = thread::spawn(move || {
         let after = at("20251102T050000Z");
         cache
@@ -109,6 +129,66 @@ fn plans_live_in_a_cache_and_move_to_a_thread() {
             .all(|plan| plan.next(after, 100) == Ok(Next::At(at("20251102T140000Z"))))
     });
     assert!(found.join().unwrap());
+}
+
+/// How a caller shares one plan between sets.
+struct Shared(Arc<CronPlan>);
+
+impl Occurrences for Shared {
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        self.0.next(after, work)
+    }
+    fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
+        self.0.matches(t, work)
+    }
+    fn first_in(
+        &self,
+        window: std::ops::Range<Instant>,
+        work: usize,
+    ) -> Result<Option<Instant>, Error> {
+        self.0.first_in(window, work)
+    }
+}
+
+#[test]
+fn members_are_sets_shared_plans_and_boxes() {
+    // The second of each month at 09:00, shared by both sets.
+    let second = Arc::new(cron("0 9 2 * *").unwrap());
+    let boxed: Box<dyn Occurrences + Send + Sync> = Box::new(cron("0 9 * * *").unwrap());
+    let inner = RecurrenceSet::new()
+        .include(boxed)
+        .exclude(Shared(second.clone()));
+    let window = at("20251101T000000Z")..at("20251105T000000Z");
+    let page = inner.between(window.clone(), Limits::default()).unwrap();
+    let expected = ["20251101T130000Z", "20251103T140000Z", "20251104T140000Z"];
+    assert_eq!(page.items, expected.map(at));
+    // Adds the second back at 14:00 UTC and takes the third out.
+    let outer = RecurrenceSet::new()
+        .include(inner)
+        .include(Shared(second))
+        .exclude(cron("0 9 3 * *").unwrap());
+    let found = thread::spawn(move || {
+        let page = outer.between(window, Limits::default()).unwrap();
+        assert_eq!(outer.next(page.items[1], 100), Ok(Next::At(page.items[2])));
+        page.items
+    });
+    let expected = ["20251101T130000Z", "20251102T140000Z", "20251104T140000Z"];
+    assert_eq!(found.join().unwrap(), expected.map(at));
+}
+
+#[test]
+fn a_box_answers_as_its_plan() {
+    let plan = cron("0 9 * * *").unwrap();
+    let boxed: Box<dyn Occurrences> = Box::new(plan.clone());
+    let (t, day) = (at("20251101T130000Z"), at("20251102T000000Z"));
+    assert_eq!(Occurrences::matches(&boxed, t, 100), Ok(true));
+    assert_eq!(Occurrences::matches(&boxed, day, 100), Ok(false));
+    assert_eq!(Occurrences::first_in(&boxed, t..day, 100), Ok(Some(t)));
+    assert_eq!(Occurrences::next(&boxed, t, 0), plan.next(t, 0));
+    assert_eq!(
+        Occurrences::next(&boxed, t, 100),
+        Ok(Next::At(at("20251102T140000Z")))
+    );
 }
 
 #[test]

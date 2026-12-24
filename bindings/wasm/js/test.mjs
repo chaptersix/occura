@@ -142,9 +142,8 @@ function askBatch(batch, query, best) {
   return { ...answers, value };
 }
 
-const later = file.batches === undefined && "host/conformance.json has no batches yet";
-test("every batch of host/conformance.json", { skip: later }, () => {
-  assert(file.batches.length > 0);
+test("every batch of host/conformance.json", () => {
+  assert(file.batches?.length > 0, "the file has no batches");
   for (const { name, rows, calls } of file.batches) {
     const column = (key) => rows.map((row) => row[key]);
     const columns = {
@@ -456,6 +455,50 @@ test("a batch that is refused says where and writes nothing", () => {
       assert(new Uint8Array(raw.memory.buffer, columns, 64).every((byte) => byte === 7));
     }
   }
+});
+
+test("a range beyond the batch takes no memory", async () => {
+  const { exports: wasm } = await WebAssembly.instantiate(module, {});
+  const write = (text) => {
+    const address = wasm.occura_alloc(text.length);
+    new Uint8Array(wasm.memory.buffer).set(Buffer.from(text), address);
+    return [address, text.length];
+  };
+  const out = wasm.occura_alloc(24);
+  const cells = wasm.occura_alloc(40);
+  const row = [...write("cron-vixie"), ...write("0 0 * * *"), 0, 0, 0, 0, 0, 0];
+  new Uint32Array(wasm.memory.buffer, cells, 10).set(row);
+  // One buffer stands for every column, as a careless caller could do.
+  const n = 2 ** 22;
+  const all = wasm.occura_alloc(n * 8);
+  const effort = [1000, 1n << 40n];
+  for (const keep of [0, 1]) {
+    assert.equal(wasm.occura_batch_open(cells, 1, keep, out), 0);
+    const batch = new DataView(wasm.memory.buffer).getBigInt64(out, true);
+    const size = wasm.memory.buffer.byteLength;
+    const next = (end) => [batch, 0, end, 0n, 0, ...effort, all, all, all];
+    const due = (end) => [batch, 0, end, 0n, 172_800n, 1, ...effort, all, all, all, all, all, n];
+    const invalid = Status.invalid;
+    assert.equal(wasm.occura_batch_next(...next(n), out), invalid);
+    assert.equal(wasm.occura_batch_earliest(...next(n), all, all, 1, 0, out), invalid);
+    assert.equal(wasm.occura_batch_least(...next(n), all, all, all, 1, out), invalid);
+    assert.equal(wasm.occura_batch_due(...due(n), out), invalid);
+    // Nor does room that one row cannot fill.
+    assert.equal(wasm.occura_batch_due(...due(1), out), 0);
+    assert.equal(wasm.occura_batch_earliest(...next(1), all, all, n, 0, out), 0);
+    assert.equal(wasm.memory.buffer.byteLength, size);
+  }
+});
+
+test("the buffer kept between calls is freed when it is replaced", async () => {
+  const occura = await Occura.load(module);
+  const before = occura.memoryBytes;
+  for (let i = 0; i < 300; i++) {
+    // The text is over the limit of cron later on, but is written all the same.
+    outcome(() => occura.open("cron-vixie", `${" ".repeat(i * 100)}0 0 * * *`).close());
+  }
+  // Without the free, the buffers add up to 13 MB.
+  assert(occura.memoryBytes - before < 2 ** 20);
 });
 
 test("closing gives the memory back", async () => {
