@@ -533,24 +533,6 @@ enum Labels<'a> {
     One(i64),
     Many(Product<'a>),
 }
-impl Labels<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Self::None => 0,
-            Self::One(_) => 1,
-            Self::Many(product) => product.len(),
-        }
-    }
-    /// The label at `i`, which must be less than the length.
-    fn at(&self, i: usize) -> i64 {
-        match self {
-            Self::None => unreachable!(),
-            Self::One(label) => *label,
-            Self::Many(product) => product.label(i),
-        }
-    }
-}
-
 /// One query of a rule by local labels. Nothing here changes while it runs.
 /// The window `lo..stop` is nonempty and already ends with a UTC UNTIL.
 struct Scan<'a> {
@@ -730,7 +712,11 @@ impl<'a> Scan<'a> {
         let Some(period) = self.grid.period(from.index) else {
             return stay;
         };
-        let each = self.labels(from.index, period).len() as i64;
+        let each = match self.labels(from.index, period) {
+            Labels::None => 0,
+            Labels::One(_) => 1,
+            Labels::Many(product) => product.len() as i64,
+        };
         let skipped = if each == 0 {
             ahead
         } else {
@@ -786,21 +772,41 @@ impl<'a> Scan<'a> {
         budget.charge(1)?;
         let labels = self.labels(at.index, period);
         at.index += 1;
-        let count = labels.len();
-        let mut i = 0;
-        while i < count {
-            let label = labels.at(i);
-            let upper = out.cutoff(self.cap, self.stop);
-            if self.ended(label, at.used, upper) {
-                return Ok(false);
+        match labels {
+            Labels::None => {}
+            Labels::One(label) => return self.candidate(label, 0, &mut at.used, budget, out),
+            Labels::Many(product) => {
+                let count = product.len();
+                let mut i = 0;
+                while i < count {
+                    let cost = i64::from(i > 0);
+                    if !self.candidate(product.label(i), cost, &mut at.used, budget, out)? {
+                        return Ok(false);
+                    }
+                    i += 1;
+                }
             }
-            if i > 0 {
-                budget.charge(1)?;
-            }
-            if label >= self.seed && self.resolve(label, upper, out)? {
-                at.used += 1;
-            }
-            i += 1;
+        }
+        Ok(true)
+    }
+    /// Examine one candidate, which costs `cost` unless it ends the scan.
+    /// False ends the scan: neither this label nor a later one can change the
+    /// result. A label before DTSTART is no occurrence and spends no COUNT.
+    fn candidate(
+        &self,
+        label: i64,
+        cost: i64,
+        used: &mut i64,
+        budget: &mut Budget,
+        out: &mut Retained,
+    ) -> Result<bool, Error> {
+        let upper = out.cutoff(self.cap, self.stop);
+        if self.ended(label, *used, upper) {
+            return Ok(false);
+        }
+        budget.charge(cost)?;
+        if label >= self.seed && self.resolve(label, upper, out)? {
+            *used += 1;
         }
         Ok(true)
     }
