@@ -438,7 +438,13 @@ fn main() {
     let days = days.compile().unwrap();
     let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *").unwrap();
     let firsts = firsts.compile().unwrap();
-    let set = RecurrenceSet::new().include(&days).exclude(&firsts);
+    // What a set that keeps its two plans takes, inline and on the heap.
+    bench("set_build", || {
+        RecurrenceSet::new()
+            .include(days.clone())
+            .exclude(firsts.clone())
+    });
+    let set = RecurrenceSet::new().include(days).exclude(firsts);
     let eve = tick("20491231T090000Z");
     let excluded = || black_box(&set).next(black_box(eve), 1000);
     assert_eq!(excluded(), Ok(Next::At(tick("20500102T090000Z"))));

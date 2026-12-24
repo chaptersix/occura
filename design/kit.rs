@@ -98,7 +98,7 @@ macro_rules! paged {
         }
     )*};
 }
-paged!(Plan, CronPlan, SpecPlan, RecurrenceSet<'_>);
+paged!(Plan, CronPlan, SpecPlan, RecurrenceSet);
 
 /// The window through `between` and `resume`, `limits.items` at a time.
 /// A page that reports more must be full and end at its cursor.
