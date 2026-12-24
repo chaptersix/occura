@@ -609,6 +609,27 @@ fn not_run(repo: &Repo, name: &str, runs: &[String]) -> Vec<String> {
     missing.collect::<Vec<_>>().concat()
 }
 
+/// The lines of ci.yml that decide which runs replace others, what runs, and
+/// what counts as passed, in order. A pull request must run everything whatever
+/// the lookup finds. A skipped `ci` could count as passed, so a run that may
+/// skip it has another name for it.
+const DECIDES: [&str; 14] = [
+    "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}",
+    "cancel-in-progress: true",
+    "if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'",
+    r#"number=$(gh api -X GET "$pulls" -f state=open -f head="$HEAD" --jq '.[0].number // empty') || exit 0"#,
+    r#"[ -n "$number" ] || exit 0"#,
+    r#"now=$(gh api "$pulls/$number" --jq '[.state, .head.repo.full_name, .head.sha, .mergeable] | map(tostring) | join(" ")') || exit 0"#,
+    "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
+    "- run: mise run ${{ matrix.task }}",
+    "if: failure()",
+    "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
+    "- run: mise run python",
+    "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}",
+    "if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')",
+    r#"- run: echo "$NEEDS" | jq --exit-status 'length > 0 and all(.[]; .result == "success")'"#,
+];
+
 /// Branches and pull requests run ci.yml, and its last job, `ci`, stands for
 /// all of it.
 fn one_result(repo: &Repo) -> Vec<String> {
@@ -623,41 +644,39 @@ fn one_result(repo: &Repo) -> Vec<String> {
         }
     }
     let text = repo.text(&format!("{dir}/ci.yml"));
-    for on in ["  push:", "  pull_request:"] {
-        if !text.lines().any(|l| l == on) {
+    if !text.contains("\non:\n  push:\n  pull_request:\n  workflow_dispatch:\npermissions:\n") {
+        out.push(format!(
+            "{dir}/ci.yml does not start on every push and pull request"
+        ));
+    }
+    let words = ["if:", "||", "exclude", "continue-on-error", "group:"];
+    let more = ["cancel-in-progress", "mise run", "jq "];
+    let mut found = text
+        .lines()
+        .map(|l| l.split(" #").next().unwrap().trim())
+        .filter(|l| !l.starts_with('#'))
+        .filter(|l| words.iter().chain(&more).any(|w| l.contains(w)));
+    let mut listed = DECIDES.into_iter();
+    loop {
+        let (line, due) = (found.next(), listed.next());
+        if line != due {
+            let [line, due] = [line, due].map(|l| l.unwrap_or("the end"));
             out.push(format!(
-                "{dir}/ci.yml lacks the plain trigger `{}`",
-                on.trim()
+                "{dir}/ci.yml has `{line}` where DECIDES in design/formats.rs has `{due}`"
             ));
+            break;
+        }
+        if line.is_none() {
+            break;
         }
     }
     let jobs = jobs(&text);
-    let Some((_, last)) = jobs.iter().find(|j| j.0 == "ci") else {
-        return vec![format!("{dir}/ci.yml has no job ci")];
-    };
-    let needs = last.iter().find_map(|l| l.strip_prefix("needs: "));
-    for (name, lines) in jobs.iter().filter(|j| j.0 != "ci") {
+    let last = jobs.iter().find(|j| j.0 == "ci");
+    let needs = last.and_then(|j| j.1.iter().find_map(|l| l.strip_prefix("needs: ")));
+    for (name, _) in jobs.iter().filter(|j| j.0 != "ci") {
         if !needs.is_some_and(|n| has_word(n, name)) {
             out.push(format!("{dir}/ci.yml: the job ci does not need {name}"));
         }
-        if lines.iter().any(|l| l.contains("continue-on-error")) {
-            out.push(format!("{dir}/ci.yml: {name} hides a failure"));
-        }
-    }
-    let always = "if: always() && needs.covered.outputs.found != 'true'";
-    // A skipped `ci` could count as passed, so a run that may skip it has
-    // another name for it.
-    let named = "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}";
-    if !last.iter().any(|l| l == named) {
-        out.push(format!(
-            "{dir}/ci.yml: a run for a push may call its last job ci"
-        ));
-    }
-    let verdict = "all(.[]; .result == \"success\")";
-    if !last.iter().any(|l| l == always) || !last.iter().any(|l| l.contains(verdict)) {
-        out.push(format!(
-            "{dir}/ci.yml: the job ci does not check every result"
-        ));
     }
     out
 }
@@ -1026,6 +1045,10 @@ fn each_requirement_is_enforced() {
         &[".github/workflows/ci.yml: calls cargo directly. Use a mise task"],
     );
     let ci = ".github/workflows/ci.yml";
+    const TASK: &str = DECIDES[7];
+    let decides = |line: &str, due: &str| {
+        format!("{ci} has `{line}` where DECIDES in design/formats.rs has `{due}`")
+    };
     // A part of a group, a group that gains a command of its own, and a matrix
     // that no step reads.
     case(
@@ -1066,6 +1089,7 @@ fn each_requirement_is_enforced() {
             "ci.yml does not run `mise run proofs`",
             "ci.yml does not run `mise run verus`",
             "ci.yml does not run `mise run fuzz`",
+            &decides("if: failure()", TASK),
         ],
     );
 
@@ -1079,7 +1103,7 @@ fn each_requirement_is_enforced() {
     );
     case(
         &[(ci, "  pull_request:\n", "")],
-        &[".github/workflows/ci.yml lacks the plain trigger `pull_request:`"],
+        &[".github/workflows/ci.yml does not start on every push and pull request"],
     );
     case(
         &[(ci, "  python:\n", "  extra: # note\n  python:\n")],
@@ -1095,22 +1119,28 @@ fn each_requirement_is_enforced() {
         )],
         &[".github/workflows/ci.yml: the job ci does not need python"],
     );
-    case(
-        &[(ci, "if: always()", "if: success()")],
-        &[".github/workflows/ci.yml: the job ci does not check every result"],
-    );
-    case(
-        &[(ci, " || 'branch-ci' }}", " || 'ci' }}")],
-        &[".github/workflows/ci.yml: a run for a push may call its last job ci"],
-    );
-    case(
-        &[(
-            ci,
-            "    name: python (",
-            "    continue-on-error: true\n    name: python (",
-        )],
-        &[".github/workflows/ci.yml: python hides a failure"],
-    );
+    let covered = "needs.covered.outputs.found != 'true'";
+    let runs = format!("if: github.event_name == 'pull_request' || {covered}");
+    let last = format!("if: always() && (github.event_name == 'pull_request' || {covered})");
+    let named = "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}";
+    let verdict = DECIDES[13];
+    for (from, to, line, due) in [
+        // A pull request's result must not depend on the lookup.
+        ("if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", "if: always() && needs.covered.outputs.found != 'true'", "if: always() && needs.covered.outputs.found != 'true'", &*last),
+        ("if: github.event_name == 'push' && ", "if: ", "if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'", DECIDES[2]),
+        ("if: always() &&", "if: success() &&", "if: success() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", &*last),
+        (" || 'branch-ci' }}", " || 'ci' }}", "name: ${{ github.event_name == 'pull_request' && 'ci' || 'ci' }}", named),
+        // Nothing may leave out a step or a job, or hide its failure.
+        ("      - run: mise run python\n", "      - run: mise run python\n        if: false\n", "if: false", named),
+        ("        include:\n          - task: fuzz\n", "        exclude:\n          - task: fuzz\n        include:\n          - task: fuzz\n", "exclude:", TASK),
+        ("    name: python (", "    continue-on-error: true\n    name: python (", "continue-on-error: true", &*runs),
+        ("        env:\n          NEEDS:", "        continue-on-error: true\n        env:\n          NEEDS:", "continue-on-error: true", "the end"),
+        ("== \"success\")'", "== \"success\")' || true", &*format!("{verdict} || true"), verdict),
+        // Runs on main are not cancelled.
+        ("github.ref == 'refs/heads/main' && github.run_id || github.ref", "github.ref", "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}", DECIDES[0]),
+    ] {
+        case(&[(ci, from, to)], &[&decides(line, due)]);
+    }
     new(
         ".github/workflows/extra.yml",
         "on: pull_request\n",

@@ -147,6 +147,8 @@ push and pull request, one job for each task in its matrix. `mise run TASK`
 repeats a job. The groups `crate`, `short` and `sweep-*` exist only to give
 the jobs similar lengths. [The format gate](#format-gate) expands
 `verify` into its tasks and fails if ci.yml leaves one out.
+It also lists every condition in ci.yml, so changing one means changing
+`DECIDES` in design/formats.rs too.
 
 The Temporal sweep is too long for one job. One half runs the tests whose path
 contains `props::heavy::` and the other skips the same text, so every test is
@@ -161,10 +163,14 @@ never cancelled.
 A commit pushed to an open pull request starts two runs. The one for the push
 tests the branch alone, and the other tests its merge with the base. The first
 stops early if the pull request already has the commit and can be merged. If
-there is a conflict, or it cannot tell, it runs everything. `ci` is the name of
-the last job only in the run for the pull request. In the other it is
-`branch-ci`, which is skipped after an early stop, never green. Changing the
-base of a pull request starts no run, so push again after doing that.
+there is a conflict, or it cannot tell, it runs everything. The run for the
+pull request never depends on that lookup.
+
+`ci` is the name of the last job only in the run for the pull request. In the
+other it is `branch-ci`. After an early stop that job is skipped, and GitHub
+shows it under the text of the expression for its name. The run as a whole is
+then green although it ran no test, so look at `ci`. Changing the base of a
+pull request starts no run, so push again after doing that.
 
 ### Fresh seeds
 

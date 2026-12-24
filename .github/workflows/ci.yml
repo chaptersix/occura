@@ -15,6 +15,7 @@ jobs:
   # merge with main. The run for the push then stops here. GitHub starts no
   # such run for a conflict. If the lookup finds nothing or gets an error,
   # everything runs.
+  # A run for a pull request never depends on this lookup.
   covered:
     name: covered by pull request
     runs-on: ubuntu-latest
@@ -25,7 +26,7 @@ jobs:
       found: ${{ steps.find.outputs.found }}
     steps:
       - id: find
-        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
@@ -48,7 +49,7 @@ jobs:
   linux:
     name: ${{ matrix.task }}
     needs: covered
-    if: needs.covered.outputs.found != 'true'
+    if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -86,7 +87,7 @@ jobs:
   python:
     name: python (${{ matrix.os }})
     needs: covered
-    if: needs.covered.outputs.found != 'true'
+    if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -114,7 +115,7 @@ jobs:
   # can take a skipped check for a passed one.
   ci:
     name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}
-    if: always() && needs.covered.outputs.found != 'true'
+    if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')
     needs: [covered, linux, python]
     runs-on: ubuntu-latest
     timeout-minutes: 5
