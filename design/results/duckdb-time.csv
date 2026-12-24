@@ -1,0 +1,86 @@
+source,mix,query,threads,call_rows,pass,seconds,checksum
+native,distinct,next,1,whole,1,1.337,1800110235236700
+native,distinct,next,1,whole,2,1.335,1800110235236700
+native,distinct,next,1,whole,3,1.343,1800110235236700
+native,distinct,next,1,2048,1,1.259,1800110235236700
+native,distinct,next,1,2048,2,1.269,1800110235236700
+native,distinct,next,1,2048,3,1.250,1800110235236700
+native,distinct,next,4,whole,1,0.419,1800110235236700
+native,distinct,next,4,whole,2,0.364,1800110235236700
+native,distinct,next,4,whole,3,0.671,1800110235236700
+native,distinct,next,4,2048,1,0.427,1800110235236700
+native,distinct,next,4,2048,2,0.461,1800110235236700
+native,distinct,next,4,2048,3,0.315,1800110235236700
+native,calendar,next,1,whole,1,8.066,1443327219692800
+native,calendar,next,1,whole,2,7.816,1443327219692800
+native,calendar,next,1,whole,3,7.844,1443327219692800
+native,calendar,next,1,2048,1,9.096,1443327219692800
+native,calendar,next,1,2048,2,9.055,1443327219692800
+native,calendar,next,1,2048,3,9.074,1443327219692800
+native,calendar,next,4,whole,1,1.969,1443327219692800
+native,calendar,next,4,whole,2,1.949,1443327219692800
+native,calendar,next,4,whole,3,1.952,1443327219692800
+native,calendar,next,4,2048,1,2.269,1443327219692800
+native,calendar,next,4,2048,2,2.273,1443327219692800
+native,calendar,next,4,2048,3,2.284,1443327219692800
+native,calendar,due,1,whole,1,5.415,371412272741700
+native,calendar,due,1,whole,2,5.437,371412272741700
+native,calendar,due,1,whole,3,5.458,371412272741700
+native,calendar,due,1,2048,1,6.528,371412272741700
+native,calendar,due,1,2048,2,6.480,371412272741700
+native,calendar,due,1,2048,3,6.512,371412272741700
+native,calendar,due,4,whole,1,1.985,371412272741700
+native,calendar,due,4,whole,2,1.415,371412272741700
+native,calendar,due,4,whole,3,1.699,371412272741700
+native,calendar,due,4,2048,1,1.646,371412272741700
+native,calendar,due,4,2048,2,1.645,371412272741700
+native,calendar,due,4,2048,3,1.681,371412272741700
+duckdb,distinct,scan,1,2048,1,0.025,77250000
+duckdb,distinct,scan,1,2048,2,0.022,77250000
+duckdb,distinct,scan,1,2048,3,0.023,77250000
+duckdb,distinct,next control,1,2048,1,0.103,1800003600000000
+duckdb,distinct,next control,1,2048,2,0.101,1800003600000000
+duckdb,distinct,next control,1,2048,3,0.101,1800003600000000
+duckdb,distinct,next,1,2048,1,1.545,1800110235236700
+duckdb,distinct,next,1,2048,2,1.473,1800110235236700
+duckdb,distinct,next,1,2048,3,1.470,1800110235236700
+duckdb,distinct,scan,4,2048,1,0.016,77250000
+duckdb,distinct,scan,4,2048,2,0.011,77250000
+duckdb,distinct,scan,4,2048,3,0.010,77250000
+duckdb,distinct,next control,4,2048,1,0.060,1800003600000000
+duckdb,distinct,next control,4,2048,2,0.054,1800003600000000
+duckdb,distinct,next control,4,2048,3,0.063,1800003600000000
+duckdb,distinct,next,4,2048,1,0.510,1800110235236700
+duckdb,distinct,next,4,2048,2,0.593,1800110235236700
+duckdb,distinct,next,4,2048,3,0.540,1800110235236700
+duckdb,calendar,scan,1,2048,1,0.024,97653830
+duckdb,calendar,scan,1,2048,2,0.022,97653830
+duckdb,calendar,scan,1,2048,3,0.022,97653830
+duckdb,calendar,next control,1,2048,1,0.151,1800003600000000
+duckdb,calendar,next control,1,2048,2,0.151,1800003600000000
+duckdb,calendar,next control,1,2048,3,0.150,1800003600000000
+duckdb,calendar,next,1,2048,1,9.543,1443327219692800
+duckdb,calendar,next,1,2048,2,9.636,1443327219692800
+duckdb,calendar,next,1,2048,3,9.759,1443327219692800
+duckdb,calendar,due control,1,2048,1,0.188,1800003600000000
+duckdb,calendar,due control,1,2048,2,0.189,1800003600000000
+duckdb,calendar,due control,1,2048,3,0.186,1800003600000000
+duckdb,calendar,due,1,2048,1,7.181,371412272741700
+duckdb,calendar,due,1,2048,2,7.556,371412272741700
+duckdb,calendar,due,1,2048,3,7.048,371412272741700
+duckdb,calendar,scan,4,2048,1,0.013,97653830
+duckdb,calendar,scan,4,2048,2,0.009,97653830
+duckdb,calendar,scan,4,2048,3,0.010,97653830
+duckdb,calendar,next control,4,2048,1,0.062,1800003600000000
+duckdb,calendar,next control,4,2048,2,0.077,1800003600000000
+duckdb,calendar,next control,4,2048,3,0.059,1800003600000000
+duckdb,calendar,next,4,2048,1,2.558,1443327219692800
+duckdb,calendar,next,4,2048,2,2.487,1443327219692800
+duckdb,calendar,next,4,2048,3,2.717,1443327219692800
+duckdb,calendar,due control,4,2048,1,0.089,1800003600000000
+duckdb,calendar,due control,4,2048,2,0.085,1800003600000000
+duckdb,calendar,due control,4,2048,3,0.084,1800003600000000
+duckdb,calendar,due,4,2048,1,2.077,371412272741700
+duckdb,calendar,due,4,2048,2,2.748,371412272741700
+duckdb,calendar,due,4,2048,3,2.629,371412272741700
+duckdb,distinct,due,4,2048,1,19.030,1846646267303900

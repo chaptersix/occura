@@ -185,6 +185,16 @@ UTC plan takes 499 bytes, and the original schedule can be dropped. Keeping
 both takes 862 bytes. Compiling that fixture makes two allocations. The
 512-byte gate now measures the compiled plan alone.
 
+Later still, `RecurrenceSet` came to own its members. The allocation check
+measures the same Plan at 448 bytes and 51 of text. A set of a daily rule
+minus a Kubernetes cron plan (`set_build`) takes 48 bytes inline and 803 on
+the heap: 499 for the rule, 176 for the cron plan and 128 for the two member
+lists, which start with room for four members each. Building it from clones
+of the plans makes six allocations. `next` on it still allocates nothing.
+Its median was 228 to 256 ns in four runs, against 229 to 259 ns in four runs
+when the set borrowed its members, on a shared Intel Xeon VM at 2.10 GHz.
+That is no measurable difference.
+
 ## Cost and regression checks
 
 * For a fragment of B bytes, parsing uses O(B) space and at most

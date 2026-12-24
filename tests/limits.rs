@@ -219,7 +219,7 @@ fn the_last_second_is_the_last_occurrence() {
         .unwrap();
     assert_eq!((page.items, page.more), (vec![last], None));
 
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     assert_eq!(set.next(before, 100), Ok(Next::At(last)));
     assert_eq!(set.next(last, 100), Ok(Next::Exhausted));
 
@@ -342,7 +342,7 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     check(&|n| spec.between(window.clone(), l(n)).map(taken));
     check(&|n| spec.resume(window.clone(), start, l(n)).map(taken));
 
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     check(&|n| set.between(window.clone(), l(n)).map(taken));
     check(&|n| set.resume(window.clone(), start, l(n)).map(taken));
 }
@@ -478,7 +478,7 @@ fn work_budget_sets() {
     // One unit per member query, and the member gets what remains.
     let s = schedule(EVERY_SECOND);
     let rule = s.compile().unwrap();
-    let set = RecurrenceSet::new().include(&rule);
+    let set = RecurrenceSet::new().include(rule.clone());
     let start = t("20250101T000000Z");
     let window = start..plus(start, 100);
     needs(2, |w| set.next(start, w));
