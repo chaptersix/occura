@@ -24,9 +24,9 @@ recorded checksum. With Elan already on PATH, the task's command is
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 87 core modules and seven generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 88 core modules and seven generated modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-785 core theorems, 2,082 generated theorems and their dependencies through
+796 core theorems, 2,082 generated theorems and their dependencies through
 leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
@@ -2779,6 +2779,60 @@ The translation of the comparison contract is manual. Actual Rust
 slot decoding and ordering are separate obligations. The native test
 uses the real decoder with descending clock lists at both ends of a
 leap year and on February 29, then removes each seed's second.
+
+### Ends and the start of an overlap search
+
+[Spans](../formal/Spans.lean) proves three facts about the profile in
+[Event ends and durations](rfc5545.md#event-ends-and-durations) and
+[the overlap query](engine.md#occurrences-that-overlap-a-window). Neither is
+implemented yet. No Rust code exists for these theorems to describe, and
+nothing links them to any.
+
+The length is d days and t seconds, both zero or more. A zone is the table of
+[ZoneTable](../formal/ZoneTable.lean): a first offset and a list of changes. UTC
+is offset zero with no change. V is zero when d is zero. Otherwise it is the
+largest minus the smallest offset in the table.
+
+* `utc_end`: in UTC the end of an occurrence that starts at s is
+  s + 86,400 d + t.
+* `zone_end`: in any zone the end is at most V seconds before or after that sum.
+* `search_bound`: let N be at least 86,400 d + t. If an occurrence overlaps a
+  window from a, it starts at min(ceil(a), floor(a) − N − V + 1) or later.
+  `whole_bound` restates this for a whole second a and N + V ≥ 1: no occurrence
+  that starts before a − N − V + 1 overlaps the window.
+
+[Issue 90](https://github.com/chaptersix/occura/issues/90) asks for the last
+sentence without the condition on N + V. That is false when N + V = 0. A
+zero-length occurrence at 09:00:00 UTC overlaps the window from 09:00:00 to
+09:00:01, but it starts before a − N − V + 1, which is 09:00:01. The minimum in
+the contract covers this case.
+
+The end is defined as in the profile. With d = 0 it is s + t. Otherwise the
+days move a local label, the label is resolved to one instant, the later of that
+instant and s is taken, and t is added. The theorems cover:
+
+* All 25 pairs of gap and overlap policies. Skip, Both and Error have no single
+  instant for some labels. There the model takes the offset before a gap and the
+  first pass of an overlap, as §3.3.5 does. The lemma `single` proves that every
+  label then has exactly one instant.
+* Timed starts, whose label is the clock reading at s.
+* DATE starts, whose label is a midnight that the plan's policy resolves to s.
+  The theorems hold for every such label, so they do not depend on the choice
+  of the latest date.
+
+What is not proved:
+
+* That a table equals a real zone. The label lookup is the inverse of the clock
+  only when changes are at least two days apart, which `ZoneTable.literal`
+  proves. The three facts need no such condition, but for closer changes they
+  speak of that lookup and not of the zone. The
+  [zone provider](#zone-provider-contract) is a separate assumption.
+* That V as code will compute it from a zone snapshot equals the V of the table.
+* Anything about the search: that it seeks to the bound, tests every start,
+  pages correctly, spends the stated work or reports the right error.
+* Reading DTEND and DURATION, sets, and the limits of the supported years and of
+  machine integers. The model uses unbounded integers.
+* That the bound is the best possible.
 
 ## What we assume from dependencies
 
