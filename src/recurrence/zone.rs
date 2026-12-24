@@ -6,6 +6,12 @@ use super::{
     Error, Instant, Policy, Reason,
 };
 use alloc::boxed::Box;
+// Clones of a zone share its table where the target has reference counts that
+// are safe to use from several threads. Elsewhere each clone copies it.
+#[cfg(not(target_has_atomic = "ptr"))]
+use alloc::boxed::Box as Shared;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc as Shared;
 
 /// Seconds to subtract from a tick before asking jiff about it, and to add
 /// to every tick in the answer. It is zero or one Gregorian cycle.
@@ -87,9 +93,9 @@ pub struct Transition {
 /// table, the caller asserts that all changes in the evaluation domain are
 /// supplied, including future changes.
 ///
-/// Every plan compiled in a zone keeps its own snapshot. Cloning a zone from
-/// [`Zone::new`] copies its table. Cloning one from the bundled adapter does
-/// not allocate.
+/// Every plan compiled in a zone keeps the snapshot. Clones share its data
+/// and do not allocate. Only on a target without atomic pointers does the
+/// clone of a zone from [`Zone::new`] copy its table.
 #[derive(Debug, Clone)]
 pub struct Zone {
     source: Source,
@@ -98,7 +104,7 @@ pub struct Zone {
 }
 #[derive(Debug, Clone)]
 enum Source {
-    Table(Table),
+    Table(Shared<Table>),
     #[cfg(feature = "iana")]
     Iana(IanaZone),
 }
@@ -145,12 +151,12 @@ impl Zone {
     ) -> Result<Self, Error> {
         let (min, max) = Self::validate(name, version, initial, changes)?;
         Ok(Self {
-            source: Source::Table(Table {
+            source: Source::Table(Shared::new(Table {
                 name: name.into(),
                 version: version.into(),
                 initial,
                 changes: changes.into(),
-            }),
+            })),
             min,
             max,
         })
@@ -1072,7 +1078,7 @@ impl Zone {
             version,
             initial,
             changes,
-        } = table;
+        } = &**table;
         *min == other.min
             && *max == other.max
             && *initial == theirs.initial
