@@ -9,7 +9,9 @@ proofs and replay instructions are preserved on branch
 captures that were never rerun together. They make no claim about the
 current Rust.
 
-CI checks the core Lean model. Kani checks are manual.
+CI checks the core Lean model and the
+[Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
+Kani checks are manual.
 
 ## Core model checks
 
@@ -3186,7 +3188,9 @@ Validation in context and composed parser correspondence remain open.
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
-compiled Rust, timezone data or the rest of the recurrence engine.
+compiled Rust, timezone data or the rest of the recurrence engine. The
+[Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
+the functions it names and states its own trust.
 
 ## Dense IANA successor
 
@@ -3244,10 +3248,13 @@ The generic collector handles every declined call.
 
 The proof assumes Jiff's ambiguous-time mapping agrees with `resolve`
 for the two offsets around the change, which the tests check for every
-accepted case. The loop correspondence between `Debit.loop` and the
-closed form is argued in the module comment but not mechanized: the loop
-cannot stop before the minimizing label, and every later label maps
-after the minimum. The [native comparison](../src/recurrence/transition_tests.rs)
+accepted case. One bundled change breaks the assumption: America/Nuuk and
+its alias America/Godthab at 2023-10-29T01:00Z. The offset is the same on
+both sides, but Jiff reports an overlap. There `next` follows the offsets
+and `between` follows Jiff, so they can disagree. The tests do not include
+that zone. Lean does not connect the closed form to `Debit.loop`.
+[Verus](#verus-proof-of-the-one-change-successor) proves that the Rust
+equals its own model of the loop. The [native comparison](../src/recurrence/transition_tests.rs)
 checks each accepted reply against the collector at exactly the reported
 work and one unit less. The default run covers New York and Lord Howe,
 three rules, two seeds, 27 cursors and all 25 policies. The ignored full
@@ -3261,6 +3268,81 @@ before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
 Deliberate faults in the error cost, error condition, boundary image,
 debit bound, quota cap, relevance bound and overlap branch each fail it.
+
+## Verus proof of the one-change successor
+
+[Verus](https://github.com/verus-lang/verus) checks the Rust body of
+`Lattice::successor` against a [contract](../formal/verus/transition_spec.rs)
+that was written without reading that body. Run `mise run verus`. It takes
+about ten seconds and is part of `mise run verify` and CI.
+
+The contract, in plain words:
+
+* The reply and the cost equal those of a recursive model of the generic
+  loop. The model covers a plain fixed grid, one offset change, one retained
+  hit and no UNTIL, RDATE or EXDATE.
+* A hit is the least resolved image at or after the cursor over every label
+  of the rule. A policy error is the first refused label that could still
+  improve on the earlier hits. Only COUNT exhausts the rule, at a cost equal
+  to COUNT. These restate the first clause without the loop.
+* `None` is returned exactly when a premise fails or the next hit is two
+  days or more past the cursor with no policy error before it. The premises
+  are a stride of at most a day, a seed at least a day before the cursor, a
+  cursor at least four days into the era and more than five days before its
+  end, offsets under a day, and with COUNT a seed at least a day into the
+  era and a policy under which every label counts.
+* No arithmetic overflows.
+
+The helpers `tick`, `index`, `least`, `earlier` and `consumes_every_label`,
+and `period::first_index`, have their own contracts. `calendar::jan` equals
+the floor-division formula for every i32 year, which fixes the value of
+`END`. The [checks](../formal/verus/transition_checks.rs) are hand-derived
+examples and lemmas about the contract itself. The
+[proof](../formal/verus/transition_proof.rs) also shows that the label of a
+reported error lies in `(lo-2d, lo+4d)`, as `window` does for a hit.
+
+Not proved:
+
+* That the model of the loop agrees with `collect_from` in
+  [query.rs](../src/recurrence/query.rs). It was compared by reading, and
+  the [native comparison](#one-change-iana-successor) tests it.
+* That the call site meets `callable`, the preconditions. The same holds for
+  the other callers of `first_index`. Verus does not check unannotated code.
+* `Grid::lattice`, which builds the grid, and `Zone::neighborhood`, which
+  finds the change. Faults there pass Verus.
+* That the zone's local-time mapping agrees with two offsets around one
+  change. See the exception [above](#one-change-iana-successor).
+
+Trusted: Verus, the Z3 it bundles, the pinned rustc, and the specifications
+in vstd for the core library methods used, such as `bool::then`,
+`Iterator::all`, `Range::contains`, `min`, `max`, `cmp` and `try_from`.
+`--no-cheating` rejects `assume`, `admit`, `external_body` and
+`assume_specification` in this crate.
+
+Annotations are attributes behind `cfg(verus_keep_ghost)`, which only Verus
+sets. Ordinary builds drop them, need no extra dependency and never open
+`formal/verus`, so the published package leaves those files out. Verus must
+therefore run in the repository.
+
+A new function is annotated the same way after it is listed in
+[AGENTS.md](../AGENTS.md). Someone who has not read the body writes the
+contract first. Then plant faults in the body and confirm that Verus rejects
+them.
+
+To upgrade, change the release and its Rust version together, since each
+release needs one exact toolchain:
+
+1. Download the new release archive and unpack it. Its `verus --version`
+   names the toolchain.
+2. In the `verus` task of [mise.toml](../mise.toml) set `version`, `url`,
+   the SHA-256 `checksum` of the archive and the `rust` version.
+3. Run `mise run verus`. If a proof fails, repair the proof and leave the
+   contract alone.
+
+Only linux-x64 is pinned. On another platform `mise run verus` fails, and so
+does `mise run verify`, which includes it. Rely on the CI job there, or use
+a linux-x64 container. If the release has an archive for the platform, add a
+`platforms` entry with its checksum. The other tasks do not need Verus.
 
 ## Counted weekday cycles
 

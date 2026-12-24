@@ -110,8 +110,9 @@ checksum = "sha256:797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd
 url = "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-aarch64-apple-darwin.tar.gz"
 checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6"
 
-# An experiment, not part of `verify` or CI. The release accepts exactly one
-# Rust toolchain. Without the iana feature the run needs no dependencies.
+# Each Verus release needs one exact Rust toolchain, so change both together.
+# Without the iana feature the run needs no dependencies. Only linux-x64 is
+# pinned. See docs/verification.md.
 [tasks.verus]
 description = "Verify the one-change successor with Verus"
 run = "verus src/lib.rs --crate-type lib --crate-name occura --edition 2021 --cfg 'feature=\"recurrence\"' --no-cheating"
@@ -208,4 +209,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]

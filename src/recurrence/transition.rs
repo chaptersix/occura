@@ -1,6 +1,8 @@
 //! Constant-time successor on a plain fixed grid across one isolated
 //! offset change. The [model](../../formal/TransitionSeek.lean) proves
 //! the branch minimum, the first relevant policy error and the debit.
+//! Verus proves that the code below meets the
+//! [contract](../../formal/verus/transition_spec.rs).
 //!
 //! Local labels below `at + min(before, after)` have the unique image
 //! `label - before`. Labels at or above `at + max(before, after)` have the
