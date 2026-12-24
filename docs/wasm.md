@@ -28,6 +28,7 @@ const daily = occura.open("cron-kubernetes", "30 1 * * *", { zone: "America/New_
 // 2025-11-02 01:30 occurs twice, at 05:30 and 06:30 UTC.
 daily.next(1_762_056_000n); // 1762061400n
 daily.next(1_762_061_400n); // 1762065000n
+daily.previous(1_762_065_000n); // 1762061400n
 daily.close();
 
 const batch = occura.openBatch({
@@ -44,7 +45,8 @@ batches. That is the engine's own unit: nothing is rounded, and a column is
 copied as it is. For a `Date`, use `new Date(Number(instant) * 1000)`.
 
 **Answers.** `next` returns the instant, or `"known-empty"` or `"exhausted"`
-if there is none. A call without a value throws `OccuraError` with `status`,
+if there is none. `previous` returns the instant or `"exhausted"`, and throws
+`unsupported` for [an RRULE format](host.md#previous-occurrence). A call without a value throws `OccuraError` with `status`,
 `reason` and the text of both as `message`. The batch calls give a status for
 each row instead. They throw only if their arguments do not fit together or
 the batch is closed (`closed-handle`).
@@ -135,6 +137,7 @@ Unless the status is 0, nothing but the record is written.
 | `occura_open(format, format_len, text, text_len, start, start_len, zone, zone_len, policy, policy_len, out)` | `value`: a handle. An absent argument has address and length 0 |
 | `occura_close(handle)` | None. Closes a schedule or a batch |
 | `occura_next(handle, after, effort, out)` | `value`: the instant |
+| `occura_previous(handle, before, effort, out)` | `value`: the instant. [Cron formats only](host.md#previous-occurrence) |
 | `occura_matches(handle, at, effort, out)` | `value`: 1 or 0 |
 | `occura_between(handle, start, end, max_items, effort, items, room, out)` | `count` instants at `items`, a column of `room` `i64`. `value`: the cursor |
 | `occura_resume(handle, start, end, last, max_items, effort, items, room, out)` | The same |

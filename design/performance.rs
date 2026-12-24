@@ -368,6 +368,8 @@ fn main() {
         bench(&format!("{name}_between"), page);
     }
 
+    windows(&zone);
+
     let sparse =
         Schedule::parse("DTSTART:19900101T090000Z\nRRULE:FREQ=SECONDLY;BYMONTH=1").unwrap();
     let sparse = sparse.compile().unwrap();
@@ -455,6 +457,104 @@ fn main() {
     bench("set_next_excluded", excluded);
 
     temporal(&zone);
+}
+
+/// Queries of sub-daily rules in a zone that the shortcuts of `next` for
+/// plain rules do not reach. The windows are a day long and ask for two items,
+/// like `due` in the batch benchmark.
+fn windows(zone: &IanaZone) {
+    let compile = |rule: &str| {
+        let source = format!("DTSTART;TZID=America/New_York:19900101T090000\nRRULE:{rule}");
+        let schedule = Schedule::parse(&source).unwrap();
+        schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap()
+    };
+    let limits = Limits {
+        items: 2,
+        work: 100_000,
+    };
+    let minutely = compile("FREQ=MINUTELY");
+    // 1 January 1990 is a Monday and 10 March 2024, the day of the change, a
+    // Sunday. Both days are in the rule.
+    let weekend = compile("FREQ=MINUTELY;BYDAY=SA,SU,MO");
+    let hourly = compile("FREQ=HOURLY");
+    // In the spring rows label 01:59 is 06:59 UTC. Label 02:00 does not exist
+    // and takes the offset before the change, so it is 07:00 UTC.
+    for (name, plan, start, end, items) in [
+        (
+            "between_ny_minutely",
+            &minutely,
+            "20500101T090000Z",
+            "20500102T090000Z",
+            ["20500101T090000Z", "20500101T090100Z"],
+        ),
+        (
+            "between_ny_minutely_spring",
+            &minutely,
+            "20240310T065900Z",
+            "20240311T065900Z",
+            ["20240310T065900Z", "20240310T070000Z"],
+        ),
+        (
+            "between_ny_minutely_byday",
+            &weekend,
+            "20500101T090000Z",
+            "20500102T090000Z",
+            ["20500101T090000Z", "20500101T090100Z"],
+        ),
+        (
+            "between_ny_hourly",
+            &hourly,
+            "20500101T090000Z",
+            "20500102T090000Z",
+            ["20500101T090000Z", "20500101T100000Z"],
+        ),
+    ] {
+        let window = tick(start)..tick(end);
+        let page = || black_box(plan).between(black_box(window.clone()), limits);
+        let found = page().unwrap();
+        assert_eq!(found.items, items.map(tick), "{name}");
+        assert_eq!(found.more, Some(tick(items[1])), "{name}");
+        bench(name, page);
+    }
+    let window = tick("20500101T090000Z")..tick("20500102T090000Z");
+    let last = tick("20500101T090100Z");
+    let resume = || black_box(&minutely).resume(black_box(window.clone()), last, limits);
+    assert_eq!(
+        resume().unwrap().items,
+        ["20500101T090200Z", "20500101T090300Z"].map(tick)
+    );
+    bench("resume_ny_minutely", resume);
+    let matches = || black_box(&minutely).matches(black_box(last), limits.work);
+    assert_eq!(matches(), Ok(true));
+    bench("matches_ny_minutely", matches);
+
+    // The last row starts on Tuesday 4 January 2050. The next Monday starts
+    // at 05:00 UTC, and every minute until then is tested.
+    let mondays = compile("FREQ=MINUTELY;BYDAY=MO");
+    for (name, plan, after, answer) in [
+        (
+            "next_ny_minutely_byday",
+            &weekend,
+            "20500101T090000Z",
+            "20500101T090100Z",
+        ),
+        (
+            "next_ny_minutely_byday_spring",
+            &weekend,
+            "20240310T060000Z",
+            "20240310T060100Z",
+        ),
+        (
+            "next_ny_minutely_byday_far",
+            &mondays,
+            "20500104T090000Z",
+            "20500110T050000Z",
+        ),
+    ] {
+        let next = || black_box(plan).next(black_box(tick(after)), limits.work);
+        assert_eq!(next(), Ok(Next::At(tick(answer))), "{name}");
+        bench(name, next);
+    }
 }
 
 /// The expressions of the `cron_next_` rows, searched backward.

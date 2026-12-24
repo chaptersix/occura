@@ -25,6 +25,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 |---|---|
 | `mise run check` | Formatting, clippy, the crate in three feature modes, the design tests, the host API and packaging |
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
+| `mise run fresh-properties` | [Every property from a new seed](#fresh-seeds). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
@@ -42,6 +43,8 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+
+[CI](#ci) runs the parts of these tasks side by side.
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani
 checks are run by hand and are listed there as the exception.
@@ -137,6 +140,54 @@ digits and preservation of the original text. Additional properties
 exercise Unicode parsing and signed monthly positions. A separate test
 compares ISO week numbers over a full Gregorian cycle.
 
+## CI
+
+[ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
+push and pull request, one job for each task in its matrix. `mise run TASK`
+repeats a job. The groups `crate`, `short` and `sweep-*` exist only to give
+the jobs similar lengths. [The format gate](#format-gate) expands
+`verify` into its tasks and fails if ci.yml leaves one out.
+It also lists every condition in ci.yml, so changing one means changing
+`DECIDES` in design/formats.rs too.
+
+The Temporal sweep is too long for one job. One half runs the tests whose path
+contains `props::heavy::` and the other skips the same text, so every test is
+in exactly one half, and a new one needs no entry anywhere. The gate accepts a
+sweep that selects by name only beside its opposite.
+
+The job `ci` is the one result to require. It fails unless every other job
+succeeded, also if one was cancelled or skipped. A new commit cancels the run
+of the one before it on the same branch or pull request. Runs on `main` are
+never cancelled.
+
+A commit pushed to an open pull request starts two runs. The one for the push
+tests the branch alone, and the other tests its merge with the base. The first
+stops early if the pull request already has the commit and can be merged. If
+there is a conflict, or it cannot tell, it runs everything. The run for the
+pull request never depends on that lookup.
+
+`ci` is the name of the last job only in the run for the pull request. In the
+other it is `branch-ci`. After an early stop that job is skipped, and GitHub
+shows it under the text of the expression for its name. The run as a whole is
+then green although it ran no test, so look at `ci`. Changing the base of a
+pull request starts no run, so push again after doing that.
+
+### Fresh seeds
+
+The cron and Temporal properties draw from a fixed seed, so `check` and
+`sweeps` repeat the same cases every time. Once a day
+[another workflow](../.github/workflows/properties-scheduled.yml) runs every
+property of the design crate with the case count of the sweeps and a new seed.
+It also draws new rows for [the UTC sample](#extended-audit) and keeps them if
+it fails. The first line of its output has the seed. To repeat a run at the same
+commit:
+
+```sh
+PROPTEST_RNG_SEED=N mise run fresh-properties
+```
+
+Keep a failure as a named test, as for any other counterexample.
+
 ## macOS and Windows
 
 [A workflow of its own](../.github/workflows/platforms.yml) runs
@@ -214,7 +265,9 @@ them. Never paste what an implementation printed, Occura included. If Occura
 disagrees, report it and change neither side to make the test pass. Do not use
 an input whose meaning is still open. The test checks that the readable
 instants equal the numbers, that each source exists, that every format, named
-policy and status code of a single call is covered, and that any change to an
+policy and status code of a single call is covered, that `previous` has an
+answer in every cron format, both local-time errors, `exhausted` and the refusal
+of every RRULE format, and that any change to an
 expected value is reported.
 
 A binding must read this file, not a copy, and run every case through its own
@@ -228,7 +281,9 @@ public interface:
 * Compare the status number, the reason number if there is one, and the whole
   value. A page without a cursor has `more` set to `null`.
 * Do not skip a case. A binding without batch calls runs `cases` alone and says
-  so. Fail on a `version` or a call that it does not know.
+  so. A binding that lacks a call leaves out the cases of that call by its name,
+  prints how many, and says so in its document. Fail on a `version` or a call
+  that it does not know, even then.
 * For a mismatch, report the name of the case, the `tzdb` of the file and the
   one from `versions()`. If they differ, the cause can be new zone data.
 
@@ -455,10 +510,27 @@ must not change results, errors or visited periods. Work can differ,
 because the old engine charges for prefixes that it skips. Under any budget
 the new engine must give the outcome that the old one reaches with enough
 work, or `BudgetExceeded`. It may need at most one unit more than the old
-engine, which it spends to count the candidates of a uniform period. It
-also skips from a restart later than the second period, so it can visit fewer
-periods there and its next cursor can name another restart. That cursor must
-lead to the same page. It copies both trees under
+engine, which it spends to count the candidates of a uniform period.
+
+For a rule with COUNT and as many candidates in every period, the new engine
+also skips from a restart later than the second period. Its visited periods must
+then be the end of those of the old one, and its next cursor can name another
+restart, which must lead to the same page. For no other rule may the cursors
+differ.
+
+For a sub-daily rule in an IANA zone the new engine
+[visits fewer periods](verification.md#offsets-near-a-window). Its visited
+periods must then be a part of those of the old one without a gap, with the same
+instants retained at each. It can end sooner. It can start later only if the
+rule has no COUNT or is uniform. A uniform rule may visit its first period and
+then skip. A scan that ends at the period it skipped to may do so past the old
+end. `used` is compared from the first shared period if the rule
+has no COUNT. The old engine may read up to 4,500 more periods for these rules,
+so that it can finish. Where it cannot, such as with SECONDLY, the case is
+counted as cut short and only the public queries that the old engine answers are
+compared.
+
+The command copies both trees under
 `design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
 to each copy and links them into one [runner](../design/collector_diff/main.rs).
 If the signature of `collect_from` changes, edit the new probe only. A
@@ -549,7 +621,9 @@ whole specs. Each check runs through the model and through Occura. The
 properties in temporal.rs generate cron text from the grammar, with names,
 steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
 and mix the strings with calendars, intervals and exclusions in pages,
-`next` chains and `matches`. Two more compare the class of error and the
+`next` chains and `matches`. The slowest properties divide their cases among
+all cores with `on_every_core` in [the kit](#shared-test-kit). The seed, the
+cases and their number are those of one thread. Two more compare the class of error and the
 selected labels for generated text, for mutations of it and for arbitrary
 strings.
 
@@ -646,7 +720,8 @@ itself refuses one of the ten, a footer that contradicts the last transition.
 [kit.rs](../design/kit.rs) holds what the format targets have in common:
 real offset changes read from jiff, pages through `between` and `resume`,
 walks over `next`, membership at the instants where it tends to go wrong,
-and the comparison with recorded upstream results. The models do not use
+a way to check the cases of one property on every core, and the comparison
+with recorded upstream results. The models do not use
 it, because it calls Occura.
 
 ## Format gate

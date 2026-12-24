@@ -86,7 +86,7 @@ fn seconds(value: &Bound<'_, PyDateTime>) -> PyResult<i64> {
     if finer != 0 || since.getattr("microseconds")?.extract::<i64>()? != 0 {
         return Err(PyValueError::new_err(
             "datetime with a fraction of a second: instants are whole seconds. \
-             Round it, for example with .replace(microsecond=0)",
+             Round it: for next down, with .replace(microsecond=0), and for previous up, in UTC",
         ));
     }
     let days: i64 = since.getattr("days")?.extract()?;

@@ -554,6 +554,8 @@ DTSTART at second 17 of day zero. COUNT is absent or any positive signed
 32-bit value. The zone is absent or fixed at −17 seconds. All 256
 presence masks for the eight selector lists in `RRule::plain` are covered,
 including combinations the parser would reject. BYSETPOS is empty.
+The harness unwinds eight times, because `RRule::weekday_cycle` reads seven
+periods. With its first bound of four it failed on that loop.
 
 The harness supplies a plan directly, substitutes the day-zero date,
 uses the two-entry set model and records the index at `Grid::period`.
@@ -3575,6 +3577,71 @@ on both sides of the first success across next, matches, between and resume,
 with RDATE and EXDATE, both built-in policies and starts in a gap and
 a fold. Rejected shapes such as a fifth weekday or mixed ordinal signs
 are included to show they still agree.
+
+## Offsets near a window
+
+No Lean theorem, Verus contract or Kani harness covers this seek. The
+evidence is the argument below and tests. The existing proofs did not change.
+Their models use supplied offset bounds or the plain successor.
+
+A scan skips the labels before its `floor` and ends at a label from which on
+no instant can precede the cutoff. Both need bounds on the offset. Those of
+an IANA zone are a day on either side. `Neighborhood::offsets` in
+[zone.rs](../src/recurrence/zone.rs) gives closer ones at a UTC instant `t`,
+as `(min, max)`, for sub-daily rules in local labels:
+
+* No label before `t + min` has an instant at or after `t`. With `t` the
+  start of the window this is the floor.
+* No label from `t + max` on has an instant before `t`. With `t` the cutoff
+  this ends the scan.
+
+An instant here includes both sides of a gap, so a policy error that a
+skipped label would raise is not relevant either.
+
+The argument uses the zone probe of the
+[one-change successor](#one-change-iana-successor). It gives one offset for
+all of (lo-3d, lo+4d], or a single change from offset a to b at instant c
+with no other in (lo-3d, lo+5d]. Take a label x and the difference
+w = |b - a|.
+
+* With one offset o every label x has the single instant x - o.
+* An instant of x is x - a before c, x - b from c on, or lies in a gap with
+  both sides x - b < c <= x - a.
+* If t < c - w, take `min = max = a`. An instant x - b >= c would need
+  x >= c + b > t + a, so x is not before `t + a`. A gap label from `t + a` on
+  is at least c + a, so its lower side x - b is at least c - w > t.
+* If t > c + w, take `min = max = b`. An instant x - a < c would need
+  x < c + a < t + b, so x is not from `t + b` on. A gap label is less than
+  c + b, so its upper side x - a is less than c + w < t.
+* Otherwise the least and greatest of a and b hold for every instant.
+
+All of these instants and changes are within two days of t. The stop bound is
+therefore used for a cutoff up to two days after the start of the window, and
+the bounds of the whole zone after that. The probe declines two changes
+close together and the ends of the era, and the scan then uses the bounds of
+the zone for everything.
+
+A cursor of a counted rule names a restart by the bounds of the zone, and
+cursors do not change. `Scan::approach` therefore seeks a second time, from
+where `Scan::seek_uniform` ends. It applies to plain
+counted rules whose prefix [can be skipped](#counted-uniform-periods), so
+each skipped period spends one COUNT. It reports the skipped periods that a
+visit of each would have kept as restarts. They are a fixed number of periods
+apart, because the periods are equally long, and at most about 32 of them lie
+within the bounds of the zone.
+
+[nearby_tests.rs](../src/recurrence/nearby_tests.rs) checks the two statements
+on the mapping of labels around the changes of eight zones, and that the
+bounds are not wider than needed away from a change. It also compares
+between, resume, matches, the scan of next and cursor pages with a
+`Zone::new` table of the same changes, which has no such probe, under all 25
+policies with COUNT, UNTIL, RDATE and EXDATE. `mise run sweeps` runs the full
+set of 1,029,000 comparisons. [The collector
+comparison](testing.md#collector-comparison) covers 20 zones against an engine
+without this seek, and it compares cursors as text. Seven deliberate faults in
+the bounds, among them a seek one second late, a stop one second early, no
+margin at the change and bounds used too far from the cursor, each failed both.
+So did three in the restarts.
 
 ## Cron cycle and cross-format sets
 
