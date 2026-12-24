@@ -7,6 +7,9 @@ use super::{
 };
 use crate::days_in_month;
 use alloc::vec::Vec;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct Period {
@@ -35,7 +38,18 @@ fn month_start(m: i64) -> i64 {
 }
 
 // Rank of the first fixed-grid occurrence at or after the query lower bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 < stride,
+        lower > seed ==> lower - seed + stride <= i64::MAX,
+    ensures
+        r == super::transition::spec_index(seed as int, lower as int, stride as int),
+))]
 pub(super) fn first_index(seed: i64, lower: i64, stride: i64) -> i64 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(super::transition::spec_index);
+    }
     if lower <= seed {
         return 0;
     }
@@ -213,22 +227,12 @@ impl Product<'_> {
     pub fn len(&self) -> usize {
         self.size
     }
+    /// The item that `iter` yields at `i`, which must be less than the length.
+    pub fn label(&self, i: usize) -> i64 {
+        self.at(self.positions.get(i).copied().unwrap_or(i))
+    }
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.size).map(|i| self.at(self.positions.get(i).copied().unwrap_or(i)))
-    }
-    /// How many labels are below `t`, without visiting them all.
-    pub fn below(&self, t: i64) -> usize {
-        let (mut lo, mut hi) = (0, self.size);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let i = self.positions.get(mid).copied().unwrap_or(mid);
-            if self.at(i) < t {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
     }
     // Binary search avoids enumerating an entire year's seconds at parse time.
     pub fn contains(&self, t: i64) -> bool {
@@ -1128,6 +1132,22 @@ fn mixed_clock_order() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn labels_by_index_agree_with_iteration() {
+    let seed = 60 * DAY;
+    for (positions, expected) in [("", 8), (";BYSETPOS=1,3,-2,-1", 4), (";BYSETPOS=-1", 1)] {
+        let text =
+            alloc::format!("FREQ=MONTHLY;BYMONTHDAY=1,-1;BYHOUR=9,17;BYSECOND=0,30{positions}");
+        let rule = RRule::parse(&text).unwrap();
+        let period = Grid::new(&rule, seed).period(1).unwrap();
+        let product = rule.product(seed, date(seed / DAY), period).unwrap();
+        let labels: Vec<_> = (0..product.len()).map(|i| product.label(i)).collect();
+        assert!(product.iter().eq(labels.iter().copied()));
+        assert_eq!(labels.len(), expected);
+        assert!(labels.windows(2).all(|w| w[0] < w[1]));
     }
 }
 

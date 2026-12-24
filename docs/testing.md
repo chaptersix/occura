@@ -27,6 +27,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run sweeps` | The ignored long tests, optimized with overflow checks and debug assertions. Set `PROPTEST_CASES` for more cases |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
+| `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
@@ -35,8 +36,10 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
+| `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
 
 A design test fails if an `#[ignore]` test is run by no mise task. The Kani
@@ -105,10 +108,11 @@ instants with n − 1 units.
 
 [mode_tests.rs](../src/recurrence/mode_tests.rs) holds a table of rules, each
 with the way of searching it must select. Each row runs against the general
-form of the same loop, which starts at DTSTART and expands every BY part, from
+form of the same scan, which starts at DTSTART and expands every BY part, from
 several lower bounds and from every restart period that a cursor may name. A new
 way of searching does not compile without a name in the test, and a named one
-without a row fails it.
+without a row fails it. Rules in elapsed time run against an equal rule that
+tests every step.
 
 The design test crate enables the IANA adapter without changing public
 crate defaults. The iana_transition_series test compares bundled 2026f
@@ -143,6 +147,54 @@ code tables with `docs/host.md` and read the engine's source to find an
 `Error` or `Reason` variant without a number. To add a reason, append it to
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
+
+[The batch tests](../host/tests/batch.rs) compare each batch call with the
+single calls, row by row, for 400 generated batches of valid and invalid rows,
+kept and streamed. They repeat each batch in random ranges with small limits
+and compare the parts with the whole. Unit tests in
+[tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
+a chunk.
+
+### Conformance cases
+
+[host/conformance.json](../host/conformance.json) holds one list of cases for
+every host: this crate and each binding. [The test](../host/tests/conformance.rs)
+runs it here. Each case has:
+
+| Member | Contents |
+|---|---|
+| `name` | Unique. `gap-POLICY` and `overlap-POLICY` cover the named policies |
+| `source`, `why` | The heading that fixes the result, and how the result follows from it |
+| `open` | The arguments of `open`. `null` is an absent argument |
+| `query` | The call and its arguments, or `null` if `open` has to fail |
+| `expect` | `status`, the `reason` if the documents fix it, and for status 0 the `value`: an instant, a truth value, or a page with `items` and `more` |
+| `utc` | The instants of `query` and `expect` in readable form, for reviewers |
+
+To add a case, derive the result by hand from the source, as
+[rule 2](formats.md#rules) says. Write the readable instants first and convert
+them. Never paste what an implementation printed, Occura included. If Occura
+disagrees, report it and change neither side to make the test pass. Do not use
+an input whose meaning is still open. The test checks that the readable
+instants equal the numbers, that each source exists, that every format, named
+policy and status code of a single call is covered, and that any change to an
+expected value is reported.
+
+A binding must read this file, not a copy, and run every case through its own
+public interface:
+
+* Pass `format` and `policy` as names and `text` unchanged, including line
+  ends, NUL and characters outside ASCII.
+* Keep instants and `effort` exact. They need 64 signed and 32 unsigned bits.
+* If `query` is `null`, `open` has to fail with the expected status. Otherwise
+  `open` has to succeed and the query has to give it.
+* Compare the status number, the reason number if there is one, and the whole
+  value. A page without a cursor has `more` set to `null`.
+* Do not skip a case. Fail on a `version` or a call that it does not know.
+* For a mismatch, report the name of the case, the `tzdb` of the file and the
+  one from `versions()`. If they differ, the cause can be new zone data.
+
+When an update of the zone data moves an expected instant, derive it again from
+the new data and update `tzdb`. If no case fails, update only `tzdb`.
 
 ## Fuzzing
 
@@ -306,6 +358,23 @@ To isolate week numbering from weekday inheritance in dateutil, use
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
 
+## Collector comparison
+
+`mise run compare-collector` compares `Plan::collect_from` and the queries
+above it with the engine at commit 95ae3af. Use it for a refactoring that
+must not change results, errors, visited periods or cursors. Work can differ,
+because the old engine charges for prefixes that it skips. Under any budget
+the new engine must give the outcome that the old one reaches with enough
+work, or `BudgetExceeded`. It may need at most one unit more than the old
+engine, which it spends to count the candidates of a uniform period. It copies both trees under
+`design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
+to each copy and links them into one [runner](../design/collector_diff/main.rs).
+If the signature of `collect_from` changes, edit the new probe only. A
+difference prints the schedule, both answers and a replay command. Set
+COLLECTOR_CASES and COLLECTOR_SEED for other cases, and OCCURA_NEW to the
+absolute path of another tree. The old engine is not an authority on
+recurrence: a bug that both sides share is not reported.
+
 ## Cron
 
 [cron_reference.rs](../design/cron_reference.rs) is an independent model of
@@ -427,6 +496,49 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
+## Zone data
+
+[tzif_model.rs](../design/tzif_model.rs) decodes TZif bytes and the
+POSIX footer rule. It was written from RFC 9636 alone, without jiff or Occura,
+and its own tests include the RFC's Appendix B files.
+[zone_data.rs](../design/zone_data.rs) compares every bundled zone with it.
+[The contract](verification.md#zone-provider-contract) says what is compared,
+what was found and what stays trusted. The target compiles `zone.rs` a second
+time to reach its private functions.
+
+Around each transition it probes the instants one second either side of it,
+at it, a day either side and halfway to the next. It probes the labels one
+second either side of both ends of the gap or overlap, at the ends and in the
+middle, and the cursors at which the change enters or leaves the
+neighborhood. It adds the turn of each year, the ends of the range, the start
+of the 400-year shift, and every quarter hour within two days of the last
+explicit transition. Two daily rules cross each transition.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test zone_data -- --nocapture
+cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test zone_data -- --include-ignored --nocapture
+```
+
+| | Default | Sweep |
+|---|---|---|
+| Zones | 345 with distinct data | all 598 names |
+| Years | 1800-2100 and samples to 9999 | 1-9999 |
+| Transitions | 38,928 | 3,065,951 |
+| Instants, each with its next change | 1,846,339 | 97,102,376 |
+| Labels | 3,004,629 | 164,051,961 |
+| Neighborhoods | 756,235 | 42,880,853 |
+| Rule queries | 1,323,516 | 104,242,286 |
+
+`mise run sweeps` runs the target a second time with `--features tz-fat`, the
+form in which jiff reads zones by default.
+
+A new jiff-tzdb release changes the pinned counts. Run both commands, review
+any difference against the RFC and then pin the new counts.
+
+Further tests plant faults and require a difference: ten in the bytes that
+jiff reads, twelve in the engine's answers and five in the reference. jiff
+itself refuses one of the ten, a footer that contradicts the last transition.
+
 ## Shared test kit
 
 [kit.rs](../design/kit.rs) holds what the format targets have in common:
@@ -446,7 +558,8 @@ judge whether they are any good.
 Not covered: work counts and `BudgetExceeded` thresholds, the error
 policies, random invalid calendars and intervals, zones beyond those eight, and windows
 longer than 40 days. The model and Occura read the same bundled zone
-data, so an error in that data would not show.
+data through jiff. An error in that data would not show. An error in jiff's
+reading of it is what the [zone data check](#zone-data) looks for.
 
 ## Limits
 
@@ -454,7 +567,7 @@ A documented limit has a test at it and one past it for every public method
 that can reach it. [limits.toml](../design/limits.toml) lists them and
 [limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
 document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/`. Each `[[limit.entry]]` under it lists `points` as
+`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
 `Type::method`, and either the tests `at` and `past` as `file::function`, a
 `waiver` with the reason, or `pending = true` for a test still being written.
 A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.

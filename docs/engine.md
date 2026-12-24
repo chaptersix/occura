@@ -100,7 +100,9 @@ With feature `iana`, load `IanaZone::load("America/New_York")` and pass
 `zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
 (IANA 2026f). The exact name must match the fragment. It never reads
 system zone files. It covers years 0001–9999, like caller tables, although
-Jiff timestamps end earlier.
+Jiff timestamps end earlier. It
+[corrects Jiff](verification.md#zone-provider-contract) where the last listed
+transition of a zone meets its rule for later years.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
@@ -225,10 +227,6 @@ are distinct error paths.
   have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
-  For local labels one function finds the first period and the COUNT used
-  before it, and one loop searches from there. How it finds them depends on the
-  schedule, zone and policy, not on the query. Rules in elapsed time have a
-  loop of their own.
   Counted daily rules filtered only by weekday skip complete cycles.
   Counted rules whose later periods all hold the same number of
   candidates skip the periods that end before the window. This covers

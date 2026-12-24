@@ -528,9 +528,17 @@ dependencies = [
  "jiff-tzdb",
  "jsonschema",
  "occura",
+ "occura-host",
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "occura-host"
+version = "0.0.0"
+dependencies = [
+ "occura",
 ]
 
 [[package]]

@@ -31,6 +31,8 @@ pub enum Status {
     MissingTime = 10,
     /// A local time in an overlap, under a policy that rejects it.
     RepeatedTime = 11,
+    /// A batch stopped before this row. The call says where to continue.
+    NotAttempted = 12,
 }
 
 impl Status {
@@ -48,6 +50,7 @@ impl Status {
         Self::Unsynchronized,
         Self::MissingTime,
         Self::RepeatedTime,
+        Self::NotAttempted,
     ];
 
     /// The status of any result of this crate.
@@ -77,6 +80,7 @@ impl Status {
             Self::Unsynchronized => "unsynchronized",
             Self::MissingTime => "missing-time",
             Self::RepeatedTime => "repeated-time",
+            Self::NotAttempted => "not-attempted",
         }
     }
 }
@@ -95,6 +99,8 @@ pub enum Detail {
     UnknownPolicy,
     /// A start was given to a format whose text has none or its own.
     UnexpectedStart,
+    /// The arguments of a batch call do not fit together.
+    BatchShape,
     /// The engine's reason.
     Engine(Reason),
 }
@@ -108,6 +114,7 @@ impl Detail {
             Self::UnknownFormat => 2,
             Self::UnknownPolicy => 3,
             Self::UnexpectedStart => 4,
+            Self::BatchShape => 5,
             Self::Engine(reason) => reason_code(reason).unwrap_or(1),
         }
     }
@@ -121,6 +128,7 @@ impl fmt::Display for Detail {
             Self::UnknownFormat => f.write_str("unknown format name"),
             Self::UnknownPolicy => f.write_str("unknown policy name"),
             Self::UnexpectedStart => f.write_str("start with a format that takes none"),
+            Self::BatchShape => f.write_str("batch columns, outputs or row range do not fit"),
             Self::Engine(reason) => reason.fmt(f),
         }
     }
@@ -374,6 +382,7 @@ mod tests {
             Detail::UnknownFormat,
             Detail::UnknownPolicy,
             Detail::UnexpectedStart,
+            Detail::BatchShape,
         ];
         let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
         let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));
@@ -401,8 +410,11 @@ mod tests {
         let body = source.split_once("pub enum Error {\n").unwrap().1;
         let body = body.split("\n}").next().unwrap();
         let variants = body.lines().map(str::trim).filter(|l| !l.starts_with("//"));
-        // Statuses 0, 1 and 2 are not errors.
-        let mut statuses: Vec<String> = Status::ALL[3..].iter().map(|s| format!("{s:?}")).collect();
+        // Statuses 0, 1, 2 and 12 are not errors.
+        let mut statuses: Vec<String> = Status::ALL[3..12]
+            .iter()
+            .map(|s| format!("{s:?}"))
+            .collect();
         let mut variants: Vec<String> = variants
             .map(|l| l.split(['(', ',']).next().unwrap().into())
             .collect();

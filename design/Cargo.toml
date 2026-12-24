@@ -21,6 +21,7 @@ jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 occura = { path = "..", features = ["iana"] }
+occura-host = { path = "../host" }
 jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
 jiff-tzdb = "=1.0.0"
 
@@ -58,11 +59,22 @@ path = "performance.rs"
 harness = false
 
 [features]
+# zone_data compiles the engine's zone.rs, whose adapter has this condition.
+default = ["iana"]
+iana = []
+# jiff's default expands footer rules through 2037 when it loads a zone. An
+# application that uses jiff with its defaults gives Occura that reader.
+tz-fat = ["jiff/tz-fat"]
 allocation-counts = []
 
 [[bench]]
 name = "scale"
 path = "scale.rs"
+harness = false
+
+[[bench]]
+name = "batch"
+path = "batch.rs"
 harness = false
 
 [[test]]
@@ -96,6 +108,18 @@ path = "temporal_memory.rs"
 [[test]]
 name = "limits"
 path = "limits.rs"
+
+[[test]]
+name = "collector_diff"
+path = "collector_diff.rs"
+
+[[test]]
+name = "zone_data"
+path = "zone_data.rs"
+
+# zone_data compiles engine sources that carry the Kani and Verus conditions.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)'] }
 
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]

@@ -1,6 +1,8 @@
 //! Paging cursors that keep the COUNT consumed before a restart period.
 use super::{
-    query::{Retained, Search},
+    elapsed::Steps,
+    period::Grid,
+    query::{Reached, Retained},
     resolution::{Gap, Overlap, Policy, SubDaily},
     Error, Instant, IntoQueryTime, Limits, Plan, Reason, Zone,
 };
@@ -276,23 +278,31 @@ impl Trail {
             .map(|m| (m.period, m.used))
     }
 }
-impl Retained {
-    /// The last item of the page, once `cap` minus one instants are known.
-    /// The final instant of a full set is the lookahead.
-    fn last_item(&self, cap: usize) -> Option<i64> {
-        match self {
-            Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
-            Self::Point(_) => None,
+// Without a trail the plan has no restarts to remember.
+impl Reached for Option<Trail> {
+    fn reached(&mut self, period: i64, used: i64, start: i64, out: &Retained) {
+        if let Some(trail) = self {
+            trail.mark(period, used, start, out);
         }
-        .copied()
     }
 }
 
 impl Plan {
-    /// The search whose periods a restart indexes, or `None` to resume by
-    /// instant.
-    fn restarts(&self) -> Option<Search<'_>> {
-        self.search().filter(Search::restarts)
+    /// The grid that a restart indexes, or `None` to resume by instant.
+    ///
+    /// Uncounted rules seek directly and plain fixed UTC rules compute their
+    /// rank, so neither needs a restart. Elapsed-time rules step by instant,
+    /// not through [`Grid`] periods in local order, so a restart has no
+    /// meaning for them. Any other such mode must return `None` here too.
+    fn restart_grid(&self) -> Option<(Grid, i64)> {
+        let (rule, seed) = (self.schedule.rule.as_ref()?, self.schedule.start?);
+        let limit = i64::from(rule.count?);
+        if self.zone.is_some() && Steps::apply(rule, self.policy) {
+            return None;
+        }
+        let grid = Grid::new(rule, seed);
+        let ranked = self.zone.is_none() && rule.plain() && grid.fixed();
+        (!ranked).then_some((grid, limit))
     }
     fn offsets(&self) -> (i64, i64) {
         self.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
@@ -375,9 +385,8 @@ impl Plan {
             return true;
         }
         let reach = cursor.last + 1 + self.offsets().0;
-        self.restarts().is_some_and(|search| {
-            (1..=search.grid().seek(reach)).contains(&cursor.period)
-                && (0..=search.limit()).contains(&cursor.used)
+        self.restart_grid().is_some_and(|(grid, limit)| {
+            (1..=grid.seek(reach)).contains(&cursor.period) && (0..=limit).contains(&cursor.used)
         })
     }
     fn bind<T: IntoQueryTime>(&self, window: Range<T>) -> Result<Cursor, Error> {
@@ -408,46 +417,27 @@ impl Plan {
         }
         let (min, max) = self.offsets();
         let cap = l.items + 1;
-        let mut trail = Trail {
+        let mut trail = self.restart_grid().map(|_| Trail {
             marks: VecDeque::new(),
             min,
             max,
             cap,
-        };
-        let restarts = self.restarts().is_some();
+        });
         let restart = (from.period, from.used);
-        let found = self.collect_from(
-            restart,
-            |period, used, start, out| {
-                if restarts {
-                    trail.mark(period, used, start, out)
-                }
-            },
-            lo..from.end,
-            cap,
-            l.work,
-        )?;
-        let Retained::Page(mut ts) = found else {
-            unreachable!()
-        };
-        let mut more = None;
-        if ts.len() > l.items {
-            ts.pop_last();
-            more = ts.last().map(|&last| {
-                // The previous restart stays sound for a later last item.
-                let (period, used) = trail.latest(last).unwrap_or(restart);
-                Cursor {
-                    last,
-                    period,
-                    used,
-                    ..from
-                }
-            });
-        }
-        Ok(CursorPage {
-            items: ts.into_iter().map(Instant).collect(),
-            more,
-        })
+        let found = self.collect_from(restart, &mut trail, lo..from.end, cap, l.work)?;
+        let (items, last) = found.page(l.items);
+        let more = last.map(|Instant(last)| {
+            // The previous restart stays sound for a later last item.
+            let latest = trail.as_ref().and_then(|t| t.latest(last));
+            let (period, used) = latest.unwrap_or(restart);
+            Cursor {
+                last,
+                period,
+                used,
+                ..from
+            }
+        });
+        Ok(CursorPage { items, more })
     }
 }
 
