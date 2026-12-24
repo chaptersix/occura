@@ -1,0 +1,9 @@
+using Ical.Net; using Ical.Net.DataTypes; using Ical.Net.CalendarComponents; using Ical.Net.Evaluation;
+static string Z(CalDateTime d){ if(d==null) return "null"; try{ return d.HasTime? d.AsUtc.ToString("yyyyMMdd'T'HHmmss'Z'")+(d.IsFloating?"(floating)":"") : d.Date.ToString("yyyyMMdd")+"(date)"; }catch(Exception e){ return "ERR:"+e.GetType().Name; } }
+static void Show(string l,Func<string> f){ string r; try{ r=f(); }catch(Exception e){ var x=e.InnerException??e; r="THROW "+x.GetType().FullName+": "+x.Message.Substring(0,Math.Min(160,x.Message.Length)); } Console.WriteLine(l+" "+r); }
+if(args[0]=="info"){ Console.WriteLine("NodaTime TZDB "+NodaTime.DateTimeZoneProviders.Tzdb.VersionId); var c0=Ical.Net.Calendar.Load(File.ReadAllText(args[1])); foreach(var p in c0.Events.First().RecurrenceDates.GetAllPeriods()) Console.WriteLine($"parsed RDATE start={p.StartTime} end={p.EndTime} dur={p.Duration} eff={p.EffectiveEndTime}"); return; }
+Ical.Net.Calendar cal=null; try{ cal=Ical.Net.Calendar.Load(File.ReadAllText(args[0])); }catch(Exception e){ Console.WriteLine("PARSE-FAIL "+e.GetType().FullName+": "+e.Message.Substring(0,Math.Min(160,e.Message.Length))); return; }
+if(cal==null){ Console.WriteLine("PARSE-FAIL null"); return; }
+var s=new CalDateTime(args[1]); var e2=new CalDateTime(args[2]); var endUtc=e2.AsUtc;
+Show("occ:",()=>{ var o=new List<string>(); int n=0; foreach(var x in cal.GetOccurrences<CalendarEvent>(s,new EvaluationOptions{MaxUnmatchedIncrementsLimit=100000})){ if(x.Period.StartTime.AsUtc>=endUtc) break; if(n++<12) { var ce=(CalendarEvent)x.Source; o.Add(Z(x.Period.StartTime)+"/"+Z(x.Period.EffectiveEndTime)+"["+ce.Summary+(ce.Status!=null?","+ce.Status:"")+"]"); } else break; } return string.Join(" ",o)+" ("+n+")"; });
+Show("freebusy:",()=>{ var fb=cal.GetFreeBusy(s,e2); return fb==null?"null":string.Join(" ",fb.Entries.Take(12).Select(p=>Z(p.StartTime)+"/"+Z(p.EffectiveEndTime)+"["+p.Status+"]")); });

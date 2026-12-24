@@ -4,8 +4,11 @@
 //! exist and are wired into the build, CI and the documents, and prints one
 //! line per missing piece. A new entry with nothing behind it therefore
 //! prints the list of work to do. See docs/formats.md.
+mod unproved;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use unproved::{Cause, Unproved, UNPROVED};
 
 /// Keys of `[<format>]` with what each must name.
 const KEYS: [(&str, &str); 13] = [
@@ -613,16 +616,21 @@ fn not_run(repo: &Repo, name: &str, runs: &[String]) -> Vec<String> {
 /// what counts as passed, in order. A pull request must run everything whatever
 /// the lookup finds. A skipped `ci` could count as passed, so a run that may
 /// skip it has another name for it.
-const DECIDES: [&str; 14] = [
+const DECIDES: [&str; 19] = [
     "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}",
     "cancel-in-progress: true",
+    "found: ${{ steps.find.outputs.found }}",
     "if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'",
     r#"number=$(gh api -X GET "$pulls" -f state=open -f head="$HEAD" --jq '.[0].number // empty') || exit 0"#,
     r#"[ -n "$number" ] || exit 0"#,
     r#"now=$(gh api "$pulls/$number" --jq '[.state, .head.repo.full_name, .head.sha, .mergeable] | map(tostring) | join(" ")') || exit 0"#,
+    r#""open $GITHUB_REPOSITORY $GITHUB_SHA true")"#,
+    r#"echo found=true >> "$GITHUB_OUTPUT""#,
+    r#""open $GITHUB_REPOSITORY $GITHUB_SHA false") exit 0 ;;"#,
     "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
     "- run: mise run ${{ matrix.task }}",
     "if: failure()",
+    "if-no-files-found: ignore",
     "if: github.event_name == 'pull_request' || needs.covered.outputs.found != 'true'",
     "- run: mise run python",
     "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}",
@@ -650,7 +658,7 @@ fn one_result(repo: &Repo) -> Vec<String> {
         ));
     }
     let words = ["if:", "||", "exclude", "continue-on-error", "group:"];
-    let more = ["cancel-in-progress", "mise run", "jq "];
+    let more = ["cancel-in-progress", "mise run", "jq ", "found", "open $"];
     let mut found = text
         .lines()
         .map(|l| l.split(" #").next().unwrap().trim())
@@ -1045,7 +1053,7 @@ fn each_requirement_is_enforced() {
         &[".github/workflows/ci.yml: calls cargo directly. Use a mise task"],
     );
     let ci = ".github/workflows/ci.yml";
-    const TASK: &str = DECIDES[7];
+    const TASK: &str = DECIDES[11];
     let decides = |line: &str, due: &str| {
         format!("{ci} has `{line}` where DECIDES in design/formats.rs has `{due}`")
     };
@@ -1054,6 +1062,14 @@ fn each_requirement_is_enforced() {
     case(
         &[(ci, "- task: sweep-temporal-heavy\n", "")],
         &["ci.yml does not run `mise run sweep-temporal-heavy`"],
+    );
+    // platforms.yml also runs this one, but only nightly.
+    case(
+        &[(ci, "mise run python", "true")],
+        &[
+            "ci.yml does not run `mise run python`",
+            &decides(DECIDES[16], DECIDES[15]),
+        ],
     );
     let weekly = "jobs:\n  a:\n    steps:\n      - run: mise run proofs\n";
     let mut repo = Repo::new();
@@ -1123,11 +1139,11 @@ fn each_requirement_is_enforced() {
     let runs = format!("if: github.event_name == 'pull_request' || {covered}");
     let last = format!("if: always() && (github.event_name == 'pull_request' || {covered})");
     let named = "name: ${{ github.event_name == 'pull_request' && 'ci' || 'branch-ci' }}";
-    let verdict = DECIDES[13];
+    let verdict = DECIDES[18];
     for (from, to, line, due) in [
         // A pull request's result must not depend on the lookup.
         ("if: always() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", "if: always() && needs.covered.outputs.found != 'true'", "if: always() && needs.covered.outputs.found != 'true'", &*last),
-        ("if: github.event_name == 'push' && ", "if: ", "if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'", DECIDES[2]),
+        ("if: github.event_name == 'push' && ", "if: ", "if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'", DECIDES[3]),
         ("if: always() &&", "if: success() &&", "if: success() && (github.event_name == 'pull_request' || needs.covered.outputs.found != 'true')", &*last),
         (" || 'branch-ci' }}", " || 'ci' }}", "name: ${{ github.event_name == 'pull_request' && 'ci' || 'ci' }}", named),
         // Nothing may leave out a step or a job, or hide its failure.
@@ -1136,6 +1152,9 @@ fn each_requirement_is_enforced() {
         ("    name: python (", "    continue-on-error: true\n    name: python (", "continue-on-error: true", &*runs),
         ("        env:\n          NEEDS:", "        continue-on-error: true\n        env:\n          NEEDS:", "continue-on-error: true", "the end"),
         ("== \"success\")'", "== \"success\")' || true", &*format!("{verdict} || true"), verdict),
+        // Only the lookup may answer that a pull request covers a push.
+        ("found: ${{ steps.find.outputs.found }}", "found: true", "found: true", DECIDES[2]),
+        ("$GITHUB_SHA false\") exit 0 ;;", "$GITHUB_SHA false\")", "\"open $GITHUB_REPOSITORY $GITHUB_SHA false\")", DECIDES[9]),
         // Runs on main are not cancelled.
         ("github.ref == 'refs/heads/main' && github.run_id || github.ref", "github.ref", "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}", DECIDES[0]),
     ] {
@@ -1175,55 +1194,53 @@ fn each_requirement_is_enforced() {
 
 // ---------------------------------------------------------------- ignored tests
 
-/// Ignored tests that no mise task runs, by file, the start of the `ignore`
-/// reason, and why. A waiver that excuses nothing fails.
-const MANUAL: [(&str, &str, &str); 1] = [(
-    "design/kani.rs",
-    "requires Kani",
-    "Kani checks are run by hand, see docs/verification.md",
-)];
-
 struct Ignored {
     file: String,
     name: String,
-    reason: String,
+}
+
+/// The Rust files under the directories.
+fn sources(repo: &Repo, dirs: &[&str]) -> Vec<String> {
+    fn walk(repo: &Repo, dir: &str, out: &mut Vec<String>) {
+        for name in repo.names(dir) {
+            let path = format!("{dir}/{name}");
+            if name.ends_with(".rs") {
+                out.push(path);
+            } else if name != "target" {
+                walk(repo, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for dir in dirs {
+        walk(repo, dir, &mut out);
+    }
+    out
+}
+
+/// The name that a line declares with `fn`.
+fn declared(line: &str) -> Option<&str> {
+    let (_, after) = line.split_once("fn ")?;
+    let end = after.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$');
+    Some(&after[..end.unwrap_or(after.len())])
 }
 
 /// Every test marked `#[ignore]` under `src/`, `tests/` and `design/`. The
 /// attribute must start its line, and the next `fn` names the test.
 fn ignored_tests(repo: &Repo) -> Vec<Ignored> {
-    fn walk(repo: &Repo, dir: &str, out: &mut Vec<Ignored>) {
-        for name in repo.names(dir) {
-            let path = format!("{dir}/{name}");
-            if name == "target" {
-                continue;
-            }
-            if !name.ends_with(".rs") {
-                walk(repo, &path, out);
-                continue;
-            }
-            let mut pending = None;
-            for line in repo.text(&path).lines().map(str::trim) {
-                if let Some(rest) = line.strip_prefix("#[ignore") {
-                    pending = Some(rest.split('"').nth(1).unwrap_or_default().to_string());
-                }
-                let Some((_, after)) = line.split_once("fn ") else {
-                    continue;
-                };
-                if let Some(reason) = pending.take() {
-                    let end = after.find(|c: char| !c.is_alphanumeric() && c != '_');
-                    out.push(Ignored {
-                        file: path.clone(),
-                        name: after[..end.unwrap_or(after.len())].to_string(),
-                        reason,
-                    });
-                }
+    let mut out = Vec::new();
+    for file in sources(repo, &["src", "tests", "design"]) {
+        let mut pending = false;
+        for line in repo.text(&file).lines().map(str::trim) {
+            pending |= line.starts_with("#[ignore");
+            let Some(name) = declared(line) else { continue };
+            if std::mem::take(&mut pending) {
+                out.push(Ignored {
+                    file: file.clone(),
+                    name: name.to_string(),
+                });
             }
         }
-    }
-    let mut out = Vec::new();
-    for dir in ["src", "tests", "design"] {
-        walk(repo, dir, &mut out);
     }
     out
 }
@@ -1294,32 +1311,16 @@ fn runs(repo: &Repo, command: &str, test: &Ignored) -> bool {
 fn orphans(repo: &Repo) -> Vec<String> {
     let mise = repo.text("mise.toml");
     let (commands, _) = joined(&test_commands(&mise));
-    let mut used = [false; MANUAL.len()];
-    let mut out = Vec::new();
-    for test in ignored_tests(repo) {
-        if commands.iter().any(|c| runs(repo, c, &test)) {
-            continue;
-        }
-        let waiver = MANUAL
-            .iter()
-            .position(|w| w.0 == test.file && test.reason.starts_with(w.1));
-        match waiver {
-            Some(i) => used[i] = true,
-            None => out.push(format!(
+    ignored_tests(repo)
+        .iter()
+        .filter(|test| !commands.iter().any(|c| runs(repo, c, test)))
+        .map(|test| {
+            format!(
                 "{}: no mise task runs the ignored test {}",
                 test.file, test.name
-            )),
-        }
-    }
-    for (waiver, used) in MANUAL.iter().zip(used) {
-        if !used {
-            out.push(format!(
-                "the waiver for {} excuses nothing: {}",
-                waiver.0, waiver.2
-            ));
-        }
-    }
-    out
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -1350,6 +1351,334 @@ fn an_orphaned_ignored_test_is_reported() {
         found.iter().any(|m| m.ends_with("every_utc_midnight")),
         "{found:#?}"
     );
+}
+
+/// The harness attribute, split so that this file does not contain it.
+const PROOF: &str = concat!("kani::", "proof");
+
+/// The Kani harnesses of every crate, by file, and what cannot be read. The
+/// attribute must be on its own line, and the next `fn` names the harness. A
+/// macro that writes a harness takes the name as its first argument.
+fn harnesses(repo: &Repo) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
+    let dirs = [
+        "src", "tests", "design", "host", "bindings", "fuzz", "spikes",
+    ];
+    for file in sources(repo, &dirs) {
+        let text = repo.text(&file);
+        let (mut pending, mut rules) = (false, "");
+        for line in text.lines().map(str::trim) {
+            if let Some(rest) = line.strip_prefix("macro_rules! ") {
+                rules = rest.trim_end_matches([' ', '{']);
+            }
+            if line.contains(PROOF) && !line.starts_with("//") {
+                if pending || !line.starts_with("#[") || line.contains("fn ") {
+                    unread.push(format!("{file}: cannot read the harness at `{line}`"));
+                }
+                pending = true;
+                continue;
+            }
+            let Some(name) = declared(line) else { continue };
+            if !std::mem::take(&mut pending) {
+                continue;
+            }
+            if !name.starts_with('$') {
+                out.push((file.clone(), name.to_string()));
+                continue;
+            }
+            let calls: Vec<_> = text.split(&format!("{rules}!(")).skip(1).collect();
+            if calls.is_empty() || text.contains(&format!("{rules}! ")) {
+                unread.push(format!("{file}: cannot read the harnesses of {rules}!"));
+            }
+            for call in calls {
+                let end = call.find([',', ')']).unwrap_or(call.len());
+                out.push((file.clone(), call[..end].trim().to_string()));
+            }
+        }
+        if pending {
+            unread.push(format!("{file}: a harness attribute has no function"));
+        }
+    }
+    (out, unread)
+}
+
+/// Harnesses that no ignored test of design/kani.rs passes to Kani, and names
+/// that two harnesses share, because one test cannot stand for both.
+fn unrun(repo: &Repo) -> Vec<String> {
+    let runner = repo.text("design/kani.rs");
+    let (mut pending, mut inside) = (false, false);
+    let mut bodies = String::new();
+    for line in runner.lines() {
+        pending |= line.starts_with("#[ignore");
+        if line.starts_with("fn ") {
+            inside = std::mem::take(&mut pending);
+        }
+        if inside && !line.trim_start().starts_with("//") {
+            bodies.push_str(line.trim());
+        }
+        inside &= line != "}";
+    }
+    // The name in a comparison, or as the text of a check, runs nothing.
+    let named = |name: &str| {
+        let quoted = format!("\"{name}\"");
+        bodies.match_indices(&quoted).any(|(at, _)| {
+            let after = bodies[at + quoted.len()..].trim_start_matches([',', ' ']);
+            !bodies[..at].trim_end().ends_with("==")
+                && !["\"SUCCESS\"", "\"SATISFIED\""]
+                    .iter()
+                    .any(|status| after.starts_with(status))
+        })
+    };
+    let (found, mut out) = harnesses(repo);
+    let mut seen = BTreeSet::new();
+    for (file, name) in &found {
+        if !seen.insert(name) {
+            out.push(format!("{file}: another harness is named {name}"));
+        } else if !named(name) {
+            out.push(format!(
+                "{file}: no test in design/kani.rs runs the harness {name}"
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn every_kani_harness_is_run() {
+    let repo = Repo::new();
+    let (names, _) = harnesses(&repo);
+    for name in ["unix_public", "product_clock_hms", "part_assembly"] {
+        assert!(names.iter().any(|(_, n)| n == name), "{name} is not found");
+    }
+    let found = unrun(&repo);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_kani_harness_without_a_runner_test_is_reported() {
+    let case = |path: &str, text: String, expected: &[&str]| {
+        let mut repo = Repo::new();
+        repo.edits.insert(path.to_string(), Some(text));
+        assert_eq!(unrun(&repo), expected);
+    };
+    let missing = "src/orphan.rs: no test in design/kani.rs runs the harness";
+    case(
+        "src/orphan.rs",
+        format!(
+            "#[{PROOF}]\n#[kani::unwind(3)]\nfn alone() {{}}\n\
+             macro_rules! many {{\n($name:ident) => {{\n#[{PROOF}]\nfn $name() {{}}\n}};\n}}\n\
+             many!(first);\nmany!(second);\n"
+        ),
+        &["alone", "first", "second"]
+            .map(|name| format!("{missing} {name}"))
+            .each_ref()
+            .map(String::as_str),
+    );
+    // The text of a check in the runner has this name.
+    case(
+        "src/orphan.rs",
+        format!("#[{PROOF}]\nfn interior() {{}}\n"),
+        &[&format!("{missing} interior")],
+    );
+    case(
+        "host/src/orphan.rs",
+        format!("#[{PROOF}]\nfn unix_public() {{}}\n"),
+        &["host/src/orphan.rs: another harness is named unix_public"],
+    );
+    case(
+        "src/orphan.rs",
+        format!("use {PROOF};\n"),
+        &[
+            &format!("src/orphan.rs: cannot read the harness at `use {PROOF};`"),
+            "src/orphan.rs: a harness attribute has no function",
+        ],
+    );
+    case(
+        "src/orphan.rs",
+        format!(
+            "macro_rules! m {{\n($n:ident) => {{\n#[{PROOF}]\nfn $n() {{}}\n}};\n}}\nm! {{ a }}\n"
+        ),
+        &["src/orphan.rs: cannot read the harnesses of m!"],
+    );
+
+    let runner = |from: &str, to: &str| {
+        let text = Repo::new().text("design/kani.rs");
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    case(
+        "design/kani.rs",
+        runner(
+            "collector(\"collector_page\")",
+            "// \"collector_page\"\ncollector(\"other\")",
+        ),
+        &["design/collector.rs: no test in design/kani.rs runs the harness collector_page"],
+    );
+    case(
+        "design/kani.rs",
+        runner("        \"product_clock_indices\",\n", ""),
+        &["src/recurrence/period.rs: no test in design/kani.rs runs the harness product_clock_indices"],
+    );
+}
+
+/// What docs/verification.md says of a harness in design/unproved.rs.
+const NOT_PROVED: &str = "not currently proved on the nightly runner";
+
+/// Entries of the list that name no harness or issue, and harnesses on which
+/// the list and docs/verification.md differ. The statement belongs in the
+/// section with the harness's command.
+fn misreported(repo: &Repo, list: &[Unproved]) -> Vec<String> {
+    let (found, _) = harnesses(repo);
+    let doc = repo.text("docs/verification.md");
+    // The harnesses that a paragraph says are not proved, by section.
+    let stated = |section: &str| -> Vec<(String, String)> {
+        section
+            .split("\n\n")
+            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|p| p.contains(NOT_PROVED))
+            .flat_map(|p| {
+                let quoted = p.split('`').skip(1).step_by(2);
+                let names: Vec<_> = quoted.map(|name| (name.to_string(), p.clone())).collect();
+                names
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for &Unproved { harness, issue, .. } in list {
+        if !seen.insert(harness) {
+            out.push(format!("{harness} is listed twice"));
+        }
+        if !found.iter().any(|(_, name)| name == harness) {
+            out.push(format!("{harness} is not a harness"));
+        }
+        if issue == 0 {
+            out.push(format!("{harness} has no issue"));
+        }
+        let command = format!("--test kani {harness} ");
+        let link = format!("[#{issue}](");
+        let said = doc
+            .split("\n#")
+            .filter(|section| section.contains(&command))
+            .flat_map(stated)
+            .any(|(name, paragraph)| name == harness && paragraph.contains(&link));
+        if !said {
+            out.push(format!(
+                "docs/verification.md does not say at {harness} that it is {NOT_PROVED}, with #{issue}"
+            ));
+        }
+    }
+    for (name, _) in stated(&doc) {
+        if found.iter().any(|(_, n)| *n == name) && !seen.contains(name.as_str()) {
+            out.push(format!(
+                "docs/verification.md says that {name} is {NOT_PROVED}, but it is not listed"
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn unproved_harnesses_are_reported_in_the_document() {
+    let found = misreported(&Repo::new(), UNPROVED);
+    assert!(found.is_empty(), "design/unproved.rs: {found:#?}");
+}
+
+#[test]
+fn a_wrong_entry_for_an_unproved_harness_is_reported() {
+    let mut repo = Repo::new();
+    let doc = |statement: &str| {
+        format!("### One\n\ncargo test --test kani unix_public -- --ignored\n\n{statement}\n\n### Two\n")
+    };
+    let entry = |harness, issue| Unproved {
+        harness,
+        issue,
+        cause: Cause::Memory,
+        defect: None,
+    };
+    let mut case = |text: String, list: &[Unproved], expected: &[&str]| {
+        repo.edits
+            .insert("docs/verification.md".to_string(), Some(text));
+        assert_eq!(misreported(&repo, list), expected);
+    };
+    let good = "`unix_public` is not currently\nproved on the nightly runner ([#7](x)).";
+    let unsaid =
+        format!("docs/verification.md does not say at unix_public that it is {NOT_PROVED}");
+    case(doc(good), &[entry("unix_public", 7)], &[]);
+    case(
+        doc(""),
+        &[entry("unix_public", 7)],
+        &[&format!("{unsaid}, with #7")],
+    );
+    // The statement in another section, and with another issue.
+    case(
+        doc("") + "\n" + good,
+        &[entry("unix_public", 7)],
+        &[&format!("{unsaid}, with #7")],
+    );
+    case(
+        doc(good),
+        &[entry("unix_public", 8)],
+        &[&format!("{unsaid}, with #8")],
+    );
+    case(
+        doc(&good.replace("#7", "#0")),
+        &[entry("unix_public", 0)],
+        &["unix_public has no issue"],
+    );
+    case(
+        doc(good).replace("unix_public", "no_such"),
+        &[entry("no_such", 7)],
+        &["no_such is not a harness"],
+    );
+    case(
+        doc(good),
+        &[entry("unix_public", 7), entry("unix_public", 7)],
+        &["unix_public is listed twice"],
+    );
+    case(
+        doc(good),
+        &[],
+        &[&format!(
+            "docs/verification.md says that unix_public is {NOT_PROVED}, but it is not listed"
+        )],
+    );
+}
+
+/// Name every unproved harness in the job summary, then ask GitHub for the
+/// issues. Only the answer `open` passes, so an API error does not.
+#[test]
+#[ignore = "needs gh and network access"]
+fn unproved_issues_are_open() {
+    let mut summary = String::from("### Kani harnesses that are not proved\n\n");
+    for e in UNPROVED {
+        summary += &format!("* `{}`: {}, {}\n", e.harness, e.cause, e.status());
+    }
+    if UNPROVED.is_empty() {
+        summary += "None is listed.\n";
+    }
+    eprintln!("{summary}");
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        std::fs::write(path, &summary).expect("write the job summary");
+    }
+    let issues: BTreeSet<u32> = UNPROVED.iter().map(|e| e.issue).collect();
+    let wrong: Vec<_> = issues.into_iter().filter_map(not_open).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Why an issue does not count as open.
+fn not_open(issue: u32) -> Option<String> {
+    let path = format!("repos/chaptersix/occura/issues/{issue}");
+    let output = std::process::Command::new("gh")
+        .args(["api", &path, "--jq", ".state"])
+        .output()
+        .expect("run gh");
+    let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if output.status.success() && state == "open" {
+        return None;
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    Some(format!("#{issue}: {state} {}", error.trim()))
 }
 
 /// The entry that docs/formats.md gives to start from names everything a

@@ -11,7 +11,7 @@ current Rust.
 
 CI checks the core Lean model and the
 [Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
-Kani checks are manual.
+[A nightly workflow](#running-the-kani-harnesses) runs every Kani harness.
 
 ## Core model checks
 
@@ -1449,6 +1449,10 @@ Only a surviving second two followed by the addition at three yields a
 cursor. The proof requires one MINUTELY period or three SECONDLY periods,
 enough to exhaust both possible counts.
 
+`page_filtered` is not currently proved on the nightly runner
+([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
+record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
+
 The two page harnesses exercise `between` and `resume` on the shared plan.
 They compare the budget error, item count, first item and cursor for every
 work budget and require witnesses for lookahead, a resumed addition, an
@@ -1529,10 +1533,16 @@ cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered 
 cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
 ```
 
+`page_filtered` is not currently proved on the nightly runner
+([#77](https://github.com/chaptersix/occura/issues/77)), and no passing run is on
+record. It runs out of memory, and its unwinding bound is too low for `memcmp`.
+
 The checks share a structured schedule and a reference plan.
-`compile_filtered` and `compile_minute` verify that schedule validation preserves the
-valid input and rejects a seed at second one. For valid inputs each check
-compares every field returned by `compile()` against the reference plan.
+`compile_filtered` and `compile_minute` verify that schedule validation preserves
+the valid input and rejects a seed at second one with `Error::Unsynchronized`.
+They compare schedules part by part with the dates as written, because `==` sorts
+the dates and Kani unrolls that sort. For valid inputs each
+check compares every field returned by `compile()` against the reference plan.
 `collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
 Period generation, date filtering, candidate iteration and work charging
 use production code. The Kani configuration replaces
@@ -1664,7 +1674,7 @@ transition times, widths and local labels.
 
 This finite check relies on the Rust generator, the translation of enum
 variants and timestamps, and consistent execution of the oracle in the
-host build and Kani. The proof audit runs in CI. Kani remains manual.
+host build and Kani. The proof audit runs in CI. Kani runs nightly.
 Parsing, general transitions and a composed Rust execution proof remain
 open. The [native test](../tests/audit.rs)
 parses each case, uses the real set and calendar, and compares 72,000
@@ -2472,6 +2482,10 @@ The combined builder and iterator check remains open. Replay this experimental c
 cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
 ```
 
+`secondly_product` is not currently proved on the nightly runner
+([#78](https://github.com/chaptersix/occura/issues/78)), and no passing run is on
+record. It runs out of time.
+
 For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
 constructs a plain SECONDLY rule with interval one, Monday week start
 and no limits. It exercises the production product builder, date predicate,
@@ -2522,7 +2536,7 @@ A composed proof remains open.
 ### Rust period indexing
 
 Use the commands below with Kani 0.68.0. The variable-width checks also
-require Z3 (tested with 4.15.4) as `z3` on PATH. CBMC 6.11 fails to
+require Z3 4.15.4 as `z3` on PATH, which `mise run kani` supplies. CBMC 6.11 fails to
 translate Rust formatting types in its default Z3 mode. The runner uses
 the Bitwuzla SMT-LIB encoding with Z3 as the external solver for the
 two division and indexing checks only. Both the encoding and solver
@@ -3103,6 +3117,56 @@ months. The [conformance matrix](conformance.md) lists the tests for the
 remaining helpers. The Kani checks below cover the public Unix conversion,
 bounded parsers and numeric items.
 
+### Running the Kani harnesses
+
+`mise run kani` installs Kani and Z3 on Linux x86-64 and runs every harness
+in the crate and in `design/`. To run some of them, name their tests in the
+[runner](../design/kani.rs):
+
+```sh
+mise run kani -- numeric_loop product_clock_indices
+```
+
+A name that matches no test runs nothing and still passes, so read the printed
+times. This also works for each command below that names a `--test kani` test.
+For `cargo kani --harness NAME`, use `mise run kani -- NAME`.
+
+The runner requires a successful verdict and the listed assertions and
+witnesses, and prints the time and result of each harness. It stops a harness
+after 60 minutes or before it uses the last GiB of free memory. The result
+tells a failed check from no verdict for lack of time or memory, and for the
+latter the runner prints the line of Kani's output that shows it. All of them
+fail the test, except for the harnesses in the next paragraph. A design test
+fails if no test in the runner names a `#[kani::proof]`.
+
+[A list](../design/unproved.rs) names the harnesses that give no verdict on
+the nightly runner, each with its issue and the one cause that it may have.
+An entry also names a defect in the harness itself if one is known. They still
+run, and the runner prints `not proved` with the issue and the defect. A failed
+check, another cause or a pass fails the test. After a pass, remove the entry.
+A design test compares the list with the harnesses and with this document,
+which says at each of them that it is not proved.
+
+[A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
+every night in shards. `OCCURA_KANI_SHARD=K/N` selects shard K of N, counted
+from 0. The harness name decides the shard, so a new harness needs no change
+to the workflow. In a sharded run, a test whose harness is in another shard
+passes without running it. Only the printed times show what ran. The workflow
+also runs `mise run kani-unproved`, which names the unproved harnesses in the
+job summary and fails if one of their issues is not open.
+
+[The recorded times](../design/results/kani-time.csv), in seconds, are from
+the first run that reached every harness, on 24 December 2026 at commit
+`3970d97`. Each harness ran alone on a GitHub-hosted `ubuntu-latest` runner,
+which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, in
+79 minutes together, and five gave no verdict.
+
+mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
+against the crates.io index and its dependencies against its lock file. rustup
+installs nightly-2026-08-21, the compiler that the bundle needs, and checks it
+against the channel manifest. No checksum for kani-verifier or the nightly is
+recorded here. The Z3 build needs glibc 2.38 or later.
+
 ### Public Unix conversion with Kani
 
 The [Rust harness](../src/recurrence/calendar/verification.rs) passes an
@@ -3112,7 +3176,9 @@ of the engine. It checks the exact stored tick and unix_seconds round trip
 on success, and exactly Error::OutOfRange on rejection. There are no input
 assumptions or data-dependent loops in this check.
 
-Reproduce on Linux x86-64 from the repository root with rustup available.
+Reproduce with `mise run kani -- unix_public`. Without mise, install Kani on
+Linux x86-64 from the repository root with rustup available. This download is
+not checked against a recorded checksum.
 
 ```sh
 cargo install --locked --version 0.68.0 kani-verifier

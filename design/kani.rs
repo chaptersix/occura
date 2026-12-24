@@ -1,5 +1,19 @@
-//! Require successful assertions and reachable witnesses in experimental Kani runs.
-use std::{path::Path, process::Command};
+//! Run every Kani harness. Require successful assertions and reachable witnesses.
+//!
+//! `mise run kani` installs the tools and runs all of it. Each `#[kani::proof]`
+//! needs an ignored test here that names it. design/formats.rs checks that.
+//! unproved.rs lists the harnesses that may end without a verdict.
+mod unproved;
+
+use std::{
+    path::Path,
+    process::{Command, Output},
+    time::Instant,
+};
+use unproved::{Cause, Unproved, UNPROVED};
+
+/// The most time one harness may take. Kani then reports it as failed.
+const TIMEOUT: [&str; 4] = ["-Z", "unstable-options", "--harness-timeout", "60m"];
 
 #[test]
 #[ignore = "requires Kani 0.68.0 with loop contracts"]
@@ -161,14 +175,14 @@ fn query_points() {
 #[test]
 #[ignore = "requires Kani 0.68.0"]
 fn ranked_period() {
-    for harness in [
+    let harnesses = [
         "grid_secondly",
         "grid_minutely",
         "grid_hourly",
         "grid_daily",
         "grid_weekly",
-    ] {
-        eprintln!("checking {harness}");
+    ];
+    each(&harnesses, |harness| {
         check(
             "occura_partition",
             "stubbing",
@@ -182,7 +196,7 @@ fn ranked_period() {
                 ("first day Tuesday start", "SATISFIED"),
             ],
         );
-    }
+    });
 }
 
 #[test]
@@ -329,7 +343,7 @@ fn collector_civil() {
     );
 }
 
-fn collector(harness: &str) -> std::process::Output {
+fn collector(harness: &str) -> Option<Run> {
     let _lock = artifact_lock();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // Standalone Kani places artifacts beside its input.
@@ -371,7 +385,8 @@ fn collector(harness: &str) -> std::process::Output {
         )
         .unwrap();
     }
-    Command::new("kani")
+    let mut command = tool("kani");
+    command
         .current_dir(out)
         .env(
             "OCCURA_QUERY",
@@ -415,15 +430,10 @@ fn collector(harness: &str) -> std::process::Output {
             } else {
                 "minisat"
             },
-            "-Z",
-            "unstable-options",
-            "--cbmc-args",
-            "--slice-formula",
-            "--object-bits",
-            "12",
         ])
-        .output()
-        .expect("run standalone Kani")
+        .args(TIMEOUT)
+        .args(["--cbmc-args", "--slice-formula", "--object-bits", "12"]);
+    run(harness, &mut command)
 }
 
 fn artifact_lock() -> std::fs::File {
@@ -510,7 +520,8 @@ fn subday_product() {
 
 fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
     let _lock = artifact_lock();
-    let run = Command::new("cargo")
+    let mut command = tool("cargo");
+    command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .env("RUSTFLAGS", format!("--cfg {cfg}"))
         .args(["kani"])
@@ -537,11 +548,9 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             } else {
                 "cadical"
             },
-            "-Z",
-            "unstable-options",
-            "--cbmc-args",
-            "--slice-formula",
         ])
+        .args(TIMEOUT)
+        .args(["--cbmc-args", "--slice-formula"])
         .args(
             if matches!(harness, "product_field_decode" | "calendar_day_arguments")
                 || harness.starts_with("product_clock_")
@@ -594,30 +603,334 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
             } else {
                 &[][..]
             },
-        )
-        .output()
-        .expect("run cargo kani");
-    verify(run, checks);
+        );
+    verify(run(harness, &mut command), checks);
 }
 
-fn verify(run: std::process::Output, checks: &[(&str, &str)]) {
-    let log = format!(
+/// A harness that needs neither a condition nor a solver option.
+fn plain(harness: &str, checks: &[(&str, &str)]) {
+    let _lock = artifact_lock();
+    let mut command = tool("cargo");
+    command
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env_remove("RUSTFLAGS")
+        .args(["kani", "-Z", "stubbing", "--harness", harness])
+        .args(TIMEOUT);
+    verify(run(harness, &mut command), checks);
+}
+
+/// Check every harness, also after one fails.
+fn each(harnesses: &[&str], check: impl Fn(&str)) {
+    let failed: Vec<_> = harnesses
+        .iter()
+        .filter(|harness| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(harness))).is_err()
+        })
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// A command that may use the memory that is free now, less one GiB. Without the
+/// limit, a solver that needs more stops the machine of a workflow job, and the
+/// log does not name the harness.
+fn tool(program: &str) -> Command {
+    let free = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        });
+    let Some(free) = free else {
+        return Command::new(program);
+    };
+    let kib = free.saturating_sub(1 << 20).to_string();
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"ulimit -v "$0" && exec "$@""#, &kib, program]);
+    command
+}
+
+/// Why Kani did not succeed. Without a verdict, the harness showed nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Failure {
+    Check,
+    NoVerdict(Option<Cause>),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Check => f.write_str("a check failed"),
+            Failure::NoVerdict(None) => f.write_str("no verdict"),
+            Failure::NoVerdict(Some(cause)) => write!(f, "no verdict, {cause}"),
+        }
+    }
+}
+
+fn failure(log: &str) -> Failure {
+    if log.contains("Status: FAILURE") {
+        Failure::Check
+    } else {
+        Failure::NoVerdict(limit(log).map(|(cause, _)| cause))
+    }
+}
+
+/// The limit that stopped CBMC, with the line of the log that shows it. The
+/// compiler's limits do not count: Kani prints a verdict only after CBMC ran.
+/// CBMC reports a lack of memory in several ways, and one of them can be cut
+/// off after "ran out".
+fn limit(log: &str) -> Option<(Cause, &str)> {
+    if !log.contains("VERIFICATION:- FAILED") {
+        return None;
+    }
+    let find = |cause, texts: &[&str]| {
+        log.lines()
+            .find(|line| {
+                let line = line.to_lowercase();
+                texts.iter().any(|text| line.contains(text))
+            })
+            .map(|line| (cause, line.trim()))
+    };
+    find(
+        Cause::Memory,
+        &["out of memory", "solver ran out", "bad_alloc"],
+    )
+    .or_else(|| find(Cause::Time, &["cbmc timed out"]))
+}
+
+#[test]
+fn causes_are_told_apart() {
+    for (log, expected) in [
+        ("Check 1: a\n - Status: FAILURE", "a check failed"),
+        (
+            "Check 1: a\n - Status: FAILURE\nOut of memory\nVERIFICATION:- FAILED",
+            "a check failed",
+        ),
+        (
+            "Out of memory\nCBMC failed with status 6\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "Solver ran out of memory during propositional reduction.\n\
+             Check 1: a\n - Status: ERROR\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "Solver ran out \nTry reducing th\n\
+             Check 1: a\n - Status: ERROR\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "SAT checker ran out of memory\nVERIFICATION:- FAILED",
+            "no verdict, out of memory",
+        ),
+        (
+            "CBMC failed\nVERIFICATION:- FAILED\nCBMC timed out. You may",
+            "no verdict, out of time",
+        ),
+        (
+            "CBMC failed with status 139\nVERIFICATION:- FAILED",
+            "no verdict",
+        ),
+        ("error: could not compile", "no verdict"),
+        (
+            "rustc: out of memory\nerror: could not compile",
+            "no verdict",
+        ),
+    ] {
+        assert_eq!(failure(log).to_string(), expected, "{log}");
+    }
+    let log = "a\n Solver ran out \nTry reducing th\nVERIFICATION:- FAILED";
+    assert_eq!(limit(log), Some((Cause::Memory, "Solver ran out")));
+}
+
+/// A finished run of one harness.
+struct Run {
+    harness: String,
+    output: Output,
+}
+
+/// Run one harness and print its time and result, or nothing if another shard has it.
+fn run(harness: &str, command: &mut Command) -> Option<Run> {
+    if let Ok(shard) = std::env::var("OCCURA_KANI_SHARD") {
+        if !in_shard(harness, &shard) {
+            return None;
+        }
+    }
+    let start = Instant::now();
+    let output = command.output().expect("run Kani");
+    let result = if output.status.success() {
+        "verified".to_string()
+    } else {
+        failure(&text(&output)).to_string()
+    };
+    eprintln!(
+        "kani {harness}: {:.1} s, {result}",
+        start.elapsed().as_secs_f64()
+    );
+    if !output.status.success() {
+        if let Some((_, line)) = limit(&text(&output)) {
+            eprintln!("  from: {line}");
+        }
+    }
+    Some(Run {
+        harness: harness.to_string(),
+        output,
+    })
+}
+
+/// Whether shard `K/N`, with K from 0, runs the harness. The name decides, so
+/// a new harness joins a shard by itself.
+fn in_shard(harness: &str, shard: &str) -> bool {
+    let (index, count) = shard
+        .split_once('/')
+        .and_then(|(k, n)| Some((k.parse::<u32>().ok()?, n.parse::<u32>().ok()?)))
+        .filter(|(k, n)| k < n)
+        .unwrap_or_else(|| panic!("OCCURA_KANI_SHARD is {shard:?}, not K/N with K < N"));
+    // FNV-1a
+    let hash = harness.bytes().fold(0x811c_9dc5, |h: u32, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    hash % count == index
+}
+
+#[test]
+fn each_harness_is_in_one_shard() {
+    for harness in ["unix_public", "product_clock_hms", "collector_page"] {
+        for count in 1..=20 {
+            let shards = (0..count).filter(|k| in_shard(harness, &format!("{k}/{count}")));
+            assert_eq!(shards.count(), 1, "{harness} of {count}");
+        }
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
         "{}\n{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert!(run.status.success(), "{log}");
-    assert!(
-        log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total."),
-        "{log}"
-    );
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn verify(run: Option<Run>, checks: &[(&str, &str)]) {
+    let Some(Run { harness, output }) = run else {
+        return;
+    };
+    let entry = UNPROVED.iter().find(|e| e.harness == harness);
+    match judge(entry, output.status.success(), &text(&output), checks) {
+        Ok(None) => {}
+        Ok(Some(note)) => eprintln!("kani {harness}: {note}"),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Whether the result of a harness is the expected one: success, or for a
+/// harness in the list, no verdict for the listed cause. The note says so.
+fn judge(
+    entry: Option<&Unproved>,
+    success: bool,
+    log: &str,
+    checks: &[(&str, &str)],
+) -> Result<Option<String>, String> {
+    if !success {
+        let failure = failure(log);
+        return match entry {
+            Some(e) if failure == Failure::NoVerdict(Some(e.cause)) => Ok(Some(e.status())),
+            Some(e) => Err(format!(
+                "{log}\n{failure}, but design/unproved.rs lists it as {}",
+                e.cause
+            )),
+            None => Err(format!("{log}\n{failure}")),
+        };
+    }
+    if !log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total.") {
+        return Err(log.to_string());
+    }
     for &(marker, status) in checks {
         let expected = format!("Status: {status}");
+        if !log
+            .split("\nCheck ")
+            .any(|block| block.contains(marker) && block.contains(&expected))
+        {
+            return Err(format!("missing {status} for {marker}\n{log}"));
+        }
+    }
+    match entry {
+        Some(e) => Err(format!(
+            "verified: remove {} from design/unproved.rs and see #{}",
+            e.harness, e.issue
+        )),
+        None => Ok(None),
+    }
+}
+
+#[test]
+fn an_unproved_harness_may_only_have_its_listed_cause() {
+    const PASS: &str = "\nCheck 1: a\n - Status: SUCCESS\n\
+        Complete - 1 successfully verified harnesses, 0 failures, 1 total.";
+    const MEMORY: &str = "Out of memory\nCBMC failed with status 6\nVERIFICATION:- FAILED";
+    const TIME: &str = "CBMC failed\nVERIFICATION:- FAILED\nCBMC timed out. You may";
+    let checks = [("a", "SUCCESS")];
+    let listed = |cause| Unproved {
+        harness: "h",
+        issue: 9,
+        cause,
+        defect: (cause == Cause::Time).then_some("a low bound"),
+    };
+    let (memory, time) = (listed(Cause::Memory), listed(Cause::Time));
+    let fails = |entry, success, log, checks: &[_], expected: &str| {
+        let error = judge(entry, success, log, checks).expect_err(log);
         assert!(
-            log.split("\nCheck ")
-                .any(|block| block.contains(marker) && block.contains(&expected)),
-            "missing {status} for {marker}\n{log}"
+            error.ends_with(expected) || error.starts_with(expected),
+            "{error}"
         );
+    };
+
+    let note = Ok(Some("not proved (#9)".to_string()));
+    assert_eq!(judge(Some(&memory), false, MEMORY, &checks), note);
+    let note = Ok(Some(
+        "not proved (#9), known defect: a low bound".to_string(),
+    ));
+    assert_eq!(judge(Some(&time), false, TIME, &checks), note);
+    assert_eq!(judge(None, true, PASS, &checks), Ok(None));
+
+    let other = "but design/unproved.rs lists it as out of memory";
+    for (log, cause) in [
+        ("Check 1: a\n - Status: FAILURE", "a check failed"),
+        (TIME, "no verdict, out of time"),
+        ("error: could not compile", "no verdict"),
+        (
+            "CBMC failed with status 139\nVERIFICATION:- FAILED",
+            "no verdict",
+        ),
+    ] {
+        fails(
+            Some(&memory),
+            false,
+            log,
+            &checks,
+            &format!("{cause}, {other}"),
+        );
+        fails(None, false, log, &checks, cause);
+    }
+    fails(
+        Some(&time),
+        false,
+        MEMORY,
+        &checks,
+        "no verdict, out of memory, but design/unproved.rs lists it as out of time",
+    );
+    fails(None, false, MEMORY, &checks, "no verdict, out of memory");
+    fails(
+        Some(&memory),
+        true,
+        PASS,
+        &checks,
+        "verified: remove h from design/unproved.rs and see #9",
+    );
+    for entry in [None, Some(&memory)] {
+        let missing = [("a", "SATISFIED")];
+        fails(entry, true, PASS, &missing, "missing SATISFIED for a");
+        fails(entry, true, "", &checks, "");
     }
 }
 
@@ -708,7 +1021,7 @@ fn civil_compile() {
         "stubbing",
         "civil_compile",
         &[
-            ("plan.schedule", "SUCCESS"),
+            ("same(&schedule, &plan.schedule)", "SUCCESS"),
             ("same_snapshot(plan.zone.as_ref().unwrap())", "SUCCESS"),
             ("policy == plan.policy", "SUCCESS"),
             ("extra == plan.extra", "SUCCESS"),
@@ -739,9 +1052,9 @@ fn check_compile_filtered(harness: &str) {
         &[
             ("assertion failed: rejected", "SUCCESS"),
             ("assertion failed: valid", "SUCCESS"),
-            ("checked == s", "SUCCESS"),
+            ("same(&checked, &s)", "SUCCESS"),
             ("unsynchronized start", "SATISFIED"),
-            ("plan.schedule", "SUCCESS"),
+            ("same(&schedule, &plan.schedule)", "SUCCESS"),
             ("zone.is_none() && plan.zone.is_none()", "SUCCESS"),
             ("policy == plan.policy", "SUCCESS"),
             ("extra == plan.extra", "SUCCESS"),
@@ -958,7 +1271,8 @@ fn rule_shape() {
     std::fs::write(out.join("checks.rs"), generated).unwrap();
     std::fs::copy(root.join("rule_shape.rs"), out.join("rule_shape.rs")).unwrap();
     copy_reasons(root, &out);
-    let run = Command::new("kani")
+    let mut command = tool("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -968,10 +1282,9 @@ fn rule_shape() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("rule_shape", &mut command),
         &[
             ("r.plain() == !any_by", "SUCCESS"),
             ("accepted == allowed", "SUCCESS"),
@@ -1073,9 +1386,17 @@ fn product_projection() {
 #[test]
 #[ignore = "requires Kani 0.68.0 and Z3"]
 fn product_clock_indices() {
-    for suffix in [
-        "indices", "hms", "hm_only", "hs", "ms", "h_only", "m_only", "s_only",
-    ] {
+    let harnesses = [
+        "product_clock_indices",
+        "product_clock_hms",
+        "product_clock_hm_only",
+        "product_clock_hs",
+        "product_clock_ms",
+        "product_clock_h_only",
+        "product_clock_m_only",
+        "product_clock_s_only",
+    ];
+    each(&harnesses, |harness| {
         let mut checks = vec![
             ("index == rank / s", "SUCCESS"),
             ("rank / s / m == index", "SUCCESS"),
@@ -1086,16 +1407,11 @@ fn product_clock_indices() {
             ("annual endpoint", "SATISFIED"),
             ("singleton origin", "SATISFIED"),
         ];
-        if suffix == "indices" {
+        if harness == "product_clock_indices" {
             checks.push(("unequal widths", "SATISFIED"));
         }
-        check(
-            "occura_small_set",
-            "stubbing",
-            &format!("product_clock_{suffix}"),
-            &checks,
-        );
-    }
+        check("occura_small_set", "stubbing", harness, &checks);
+    });
 }
 
 #[test]
@@ -1146,7 +1462,8 @@ fn positioned_lookup() {
         out.join("positioned_lookup.rs"),
     )
     .unwrap();
-    let run = Command::new("kani")
+    let mut command = tool("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -1156,10 +1473,9 @@ fn positioned_lookup() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("positioned_lookup", &mut command),
         &[
             ("i < self.full", "SUCCESS"),
             ("actual == expected", "SUCCESS"),
@@ -1262,7 +1578,8 @@ fn date_probes() {
     )
     .unwrap();
     std::fs::copy(root.join("date_probes.rs"), out.join("date_probes.rs")).unwrap();
-    let run = Command::new("kani")
+    let mut command = tool("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([
@@ -1272,10 +1589,9 @@ fn date_probes() {
             "--solver",
             "cadical",
         ])
-        .output()
-        .unwrap();
+        .args(TIMEOUT);
     verify(
-        run,
+        run("date_probes", &mut command),
         &[
             ("actual == expected", "SUCCESS"),
             ("last annual probe", "SATISFIED"),
@@ -1472,13 +1788,13 @@ fn check_parts(harness: &str, checks: &[(&str, &str)]) {
     let file = format!("{harness}.rs");
     std::fs::copy(root.join(&file), out.join(&file)).unwrap();
     copy_reasons(root, &out);
-    let run = Command::new("kani")
+    let mut command = tool("kani");
+    command
         .current_dir(out)
         .env("RUSTFLAGS", "--edition=2021")
         .args([&file, "--harness", harness, "--solver", "cadical"])
-        .output()
-        .unwrap();
-    verify(run, checks);
+        .args(TIMEOUT);
+    verify(run(harness, &mut command), checks);
 }
 
 #[test]
@@ -1517,7 +1833,8 @@ fn matches_offset_seed_last() {
 #[test]
 #[ignore = "requires Kani 0.68.0 with stubbing"]
 fn calendar_grid_seek() {
-    for harness in ["calendar_grid_seek_month", "calendar_grid_seek_year"] {
+    let harnesses = ["calendar_grid_seek_month", "calendar_grid_seek_year"];
+    each(&harnesses, |harness| {
         check(
             "occura_partition",
             "stubbing",
@@ -1534,7 +1851,7 @@ fn calendar_grid_seek() {
                 ("maximum stride", "SATISFIED"),
             ],
         );
-    }
+    });
 }
 
 #[test]
@@ -1690,6 +2007,311 @@ fn calendar_day_arguments() {
             ("minimum lower", "SATISFIED"),
             ("maximum lower", "SATISFIED"),
             ("interior midnight", "SATISFIED"),
+        ],
+    );
+}
+
+/// The check in core that the failure of any `assert_eq!` reaches. It shows
+/// that the harness contains one, not which.
+const EQUAL: &str = "core::panicking::assert_failed_inner.assertion.2";
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn unix_public() {
+    plain(
+        "unix_public",
+        &[
+            ("i128::from(t.0) == tick", "SUCCESS"),
+            ("Err(Error::OutOfRange)", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn unix_epoch_time_fields() {
+    plain(
+        "unix_epoch_time_fields",
+        &[
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("t.unix_seconds() == (h * 60 + m) * 60 + s", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn malformed_utc_ascii() {
+    plain(
+        "malformed_utc_ascii",
+        &[
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn local_grammar() {
+    plain(
+        "local_grammar",
+        &[
+            ("assertion failed: result.is_none()", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn utc_numeric_status() {
+    plain(
+        "utc_numeric_status",
+        &[
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("assertion failed: result.is_ok()", "SUCCESS"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn utc_adapter() {
+    plain("utc_adapter", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn non_ascii_utc() {
+    plain("non_ascii_utc", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn clock_item() {
+    plain("clock_item", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_integer() {
+    plain("positive_integer", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_result() {
+    plain("positive_result", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_step_domain() {
+    plain("positive_step_domain", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positive_finish_domain() {
+    plain("positive_finish_domain", &[(EQUAL, "SUCCESS")]);
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn week_start_partition() {
+    plain(
+        "week_start_partition",
+        &[
+            ("start <= day && day < start + 7", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            ("start == -6 && day == 0", "SATISFIED"),
+            ("day == 3_652_428", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn field_selection() {
+    plain(
+        "field_selection",
+        &[
+            ("!expand && len != 0 && !present", "SUCCESS"),
+            ("len == 0 && v == seed", "SUCCESS"),
+            ("v == current && (len == 0 || present)", "SUCCESS"),
+            ("expand && len > 0", "SUCCESS"),
+            ("core::ptr::eq(values, input)", "SUCCESS"),
+            ("!expand && output.is_none()", "SATISFIED"),
+            ("!expand && output.is_some()", "SATISFIED"),
+            ("matches!(output, Some(Field::Many(_)))", "SATISFIED"),
+            ("len == 0 && expand", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn product_annual_rank() {
+    plain(
+        "product_annual_rank",
+        &[
+            (EQUAL, "SUCCESS"),
+            ("(0..315_537_897_600).contains(&actual)", "SUCCESS"),
+            (
+                "rank == 31_622_399 && actual == 315_537_897_599",
+                "SATISFIED",
+            ),
+            ("rank == 0 && actual == 0", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn positioned_product_iteration() {
+    plain(
+        "positioned_product_iteration",
+        &[
+            (EQUAL, "SUCCESS"),
+            (": specified && mask == 0", "SATISFIED"),
+            (": !specified", "SATISFIED"),
+            ("mask == 5", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn signed_position_domain() {
+    plain(
+        "signed_position_domain",
+        &[
+            ("assertion failed: i < size", "SUCCESS"),
+            (
+                "assertion failed: p == before + 1 || p == -(after + 1)",
+                "SUCCESS",
+            ),
+            ("p < -n || p > n", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            (
+                "size == 31_622_400 && rank == Some(31_622_399)",
+                "SATISFIED",
+            ),
+            ("position == 366 && rank == Some(365)", "SATISFIED"),
+            ("position == -366 && rank == Some(0)", "SATISFIED"),
+            ("position == -366 && rank.is_none()", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn position_collection_pair() {
+    plain(
+        "position_collection_pair",
+        &[
+            ("ranks.len() <= len", "SUCCESS"),
+            ("ranks[0] < ranks[1]", "SUCCESS"),
+            ("rank < size", "SUCCESS"),
+            (EQUAL, "SUCCESS"),
+            ("signed alias", "SATISFIED"),
+            ("empty pair", "SATISFIED"),
+            ("sorted pair", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn fixed_seek_safety() {
+    plain(
+        "fixed_seek_safety",
+        &[
+            ("index >= 0", "SUCCESS"),
+            ("negative weekly base", "SATISFIED"),
+            ("before first period", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn transition_classification() {
+    plain(
+        "transition_classification",
+        &[
+            ("actual == expected", "SUCCESS"),
+            ("image underflow", "SATISFIED"),
+            ("image overflow", "SATISFIED"),
+            ("gap start", "SATISFIED"),
+            ("overlap start", "SATISFIED"),
+            ("return to unique", "SATISFIED"),
+            ("wide local boundary", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn zone_constructor() {
+    plain(
+        "zone_constructor",
+        &[
+            ("Err(Error::Invalid(_))", "SUCCESS"),
+            ("Err(Error::Unsupported(_))", "SUCCESS"),
+            (
+                "owned.changes.len() == n && owned.initial == offsets[0]",
+                "SUCCESS",
+            ),
+            ("z.name() == name && z.version() == version", "SUCCESS"),
+            (
+                "kept.at == table[j].at && kept.offset == table[j].offset",
+                "SUCCESS",
+            ),
+            ("z.min <= value && value <= z.max", "SUCCESS"),
+            ("minimum && maximum", "SUCCESS"),
+            ("late rejection", "SATISFIED"),
+            ("constant offset", "SATISFIED"),
+            ("offset extremes", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn counted_transition_image() {
+    plain(
+        "counted_transition_image",
+        &[
+            ("(c.hits, c.consumes)", "SUCCESS"),
+            ("hidden policy error", "SATISFIED"),
+            ("hidden double image", "SATISFIED"),
+            ("visible double image", "SATISFIED"),
+            ("skipped local time", "SATISFIED"),
+            ("underflowing image", "SATISFIED"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Kani 0.68.0"]
+fn two_transition_inverse() {
+    plain(
+        "two_transition_inverse",
+        &[
+            ("zone.mapping(local) == Ok(expected)", "SUCCESS"),
+            ("x <= local - zone.min", "SUCCESS"),
+            ("y <= local - zone.min", "SUCCESS"),
+            ("z <= local - zone.min", "SUCCESS"),
+            ("first fold", "SATISFIED"),
+            ("second fold", "SATISFIED"),
+            ("first gap", "SATISFIED"),
+            ("second gap", "SATISFIED"),
+            ("tight spacing", "SATISFIED"),
+            ("search past table", "SATISFIED"),
         ],
     );
 }

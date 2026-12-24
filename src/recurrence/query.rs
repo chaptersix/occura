@@ -1244,6 +1244,25 @@ fn page_filtered() {
     filtered_case::<false, false, false, true>();
 }
 
+/// Whether two schedules have the same parts, with the dates as written. `==`
+/// sorts the dates, and Kani unrolls that sort until it runs out of memory.
+#[cfg(all(kani, occura_small_set))]
+fn same(a: &Schedule, b: &Schedule) -> bool {
+    let Schedule {
+        source: _,
+        basis,
+        start,
+        rule,
+        additions,
+        exceptions,
+    } = a;
+    *basis == b.basis
+        && *start == b.start
+        && *rule == b.rule
+        && *additions == b.additions
+        && *exceptions == b.exceptions
+}
+
 #[cfg(all(kani, occura_small_set))]
 fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, const PAGE: bool>() {
     use super::{rule::Freq, RRule};
@@ -1271,14 +1290,14 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
         let invalid: bool = kani::any();
         if invalid {
             checked.start = Some(1);
-            let rejected = matches!(checked.validate(), Err(Error::Invalid(_)));
+            let rejected = checked.validate() == Err(Error::Unsynchronized);
             assert!(rejected);
             kani::cover!(rejected && add && exclude, "unsynchronized start");
             return;
         }
         let valid = checked.validate().is_ok();
         assert!(valid);
-        assert!(checked == s);
+        assert!(same(&checked, &s));
     }
     let mut removed = BTreeSet::new();
     let mut extra = BTreeSet::new();
@@ -1303,7 +1322,7 @@ fn filtered_case<const COMPILE: bool, const MINUTE: bool, const POINT: bool, con
             extra,
             removed,
         } = plan.schedule.compile().unwrap();
-        assert!(schedule == plan.schedule);
+        assert!(same(&schedule, &plan.schedule));
         assert!(zone.is_none() && plan.zone.is_none());
         assert!(policy == plan.policy);
         assert!(extra == plan.extra);
@@ -1487,7 +1506,7 @@ fn civil_case<const COMPILE: bool>() {
             extra,
             removed,
         } = plan.schedule.compile_in(zone(), policy).unwrap();
-        assert!(schedule == plan.schedule);
+        assert!(same(&schedule, &plan.schedule));
         assert!(zone.unwrap().same_snapshot(plan.zone.as_ref().unwrap()));
         assert!(policy == plan.policy);
         assert!(extra == plan.extra);

@@ -1,0 +1,14 @@
+package main
+// usage: probe lib file.ics start end
+import ("bytes";"fmt";"os";"strings";"time"
+ "github.com/apognu/gocal"; rr "github.com/teambition/rrule-go"; ical "github.com/emersion/go-ical"; ar "github.com/arran4/golang-ical")
+const F="20060102T150405Z"
+func z(t time.Time) string { return t.UTC().Format(F) }
+func show(l string,f func()(string,error)){ defer func(){ if r:=recover();r!=nil{ s:=fmt.Sprint(r); if len(s)>150{s=s[:150]}; fmt.Println(l,"PANIC",s)} }(); s,err:=f(); if err!=nil{ m:=err.Error(); if len(m)>200{m=m[:200]}; s+=" ERR "+strings.ReplaceAll(m,"\n"," ")}; fmt.Println(l,s) }
+func main(){ time.Local=time.UTC; lib:=os.Args[1]; b,_:=os.ReadFile(os.Args[2]); s,_:=time.Parse(F,os.Args[3]); e,_:=time.Parse(F,os.Args[4])
+ switch lib {
+ case "gocal": show("events:",func()(string,error){ g:=gocal.NewParser(bytes.NewReader(b)); g.Start,g.End=&s,&e; err:=g.Parse(); o:=[]string{}; for i,x:=range g.Events{ if i>11{break}; st:=x.Status; o=append(o,z(*x.Start)+"/"+z(*x.End)+"["+x.Summary+" "+st+"]")}; return fmt.Sprintf("%s (%d)",strings.Join(o," "),len(g.Events)),err})
+ case "goical": show("events:",func()(string,error){ c,err:=ical.NewDecoder(bytes.NewReader(b)).Decode(); if err!=nil{return "PARSE-FAIL",err}; o:=[]string{}; for _,ev:=range c.Events(){ sum,_:=ev.Props.Text("SUMMARY"); a,err:=ev.DateTimeStart(time.UTC); if err!=nil{return "",err}; en,err:=ev.DateTimeEnd(time.UTC); if err!=nil{return "",err}; set,err:=ev.RecurrenceSet(time.UTC); if err!=nil{return "",err}; if set==nil{ o=append(o,z(a)+"/"+z(en)+"["+sum+",single]"); continue}; it:=set.Iterator(); n:=0; for n<12{ t,ok:=it(); if !ok||!t.Before(e){break}; if t.Before(s){continue}; o=append(o,z(t)); n++}; o=append(o,"["+sum+", raw end "+z(en)+"]")}; return strings.Join(o," "),nil})
+ case "rrulego": show("set:",func()(string,error){ t:=string(b); i:=strings.Index(t,"BEGIN:VEVENT"); lines:=[]string{}; has:=false; for _,l:=range strings.Split(t[i:],"\r\n"){ if strings.HasPrefix(l,"END:VEVENT"){break}; for _,p:=range []string{"DTSTART","RRULE","RDATE","EXDATE"}{ if strings.HasPrefix(l,p){ lines=append(lines,l); if p=="RRULE"{has=true}}}}; if !has{return "no RRULE (expander only)",nil}; set,err:=rr.StrToRRuleSet(strings.Join(lines,"\n")); if err!=nil{return "",err}; it:=set.Iterator(); o:=[]string{}; for len(o)<12{ t,ok:=it(); if !ok||!t.Before(e){break}; if t.Before(s){continue}; o=append(o,z(t))}; return strings.Join(o," "),nil})
+ case "golangical": show("interval:",func()(string,error){ c,err:=ar.ParseCalendar(bytes.NewReader(b)); if err!=nil{return "PARSE-FAIL",err}; o:=[]string{}; for _,ev:=range c.Events(){ iv,err:=ev.Interval(); if err!=nil{ o=append(o,"ERR("+err.Error()+")"); }else{ o=append(o,z(iv.Start)+"/"+z(iv.End)) }; d,err:=ev.IsDuring(s.Add(e.Sub(s)/2)); o=append(o,fmt.Sprintf("IsDuring(mid)=%v,%v",d,err))}; return strings.Join(o," "),nil})
+ }}
