@@ -405,11 +405,20 @@ mod tests {
     fn every_engine_error_and_reason_has_a_code() {
         let source = include_str!("../../src/recurrence/reason.rs");
         let list = source.split_once("\nreasons! {\n").unwrap().1;
-        let names: BTreeSet<String> = list
-            .lines()
-            .filter_map(|l| l.split_once(" = "))
-            .map(|(name, _)| name.trim().into())
-            .collect();
+        // The reasons of the calendar reader do not exist without its feature.
+        // They need codes as soon as this crate names that feature.
+        let calendar = include_str!("../Cargo.toml").contains("ical");
+        let mut names = BTreeSet::new();
+        let mut absent = false;
+        for line in list.lines().map(str::trim) {
+            if line == "#[cfg(feature = \"ical\")]" {
+                absent = !calendar;
+            } else if let Some((name, _)) = line.split_once(" = ") {
+                if !std::mem::take(&mut absent) {
+                    names.insert(String::from(name));
+                }
+            }
+        }
         let listed = REASONS.iter().map(|(_, r)| format!("{r:?}")).collect();
         assert_eq!(names, listed);
 

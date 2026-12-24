@@ -106,7 +106,12 @@ fn event(uid: Option<&str>, line: usize, fault: Option<(Error, usize)>) -> Row {
 /// One event, that of file A, without a fault in its lines.
 #[track_caller]
 fn clean(file: File) {
-    assert_eq!(rows(&file), [event(UID, 4, None)]);
+    clean_at(file, 4);
+}
+/// The same, where a change moves its BEGIN line.
+#[track_caller]
+fn clean_at(file: File, line: usize) {
+    assert_eq!(rows(&file), [event(UID, line, None)]);
 }
 /// The same with a fault.
 #[track_caller]
@@ -200,7 +205,7 @@ fn a_fold_inside_a_character() {
 #[test]
 fn empty_lines() {
     clean(a().after(9, [""]));
-    clean(a().after(4, ["", "", ""]).after(1, [""]).after(11, [""]));
+    clean_at(a().after(4, ["", "", ""]).after(1, [""]).after(11, [""]), 5);
     let mut file = b"\r\n\n".to_vec();
     file.extend(a().octets());
     assert_eq!(read(&file), Ok(vec![event(UID, 6, None)]));
@@ -257,7 +262,7 @@ fn control_characters() {
     faulty(b().after(15, ["STATUS:\u{1}"]), CONTENT, 16);
     // On a property of the calendar object it fails the stream.
     refused(a().after(3, ["METHOD:\u{1}"]), CONTENT, 4);
-    clean(a().after(3, ["X-A:\u{1}"]));
+    clean_at(a().after(3, ["X-A:\u{1}"]), 5);
 }
 
 #[test]
@@ -384,7 +389,7 @@ fn skipped_properties_are_not_examined() {
     clean(a().after(9, ["SUMMARY;X-A=\"x:Lunch", "DRESSCODE:CASUAL"]));
     clean(a().after(9, ["SUMMARY;;", "SEQUENCE;=:one", "EXRULE;\":x"]));
     clean(b().after(15, ["RRULE;=", "RDATE;VALUE=TIME;X-A:1", "EXDATE;\""]));
-    clean(a().after(3, ["X-WR-TIMEZONE;=:Asia/Tokyo"]));
+    clean_at(a().after(3, ["X-WR-TIMEZONE;=:Asia/Tokyo"]), 5);
 }
 
 // ---- components ----
@@ -443,8 +448,14 @@ fn components_that_open_only_in_their_place() {
 #[test]
 fn skipped_components() {
     clean(a().after(9, ["BEGIN:VALARM", "Room 4", "END", "END:VALARM"]));
-    clean(a().after(3, ["BEGIN:X-A", "BEGIN:VEVENT", "END:VEVENT", "END:X-A"]));
-    clean(a().after(3, ["BEGIN:VTIMEZONE", "TZID:x", "END:VTIMEZONE"]));
+    clean_at(
+        a().after(3, ["BEGIN:X-A", "BEGIN:VEVENT", "END:VEVENT", "END:X-A"]),
+        8,
+    );
+    clean_at(
+        a().after(3, ["BEGIN:VTIMEZONE", "TZID:x", "END:VTIMEZONE"]),
+        7,
+    );
     clean(a().after(10, ["BEGIN:VFREEBUSY", "UID:b", "END:VFREEBUSY"]));
     let person = [
         "BEGIN:PARTICIPANT",
@@ -471,9 +482,12 @@ fn version_and_scale() {
     let parameter = Invalid(Reason::Parameter);
     refused(a().set(2, "VERSION;X-A:2.0"), parameter, 2);
     refused(a().cut([2]), Invalid(Reason::IcalVersion), 1);
-    clean(a().cut([2]).after(10, ["VERSION:2.0"]));
-    clean(a().cut([3]));
-    clean(a().after(3, ["CALSCALE:gregorian", "X-WR-TIMEZONE:Asia/Tokyo"]));
+    clean_at(a().cut([2]).after(10, ["VERSION:2.0"]), 3);
+    clean_at(a().cut([3]), 3);
+    clean_at(
+        a().after(3, ["CALSCALE:gregorian", "X-WR-TIMEZONE:Asia/Tokyo"]),
+        6,
+    );
     let scale = Unsupported(Reason::IcalScale);
     refused(a().after(3, ["CALSCALE:JULIAN"]), scale.clone(), 4);
     refused(a().after(3, ["CALSCALE:"]), scale, 4);
@@ -492,7 +506,7 @@ fn repeated_calendar_properties() {
     refused(a().after(3, methods), repeated.clone(), 5);
     let scales = ["CALSCALE:GREGORIAN", "calscale:GREGORIAN"];
     refused(a().after(3, scales), repeated, 5);
-    clean(a().after(3, ["X-A:1", "X-A:1"]));
+    clean_at(a().after(3, ["X-A:1", "X-A:1"]), 6);
     refused(a().after(3, ["X_A:1"]), CONTENT, 4);
 }
 

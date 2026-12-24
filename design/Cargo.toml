@@ -20,7 +20,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 jsonschema = { version = "0.33", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-occura = { path = "..", features = ["iana"] }
+occura = { path = "..", features = ["iana", "ical"] }
 occura-host = { path = "../host" }
 jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
 jiff-tzdb = "=1.0.0"
@@ -129,9 +129,14 @@ path = "durations.rs"
 name = "series_table"
 path = "series_table.rs"
 
-# zone_data compiles engine sources that carry the Kani and Verus conditions.
+[[test]]
+name = "ical_outside"
+path = "ical_outside.rs"
+
+# zone_data compiles engine sources that carry the Kani and Verus conditions,
+# and the condition of the reader, which it leaves off.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)', 'cfg(feature, values("ical"))'] }
 
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]
