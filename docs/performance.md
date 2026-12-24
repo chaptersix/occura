@@ -204,8 +204,8 @@ That is no measurable difference.
   The plan owns a copy of the schedule, including its text and explicit
   dates, and its zone. A bundled IANA zone shares its data. A caller
   table of up to 65,536 transitions is copied with each clone of its zone.
-  A Temporal plan copies the fields of each calendar. One-shot calls on a
-  schedule or Context make these copies every time.
+  A Temporal plan copies the fields of each calendar. Each compile
+  makes these copies again.
 * Plain UTC fixed-grid point queries without additions or exceptions
   use constant space and direct arithmetic. Stable IANA next uses one
   transition probe and one offset lookup plus constant arithmetic.

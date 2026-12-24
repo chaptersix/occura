@@ -15,8 +15,9 @@ fn local_authoring_and_policies() -> Result<(), Error> {
     assert_eq!(context.policy(), PRE_TRANSITION);
     assert_eq!(context.zone().version(), "before");
     let after = Instant::from_unix(-1)?;
+    let limits = Limits::default();
     assert_eq!(
-        context.next_after(&s, after)?,
+        context.compile(&s)?.next(after, limits.work)?,
         Next::At(Instant::from_unix(1800)?)
     );
     let custom = context
@@ -28,13 +29,9 @@ fn local_authoring_and_policies() -> Result<(), Error> {
     assert_eq!(custom.policy(), LITERAL_CLOCK);
     let plan = custom.compile(&s)?;
     let next = Instant::from_unix(84600)?;
-    assert_eq!(custom.next_after(&s, after)?, Next::At(next));
-    assert_eq!(
-        custom.next_at_or_after(&s, next)?,
-        plan.next_at_or_after(next)?
-    );
-    assert!(custom.contains(&s, next)?);
-    assert_eq!(custom.window(&s, after..next)?, plan.window(after..next)?);
+    assert_eq!(plan.next(after, limits.work)?, Next::At(next));
+    assert_eq!(plan.next_at_or_after(next, limits.work)?, Next::At(next));
+    assert!(plan.matches(next, limits.work)?);
     assert_eq!(
         context.with_gap(Gap::Error).compile(&s).unwrap_err(),
         Error::MissingTime
@@ -50,13 +47,19 @@ fn local_authoring_and_policies() -> Result<(), Error> {
 }
 
 #[test]
-fn utc_one_shot() -> Result<(), Error> {
+fn utc_single_occurrence() -> Result<(), Error> {
     let t = Instant::from_unix(0)?;
     let s = Schedule::from_rule(t, RRule::parse("FREQ=DAILY;COUNT=1")?)?;
-    assert_eq!(s.next_after(t)?, Next::Exhausted);
-    assert_eq!(s.next_at_or_after(t)?, Next::At(t));
-    assert!(s.contains(t)?);
-    assert_eq!(s.window(t..t)?, s.compile()?.window(t..t)?);
+    let plan = s.compile()?;
+    let limits = Limits::default();
+    assert_eq!(plan.next(t, limits.work)?, Next::Exhausted);
+    assert_eq!(plan.next_at_or_after(t, limits.work)?, Next::At(t));
+    assert!(plan.matches(t, limits.work)?);
+    let empty = Page {
+        items: vec![],
+        more: None,
+    };
+    assert_eq!(plan.between(t..t, limits)?, empty);
     Ok(())
 }
 
@@ -82,8 +85,8 @@ fn upgrade_diff_is_complete_or_fails() -> Result<(), Error> {
         [Instant::from_unix(118800)?, Instant::from_unix(205200)?]
     );
     assert_eq!(
-        old.window(range.clone())?,
-        context.window(&s, range.clone())?
+        old.between(range.clone(), Limits::default())?.items,
+        [32400, 118800, 205200].map(|t| Instant::from_unix(t).unwrap())
     );
     assert_eq!(
         context.compare_zone(

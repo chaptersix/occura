@@ -215,7 +215,7 @@ fn the_last_second_is_the_last_occurrence() {
     assert_eq!((page.items, page.more), (vec![before], None));
     let end = QueryTime::from_unix(LAST, 1).unwrap();
     let page = rule
-        .window_with(QueryTime::from(last)..end, limits(10, 100))
+        .between(QueryTime::from(last)..end, limits(10, 100))
         .unwrap();
     assert_eq!((page.items, page.more), (vec![last], None));
 
@@ -316,8 +316,6 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     let rule = s.compile().unwrap();
     check(&|n| rule.between(window.clone(), l(n)).map(taken));
     check(&|n| rule.resume(window.clone(), start, l(n)).map(taken));
-    check(&|n| rule.window_with(window.clone(), l(n)).map(taken));
-    check(&|n| rule.resume_window(window.clone(), start, l(n)).map(taken));
     check(&|n| {
         rule.first_page(window.clone(), l(n)).map(|p| {
             assert!(p.more.is_some());
@@ -399,16 +397,10 @@ fn work_budget_rule_plans() {
     let start = t("20250101T000000Z");
     let window = start..plus(start, 100);
     needs(1, |w| plan.next(start, w));
-    needs(1, |w| plan.next_after_with(start, w));
-    needs(1, |w| plan.next_at_or_after_with(start, w));
+    needs(1, |w| plan.next_at_or_after(start, w));
     needs(1, |w| plan.matches(start, w));
-    needs(1, |w| plan.contains_with(start, w));
     needs(6, |w| plan.between(window.clone(), limits(5, w)));
     needs(6, |w| plan.resume(window.clone(), start, limits(5, w)));
-    needs(6, |w| plan.window_with(window.clone(), limits(5, w)));
-    needs(6, |w| {
-        plan.resume_window(window.clone(), start, limits(5, w))
-    });
     needs(6, |w| plan.first_page(window.clone(), limits(5, w)));
     let cursor = plan.first_page(window.clone(), limits(5, 100)).unwrap();
     let cursor = cursor.more.unwrap();
@@ -489,7 +481,7 @@ fn work_budget_sets() {
     needs(7, |w| set.resume(window.clone(), start, limits(5, w)));
 }
 
-// ---- defaults of the one-shot methods ----
+// ---- default limits ----
 
 /// Every second of every Monday, from Monday 1 January 2024.
 const MONDAYS: &str = "DTSTART:20240101T000000Z\nRRULE:FREQ=SECONDLY;BYDAY=MO";
@@ -497,44 +489,33 @@ const MONDAYS_LOCAL: &str = "DTSTART:20240101T000000\nRRULE:FREQ=SECONDLY;BYDAY=
 
 #[test]
 fn default_work_is_one_hundred_thousand() {
-    assert_eq!(Limits::default().work, 100_000);
-    let s = schedule(MONDAYS);
-    let plan = s.compile().unwrap();
+    let limits = Limits::default();
+    let work = limits.work;
+    assert_eq!(work, 100_000);
     let context = Context::new(zone(0), Profile::Rfc5545V1);
-    let local = schedule(MONDAYS_LOCAL);
+    let plans = |rule: &str| {
+        let s = schedule(&format!("{MONDAYS}{rule}"));
+        let local = schedule(&format!("{MONDAYS_LOCAL}{rule}"));
+        [s.compile().unwrap(), context.compile(&local).unwrap()]
+    };
     // The next Monday starts 100,000 periods after `at`.
     let hit = t("20240108T000000Z");
     let at = plus(hit, -100_000);
     let past = plus(at, -1);
     let found = Ok(Next::At(hit));
     let over = Err(Error::BudgetExceeded);
-    assert_eq!(plan.next_after(at), found);
-    assert_eq!(plan.next_after(past), over);
-    assert_eq!(plan.next_at_or_after(plus(at, 1)), found);
-    assert_eq!(plan.next_at_or_after(at), over);
-    assert_eq!(s.next_after(at), found);
-    assert_eq!(s.next_after(past), over);
-    assert_eq!(s.next_at_or_after(plus(at, 1)), found);
-    assert_eq!(s.next_at_or_after(at), over);
-    assert_eq!(context.next_after(&local, at), found);
-    assert_eq!(context.next_after(&local, past), over);
-    assert_eq!(context.next_at_or_after(&local, plus(at, 1)), found);
-    assert_eq!(context.next_at_or_after(&local, at), over);
+    for plan in plans("") {
+        assert_eq!(plan.next(at, work), found);
+        assert_eq!(plan.next(past, work), over);
+        assert_eq!(plan.next_at_or_after(plus(at, 1), work), found);
+        assert_eq!(plan.next_at_or_after(at, work), over);
+    }
 
     // With COUNT the prefix from DTSTART is charged.
-    let s = schedule(&format!("{MONDAYS};COUNT=2147483647"));
-    let local = schedule(&format!("{MONDAYS_LOCAL};COUNT=2147483647"));
-    let plan = s.compile().unwrap();
     let seed = t("20240101T000000Z");
     // The 100,000th period, and the one after it, are on the first Tuesday.
     let at = plus(seed, 99_999);
     let past = plus(seed, 100_000);
-    assert_eq!(plan.contains(at), Ok(false));
-    assert_eq!(plan.contains(past), Err(Error::BudgetExceeded));
-    assert_eq!(s.contains(at), Ok(false));
-    assert_eq!(s.contains(past), Err(Error::BudgetExceeded));
-    assert_eq!(context.contains(&local, at), Ok(false));
-    assert_eq!(context.contains(&local, past), Err(Error::BudgetExceeded));
     // [at, at + 1) ends after 100,000 periods.
     let empty = Ok(Page {
         items: vec![],
@@ -542,30 +523,31 @@ fn default_work_is_one_hundred_thousand() {
     });
     let one = at..plus(at, 1);
     let two = at..plus(at, 2);
-    assert_eq!(plan.window(one.clone()), empty);
-    assert_eq!(plan.window(two.clone()), Err(Error::BudgetExceeded));
-    assert_eq!(s.window(one.clone()), empty);
-    assert_eq!(s.window(two.clone()), Err(Error::BudgetExceeded));
-    assert_eq!(context.window(&local, one), empty);
-    assert_eq!(context.window(&local, two), Err(Error::BudgetExceeded));
+    for plan in plans(";COUNT=2147483647") {
+        assert_eq!(plan.matches(at, work), Ok(false));
+        assert_eq!(plan.matches(past, work), Err(Error::BudgetExceeded));
+        assert_eq!(plan.between(one.clone(), limits), empty);
+        assert_eq!(
+            plan.between(two.clone(), limits),
+            Err(Error::BudgetExceeded)
+        );
+    }
 }
 
 #[test]
 fn default_page_is_one_hundred_items() {
-    assert_eq!(Limits::default().items, 100);
-    let s = schedule(EVERY_SECOND);
-    let plan = s.compile().unwrap();
+    let limits = Limits::default();
+    assert_eq!(limits.items, 100);
     let context = Context::new(zone(0), Profile::Rfc5545V1);
     let start = t("20250101T000000Z");
-    let local = schedule(EVERY_SECOND_LOCAL);
+    let plans = [
+        schedule(EVERY_SECOND).compile().unwrap(),
+        context.compile(&schedule(EVERY_SECOND_LOCAL)).unwrap(),
+    ];
     for (length, more) in [(100, false), (101, true)] {
         let window = start..plus(start, length);
-        for page in [
-            plan.window(window.clone()),
-            s.window(window.clone()),
-            context.window(&local, window),
-        ] {
-            let page = page.unwrap();
+        for plan in &plans {
+            let page = plan.between(window.clone(), limits).unwrap();
             assert_eq!((page.items.len(), page.more.is_some()), (100, more));
         }
     }
