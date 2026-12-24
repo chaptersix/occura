@@ -1131,8 +1131,8 @@ pub const BUILDING: &[Case] = cases![
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:-2"]), Build
         => BuildFails(Fault::Invalid), "Step 3 reads SEQUENCE, also of a cancelled override, and a negative one is a fault.", "Compared as integers, the series is built without August 13.";
     "malformed-dtstamp-of-a-dropped-override", Profile("Building a series"), [9],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTAMP:20240801", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:4"]), Build
-        => BuildFails(Fault::Invalid), "A date is no DTSTAMP. Step 3 reads it before step 4 drops the override.", "Checked in step 5, the dropped override has no fault and the series is built.";
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTAMP:20240801Z", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:4"]), Build
+        => BuildFails(Fault::Invalid), "A date with a Z is no date-time. Step 3 reads it before step 4 drops the override.", "Checked in step 5, the dropped override has no fault and the series is built.";
     "key-basis-before-key-label", Profile("Building a series"), [],
         berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID:20240331T024000"]), Build
         => BuildFails(Fault::MixedTimeBases), "The floating key has another basis, which is checked before its label.", "";
