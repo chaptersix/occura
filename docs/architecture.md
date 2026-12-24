@@ -85,7 +85,7 @@ answer.
 **Sets.** Within a fragment, RFC 5545 unions RDATE and subtracts EXDATE by
 instant. `RecurrenceSet` applies the same rule across formats. Its members
 are any compiled plans that implement `Occurrences`, each already resolved
-in its own zone and policy. Combining instants rather than labels is what
+in its own zone and policy. The set owns them. Combining instants rather than labels is what
 makes this sound: two members may use different zones or policies, and
 only their UTC instants are comparable. The successor of a set is the
 least included instant above the cursor that no exclusion matches. Each
@@ -102,10 +102,10 @@ use occura::recurrence::cron::{Cron, Dialect};
 use occura::recurrence::{Instant, Next, Occurrences, RecurrenceSet, Schedule};
 
 let days = Schedule::parse("DTSTART:20250101T090000Z\nRRULE:FREQ=DAILY")?;
-let days = days.compile()?;
 let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *")?;
-let firsts = firsts.compile()?;
-let set = RecurrenceSet::new().include(&days).exclude(&firsts);
+let set = RecurrenceSet::new()
+    .include(days.compile()?)
+    .exclude(firsts.compile()?);
 let start: Instant = "20250101T000000Z".parse()?;
 assert_eq!(set.next(start, 1_000)?, Next::At("20250102T090000Z".parse()?));
 # Ok::<(), occura::recurrence::Error>(())
