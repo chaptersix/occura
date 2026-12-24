@@ -1,4 +1,5 @@
--- Every case of host/conformance.json through the SQL functions. Fails on a
+-- Every single call in host/conformance.json, its `cases`, through the SQL
+-- functions. The calls over many rows in `batches` are not run. Fails on a
 -- mismatch, on an unknown call and if a case is missing from the comparison.
 LOAD 'target/occura.duckdb_extension';
 SET TimeZone = 'UTC';
