@@ -35,6 +35,7 @@ updates the stable Rust toolchain through rustup when it first installs it.
 | `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
 | `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
+| `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
@@ -287,6 +288,19 @@ To isolate week numbering from weekday inheritance in dateutil, use
 `rrule(YEARLY, dtstart=datetime(2010, 1, 2), byweekno=53, byweekday=(SA, SU), count=4)`.
 The first two weekends in week 53 are January 2–3, 2010 and January 2–3,
 2016. The January 1–2, 2011 weekend belongs to week 52 of 2010.
+
+## Collector comparison
+
+`mise run compare-collector` compares `Plan::collect_from` and the queries
+above it with the engine at commit 95ae3af. Use it for a refactoring that
+must not change results, errors, work or cursors. It copies both trees under
+`design/target/collector-diff`, appends a [probe](../design/collector_diff/probe_new.rs)
+to each copy and links them into one [runner](../design/collector_diff/main.rs).
+If the signature of `collect_from` changes, edit the new probe only. A
+difference prints the schedule, both answers and a replay command. Set
+COLLECTOR_CASES and COLLECTOR_SEED for other cases, and OCCURA_NEW to the
+absolute path of another tree. The old engine is not an authority on
+recurrence: a bug that both sides share is not reported.
 
 ## Cron
 
