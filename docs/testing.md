@@ -236,6 +236,9 @@ The file has no call that is refused because its arguments do not fit together
 tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
 crate.
 
+`mise run wasm` runs the file through the
+[TypeScript wrapper](wasm.md) in Node.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It

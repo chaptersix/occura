@@ -69,7 +69,8 @@ intervals, cron strings, exclusions and bounds) are evaluated as described in
 [Temporal schedule specs](docs/temporal.md). See
 [the architecture](docs/architecture.md) for what the formats share.
 Bindings to other languages share [the host API](docs/host.md), an
-unpublished crate with one entry point and flat status codes.
+unpublished crate with one entry point and flat status codes. One of them is
+[a WebAssembly module](docs/wasm.md) with a TypeScript wrapper.
 A scheduler that stores the next time of each schedule can follow
 [the stored index recipe](docs/stored-index.md).
 See [performance measurements](docs/performance.md) for query latency,

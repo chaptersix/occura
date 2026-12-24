@@ -1223,6 +1223,36 @@ fn temporal_grammar() {
     );
 }
 
+/// See the reason codes in docs/host.md.
+#[test]
+fn year_outside_the_range_has_its_own_reason() {
+    let error = |dialect, text: &str| Cron::parse(dialect, text).err();
+    for year in ["1969", "2200", "2199-2200", "1969-1970", "2020,2200"] {
+        assert_eq!(
+            error(Dialect::EventBridge, &format!("0 0 1 1 ? {year}")),
+            Some(Error::Invalid(Reason::CronYearRange)),
+            "{year}"
+        );
+        assert_eq!(
+            error(Dialect::Quartz, &format!("0 0 0 1 1 ? {year}")),
+            Some(Error::Unsupported(Reason::CronYearRange)),
+            "{year}"
+        );
+    }
+    for (dialect, text) in [
+        (Dialect::EventBridge, "60 0 1 1 ? 2025"),
+        (Dialect::Quartz, "60 0 0 1 1 ? 2025"),
+        (Dialect::Temporal, "0 0 1 1 * 1999"),
+        (Dialect::Temporal, "0 0 1 1 * 2101"),
+    ] {
+        assert_eq!(
+            error(dialect, text),
+            Some(Error::Invalid(Reason::CronValueRange)),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn temporal_source_zone_and_comment() {
     let text = " CRON_TZ=US/Pacific 55 55,57 5 2/2 * wed-thurs *  # explanation ";
