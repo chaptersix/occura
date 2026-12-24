@@ -207,9 +207,26 @@ after it, with the inputs and results of the profile's examples. Its properties
 generate zoned series with ranges near offset changes. The two ways agree, pages
 join to one larger page, and `next` walks the starts of `between`.
 
+[series_cases.rs](../design/series_cases.rs) is a table of cases that another author
+derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
+[series_compared.rs](../design/series_compared.rs), by a third author, runs each case
+through the model and compares the whole outcome: every item, `more`, and whether the
+building or the query fails, with which fault. It pins the counts: 292 cases, of which
+288 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
+`Invalid`, so four of the 288 are compared without that reason. If a case differs, the
+profile decides which side is wrong. Report it, and do not change a count.
+
+The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
+first. No case has one. The comparison counts such a case as not comparable, so adding one
+fails the pinned list until a reader is in front of the model.
+
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test series
+cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
 ```
+
+`mise run fresh-properties` also runs the properties of `series` [from a new
+seed](#fresh-seeds).
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
