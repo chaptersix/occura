@@ -72,6 +72,7 @@ run = [
   "cargo fmt --manifest-path host/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/python/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/wasm/Cargo.toml --check",
+  "cargo fmt --manifest-path design/comparisons/ends/ical-rs/Cargo.toml --check",
 ]
 
 [tasks.clippy]
@@ -353,31 +354,32 @@ tools = { uv = "0.14.0" }
 run = "uv run --no-project --python 3.13 --with python-dateutil==2.9.0.post0 -- cargo test --locked --manifest-path design/Cargo.toml --test differential compare_dateutil -- --ignored"
 
 # OCCURA_ENDS is a command and its arguments, run in design/. The test pins the
-# versions that each program reports. See design/comparisons/ends/README.md.
+# version line that each program prints. ical-rs reports its zone data itself.
+# All other versions there are arguments below: keep them in step with the tools.
+# See design/comparisons/ends/README.md.
 [tasks.compare-ends]
 description = "Compare the model of event ends and overlap with three calendar libraries"
-env = { UV_PYTHON = "3.13", UV_NO_PROJECT = "1" }
 run = [
-  "OCCURA_ENDS='uv|run|--with|recurring-ical-events==3.10.3|--with|icalendar==7.3.3|--with|python-dateutil==2.9.0.post0|--with|tzdata==2026.6|--|python|comparisons/ends/ends.py' {{ vars.compare_ends }}",
+  "cargo build --locked --release --manifest-path design/comparisons/ends/ical-rs/Cargo.toml --target-dir design/target/ends/ical-rs",
+  "OCCURA_ENDS='target/ends/ical-rs/release/ends-ical-rs|0.7.3' {{ vars.compare_ends }}",
   "mvn -q -B -f design/comparisons/ends/pom.xml dependency:copy-dependencies -DoutputDirectory={{ config_root }}/design/target/ends/ical4j",
   "OCCURA_ENDS='java|-cp|target/ends/ical4j/*|comparisons/ends/Ends.java|ical4j 4.5.2, tzdb 2026e bundled' {{ vars.compare_ends }}",
-  "cmake -G Ninja -S $(mise where http:libical) -B design/target/ends/build -DCMAKE_INSTALL_PREFIX={{ config_root }}/design/target/ends/libical -DCMAKE_BUILD_TYPE=Release -DLIBICAL_STATIC=ON -DLIBICAL_ENABLE_BUILTIN_TZDATA=ON -DLIBICAL_GLIB=OFF -DLIBICAL_GOBJECT_INTROSPECTION=OFF -DLIBICAL_JAVA_BINDINGS=OFF -DLIBICAL_CXX_BINDINGS=OFF -DLIBICAL_BUILD_DOCS=OFF -DLIBICAL_BUILD_EXAMPLES=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ICU=ON -DCMAKE_DISABLE_FIND_PACKAGE_BerkeleyDB=ON",
+  "cmake --fresh -G Ninja -S $(mise where http:libical) -B design/target/ends/build -DCMAKE_INSTALL_PREFIX={{ config_root }}/design/target/ends/libical -DCMAKE_BUILD_TYPE=Release -DLIBICAL_STATIC=ON -DLIBICAL_ENABLE_BUILTIN_TZDATA=ON -DLIBICAL_GLIB=OFF -DLIBICAL_GOBJECT_INTROSPECTION=OFF -DLIBICAL_JAVA_BINDINGS=OFF -DLIBICAL_CXX_BINDINGS=OFF -DLIBICAL_BUILD_DOCS=OFF -DLIBICAL_BUILD_EXAMPLES=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ICU=ON -DCMAKE_DISABLE_FIND_PACKAGE_BerkeleyDB=ON",
   "ninja -C design/target/ends/build install",
   "cc -O1 -Wall -I design/target/ends/libical/include design/comparisons/ends/ends.c design/target/ends/libical/lib/libical.a -lpthread -lm -o design/target/ends/ends",
-  "OCCURA_ENDS='target/ends/ends|libical 4.0.5, tzdb 2026c built in' {{ vars.compare_ends }}",
+  "OCCURA_ENDS='target/ends/ends|libical 4.0.9, tzdb 2026f built in' {{ vars.compare_ends }}",
 ]
 
 [tasks.compare-ends.tools]
-uv = "0.14.0"
 java = "temurin-21.0.13+9.0.LTS"
 maven = "3.10.3"
 cmake = "4.5.2"
 ninja = "1.13.2"
 
 [tasks.compare-ends.tools."http:libical"]
-version = "4.0.5"
-url = "https://codeload.github.com/libical/libical/tar.gz/refs/tags/v4.0.5"
-checksum = "sha256:cc09a3ac41d60e6144e644bd3fcf97d47106d659c4a0b8965102581401e67c9c"
+version = "4.0.9"
+url = "https://codeload.github.com/libical/libical/tar.gz/refs/tags/v4.0.9"
+checksum = "sha256:7f3769bc420694630b81bd0a49a7031efabaca78d6b797afd276ab8f045b1e58"
 format = "tar.gz"
 strip_components = 1
 
