@@ -279,11 +279,6 @@ fn change(input: &str) -> Vec<u8> {
     stream
 }
 
-/// The examples that the model answers by the old rule for a missing VERSION. They wait
-/// for the model of #220, which removes them here. [`example`] requires that each still
-/// differs.
-const EXAMPLES_WAIT: [&str; 2] = ["A: 2 −", "A: 11 + `BEGIN:VCALENDAR`, `END:VCALENDAR`"];
-
 /// Runs one example of the document.
 fn example(input: &str, outcome: &str, want: Want) {
     let (stream, rest) = changed(input);
@@ -327,11 +322,7 @@ fn example(input: &str, outcome: &str, want: Want) {
             }
         },
     };
-    if EXAMPLES_WAIT.contains(&input) {
-        assert_ne!(found, want, "{input} waits for nothing");
-    } else {
-        assert_eq!(found, want, "{input}");
-    }
+    assert_eq!(found, want, "{input}");
 }
 
 // ---------------------------------------------------------------- the examples
@@ -1403,9 +1394,6 @@ fn the_examples_are_those_of_the_profile() {
         assert_eq!(listed, stated);
     }
     assert_eq!(stated.len(), 200);
-    for input in EXAMPLES_WAIT {
-        assert!(listed.iter().any(|example| example.0 == input), "{input}");
-    }
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -2054,12 +2042,8 @@ fn both_ways_to_nest_agree() {
     assert_eq!(valid, 1 + (1 + 2) + (1 + 4 + 4 + 3));
 }
 
-/// As [`EXAMPLES_WAIT`], for the vectors of the test after it.
-const STREAM_FAULTS_WAIT: [&str; 1] = ["A: 2 − and 11 + `X-A:1`"];
-
 #[test]
 fn faults_of_the_stream_come_in_the_order_of_their_places() {
-    let mut differ = Vec::new();
     for (input, want) in [
         // An object without a VERSION has no fault. The line after it is outside.
         ("A: 2 − and 11 + `X-A:1`", "Invalid(IcalStructure) at 11"),
@@ -2083,14 +2067,23 @@ fn faults_of_the_stream_come_in_the_order_of_their_places() {
         ),
         ("A: 11 + `BEGIN:VEVENT`", "Invalid(IcalStructure) at 12"),
     ] {
-        let found = rows(&change(input));
-        if STREAM_FAULTS_WAIT.contains(&input) && found != Err(want.into()) {
-            differ.push(input);
-        } else {
-            assert_eq!(found, Err(want.into()), "{input}");
-        }
+        assert_eq!(rows(&change(input)), Err(want.into()), "{input}");
     }
-    assert_eq!(differ, STREAM_FAULTS_WAIT, "a vector waits for nothing");
+}
+
+#[test]
+fn an_object_without_a_version_is_read() {
+    // Neither VERSION nor PRODID. The event begins on line 2.
+    let found = rows(&change("A: 2 − and 3 −"));
+    assert_eq!(found, Ok(vec![(2, items(JUNE))]));
+    // The first object has no VERSION and 10 lines. The VERSION of the second is on
+    // line 12.
+    let input = "A: 2 − and 11 + `BEGIN:VCALENDAR`, `VERSION:1.0`, `END:VCALENDAR`";
+    let found = rows(&change(input));
+    assert_eq!(found, Err("Unsupported(IcalVersion) at 12".into()));
+    // The END of another component, on line 9, inside the VEVENT.
+    let found = rows(&change("A: 2 − and 9 + `END:VTODO`"));
+    assert_eq!(found, Err("Invalid(IcalStructure) at 9".into()));
 }
 
 // ---------------------------------------------------------------- objects
