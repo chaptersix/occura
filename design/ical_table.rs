@@ -67,6 +67,13 @@ const WITHOUT_CASE: [(&str, &str); 11] = [
     ),
 ];
 
+/// Words of each rule that waits for its case, with the package that writes the
+/// case and removes the entry.
+const WAITING_RULES: &[(&str, &str)] = &[];
+
+/// The same for a Choice, by its number.
+const WAITING_CHOICES: &[(u8, &str)] = &[];
+
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
@@ -400,6 +407,13 @@ fn every_rule_has_a_case() {
             "{words:?} has a case"
         );
     }
+    for (words, package) in WAITING_RULES {
+        let at = unit(&units, words).unwrap();
+        assert!(
+            !package.is_empty() && open.remove(&at),
+            "{words:?} waits for nothing"
+        );
+    }
     let open: Vec<_> = open
         .iter()
         .map(|&at| format!("{}: {}", units[at].section, units[at].text))
@@ -412,7 +426,15 @@ fn every_rule_has_a_case() {
 fn every_choice_has_a_case() {
     let numbers = choices();
     assert_eq!(numbers, (1..=43).collect());
-    for number in numbers {
+    for (number, package) in WAITING_CHOICES {
+        let waits = !cases().any(|case| case.choices.contains(number));
+        assert!(
+            !package.is_empty() && waits && numbers.contains(number),
+            "Choice {number} waits for nothing"
+        );
+    }
+    let waiting = |number| WAITING_CHOICES.iter().any(|entry| entry.0 == number);
+    for number in numbers.into_iter().filter(|number| !waiting(*number)) {
         let mut found = cases().filter(|case| case.choices.contains(&number));
         // The profile says that a limit of 65,536 dates could never be reached.
         let differs = found.any(|case| !case.otherwise.starts_with("The same") || number == 40);

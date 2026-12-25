@@ -1361,6 +1361,10 @@ fn stated() -> Vec<(String, String)> {
     out
 }
 
+/// The input of each example of the document that waits for a model, with the
+/// package that lists the example above and removes the entry.
+const WAITING: &[(&str, &str)] = &[];
+
 #[test]
 fn the_examples_are_those_of_the_profile() {
     let tables = [
@@ -1377,6 +1381,15 @@ fn the_examples_are_those_of_the_profile() {
     let texts = texts.chain(by_hand::TEXTS.iter().copied());
     let mut listed: Vec<_> = texts.map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let mut stated = stated();
+    for (input, package) in WAITING {
+        let found = stated.iter().filter(|example| example.0 == *input).count();
+        let waits = !listed.iter().any(|example| example.0 == *input);
+        assert!(
+            !package.is_empty() && waits && found == 1,
+            "{input:?} waits for nothing"
+        );
+        stated.retain(|example| example.0 != *input);
+    }
     listed.sort();
     stated.sort();
     assert_eq!(listed.len(), 198);
