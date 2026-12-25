@@ -1,6 +1,8 @@
 //! What ical-rs returns for the inputs of `../inputs`, one JSON object for each
 //! line of standard input. The arguments are the version of ical-rs and, for
-//! calendar files in place of series, `files`.
+//! calendar files in place of series, `files`, or `vendored` for files of which
+//! a line may hold no text: an error is then its class, and a row has `first`, the
+//! place of its first component, in place of its UID.
 
 use ical::{
     component::{IcalComponent, IcalComponentKind, IcalComponentName},
@@ -12,6 +14,7 @@ use ical::{
 };
 use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most occurrences that a line holds.
 const MOST: usize = 100;
@@ -101,10 +104,18 @@ fn has_occurrences(component: &IcalComponent<'_>) -> bool {
     )
 }
 
+/// Set for the vendored files, of which a line holds no text.
+static VENDORED: AtomicBool = AtomicBool::new(false);
+
+fn vendored() -> bool {
+    VENDORED.load(Ordering::Relaxed)
+}
+
 /// One row: the answer for a series, or what went wrong.
 fn expanded(
     object: usize,
     uid: Option<&str>,
+    first: usize,
     from: i64,
     to: i64,
     series: impl FnOnce() -> IcalRecurTimeline,
@@ -113,8 +124,12 @@ fn expanded(
         |panic| format!("\"status\":\"failed\",{}", panicked(&*panic)),
         |found| format!("\"status\":\"answered\",{found}"),
     );
-    let uid = uid.map_or_else(|| "null".into(), quoted);
-    format!("{{\"object\":{object},\"uid\":{uid},{result}}}")
+    let name = if vendored() {
+        format!("\"first\":{first}")
+    } else {
+        format!("\"uid\":{}", uid.map_or_else(|| "null".into(), quoted))
+    };
+    format!("{{\"object\":{object},{name},{result}}}")
 }
 
 /// The members of the answer for a calendar file: every object, and in each the
@@ -127,7 +142,12 @@ fn file(from: i64, to: i64, octets: &[u8]) -> String {
             Err(error) => {
                 return format!(
                     "\"status\":\"refused\",\"error\":{}",
-                    quoted(&error.to_string())
+                    if vendored() {
+                        // The name of the variant, without the line that it holds.
+                        quoted(format!("{error:?}").split('(').next().unwrap())
+                    } else {
+                        quoted(&error.to_string())
+                    }
                 );
             }
         };
@@ -144,16 +164,18 @@ fn file(from: i64, to: i64, octets: &[u8]) -> String {
                 uids.push(found);
             }
         }
+        let series: Vec<_> = components.iter().filter(|c| has_occurrences(c)).collect();
         for found in &uids {
-            rows.push(expanded(object, Some(found), from, to, || {
+            let first = series
+                .iter()
+                .position(|c| uid(c).as_deref() == Some(found))
+                .unwrap();
+            rows.push(expanded(object, Some(found), first, from, to, || {
                 IcalRecurTimeline::of_uid(components, found, &zones)
             }));
         }
-        for component in components
-            .iter()
-            .filter(|c| has_occurrences(c) && uid(c).is_none())
-        {
-            rows.push(expanded(object, None, from, to, || {
+        for (first, component) in series.iter().enumerate().filter(|(_, c)| uid(c).is_none()) {
+            rows.push(expanded(object, None, first, from, to, || {
                 IcalRecurTimeline::of_component(component, &zones)
             }));
         }
@@ -162,6 +184,9 @@ fn file(from: i64, to: i64, octets: &[u8]) -> String {
 }
 
 fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
+    if vendored() {
+        return "\"error\":\"panic\"".into();
+    }
     let message = panic
         .downcast_ref::<&str>()
         .map(|m| (*m).to_string())
@@ -172,7 +197,9 @@ fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
 
 fn main() {
     let version = std::env::args().nth(1).expect("the version of ical-rs");
-    let files = std::env::args().nth(2).is_some_and(|mode| mode == "files");
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    VENDORED.store(mode == "vendored", Ordering::Relaxed);
+    let files = mode == "files" || vendored();
     let zones = tzdb::version().expect("bundled zone data");
     eprintln!("ical-rs {version}, tzdb {zones} bundled");
     std::panic::set_hook(Box::new(|_| {}));

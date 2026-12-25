@@ -1018,6 +1018,21 @@ The same tasks give the three libraries whole calendar files, for the reader of
 apart, and two generated sets. The results are in
 `design/results/ical-files-*.jsonl`.
 
+They also give them the [vendored files](#vendored-calendar-files), those with a
+VTIMEZONE among them, in `design/results/ical-vendored-*.jsonl`. These lines
+hold no text of a file: no UID, summary, description, name or address, and of an
+error its class alone.
+
+| Library | Files read / refused | Rows answered / failed / inexpressible / stopped |
+|---|---|---|
+| ical-rs | 203 / 5 | 160 / 0 / 0 / 0 |
+| ical4j | 159 / 49 | 119 / 7 / 0 / 0 |
+| ical.js, each way of giving zones | 200 / 8 | 132 / 5 / 20 / 1 |
+
+The window of a file reaches from 40 days before its first DTSTART to 400 days
+after it. [The README](../design/comparisons/ical/README.md#vendored-files) has
+the other choices.
+
 ```sh
 mise run record-ical-rs
 mise run record-ical4j
