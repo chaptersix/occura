@@ -744,7 +744,8 @@ The cursor (c, k) continues with the items whose start is after c, and those tha
 start at c with a key after k. Starts and keys are compared as instants. It need not be an item of the series, and k can be
 any supported instant, before or after c. A start c at or after b is
 `Invalid(Reason::Cursor)`. (Choice) The alternative refuses a pair that is no item,
-which would cost a search for each page.
+which would cost a search for each page. This holds for a series without overrides too,
+so there it differs from its plan, which [refuses a key other than the start](#result).
 
 ### The search before the window
 

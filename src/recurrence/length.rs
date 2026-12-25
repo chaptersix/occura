@@ -359,17 +359,15 @@ impl Ends<'_> {
         } else {
             self.reading(start)?
         };
-        self.end_of_label(start, label, span)
-    }
-    /// The end of an occurrence that `label` gives.
-    fn end_of_label(self, start: i64, label: i64, span: Span) -> Result<i64, Error> {
         let moved = self.resolve(label + span.days * DAY)?;
         Ok(start.max(moved) + span.seconds)
     }
     /// The same for a date that an override writes. The policy of a rule can skip
     /// the midnight of that date, and [`Self::midnight`] finds no date by such a one.
     pub(super) fn end_of_date(self, start: i64, date: i64, span: Span) -> Result<i64, Error> {
-        self.end_of_label(start, self.midnight(start).max(date), span)
+        let label = self.midnight(start).max(date);
+        let moved = self.resolve(label + span.days * DAY)?;
+        Ok(start.max(moved) + span.seconds)
     }
     /// The instant of a label that is written as one date. Only an error policy
     /// rejects it. One that is skipped or has two instants still has the one of
