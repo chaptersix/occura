@@ -14,11 +14,8 @@
 //! of a master is written again here, because that model reads neither periods, nor
 //! UTC dates on a zoned start, nor the reason of a fault.
 //!
-//! Two answers are not whole results:
-//!
-//! * `Fault::Open`: one value has two faults and the profile does not say which is
-//!   reported. A comparison must skip such a case and count it.
-//! * A reason of `None`: the profile gives the class of the error alone.
+//! A reason of `None` says that the profile gives the class of the error alone. A
+//! comparison compares only the class there.
 
 #[allow(dead_code)]
 #[path = "duration_reference.rs"]
@@ -54,7 +51,6 @@ pub enum Fault {
     MissingTime,
     RepeatedTime,
     OutOfRange,
-    Open(&'static str),
 }
 use Fault::*;
 
@@ -728,24 +724,6 @@ fn too_long(length: Length) -> bool {
     length.nominal() > LONGEST
 }
 
-/// Several faults in one value, where no text says which comes first.
-fn any_of(faults: Vec<Fault>, why: &'static str) -> Result<(), Fault> {
-    let class = |fault: &Fault| match *fault {
-        Invalid(_) => Invalid(None),
-        Unsupported(_) => Unsupported(None),
-        other => other,
-    };
-    match &faults[..] {
-        [] => Ok(()),
-        [only] => Err(*only),
-        [first, rest @ ..] if rest.iter().all(|fault| fault == first) => Err(*first),
-        [first, rest @ ..] if rest.iter().all(|fault| class(fault) == class(first)) => {
-            Err(class(first))
-        }
-        _ => Err(Open(why)),
-    }
-}
-
 // ---------------------------------------------------------------- the master
 
 /// A line of the fragment.
@@ -782,19 +760,13 @@ fn period(text: &str, tzid: Option<&str>) -> Result<(When, End), Fault> {
         fault => fault,
     };
     let (start, end) = text.split_once('/').ok_or(Invalid(None))?;
-    let start = when(start, tzid, false).map_err(unnamed);
+    // "The start of a period is read before its end."
+    let start = when(start, tzid, false).map_err(unnamed)?;
     let end = match end.starts_with(['P', 'p', '+', '-']) {
-        true => duration(end).map(|(length, _)| End::After(length)),
-        false => when(end, tzid, false).map(End::At).map_err(unnamed),
+        true => End::After(duration(end)?.0),
+        false => End::At(when(end, tzid, false).map_err(unnamed)?),
     };
-    match (start, end) {
-        (Ok(start), Ok(end)) => Ok((start, end)),
-        (start, end) => {
-            let faults = start.err().into_iter().chain(end.err()).collect();
-            any_of(faults, "two faults in one period")?;
-            unreachable!("there is a fault")
-        }
-    }
+    Ok((start, end))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -837,8 +809,9 @@ fn number(
         true => text.strip_prefix(['+', '-']).unwrap_or(text),
         false => text,
     };
-    if signed && matches!(text, "+" | "-") && names.0 == "SelectorSyntax" {
-        // "A sign without a digit [...] is the second one".
+    // "An empty item is the range error", and "a sign without a digit [...] too where
+    // a sign is allowed".
+    if bare.is_empty() {
         return Err(Invalid(Some(names.1)));
     }
     let formed = (1..=digits).contains(&bare.len()) && bare.bytes().all(|d| d.is_ascii_digit());
@@ -872,17 +845,10 @@ fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
     };
     let mut seen = BTreeSet::new();
     for text in value.split(';') {
-        let Err(faults) = part(text, date, &mut seen, &mut out) else {
-            continue;
-        };
-        let blank = value.contains([' ', '\t']);
-        return Err(match faults[..] {
-            _ if blank && faults.iter().all(|fault| matches!(fault, Invalid(_))) => {
-                Invalid(Some("RuleWhitespace"))
-            }
-            [first, ref rest @ ..] if rest.iter().all(|fault| *fault == first) => first,
-            _ => Open("one part of a rule has two faults"),
-        });
+        part(text, date, &mut seen, &mut out).map_err(|fault| match fault {
+            Invalid(_) if value.contains([' ', '\t']) => Invalid(Some("RuleWhitespace")),
+            fault => fault,
+        })?;
     }
 
     use Frequency::*;
@@ -933,22 +899,14 @@ fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
     Ok(out)
 }
 
-/// Step 2: "its form, its name or value, and then whether it is a repetition". The
-/// profile orders the parts of a rule and not what stands in one part, so there can be
-/// several faults of which any can be the first.
-fn part(
-    text: &str,
-    date: bool,
-    seen: &mut BTreeSet<String>,
-    out: &mut Recur,
-) -> Result<(), Vec<Fault>> {
+/// Step 2: "its form, its name or value, and then whether it is a repetition".
+fn part(text: &str, date: bool, seen: &mut BTreeSet<String>, out: &mut Recur) -> Result<(), Fault> {
     const SELECTOR: (&str, &str) = ("SelectorSyntax", "SelectorRange");
     const ORDINAL: (&str, &str) = ("OrdinalSyntax", "OrdinalRange");
     const CLOCK: (&str, &str) = ("ClockSyntax", "ClockRange");
     const POSITIVE: (&str, &str) = ("PositiveInteger", "PositiveInteger");
-    let invalid = |reason: &'static str| vec![Invalid(Some(reason))];
+    let invalid = |reason: &'static str| Invalid(Some(reason));
 
-    let one = |fault| vec![fault];
     let (name, value) = text.split_once('=').ok_or(invalid("RulePart"))?;
     if name.is_empty() || value.is_empty() {
         return Err(invalid("EmptyRulePart"));
@@ -961,19 +919,14 @@ fn part(
         day.map(|day| day as u32).ok_or(invalid("Weekday"))
     };
     let clock = |item: &str, most: i64| match item {
-        "" => Err(invalid(CLOCK.1)),
         "60" if most == 59 && name == "BYSECOND" => match date {
             true => Ok(60),
-            false => Err(vec![Unsupported(Some("LeapSecond"))]),
+            false => Err(Unsupported(Some("LeapSecond"))),
         },
-        item => number(item, false, 2, 0..=most, CLOCK)
-            .map(|n| n as u32)
-            .map_err(one),
+        item => number(item, false, 2, 0..=most, CLOCK).map(|n| n as u32),
     };
     let signed = |item: &str, digits: usize, most: i64, names| {
-        number(item, true, digits, 1..=most, names)
-            .map(|n| n as i32)
-            .map_err(one)
+        number(item, true, digits, 1..=most, names).map(|n| n as i32)
     };
     let rule = &mut out.rule;
     match name.as_str() {
@@ -990,7 +943,7 @@ fn part(
             }
         }
         "COUNT" | "INTERVAL" => {
-            let n = number(value, false, usize::MAX, 1..=2_147_483_647, POSITIVE).map_err(one)?;
+            let n = number(value, false, usize::MAX, 1..=2_147_483_647, POSITIVE)?;
             match name.as_str() {
                 "COUNT" => out.count = Some(n as usize),
                 _ => rule.interval = n as u32,
@@ -998,7 +951,7 @@ fn part(
         }
         "UNTIL" => {
             let day = value.len() == 8 && value.bytes().all(|d| d.is_ascii_digit());
-            out.until = Some(when(value, None, day).map_err(one)?);
+            out.until = Some(when(value, None, day)?);
         }
         "WKST" => {
             rule.wkst = match value.len() {
@@ -1009,26 +962,16 @@ fn part(
         "BYDAY" => {
             rule.weekdays = list(value, |item| {
                 let (ordinal, day) = item.split_at(item.len().saturating_sub(2));
-                let ordinal = match ordinal {
-                    "" => Ok(0),
-                    ordinal => signed(ordinal, 2, 53, SELECTOR),
-                };
-                match (ordinal, weekday(day)) {
-                    (Ok(ordinal), Ok(day)) => Ok((ordinal, day)),
-                    (ordinal, day) => Err([ordinal.err(), day.err()]
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .collect()),
+                // An item of fewer than two characters has no day.
+                let day = weekday(day)?;
+                match ordinal {
+                    "" => Ok((0, day)),
+                    ordinal => Ok((signed(ordinal, 2, 53, SELECTOR)?, day)),
                 }
             })?
         }
         "BYMONTH" => {
-            let month = |item: &str| {
-                number(item, false, 2, 1..=12, SELECTOR)
-                    .map(|n| n as u32)
-                    .map_err(one)
-            };
+            let month = |item: &str| number(item, false, 2, 1..=12, SELECTOR).map(|n| n as u32);
             rule.months = list(value, month)?
         }
         "BYMONTHDAY" => rule.month_days = list(value, |item| signed(item, 2, 31, SELECTOR))?,
@@ -1038,7 +981,7 @@ fn part(
         "BYHOUR" => rule.hours = list(value, |item| clock(item, 23))?,
         "BYMINUTE" => rule.minutes = list(value, |item| clock(item, 59))?,
         "BYSECOND" => rule.seconds = list(value, |item| clock(item, 59))?,
-        _ => return Err(vec![Unsupported(Some("RulePart"))]),
+        _ => return Err(Unsupported(Some("RulePart"))),
     }
     match seen.insert(name) {
         true => Ok(()),
@@ -1046,22 +989,9 @@ fn part(
     }
 }
 
-/// The items of a list, or every fault in them.
-fn list<T>(
-    value: &str,
-    item: impl Fn(&str) -> Result<T, Vec<Fault>>,
-) -> Result<Vec<T>, Vec<Fault>> {
-    let (mut good, mut faults) = (Vec::new(), Vec::new());
-    for text in value.split(',') {
-        match item(text) {
-            Ok(item) => good.push(item),
-            Err(more) => faults.extend(more),
-        }
-    }
-    match faults.is_empty() {
-        true => Ok(good),
-        false => Err(faults),
-    }
+/// "The items of a list are read from left to right".
+fn list<T>(value: &str, item: impl Fn(&str) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
+    value.split(',').map(item).collect()
 }
 
 fn civil(label: i64) -> chrono::NaiveDateTime {
@@ -1547,6 +1477,12 @@ impl Series {
     /// "The items of a series": every override, and every instance of the master
     /// through an instant. An item can start after it, or an earlier key after a
     /// later one, since a range moves both ways.
+    ///
+    /// `through` is the last second that is searched. The queries of `docs/engine.md`
+    /// end before a cutoff, so without ranges a window that ends at b is `items(b - 1)`,
+    /// and `matches` at a start t is `items(t - 1)`. A label that a policy rejects fails
+    /// the call if its first projection is at `through` or before. The cutoffs of the
+    /// single sources of a series, or members of a set, are not modelled.
     pub fn items(&self, through: i64) -> Result<Vec<Item>, Fault> {
         if self.cancelled {
             return Ok(vec![]);

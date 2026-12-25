@@ -811,10 +811,17 @@ exists yet. The tests are of these kinds:
 * A file with one octet replaced, at every place. Only the absence of a panic and
   the order of the rows are checked.
 
-The model answers `Open` where one part of a rule or one period has two different
-faults, because the document does not order them. A comparison must count these cases
-and compare nothing in them. The test `open_points` lists them. The model does not cover the definitions in a VTIMEZONE, which the document skips, the
-queries of a series, or the work of the reader.
+Where the document gives only the class of an error, the model has no reason for it,
+and a comparison compares the class alone. The model does not cover the definitions in
+a VTIMEZONE, which the document skips, the queries of a series, or the work of the
+reader.
+
+`Series::items(through)` lists every override, and the master through that second. The
+[queries](engine.md#when-a-dst-error-affects-a-query) end before a cutoff. Without
+ranges a window that ends at b is thus `items(b − 1)`, and `matches` at a start t is
+`items(t − 1)`. A label that a policy rejects fails the call if its first projection is
+at `through` or before. The cutoff of each source of a series and of each member of a
+set is not modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical

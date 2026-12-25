@@ -146,7 +146,6 @@ fn name_of(fault: Fault) -> String {
         Fault::Invalid(None) => "Invalid".into(),
         Fault::Unsupported(Some(reason)) => format!("Unsupported({reason})"),
         Fault::Unsupported(None) => "Unsupported".into(),
-        Fault::Open(_) => "Open".into(),
         other => format!("{other:?}"),
     }
 }
@@ -1271,6 +1270,11 @@ examples! {
             r#"Row `Unsupported(MixedTimeBases)`, line 4, and not `MissingZone`"#,
             Stated
         );
+        start_of_a_period_before_its_end(
+            r#"A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z/PT0S`"#,
+            r#"Row `Unsupported(LeapSecond)`, line 4. The start of a period is read before its end"#,
+            Stated
+        );
 }
 
 macro_rules! by_hand {
@@ -1370,11 +1374,11 @@ fn the_examples_are_those_of_the_profile() {
     let mut stated = stated();
     listed.sort();
     stated.sort();
-    assert_eq!(listed.len(), 196);
+    assert_eq!(listed.len(), 197);
     for (listed, stated) in listed.iter().zip(&stated) {
         assert_eq!(listed, stated);
     }
-    assert_eq!(stated.len(), 196);
+    assert_eq!(stated.len(), 197);
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -3737,30 +3741,20 @@ fn rule_faults(start: &str, cases: &[(&str, &str)]) {
     }
 }
 
+/// The rows of the table "RRULE, with a start in UTC", as they stand in the document.
 #[test]
 fn examples_of_the_faults_of_a_rule() {
-    rule_faults(
-        UTC,
-        &[
-            ("FREQ=DAILY;X-A=1;COUNT=0", "Unsupported(RulePart)"),
-            ("COUNT=0;X-A=1", "Invalid(PositiveInteger)"),
-            ("FREQ=DAILY;COUNT= 2", "Invalid(RuleWhitespace)"),
-            ("FREQ=DAILY; COUNT=2", "Unsupported(RulePart)"),
-            ("FREQ=DAILY;FREQ=x", "Invalid(Frequency)"),
-            (
-                "COUNT=2;UNTIL=20240604T000000Z",
-                "Invalid(MissingFrequency)",
-            ),
-            (
-                "FREQ=WEEKLY;BYMONTHDAY=1;COUNT=2;UNTIL=20240604T000000Z",
-                "Invalid(CountWithUntil)",
-            ),
-            (
-                "FREQ=WEEKLY;BYWEEKNO=2;BYYEARDAY=3",
-                "Invalid(WeekNumberFrequency)",
-            ),
-        ],
-    );
+    let document = include_str!("../docs/rfc5545.md");
+    let (_, table) = document
+        .split_once("| RRULE, with a start in UTC | Error |\n|---|---|\n")
+        .expect("the table");
+    let rows = table.lines().take_while(|line| line.starts_with('|'));
+    let rows: Vec<Vec<&str>> = rows.map(|line| line.split('`').collect()).collect();
+    assert_eq!(rows.len(), 19);
+    for row in rows {
+        // `| `, the rule, ` | `, the error and the rest.
+        rule_faults(UTC, &[(row[1], row[3])]);
+    }
 }
 
 #[test]
@@ -3793,7 +3787,7 @@ fn faults_of_the_parts_of_a_rule() {
             ),
             ("BYMONTH=+1", "Invalid(SelectorSyntax)"),
             ("BYMONTH=001", "Invalid(SelectorSyntax)"),
-            ("BYMONTH=1,", "Invalid(SelectorSyntax)"),
+            ("BYMONTH=1,", "Invalid(SelectorRange)"),
             ("BYMONTH=13", "Invalid(SelectorRange)"),
             ("BYMONTH=0", "Invalid(SelectorRange)"),
             ("BYMONTHDAY=x", "Invalid(SelectorSyntax)"),
@@ -3806,7 +3800,27 @@ fn faults_of_the_parts_of_a_rule() {
             ("BYMONTHDAY=-", "Invalid(SelectorRange)"),
             ("BYMONTH=+", "Invalid(SelectorSyntax)"),
             ("BYWEEKNO=+", "Invalid(SelectorRange)"),
-            ("BYYEARDAY=+", "Invalid(OrdinalSyntax)"),
+            ("BYYEARDAY=+", "Invalid(OrdinalRange)"),
+            ("BYSETPOS=-", "Invalid(OrdinalRange)"),
+            // An empty item is out of range, but in BYDAY, where the day is missing.
+            ("BYMONTHDAY=,1", "Invalid(SelectorRange)"),
+            ("BYWEEKNO=1,,2", "Invalid(SelectorRange)"),
+            ("BYYEARDAY=1,", "Invalid(OrdinalRange)"),
+            ("BYSETPOS=,", "Invalid(OrdinalRange)"),
+            ("BYMINUTE=,1", "Invalid(ClockRange)"),
+            ("BYSECOND=1,", "Invalid(ClockRange)"),
+            ("BYDAY=,MO", "Invalid(Weekday)"),
+            ("BYHOUR=+", "Invalid(ClockSyntax)"),
+            // The items from the left, and the day of one before its number.
+            ("BYMONTHDAY=32,x", "Invalid(SelectorRange)"),
+            ("BYMONTHDAY=x,32", "Invalid(SelectorSyntax)"),
+            ("BYDAY=1XX,0MO", "Invalid(Weekday)"),
+            ("BYDAY=0MO,1XX", "Invalid(SelectorRange)"),
+            ("BYDAY=xMO,0MO", "Invalid(SelectorSyntax)"),
+            ("BYDAY=0XX", "Invalid(Weekday)"),
+            ("BYDAY=MON", "Invalid(Weekday)"),
+            ("BYSECOND=61,60", "Invalid(ClockRange)"),
+            ("BYSECOND=60,x", "Unsupported(LeapSecond)"),
             ("BYDAY=001MO", "Invalid(SelectorSyntax)"),
             ("BYDAY=1XX", "Invalid(Weekday)"),
             ("BYDAY=M", "Invalid(Weekday)"),
@@ -3839,6 +3853,8 @@ fn faults_of_the_parts_of_a_rule() {
             ("COUNT=1;COUNT=1;FREQ= DAILY", "Invalid(RuleWhitespace)"),
             ("BYSECOND=60;FREQ= DAILY", "Unsupported(LeapSecond)"),
             ("BYMONTH=13,x;FREQ=DAILY ", "Invalid(RuleWhitespace)"),
+            ("BYSECOND=60, 1", "Unsupported(LeapSecond)"),
+            ("BYSECOND= 1,60", "Invalid(RuleWhitespace)"),
             ("FREQ=\tDAILY", "Invalid(RuleWhitespace)"),
         ],
     );
@@ -3980,15 +3996,25 @@ fn an_until_is_inclusive() {
     );
 }
 
-/// The profile orders the parts of a rule and not two faults inside one part.
 #[test]
-fn open_points() {
-    for part in ["BYDAY=0XX", "BYDAY=MON", "BYMONTH=13,x", "BYSECOND=61,60"] {
-        let got = rule_of(UTC, &format!("FREQ=DAILY;{part}"));
-        assert_eq!(got, fault("Open at 3"), "{part}");
+fn the_start_of_a_period_is_read_before_its_end() {
+    for (period, want) in [
+        ("20240604T160060Z/PT0S", "Unsupported(LeapSecond)"),
+        ("20240604T160060Z/20240604", "Unsupported(LeapSecond)"),
+        ("20240604T1600Z/20240604T160060Z", "Invalid"),
+        (
+            "20240604T160000Z/20240604T170060Z",
+            "Unsupported(LeapSecond)",
+        ),
+        (
+            "20240604T160060Z/20240604T170060Z",
+            "Unsupported(LeapSecond)",
+        ),
+    ] {
+        let line = format!("RDATE;VALUE=PERIOD:{period}");
+        let got = row(&event(&[UTC, &line]));
+        assert_eq!(got, Err(format!("{want} at 3")), "{period}");
     }
-    let period = "RDATE;VALUE=PERIOD:20240604T160060Z/PT0S";
-    assert_eq!(row(&event(&[UTC, period])), fault("Open at 3"));
 }
 
 // ---------------------------------------------------------------- at the end of a query
