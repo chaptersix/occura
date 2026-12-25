@@ -2326,6 +2326,95 @@ fn previous_matches_its_definition_in_iana_zones() {
     }
 }
 
+/// Queries near wide changes, in a zone that has a neighborhood and in a table
+/// with the same changes, which has none. The changes are as wide and as close
+/// as `Zone::new` allows, which no bundled zone has. So a search meets a second
+/// change after the one in its neighborhood, and gaps of up to two days. Half of
+/// the windows start four to seven days before a change and end up to a day
+/// after the first projection of a label that it leaves out.
+#[cfg(feature = "iana")]
+#[test]
+fn wide_changes_match_a_table() {
+    const HOUR: i64 = 3600;
+    let mut state = 23;
+    // Windows whose answer needs a label past the bound by the offsets in
+    // force, without and with a change in the neighborhood.
+    let mut needed = [0, 0];
+    let middle = at("20250601T000000Z").0;
+    for round in 0..150 {
+        let mut offset = |sign: i64| {
+            let size = [DAY - 1, 12 * HOUR, 14 * HOUR, random(&mut state) % DAY];
+            (sign * size[(random(&mut state) % 4) as usize]) as i32
+        };
+        // The wide gap is the first change or, after a small one, the second.
+        let initial = offset(-1);
+        let second = if round % 2 == 0 { 1 } else { -1 };
+        let offsets = [offset(second), offset(-second), offset(second)];
+        let gap = (round % 2) as usize;
+        let width = i64::from(offsets[gap] - if gap == 0 { initial } else { offsets[0] });
+        let mut when = middle;
+        let changes = offsets.map(|offset| {
+            when += 2 * DAY + random(&mut state) % (5 * DAY);
+            Transition {
+                at: Instant(when),
+                offset,
+            }
+        });
+        let table = Zone::new("Test", "1", initial, &changes).unwrap();
+        let read = crate::recurrence::IanaZone::of_changes(initial, &changes).as_zone();
+        for policy in POLICIES {
+            let policy = Some(Policy {
+                gap: policy.0,
+                overlap: policy.1,
+                ..PRE_TRANSITION
+            });
+            for text in ["30 2 * * *", "0 */5 */2 * *"] {
+                let plans = [&read, &table].map(|z| zoned(Dialect::Vixie, text, z, policy));
+                let (lo, hi) = if random(&mut state) % 2 == 0 {
+                    let to = changes[(random(&mut state) % 3) as usize].at.0;
+                    let lo = to - 2 * DAY - random(&mut state) % (5 * DAY);
+                    (lo, lo + 1 + random(&mut state) % (6 * DAY))
+                } else {
+                    let to = changes[gap].at.0;
+                    let lo = to - 4 * DAY - random(&mut state) % (3 * DAY);
+                    let hi = to - width + random(&mut state) % DAY;
+                    (lo, hi.max(lo + 1))
+                };
+                let case = format!("{text} {policy:?} {lo}..{hi} {initial} {changes:?}");
+                let window = Instant(lo)..Instant(hi);
+                for items in [2, 1000] {
+                    let limits = Limits { items, work: WORK };
+                    let pages = plans.each_ref().map(|p| p.between(window.clone(), limits));
+                    assert_eq!(pages[0], pages[1], "{case}");
+                    let long = plans.each_ref().map(|p| {
+                        let long = p.clone().lasting(Length::nominal(2, 0)).unwrap();
+                        long.overlapping(window.clone(), limits)
+                    });
+                    // The lower bound depends on the least and greatest offset
+                    // in the years 1 to 9999, which are the same here.
+                    assert_eq!(long[0], long[1], "{case}");
+                }
+                let first = plans
+                    .each_ref()
+                    .map(|p| p.first_in_window(window.clone(), WORK));
+                assert_eq!(first[0], first[1], "{case}");
+                let next = plans.each_ref().map(|p| p.next(window.start, WORK));
+                assert_eq!(next[0], next[1], "{case}");
+                let last = plans.each_ref().map(|p| p.previous(window.end, WORK));
+                assert_eq!(last[0], last[1], "{case}");
+                // Whether the bound without the later gap would be too low.
+                let near = plans[0].labels().near(lo);
+                let (_, max, covered) = local_bounds(&near, (-DAY, DAY));
+                if hi + max < covered && hi > plans[0].labels().first_gap_after(covered) {
+                    let one = matches!(near, Some((_, Neighborhood::Change(_))));
+                    needed[usize::from(one)] += 1;
+                }
+            }
+        }
+    }
+    assert!(needed[0] > 20 && needed[1] > 20, "{needed:?}");
+}
+
 /// The proof at `Labels::last_before` needs changes of offset at least 48
 /// hours apart. `Zone::new` enforces that for tables, and this checks the
 /// bundled zones.

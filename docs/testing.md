@@ -871,6 +871,24 @@ model found nothing in its lookback of 40 days, or three years in UTC, only
 an instant inside that span is a failure. The model has no Temporal dialect,
 so that one has hand vectors alone.
 
+Those windows all hold their transition or start within half a day of it. A
+change of a day also decides about windows that
+[end a day before it](cron.md#labels-that-a-window-needs). For these
+`wide_changes_by_definition` takes every bundled change of 23 hours or more, and
+tables with changes of 24 to 48 hours. It puts the end or the start of a window
+within two seconds of a projection of a label that the change leaves out or
+repeats, with the other end days away. The expected answer applies the rule in
+that section to the listed labels. Every policy is used, with the error policies,
+in pages, overlap queries, `next`, `previous` and Temporal specs, in the bundled
+zone and in a table with the same change. It runs 20 cases for each one that
+`PROPTEST_CASES` asks for.
+
+No bundled zone has a gap of more than 24 hours, or two wide changes within a
+week. The unit test `wide_changes_match_a_table` in
+[the evaluator's tests](../src/recurrence/cron/tests.rs) writes such zones as
+TZif data and compares them with tables. [Hand-derived cases](../tests/day_changes.rs)
+cover Apia, Kwajalein, Kiritimati, Kanton and Fakaofo.
+
 For Quartz and EventBridge a second generator puts one odd item in an
 otherwise valid expression: up to three range ends and up to two steps, each
 a value, a special token, a near miss of one, `*` joined to other text, text

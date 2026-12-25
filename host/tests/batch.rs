@@ -713,6 +713,53 @@ fn due_pairs_and_cursors() {
     assert_eq!(page.items, [7_200]);
 }
 
+/// Apia had no December 30, 2011. Its missing 03:00 projects to 13:00Z of
+/// December 29, the last second of the window. See "Labels that a window
+/// needs" in docs/cron.md. The window starts more than four days before the
+/// change.
+#[test]
+fn a_day_left_out() {
+    let apia = Some("Pacific/Apia");
+    let row = |text, policy| ("cron-posix-2017", text, None, apia, Some(policy));
+    let daily = "0 3 * * *";
+    let rows = [row(daily, "reject"), row(daily, "literal-clock")];
+    let mut table = Table::new(rows);
+    let hits = ["26", "27", "28", "29"].map(|day| at(&format!("201112{day}T130000Z")));
+    let (lo, hi) = (at("20111226T090000Z"), hits[3] + 1);
+    for mode in modes(&table) {
+        let mut got = Columns::new(2);
+        let (mut row, mut unix) = (vec![9; 9], vec![9; 9]);
+        let mut pairs = Pairs {
+            row: &mut row,
+            unix: &mut unix,
+        };
+        let out = &mut got.due(0..2);
+        let end = either!(&mode, s => s.due(0..2, lo..hi, 9, all(10_000), out, &mut pairs));
+        assert_eq!(end, Ok((4, None)));
+        assert_eq!(got.status, [Status::MissingTime.code(), 0]);
+        assert_eq!((&row[..4], &unix[..4]), (&[1; 4][..], &hits[..]));
+    }
+    // Two days start the search at 09:30:01Z of December 26, as derived in
+    // tests/day_changes.rs.
+    table.length = vec![Some("P2D"); 2];
+    let (lo, hi) = (at("20111229T110000Z"), at("20111229T180000Z"));
+    for mode in modes(&table) {
+        let mut got = Columns::new(2);
+        let mut room = Spanned::new(9);
+        let out = &mut got.due(0..2);
+        let entries = &mut room.entries();
+        let end = either!(&mode, s => s.spans(0..2, lo..hi, 9, all(10_000), out, entries));
+        assert_eq!(end, Ok((3, None)));
+        assert_eq!(got.status, [Status::MissingTime.code(), 0]);
+        // December 27 ends at 03:00 of December 29. December 28 ends at the
+        // missing 03:00, which is read with the offset before the change.
+        // December 29 ends at 03:00 of December 31, the same instant.
+        let ends = [hits[3], hits[3] + DAY, hits[3] + DAY];
+        let want = [0, 1, 2].map(|i| (1, hits[i + 1], hits[i + 1], ends[i]));
+        assert!(room.first(3).eq(want));
+    }
+}
+
 /// Ties go to the lower row, whatever the order of the calls.
 #[test]
 fn ties() {
