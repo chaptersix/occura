@@ -3755,7 +3755,7 @@ fn examples_of_the_faults_of_a_rule() {
         .expect("the table");
     let rows = table.lines().take_while(|line| line.starts_with('|'));
     let rows: Vec<Vec<&str>> = rows.map(|line| line.split('`').collect()).collect();
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 23);
     for row in rows {
         // `| `, the rule, ` | `, the error and the rest.
         rule_faults(UTC, &[(row[1], row[3])]);
@@ -3815,7 +3815,18 @@ fn faults_of_the_parts_of_a_rule() {
             ("BYMINUTE=,1", "Invalid(ClockRange)"),
             ("BYSECOND=1,", "Invalid(ClockRange)"),
             ("BYDAY=,MO", "Invalid(Weekday)"),
+            // No sign, with a digit or without.
             ("BYHOUR=+", "Invalid(ClockSyntax)"),
+            ("BYHOUR=-1", "Invalid(ClockSyntax)"),
+            ("BYMINUTE=-", "Invalid(ClockSyntax)"),
+            ("BYMINUTE=+0", "Invalid(ClockSyntax)"),
+            ("BYSECOND=+", "Invalid(ClockSyntax)"),
+            ("BYSECOND=+60", "Invalid(ClockSyntax)"),
+            ("BYMONTH=-", "Invalid(SelectorSyntax)"),
+            ("COUNT=+2", "Invalid(PositiveInteger)"),
+            ("COUNT=-1", "Invalid(PositiveInteger)"),
+            ("INTERVAL=+2", "Invalid(PositiveInteger)"),
+            ("INTERVAL=1.0", "Invalid(PositiveInteger)"),
             // The items from the left, and the day of one before its number.
             ("BYMONTHDAY=32,x", "Invalid(SelectorRange)"),
             ("BYMONTHDAY=x,32", "Invalid(SelectorSyntax)"),
@@ -3963,10 +3974,19 @@ fn faults_of_a_rule_with_its_start_in_their_order() {
     // Without a DTSTART there is no DATE start.
     let got = row(&event(&["RRULE:FREQ=DAILY;BYSECOND=60"]));
     assert_eq!(got, fault("Unsupported(LeapSecond) at 3"));
-    // A zoned start is compared as an instant, when the row is compiled.
+    // "A start with a TZID has no such fault": the bound leaves no instant of the rule.
     let zoned = "DTSTART;NY:20240603T120000";
-    let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T155959Z");
-    assert_eq!(got, fault("Invalid at 3"));
+    for until in ["20240603T155959Z", "20200101T000000Z"] {
+        let got = rule_of(zoned, &format!("FREQ=DAILY;UNTIL={until}"));
+        assert_eq!(got, items(&[]), "{until}");
+    }
+    // A date of an RDATE does not see the bound.
+    let got = row(&event(&[
+        zoned,
+        "RRULE:FREQ=DAILY;UNTIL=20240603T155959Z",
+        "RDATE;NY:20240605T120000",
+    ]));
+    assert_eq!(got, items(&["0605 1600-1600"]));
     let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T160000Z");
     assert_eq!(got, items(&["0603 1600-1600"]));
 }
