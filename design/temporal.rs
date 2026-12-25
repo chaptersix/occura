@@ -12,6 +12,8 @@ mod production;
 #[path = "temporal_reference.rs"]
 #[allow(dead_code)]
 mod reference;
+#[allow(dead_code)]
+mod set_cases;
 
 use occura::recurrence::temporal::Interval;
 use occura::recurrence::{Error, Instant, LocalDateTime, Next};
@@ -825,6 +827,91 @@ fn a_label_that_projects_first_to_a_start_of_the_spec() {
     for spec in both_orders(only(&start), &[missing, start.clone()]) {
         assert_eq!(asked(&spec, &day).matches(half_past_six), Ok(false));
     }
+}
+
+/// The cases of `set_cases.rs` with one Temporal plan, in every order of its calendars
+/// and of its exclusions. The model reads no other member. `set_models.rs` lists these
+/// cases too, as those that the models of plans and series cannot run.
+#[test]
+fn sets_with_a_member_that_fails() {
+    use set_cases::{Ask, Expect, Fault, Input, Member};
+    let instant = |text: &str| {
+        let time = chrono::NaiveDateTime::parse_from_str(text, "%Y%m%dT%H%M%SZ");
+        time.unwrap().and_utc().timestamp()
+    };
+    let calendars = |list: &[set_cases::Daily]| -> Vec<RefCalendar> {
+        let own = |&(hour, minute): &(u32, u32)| daily_at(hour as i32, minute as i32);
+        list.iter().map(own).collect()
+    };
+    let fault = |fault| match fault {
+        Fault::MissingTime => RefFault::MissingTime,
+        Fault::RepeatedTime => RefFault::RepeatedTime,
+        Fault::OutOfRange => RefFault::OutOfRange,
+        other => unreachable!("{other:?}"),
+    };
+    let mut ran = vec![];
+    for case in set_cases::ALL.concat() {
+        for order in set_cases::orders(case.members) {
+            let [Member {
+                included: true,
+                input: Input::Spec(zone, set_cases::Policy::Strict, included, excluded),
+            }] = order[..]
+            else {
+                assert!(
+                    !order.iter().any(|m| matches!(m.input, Input::Spec(..))),
+                    "{}: a Temporal plan that this test does not run",
+                    case.name
+                );
+                continue;
+            };
+            assert_eq!(case.work, set_cases::AMPLE, "{}", case.name);
+            let spec = spec(&calendars(included), &calendars(excluded));
+            r::validate(&spec).unwrap();
+            let near = |w: &Range<i64>| {
+                r::Queries::new(&spec, Some(zone), ERRORS, w.start - 86_400..w.end)
+            };
+            match (case.ask, case.expect) {
+                (Ask::Matches(at), expect) => {
+                    let at = instant(at);
+                    let want = match expect {
+                        Expect::Is(is) => Ok(is),
+                        Expect::Fails(of) => Err(fault(of)),
+                        other => unreachable!("{other:?}"),
+                    };
+                    let got = near(&(at..at + 1)).matches(at);
+                    assert_eq!(got, want, "{}: {order:?}", case.name);
+                }
+                (Ask::Between(from, to, size, cursor), expect) => {
+                    let window = instant(from)..instant(to);
+                    let want = match expect {
+                        Expect::Starts(starts, more) => {
+                            let starts = starts.iter().map(|text| instant(text));
+                            Ok((starts.collect(), more.map(instant)))
+                        }
+                        Expect::Fails(of) => Err(fault(of)),
+                        other => unreachable!("{other:?}"),
+                    };
+                    let got = near(&window).between(window, cursor.map(instant), size);
+                    assert_eq!(got, want, "{}: {order:?}", case.name);
+                }
+                (ask, _) => unreachable!("no case asks {ask:?}"),
+            }
+            if ran.last() != Some(&case.name) {
+                ran.push(case.name);
+            }
+        }
+    }
+    let listed = [
+        "spec-calendar-fails-beside-a-start",
+        "spec-label-at-the-start-of-another-calendar",
+        "spec-exclusion-label-at-a-start-of-the-spec",
+        "spec-exclusion-label-beside-an-excluded-start",
+        "spec-exclusion-beside-a-failure",
+        "spec-exclusion-fails",
+        "spec-page-with-an-excluded-start",
+        "spec-page-with-a-failing-calendar",
+    ];
+    assert_eq!(ran, listed);
 }
 
 /// "A page of the overlap query does not fail for a label after its lookahead, although the

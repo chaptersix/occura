@@ -755,7 +755,7 @@ pub const QUERIES: &[Case] = cases![
     "set-stops-at-an-unreportable-end", "both start on November 6 at 05:30Z, and the later end is in January. The second member is read no further, so November 7 does not count",
         [utc("DTSTART:99991106T053000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(OutOfRange);
     "set-two-members-fail", "one has the missing March 10 and the other the repeated November 3",
-        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), ny!("20241101T013000", "RRULE:FREQ=DAILY", STRICT)], Window("20240308T000000Z", "20241104T000000Z", 65_536, None) => FailsWithOneOf(&[MissingTime, RepeatedTime]);
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), ny!("20241101T013000", "RRULE:FREQ=DAILY", STRICT)], Window("20240308T000000Z", "20241104T000000Z", 65_536, None) => Fails(MissingTime);
 ];
 
 type Reading = (&'static str, &'static str, Result<(i64, i64), Fault>);

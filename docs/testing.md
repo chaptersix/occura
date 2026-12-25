@@ -322,7 +322,22 @@ set in a set. `orders` lists them, and whoever runs a case runs them all. A memb
 fragment, a set, a series, a Temporal plan or a type of the caller with given starts
 and faults, which can also need a given budget.
 
-No model and no evaluator runs the table yet.
+The models run the table, each case in every order that `orders` lists:
+
+| Test target | Cases of 125 | A member that the model cannot express |
+|---|---|---|
+| `durations` | 94 | A series, a Temporal plan |
+| `series`, with every plan as a series without overrides | 104 | A Temporal plan |
+| `temporal`, for a set of one Temporal plan | 8 | Any other member |
+
+The 13 cases about [the budget of a step](engine.md#the-budget-of-a-step) run in no model,
+since no model counts work. A type of the caller that no budget satisfies is a member that
+always fails, so the cases with one do run.
+[set_models.rs](../design/set_models.rs) holds the runner of the first two targets. Each
+target names the cases that it leaves out with the reason, or for `temporal` the ones that
+it runs, and fails if that list is not exact.
+
+No evaluator runs the table yet.
 [set_table.rs](../design/set_table.rs) checks its form: the documents have each quoted
 sentence, each sentence has a case, instants and answers are well formed, and a case has at
 least two orders. `WAITING` there names each file that is to run the cases and the part of
@@ -330,6 +345,7 @@ issue 156 that adds it. An entry fails once its file uses the table.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test set_table
+cargo test --locked --manifest-path design/Cargo.toml --test durations --test series --test temporal sets_with_a_member_that_fails
 ```
 
 ### Series

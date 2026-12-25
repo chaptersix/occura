@@ -9,9 +9,11 @@
 //! if it is not 2024 and the seconds if there are any. An item is shown as
 //! `key: start-end`.
 mod series_reference;
+mod set_models;
 
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
+use series_reference::duration_reference as plans;
 use series_reference::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -1810,6 +1812,32 @@ fn a_set_of_series_reports_one_fault() {
         ask(vec![(yes, later()), (yes, yearly())], from, to),
         missing
     );
+}
+
+/// The table of cases, with each plan as a series without overrides.
+#[test]
+fn sets_with_a_member_that_fails() {
+    let make = |input, zone: &Zone, policy| {
+        let (fragment, texts) = match input {
+            set_models::Input::Text(fragment, ..) => (fragment, &[][..]),
+            set_models::Input::Series(fragment, _, _, texts) => (fragment, texts),
+            other => unreachable!("{other:?}"),
+        };
+        let master = Master {
+            fragment: fragment.into(),
+            attached: None,
+            cancelled: false,
+        };
+        let read = |text: &&str| Override::read(text).expect(text);
+        let overrides: Vec<_> = texts.iter().map(read).collect();
+        let series = Series::build(Some(master), &overrides, zone, policy);
+        Ok(series.expect(fragment).into())
+    };
+    let cannot = [
+        (set_models::NO_WORK, set_models::BUDGET),
+        (set_models::NO_SPEC, set_models::TEMPORAL),
+    ];
+    set_models::check(&make, &cannot);
 }
 
 /// "`matches` at t: A test of the included members", "`next` after t: A search from the

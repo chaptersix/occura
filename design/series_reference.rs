@@ -37,7 +37,7 @@
 
 #[allow(dead_code)]
 #[path = "duration_reference.rs"]
-mod duration_reference;
+pub mod duration_reference;
 
 use duration_reference::{Answer, Faults};
 #[allow(unused_imports)]

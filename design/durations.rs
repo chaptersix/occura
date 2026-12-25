@@ -2,13 +2,17 @@
 //! independent model. Only `duration_evaluator` uses Occura. It compares the
 //! evaluator with the cases and the model. See "Event ends and overlap" in
 //! docs/testing.md.
+// The table has a form for a case with several right faults. No case uses it now.
+#[allow(dead_code)]
 mod duration_cases;
 mod duration_evaluator;
 mod duration_periods;
 mod duration_reference;
 mod duration_sets;
+mod set_models;
 
 use duration_cases::{Ask, Case, Expect, Input, Member};
+use duration_reference as plans;
 use duration_reference::*;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
@@ -146,21 +150,10 @@ fn expected(case: &Case) -> String {
     }
 }
 
-/// A case that accepts one of several faults agrees with any of them.
-fn agrees(case: &Case) -> bool {
-    match case.expect {
-        Expect::FailsWithOneOf(faults) => {
-            let faults = faults.iter().map(|fault| format!("{fault:?}"));
-            faults.collect::<Vec<_>>().contains(&answer(case))
-        }
-        _ => answer(case) == expected(case),
-    }
-}
-
 fn check(cases: &[Case]) {
     let wrong: Vec<String> = cases
         .iter()
-        .filter(|case| !agrees(case))
+        .filter(|case| answer(case) != expected(case))
         .map(|c| {
             let (name, why) = (c.name, c.why);
             format!(
@@ -191,6 +184,36 @@ fn queries_by_hand() {
 #[test]
 fn outside_cases_by_hand() {
     check(duration_cases::OUTSIDE);
+}
+
+/// The members of these cases that fail are plans, sets and types of the caller.
+#[test]
+fn sets_with_a_member_that_fails() {
+    let no_series = "A member is a series, which series.rs runs.";
+    let of_series: &[&str] = &[
+        "included-series-fails",
+        "excluded-series-fails-at-its-own-override",
+        "excluded-series-fails-beside-a-start",
+        "excluded-series-has-the-start",
+        "included-series-beside-a-failure",
+        "series-and-plan-fail",
+        "next-with-a-failing-series",
+        "overlap-with-a-failing-series",
+        "last-second-with-a-series",
+        "one-second-more-with-a-series",
+    ];
+    let make = |input, zone: &Zone, policy| match input {
+        set_models::Input::Text(text, ..) => {
+            Ok(read(text).unwrap().compile(zone, policy).unwrap().into())
+        }
+        _ => Err(no_series),
+    };
+    let cannot = [
+        (set_models::NO_WORK, set_models::BUDGET),
+        (no_series, of_series),
+        (set_models::NO_SPEC, set_models::TEMPORAL),
+    ];
+    set_models::check(&make, &cannot);
 }
 
 #[test]
