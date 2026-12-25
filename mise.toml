@@ -62,13 +62,14 @@ run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
 
 [tasks.short]
 description = "Checks too short for a CI job each"
-run = [{ task = "bindings" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }]
+run = [{ task = "bindings" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }, { task = "kani-types" }]
 
 [tasks.fmt]
 description = "Check formatting"
 run = [
   "cargo fmt --check",
   "cargo fmt --manifest-path design/Cargo.toml --check",
+  "rustfmt --edition 2021 --check design/kani_types/kani.rs design/kani_types/kani_macros.rs",
   "cargo fmt --manifest-path host/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/python/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/wasm/Cargo.toml --check",
@@ -300,6 +301,26 @@ version = "4.15.4"
 [tasks.kani.tools."http:z3".platforms.linux-x64]
 url = "https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/z3-4.15.4-x64-glibc-2.39.zip"
 checksum = "sha256:a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7d3e"
+
+# Compiles the harnesses in src/ against the types in design/kani_types. It
+# proves nothing and needs no Kani, only the nightly of its bundle, on which
+# the harnesses use library features.
+[tasks.kani-types]
+description = "Type-check the Kani harnesses in src/, which proves nothing"
+shell = "bash -euc"
+run = """
+types=$PWD/design/target/kani-types
+mkdir -p "$types"
+rustc --edition 2021 --crate-type proc-macro --extern proc_macro --out-dir "$types" design/kani_types/kani_macros.rs
+rustc --edition 2021 --crate-type rlib --extern kani_macros="$(ls "$types"/libkani_macros.*)" --out-dir "$types" design/kani_types/kani.rs
+for flag in '' occura_loop occura_partition occura_small_set occura_rank; do
+  echo "cfg(kani) $flag"
+  RUSTFLAGS="-A warnings --cfg kani ${flag:+--cfg $flag} -L $types --extern kani=$types/libkani.rlib" cargo check --quiet --locked --lib --target-dir "$types/crate"
+done
+"""
+
+[tasks.kani-types.tools]
+rust = { version = "nightly-2026-08-21", profile = "minimal" }
 
 # Fails if an issue in design/unproved.rs is not open. gh needs GH_TOKEN.
 [tasks.kani-unproved]
