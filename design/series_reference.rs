@@ -21,8 +21,9 @@
 //! Work is not counted: there is no budget, and no `BudgetExceeded`. The other
 //! limits are those of `duration_reference.rs`. In a zone, a label of the master
 //! whose instant falls outside the supported years is dropped here and not
-//! reported as `OutOfRange` ("Civil range errors at a transition"). If only one of
-//! two instants of such a label falls outside them, the outcome is `Fault::Open`.
+//! reported as `OutOfRange` ("Civil range errors at a transition"): no query reaches it.
+//! If only the second of two instants falls outside them, a query that reads the
+//! label is `OutOfRange`. `items` and `occurrences` cannot fail and leave it out.
 //!
 //! A master with an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned
 //! start, is valid by the profile and `Fault::NotModelled` here, because
@@ -74,9 +75,6 @@ pub enum Fault {
     Master(duration_reference::Fault),
     /// The input is outside this model, whatever its meaning.
     NotModelled,
-    /// The profile does not settle the outcome. A comparison must skip such a
-    /// case and count it.
-    Open(&'static str),
 }
 
 impl From<duration_reference::Fault> for Fault {
@@ -304,10 +302,21 @@ struct Compiled {
     plan: Source,
     /// The same starts without a length, for queries about starts alone.
     bare: Source,
+    /// `pairs_across_the_end`. A query that reads one is `OutOfRange`, so they
+    /// count as no start, like a rejected label.
+    pairs: BTreeSet<i64>,
     length: Length,
     cancelled: bool,
     /// No RRULE and no date left.
     known_empty: bool,
+}
+
+impl Compiled {
+    /// The starts before `until`.
+    fn instances(&self, until: i64) -> BTreeSet<i64> {
+        let starts = self.bare.occurrences(until).into_keys();
+        starts.filter(|m| !self.pairs.contains(m)).collect()
+    }
 }
 
 /// An override after "Building a series".
@@ -403,25 +412,31 @@ fn has_utc_dates_on_a_zoned_start(fragment: &str) -> bool {
     start && utc
 }
 
-/// Whether the policy Both gives a label of the master one instant in the supported
-/// years and one after them. No such label is before them: DTSTART would then be
-/// `OutOfRange`.
-fn straddles_the_last_year(starts: &Source, basis: &Basis, zone: &Zone, policy: Policy) -> bool {
+/// The first instants of the labels of the master to which the policy Both gives a
+/// second one after the supported years. No such label is before them: DTSTART would
+/// then be `OutOfRange`.
+fn pairs_across_the_end(
+    starts: &Source,
+    basis: &Basis,
+    zone: &Zone,
+    policy: Policy,
+) -> BTreeSet<i64> {
     if !matches!(policy.fold, Fold::Both) || *basis == Basis::Utc {
-        return false;
+        return BTreeSet::new();
     }
     let changes = zone.changes().into_iter();
-    // The first pass of a label, `start`, comes `before - after` before the second.
+    // The first pass of a label comes `before - after` before the second.
     let first_passes: Vec<(i64, i64)> = changes
         .map(|(at, before, after)| (LAST + 1 - (before - after), at))
         .filter(|(from, at)| from < at)
         .collect();
     // Reading every start is slow, and few zones need it.
-    !first_passes.is_empty()
-        && starts.occurrences(LAST + 1).keys().any(|start| {
-            let within = |(from, at): &(i64, i64)| from <= start && start < at;
-            first_passes.iter().any(within)
-        })
+    if first_passes.is_empty() {
+        return BTreeSet::new();
+    }
+    let starts = starts.occurrences(LAST + 1).into_keys();
+    let within = |start: &i64| first_passes.iter().any(|p| p.0 <= *start && *start < p.1);
+    starts.filter(within).collect()
 }
 
 fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Basis), Fault> {
@@ -436,23 +451,21 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
     let length = plan.length();
     let bare = duration_reference::read(&without_length(&master.fragment))?;
     let bare = Source::from(bare.compile(zone, policy)?);
+    // The empty schedule has none, and no section gives such a master a basis.
     let start = master.fragment.lines().find(|l| l.starts_with("DTSTART"));
-    let (head, value) = start.unwrap().split_once(':').unwrap();
+    let (head, value) = start.ok_or(Fault::NotModelled)?.split_once(':').unwrap();
     let start = Written {
         parameters: head.split(';').skip(1).map(String::from).collect(),
         value: value.into(),
     };
     let basis = start.date()?.0;
-    if straddles_the_last_year(&bare, &basis, zone, policy) {
-        return Err(Fault::Open(
-            "a label of the master with one of its two instants after the supported years",
-        ));
-    }
+    let pairs = pairs_across_the_end(&bare, &basis, zone, policy);
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
     let compiled = Compiled {
         plan: plan.into(),
         known_empty: !ruled && bare.occurrences(LAST + 1).is_empty(),
         bare,
+        pairs,
         length,
         cancelled: master.cancelled,
     };
@@ -593,10 +606,11 @@ fn dates(
     // "Both in UTC or both in the zone" is part of the basis of DTEND.
     if let (Some((own, _)), Some(end)) = (&start, o.end.first()) {
         let (basis, _) = end.date()?;
-        bases.admit(&basis)?;
+        // Before any zone is asked for.
         if basis != *own {
             return Err(Fault::MixedTimeBases);
         }
+        bases.admit(&basis)?;
     }
     let end = date(&o.end, bases)?;
     let duration = match o.duration.first() {
@@ -782,7 +796,7 @@ impl Series {
             };
             let enough = stretches.iter().map(enough).max().unwrap();
             for (m, end_of_m) in master.plan.occurrences(enough.min(LAST + 1)) {
-                if self.overrides.contains_key(&m) {
+                if self.overrides.contains_key(&m) || master.pairs.contains(&m) {
                     continue;
                 }
                 let holds = |s: &&Stretch| s.after < m && m < s.before;
@@ -905,9 +919,19 @@ impl Series {
     /// `to`, "without an item limit".
     fn between_fails(&self, from: i64, to: i64) -> Option<Fault> {
         let (from, to) = (from.max(FIRST), to.min(LAST + 1));
-        let rejects =
-            matches!(self.policy.gap, Gap::Reject) || matches!(self.policy.fold, Fold::Reject);
-        let master = self.master.as_ref().filter(|_| rejects && from < to)?;
+        let master = self.master.as_ref().filter(|_| from < to)?;
+        // The span of a pair reaches past every interval, so only its first instant
+        // decides. A rejected label is at an earlier change.
+        let pair = master.pairs.first().is_some_and(|&first| first < to);
+        self.rejected(master, from, to)
+            .or(pair.then_some(Fault::OutOfRange))
+    }
+
+    /// The fault of a label that an Error policy rejects.
+    fn rejected(&self, master: &Compiled, from: i64, to: i64) -> Option<Fault> {
+        if !matches!(self.policy.gap, Gap::Reject) && !matches!(self.policy.fold, Fold::Reject) {
+            return None;
+        }
         let mut after = None;
         loop {
             match master
@@ -1062,7 +1086,7 @@ impl Series {
             if from >= to {
                 continue;
             }
-            for &m in master.bare.occurrences(to.min(LAST + 1)).keys() {
+            for m in master.instances(to.min(LAST + 1)) {
                 if m < from || self.overrides.contains_key(&m) {
                     continue;
                 }
@@ -1162,10 +1186,7 @@ impl Series {
     pub fn unmatched(&self) -> Result<Vec<i64>, Fault> {
         let mut out = Vec::new();
         for &key in self.overrides.keys() {
-            let instance = |master: &Compiled| {
-                let instances = master.bare.occurrences(key + 1);
-                instances.contains_key(&key)
-            };
+            let instance = |master: &Compiled| master.instances(key + 1).contains(&key);
             if self.master.as_ref().is_some_and(instance) {
                 // T is the key, so the interval begins where it is cut.
                 match self.fails_before(key) {

@@ -2099,24 +2099,137 @@ fn a_master_with_utc_dates_or_periods_is_not_modelled() {
     assert_eq!(build(utc, &[], "UTC", PRE_TRANSITION).err(), None);
 }
 
-/// The clock goes back one hour at 23:30Z on the last day, from UTC to -01:00. So
-/// the readings from 22:30 to 23:30 occur twice, one hour apart. The second 23:10
-/// would be 00:10Z of year 10000. The second 22:45 is 23:45Z.
+/// At UTC until 23:30Z on the last day, and at -02:00 from then on. So the readings
+/// from 21:30 to 23:30 occur twice, two hours apart. The second 23:00 would be 01:00Z
+/// of year 10000. The second 21:45 is 23:45Z.
+fn edge() -> Zone {
+    Zone::table("Test/Edge", 0, &[(at("99991231T2330"), -7_200)])
+}
+
+fn at_the_edge(text: &str, with: &[&str], fold: Fold) -> Result<Series, Fault> {
+    let zoned = |text: &str| text.replace('+', ";TZID=Test/Edge:");
+    let with: Vec<String> = with.iter().map(|text| zoned(text)).collect();
+    let with: Vec<&str> = with.iter().map(String::as_str).collect();
+    let policy = self::fold(fold);
+    Series::build(
+        Some(master(&zoned(text))),
+        &overrides(&with),
+        &edge(),
+        policy,
+    )
+}
+
+/// "A label of the master is `OutOfRange`, as for a label outside the years: where the
+/// master is compiled, for DTSTART, RDATE and EXDATE, and in a query that reads it, for
+/// the rule." By the rule for a plan "a query for the earlier instant returns
+/// OutOfRange under Both", and an interval that ends at or before it hides the pair.
 #[test]
-fn a_pair_of_instants_across_the_last_year_is_open() {
-    let zone = Zone::table("Test/Edge", 0, &[(at("99991231T2330"), -3_600)]);
-    let ask = |time: &str, fold: Fold| {
-        let text = format!("DTSTART;TZID=Test/Edge:99991229T{time}00 RRULE:FREQ=DAILY");
-        let policy = self::fold(fold);
-        let series = Series::build(Some(master(&text)), &[], &zone, policy)?;
-        Ok(all_until(&series, "99991231T235959").len())
+fn a_query_that_reads_a_pair_across_the_last_year_is_out_of_range() {
+    let daily = "DTSTART+99991230T230000 RRULE:FREQ=DAILY;COUNT=2";
+    let series = at_the_edge(daily, &[], Fold::Both).unwrap();
+    let out = || vec![Fault::OutOfRange];
+    let first = "99991230T2300";
+    // The two queries of the example, and the last window that hides the pair.
+    let through = |to: &str| starts(&series, "99991230T0000", to);
+    assert_eq!(through("99991231T235959"), Err(out()));
+    assert_eq!(through("99991231T2100").unwrap(), [first]);
+    assert_eq!(through("99991231T2300").unwrap(), [first]);
+    assert_eq!(through("99991231T230001"), Err(out()));
+    let overlapping = overlap(&series, "99991230T0000", "99991231T2300");
+    let item = format!("{first}: {first}-{first}");
+    assert_eq!(overlapping.unwrap(), [item]);
+    assert_eq!(
+        overlap(&series, "99991230T0000", "99991231T235959"),
+        Err(out())
+    );
+    // The pair is no lookahead that a page can stop at.
+    let days = window("99991230T0000", "99991231T235959");
+    assert_eq!(series.between(days, None, 1), Err(out()));
+    assert_eq!(next(&series, "99991230T225959").unwrap(), first);
+    assert_eq!(next(&series, first), Err(out()));
+    assert_eq!(series.matches(at(first)), Ok(true));
+    assert_eq!(series.matches(at("99991231T2259")), Ok(false));
+    // The span of the pair reaches past the last second.
+    for t in ["99991231T2300", "99991231T2345"] {
+        assert_eq!(series.matches(at(t)), Err(out()), "{t}");
+    }
+    // These policies select the first instant or none, and COUNT=1 has no such label.
+    for (fold, count) in [(Fold::Earlier, 2), (Fold::Skip, 1)] {
+        let series = at_the_edge(daily, &[], fold).unwrap();
+        let all = starts(&series, "99991230T0000", "99991231T235959");
+        assert_eq!(all.unwrap().len(), count, "{fold:?}");
+    }
+    let one = at_the_edge("DTSTART+99991230T230000", &[], Fold::Both).unwrap();
+    assert_eq!(next(&one, first).unwrap(), "Exhausted");
+    // Both instants of 21:45 are in the years.
+    let both = "DTSTART+99991230T214500 RRULE:FREQ=DAILY";
+    let both = at_the_edge(both, &[], Fold::Both).unwrap();
+    let want = ["99991230T2145", "99991231T2145", "99991231T2345"];
+    assert_eq!(
+        starts(&both, "99991230T0000", "99991231T235959").unwrap(),
+        want
+    );
+}
+
+#[test]
+fn a_written_pair_of_the_master_across_the_last_year_is_out_of_range() {
+    let ask = |text: &str| at_the_edge(text, &[], Fold::Both).err();
+    let out = Some(Fault::OutOfRange);
+    assert_eq!(ask("DTSTART+99991231T230000"), out);
+    assert_eq!(ask("DTSTART+99991230T230000 RDATE+99991231T230000"), out);
+    assert_eq!(ask("DTSTART+99991230T230000 EXDATE+99991231T230000"), out);
+    assert_eq!(ask("DTSTART+99991230T230000 RDATE+99991231T214500"), None);
+}
+
+/// "In the dates of an override R takes the first instant alone, so there is no fault."
+/// An interval of the master that does not hold the label does not read it.
+#[test]
+fn a_date_of_an_override_across_the_last_year_is_its_first_instant() {
+    let moved = "RECURRENCE-ID+99991230T230000 DTSTART+99991231T230000";
+    let single = at_the_edge("DTSTART+99991230T230000", &[moved], Fold::Both).unwrap();
+    let last = "99991231T2300";
+    let item = format!("99991230T2300: {last}-{last}");
+    let all = |series: &Series| overlap(series, "99991230T0000", "99991231T235959");
+    assert_eq!(all(&single).unwrap(), [item]);
+    let end = "RECURRENCE-ID+99991230T230000 DTEND+99991231T230000";
+    let long = at_the_edge("DTSTART+99991230T230000", &[end], Fold::Both).unwrap();
+    let item = format!("99991230T2300: 99991230T2300-{last}");
+    assert_eq!(all(&long).unwrap(), [item]);
+    let out = || vec![Fault::OutOfRange];
+    let daily = "DTSTART+99991229T230000 RRULE:FREQ=DAILY";
+    let series = at_the_edge(daily, &[moved], Fold::Both).unwrap();
+    assert_eq!(all(&series), Err(out()));
+    assert_eq!(series.matches(at(last)), Err(out()));
+    // `matches` on the master fails at this key.
+    let key = "RECURRENCE-ID+99991231T230000";
+    let series = at_the_edge(daily, &[key], Fold::Both).unwrap();
+    assert_eq!(listed(&series), Err(Fault::OutOfRange));
+    // The label is after the key of a cancelled range.
+    let gone = "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Test/Edge:99991230T230000 STATUS:CANCELLED";
+    let series = at_the_edge(daily, &[gone], Fold::Both).unwrap();
+    assert!(all(&series).unwrap().is_empty());
+    let kept = gone.replace("STATUS:CANCELLED", "DTSTART+99991230T220000");
+    let series = at_the_edge(daily, &[&kept], Fold::Both).unwrap();
+    assert_eq!(all(&series), Err(out()));
+}
+
+/// "DTSTART and DTEND of one override are then too both in UTC or both in the zone.
+/// Otherwise the override is `Unsupported(Reason::MixedTimeBases)`, whatever the zone."
+#[test]
+fn without_a_master_the_dates_of_an_override_share_a_basis_before_any_zone() {
+    let ask = |rest: &str| {
+        let o = format!("RECURRENCE-ID:20240604T160000Z {rest}");
+        alone(&[&o], "America/New_York").err()
     };
-    assert!(matches!(ask("2310", Fold::Both), Err(Fault::Open(_))));
-    assert_eq!(ask("2310", Fold::Earlier), Ok(3));
-    // The label is dropped, because its only instant is outside the years.
-    assert_eq!(ask("2310", Fold::Later), Ok(2));
-    assert_eq!(ask("2245", Fold::Both), Ok(4));
-    assert_eq!(ask("1200", Fold::Both), Ok(3));
+    let mixed = Some(Fault::MixedTimeBases);
+    let start = "DTSTART:20240604T190000Z";
+    assert_eq!(ask(&format!("{start} DTEND@20240604T163000")), mixed);
+    let unknown = "DTEND;TZID=Nowhere/Town:20240604T163000";
+    assert_eq!(ask(&format!("{start} {unknown}")), mixed);
+    // Alone, that DTEND is the first value with a TZID.
+    assert_eq!(ask(unknown), Some(Fault::MissingZone));
+    let zoned = "DTSTART;TZID=Nowhere/Town:20240604T150000 DTEND:20240604T203000Z";
+    assert_eq!(ask(zoned), Some(Fault::MissingZone));
 }
 
 /// Daily at 02:30 from March 8, whose own instance is cancelled. The instances are

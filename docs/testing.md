@@ -278,16 +278,13 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 `mise run fresh-properties` also runs the properties of `series` [from a new
 seed](#fresh-seeds).
 
-A failed query returns every fault that it may report. Accept any of them. For
-`Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
-One is left: under the overlap policy Both, a label of the master with one of its two
-instants after the supported years.
+A failed query returns every fault that it may report. Accept any of them.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
-a set that are cron or Temporal plans, an `OutOfRange` label of the master at the
-edge of the supported years, and a master with
+a set that are cron or Temporal plans, the empty schedule as a master, the policy
+Later where it selects an instant after the supported years, and a master with
 [periods](rfc5545.md#periods-in-a-series) or
-[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). Those two are
+[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). The last two are
 valid. The model of event ends does not read them, so the result is
 `Fault::NotModelled`.
 
