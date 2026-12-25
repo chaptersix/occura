@@ -1121,7 +1121,10 @@ case differs, report it as above. Two properties are over generated definitions:
   one offset at an instant.
 
 `tests/ical_zones.rs` has the examples of the document and the limits, derived by hand. One test
-there shows that no rule is expanded before its periods are counted.
+there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has the
+tests of `RRule::readings`, also derived by hand, and compares it with schedules in UTC.
+The cases and the properties of the evaluator take about 11 seconds of the design tests on four
+cores.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a

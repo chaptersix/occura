@@ -12,7 +12,7 @@ mod file;
 use file::File;
 use occura::recurrence::ical::{Fault, Stream};
 use occura::recurrence::{
-    Error, Instant, Limits, LocalDateTime, LocalMapping, Policy, RRule, Reason, Schedule, Zone,
+    Error, Instant, Limits, LocalDateTime, LocalMapping, Policy, Reason, Schedule, Zone,
     LITERAL_CLOCK, PRE_TRANSITION,
 };
 use Error::{InputLimit, Invalid, Unsupported};
@@ -691,7 +691,7 @@ fn onsets_past() {
 #[test]
 fn periods_are_counted_before_a_rule_is_expanded() {
     for rule in [
-        // 251,000,000,000 seconds without a label.
+        // 253,402,300,800 seconds without a label.
         "RRULE:FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30",
         "RRULE:FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30",
         // The first label ends it, but COUNT has no effect on the periods.
@@ -719,48 +719,4 @@ fn labels_before_the_start_are_skipped() {
     let file = c().after(17, (0..1022).flat_map(|_| one.split_whitespace()));
     // The last day of the last year is far from the event.
     gives(file, &DEPOT);
-}
-
-// ---- the readings of a rule ----
-
-fn readings(rule: &str, start: &str, end: &str) -> Vec<String> {
-    let rule = RRule::parse(rule).unwrap();
-    let readings = rule.readings(start.parse().unwrap(), end.parse().unwrap());
-    readings.map(|reading| reading.to_string()).collect()
-}
-
-#[test]
-fn readings_of_a_rule() {
-    // March 2024 begins on a Friday. Its Sundays are 3, 10, 17, 24 and 31.
-    let sundays = "FREQ=MONTHLY;BYDAY=SU;BYSETPOS=2,-1";
-    assert_eq!(
-        readings(sundays, "20240311T020000", "20240430T000000"),
-        ["20240331T020000", "20240414T020000", "20240428T020000"]
-    );
-    // Both ends are included, and one before the other gives nothing.
-    assert_eq!(
-        readings("FREQ=DAILY", "20240301T020000", "20240302T020000"),
-        ["20240301T020000", "20240302T020000"]
-    );
-    assert!(readings("FREQ=DAILY", "20240301T020000", "20240301T015959").is_empty());
-    // COUNT and UNTIL have no effect.
-    assert_eq!(
-        readings("FREQ=DAILY;COUNT=1", "20240301T020000", "20240303T000000").len(),
-        2
-    );
-    let until = "FREQ=DAILY;UNTIL=20240101T000000Z";
-    assert_eq!(
-        readings(until, "20240301T020000", "20240303T000000").len(),
-        2
-    );
-    // The last supported second.
-    assert_eq!(
-        readings("FREQ=SECONDLY", "99991231T235958", "99991231T235959"),
-        ["99991231T235958", "99991231T235959"]
-    );
-    let widest = "FREQ=YEARLY;INTERVAL=2147483647";
-    assert_eq!(
-        readings(widest, "00010101T000000", "99991231T235959"),
-        ["00010101T000000"]
-    );
 }

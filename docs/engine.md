@@ -80,6 +80,39 @@ TZID that holds a double quote or a line feed is refused with
 A `Cursor` is still bound to the source text. Equal schedules written
 differently do not share cursors.
 
+### Readings from any start
+
+`RRule::readings(start, end)` gives the clock readings that the parts of a rule
+select, without a schedule. It needs the feature `ical`. It is for a format whose start need not be one of
+them, as in [an observance of a VTIMEZONE](icalendar.md#the-zone-of-a-definition).
+No query uses it.
+
+* The readings from `start` through `end`, both included, ascending and each
+  once. An `end` before `start` gives none.
+* The parts that the rule leaves out come from `start`, and INTERVAL counts from
+  the period that holds it, as for a DTSTART. If the parts do not select `start`,
+  it is no reading. A schedule returns `Error::Unsynchronized` there.
+* COUNT and UNTIL have no effect. The caller can take a number of readings or
+  choose `end`.
+* BYSETPOS counts in whole periods, cut only by the years 0001 to 9999. Readings
+  of the first period that are before `start` keep their positions and are left
+  out.
+* An HOURLY, MINUTELY or SECONDLY rule steps through clock readings, never
+  through elapsed time.
+* A reading has no zone, so no gap or overlap policy applies. One that a zone
+  skips or repeats is given once.
+
+It has no limit of its own. A rule was checked when it was parsed, and both ends
+are in the supported years. The readings are computed as they are taken. A step
+examines the periods up to the next reading and keeps the days of one period, at
+most 366, and the positions that BYSETPOS lists. It does not walk through the
+readings before `start`.
+
+No budget bounds a step. A rule that selects nothing examines every period
+through `end` in one step, which for a SECONDLY rule is every second. A caller
+with rules from outside has to bound the periods first, as
+[a definition does](icalendar.md#periods-of-a-definition).
+
 ## Zone snapshots and stored results
 
 Results are a function of the fragment, the zone snapshot and the policy.

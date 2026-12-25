@@ -195,6 +195,13 @@ impl<'a> Event<'a> {
     /// of its offsets, so definitions with the same offsets at all times have
     /// one version. A bundled zone with the same name has no part in it.
     ///
+    /// Several definitions of the name are read in the order of the file. Each
+    /// after the first is compared with the first, as read: they are equal if
+    /// their observances are, one by one in order, by DTSTART, both offsets, the
+    /// set of the RDATE values and the parts of the RRULE. Names of observances
+    /// and the order of their lines do not count. If all are equal, the first is
+    /// used. Definitions that differ are a fault, also if they give one zone.
+    ///
     /// Each call reads the definition and expands its rules through the year
     /// 9999, so keep the zone. One definition has at most 1,024 observances and
     /// 65,536 onsets, and its rules at most 1,000,000 periods. With BYSETPOS a
@@ -221,7 +228,8 @@ impl<'a> Event<'a> {
     /// # Errors
     ///
     /// The first fault of the definitions of the name, in one of their lines.
-    /// Two definitions that differ are a fault too.
+    /// `Invalid(IcalConflict)` in the BEGIN line of a definition that differs from
+    /// the first.
     pub fn defined_zone(&self, tzid: &str) -> Result<Option<Zone>, Fault> {
         vtimezone::zone(self.definitions, tzid)
     }

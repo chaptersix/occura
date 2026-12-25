@@ -245,19 +245,6 @@ impl Product<'_> {
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.size).map(|i| self.at(self.positions.get(i).copied().unwrap_or(i)))
     }
-    /// The first place in `iter` of an item at or after `t`, or the length.
-    pub fn at_or_after(&self, t: i64) -> usize {
-        let (mut lo, mut hi) = (0, self.size);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if self.label(mid) < t {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
     // Binary search avoids enumerating an entire year's seconds at parse time.
     pub fn contains(&self, t: i64) -> bool {
         if !self.positions.is_empty() {

@@ -1,6 +1,4 @@
 //! Reading, building and comparing `RRule` values.
-use super::calendar::{date, DAY};
-use super::period::Grid;
 use super::rule::{self, Freq};
 use super::{Error, Instant, LocalDateTime, RRule, Weekday};
 use alloc::{string::String, vec::Vec};
@@ -158,56 +156,6 @@ impl RRule {
     /// BYSETPOS.
     pub fn by_set_pos(&self) -> &[i16] {
         &self.positions
-    }
-    /// The clock readings that the parts of this rule select from `start`
-    /// through `end`, both included, in order. COUNT and UNTIL have no effect.
-    ///
-    /// The parts that the rule leaves out come from `start`, and INTERVAL counts
-    /// from the period that holds it, as for a DTSTART. But `start` need not be
-    /// one of the readings, which [`Schedule`](super::Schedule) requires.
-    ///
-    /// ```
-    /// use occura::recurrence::{LocalDateTime, RRule};
-    ///
-    /// let rule = RRule::parse("FREQ=MONTHLY;BYDAY=1SU")?;
-    /// let start = LocalDateTime::new(2024, 1, 1, 2, 0, 0)?;
-    /// let end = LocalDateTime::new(2024, 3, 1, 0, 0, 0)?;
-    /// let readings: Vec<_> = rule.readings(start, end).collect();
-    /// assert_eq!(
-    ///     readings,
-    ///     [
-    ///         LocalDateTime::new(2024, 1, 7, 2, 0, 0)?,
-    ///         LocalDateTime::new(2024, 2, 4, 2, 0, 0)?,
-    ///     ]
-    /// );
-    /// # Ok::<(), occura::recurrence::Error>(())
-    /// ```
-    ///
-    /// The iterator examines every period from `start` through `end`, also one
-    /// without a reading. Choose `end` with that in mind.
-    pub fn readings(
-        &self,
-        start: LocalDateTime,
-        end: LocalDateTime,
-    ) -> impl Iterator<Item = LocalDateTime> + '_ {
-        let (LocalDateTime(seed), LocalDateTime(end)) = (start, end);
-        let grid = Grid::new(self, seed);
-        let anchor = date(seed / DAY);
-        (0..)
-            .map_while(move |i| grid.period(i).filter(|period| period.start <= end))
-            .filter_map(move |period| {
-                let product = self.product(seed, anchor, period)?;
-                // Only the first period begins before the start. It can have a
-                // year of seconds there, so search for the place of the start.
-                let first = match period.start < seed {
-                    true => product.at_or_after(seed),
-                    false => 0,
-                };
-                Some((first..product.len()).map(move |i| product.label(i)))
-            })
-            .flatten()
-            .take_while(move |&label| label <= end)
-            .map(LocalDateTime)
     }
     /// WKST, Monday if the rule omits it.
     pub fn week_start(&self) -> Weekday {

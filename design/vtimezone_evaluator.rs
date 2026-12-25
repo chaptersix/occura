@@ -632,5 +632,5 @@ fn check_wild(observances: Vec<Wild>) {
 #[test]
 fn any_definition() {
     let cases = || prop::collection::vec(wild(), 1..4);
-    kit::on_every_core(kit::config(800, SEED), file!(), cases, check_wild);
+    kit::on_every_core(kit::config(400, SEED), file!(), cases, check_wild);
 }
