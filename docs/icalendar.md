@@ -1553,8 +1553,6 @@ product.
   of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes, and package Z5 the
   comparison. Of outside results only the start that a rule does not generate is
   [compared](#observed-product-behaviour) with that section.
-* The reading of an object without a [VERSION](#calendar-objects). It is specified, and the reader and
-  the model still refuse the stream with `IcalVersion` (#220).
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The time that a definition takes. The limit on the days bounds the days that are searched and not
