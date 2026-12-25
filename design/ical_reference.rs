@@ -14,6 +14,9 @@
 //! of a master is written again here, because that model reads neither periods, nor
 //! UTC dates on a zoned start, nor the reason of a fault.
 //!
+//! `vtimezone_reference.rs` adds the zones that a file defines. It uses the content
+//! lines, the nesting, the parameters and the reading of a rule from here.
+//!
 //! A reason of `None` says that the profile gives the class of the error alone. A
 //! comparison compares only the class there.
 
@@ -23,10 +26,11 @@ pub mod duration_reference;
 // `duration_reference.rs` has a private copy of its own.
 #[allow(dead_code, clippy::duplicate_mod)]
 #[path = "enumeration.rs"]
-mod enumeration;
+pub mod enumeration;
 
+use duration_reference::LONGEST;
 pub use duration_reference::{Fold, Gap, Length, Policy, Zone, PRE_TRANSITION};
-use duration_reference::{DAY, FIRST, LAST, LONGEST};
+pub use duration_reference::{DAY, FIRST, LAST};
 use enumeration::{Frequency, Rule};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,12 +58,12 @@ pub enum Fault {
 }
 use Fault::*;
 
-const CONTENT_LINE: Fault = Invalid(Some("ContentLine"));
+pub const CONTENT_LINE: Fault = Invalid(Some("ContentLine"));
 const STRUCTURE: Fault = Invalid(Some("IcalStructure"));
-const REPEATED: Fault = Invalid(Some("IcalRepeated"));
+pub const REPEATED: Fault = Invalid(Some("IcalRepeated"));
 const PARAMETER: Fault = Invalid(Some("Parameter"));
 const QUOTES: Fault = Invalid(Some("ParameterQuotes"));
-const FORBIDDEN: Fault = Invalid(Some("Property"));
+pub const FORBIDDEN: Fault = Invalid(Some("Property"));
 const REFUSED: Fault = Unsupported(Some("Property"));
 const MIXED: Fault = Unsupported(Some("MixedTimeBases"));
 
@@ -71,7 +75,7 @@ pub struct Error {
 }
 
 impl Fault {
-    fn at(self, line: usize) -> Error {
+    pub fn at(self, line: usize) -> Error {
         Error { fault: self, line }
     }
 }
@@ -102,7 +106,7 @@ impl Line {
     }
 
     /// In capitals.
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         String::from_utf8(self.split().0.to_ascii_uppercase()).unwrap()
     }
 
@@ -114,7 +118,7 @@ impl Line {
         matches!(self.split().1.first(), Some(b';' | b':'))
     }
 
-    fn well_formed(&self) -> bool {
+    pub fn well_formed(&self) -> bool {
         self.is_utf8() && !self.split().0.is_empty() && self.delimited()
     }
 
@@ -155,14 +159,14 @@ pub fn unfold(stream: &[u8]) -> Vec<Line> {
 
 /// What the properties that are read take from their parameters, and the value.
 #[derive(Clone, Debug, Default)]
-struct Cut {
+pub struct Cut {
     /// Decoded and in capitals, or None for the default type of the property.
     kind: Option<String>,
     /// VALUE as it is written, decoded.
     written: Option<String>,
-    tzid: Option<String>,
+    pub tzid: Option<String>,
     range: Option<String>,
-    value: String,
+    pub value: String,
 }
 
 /// "Allowed VALUE". The first is the default.
@@ -216,6 +220,19 @@ fn parts(text: &str, separator: char) -> Vec<&str> {
 /// has the fault that the cut from left to right would meet first: up to its
 /// first misplaced quote the two read the same characters.
 fn cut(line: &Line) -> Result<Cut, Fault> {
+    cut_as(line, allowed(&line.name()))
+}
+
+/// The same, where the place of the property gives the allowed values of VALUE.
+pub fn cut_as(line: &Line, allowed: &[&str]) -> Result<Cut, Fault> {
+    const DATED: [&str; 6] = [
+        "DTSTART",
+        "DTEND",
+        "DUE",
+        "RECURRENCE-ID",
+        "RDATE",
+        "EXDATE",
+    ];
     let name = line.name();
     let rest = std::str::from_utf8(line.split().1).expect("a well-formed line");
     let head = parts(rest, ':')[0];
@@ -240,7 +257,7 @@ fn cut(line: &Line) -> Result<Cut, Fault> {
         let key = key.to_ascii_uppercase();
         let slot = match key.as_str() {
             "VALUE" => &mut out.written,
-            "TZID" if allowed(&name).contains(&"DATE") => &mut out.tzid,
+            "TZID" if DATED.contains(&name.as_str()) => &mut out.tzid,
             "RANGE" if name == "RECURRENCE-ID" => &mut out.range,
             _ => continue,
         };
@@ -259,7 +276,7 @@ fn cut(line: &Line) -> Result<Cut, Fault> {
         }
         if key == "VALUE" {
             let kind = value.to_ascii_uppercase();
-            if !allowed(&name).contains(&kind.as_str()) {
+            if !allowed.contains(&kind.as_str()) {
                 return Err(Unsupported(Some("ValueType")));
             }
             out.kind = Some(kind);
@@ -294,14 +311,14 @@ pub enum Kind {
 
 /// A component of the stream, read or skipped.
 #[derive(Debug)]
-struct Node {
-    name: String,
-    parent: Option<usize>,
+pub struct Node {
+    pub name: String,
+    pub parent: Option<usize>,
     /// Places of its BEGIN and END in the list of content lines.
-    begin: usize,
-    end: usize,
+    pub begin: usize,
+    pub end: usize,
     /// The content lines directly in it, without BEGIN and END.
-    direct: Vec<usize>,
+    pub direct: Vec<usize>,
 }
 
 fn kind(name: &str) -> Option<Kind> {
@@ -315,7 +332,7 @@ fn kind(name: &str) -> Option<Kind> {
 
 /// "Components and nesting": the components that begin before the first fault, and
 /// that fault with its place.
-fn nest(lines: &[Line]) -> (Vec<Node>, Option<(usize, Error)>) {
+pub fn nest(lines: &[Line]) -> (Vec<Node>, Option<(usize, Error)>) {
     let mut nodes: Vec<Node> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     for (place, line) in lines.iter().enumerate() {
@@ -400,16 +417,16 @@ fn holder(nodes: &[Node], mut node: usize) -> Option<usize> {
 
 /// A content line directly in a component that is read.
 #[derive(Clone, Debug)]
-struct Property {
-    line: Line,
-    name: String,
+pub struct Property {
+    pub line: Line,
+    pub name: String,
     /// "among the first 4,096 properties"
     counted: bool,
     /// An earlier line of the component has this name.
-    again: bool,
+    pub again: bool,
 }
 
-fn properties(lines: &[Line], direct: &[usize]) -> Vec<Property> {
+pub fn properties(lines: &[Line], direct: &[usize]) -> Vec<Property> {
     let mut names = BTreeSet::new();
     let property = |(before, &place): (usize, &usize)| {
         let name = lines[place].name();
@@ -424,7 +441,7 @@ fn properties(lines: &[Line], direct: &[usize]) -> Vec<Property> {
 }
 
 impl Property {
-    fn at(&self, fault: Fault) -> Error {
+    pub fn at(&self, fault: Fault) -> Error {
         fault.at(self.line.number)
     }
 
@@ -433,7 +450,7 @@ impl Property {
     }
 
     /// Faults 1 and 2 of "Faults of one line", without the control character.
-    fn unreadable(&self) -> Result<(), Fault> {
+    pub fn unreadable(&self) -> Result<(), Fault> {
         if !self.counted {
             return Err(InputLimit);
         }
@@ -444,7 +461,7 @@ impl Property {
     }
 
     /// The other half of fault 2.
-    fn controlled(&self) -> Result<(), Fault> {
+    pub fn controlled(&self) -> Result<(), Fault> {
         match self.line.octets.iter().any(control) {
             true => Err(CONTENT_LINE),
             false => Ok(()),
@@ -465,7 +482,7 @@ impl Property {
     }
 
     /// Fault 4.
-    fn repeated(&self) -> Result<(), Fault> {
+    pub fn repeated(&self) -> Result<(), Fault> {
         match self.again {
             true => Err(REPEATED),
             false => Ok(()),
@@ -509,7 +526,7 @@ pub struct Row {
 }
 
 /// TEXT, for a UID.
-fn unescape_text(text: &str) -> String {
+pub fn unescape_text(text: &str) -> String {
     let mut out = String::new();
     let mut characters = text.chars().peekable();
     while let Some(c) = characters.next() {
@@ -659,13 +676,13 @@ pub enum Basis {
 /// One date or time as it is written: the seconds from 1970-01-01T00:00:00 on the
 /// clock of its basis.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct When {
-    basis: Basis,
-    label: i64,
+pub struct When {
+    pub basis: Basis,
+    pub label: i64,
 }
 
 /// The table of faults of one value, in its order.
-fn when(text: &str, tzid: Option<&str>, date: bool) -> Result<When, Fault> {
+pub fn when(text: &str, tzid: Option<&str>, date: bool) -> Result<When, Fault> {
     let utc = text.ends_with(['Z', 'z']);
     if [tzid.is_some(), date, utc].iter().filter(|&&is| is).count() > 1 {
         return Err(Invalid(Some("DateParameters")));
@@ -789,10 +806,11 @@ struct Fragment {
 }
 
 /// An RRULE after steps 1 to 4 of "The faults of a rule".
-struct Recur {
-    rule: Rule,
-    count: Option<usize>,
-    until: Option<When>,
+#[derive(Debug)]
+pub struct Recur {
+    pub rule: Rule,
+    pub count: Option<usize>,
+    pub until: Option<When>,
     /// BYSETPOS beside clock parts alone, which a DATE start ignores.
     alone: bool,
 }
@@ -833,7 +851,10 @@ fn number(
 }
 
 /// Steps 1 to 4 of "The faults of a rule".
-fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
+pub fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
+    if value.len() > MOST_FRAGMENT {
+        return Err(InputLimit);
+    }
     if !value.is_ascii() {
         return Err(Invalid(Some("NonAsciiRule")));
     }
@@ -886,16 +907,6 @@ fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
         (rule.hours, rule.minutes, rule.seconds) = (vec![], vec![], vec![]);
         out.alone = has("BYSETPOS") && others.iter().all(|name| clocks.contains(name));
     }
-    // More periods than the supported years have are as good as any number.
-    let most = match rule.freq {
-        Yearly => 10_000,
-        Monthly => 120_000,
-        Weekly => 530_000,
-        Daily => 3_700_000,
-        Hourly => 88_800_000,
-        Minutely | Secondly => u32::MAX,
-    };
-    rule.interval = rule.interval.min(most);
     Ok(out)
 }
 
@@ -1141,7 +1152,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
 /// Step 5 of "The faults of a rule". For a zoned start `compile` compares the UNTIL.
 fn bind(recur: Recur, start: &When) -> Result<(Rule, Bound), Fault> {
     let Recur {
-        rule,
+        mut rule,
         count,
         until,
         alone,
@@ -1169,6 +1180,16 @@ fn bind(recur: Recur, start: &When) -> Result<(Rule, Bound), Fault> {
     if alone {
         return Err(Invalid(Some("PositionWithoutDate")));
     }
+    // More periods than the supported years have are as good as any number.
+    let most = match rule.freq {
+        Yearly => 10_000,
+        Monthly => 120_000,
+        Weekly => 530_000,
+        Daily => 3_700_000,
+        Hourly => 88_800_000,
+        Minutely | Secondly => u32::MAX,
+    };
+    rule.interval = rule.interval.min(most);
     let first = civil(start.label);
     if rule.enumerate(first, first, 1) != Ok(vec![first]) {
         return Err(Unsynchronized);
