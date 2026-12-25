@@ -2183,8 +2183,9 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     assert_eq!(page(2).unwrap_err(), vec![Fault::MissingTime]);
 }
 
-/// "If t is a start, T is t: a rejected label whose first projection is t does not
-/// fail `matches` at t." At another t the window is t to t + 1 second.
+/// "If t is the start of an item, T is t: a rejected label of that item's source whose
+/// first projection is t does not fail `matches` at t." At another t the window is t to
+/// t + 1 second.
 #[test]
 fn a_rejected_label_that_begins_at_a_start_does_not_fail_matches() {
     let series = quarters(QUARTERS);
@@ -2222,35 +2223,59 @@ fn a_rejected_label_at_the_end_of_a_range_search_does_not_fail() {
     assert_eq!(series.matches(at("0310T0631")).unwrap_err(), missing);
 }
 
-/// The profile does not settle these. The first two rest on "an empty interval fails on
-/// nothing" against the relevance rule, by which only a label that begins at or after
-/// the cutoff has no effect. The third rests on the sentence about `matches` against
-/// "the item of an override ends the search of no other source".
+/// "A rejected label of that item's source whose first projection is t does not fail
+/// `matches` at t." Daily at 02:15 from March 9. The override of that day starts at
+/// 01:15 EST on March 10, 06:15Z, where the span of the missing 02:15 begins. It is
+/// not an item of the master, whose interval then holds 06:15Z.
 #[test]
-fn what_a_label_does_to_a_start_beside_it_is_open() {
-    let open = |asked: Asked<bool>| match asked {
-        Err(faults) => matches!(faults[..], [Fault::Open(_)]),
-        Ok(_) => false,
-    };
-    // 03:15 EDT is a start at 07:15Z, the last instant of the span of 02:15.
-    let series = quarters(QUARTERS);
-    assert!(open(series.matches(at("0310T0715"))));
-    let after = next(&series, "0310T071459");
-    assert!(matches!(after.unwrap_err()[..], [Fault::Open(_)]));
-    assert_eq!(series.matches(at("0310T0815")), Ok(true));
-    // The count passes the label.
-    let counted = quarters(&format!("{QUARTERS};COUNT=20"));
-    assert!(open(counted.matches(at("0310T0815"))));
-    assert_eq!(counted.matches(at("0310T0515")), Ok(true));
-    // Daily at 02:15 from March 9. The override of that day starts at 01:15 EST on
-    // March 10, 06:15Z, where the span of the missing 02:15 begins.
+fn an_override_at_t_does_not_end_the_search_of_the_master() {
     let daily = "DTSTART@20240309T021500 RRULE:FREQ=DAILY";
     let moved = |time: &str| {
         let o = format!("RECURRENCE-ID@20240309T021500 DTSTART@20240310T{time}");
         build(daily, &[&o], "America/New_York", gap(Gap::Reject)).unwrap()
     };
-    assert!(open(moved("011500").matches(at("0310T0615"))));
-    // A second later the label begins before the start, and both rules let it fail.
     let missing = Err(vec![Fault::MissingTime]);
-    assert_eq!(moved("011501").matches(at("0310T061501")), missing);
+    assert_eq!(moved("011500").matches(at("0310T0615")), missing);
+    assert_eq!(moved("011459").matches(at("0310T061459")), Ok(true));
+}
+
+/// "An interval that is cut at s is not empty, also when it begins at s: it fails for a
+/// rejected label whose first projection is before s and whose last projection is at or
+/// after its beginning, and for a counted rule it begins at DTSTART."
+#[test]
+fn a_label_that_begins_before_a_start_fails_a_search_cut_there() {
+    let missing = Err(vec![Fault::MissingTime]);
+    // 03:15 EDT is a start at 07:15Z, the last instant of the span of 02:15.
+    let series = quarters(QUARTERS);
+    assert_eq!(series.matches(at("0310T0715")), missing);
+    let after = next(&series, "0310T071459");
+    assert_eq!(after.unwrap_err(), vec![Fault::MissingTime]);
+    assert_eq!(series.matches(at("0310T0815")), Ok(true));
+    let key = "RECURRENCE-ID:20240310T071500Z STATUS:CANCELLED";
+    let keyed = build(QUARTERS, &[key], "America/New_York", gap(Gap::Reject));
+    assert_eq!(listed(&keyed.unwrap()), Err(Fault::MissingTime));
+    // Half past the hour as well. 01:30 EST is at 06:30Z, inside the span of 02:15,
+    // and 03:30 EDT at 07:30Z, the last instant of the span of 02:30.
+    let halves = quarters("DTSTART@20240310T001500 RRULE:FREQ=HOURLY;BYMINUTE=15,30");
+    assert_eq!(halves.matches(at("0310T0630")), missing);
+    assert_eq!(halves.matches(at("0310T0730")), missing);
+    assert_eq!(halves.matches(at("0310T0815")), Ok(true));
+}
+
+/// "A counted rule fails every query whose cutoff is after the first projection of a
+/// rejected label that its count reaches."
+#[test]
+fn a_count_that_reaches_a_rejected_label_fails_every_later_start() {
+    let missing = Err(vec![Fault::MissingTime]);
+    let counted = quarters(&format!("{QUARTERS};COUNT=20"));
+    assert_eq!(counted.matches(at("0310T0515")), Ok(true));
+    assert_eq!(counted.matches(at("0310T0615")), Ok(true));
+    assert_eq!(counted.matches(at("0310T0715")), missing);
+    assert_eq!(counted.matches(at("0310T0815")), missing);
+    let after = next(&counted, "0310T081459");
+    assert_eq!(after.unwrap_err(), vec![Fault::MissingTime]);
+    // Two labels are 00:15 and 01:15, so the count does not reach 02:15.
+    let two = quarters(&format!("{QUARTERS};COUNT=2"));
+    assert_eq!(two.matches(at("0310T0615")), Ok(true));
+    assert_eq!(two.matches(at("0310T0815")), Ok(false));
 }

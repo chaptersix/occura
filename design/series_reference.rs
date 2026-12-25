@@ -856,8 +856,6 @@ struct Ask {
     window: Window,
     after: After,
     lengths: bool,
-    /// The instant of `matches`, if a start is there.
-    start: Option<i64>,
 }
 
 impl Ask {
@@ -901,14 +899,6 @@ fn cutoff(hits: &[(i64, i64)], items: usize, window: Window) -> i64 {
     let last = hits.find(|&(at, &(_, end))| at == items || end > LAST);
     last.map_or(window.to.ceil(), |(_, &(start, _))| start)
 }
-
-/// "An empty interval fails on nothing", but the relevance rule for a plan lets only
-/// a label that begins at or after the start go.
-const EMPTY_INTERVAL: &str = "a rejected label that begins before the first start searched";
-
-/// "A rejected label whose first projection is t does not fail `matches` at t", but if
-/// the start at t is of another source, the interval of this one holds t.
-const START_OF_ANOTHER: &str = "a rejected label that begins at the start of another source";
 
 impl Series {
     /// The fault of `between` on the master from `from` up to but not including
@@ -987,7 +977,6 @@ impl Series {
             return Ok(());
         }
         let mut faults = BTreeSet::new();
-        let mut open = None;
         for stretch in self.stretches() {
             let (from, mut to) = self.interval(ask, &stretch);
             let own = found.iter().find(|(item, source)| {
@@ -997,36 +986,28 @@ impl Series {
                 // Up to but not including s, or s - D(g) + W, and never past the
                 // key of the next range.
                 let end = item.start - stretch.shift + self.wide(&stretch);
-                if end <= from && from < to && self.straddled(from) {
-                    open = Some(EMPTY_INTERVAL);
+                if end <= from && from < to {
+                    faults.extend(self.fails_before(from));
                 }
                 to = to.min(end);
             }
-            let fault = self.between_fails(from, to);
-            match ask.start {
-                Some(t) if fault.is_some() && t < to && self.begins_at(from, t) => {
-                    open = Some(START_OF_ANOTHER);
-                }
-                _ => faults.extend(fault),
-            }
+            faults.extend(self.between_fails(from, to));
         }
-        match (faults.is_empty(), open) {
-            (true, None) => Ok(()),
-            (true, Some(why)) => Err(vec![Fault::Open(why)]),
-            (false, _) => Err(faults.into_iter().collect()),
+        match faults.is_empty() {
+            true => Ok(()),
+            false => Err(faults.into_iter().collect()),
         }
     }
 
-    /// Whether a rejected label has its first projection at `t`, and none concerns the
-    /// interval from `from` before that.
-    fn begins_at(&self, from: i64, t: i64) -> bool {
-        self.between_fails(from.min(t - 1), t).is_none() && self.between_fails(t, t + 1).is_some()
-    }
-
-    /// Whether a rejected label concerns both `t` and what is before it: its span
-    /// began earlier, or a count passes it.
-    fn straddled(&self, t: i64) -> bool {
-        self.between_fails(t - 1, t).is_some() && self.between_fails(t, t + 1).is_some()
+    /// "An interval that is cut at s is not empty, also when it begins at s": the
+    /// fault of a rejected label whose first projection is before `s` and whose last
+    /// one is at or after it, or that a count reaches. Such a label concerns both
+    /// seconds beside `s`. Two labels cannot do so in its place, one that ends at
+    /// s - 1 and one that begins at s: at one change every first projection is
+    /// before every last one.
+    fn fails_before(&self, s: i64) -> Option<Fault> {
+        self.between_fails(s, s + 1)
+            .and(self.between_fails(s - 1, s))
     }
 
     /// The overlap query. `after` is the start and the key of the last item.
@@ -1042,7 +1023,6 @@ impl Series {
             window,
             after: after.map_or(After::Nothing, |(c, k)| After::Pair(c, k)),
             lengths: true,
-            start: None,
         };
         let found = self.found(window.to.ceil());
         let hits = found.iter().map(|found| found.0);
@@ -1068,7 +1048,6 @@ impl Series {
             window,
             after: after.map_or(After::Nothing, |(c, k)| After::Pair(c, k)),
             lengths: true,
-            start: None,
         };
         let mut out = Vec::new();
         if self.cancelled() || window.from >= window.to {
@@ -1115,7 +1094,6 @@ impl Series {
             window,
             after: after.map_or(After::Nothing, After::Start),
             lengths: false,
-            start: None,
         };
         let found = self.found(window.to.ceil());
         let hits = found.iter().filter(|(item, _)| ask.wants(item));
@@ -1134,13 +1112,12 @@ impl Series {
     pub fn matches(&self, t: i64) -> Asked<bool> {
         let window = Window::whole(t, t + 1);
         let found = self.found(t + 1);
-        // "If t is a start, T is t."
+        // "If t is the start of an item, T is t."
         let starts = found.iter().any(|(item, _)| item.start == t);
         let ask = Ask {
             window,
             after: After::Nothing,
             lengths: false,
-            start: starts.then_some(t),
         };
         let cutoff = if starts { t } else { t + 1 };
         self.fails(&ask, cutoff, &found)?;
@@ -1158,7 +1135,6 @@ impl Series {
             window: Window::whole(t + 1, LAST + 1),
             after: After::Nothing,
             lengths: false,
-            start: None,
         };
         // Reads further until the answer is known, and the first item from it on
         // of every source that has one.
@@ -1191,11 +1167,11 @@ impl Series {
                 instances.contains_key(&key)
             };
             if self.master.as_ref().is_some_and(instance) {
-                // T is the key, so the interval is empty.
-                if self.straddled(key) {
-                    return Err(Fault::Open(EMPTY_INTERVAL));
+                // T is the key, so the interval begins where it is cut.
+                match self.fails_before(key) {
+                    Some(fault) => return Err(fault),
+                    None => continue,
                 }
-                continue;
             }
             if let Some(fault) = self.between_fails(key, key + 1) {
                 return Err(fault);
@@ -1248,7 +1224,6 @@ impl Set {
             window,
             after: after.map_or(After::Nothing, |(c, _)| After::Start(c)),
             lengths: true,
-            start: None,
         };
         let meets = |&(start, end): &(i64, i64)| {
             let key = start;

@@ -213,14 +213,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
-Three are left:
-
-* under the overlap policy Both, a label of the master with one of its two instants
-  after the supported years,
-* a rejected label that begins before the first instant searched, or that a count has
-  passed, if a start is at that instant,
-* `matches` at the start of an override, or of another range, where the span of a
-  rejected label of the master begins.
+One is left: under the overlap policy Both, a label of the master with one of its two
+instants after the supported years.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
 a set that are cron or Temporal plans, an `OutOfRange` label of the master at the
