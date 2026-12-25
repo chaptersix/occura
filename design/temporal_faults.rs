@@ -4,7 +4,7 @@
 //! Calendars, exclusions, bounds and questions lie on quarters of an hour around the
 //! change, so that a rejected label often meets a start, an exclusion or a bound.
 use super::*;
-use occura::recurrence::{IanaZone, Length, Limits};
+use occura::recurrence::{IanaZone, Length, Limits, RecurrenceSet};
 use production::production_policy;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -275,6 +275,34 @@ fn a_page_with_a_label_after_the_lookahead() {
             assert_eq!(page.map_err(fault), Err(RefFault::MissingTime));
         });
     }
+}
+
+/// "`between` and `resume` fail, as the overlap query does, for a rejected label that
+/// projects first to a start in the last second before the end of the window." The example
+/// of docs/temporal.md, through the evaluator. A set of the spec searches no further.
+#[test]
+fn a_label_at_a_start_in_the_last_second() {
+    if model_only() {
+        return;
+    }
+    let errors = Some((RefGap::Error, RefOverlap::Error));
+    let start = at("2011-12-30T09:00:00Z");
+    let limits = Limits {
+        work: WORK,
+        items: 9,
+    };
+    with_plan(&cal(daily_at(23, 0)), APIA, errors, |plan| {
+        let window = || inst(start)..inst(start + 1);
+        let missing = Err(Error::MissingTime);
+        assert_eq!(plan.between(window(), limits).map(|_| ()), missing);
+        let earlier = inst(start - 1)..inst(start + 1);
+        let resumed = plan.resume(earlier, inst(start - 1), limits);
+        assert_eq!(resumed.map(|_| ()), missing);
+        assert_eq!(plan.overlapping(window(), limits).map(|_| ()), missing);
+        assert_eq!(plan.matches(inst(start), WORK), Ok(true));
+        let set = RecurrenceSet::new().include(plan.clone());
+        assert_eq!(set.between(window(), limits).unwrap().items, [inst(start)]);
+    });
 }
 
 /// "A rejected label counts if its span meets the bounds." The missing 02:30 of March 9,
