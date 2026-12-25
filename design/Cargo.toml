@@ -134,6 +134,10 @@ name = "series_table"
 path = "series_table.rs"
 
 [[test]]
+name = "ical_table"
+path = "ical_table.rs"
+
+[[test]]
 name = "ical_outside"
 path = "ical_outside.rs"
 
