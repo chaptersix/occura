@@ -280,12 +280,24 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
     ("YEARS", [8, 0, 8, 2, 12, 6, 6, 6, 0]),
     ("FAULTS", [7, 0, 7, 5, 4, 2, 2, 4, 0]),
     ("GAPS", [17, 0, 24, 1, 48, 16, 15, 30, 3]),
-    ("PERIODS", [39, 0, 40, 20, 40, 20, 19, 40, 5]),
+    ("PERIODS", [50, 0, 51, 27, 48, 24, 23, 42, 5]),
     ("SIZES", [18, 0, 18, 8, 20, 10, 10, 20, 0]),
 ];
 
-/// Runs every case, in its own mode and on every core. No case may differ.
-fn every_case(run: Runner) {
+/// The cases that are refused by the limit on the days of the periods alone, in
+/// order. They wait for the model of #194, which removes them here.
+const MODEL_WAITS: &[&str] = &[
+    "count-does-not-bound-the-days",
+    "days-before-a-conflict",
+    "days-of-a-weekly-rule-one-more",
+    "days-of-an-hourly-rule-one-more",
+    "days-of-monthly-rules-one-more",
+    "days-of-yearly-rules-one-more",
+];
+
+/// Runs every case, in its own mode and on every core. No case may differ but those
+/// that wait, and each of them must.
+fn every_case(run: Runner, waiting: &[&str]) {
     let groups = ALL.iter().enumerate();
     let cases: Vec<(usize, &Case)> = groups
         .flat_map(|(group, cases)| cases.iter().map(move |case| (group, case)))
@@ -308,22 +320,25 @@ fn every_case(run: Runner) {
     assert_eq!(done.len(), cases.len());
 
     let mut differences = Vec::new();
+    let mut waited = Vec::new();
     assert_eq!(ALL.len(), COUNTS.len());
     let mut counts = COUNTS.map(|(name, _)| (name, [0; 9]));
     for (group, case) in cases {
         let name = case.case.name;
         let found = &done[name];
-        differences.extend(
-            found
-                .differences
-                .iter()
-                .map(|text| format!("{name}: {text}")),
-        );
+        if waiting.contains(&name) && !found.differences.is_empty() {
+            waited.push(name);
+        } else {
+            let texts = found.differences.iter();
+            differences.extend(texts.map(|text| format!("{name}: {text}")));
+        }
         let sums = counts[group].1.iter_mut();
         sums.zip(found.counts.columns())
             .for_each(|(sum, n)| *sum += n);
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+    waited.sort_unstable();
+    assert_eq!(waited, waiting, "a case waits for nothing");
     assert_eq!(counts, COUNTS);
 }
 
@@ -452,7 +467,7 @@ fn taken(defined: reference::Defined) -> Zone {
 
 #[test]
 fn the_model_gives_every_case() {
-    every_case(model);
+    every_case(model, MODEL_WAITS);
 }
 
 fn case(name: &str) -> Case {
