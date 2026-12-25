@@ -1890,3 +1890,56 @@ fn a_period_is_an_explicit_date_for_known_empty() {
         assert_eq!(empty.next(evening, 0), Ok(Next::KnownEmpty));
     }
 }
+
+/// "A `Z` on a line with TZID is `Invalid` before its seconds are read [...] The
+/// same holds for the start and the end of a period." The parameters of a line
+/// "are read from left to right, and all of them before the value".
+#[test]
+fn faults_of_a_period_line_and_its_parameters() {
+    let invalid = Error::Invalid;
+    let tz = "TZID=America/New_York";
+    for (line, error) in [
+        (
+            format!("RDATE;{tz}:20240604T160060Z"),
+            invalid(Reason::DateParameters),
+        ),
+        (
+            format!("RDATE;{tz};VALUE=PERIOD:20240604T160060Z/PT0S"),
+            invalid(Reason::DateParameters),
+        ),
+        (
+            format!("RDATE;{tz};VALUE=PERIOD:20240604T120000/20240604T170060Z"),
+            invalid(Reason::DateParameters),
+        ),
+        (
+            "RDATE;VALUE=PERIOD;VALUE=PERIOD:x".into(),
+            invalid(Reason::DuplicateParameter),
+        ),
+        (
+            "RDATE;VALUE=PERIOD;value=date:x".into(),
+            invalid(Reason::DuplicateParameter),
+        ),
+        (
+            "RDATE;VALUE=PERIOD;X-A=1:x".into(),
+            Error::Unsupported(Reason::Parameter),
+        ),
+        (
+            "RDATE;VALUE=PERIOD;TZID=:x".into(),
+            invalid(Reason::EmptyParameter),
+        ),
+        // Two bases in one list, from left to right.
+        (
+            "RDATE:20240604T160000Z,20240604T120000,x".into(),
+            Error::Unsupported(Reason::MixedTimeBases),
+        ),
+        (
+            "RDATE:20240604T160000Z,x,20240604T120000".into(),
+            invalid(Reason::DateTimeSyntax),
+        ),
+    ] {
+        let text = new_york("20240603T120000", "", &format!("{line}\nX-A:1"));
+        assert_eq!(refusal(&text), error, "{line}");
+    }
+    let two = "DTSTART:20240604T160000Z,20240604T120000";
+    assert_eq!(refusal(two), Error::Unsupported(Reason::MixedTimeBases));
+}
