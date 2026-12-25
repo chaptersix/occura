@@ -759,6 +759,10 @@ fn blob(clone: &Path, commit: &str, path: &str) -> Vec<u8> {
 
 fn notice_head() -> String {
     "# Notices of the vendored calendar files\n\n\
+     **No file may be added to or changed under `vendored/` unless a reviewer\n\
+     who did not select it has read it in full, source and result, and left out\n\
+     anything that looks like a real person's or organisation's calendar or\n\
+     event.**\n\n\
      The files under `vendored/` come from the sources below, at the commit named.\n\
      `vendored.json` selects them and `mise run vendor` writes them.\n\
      In the column Change, *extracted* means that the calendar was taken out of a\n\

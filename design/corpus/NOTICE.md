@@ -1,5 +1,10 @@
 # Notices of the vendored calendar files
 
+**No file may be added to or changed under `vendored/` unless a reviewer
+who did not select it has read it in full, source and result, and left out
+anything that looks like a real person's or organisation's calendar or
+event.**
+
 The files under `vendored/` come from the sources below, at the commit named.
 `vendored.json` selects them and `mise run vendor` writes them.
 In the column Change, *extracted* means that the calendar was taken out of a
