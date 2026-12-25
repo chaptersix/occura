@@ -84,7 +84,8 @@ pub fn open(
     policy: Option<NamedPolicy>,
     length: Option<&str>,
 ) -> Result<Handle, Stop> {
-    open_in(format, text, start, zone, policy, length, IanaZone::load)
+    let mut load = IanaZone::load;
+    open_in(format, text, start, zone, policy, length, &mut load)
 }
 
 /// [`open`], with the zone from `load`.
@@ -95,7 +96,7 @@ pub(crate) fn open_in<'z>(
     zone: Option<&'z str>,
     policy: Option<NamedPolicy>,
     length: Option<&str>,
-    load: impl FnOnce(&'z str) -> Result<IanaZone, Error>,
+    load: &mut dyn FnMut(&'z str) -> Result<IanaZone, Error>,
 ) -> Result<Handle, Stop> {
     if start.is_some() && format != Format::RruleValue {
         return Err(Stop::new(Status::Invalid, Detail::UnexpectedStart));

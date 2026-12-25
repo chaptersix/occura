@@ -532,10 +532,10 @@ test("the default room of due is bounded", () => {
   const due = batch.due(0n, 6000n, 65_536);
   assert.equal(due.pairs.row.length, 300_000);
   assert(occura.memoryBytes - size < 64 * 2 ** 20);
-  // Spans have the same default.
+  // Spans have fewer entries by default, since each takes more bytes.
   const spans = batch.spans(0n, 6000n, 65_536);
   assert.equal(spans.entries.row.length, 300_000);
-  assert.equal(batch.spans(0n, 86_400n, 65_536).resume, Math.floor(1_048_576 / 1440));
+  assert.equal(batch.spans(0n, 86_400n, 65_536).resume, Math.floor(449_389 / 1440));
   // Over the limit of a page, each row says so.
   for (const items of [65_537, 2 ** 32 - 1]) {
     const { status } = batch.due(0n, 60n, items);
@@ -545,6 +545,22 @@ test("the default room of due is bounded", () => {
   const rest = batch.due(0n, 86_400n, 65_536);
   assert.equal(rest.resume, Math.floor(1_048_576 / 1440));
   batch.close();
+});
+
+test("the default room of spans is the bytes of that of due", () => {
+  // As many entries of 28 bytes as fit in 1,048,576 pairs of 12.
+  const most = Math.floor((1_048_576 * 12) / 28);
+  assert.equal(most, 449_389);
+  // 312 days of minutes, then 60 minutes of hour 0 and 49 of hour 1.
+  const text = [...Array.from({ length: 312 }, () => "* * * * *"), "* 0 * * *", "0-48 1 * * *"];
+  assert.equal(312 * 1440 + 60 + 49, most);
+  for (const [extra, resume] of [[[], null], [["0 0 * * *"], 314]]) {
+    const batch = occura.openBatch({ format: "cron-vixie", text: [...text, ...extra] });
+    const spans = batch.spans(0n, 86_400n, 1440);
+    assert.equal(spans.entries.row.length, most);
+    assert.equal(spans.resume, resume);
+    batch.close();
+  }
 });
 
 test("rows that share text share its copy", () => {

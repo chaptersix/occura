@@ -4,12 +4,21 @@ use super::call::{due, next, Source, CHUNK_BYTES, CHUNK_ROWS};
 use super::open::Zones;
 use super::*;
 use crate::Status;
-use std::{string::String, vec, vec::Vec};
+use std::{ops::Range, string::String, vec, vec::Vec};
 
 const EFFORT: Effort = Effort {
     row: 1_000,
     call: u64::MAX,
 };
+
+/// [`Source::chunks`] with a closure by value.
+trait Visit: Source {
+    fn visit(&self, range: Range<usize>, mut each: impl FnMut(&Batch, Range<usize>) -> bool) {
+        self.chunks(range, &mut each);
+    }
+}
+
+impl<S: Source> Visit for S {}
 
 type Answered = (Option<usize>, Vec<u32>, Vec<u32>, Vec<i64>);
 type Found = ((usize, Option<usize>), Vec<u32>, Vec<bool>, Vec<(u64, i64)>);

@@ -13,18 +13,21 @@ pub(super) const CHUNK_ROWS: usize = 4096;
 pub(super) const CHUNK_BYTES: usize = 1 << 20;
 
 /// Where the schedules of a call come from.
+///
+/// The batch functions take it as `&dyn Source`, so that each is compiled once
+/// for both kinds. It costs one indirect call for each chunk, not for each row.
 pub(super) trait Source {
     fn rows(&self) -> usize;
     /// Pass every row of a valid range in order, as opened rows and the range
     /// of them that is meant, until `each` returns false.
-    fn visit(&self, range: Range<usize>, each: impl FnMut(&Batch, Range<usize>) -> bool);
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool);
 }
 
 impl Source for Batch {
     fn rows(&self) -> usize {
         self.len()
     }
-    fn visit(&self, range: Range<usize>, mut each: impl FnMut(&Batch, Range<usize>) -> bool) {
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
         each(self, range);
     }
 }
@@ -33,7 +36,7 @@ impl Source for Rows<'_> {
     fn rows(&self) -> usize {
         self.len()
     }
-    fn visit(&self, range: Range<usize>, mut each: impl FnMut(&Batch, Range<usize>) -> bool) {
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
         let mut zones = Zones::new();
         let mut from = range.start;
         while from < range.end {
@@ -64,7 +67,7 @@ fn position(start: usize, done: usize, n: usize) -> Option<usize> {
 }
 
 pub(super) fn next(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     after: After<'_>,
     effort: Effort,
@@ -80,7 +83,7 @@ pub(super) fn next(
     out.unix.fill(0);
     let attempts = effort.rows(n);
     let mut done = 0;
-    source.visit(range.start..range.start + attempts, |batch, rows| {
+    source.chunks(range.start..range.start + attempts, &mut |batch, rows| {
         let first = batch.repeats(rows.clone(), |i| after.at(done + i));
         for (i, row) in rows.clone().enumerate() {
             let at = done + i;
@@ -150,7 +153,7 @@ type Items<T> = Result<(Vec<T>, bool), Stop>;
 /// Write the page of each row of `range` into `table`, which has `room` items
 /// in every column, after its arguments have been checked.
 fn write_pages<T: Table>(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     effort: Effort,
     out: &mut Due<'_>,
@@ -164,7 +167,7 @@ fn write_pages<T: Table>(
     out.more.fill(false);
     let attempts = effort.rows(n);
     let (mut done, mut used) = (0, 0);
-    source.visit(range.start..range.start + attempts, |batch, rows| {
+    source.chunks(range.start..range.start + attempts, &mut |batch, rows| {
         let first = batch.repeats(rows.clone(), |_| 0);
         let base = done;
         for (i, row) in rows.enumerate() {
@@ -214,7 +217,7 @@ fn fits(max_items: u32, room: usize) -> Result<(), Stop> {
 }
 
 pub(super) fn due(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     window: Range<i64>,
     max_items: u32,
@@ -235,7 +238,7 @@ pub(super) fn due(
 }
 
 pub(super) fn spans(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     window: Range<i64>,
     max_items: u32,
@@ -261,7 +264,7 @@ pub(super) fn spans(
 }
 
 pub(super) fn earliest(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     after: After<'_>,
     effort: Effort,
@@ -297,7 +300,7 @@ pub(super) fn earliest(
 }
 
 pub(super) fn least(
-    source: &impl Source,
+    source: &dyn Source,
     range: Range<usize>,
     group: &[u32],
     after: After<'_>,
