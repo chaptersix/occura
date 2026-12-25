@@ -4,7 +4,7 @@
 // series, "files", "zones" for files whose own zones are recorded too, or
 // "vendored" for files of which a line may hold no text: an error is then its
 // name, and a row has "first", the place of its first component, in place of its
-// UID.
+// UID. "zones-vendored" is both.
 import { isUtf8 } from "node:buffer";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
@@ -15,8 +15,8 @@ import { createContext, runInContext } from "node:vm";
 
 const root = process.argv[2];
 const mode = process.argv[3];
-const zoned = mode === "zones";
-const vendored = mode === "vendored";
+const zoned = mode === "zones" || mode === "zones-vendored";
+const vendored = mode === "vendored" || mode === "zones-vendored";
 const files = vendored || zoned || mode === "files";
 const require = createRequire(join(root, "package.json"));
 const version = (name) =>

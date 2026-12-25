@@ -1,6 +1,7 @@
 //! Calendar files with their own VTIMEZONE: the hand-written ones of
-//! `design/corpus/written/`, and a generated set. Only the `.ics` files are
-//! read, never the expected answers beside them.
+//! `design/corpus/written/`, a generated set and the vendored ones of
+//! `design/corpus/vendored/`. Only the `.ics` files are read, never the expected
+//! answers beside the first.
 //!
 //! A line of `zones-<set>.tsv` has four columns, separated by tabs: the members
 //! of a JSON object that name the input, the window in Unix seconds, the path of
@@ -9,7 +10,7 @@
 
 mod generate;
 
-use crate::{instant, json, parse, seconds};
+use crate::{files::vendored, instant, json, parse, seconds};
 use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta};
 use std::path::Path;
 
@@ -95,8 +96,8 @@ fn window(lines: &[String]) -> (NaiveDateTime, NaiveDateTime) {
 /// The ranges in which offsets are read: for every year that the file writes in
 /// a date or in the UNTIL of a rule, from 2 years before it to the end of the
 /// second year after it. Ranges that touch are one.
-fn ranges(lines: &[String]) -> Vec<(NaiveDateTime, NaiveDateTime)> {
-    let mut years: Vec<i32> = Vec::new();
+fn ranges(lines: &[String], also: &[i32]) -> Vec<(NaiveDateTime, NaiveDateTime)> {
+    let mut years: Vec<i32> = also.to_vec();
     for line in lines {
         years.extend(values(line).iter().map(Datelike::year));
         if line.starts_with("RRULE") {
@@ -130,10 +131,49 @@ fn ranges(lines: &[String]) -> Vec<(NaiveDateTime, NaiveDateTime)> {
         .collect()
 }
 
-fn row(head: String, octets: &[u8], path: &str) -> String {
+/// For each yearly rule with a COUNT in a definition, the year of its last
+/// onset if every year has one: the year of DTSTART and COUNT − 1 intervals.
+/// No year that the file writes need be near it.
+fn counted(lines: &[String]) -> Vec<i32> {
+    let mut years = Vec::new();
+    let (mut start, mut rule) = (None, None);
+    for line in lines {
+        match line.as_str() {
+            "BEGIN:STANDARD" | "BEGIN:DAYLIGHT" => (start, rule) = (None, None),
+            "END:STANDARD" | "END:DAYLIGHT" => {
+                years.extend(
+                    start
+                        .zip(rule)
+                        .and_then(|(year, rule)| last_year(year, rule)),
+                );
+                (start, rule) = (None, None);
+            }
+            _ if line.starts_with("DTSTART") => {
+                start = values(line).first().map(Datelike::year);
+            }
+            _ if line.starts_with("RRULE:") => rule = Some(&line[6..]),
+            _ => {}
+        }
+    }
+    years
+}
+
+fn last_year(start: i32, rule: &str) -> Option<i32> {
+    let part = |name: &str| rule.split(';').find_map(|p| p.strip_prefix(name));
+    if part("FREQ=") != Some("YEARLY") {
+        return None;
+    }
+    let count: i64 = part("COUNT=")?.parse().ok()?;
+    let interval: i64 = part("INTERVAL=").map_or(Some(1), |i| i.parse().ok())?;
+    let last = i64::from(start).checked_add((count - 1).checked_mul(interval)?)?;
+    i32::try_from(last).ok().filter(|y| (1..=9999).contains(y))
+}
+
+/// A line of the input. `also` are years for the ranges beside those written.
+fn row(head: String, octets: &[u8], path: &str, also: fn(&[String]) -> Vec<i32>) -> String {
     let lines = lines(octets);
     let (from, to) = window(&lines);
-    let ranges = ranges(&lines);
+    let ranges = ranges(&lines, &also(&lines));
     let shown: Vec<String> = ranges
         .iter()
         .map(|(from, to)| format!("[\"{}\",\"{}\"]", instant(*from), instant(*to)))
@@ -182,8 +222,24 @@ fn written() -> Vec<String> {
             let path = format!("{WRITTEN}/{name}");
             let octets = std::fs::read(&path).unwrap();
             let zones = all || lines(&octets).iter().any(|l| l == "BEGIN:VTIMEZONE");
-            zones.then(|| row(format!("\"file\":{}", json::string(&name)), &octets, &path))
+            let head = format!("\"file\":{}", json::string(&name));
+            zones.then(|| row(head, &octets, &path, none))
         })
+        .collect()
+}
+
+/// The ranges of the written and generated files are those of the years that
+/// they write, and no more.
+fn none(_: &[String]) -> Vec<i32> {
+    Vec::new()
+}
+
+/// The vendored files with a VTIMEZONE.
+fn vendored_rows() -> Vec<String> {
+    vendored::all()
+        .into_iter()
+        .filter(|(_, _, octets)| lines(octets).iter().any(|l| l == "BEGIN:VTIMEZONE"))
+        .map(|(path, head, octets)| row(head, &octets, &path, counted))
         .collect()
 }
 
@@ -200,10 +256,14 @@ pub fn write(directory: &str) {
                 json::string(name),
                 json::string(&text.replace("\r\n", "\n"))
             );
-            row(head, text.as_bytes(), &path)
+            row(head, text.as_bytes(), &path, none)
         })
         .collect();
-    for (set, rows) in [("written", written()), ("generated", generated)] {
+    for (set, rows) in [
+        ("written", written()),
+        ("generated", generated),
+        ("vendored", vendored_rows()),
+    ] {
         std::fs::write(format!("{directory}/zones-{set}.tsv"), rows.concat()).unwrap();
         println!("zones {set}: {} inputs", rows.len());
     }

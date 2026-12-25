@@ -97,7 +97,8 @@ fn zone_names(octets: &[u8]) -> BTreeSet<String> {
     names
 }
 
-fn row(name: &str, octets: &[u8]) -> String {
+/// The members of a line that name a file, and nothing else of it.
+fn head(name: &str, octets: &[u8]) -> String {
     let text = lines(octets);
     let mut counts = BTreeMap::new();
     for kind in text.lines().filter_map(|l| l.strip_prefix("BEGIN:")) {
@@ -109,12 +110,19 @@ fn row(name: &str, octets: &[u8]) -> String {
         .map(|(kind, n)| format!("{}:{n}", json::string(kind)))
         .collect();
     let zones: Vec<String> = zone_names(octets).iter().map(|z| json::string(z)).collect();
-    let (from, to) = window(&text);
     format!(
-        "\"file\":{},\"components\":{{{}}},\"tzids\":[{}],\"window\":[\"{}\",\"{}\"]\t{} {}\t{VENDORED}/{name}\n",
+        "\"file\":{},\"components\":{{{}}},\"tzids\":[{}]",
         json::string(name),
         counts.join(","),
-        zones.join(","),
+        zones.join(",")
+    )
+}
+
+fn row(name: &str, octets: &[u8]) -> String {
+    let (from, to) = window(&lines(octets));
+    format!(
+        "{},\"window\":[\"{}\",\"{}\"]\t{} {}\t{VENDORED}/{name}\n",
+        head(name, octets),
         instant(from),
         instant(to),
         seconds(from),
@@ -122,8 +130,20 @@ fn row(name: &str, octets: &[u8]) -> String {
     )
 }
 
-/// One line for each file, in the order of the paths.
-pub fn rows() -> Vec<String> {
+/// Every file, in the order of the paths: its path below the directory, the
+/// members that name it and its bytes.
+pub fn all() -> Vec<(String, String, Vec<u8>)> {
+    paths()
+        .into_iter()
+        .map(|name| {
+            let octets = std::fs::read(format!("{VENDORED}/{name}")).unwrap();
+            (format!("{VENDORED}/{name}"), head(&name, &octets), octets)
+        })
+        .collect()
+}
+
+/// The paths below the directory, in order.
+fn paths() -> Vec<String> {
     let mut names = Vec::new();
     for source in std::fs::read_dir(VENDORED).expect("run from the root of the repository") {
         let source = source.unwrap().file_name().into_string().unwrap();
@@ -136,6 +156,11 @@ pub fn rows() -> Vec<String> {
     }
     names.sort();
     names
+}
+
+/// One line for each file, in the order of the paths.
+pub fn rows() -> Vec<String> {
+    paths()
         .iter()
         .map(|name| {
             let octets = std::fs::read(format!("{VENDORED}/{name}")).unwrap();
