@@ -930,7 +930,7 @@ Acceptance: as D7.
 | Z1 | VTIMEZONE: profile | R1 confirmed | Semantics | A section of `docs/icalendar.md` |
 | Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, the reader's section of `docs/testing.md`, lists |
 | Z3 | VTIMEZONE: hand-derived cases | Z1 confirmed | Semantics, not the author of Z2 or Z4 | `design/vtimezone_cases.rs`, `design/corpus/written/zones/` |
-| Z4 | VTIMEZONE to a zone, in two parts | Part 1: Z1 confirmed. Part 2: R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
+| Z4 | VTIMEZONE to a zone, in two parts | Part 1: Z1 confirmed, Z3 merged. Part 2: R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
 | Z5 | VTIMEZONE: comparison | Z2, Z3, Z4, Z7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, lists |
 | Z7 | VTIMEZONE: recorded results | Z3 merged, R7 | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-zones-*.jsonl`, lists |
 | Z6 | Host: the `zones` argument | Z4, R10, R11, R14 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
