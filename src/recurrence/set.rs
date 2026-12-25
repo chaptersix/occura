@@ -348,7 +348,7 @@ impl RecurrenceSet {
     /// `Invalid` for a window that ends before it starts or a page of zero
     /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
     /// ends after year 9999. A local time that the policy rejects fails the
-    /// query from the earliest start that could overlap the window through the
+    /// query from the earliest start that could overlap the window up to the
     /// last one that the page needs. Each
     /// member query costs one unit of `work`.
     pub fn overlapping<T: IntoQueryTime>(

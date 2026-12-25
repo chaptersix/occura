@@ -5,7 +5,7 @@ use super::{
     period::{Grid, Period, Product},
     spans::{Items, Search},
     zone::hits,
-    Error, Gap, Instant, Overlap, Policy, RRule, Reason, Schedule, Zone, PRE_TRANSITION,
+    Error, Instant, Policy, RRule, Reason, Schedule, Zone, PRE_TRANSITION,
 };
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
@@ -466,8 +466,7 @@ impl<S: Instants> Plan<S> {
     }
     /// The occurrences that overlap the window of a search. The scan settles
     /// them as it goes, and here once it has found every start.
-    pub(super) fn overlaps(&self, mut search: Search, work: usize) -> Result<Items, Error> {
-        search.strict = self.policy.gap == Gap::Error || self.policy.overlap == Overlap::Error;
+    pub(super) fn overlaps(&self, search: Search, work: usize) -> Result<Items, Error> {
         let window = search.least..search.stop();
         let mut budget = Budget(work);
         let mut out = Retained::Spans(Box::new(search));

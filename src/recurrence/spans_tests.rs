@@ -232,7 +232,7 @@ fn a_page_in_elapsed_time_costs_no_more() {
 }
 
 /// An error policy fails the query exactly when it fails a query for starts
-/// from the lower bound through the last start tested. Under a skipping policy
+/// from the lower bound up to the last start tested. Under a skipping policy
 /// the same plan has the same starts and never fails.
 #[test]
 fn a_rejected_label_fails_as_in_a_query_for_starts() {
@@ -248,7 +248,7 @@ fn a_rejected_label_fails_as_in_a_query_for_starts() {
         let end = |s| skipping.end_of(Instant(s), usize::MAX).unwrap().unwrap().0;
         let expected = expected(&all, end, window.start, items);
         let last = match expected.tested.last() {
-            Some(&t) if expected.more => t + 1,
+            Some(&t) if expected.more => t,
             _ => window.end,
         };
         let got = query(plan, &window, items, usize::MAX);

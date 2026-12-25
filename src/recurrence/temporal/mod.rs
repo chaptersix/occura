@@ -867,7 +867,7 @@ impl SpecPlan {
     /// `Invalid` for a window that ends before it starts or a page of zero
     /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
     /// ends after year 9999. A local time that the policy rejects fails the
-    /// query from the earliest start that could overlap the window through the
+    /// query from the earliest start that could overlap the window up to the
     /// last one that the page needs. Each end costs one unit of `work`,
     /// as each query of a member does.
     pub fn overlapping<T: IntoQueryTime>(
@@ -895,7 +895,7 @@ impl Overlap for SpecPlan {
     /// Merge the inclusions as `between` does, in rounds. A round asks each for
     /// as many starts as are missing. It differs in two ways. A start can be
     /// taken without becoming an item, and a rejected label of one inclusion
-    /// fails the query only if it is not later than the last start tested.
+    /// fails the query only if it is before the last start tested.
     fn search(&self, view: View, want: usize, mut work: usize) -> Result<Items, Error> {
         let ends = self.ends();
         let mut search = Search::new(view, want, ends, self.length);

@@ -4,7 +4,9 @@
 //! its rules and the offsets below. The properties compare the query with a
 //! test of each start by `end_of`.
 use occura::recurrence::cron::{Cron, CronPlan, Dialect};
-use occura::recurrence::temporal::{Calendar, Field, Interval, Range as Span, Spec, SpecPlan};
+use occura::recurrence::temporal::{
+    Calendar, CronString, Field, Interval, Range as Span, Spec, SpecPlan,
+};
 use occura::recurrence::*;
 use std::ops::Range;
 use std::sync::Arc;
@@ -509,11 +511,56 @@ fn the_first_rejected_label_is_reported() {
         let all = plan.page(at("20240401T000000Z")..end, limits(9_999));
         assert_eq!(all, Err(Error::RepeatedTime));
         // March 8 and 9 give four starts and March 10 at 01:30 the fifth, at
-        // 06:30Z. The missing 02:30 has its first projection at that instant.
+        // 06:30Z. The missing 02:30 has its first projection at that instant,
+        // so it fails only a page that needs a later start.
         let window = at("20240308T000000Z")..end;
-        for (items, fails) in [(1, false), (3, false), (4, true), (5, true), (9, true)] {
+        for (items, fails) in [(1, false), (4, false), (5, true), (9, true)] {
             let page = plan.page(window.clone(), limits(items));
             assert_eq!(page == Err(Error::MissingTime), fails, "{items}");
+        }
+    }
+}
+
+/// On March 10 the label 02:15 is missing, with projections 06:15Z and 07:15Z.
+/// The label 01:15 is a start at 06:15Z. A rejected label counts only if its
+/// first projection is before the last start that the query tests.
+#[test]
+fn a_rejected_label_at_the_last_start_does_not_count() {
+    let text = "DTSTART;TZID=America/New_York:20240310T001500\nRRULE:FREQ=HOURLY";
+    let (first, second) = ("20240310T051500Z", "20240310T061500Z");
+    for zone in new_york() {
+        let plan = schedule(text).compile_in(zone.clone(), REJECT).unwrap();
+        let cron = Cron::parse(Dialect::Posix2017, "15 * * * *").unwrap();
+        let cron = cron.compile_in(zone.clone(), Some(REJECT)).unwrap();
+        let spec = Spec::new().cron_string(CronString::parse("15 * * * *").unwrap());
+        let spec = spec.unwrap().compile_in(zone, Some(REJECT)).unwrap();
+        let plans: [Box<dyn Query>; 5] = [
+            Box::new(plan.clone()),
+            Box::new(cron),
+            Box::new(spec.clone()),
+            Box::new(only(plan)),
+            Box::new(only(spec)),
+        ];
+        for (i, plan) in plans.iter().enumerate() {
+            let page = |b: &str, items| plan.page(at("20240310T050000Z")..at(b), limits(items));
+            let day = "20240311T000000Z";
+            // The lookahead is 06:15Z.
+            assert_eq!(page(day, 1), found(&[(first, first)], Some(first)), "{i}");
+            // The lookahead would be 07:15Z.
+            assert_eq!(page(day, 2), Err(Error::MissingTime), "{i}");
+            let rest = plan.after(at("20240310T050000Z")..at(day), at(first), limits(1));
+            assert_eq!(rest, Err(Error::MissingTime), "{i}");
+            assert_eq!(page(second, 2), found(&[(first, first)], None), "{i}");
+            // The search goes on from 06:15Z to the end of the window.
+            let past = page("20240310T070000Z", 2);
+            assert_eq!(past, Err(Error::MissingTime), "{i}");
+        }
+        // That is also so if nothing is left there. The profile does not say
+        // whether it holds for a set, which asks its members from 06:15:01Z.
+        let end = at("20240310T061501Z");
+        for (i, plan) in plans[..3].iter().enumerate() {
+            let past = plan.page(at("20240310T050000Z")..end, limits(2));
+            assert_eq!(past, Err(Error::MissingTime), "{i}");
         }
     }
 }

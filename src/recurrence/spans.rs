@@ -145,9 +145,6 @@ pub(super) struct Search {
     last: i64,
     /// The rejected label with the least first projection, and that instant.
     fault: Option<(i64, Error)>,
-    /// Whether a label can be rejected. If so, one with its first projection at
-    /// the last start fails the query, and the search has to look for it.
-    pub strict: bool,
     /// How many explicit dates of a plan to read, and from where.
     unread: usize,
     from: i64,
@@ -166,7 +163,6 @@ impl Search {
             later: BTreeSet::new(),
             last: -1,
             fault: None,
-            strict: true,
             unread: want,
             from: least,
         }
@@ -196,13 +192,15 @@ impl Search {
         }
     }
     /// The bound from which on nothing can change the answer, unless a pending
-    /// start turns out not to overlap the window.
+    /// start turns out not to overlap the window. A rejected label does not count
+    /// if the search ends at a start that is its first projection. So it leaves
+    /// that instant to be searched.
     pub fn cutoff(&self) -> i64 {
         let last = match self.pending.last() {
-            Some(&t) if self.pending.len() == self.items.missing() => t + i64::from(self.strict),
+            Some(&t) if self.pending.len() == self.items.missing() => t,
             _ => self.stop(),
         };
-        let fault = self.fault.as_ref().map_or(last, |&(t, _)| t);
+        let fault = self.fault.as_ref().map_or(last, |&(t, _)| t + 1);
         last.min(fault)
     }
     /// The next start up to the cutoff `known`, where all starts and rejected
@@ -210,11 +208,11 @@ impl Search {
     pub fn next(&mut self, known: i64) -> Result<Option<i64>, Error> {
         let next = self.pending.first().copied().unwrap_or(i64::MAX);
         let fault = self.fault.as_ref().map_or(i64::MAX, |&(t, _)| t);
-        if next < fault && (next < known || next == known && !self.strict) {
+        if next <= fault.min(known) {
             self.last = next;
             return Ok(self.pending.pop_first());
         }
-        match self.fault.take_if(|&mut (t, _)| t <= known) {
+        match self.fault.take_if(|&mut (t, _)| t < known) {
             Some((_, error)) => Err(error),
             None => Ok(None),
         }
