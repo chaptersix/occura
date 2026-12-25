@@ -3263,11 +3263,20 @@ the test does not see:
 * The evaluator, `query::Plan`, is generic over its set of instants. Shipped
   code runs it with `BTreeSet`, and the harnesses that need a small state run
   it with the [two-entry set](../src/recurrence/query_set.rs). The function
-  bodies are the same. That both sets behave alike is trusted. A native test
-  compares them for every sequence of five changes to at most two of four
-  values, and the other native tests use `BTreeSet`. The public `Plan` only
-  passes calls on to the evaluator. The harnesses call the evaluator, so that
-  step is not checked by Kani.
+  bodies are the same. The public `Plan` only passes calls on to the evaluator.
+  The harnesses call the evaluator, so that step is not checked by Kani.
+
+  The two-entry set holds two integers and a length. It assumes that a harness
+  never needs a third entry, and an insertion of one fails an assertion. The
+  integers past the length keep old values, which no method reads and `==`
+  ignores. That it behaves as `BTreeSet` is trusted for all `i64`. The native
+  test `the_set_model_behaves_as_the_real_set` in the
+  [runner](../design/kani.rs) compares every method and the failed assertion
+  for each sequence of five changes with the values 0 to 3. The test
+  `the_set_model_lends_no_value_to_an_enum` checks that the set has no spare
+  value. With one, the compiler can keep the variant of `Retained` in the set.
+  Kani then also checks the search for spans in the harnesses that cannot
+  reach it, and the page harnesses run out of memory.
 * `kani::stub` replaces a called function. Each harness names its stubs.
 * [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
   `resolution.rs` and `reason.rs` unchanged with models of the modules around
