@@ -13,6 +13,7 @@
 mod files;
 mod generate;
 mod json;
+mod zones;
 
 #[allow(dead_code)]
 #[path = "../../../../series_cases.rs"]
@@ -264,4 +265,5 @@ fn main() {
         println!("{set}: {} inputs", inputs.len());
     }
     files::write(&directory);
+    zones::write(&directory);
 }

@@ -1,14 +1,16 @@
 //! What ical-rs returns for the inputs of `../inputs`, one JSON object for each
 //! line of standard input. The arguments are the version of ical-rs and, for
-//! calendar files in place of series, `files`, or `vendored` for files of which
-//! a line may hold no text: an error is then its class, and a row has `first`, the
-//! place of its first component, in place of its UID.
+//! calendar files in place of series, `files`, `zones` for files whose own
+//! zones are recorded too, or `vendored` for files of which a line may hold no
+//! text: an error is then its class, and a row has `first`, the place of its
+//! first component, in place of its UID.
 
 use ical::{
     component::{IcalComponent, IcalComponentKind, IcalComponentName},
     prop::{IcalPropKind, IcalPropName},
     recur::{IcalRecurDateTime, instant::IcalRecurTimeline},
     tree::cst::IcalCst,
+    tz::IcalTz,
     tzdb,
     value::IcalValue,
 };
@@ -183,6 +185,148 @@ fn file(from: i64, to: i64, octets: &[u8]) -> String {
     format!("\"status\":\"read\",\"rows\":[{}]", rows.join(","))
 }
 
+/// The most changes of offset that a range of a zone holds.
+const MOST_CHANGES: usize = 200;
+
+/// The members `occurrences` and `more` of a series, each occurrence with the
+/// two offsets that this library does not give.
+fn occurrences_without_offsets(series: &IcalRecurTimeline, from: i64, to: i64) -> String {
+    let mut found: Vec<String> = series
+        .expand(from, to)
+        .take(MOST + 1)
+        .map(|o| {
+            format!(
+                "[{},{},{},null,null]",
+                shown(o.id_instant, o.date, o.floating),
+                shown(o.start, o.date, o.floating),
+                shown(o.end, o.date, o.floating)
+            )
+        })
+        .collect();
+    let more = found.len() > MOST;
+    found.truncate(MOST);
+    format!("\"occurrences\":[{}],\"more\":{more}", found.join(","))
+}
+
+/// The offset at the start of each range and every later change in it, with
+/// whether changes are left out. An offset at an instant is what
+/// `IcalTz::local` gives. It takes the offset of the last transition at or
+/// before the instant, so the changes are read from the transitions.
+fn offsets(zone: &IcalTz, ranges: &[(i64, i64)]) -> String {
+    let mut more = false;
+    let ranges: Vec<String> = ranges
+        .iter()
+        .map(|&(from, to)| {
+            let year = IcalRecurDateTime::from_seconds(to).year;
+            let transitions = zone.transitions(year.saturating_add(1));
+            let at = |i: usize| transitions[i].local.seconds() - i64::from(transitions[i].from);
+            let mut offset = zone.local(from).seconds() - from;
+            let first = offset;
+            let mut changes = Vec::new();
+            for (i, transition) in transitions.iter().enumerate() {
+                let instant = at(i);
+                let replaced = i + 1 < transitions.len() && at(i + 1) == instant;
+                if instant <= from || instant >= to || replaced {
+                    continue;
+                }
+                if i64::from(transition.to) == offset {
+                    continue;
+                }
+                offset = i64::from(transition.to);
+                if changes.len() == MOST_CHANGES {
+                    more = true;
+                    break;
+                }
+                changes.push(format!("[{},{offset}]", shown(instant, false, false)));
+            }
+            format!("[{first},[{}]]", changes.join(","))
+        })
+        .collect();
+    format!("\"offsets\":[{}],\"more\":{more}", ranges.join(","))
+}
+
+/// The members of the answer for a file with zones of its own: the rows of
+/// `file`, and each zone that the library reads the object through.
+fn zoned_file(from: i64, to: i64, ranges: &[(i64, i64)], octets: &[u8]) -> String {
+    let mut rows = Vec::new();
+    let mut found_zones = Vec::new();
+    for (object, calendar) in IcalCst::parse_many(octets).enumerate() {
+        let calendar = match calendar {
+            Ok(calendar) => calendar,
+            Err(error) => {
+                return format!(
+                    "\"status\":\"refused\",\"error\":{}",
+                    quoted(&error.to_string())
+                );
+            }
+        };
+        let calendar = calendar.decode();
+        let components = &calendar.components;
+        let zones = tzdb::zones(components, THROUGH);
+        for zone in &zones {
+            let result = catch_unwind(AssertUnwindSafe(|| offsets(zone, ranges))).map_or_else(
+                |panic| format!("\"status\":\"failed\",{}", panicked(&*panic)),
+                |found| format!("\"status\":\"answered\",{found}"),
+            );
+            found_zones.push(format!(
+                "{{\"object\":{object},\"tzid\":{},{result}}}",
+                quoted(&zone.id)
+            ));
+        }
+        let mut uids: Vec<String> = Vec::new();
+        for found in components
+            .iter()
+            .filter(|c| has_occurrences(c))
+            .filter_map(uid)
+        {
+            if !uids.contains(&found) {
+                uids.push(found);
+            }
+        }
+        let row = |uid: Option<&str>, series: &dyn Fn() -> IcalRecurTimeline| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                occurrences_without_offsets(&series(), from, to)
+            }))
+            .map_or_else(
+                |panic| format!("\"status\":\"failed\",{}", panicked(&*panic)),
+                |found| format!("\"status\":\"answered\",{found}"),
+            );
+            let uid = uid.map_or_else(|| "null".into(), quoted);
+            format!("{{\"object\":{object},\"uid\":{uid},{result}}}")
+        };
+        for found in &uids {
+            rows.push(row(Some(found), &|| {
+                IcalRecurTimeline::of_uid(components, found, &zones)
+            }));
+        }
+        for component in components
+            .iter()
+            .filter(|c| has_occurrences(c) && uid(c).is_none())
+        {
+            rows.push(row(None, &|| {
+                IcalRecurTimeline::of_component(component, &zones)
+            }));
+        }
+    }
+    format!(
+        "\"status\":\"read\",\"rows\":[{}],\"zones\":[{}]",
+        rows.join(","),
+        found_zones.join(",")
+    )
+}
+
+/// The ranges of a line of `zones`, each two Unix seconds.
+fn ranges(column: &str) -> Vec<(i64, i64)> {
+    column
+        .split(',')
+        .filter(|range| !range.is_empty())
+        .map(|range| {
+            let (from, to) = range.split_once(':').unwrap();
+            (from.parse().unwrap(), to.parse().unwrap())
+        })
+        .collect()
+}
+
 fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
     if vendored() {
         return "\"error\":\"panic\"".into();
@@ -212,7 +356,12 @@ fn main() {
         let calendar = columns.next().unwrap();
         let (from, to) = window.split_once(' ').unwrap();
         let (from, to) = (from.parse().unwrap(), to.parse().unwrap());
-        let result = if files {
+        let result = if mode == "zones" {
+            let octets = std::fs::read(calendar).expect("the calendar file");
+            let ranges = ranges(columns.next().unwrap());
+            catch_unwind(AssertUnwindSafe(|| zoned_file(from, to, &ranges, &octets)))
+                .unwrap_or_else(|p| format!("\"status\":\"failed\",{}", panicked(&*p)))
+        } else if files {
             // The third column is the path of the file.
             let octets = std::fs::read(calendar).expect("the calendar file");
             catch_unwind(AssertUnwindSafe(|| file(from, to, &octets)))
