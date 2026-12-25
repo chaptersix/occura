@@ -30,6 +30,7 @@ included.
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
+| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` against stand-in types, in seconds. It proves nothing |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
@@ -1016,6 +1017,12 @@ has to fail in the model too when it is longer or ends a second later. That is 1
 | A rejected label after the lookahead | 83 |
 | A rejected label that projects first to a start in the last second of the window or of the bounds | 27 |
 
+A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
+projects first to a start in the last second of the window, or of the bounds of the spec,
+fails `between` and `resume` if that start is not the lookahead. The model let them answer
+there, against its own overlap query of length 0:
+`a_label_that_projects_first_to_a_start_in_the_last_second`.
+
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.
 [temporal_cron.rs](../design/temporal_cron.rs) holds 43 tests with 1,037
@@ -1164,7 +1171,7 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
-[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 194 cases for
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 205 cases for
 [the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
@@ -1181,10 +1188,13 @@ through the model in the mode that the case names, and compares all that it stat
   on both sides of each change. For a zone with more changes than the case lists, the
   listed ones and the offsets that the case gives for later instants.
 
-All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
-with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
-change and the version. The counts are pinned for each group of the table. Ten files are
-built from their description, and the number of their octets is checked. If a case differs,
+All 205 cases are compared whole, and all but six agree. They have 2 faults of a stream, and 325
+rows with 184 faults and 263 items. They state 122 zones with 210 changes, 117 of them with every
+change and the version. The six are refused only by the limit on [the days of the
+periods](icalendar.md#periods-of-a-definition), which the model does not have yet. They are listed
+by name and wait for #194. The test fails if one of them agrees, so that the entry is removed.
+The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If another case differs,
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
 count. Two more tests change the mode or one stated value of a case and require a difference.
 
@@ -1194,6 +1204,30 @@ of the case.
 
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
 comparison fails if one is added. The reader is not compared yet.
+
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
+`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 314 of
+the 325 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
+the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. The last 6 rows
+are those of the six cases that wait for #194, as above. If a
+case differs, report it as above. Two properties are over generated definitions:
+
+* Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
+  the offset of the last onset on both sides of each change, at the ends of the supported years and at
+  random instants. Its version is the hash of its offsets, whatever the spelling, and differs if an
+  offset differs. The faults for two offsets at one instant, close changes and no onset are those
+  of the profile. The labels of the rules come from the engine here too, so this does not test them.
+* Any lines in an observance, with bad values and rules without an end. There is no panic, and a zone has
+  one offset at an instant.
+
+`tests/ical_zones.rs` has the examples of the document and the limits, derived by hand. One test
+there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has
+the tests of the labels of a rule from any start, also derived by hand, and compares them with
+schedules in UTC. They come from `RRule::readings`, which is no documented API, see
+[ical_outside.rs](../design/ical_outside.rs).
+The cases and the properties of the evaluator take about 11 seconds of the design tests on four
+cores.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1208,6 +1242,7 @@ modelled.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_evaluator
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
@@ -1216,11 +1251,11 @@ seed](#fresh-seeds).
 ## Recorded iCalendar series
 
 [comparisons/ical](../design/comparisons/ical/README.md) gives series with
-overrides to ical-rs, ical4j and ical.js and writes what each returns to
+overrides to ical-rs, ical4j, ical.js and libical and writes what each returns to
 `design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
 ordinary series from a fixed seed and series aimed at what the plan excludes.
 
-The same tasks give the three libraries whole calendar files, for the reader of
+The same tasks give the four libraries whole calendar files, for the reader of
 [the iCalendar profile](icalendar.md): the hand-written files of
 `design/corpus/written/` without their expected answers, those with a VTIMEZONE
 apart, and two generated sets. The results are in
@@ -1236,13 +1271,15 @@ error its class alone.
 | ical-rs | 203 / 5 | 160 / 0 / 0 / 0 |
 | ical4j | 159 / 49 | 119 / 7 / 0 / 0 |
 | ical.js, each way of giving zones | 200 / 8 | 132 / 5 / 20 / 1 |
+| libical | 205 / 3 | 151 / 0 / 10 / 0 |
 
 The window of a file reaches from 40 days before its first DTSTART to 400 days
 after it. [The README](../design/comparisons/ical/README.md#vendored-files) has
 the other choices.
 
-The files with a VTIMEZONE, those of `design/corpus/written/zones/` among them,
-and a set generated from a fixed seed are recorded with the offsets of
+The files with a VTIMEZONE, those of `design/corpus/written/zones/` and the
+vendored ones among them, and a set generated from a fixed seed are recorded with
+the offsets of
 [their own zones](../design/comparisons/ical/README.md#files-with-their-own-zones),
 in `design/results/ical-zones-*.jsonl`.
 
@@ -1250,7 +1287,11 @@ in `design/results/ical-zones-*.jsonl`.
 mise run record-ical-rs
 mise run record-ical4j
 mise run record-icaljs
+mise run record-libical
 ```
+
+libical applies no override, so its lines of a series hold the instances of the
+master alone.
 
 The lines hold no expected value, and no check reads them yet. CI compiles and
 runs none of the recorders.

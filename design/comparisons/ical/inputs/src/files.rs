@@ -9,7 +9,7 @@
 //! recorder as they are.
 
 mod generate;
-mod vendored;
+pub mod vendored;
 
 use crate::{instant, json, parse, seconds};
 use chrono::{NaiveDateTime, TimeDelta};

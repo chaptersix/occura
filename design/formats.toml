@@ -39,6 +39,7 @@ source = [
   "src/recurrence/period.rs",
   "src/recurrence/plan.rs",
   "src/recurrence/query.rs",
+  "src/recurrence/readings.rs",
   "src/recurrence/rule.rs",
   "src/recurrence/rule_api.rs",
   "src/recurrence/transition.rs",
@@ -118,7 +119,7 @@ not_covered = "Not covered"
 source = "src/recurrence/ical"
 profile = "docs/icalendar.md"
 model = ["design/ical_reference.rs", "design/vtimezone_reference.rs"]
-tests = ["ical", "vtimezone", "vtimezone_compared"]
+tests = ["ical", "vtimezone", "vtimezone_compared", "vtimezone_evaluator"]
 sweep = { missing = "package R13 adds the sweep over the vendored files" }
 upstream = { missing = "package R8 compares the files that package R7 records" }
 fuzz = { missing = "package R9 adds the two fuzz targets and their seeds" }

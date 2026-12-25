@@ -3,20 +3,21 @@
 //! One pass over the lines with a stack of the open components. A fault of the
 //! stream ends it. A fault of a row is kept with its component, and the row
 //! gets the first one in the order of the profile when its object ends.
-use super::lines::{key, Head, Lexer, Name, Reads, Scanner, BEGIN, END};
+use super::lines::{key, Head, Lexer, Name, Parameters, Reads, Scanner, BEGIN, END};
 use super::uids::{Probe, Uids};
+use super::vtimezone::Definition;
 use super::{Component, Error, Fault, Kind, Reason, Row, Stream};
 use alloc::{string::String, vec::Vec};
 
 const TEXT: usize = 16_777_216;
 const NESTING: usize = 8;
 const ROWS: usize = 65_536;
-const PROPERTIES: usize = 4_096;
+pub(super) const PROPERTIES: usize = 4_096;
 const FRAGMENT: usize = 65_536;
 
-const CONTENT: Error = Error::Invalid(Reason::ContentLine);
+pub(super) const CONTENT: Error = Error::Invalid(Reason::ContentLine);
 const STRUCTURE: Error = Error::Invalid(Reason::IcalStructure);
-const REPEATED: Error = Error::Invalid(Reason::IcalRepeated);
+pub(super) const REPEATED: Error = Error::Invalid(Reason::IcalRepeated);
 
 const VCALENDAR: u128 = key("VCALENDAR");
 const VEVENT: u128 = key("VEVENT");
@@ -41,7 +42,7 @@ const EXDATE: u128 = key("EXDATE");
 const EXRULE: u128 = key("EXRULE");
 
 /// What a property of TEXT reads.
-const WORDS: Reads = Reads {
+pub(super) const WORDS: Reads = Reads {
     tzid: false,
     types: &["TEXT"],
 };
@@ -58,8 +59,10 @@ pub(super) fn read(input: &[u8]) -> (Result<Stream<'_>, Fault>, usize) {
         skipped: 0,
         object: None,
         draft: None,
+        definition: None,
         stream: Stream {
             methods: Vec::new(),
+            definitions: Vec::new(),
             rows: Vec::new(),
         },
         // Those compared with the mark.
@@ -78,6 +81,8 @@ struct Reader<'a> {
     object: Option<Object>,
     /// The open VEVENT, VTODO or VJOURNAL that is read.
     draft: Option<Draft<'a>>,
+    /// The open VTIMEZONE directly in the object, with all input from it on.
+    definition: Option<Definition<'a>>,
     stream: Stream<'a>,
     examined: usize,
 }
@@ -114,27 +119,46 @@ struct Draft<'a> {
 }
 
 /// A content line cut after its name.
-struct Cut<'l, 'a> {
-    head: Head<'a>,
-    name: Name,
+pub(super) struct Cut<'l, 'a> {
+    pub head: Head<'a>,
+    pub name: Name,
     /// The octet after the name.
     stop: Option<u8>,
     /// The line, if it is well formed.
-    text: Option<&'l str>,
+    pub text: Option<&'l str>,
     /// Behind that octet.
-    scan: Scanner<'l>,
+    pub scan: Scanner<'l>,
 }
 
-impl<'l> Cut<'l, '_> {
-    /// The value of a property that is read, once its parameters are.
-    fn value(&mut self, reads: &Reads) -> Result<&'l str, Error> {
-        let text = self.text.ok_or(CONTENT)?;
-        self.scan.parameters(self.stop, text, reads)?;
-        Ok(self.rest(text))
+impl<'l, 'a> Cut<'l, 'a> {
+    /// `valid` is the line if it is UTF-8.
+    pub(super) fn new(head: Head<'a>, line: &'l [u8], valid: Option<&'l str>) -> Self {
+        let mut scan = Scanner::new(line);
+        let (name, stop) = scan.name();
+        let formed = name.len > 0 && matches!(stop, Some(b';' | b':'));
+        Self {
+            head,
+            name,
+            stop,
+            text: valid.filter(|_| formed),
+            scan,
+        }
     }
-    fn rest(&self, text: &'l str) -> &'l str {
+    /// [`BEGIN`] or [`END`], if the line is one of the structure.
+    pub(super) fn structure(&self) -> Option<u128> {
+        let key = self.name.key;
+        (self.text.is_some() && matches!(key, BEGIN | END)).then_some(key)
+    }
+    /// The parameters and the value of a property that is read.
+    pub(super) fn parameters(&mut self, reads: &Reads) -> Result<(Parameters<'l>, &'l str), Error> {
+        let text = self.text.ok_or(CONTENT)?;
+        let found = self.scan.parameters(self.stop, text, reads)?;
         let from = text.len().saturating_sub(self.scan.rest().len());
-        text.get(from..).unwrap_or_default()
+        Ok((found, text.get(from..).unwrap_or_default()))
+    }
+    /// The value alone.
+    pub(super) fn value(&mut self, reads: &Reads) -> Result<&'l str, Error> {
+        self.parameters(reads).map(|(_, value)| value)
     }
 }
 
@@ -144,16 +168,7 @@ impl<'a> Reader<'a> {
             let line = lexer.line();
             self.count(line.len());
             let valid = core::str::from_utf8(line).ok();
-            let mut scan = Scanner::new(line);
-            let (name, stop) = scan.name();
-            let formed = name.len > 0 && matches!(stop, Some(b';' | b':'));
-            let mut cut = Cut {
-                head,
-                name,
-                stop,
-                text: valid.filter(|_| formed),
-                scan,
-            };
+            let mut cut = Cut::new(head, line, valid);
             let number = cut.head.number;
             let result = self.line(&mut cut, valid.is_some(), lexer.rest());
             self.count(cut.scan.examined());
@@ -179,13 +194,12 @@ impl<'a> Reader<'a> {
         if let Some(draft) = &mut self.draft {
             draft.component.text &= valid;
         }
-        let structure = cut.text.is_some() && matches!(cut.name.key, BEGIN | END);
-        if structure {
+        if let Some(key) = cut.structure() {
             if cut.stop != Some(b':') {
                 return Err((STRUCTURE, None));
             }
             let value = cut.scan.rest();
-            return match cut.name.key {
+            return match key {
                 BEGIN => self.begin(value, &cut.head).map_err(here),
                 _ => self.end(value, rest),
             };
@@ -276,6 +290,13 @@ impl<'a> Reader<'a> {
                 master: None,
             });
         } else {
+            if short.key == VTIMEZONE && self.skipped == 0 {
+                self.definition = Some(Definition {
+                    object: self.stream.methods.len(),
+                    line,
+                    octets: head.from,
+                });
+            }
             self.skipped = self.skipped.saturating_add(1);
         }
         self.open.push(Open { name, line });
@@ -292,6 +313,12 @@ impl<'a> Reader<'a> {
         }
         if self.skipped > 0 {
             self.skipped = self.skipped.saturating_sub(1);
+            if self.skipped == 0 {
+                if let Some(mut definition) = self.definition.take() {
+                    definition.octets = before(definition.octets, rest);
+                    self.stream.definitions.push(definition);
+                }
+            }
         } else if let Some(draft) = self.draft.take() {
             self.component(draft, rest)
                 .map_err(|(error, line)| (error, Some(line)))?;
@@ -318,8 +345,7 @@ impl<'a> Reader<'a> {
             ..
         } = draft;
         let line = component.line;
-        let len = component.octets.len().saturating_sub(rest.len());
-        component.octets = component.octets.get(..len).unwrap_or_default();
+        component.octets = before(component.octets, rest);
         // A line has one fault, so the two are never in the same line.
         let master = master.filter(|_| !component.overriding);
         let faults = component.fault.take().into_iter().chain(master);
@@ -357,6 +383,12 @@ impl<'a> Reader<'a> {
         });
         Ok(())
     }
+}
+
+/// The octets of a component, from all input after its beginning and after its end.
+fn before<'a>(from: &'a [u8], rest: &[u8]) -> &'a [u8] {
+    let len = from.len().saturating_sub(rest.len());
+    from.get(..len).unwrap_or_default()
 }
 
 fn here(error: Error) -> (Error, Option<usize>) {
@@ -521,21 +553,20 @@ impl Draft<'_> {
         if !allowed {
             return Err(Error::Invalid(Reason::Property));
         }
-        let text = cut.text.ok_or(CONTENT)?;
-        let found = cut.scan.parameters(cut.stop, text, &timed.reads)?;
+        let (found, value) = cut.parameters(&timed.reads)?;
         self.add(timed.name);
         // The parameters of a DURATION or an RRULE are left out.
         if timed.reads.tzid {
-            if let Some(value) = &found.value {
+            if let Some(kind) = &found.value {
                 self.add(";VALUE=".len());
-                self.add(value.len());
+                self.add(kind.len());
             }
             if let Some(tzid) = &found.tzid {
                 self.add(";TZID=\"\"".len());
                 self.add(tzid.len());
             }
         }
-        self.add(cut.rest(text).len());
+        self.add(value.len());
         self.add(":\n".len());
         Ok(())
     }

@@ -5,7 +5,7 @@
 //! reads each of its octets once and compares it with at most one other. A
 //! sorted map would compare a long common beginning again at every step, and a
 //! hash of a fixed function can be made to collide.
-use super::Row;
+use super::{lines::decoded, Row};
 use alloc::{string::String, vec::Vec};
 use core::mem;
 
@@ -85,17 +85,7 @@ impl Uids {
             examined: text.len(),
             ..Probe::default()
         };
-        let mut rest = text.chars().peekable();
-        while let Some(c) = rest.next() {
-            let decoded = match rest.peek() {
-                Some('n' | 'N') if c == '\\' => Some('\n'),
-                Some(&c2 @ ('\\' | ';' | ',')) if c == '\\' => Some(c2),
-                _ => None,
-            };
-            if decoded.is_some() {
-                rest.next();
-            }
-            let c = decoded.unwrap_or(c);
+        for c in decoded(text) {
             for &octet in c.encode_utf8(&mut [0; 4]).as_bytes() {
                 self.step(rows, &mut probe, octet);
             }
