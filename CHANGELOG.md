@@ -140,6 +140,13 @@ which a query returns `BudgetExceeded`.
   `spans`. A member that does not implement it has occurrences of length zero.
   The host API has them as `Handle::overlapping` and
   `Handle::resume_overlapping`, and as `spans` of a batch (#151).
+- `Series`, a plan of which some instances are replaced or cancelled. Each
+  override is the text of a component with a RECURRENCE-ID. A series has
+  `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and
+  `resume_overlapping`, can be a member of a `RecurrenceSet`, and lists the keys
+  that name no instance with `unmatched`. `Occurrence::key` gives the key of an
+  item. A RECURRENCE-ID with `RANGE=THISANDFUTURE` is
+  `Unsupported(Parameter)` (#152).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.

@@ -17,15 +17,25 @@ use core::ops::Range;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Occurrence {
+    key: Instant,
     start: Instant,
     /// Past the last supported instant only until a page is made.
     end: Instant,
 }
 
 impl Occurrence {
-    /// What names the occurrence in its plan. It equals the start.
+    pub(super) fn is_at(&self, start: i64) -> bool {
+        self.start.0 == start
+    }
+    /// Keep the later end.
+    pub(super) fn extend(&mut self, end: i64) {
+        self.end = self.end.max(Instant(end));
+    }
+    /// What names the occurrence in its plan. It equals the start, except for
+    /// an override of a [`Series`](super::Series), which it names by the
+    /// original start.
     pub fn key(&self) -> Instant {
-        self.start
+        self.key
     }
     pub fn start(&self) -> Instant {
         self.start
@@ -38,7 +48,7 @@ impl Occurrence {
 }
 
 /// A page of the occurrences that overlap a window, in the order of their
-/// starts. Ends can be out of order.
+/// starts and then of their keys. Ends can be out of order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Spans {
@@ -47,6 +57,16 @@ pub struct Spans {
 }
 
 impl Spans {
+    /// A page of the items found, whose last one is a lookahead if there are
+    /// more than the page can have.
+    pub(super) fn new(mut items: Vec<Occurrence>, limits: Limits) -> Self {
+        let mut more = None;
+        if items.len() > limits.items {
+            items.pop();
+            more = items.last().map(|item| (item.start, item.key()));
+        }
+        Self { items, more }
+    }
     pub fn items(&self) -> &[Occurrence] {
         &self.items
     }
@@ -85,7 +105,7 @@ impl View {
         start.ceil().min(start.floor.0 - reach + 1).max(self.from())
     }
     /// Whether an occurrence that starts before `stop` overlaps the window.
-    fn meets(&self, start: i64, end: i64) -> bool {
+    pub fn meets(&self, start: i64, end: i64) -> bool {
         end > self.window.start.floor.0 || start >= self.window.start.ceil()
     }
 }
@@ -110,15 +130,65 @@ impl Items {
     pub fn missing(&self) -> usize {
         self.want - self.found.len()
     }
+    pub fn last_mut(&mut self) -> Option<&mut Occurrence> {
+        self.found.last_mut()
+    }
+    pub fn into_vec(self) -> Vec<Occurrence> {
+        self.found
+    }
+    /// An occurrence whose key is its start.
     pub fn push(&mut self, start: i64, end: i64) -> Result<(), Error> {
+        self.push_as(start, start, end)
+    }
+    pub fn push_as(&mut self, key: i64, start: i64, end: i64) -> Result<(), Error> {
         if end >= END && self.missing() > 1 {
             return Err(Error::OutOfRange);
         }
         self.found.push(Occurrence {
+            key: Instant(key),
             start: Instant(start),
             end: Instant(end),
         });
         Ok(())
+    }
+}
+
+/// What a [`Search`] collects.
+pub(super) trait Collect {
+    /// How many more starts can be wanted. None ends the search.
+    fn missing(&self) -> usize;
+    /// Look at the next start of the search, for one unit if its end is
+    /// computed. False if it is no item.
+    fn take(
+        &mut self,
+        start: i64,
+        view: &View,
+        ends: Ends<'_>,
+        span: Span,
+        work: &mut usize,
+    ) -> Result<bool, Error>;
+}
+
+impl Collect for Items {
+    fn missing(&self) -> usize {
+        self.missing()
+    }
+    fn take(
+        &mut self,
+        start: i64,
+        view: &View,
+        ends: Ends<'_>,
+        span: Span,
+        work: &mut usize,
+    ) -> Result<bool, Error> {
+        *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+        effort::end();
+        let end = ends.end(start, span)?;
+        let meets = view.meets(start, end);
+        if meets {
+            self.push(start, end)?;
+        }
+        Ok(meets)
     }
 }
 
@@ -131,12 +201,12 @@ impl Items {
 /// the search does not go further than one for the same number of starts, and
 /// it finds the first fault in their order.
 #[derive(PartialEq)]
-pub(super) struct Search {
+pub(super) struct Search<I = Items> {
     view: View,
     span: Span,
     /// The least start of the search.
     pub least: i64,
-    pub items: Items,
+    pub items: I,
     /// The least starts that are not yet taken, as many as are missing.
     pending: BTreeSet<i64>,
     /// Greater ones, only if `pending` is full.
@@ -154,16 +224,22 @@ impl Search {
     pub fn new(view: View, want: usize, ends: Ends<'_>, span: Option<Span>) -> Self {
         let span = ends.span_or_default(span);
         let least = view.least(ends.reach(span));
+        Self::over(view, least, span, Items::new(want))
+    }
+}
+
+impl<I: Collect> Search<I> {
+    pub fn over(view: View, least: i64, span: Span, items: I) -> Self {
         Self {
             least,
             view,
             span,
-            items: Items::new(want),
+            unread: items.missing(),
+            items,
             pending: BTreeSet::new(),
             later: BTreeSet::new(),
             last: -1,
             fault: None,
-            unread: want,
             from: least,
         }
     }
@@ -197,7 +273,8 @@ impl Search {
     /// that instant to be searched.
     pub fn cutoff(&self) -> i64 {
         let last = match self.pending.last() {
-            Some(&t) if self.pending.len() == self.items.missing() => t,
+            // More than are missing, if a collection had items of its own.
+            Some(&t) if self.pending.len() >= self.items.missing() => t,
             _ => self.stop(),
         };
         let fault = self.fault.as_ref().map_or(last, |&(t, _)| t + 1);
@@ -217,15 +294,10 @@ impl Search {
             None => Ok(None),
         }
     }
-    /// Compute the end of the next start, for one unit. False if no further
-    /// item is wanted.
+    /// Look at the next start and compute its end, for one unit. False if no
+    /// further item is wanted.
     pub fn take(&mut self, start: i64, ends: Ends<'_>, work: &mut usize) -> Result<bool, Error> {
-        *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
-        effort::end();
-        let end = ends.end(start, self.span)?;
-        if self.view.meets(start, end) {
-            self.items.push(start, end)?;
-        } else {
+        if !self.items.take(start, &self.view, ends, self.span, work)? {
             self.unread += 1;
             self.skip();
         }
@@ -279,7 +351,24 @@ pub(super) fn page(
     last: Option<(Instant, Instant)>,
     limits: Limits,
 ) -> Result<Spans, Error> {
-    if last.is_some_and(|(start, key)| start != key || start.0 >= window.end.ceil()) {
+    if last.is_some_and(|(start, key)| start != key) {
+        return Err(Error::Invalid(Reason::Cursor));
+    }
+    check(&window, last, limits)?;
+    let items = match View::new(window, last.map(|(start, _)| start)) {
+        Some(view) => plan.search(view, limits.items + 1, limits.work)?.found,
+        None => Vec::new(),
+    };
+    Ok(Spans::new(items, limits))
+}
+
+/// The arguments of `overlapping` in the order that they are checked.
+pub(super) fn check(
+    window: &Range<QueryTime>,
+    last: Option<(Instant, Instant)>,
+    limits: Limits,
+) -> Result<(), Error> {
+    if last.is_some_and(|(start, _)| start.0 >= window.end.ceil()) {
         return Err(Error::Invalid(Reason::Cursor));
     }
     if window.start > window.end || limits.items == 0 {
@@ -288,16 +377,7 @@ pub(super) fn page(
     if limits.items > 65536 {
         return Err(Error::InputLimit);
     }
-    let mut items = match View::new(window, last.map(|(start, _)| start)) {
-        Some(view) => plan.search(view, limits.items + 1, limits.work)?.found,
-        None => Vec::new(),
-    };
-    let mut more = None;
-    if items.len() > limits.items {
-        items.pop();
-        more = items.last().map(|item| (item.start, item.key()));
-    }
-    Ok(Spans { items, more })
+    Ok(())
 }
 
 /// [`Occurrences::spans`](super::Occurrences::spans).
@@ -311,8 +391,11 @@ pub(super) fn first(
         return Ok(None);
     };
     let items = plan.search(view, 1, work)?.found;
-    let end = |t: Instant| (t.0 < END).then_some(t);
-    Ok(items.first().map(|item| (item.start, end(item.end))))
+    Ok(items.first().map(answer))
+}
+/// An item for a set, without an end that cannot be reported.
+pub(super) fn answer(item: &Occurrence) -> (Instant, Option<Instant>) {
+    (item.start, (item.end.0 < END).then_some(item.end))
 }
 
 #[cfg(test)]

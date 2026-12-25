@@ -3,7 +3,7 @@ use super::{
     elapsed::Steps,
     length::Ends,
     period::{Grid, Period, Product},
-    spans::{Items, Search},
+    spans::{Collect, Items, Search},
     zone::hits,
     Error, Instant, Policy, RRule, Reason, Schedule, Zone, PRE_TRANSITION,
 };
@@ -147,13 +147,13 @@ instants!(query_set::BTreeSet<i64>);
 /// ordered prefix, plus one instant to tell whether more follow. Its cap is
 /// at least two. The collector reaches the set only through these methods.
 #[derive(PartialEq)]
-pub(super) enum Retained<'a, S = BTreeSet<i64>> {
+pub(super) enum Retained<'a, S = BTreeSet<i64>, I = Items> {
     Point(Option<i64>),
     Page(S),
     /// All starts found, in a search for spans, which decides how many of them
     /// it needs. No cap applies. It is borrowed, so that nothing else pays to
     /// drop it.
-    Spans(&'a mut Search),
+    Spans(&'a mut Search<I>),
 }
 
 impl<S: Instants> Retained<'_, S> {
@@ -165,6 +165,8 @@ impl<S: Instants> Retained<'_, S> {
             Self::Page(S::default())
         }
     }
+}
+impl<S: Instants, I: Collect> Retained<'_, S, I> {
     /// Add `t`, then drop the greatest instant if more than `cap` remain.
     fn insert(&mut self, t: i64, cap: usize) {
         match self {
@@ -211,15 +213,6 @@ impl<S: Instants> Retained<'_, S> {
             _ => stop,
         }
     }
-    /// The last item of the page, once `cap` minus one instants are known.
-    /// The final instant of a full set is the lookahead.
-    pub(super) fn last_item(&self, cap: usize) -> Option<i64> {
-        match self {
-            Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
-            Self::Point(_) | Self::Spans(_) => None,
-        }
-        .copied()
-    }
     /// The answer to a point query. Only for a cap of one.
     fn point(self) -> Option<i64> {
         let Self::Point(t) = self else { unreachable!() };
@@ -238,6 +231,18 @@ impl<S: Instants> Retained<'_, S> {
             None
         };
         (set.ascending().map(Instant).collect(), more)
+    }
+}
+
+impl<S: Instants, I> Retained<'_, S, I> {
+    /// The last item of the page, once `cap` minus one instants are known.
+    /// The final instant of a full set is the lookahead.
+    pub(super) fn last_item(&self, cap: usize) -> Option<i64> {
+        match self {
+            Self::Page(set) => set.iter().nth_back((set.len() + 1).checked_sub(cap)?),
+            Self::Point(_) | Self::Spans(_) => None,
+        }
+        .copied()
     }
 }
 
@@ -335,52 +340,64 @@ impl<S: Instants> Plan<S> {
         self.successor(after.0 + 1, work)
     }
     pub(crate) fn successor(&self, lo: i64, work: usize) -> Result<Next, Error> {
-        if self.schedule.rule.is_none() && self.extra.is_empty() {
+        if self.known_empty() {
             return Ok(Next::KnownEmpty);
         }
         #[cfg(feature = "iana")]
-        if let (Some(zone), Some(rule), Some(seed)) =
-            (&self.zone, &self.schedule.rule, self.schedule.start)
-        {
-            if !Steps::apply(rule, self.policy)
-                && rule.until.is_none()
-                && rule.plain()
-                && self.extra.is_empty()
-                && self.removed.is_empty()
-            {
-                let grid = Grid::new(rule, seed);
-                let quota = rule.count.map(i64::from);
-                let shortcut = zone.neighborhood(lo).and_then(|n| match n {
-                    Neighborhood::Stable(offset) => match quota {
-                        None => grid.dense_next(seed, lo, offset).map(Reply::At),
-                        // No historical gap or fold can error or skip a slot.
-                        Some(n) if one_instant(self.policy) => grid
-                            .counted_next(seed, lo, offset, n)
-                            .map(|t| t.map_or(Reply::Exhausted, Reply::At)),
-                        _ => None,
-                    },
-                    Neighborhood::Change(shift) => {
-                        grid.lattice(seed)?.successor(lo, shift, self.policy, quota)
-                    }
-                });
-                if let Some(reply) = shortcut {
-                    // Computing one period and its label is one unit.
-                    if work == 0 {
-                        return Err(Error::BudgetExceeded);
-                    }
-                    effort::spend();
-                    return match reply {
-                        Reply::At(t) => Ok(Next::At(Instant(t))),
-                        Reply::Exhausted => Ok(Next::Exhausted),
-                        Reply::Fail(e) => Err(e),
-                    };
-                }
+        if let Some(reply) = self.shortcut(lo) {
+            // Computing one period and its label is one unit.
+            if work == 0 {
+                return Err(Error::BudgetExceeded);
             }
+            effort::spend();
+            return match reply {
+                Reply::At(t) => Ok(Next::At(Instant(t))),
+                Reply::Exhausted => Ok(Next::Exhausted),
+                Reply::Fail(e) => Err(e),
+            };
         }
         let items = self.collect(lo, END, 1, work)?;
         Ok(items
             .point()
             .map_or(Next::Exhausted, |t| Next::At(Instant(t))))
+    }
+    /// Whether there is neither a rule nor a date.
+    pub(super) fn known_empty(&self) -> bool {
+        self.schedule.rule.is_none() && self.extra.is_empty()
+    }
+    /// The first occurrence from `lo` on by one computation, where the zone has
+    /// at most one change near `lo` and the rule is plain and alone.
+    #[cfg(feature = "iana")]
+    #[inline(always)]
+    pub(super) fn shortcut(&self, lo: i64) -> Option<Reply> {
+        let (Some(zone), Some(rule), Some(seed)) =
+            (&self.zone, &self.schedule.rule, self.schedule.start)
+        else {
+            return None;
+        };
+        if Steps::apply(rule, self.policy)
+            || rule.until.is_some()
+            || !rule.plain()
+            || !self.extra.is_empty()
+            || !self.removed.is_empty()
+        {
+            return None;
+        }
+        let grid = Grid::new(rule, seed);
+        let quota = rule.count.map(i64::from);
+        zone.neighborhood(lo).and_then(|n| match n {
+            Neighborhood::Stable(offset) => match quota {
+                None => grid.dense_next(seed, lo, offset).map(Reply::At),
+                // No historical gap or fold can error or skip a slot.
+                Some(n) if one_instant(self.policy) => grid
+                    .counted_next(seed, lo, offset, n)
+                    .map(|t| t.map_or(Reply::Exhausted, Reply::At)),
+                _ => None,
+            },
+            Neighborhood::Change(shift) => {
+                grid.lattice(seed)?.successor(lo, shift, self.policy, quota)
+            }
+        })
     }
     pub(super) fn first_in_window(
         &self,
@@ -394,6 +411,15 @@ impl<S: Instants> Plan<S> {
     }
     pub fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         Ok(self.collect(t.0, t.0 + 1, 1, work)?.point().is_some())
+    }
+    /// The same out of a budget that further queries share.
+    pub(super) fn holds(&self, t: i64, work: &mut usize) -> Result<bool, Error> {
+        let mut out = Retained::new(1);
+        let mut budget = Budget(*work);
+        out.preload(&self.extra, t..t + 1, 1, &mut budget)?;
+        self.generate((0, 0), &mut (), t..t + 1, 1, &mut budget, &mut out)?;
+        *work = budget.0;
+        Ok(out.point().is_some())
     }
     pub fn between(&self, window: Range<Instant>, limits: Limits) -> Result<Page, Error> {
         self.page(window.start.0, window.end.0, limits)
@@ -444,14 +470,14 @@ impl<S: Instants> Plan<S> {
         Ok(out)
     }
     /// Add the instants of the rule to `out`.
-    fn generate(
+    fn generate<I: Collect>(
         &self,
         restart: (i64, i64),
         reached: &mut impl Reached,
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
     ) -> Result<(), Error> {
         let (Some(rule), Some(seed)) = (&self.schedule.rule, self.schedule.start) else {
             return Ok(());
@@ -486,20 +512,35 @@ impl<S: Instants> Plan<S> {
     }
     /// The occurrences that overlap the window of a search. The scan settles
     /// them as it goes, and here once it has found every start.
-    pub(super) fn overlaps(&self, mut search: Search, work: usize) -> Result<Items, Error> {
-        let window = search.least..search.stop();
-        let mut budget = Budget(work);
-        self.settle(i64::MIN, &mut budget, &mut search)?;
-        let mut out = Retained::Spans(&mut search);
-        self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
-        self.settle(window.end, &mut budget, &mut search)?;
+    pub(super) fn overlaps(&self, mut search: Search, mut work: usize) -> Result<Items, Error> {
+        self.gather(&mut search, &mut work)?;
         Ok(search.items)
+    }
+    /// The same for any collection. What it leaves of `work` is there after it.
+    pub(super) fn gather<I: Collect>(
+        &self,
+        search: &mut Search<I>,
+        work: &mut usize,
+    ) -> Result<(), Error> {
+        let window = search.least..search.stop();
+        let mut budget = Budget(*work);
+        self.settle(i64::MIN, &mut budget, search)?;
+        let mut out = Retained::Spans(&mut *search);
+        self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
+        self.settle(window.end, &mut budget, search)?;
+        *work = budget.0;
+        Ok(())
     }
     /// Take the starts of a search for spans up to its cutoff `known`. Read an
     /// explicit date for each item that is wanted and one more for each start
     /// that is not an item, as a query for as many starts does. Returns whether
     /// to continue.
-    fn settle(&self, known: i64, budget: &mut Budget, search: &mut Search) -> Result<bool, Error> {
+    fn settle<I: Collect>(
+        &self,
+        known: i64,
+        budget: &mut Budget,
+        search: &mut Search<I>,
+    ) -> Result<bool, Error> {
         while search.items.missing() > 0 {
             while let Some(from) = search.unread() {
                 let next = self.extra.range(from..search.stop()).next().copied();
@@ -530,14 +571,14 @@ impl<S: Instants> Plan<S> {
     /// The scan of a rule in elapsed time. It stays apart from [`Scan`]: a
     /// step is an instant, not a period of local labels, so there is no
     /// product, offset bound or restart, and the policy was applied to DTSTART.
-    fn step(
+    fn step<I: Collect>(
         &self,
         rule: &RRule,
         steps: &Steps<'_>,
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
     ) -> Result<(), Error> {
         let limit = quota(rule);
         let stop = hi.min(steps.stop);
@@ -596,10 +637,10 @@ pub(super) trait Reached {
     fn spacing(&self) -> Option<i64> {
         None
     }
-    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>);
+    fn reached<S: Instants, I>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S, I>);
 }
 impl Reached for () {
-    fn reached<S: Instants>(&mut self, _: i64, _: i64, _: i64, _: &Retained<S>) {}
+    fn reached<S: Instants, I>(&mut self, _: i64, _: i64, _: i64, _: &Retained<S, I>) {}
 }
 
 /// A scan position: the next period and the COUNT used before it.
@@ -740,11 +781,11 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     }
 
     /// Seek, then visit period after period until one ends the scan.
-    fn run(
+    fn run<I: Collect>(
         &self,
         restart: (i64, i64),
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
         reached: &mut impl Reached,
     ) -> Result<(), Error> {
         let mut at = self.start(restart);
@@ -883,7 +924,7 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// apart and no others are reported. `from` holds `wide` or is later,
     /// unless COUNT ends the skip, so their number is bounded.
     #[cfg(feature = "iana")]
-    fn approach(&self, from: Place, out: &Retained<S>, reached: &mut impl Reached) -> Place {
+    fn approach<I>(&self, from: Place, out: &Retained<S, I>, reached: &mut impl Reached) -> Place {
         if self.near.offsets(self.lo).is_none() {
             return from;
         }
@@ -934,11 +975,11 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// A period costs one unit, which includes its first candidate. Every
     /// further candidate costs one. A period or further candidate that ends
     /// the scan is free. One before DTSTART is not.
-    fn visit(
+    fn visit<I: Collect>(
         &self,
         at: &mut Place,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
         reached: &mut impl Reached,
     ) -> Result<bool, Error> {
         let Some(period) = self.grid.period(at.index) else {
@@ -973,13 +1014,13 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// result. A label before DTSTART is no occurrence and spends no COUNT.
     // Two callers otherwise keep it out of line, at 13% on a page of 16.
     #[inline(always)]
-    fn candidate(
+    fn candidate<I: Collect>(
         &self,
         label: i64,
         first: bool,
         used: &mut i64,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
     ) -> Result<bool, Error> {
         let Some(upper) = self.open(label, *used, budget, out)? else {
             return Ok(false);
@@ -995,12 +1036,12 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// The bound for the instants of `label` that matter, or `None` if neither
     /// it nor a later label can change the result.
     #[inline(always)]
-    fn open(
+    fn open<I: Collect>(
         &self,
         label: i64,
         used: i64,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        out: &mut Retained<S, I>,
     ) -> Result<Option<i64>, Error> {
         if let Retained::Spans(search) = out {
             return self.open_spans(label, used, budget, search);
@@ -1011,12 +1052,12 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// The same in a search for spans, which can need further starts once those
     /// before the cutoff are settled. So the whole window matters.
     #[inline(never)]
-    fn open_spans(
+    fn open_spans<I: Collect>(
         &self,
         label: i64,
         used: i64,
         budget: &mut Budget,
-        search: &mut Search,
+        search: &mut Search<I>,
     ) -> Result<Option<i64>, Error> {
         loop {
             let upper = self.stop.min(search.cutoff());
@@ -1054,7 +1095,12 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
     /// policy counts only if an instant from the window up to `upper` is at
     /// stake, or before the window in a counted rule. Returns whether the
     /// label spends one COUNT.
-    fn resolve(&self, label: i64, upper: i64, out: &mut Retained<S>) -> Result<bool, Error> {
+    fn resolve<I: Collect>(
+        &self,
+        label: i64,
+        upper: i64,
+        out: &mut Retained<S, I>,
+    ) -> Result<bool, Error> {
         let from = if self.rule.count.is_some() {
             i64::MIN
         } else {
@@ -1080,7 +1126,7 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         Ok(candidate.consumes)
     }
     /// Retain an instant of a label if it is in the window and not removed.
-    fn offer(&self, hit: Option<i64>, out: &mut Retained<S>) {
+    fn offer<I: Collect>(&self, hit: Option<i64>, out: &mut Retained<S, I>) {
         if let Some(t) = hit {
             if t >= self.lo && t < self.stop {
                 out.offer(t, &self.plan.removed, self.cap);

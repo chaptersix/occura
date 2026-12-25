@@ -779,12 +779,13 @@ const RULES: [&str; 6] = [
 /// key, with its end. Keys without an instance are among them.
 fn drawn(
     plan: &Plan,
+    within: &[Instant],
     starts: &[Instant],
     draw: &mut Draw,
 ) -> (Vec<String>, Vec<Item>, Vec<Instant>) {
     let (mut texts, mut items, mut keys) = (vec![], vec![], vec![]);
     for _ in 0..draw.pick(&[1, 3, 9, 40]) {
-        let near = draw.pick(starts);
+        let near = draw.pick(within);
         let key = plus(near, draw.pick(&[0, 0, 0, 0, 1, -600]));
         if keys.contains(&key) {
             continue;
@@ -799,7 +800,7 @@ fn drawn(
             }
             1 => (),
             // Another item can start there.
-            2 => start = draw.pick(starts),
+            2 => start = draw.pick(within),
             _ => start = plus(key, draw.below(8 * 86_400) as i64 - 4 * 86_400),
         }
         if start != key {
@@ -849,7 +850,7 @@ fn queries_equal_the_definition() {
             .copied()
             .filter(|t| *t < at("0325T0000"))
             .collect();
-        let (texts, items, keys) = drawn(&plan, &within, &mut draw);
+        let (texts, items, keys) = drawn(&plan, &within, &starts, &mut draw);
         let case = format!("{round}: {text} {policy:?} {texts:?}");
         let builder = texts
             .iter()
@@ -929,6 +930,31 @@ fn queries_equal_the_definition() {
     assert!(shared > 20, "{shared}");
 }
 
+/// "Several items at one start": the key of a cursor can be any instant, also in
+/// a series without overrides, whose plan refuses it. An earlier key leaves the
+/// instance at the start, and a later one does not.
+#[test]
+fn a_cursor_need_not_be_an_item() {
+    let plan = plan_by("DTSTART:20240102T090000Z\nRRULE:FREQ=DAILY;COUNT=3", SKIP);
+    let window = at("0101T0000")..at("0201T0000");
+    let second = at("0103T0900");
+    let series = Series::builder(plan.clone()).build().unwrap();
+    let starts = |last| {
+        let page = series.resume_overlapping(window.clone(), last, limits(9));
+        read(&page.unwrap())
+            .0
+            .into_iter()
+            .map(|item| item.1)
+            .collect::<Vec<_>>()
+    };
+    let third = at("0104T0900");
+    assert_eq!(starts((second, plus(second, -1))), [second, third]);
+    assert_eq!(starts((second, second)), [third]);
+    assert_eq!(starts((second, plus(second, 1))), [third]);
+    let refused = plan.resume_overlapping(window, (second, plus(second, 1)), limits(9));
+    assert_eq!(refused, Err(Error::Invalid(Reason::Cursor)));
+}
+
 /// "Errors on a series" without ranges: a query fails exactly when `between` on
 /// the plan fails from its lower bound up to the first instance, that no key
 /// removes, at or after the last item that the page needs.
@@ -955,7 +981,7 @@ fn queries_fail_as_the_plan_does() {
             .copied()
             .filter(|t| *t < at("0325T0000"))
             .collect();
-        let (texts, items, keys) = drawn(&quiet, &within, &mut draw);
+        let (texts, items, keys) = drawn(&quiet, &within, &starts, &mut draw);
         let case = format!("{round}: {text} {texts:?}");
         let builder = texts
             .iter()
@@ -977,8 +1003,9 @@ fn queries_fail_as_the_plan_does() {
                 .copied()
                 .filter(|&(_, s, e)| s < window.end && (e > a || s >= a))
                 .collect();
-            // Every instance has length zero, so the lower bound is a.
-            let stop = expected.get(size).map_or(window.end, |item| item.1);
+            // Every instance has length zero, so the lower bound is a. An item in
+            // progress starts before it, and no instance there meets the window.
+            let stop = expected.get(size).map_or(window.end, |item| item.1.max(a));
             let first = own.iter().copied().find(|&t| t >= stop);
             let s = first.filter(|&t| t < window.end).unwrap_or(window.end);
             if s == a {

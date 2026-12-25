@@ -205,25 +205,14 @@ impl End {
             Self::At(end) => end,
         };
         if ends.date {
-            return Ok(Span {
-                days: (end - start) / DAY,
-                seconds: 0,
-            });
+            return Ok(Span::between(start, end, true));
         }
-        // Only an error policy rejects a label. One that is skipped or has two
-        // instants still has the one of `resolve`, whose range is checked.
-        if let Some(zone) = ends.zone {
-            apply(ends.policy, zone.mapping(end)?)?;
-        }
-        let end = supported(ends.resolve(end)?)?;
+        let end = ends.written(end)?;
         let start = supported(ends.resolve(start)?)?;
-        if end <= start {
+        if end <= start.0 {
             return Err(Error::Invalid(Reason::EndNotLater));
         }
-        Ok(Span {
-            days: 0,
-            seconds: end.0 - start.0,
-        })
+        Ok(Span::between(start.0, end, false))
     }
 }
 
@@ -235,6 +224,21 @@ pub(super) struct Span {
 }
 
 impl Span {
+    /// The distance of two dates or instants, of which `end` is not the earlier.
+    pub(super) fn between(start: i64, end: i64, date: bool) -> Self {
+        let elapsed = end - start;
+        if date {
+            Self {
+                days: elapsed / DAY,
+                seconds: 0,
+            }
+        } else {
+            Self {
+                days: 0,
+                seconds: elapsed,
+            }
+        }
+    }
     pub(super) fn length(self) -> Length {
         // Neither part is negative.
         Length::nominal(self.days as u64, self.seconds as u64)
@@ -355,8 +359,26 @@ impl Ends<'_> {
         } else {
             self.reading(start)?
         };
+        self.end_of_label(start, label, span)
+    }
+    /// The end of an occurrence that `label` gives.
+    fn end_of_label(self, start: i64, label: i64, span: Span) -> Result<i64, Error> {
         let moved = self.resolve(label + span.days * DAY)?;
         Ok(start.max(moved) + span.seconds)
+    }
+    /// The same for a date that an override writes. The policy of a rule can skip
+    /// the midnight of that date, and [`Self::midnight`] finds no date by such a one.
+    pub(super) fn end_of_date(self, start: i64, date: i64, span: Span) -> Result<i64, Error> {
+        self.end_of_label(start, self.midnight(start).max(date), span)
+    }
+    /// The instant of a label that is written as one date. Only an error policy
+    /// rejects it. One that is skipped or has two instants still has the one of
+    /// `resolve`, whose range is checked.
+    pub(super) fn written(self, label: i64) -> Result<i64, Error> {
+        if let Some(zone) = self.zone {
+            apply(self.policy, zone.mapping(label)?)?;
+        }
+        supported(self.resolve(label)?).map(|t| t.0)
     }
     /// The latest midnight that resolves to `start`, which is an occurrence of
     /// a DATE schedule.
@@ -365,6 +387,7 @@ impl Ends<'_> {
     /// `start`. At most two midnights are that near, and one of them resolves
     /// to `start`. A label that the policy rejects does not, and the midnight
     /// after year 9999 is of no date.
+    #[inline(always)]
     fn midnight(self, start: i64) -> i64 {
         let later = (start + DAY - 1) / DAY * DAY;
         let found = later < END

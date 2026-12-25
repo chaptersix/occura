@@ -405,8 +405,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test durations --test se
 
 ### Series
 
-The engine does not have [overrides](rfc5545.md#overrides) or
-[the queries on a series](engine.md#a-series-and-its-overrides) yet.
+`Series` has [overrides](rfc5545.md#overrides) and
+[the queries on a series](engine.md#a-series-and-its-overrides) without ranges.
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -434,6 +434,25 @@ fails the pinned list until a reader is in front of the model.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
+```
+
+[series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
+engine. 236 of the 342 pass. The other 106 have a key with `RANGE=THISANDFUTURE`. They
+are listed by name as waiting, and a test compares that list with the keys of the cases. The
+engine and the model are not compared with each other yet.
+
+The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
+[series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
+profile, the order of the faults of building, and two properties. One compares every query
+on random overrides with the items computed one by one. The other checks that a query under an
+error policy fails exactly where `between` on the plan does. The second measures effort: a series
+without overrides spends what its plan spends, and a query on one with 65,536 overrides
+examines those in reach and no more than 34 others.
+
+```sh
+cargo test --locked --test series
+cargo test --locked --lib --features iana series
+cargo test --locked --manifest-path design/Cargo.toml --test series_evaluator
 ```
 
 `mise run fresh-properties` also runs the properties of `series` [from a new

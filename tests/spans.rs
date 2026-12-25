@@ -385,14 +385,16 @@ fn arguments_are_checked_in_order() {
     let cursor = Err(Error::Invalid(Reason::Cursor));
     let range = Err(Error::Invalid(Reason::RangeOrPageSize));
     let free = |items| Limits { items, work: 0 };
-    for plan in at_nine(Some(Length::exact(60))) {
+    for (i, plan) in at_nine(Some(Length::exact(60))).into_iter().enumerate() {
         let rest = |window: Range<Instant>, last, items| {
             plan.rest(times(&window), last, free(items)).map(read)
         };
+        // The second is a series, whose cursor can have a key of its own.
+        let differs = if i == 1 { &range } else { &cursor };
         // At b, after b, and two values that differ.
         assert_eq!(rest(a..b, (b, b), 0), cursor);
         assert_eq!(rest(b..a, (b, b), 1), cursor);
-        assert_eq!(rest(a..b, (a, plus(a, 1)), 0), cursor);
+        assert_eq!(&rest(a..b, (a, plus(a, 1)), 0), differs);
         assert_eq!(rest(b..a, (plus(a, 1), a), 65_537), cursor);
         // A good cursor and a bad window or page.
         let before = plus(a, -1);

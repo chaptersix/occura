@@ -72,6 +72,7 @@ impl<'a> Steps<'a> {
     /// Whether the local reading at `t` passes every BY part. BYSETPOS has
     /// one candidate per step, and DTSTART validation requires it to select
     /// that candidate.
+    #[inline(always)]
     pub fn admits(&self, rule: &RRule, t: i64) -> Result<bool, Error> {
         let local = self.zone.reading(t)?;
         if !(0..END).contains(&local) {

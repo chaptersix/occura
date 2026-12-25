@@ -16,6 +16,7 @@ and why.
  calendar       proleptic Gregorian second axis, years 0001–9999
  business       [not yet: adjustments, holiday calendars]
  zone           Zone + Policy → instants   (one implementation)
+ series         Series: a plan with overrides
  sets           RDATE/EXDATE in a fragment; RecurrenceSet across formats
  query          next / matches / between / resume under a work budget
 ```
@@ -83,6 +84,13 @@ also answer [`previous`](cron.md#previous-occurrence), which `Occurrences`
 does not require. A work budget
 bounds every query, and exceeding it is an error rather than a truncated
 answer.
+
+**Series.** A `Series` is one compiled plan of a fragment with overrides, each of
+which replaces or removes the instance that its key names. The overrides are
+resolved once, in the zone and policy of the plan, and kept sorted by key and by
+start. A query searches the plan as before, leaves out the instances that have an
+override and merges the overrides in reach. [The
+contract](engine.md#a-series-and-its-overrides) has the bounds.
 
 **Sets.** Within a fragment, RFC 5545 unions RDATE and subtracts EXDATE by
 instant. `RecurrenceSet` applies the same rule across formats. Its members
