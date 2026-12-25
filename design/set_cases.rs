@@ -247,11 +247,12 @@ pub const FULL_CHARGE: &str =
 pub const INNER_END: &str = "If the end of an occurrence cannot be reported, a set that is a member still finds its start. Only the set that reports the item fails with `OutOfRange`.";
 pub const SPEC: &str = "An error wins among the first and an answer among the second.";
 pub const SPEC_LABEL: &str =
-    "a calendar fails only for a label that counts by the starts of the whole spec";
+    "an included calendar fails only for a label that counts by the starts of the whole spec";
+pub const SPEC_EXCLUSION: &str = "An exclusion calendar is asked alone, so it fails at a start of the spec that is the first projection of its rejected label.";
 
-/// The sentences of `docs/engine.md` and, for the last two, of `docs/temporal.md`. Line
+/// The sentences of `docs/engine.md` and, for the last three, of `docs/temporal.md`. Line
 /// breaks do not count.
-pub const RULES: [&str; 27] = [
+pub const RULES: [&str; 28] = [
     INCLUDED,
     EXCLUDED,
     NONE_HAS_IT,
@@ -279,6 +280,7 @@ pub const RULES: [&str; 27] = [
     INNER_END,
     SPEC,
     SPEC_LABEL,
+    SPEC_EXCLUSION,
 ];
 
 // ---------------------------------------------------------------- members
@@ -840,6 +842,12 @@ pub const TEMPORAL: &[Case] = cases![
     "spec-label-at-the-start-of-another-calendar", SPEC_LABEL,
         [with(Spec(NY, Policy::Strict, &[(1, 15), (2, 15)], &[]))], Matches("20240310T061500Z")
         => Is(true), "01:15 EST is 06:15Z, a start of the spec and thus the cutoff. The missing 02:15 projects first to 06:15Z, which is not before it.";
+    "spec-exclusion-label-at-a-start-of-the-spec", SPEC_EXCLUSION,
+        [with(Spec(NY, Policy::Strict, &[(1, 15)], &[(2, 15), (4, 0)]))], Matches("20240310T061500Z")
+        => Fails(MissingTime), "01:15 EST is 06:15Z. The missing 02:15 projects first to 06:15Z, and nothing of its calendar starts there. The other exclusion has 04:00 EDT, 08:00Z, so none has the start and one fails.";
+    "spec-exclusion-label-beside-an-excluded-start", SPEC,
+        [with(Spec(NY, Policy::Strict, &[(1, 15)], &[(2, 15), (1, 15)]))], Matches("20240310T061500Z")
+        => Is(false), "The exclusion 02:15 fails at 06:15Z and the exclusion 01:15 has it.";
     "spec-exclusion-beside-a-failure", SPEC,
         [with(Spec(NY, Policy::Strict, &[(3, 0)], &[(2, 30), (3, 0)]))], Matches("20240310T070000Z")
         => Is(false), "One exclusion calendar has 07:00Z, which settles it. The other fails there.";
