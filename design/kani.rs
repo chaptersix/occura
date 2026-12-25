@@ -3,9 +3,14 @@
 //! `mise run kani` installs the tools and runs all of it. Each `#[kani::proof]`
 //! needs an ignored test here that names it. design/formats.rs checks that.
 //! unproved.rs lists the harnesses that may end without a verdict.
+/// The set with which some harnesses run the evaluator, for a native test.
+#[path = "../src/recurrence/query_set.rs"]
+#[allow(clippy::should_implement_trait)]
+mod query_set;
 mod unproved;
 
 use std::{
+    collections::BTreeSet,
     path::Path,
     process::{Command, Output},
     time::Instant,
@@ -738,6 +743,74 @@ fn limit(log: &str) -> Option<(Cause, &str)> {
         &["out of memory", "solver ran out", "bad_alloc"],
     )
     .or_else(|| find(Cause::Time, &["cbmc timed out"]))
+}
+
+/// With room for a further value in the set, the compiler can store the variant
+/// of an enum around it there, as it did for `Retained`. Once that had a third
+/// variant, the page harnesses ran out of memory.
+#[test]
+fn the_set_model_lends_no_value_to_an_enum() {
+    type Model = query_set::BTreeSet<i64>;
+    assert!(size_of::<Option<Model>>() > size_of::<Model>());
+}
+
+/// Every sequence of five changes to at most two of the values 0 to 3.
+#[test]
+fn the_set_model_behaves_as_the_real_set() {
+    type Model = query_set::BTreeSet<i64>;
+    let same = |model: &Model, real: &BTreeSet<i64>| {
+        assert!(model.iter().eq(real));
+        assert!(model.iter().rev().eq(real.iter().rev()));
+        assert!(model.clone().into_iter().eq(real.clone()));
+        assert_eq!(model.first(), real.first());
+        assert_eq!(model.last(), real.last());
+        assert_eq!(model.len(), real.len());
+        assert_eq!(model.is_empty(), real.is_empty());
+        for t in 0..4 {
+            assert_eq!(model.contains(&t), real.contains(&t));
+            for end in t..=4 {
+                assert!(model.range(t..end).eq(real.range(t..end)));
+            }
+        }
+    };
+    let mut states = vec![(Model::new(), BTreeSet::new())];
+    let mut full = 0;
+    for _ in 0..5 {
+        let mut next = Vec::new();
+        for (model, real) in &states {
+            for change in 0..4 + 1 + 16 {
+                let (mut model, mut real) = (model.clone(), real.clone());
+                match change {
+                    t @ 0..4 => {
+                        if real.len() == 2 && !real.contains(&t) {
+                            full += 1;
+                            let insert = std::panic::AssertUnwindSafe(|| model.insert(t));
+                            assert!(std::panic::catch_unwind(insert).is_err());
+                            continue;
+                        }
+                        model.insert(t);
+                        real.insert(t);
+                    }
+                    4 => assert_eq!(model.pop_last(), real.pop_last()),
+                    mask => {
+                        model.retain(|t| (mask - 5) >> t & 1 == 1);
+                        real.retain(|t| (mask - 5) >> t & 1 == 1);
+                    }
+                }
+                same(&model, &real);
+                // What an entry held before it was removed does not matter.
+                for (other, set) in &states {
+                    assert_eq!(model == *other, real == *set);
+                }
+                next.push((model, real));
+            }
+        }
+        // One state for each set and each value of the unused entries.
+        next.sort_by_key(|(model, _)| format!("{model:?}"));
+        next.dedup_by_key(|(model, _)| format!("{model:?}"));
+        states = next;
+    }
+    assert!(full > 0);
 }
 
 #[test]
