@@ -1312,7 +1312,16 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
     for (when, _) in &fragment.additions {
         starts.push(clock.resolve(when)?);
     }
-    clock.resolve(&fragment.start)?;
+    // "UNTIL is compared with the first instant that the policy selects for the start
+    // [...] Where the policy selects none, there is no comparison."
+    let selected = clock.resolve(&fragment.start)?;
+    if let (Basis::Zoned(_), Some((_, Bound::Until(until)))) =
+        (&fragment.start.basis, &fragment.rule)
+    {
+        if selected.iter().min().is_some_and(|first| until < first) {
+            return Err(Invalid(Some("UntilBeforeStart")));
+        }
+    }
     let length = match &fragment.end {
         None if date => Length::new(1, 0),
         None => Length::default(),
