@@ -640,37 +640,41 @@ impl Labels<'_> {
         show(start, labels.end, (offset, offset));
         Some(hull)
     }
-    /// No label in `[from, result)` is needed by `window`. The result is
-    /// `i64::MAX` if no label from `from` on is.
-    fn skip_forward(&self, from: i64, window: &Range<i64>) -> i64 {
-        let last = window.end + DAY;
-        if from >= last {
-            return i64::MAX;
+    /// Pass over labels that `window` does not need, from `label` up. The result is
+    /// the least one that it needs, `i64::MAX` if there is none, or a label before
+    /// which there is none. Backward it is one more than the greatest one below
+    /// `label`, 0, or a label from which on there is none.
+    fn skip(&self, label: i64, window: &Range<i64>, back: bool) -> i64 {
+        // A label is less than a day from its projections.
+        let (all, some) = if back {
+            (window.start - DAY..label, label - 4 * DAY..label)
+        } else {
+            (label..window.end + DAY, label..label + 4 * DAY)
+        };
+        let labels = all.start.max(some.start)..all.end.min(some.end);
+        let (none, stop) = if back {
+            (0, labels.start)
+        } else {
+            (i64::MAX, labels.end)
+        };
+        if labels.is_empty() {
+            return none;
         }
-        let stop = last.min(from + 4 * DAY);
         // Nearer to the ends of the era an instant can be outside it.
-        let near = ERA.contains(&from).then(|| self.needed(from..stop, window));
-        match near.flatten() {
-            None => from,
-            Some((i64::MAX, _)) if stop < last => stop,
-            Some((least, _)) => least,
+        if !ERA.contains(&label) {
+            return label;
         }
-    }
-    /// No label in `[result, below)` is needed by `window`. The result is 0 if
-    /// no label below `below` is.
-    fn skip_back(&self, below: i64, window: &Range<i64>) -> i64 {
-        let first = window.start - DAY;
-        if below <= first {
-            return 0;
-        }
-        let stop = first.max(below - 4 * DAY);
-        let near = ERA
-            .contains(&below)
-            .then(|| self.needed(stop..below, window));
-        match near.flatten() {
-            None => below,
-            Some((_, 0)) if stop > first => stop,
-            Some((_, end)) => end,
+        let whole = labels == all;
+        match self.needed(labels, window) {
+            None => label,
+            Some((least, end)) => {
+                let found = if back { end } else { least };
+                if found == none && !whole {
+                    stop
+                } else {
+                    found
+                }
+            }
         }
     }
 
@@ -742,7 +746,7 @@ impl Labels<'_> {
             }
             below = label;
             if best == last {
-                below = self.skip_back(below, &window);
+                below = self.skip(below, &window, true);
             }
         }
         Ok((best >= 0).then_some(Instant(best)))
@@ -838,11 +842,11 @@ impl Labels<'_> {
             // this window go to the next one that can, not through up to two
             // days of others.
             if !useful && (idle.0 != upper || from >= idle.1) {
-                idle = (upper, self.skip_forward(from, &(lo..upper)));
+                idle = (upper, self.skip(from, &(lo..upper), false));
                 from = if out.ends_at(upper, hi) {
                     idle.1
                 } else {
-                    self.skip_forward(from, &needed)
+                    self.skip(from, &needed, false)
                 };
             }
         }

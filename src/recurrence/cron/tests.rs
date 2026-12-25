@@ -2522,7 +2522,7 @@ fn every_second_of_a_later_year_is_cheap() {
     }
 }
 
-/// What `Labels::skip_forward` and `Labels::skip_back` promise, against every
+/// What `Labels::skip` promises, against every
 /// label in turn. The offsets are a few minutes, so that all of them can be
 /// tried, and the changes are as close as a table allows.
 #[test]
@@ -2560,11 +2560,11 @@ fn skipped_labels_are_not_needed() {
             let from = start + random(&mut state) % (end - start);
             let case = format!("{policy:?} {initial} {changes:?} {window:?} {from}");
             let next = (from..end).find(|&label| needed(label));
-            let found = labels.skip_forward(from, &window);
+            let found = labels.skip(from, &window, false);
             assert_eq!(found, next.unwrap_or(i64::MAX), "{case}");
             jumps += usize::from(found > from);
             let last = (start..from).rev().find(|&label| needed(label));
-            let found = labels.skip_back(from, &window);
+            let found = labels.skip(from, &window, true);
             assert_eq!(found, last.map_or(0, |label| label + 1), "{case}");
         }
     }
@@ -2612,14 +2612,14 @@ fn skipped_labels_are_not_needed_in_iana_zones() {
                 }
             };
             let case = format!("{name} {policy:?} {window:?} {from}");
-            let found = labels.skip_forward(from, &window);
+            let found = labels.skip(from, &window, false);
             let end = found.min(window.end + DAY);
             assert!(found == i64::MAX || needed(found), "{case}: {found}");
             jumps += usize::from(found > from);
             for label in (from..end).step_by(997).chain(from.max(end - 3)..end) {
                 assert!(!needed(label), "{case}: {label}");
             }
-            let found = labels.skip_back(from, &window);
+            let found = labels.skip(from, &window, true);
             let end = found.max(window.start - DAY);
             assert!(found == 0 || needed(found - 1), "{case}: {found}");
             for label in (end..from).step_by(997).chain(end..from.min(end + 3)) {
