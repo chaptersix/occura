@@ -16,7 +16,7 @@ pub mod problem;
 #[cfg(test)]
 mod tests;
 
-use module::{Columns, Cursors, Found, Module, Span};
+use module::{Columns, Cursors, Found, Module, Occurrences, Span};
 use std::cell::RefCell;
 
 thread_local! {
@@ -72,6 +72,7 @@ exports! { m:
         start: usize, start_len: usize,
         zone: usize, zone_len: usize,
         policy: usize, policy_len: usize,
+        length: usize, length_len: usize,
         out: usize,
     ) -> u32 {
         m.open(
@@ -80,6 +81,7 @@ exports! { m:
             (start, start_len),
             (zone, zone_len),
             (policy, policy_len),
+            (length, length_len),
             out,
         )
     }
@@ -120,6 +122,31 @@ exports! { m:
         m.resume(handle, start..end, last, max_items, effort, items, room, out)
     }
 
+    /// [`Module::end_of`].
+    fn occura_end_of(handle: u64, start: i64, effort: u32, out: usize) -> u32 {
+        m.end_of(handle, start, effort, out)
+    }
+
+    /// [`Module::overlapping`].
+    fn occura_overlapping(
+        handle: u64, start: i64, end: i64, max_items: u32, effort: u32,
+        keys: usize, starts: usize, ends: usize, cursor: usize, room: u32, out: usize,
+    ) -> u32 {
+        let to = Occurrences { key: keys, start: starts, end: ends, room };
+        m.overlapping(handle, start..end, None, max_items, effort, to, cursor, out)
+    }
+
+    /// [`Module::overlapping`], after a cursor.
+    fn occura_resume_overlapping(
+        handle: u64, start: i64, end: i64, last_start: i64, last_key: i64,
+        max_items: u32, effort: u32,
+        keys: usize, starts: usize, ends: usize, cursor: usize, room: u32, out: usize,
+    ) -> u32 {
+        let to = Occurrences { key: keys, start: starts, end: ends, room };
+        let last = Some((last_start, last_key));
+        m.overlapping(handle, start..end, last, max_items, effort, to, cursor, out)
+    }
+
     /// [`Module::batch_open`].
     fn occura_batch_open(cells: usize, rows: u32, keep: u32, out: usize) -> u32 {
         m.batch_open(cells, rows, keep != 0, out)
@@ -146,7 +173,7 @@ exports! { m:
         )
     }
 
-    /// [`Module::batch_due`].
+    /// [`Module::batch_pages`] for pairs.
     fn occura_batch_due(
         handle: u64, start: u32, end: u32, from: i64, to: i64, max_items: u32,
         row_effort: u32, call_effort: u64,
@@ -154,13 +181,34 @@ exports! { m:
         pair_row: usize, pair_unix: usize, room: u32,
         out: usize,
     ) -> u32 {
-        m.batch_due(
+        m.batch_pages(
             handle,
             Span { start, end, row_effort, call_effort },
             from..to,
             max_items,
             Columns { status, reason, last: more },
             Found { row: pair_row, unix: pair_unix, room },
+            None,
+            out,
+        )
+    }
+
+    /// [`Module::batch_pages`] for entries.
+    fn occura_batch_spans(
+        handle: u64, start: u32, end: u32, from: i64, to: i64, max_items: u32,
+        row_effort: u32, call_effort: u64,
+        status: usize, reason: usize, more: usize,
+        entry_row: usize, entry_key: usize, entry_start: usize, entry_end: usize, room: u32,
+        out: usize,
+    ) -> u32 {
+        m.batch_pages(
+            handle,
+            Span { start, end, row_effort, call_effort },
+            from..to,
+            max_items,
+            Columns { status, reason, last: more },
+            Found { row: entry_row, unix: entry_key, room },
+            Some((entry_start, entry_end)),
             out,
         )
     }

@@ -251,12 +251,12 @@ because the model has only one.
 
 A query in one class, the set member order, is counted under its name and never as
 agreement. One member fails and another member of the same kind has the start.
-[The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and the
-evaluator's depends on the order of the members
-([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
+[The contract](engine.md#when-a-member-of-a-set-fails) now settles the outcome, but the
+evaluator's still depends on the order of the members and the model does not know the
+rule ([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
 the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
-answers `Answer::Open` for `matches` whenever a member fails. Where the text settles the
-outcome, `outcomes` derives it from the model's answer for each member, and the
+answers `Answer::Open` for `matches` whenever a member fails. Where the outcome was
+settled before that rule, `outcomes` derives it from the model's answer for each member, and the
 comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
@@ -291,6 +291,26 @@ PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
 and the default policy of Vixie cron, whose starts are given.
+
+#### Sets with a member that fails
+
+[set_cases.rs](../design/set_cases.rs) is a table of hand-derived cases for
+[the rules for a member that fails](engine.md#when-a-member-of-a-set-fails) and for
+[those of a Temporal plan](temporal.md#queries-and-work). Each case quotes the sentence
+that it rests on, and its answer holds for every order of the members, also inside a
+set in a set. `orders` lists them, and whoever runs a case runs them all. A member is a
+fragment, a set, a series, a Temporal plan or a type of the caller with given starts
+and faults, which can also need a given budget.
+
+No model and no evaluator runs the table yet.
+[set_table.rs](../design/set_table.rs) checks its form: the documents have each quoted
+sentence, each sentence has a case, instants and answers are well formed, and a case has at
+least two orders. `WAITING` there names each file that is to run the cases and the part of
+issue 156 that adds it. An entry fails once its file uses the table.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test set_table
+```
 
 ### Series
 
@@ -483,10 +503,9 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
-[The Python package](../bindings/python/README.md) runs `spans` and passes
-`length` in `cases` and `batches`. Its runner fails on a list that it does not
-know. The WebAssembly binding has no calls for `spans` yet and has a skipped
-test that says so (package D10 of [the plan](../design/calendar.md)).
+[The Python package](../bindings/python/README.md) and the
+[WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
+`batches`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -545,7 +564,11 @@ tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
 crate.
 
 `mise run wasm` runs the file through the
-[TypeScript wrapper](wasm.md) in Node.
+[TypeScript wrapper](wasm.md) in Node. Its
+[tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
+streamed, with `overlapping` of each row, and check what only this binding can
+get wrong: the buffers of the new exports, the room for entries and numbers
+that WebAssembly would wrap.
 
 ## Fuzzing
 

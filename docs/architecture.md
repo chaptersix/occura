@@ -90,11 +90,16 @@ are any compiled plans that implement `Occurrences`, each already resolved
 in its own zone and policy. The set owns them. Combining instants rather than labels is what
 makes this sound: two members may use different zones or policies, and
 only their UTC instants are comparable. The successor of a set is the
-least included instant above the cursor that no exclusion matches. Each
-member query receives the set's remaining budget, and the set charges one
-unit per member query. For a flat set, a budget of w allows up to w member
-queries and at most w(w−1)/2 units inside members. Nested sets apply the
-same rule at each level. The [two promises about
+least included instant above the cursor that no exclusion matches. The set
+charges one unit per member query. For a flat set, a budget of w allows up to w
+member queries and at most w(w−1)/2 units inside members. The members that are
+asked in one step are charged together and then
+[have the same budget](engine.md#the-budget-of-a-step), so that neither the answer nor
+the fault depends on [the order of the
+members](engine.md#when-a-member-of-a-set-fails). That is decided and not yet
+implemented: a member query still has what is left after the ones before it. The
+bound holds for both, since n members with w − n units each have no more than
+members with w − 1, w − 2 and so on. Nested sets apply the same rule at each level. The [two promises about
 work](engine.md#what-work-promises) thus hold for each member query, while the
 total for a set can exceed w. Bounded queries ask each member for its first instant
 in the remaining half-open window, including during exclusion retries.

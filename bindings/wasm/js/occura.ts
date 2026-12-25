@@ -49,12 +49,29 @@ export interface OpenOptions {
   start?: string | null | undefined;
   zone?: string | null | undefined;
   policy?: string | null | undefined;
+  /** The value of a DURATION, such as `P1DT2H`, for every occurrence. */
+  length?: string | null | undefined;
 }
 
 export interface Page {
   items: BigInt64Array;
   /** The cursor for `resume` if there are more. */
   more: bigint | null;
+}
+
+/** Occurrences with their ends, in columns of one length. */
+export interface Occurrences {
+  /** What names each occurrence in its schedule. It equals the start. */
+  key: BigInt64Array;
+  start: BigInt64Array;
+  /** Exclusive, and equal to the start for a length of zero. */
+  end: BigInt64Array;
+}
+
+/** A page of the occurrences that overlap a window, in the order of their starts. */
+export interface OverlapPage extends Occurrences {
+  /** The cursor for `resumeOverlapping` if there are more. */
+  more: { start: bigint; key: bigint } | null;
 }
 
 export interface Versions {
@@ -74,6 +91,8 @@ export interface Rows {
   start?: Column<string | null>;
   zone?: Column<string | null>;
   policy?: Column<string | null>;
+  /** The DURATION of each row. The number of rows is that of `text`. */
+  length?: Column<string | null>;
 }
 
 /** The part of a batch to answer, and the limits. */
@@ -113,6 +132,20 @@ export interface Due {
   resume: number | null;
 }
 
+/** Rows and their occurrences, in columns of one length. */
+export interface Entries extends Occurrences {
+  row: Uint32Array;
+}
+
+export interface Spans {
+  status: Uint32Array;
+  reason: Uint32Array;
+  /** 1 if the window holds more than the entries of the row. */
+  more: Uint8Array;
+  entries: Entries;
+  resume: number | null;
+}
+
 type Address = number;
 
 interface Exports {
@@ -124,7 +157,7 @@ interface Exports {
   occura_open(
     format: Address, formatLen: number, text: Address, textLen: number,
     start: Address, startLen: number, zone: Address, zoneLen: number,
-    policy: Address, policyLen: number, out: Address,
+    policy: Address, policyLen: number, length: Address, lengthLen: number, out: Address,
   ): number;
   occura_close(handle: bigint): number;
   occura_next(handle: bigint, after: bigint, effort: number, out: Address): number;
@@ -138,6 +171,16 @@ interface Exports {
     handle: bigint, start: bigint, end: bigint, last: bigint, maxItems: number, effort: number,
     items: Address, room: number, out: Address,
   ): number;
+  occura_end_of(handle: bigint, start: bigint, effort: number, out: Address): number;
+  occura_overlapping(
+    handle: bigint, start: bigint, end: bigint, maxItems: number, effort: number,
+    keys: Address, starts: Address, ends: Address, cursor: Address, room: number, out: Address,
+  ): number;
+  occura_resume_overlapping(
+    handle: bigint, start: bigint, end: bigint, lastStart: bigint, lastKey: bigint,
+    maxItems: number, effort: number,
+    keys: Address, starts: Address, ends: Address, cursor: Address, room: number, out: Address,
+  ): number;
   occura_batch_open(cells: Address, rows: number, keep: number, out: Address): number;
   occura_batch_row(handle: bigint, row: number, out: Address): number;
   occura_batch_next(
@@ -149,6 +192,12 @@ interface Exports {
     handle: bigint, start: number, end: number, from: bigint, to: bigint, maxItems: number,
     effort: number, callEffort: bigint, status: Address, reason: Address, more: Address,
     pairRow: Address, pairUnix: Address, room: number, out: Address,
+  ): number;
+  occura_batch_spans(
+    handle: bigint, start: number, end: number, from: bigint, to: bigint, maxItems: number,
+    effort: number, callEffort: bigint, status: Address, reason: Address, more: Address,
+    entryRow: Address, entryKey: Address, entryStart: Address, entryEnd: Address, room: number,
+    out: Address,
   ): number;
   occura_batch_earliest(
     handle: bigint, start: number, end: number, after: bigint, each: Address,
@@ -165,8 +214,8 @@ interface Exports {
 const RECORD_BYTES = 24;
 /** The most items that a page can have. */
 const PAGE_ITEMS = 65_536;
-/** The most pairs that `due` makes room for on its own, 12 MiB. */
-const DUE_ROOM = 1_048_576;
+/** The most pairs or entries that `due` and `spans` make room for on their own. */
+const BATCH_ROOM = 1_048_576;
 
 // WebAssembly wraps a number that does not fit, which would silently ask
 // something else.
@@ -346,10 +395,10 @@ export class Occura {
   /** Open a schedule. Close it after use, since nothing else frees it. */
   open(format: string, text: string, options: OpenOptions = {}): Schedule {
     const core = this.#core;
-    const { start, zone, policy } = options;
-    const [f = 0, fl = 0, t = 0, tl = 0, s = 0, sl = 0, z = 0, zl = 0, p = 0, pl = 0] =
-      core.strings([format, text, start, zone, policy]);
-    core.check(core.wasm.occura_open(f, fl, t, tl, s, sl, z, zl, p, pl, core.out));
+    const { start, zone, policy, length } = options;
+    const [f = 0, fl = 0, t = 0, tl = 0, s = 0, sl = 0, z = 0, zl = 0, p = 0, pl = 0, d = 0, dl = 0] =
+      core.strings([format, text, start, zone, policy, length]);
+    core.check(core.wasm.occura_open(f, fl, t, tl, s, sl, z, zl, p, pl, d, dl, core.out));
     return new Schedule(core, core.value);
   }
 
@@ -361,7 +410,7 @@ export class Occura {
   openBatch(rows: Rows, keep = true): Batch {
     const core = this.#core;
     const n = rows.text.length;
-    const columns = [rows.format, rows.text, rows.start, rows.zone, rows.policy];
+    const columns = [rows.format, rows.text, rows.start, rows.zone, rows.policy, rows.length];
     // Write each distinct string once.
     const index = new Map<string, number>();
     const distinct: string[] = [];
@@ -391,16 +440,16 @@ export class Occura {
       }
     }
     // Reserve the cells first, as that can move the memory.
-    const address = core.alloc(n * 40);
+    const address = core.alloc(n * 48);
     try {
       const text = Uint32Array.from(core.strings(distinct));
-      const out = new Uint32Array(core.buffer, address, n * 10);
+      const out = new Uint32Array(core.buffer, address, n * 12);
       for (let row = 0; row < n; row++) {
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 6; i++) {
           const at = cells[i]!(row);
           if (at < 0) continue;
-          out[row * 10 + i * 2] = text[at * 2]!;
-          out[row * 10 + i * 2 + 1] = text[at * 2 + 1]!;
+          out[row * 12 + i * 2] = text[at * 2]!;
+          out[row * 12 + i * 2 + 1] = text[at * 2 + 1]!;
         }
       }
       core.check(core.wasm.occura_batch_open(address, n, keep ? 1 : 0, core.out));
@@ -486,6 +535,61 @@ export class Schedule extends Resource {
         this.handle, i64(start, "start"), i64(end, "end"), i64(last, "last"),
         maxItems, u32(effort, "effort"), items, room, this.core.out,
       ));
+  }
+
+  /** The end of the occurrence that starts at `start`, or null if none does. */
+  endOf(start: bigint, effort = DEFAULT_EFFORT): bigint | null {
+    const { core } = this;
+    core.check(
+      core.wasm.occura_end_of(this.handle, i64(start, "start"), u32(effort, "effort"), core.out),
+    );
+    return core.count === 0 ? null : core.value;
+  }
+
+  /**
+   * The first occurrences that overlap `start` up to but not including `end`:
+   * those that start in it and those in progress at `start`.
+   */
+  overlapping(start: bigint, end: bigint, maxItems = 1000, effort = DEFAULT_EFFORT): OverlapPage {
+    return this.#overlap(maxItems, (keys, starts, ends, cursor, room) =>
+      this.core.wasm.occura_overlapping(
+        this.handle, i64(start, "start"), i64(end, "end"),
+        maxItems, u32(effort, "effort"), keys, starts, ends, cursor, room, this.core.out,
+      ));
+  }
+
+  /** The page after the cursor `more` of a page of the same window. */
+  resumeOverlapping(
+    start: bigint, end: bigint, lastStart: bigint, lastKey: bigint,
+    maxItems = 1000, effort = DEFAULT_EFFORT,
+  ): OverlapPage {
+    return this.#overlap(maxItems, (keys, starts, ends, cursor, room) =>
+      this.core.wasm.occura_resume_overlapping(
+        this.handle, i64(start, "start"), i64(end, "end"),
+        i64(lastStart, "lastStart"), i64(lastKey, "lastKey"),
+        maxItems, u32(effort, "effort"), keys, starts, ends, cursor, room, this.core.out,
+      ));
+  }
+
+  #overlap(
+    maxItems: number,
+    call: (
+      keys: Address, starts: Address, ends: Address, cursor: Address, room: number,
+    ) => number,
+  ): OverlapPage {
+    const { core } = this;
+    const room = Math.min(u32(maxItems, "maxItems"), PAGE_ITEMS);
+    const keys = core.scratch(room * 24 + 16);
+    const [starts, ends, cursor] = [keys + room * 8, keys + room * 16, keys + room * 24];
+    core.check(call(keys, starts, ends, cursor, room));
+    const column = (at: Address) => new BigInt64Array(core.buffer, at, core.count).slice();
+    const [start = 0n, key = 0n] = new BigInt64Array(core.buffer, cursor, 2);
+    return {
+      key: column(keys),
+      start: column(starts),
+      end: column(ends),
+      more: core.more ? { start, key } : null,
+    };
   }
 
   #page(maxItems: number, call: (items: Address, room: number) => number): Page {
@@ -646,11 +750,7 @@ export class Batch extends Resource {
     const { core } = this;
     const at = this.#span(span);
     const n = at.end - at.start;
-    // Every number over the limit has the same status and needs no more room.
-    const items = Math.min(u32(maxItems, "maxItems"), PAGE_ITEMS + 1);
-    const most = u32(
-      room ?? Math.max(items, Math.min(n * items, DUE_ROOM)), "room",
-    );
+    const [items, most] = rooms(n, maxItems, room);
     const block = new Block(core, n * 9 + most * 12 + 40);
     try {
       const [status, reason] = [block.column(n * 4), block.column(n * 4)];
@@ -668,6 +768,43 @@ export class Batch extends Resource {
         pairs: {
           row: block.take(Uint32Array, row, count),
           unix: block.take(BigInt64Array, unix, count),
+        },
+        resume,
+      };
+    } finally {
+      block.free();
+    }
+  }
+
+  /**
+   * `overlapping` of each row with at most `maxItems` occurrences, as entries
+   * by row and then start. `room` and `resume` are as for `due`.
+   */
+  spans(start: bigint, end: bigint, maxItems: number, span: Span = {}, room?: number): Spans {
+    const { core } = this;
+    const at = this.#span(span);
+    const n = at.end - at.start;
+    const [items, most] = rooms(n, maxItems, room);
+    const block = new Block(core, n * 9 + most * 28 + 56);
+    try {
+      const [status, reason] = [block.column(n * 4), block.column(n * 4)];
+      const more = block.column(n);
+      const row = block.column(most * 4);
+      const [key, from, to] = [block.column(most * 8), block.column(most * 8), block.column(most * 8)];
+      core.check(core.wasm.occura_batch_spans(
+        this.handle, at.start, at.end, i64(start, "start"), i64(end, "end"), items,
+        at.effort, at.callEffort, status, reason, more, row, key, from, to, most, core.out,
+      ));
+      const { count, resume } = core;
+      return {
+        status: block.take(Uint32Array, status, n),
+        reason: block.take(Uint32Array, reason, n),
+        more: block.take(Uint8Array, more, n),
+        entries: {
+          row: block.take(Uint32Array, row, count),
+          key: block.take(BigInt64Array, key, count),
+          start: block.take(BigInt64Array, from, count),
+          end: block.take(BigInt64Array, to, count),
         },
         resume,
       };
@@ -727,6 +864,14 @@ export class Batch extends Resource {
       block.free();
     }
   }
+}
+
+/** The items per row and the room of a call of `due` or `spans` over `n` rows. */
+function rooms(n: number, maxItems: number, room: number | undefined): [number, number] {
+  // Every number over the limit has the same status and needs no more room.
+  const items = Math.min(u32(maxItems, "maxItems"), PAGE_ITEMS + 1);
+  const most = u32(room ?? Math.max(items, Math.min(n * items, BATCH_ROOM)), "room");
+  return [items, most];
 }
 
 function sameLength(found: Found): number {
