@@ -331,16 +331,6 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     assert_eq!(plan.end_of(six), Ok(Some(six + half)));
     // Inside the span and no start.
     assert_eq!(plan.end_of(six + 1), Err(missing.clone()));
-    // 03:15 EDT is a start at 07:15Z. The label is first projected before it, and
-    // its closed span reaches it.
-    assert_eq!(plan.end_of(six + 3_600), Err(missing.clone()));
-    // The span is over at 08:15Z, but "the count is undefined after a rejected
-    // label".
-    let later = six + 2 * 3_600;
-    assert_eq!(plan.end_of(later), Ok(Some(later + half)));
-    let counted = strict(&format!("{text};COUNT=100"), &zone);
-    assert_eq!(counted.end_of(later), Err(missing.clone()));
-    assert_eq!(counted.end_of(six), Ok(Some(six + half)));
     // An excluded start is none, so the window of `matches` is one second long.
     let without = format!("{text}\nEXDATE;TZID=America/New_York:20240310T011500");
     assert_eq!(strict(&without, &zone).end_of(six), Err(missing.clone()));
@@ -380,6 +370,42 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     let excluded = strict(&without, &zone);
     let set = Source::Set(vec![(Side::Include, one), (Side::Exclude, excluded)]);
     assert_eq!(set.query(window, None, 9), missing);
+}
+
+/// The missing 02:15 of the test above, from 06:15Z to 07:15Z, and starts after it.
+#[test]
+fn a_rejected_label_before_the_cutoff_fails() {
+    let zone = zone("America/New_York");
+    let hourly = |start: &str, rest: &str| {
+        let start = format!("DTSTART;TZID=America/New_York:{start}");
+        strict(
+            &format!("{start}\nDURATION:PT30M\nRRULE:FREQ=HOURLY{rest}"),
+            &zone,
+        )
+    };
+    let missing = Err(Answer::Fails(Fault::MissingTime));
+    let [six, seven, eight] =
+        ["20240310T061500Z", "20240310T071500Z", "20240310T081500Z"].map(instant);
+    let half = 1_800;
+
+    // "A rejected label whose first projection is before the cutoff and whose
+    // last projection is at or after the lower bound still fails the query."
+    // 03:15 EDT is a start at 07:15Z, the last projection. 08:15Z is after it.
+    let plan = hourly("20240308T001500", "");
+    assert_eq!(plan.end_of(seven), missing);
+    assert_eq!(plan.end_of(eight), Ok(Some(eight + half)));
+
+    // "A counted rule fails every query whose cutoff is after the first
+    // projection of a rejected label that its count reaches."
+    let counted = hourly("20240308T001500", ";COUNT=100");
+    assert_eq!(counted.end_of(six), Ok(Some(six + half)));
+    assert_eq!(counted.end_of(eight), missing);
+    // 00:15 and 01:15 use up a count of two, and 02:15 is the third label.
+    let reached = hourly("20240310T001500", ";COUNT=3");
+    assert_eq!(reached.end_of(eight), missing);
+    let short = hourly("20240310T001500", ";COUNT=2");
+    assert_eq!(short.end_of(six), Ok(Some(six + half)));
+    assert_eq!(short.end_of(seven), Ok(None));
 }
 
 /// "The page fails with the DST error if the rule below gives one before that
