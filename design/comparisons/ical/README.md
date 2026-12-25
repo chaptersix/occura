@@ -136,6 +136,8 @@ are not read. A result file is named
 `cases.rs` describes 24 of its cases by parts. They have no file, so nothing is
 recorded for them. The [vendored files](#vendored-files) have their own result
 files.
+The files of `written/zones/` are for the use of a VTIMEZONE and are not
+recorded here: a later package takes them.
 
 | Set | Inputs |
 |---|---|
