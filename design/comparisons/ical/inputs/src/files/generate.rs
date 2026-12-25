@@ -58,11 +58,11 @@ fn june(random: &mut Random) -> NaiveDateTime {
 }
 
 /// One component in June with what is common.
-fn ordinary_component(random: &mut Random, uid: &str) -> Vec<Vec<String>> {
+fn ordinary_component(random: &mut Random, uid: &str, year: i32) -> Vec<Vec<String>> {
     let kind = random.of(&["VEVENT", "VEVENT", "VEVENT", "VTODO", "VJOURNAL"]);
     let date = random.below(5) == 0;
     let zone = if date { "" } else { random.of(&ZONES) };
-    let start = june(random);
+    let start = june(random).with_year(year).unwrap();
     let start = if date { start.date().into() } else { start };
     let day = TimeDelta::days(1);
     let mut all = vec![at("DTSTART", zone, start)];
@@ -118,8 +118,10 @@ pub fn ordinary() -> Vec<(String, String)> {
     let mut random = Random(0x0C_CA_07_01);
     (0..200)
         .map(|number| {
+            // One year for a file, so that one window holds its components.
+            let year = random.between(2000, 2025) as i32;
             let components = (0..random.between(1, 3))
-                .flat_map(|i| ordinary_component(&mut random, &format!("g{i}")))
+                .flat_map(|i| ordinary_component(&mut random, &format!("g{i}"), year))
                 .collect();
             let lines = object(None, components);
             (format!("generated-{number:03}"), text(&lines))

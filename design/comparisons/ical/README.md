@@ -133,10 +133,15 @@ The same tasks give each library whole files: the hand-written `.ics` files of
 are not read. A result file is named
 `ical-files-<library>-<version>-<set>.jsonl`.
 
+Two parts of the scope are missing. `cases.rs` describes 24 of its cases by
+parts, and they have no file, so nothing is recorded for them. The vendored
+corpus was not in the main branch when these lines were recorded. It follows in
+a later change.
+
 | Set | Inputs |
 |---|---|
 | `written` | Every `.ics` file of `design/corpus/written/` without a VTIMEZONE of its own. The five with one are left for a later package |
-| `generated` | 200 files from a fixed seed, in June: one to three events, to-dos or journals, with rules, EXDATE, RDATE, ends, durations, alarms and single overrides |
+| `generated` | 200 files from a fixed seed, each in June of one year: one to three events, to-dos or journals, with rules, EXDATE, RDATE, ends, durations, alarms and single overrides |
 | `irregular` | 12 files of each of 24 kinds from a fixed seed: periods, gaps and overlaps, negative lengths, names and zones the profile treats apart, folding, line ends and the others in [files/generate.rs](inputs/src/files/generate.rs) |
 
 The bytes of a file go to a recorder as they are. The window reaches from 40
@@ -177,12 +182,21 @@ How each recorder divides a file into rows is its own choice:
   three), then one per component without a UID. It runs with `-Xmx1g`.
 * **ical.js**: `ICAL.parse`. It takes a string, so the recorder decodes the
   bytes as UTF-8, keeping a byte order mark. A line with `replaced_bytes` had
-  bytes that are not UTF-8, and U+FFFD went in for them. There is one row per
+  bytes that are not UTF-8, and U+FFFD went in for them. A line with `kept_bom`
+  is of a file that begins with a byte order mark, which `ICAL.parse` got. That
+  decides two refusals: without its first mark `ICAL.parse` reads
+  `byte-order-mark.ics` and `byte-order-mark-and-blank.ics`. It still refuses
+  `byte-order-mark-twice.ics`, and the mark of
+  `byte-order-mark-of-a-second-file.ics` is not at the start. There is one row per
   VEVENT without a RECURRENCE-ID, each with every override of its UID. A UID
   with overrides only is `inexpressible`, and so is each VTODO and VJOURNAL,
   which also has `type`: `ICAL.Event` is the class for a VEVENT. Both ways of
   giving zones are recorded, and the recorder registers each TZID written in
   the file that the zone package knows. The window filter of the series applies.
+
+ical.js returns some values that are not times, such as the string `11:30:00`
+for a `DTEND;VALUE=TIME`. Such a value is written as it is, and an occurrence
+without a start or an end instant is kept by its key.
 
 The iterator of ical.js returns an `ICAL.Period` for an RDATE of a period. The
 recorder hands it to `getOccurrenceDetails` like any other value, which raises a

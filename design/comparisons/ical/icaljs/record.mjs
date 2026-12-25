@@ -27,6 +27,9 @@ const ZONES = `timezones-ical-library ${version("timezones-ical-library")}`;
 /** A time of the library as UTC, or a date or a reading without a zone. */
 function shown(time) {
   if (!time) return null;
+  // A value of another type, such as the string of a DTEND;VALUE=TIME, is
+  // written as the library returned it.
+  if (!(time instanceof ICAL.Time)) return String(time);
   const floating = time.zone === ICAL.Timezone.localTimezone;
   const utc = time.isDate || floating ? time : time.convertToZone(ICAL.Timezone.utcTimezone);
   const two = (n) => String(n).padStart(2, "0");
@@ -35,6 +38,9 @@ function shown(time) {
   const clock = `${two(utc.hour)}${two(utc.minute)}${two(utc.second)}`;
   return `${date}T${clock}${floating ? "" : "Z"}`;
 }
+
+/** The instant of a time, or nothing for a value of another type. */
+const unix = (time) => (time instanceof ICAL.Time ? time.toUnixTime() : undefined);
 
 /** ical.js takes zones from its caller alone. */
 function register(text) {
@@ -97,8 +103,8 @@ function walk(from, to, master, exceptions) {
         return { status: "stopped", error, occurrences };
       }
       const found = series.getOccurrenceDetails(next);
-      const start = found.startDate?.toUnixTime();
-      const end = found.endDate?.toUnixTime();
+      const start = unix(found.startDate);
+      const end = unix(found.endDate);
       // ical.js has no query for a window. This is the one choice of the
       // recorder: the occurrences that overlap the window are kept, and one
       // without a start or an end if its key lies in the window.
@@ -184,6 +190,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     } else {
       if (zoneData !== "none") register(text);
       result = files ? file(from, to, text) : answer(from, to, text);
+      if (files && text.startsWith("\uFEFF")) result = { kept_bom: true, ...result };
       if (files && !isUtf8(octets)) result = { replaced_bytes: true, ...result };
     }
     const members = JSON.stringify(result).slice(1, -1);
