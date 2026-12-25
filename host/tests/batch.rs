@@ -2,7 +2,7 @@
 //! results derived by hand from docs/host.md and docs/cron.md.
 use occura::recurrence::Instant;
 use occura_host::{
-    open, After, Answers, Batch, Detail, Due, Earliest, Effort, Format, Groups, Handle,
+    open, After, Answers, Batch, Detail, Due, Earliest, Effort, Entries, Format, Groups, Handle,
     NamedPolicy, Pairs, Rows, Status, Stop, NO_ROW,
 };
 use std::{collections::BTreeSet, ops::Range};
@@ -39,6 +39,7 @@ struct Table {
     start: Vec<Option<&'static str>>,
     zone: Vec<Option<&'static str>>,
     policy: Vec<Option<&'static str>>,
+    length: Vec<Option<&'static str>>,
 }
 
 impl Table {
@@ -50,6 +51,7 @@ impl Table {
             t.start.push(start);
             t.zone.push(zone);
             t.policy.push(policy);
+            t.length.push(None);
         }
         t
     }
@@ -60,6 +62,7 @@ impl Table {
             &self.start,
             &self.zone,
             &self.policy,
+            &self.length,
         )
         .unwrap()
     }
@@ -67,7 +70,8 @@ impl Table {
     fn open(&self, i: usize) -> Result<Handle, Stop> {
         let format = Format::from_name(self.format[i])?;
         let policy = self.policy[i].map(NamedPolicy::from_name).transpose()?;
-        open(format, self.text[i], self.start[i], self.zone[i], policy)
+        let (start, zone) = (self.start[i], self.zone[i]);
+        open(format, self.text[i], start, zone, policy, self.length[i])
     }
 }
 
@@ -242,6 +246,18 @@ impl Case {
         let base = at("20250308T000000Z");
         let cursors = [base, base + DAY, base + 30 * DAY, 0, i64::MIN];
         let starts = [base, base, base, base + DAY, base + 4 * DAY, i64::MAX];
+        let mut table = Table::new(rows);
+        // Lengths have a stream of their own, so that the other draws do not
+        // depend on them. Few are refused, so that most rows have items.
+        let l = &mut Random(seed ^ 0x6c65_6e67_7468);
+        table.length.fill_with(|| match l.below(40) {
+            0 => Some("x"),
+            1..=4 => Some("PT90M"),
+            5..=8 => Some("P1D"),
+            9..=12 => Some("P2W"),
+            _ => None,
+        });
+        let rows = &table.text;
         Self {
             group: rows.iter().map(|_| r.below(GROUPS - 1) as u32).collect(),
             each: (r.below(2) == 0).then(|| rows.iter().map(|_| r.pick(&cursors)).collect()),
@@ -249,7 +265,7 @@ impl Case {
             window: r.pick(&starts)..base + 3 * DAY,
             items: r.pick(&[1, 2, 3, 8, 0]),
             effort: r.pick(&[0, 3, 50, 10_000, 10_000, 10_000]),
-            table: Table::new(rows),
+            table,
         }
     }
     fn len(&self) -> usize {
@@ -286,6 +302,54 @@ impl Case {
             pairs.extend(one.iter().flat_map(|p| &p.items).map(|&t| (i as u64, t)));
         }
         (out, pairs)
+    }
+    /// `overlapping` of every row through the single-schedule API.
+    fn spans(&self) -> (Columns, Vec<Entry>) {
+        let (mut out, mut entries) = (Columns::new(self.len()), vec![]);
+        for i in 0..self.len() {
+            let Range { start, end } = self.window;
+            let one = self.table.open(i);
+            let one = one.and_then(|h| h.overlapping(start, end, self.items, self.effort));
+            out.status[i] = Status::of(&one).code();
+            out.reason[i] = one.as_ref().map_or_else(|s| s.detail.code(), |_| 0);
+            out.more[i] = one.as_ref().is_ok_and(|p| p.more.is_some());
+            let items = one.iter().flat_map(|p| &p.items);
+            entries.extend(items.map(|o| (i as u64, o.key, o.start, o.end)));
+        }
+        (out, entries)
+    }
+}
+
+/// A row, a key, a start and an end.
+type Entry = (u64, i64, i64, i64);
+
+/// Room for the output of a `spans` call.
+struct Spanned {
+    row: Vec<u64>,
+    key: Vec<i64>,
+    start: Vec<i64>,
+    end: Vec<i64>,
+}
+
+impl Spanned {
+    fn new(room: usize) -> Self {
+        Self {
+            row: vec![777; room],
+            key: vec![777; room],
+            start: vec![777; room],
+            end: vec![777; room],
+        }
+    }
+    fn entries(&mut self) -> Entries<'_> {
+        Entries {
+            row: &mut self.row,
+            key: &mut self.key,
+            start: &mut self.start,
+            end: &mut self.end,
+        }
+    }
+    fn first(&self, n: usize) -> impl Iterator<Item = Entry> + '_ {
+        (0..n).map(|i| (self.row[i], self.key[i], self.start[i], self.end[i]))
     }
 }
 
@@ -373,6 +437,18 @@ fn a_batch_equals_single_calls() {
             assert_eq!(got, want, "{seed}");
             let pairs: Vec<_> = row.into_iter().zip(unix).take(items.len()).collect();
             assert_eq!(pairs, items, "{seed}");
+
+            let (mut want, items) = case.spans();
+            let mut got = Columns::new(n);
+            let mut room = Spanned::new(400);
+            let (window, out) = (case.window.clone(), &mut got.due(0..n));
+            let entries = &mut room.entries();
+            let end = either!(&mode, s => s.spans(0..n, window, case.items, effort, out, entries));
+            assert_eq!(end, Ok((items.len(), None)), "{seed}");
+            want.unix = got.unix.clone();
+            assert_eq!(got, want, "{seed}");
+            assert!(room.first(items.len()).eq(items), "{seed}");
+            codes.extend(&got.status);
         }
     }
     // The generator reaches every status that a query of these texts can
@@ -485,6 +561,34 @@ fn parts_equal_one_call() {
             want_due.unix = got.unix.clone();
             assert_eq!(got, want_due, "{seed}");
             assert_eq!(pairs, items, "{seed}");
+
+            let (mut want_spans, items) = case.spans();
+            let mut got = Columns::new(n);
+            let mut entries = vec![];
+            for part in &parts {
+                let mut from = Some(part.start);
+                while let Some(start) = from {
+                    let mut some = Spanned::new(case.items as usize + r.below(2));
+                    let out = &mut got.due(start..part.end);
+                    let (used, end) = either!(&mode, s => s.spans(
+                        start..part.end,
+                        case.window.clone(),
+                        case.items,
+                        effort,
+                        out,
+                        &mut some.entries()
+                    ))
+                    .unwrap();
+                    entries.extend(some.first(used));
+                    from = end;
+                    if let Some(next) = end {
+                        assert!(next > start, "no progress");
+                    }
+                }
+            }
+            want_spans.unix = got.unix.clone();
+            assert_eq!(got, want_spans, "{seed}");
+            assert_eq!(entries, items, "{seed}");
         }
     }
     assert!(stops > 1_000 && full > 100, "{stops} {full}");
@@ -693,6 +797,12 @@ fn effort_of_a_call() {
             let end = either!(&mode, s => s.due(0..3, 0..DAY, 1, effort, out, &mut pairs));
             let used = if row == 0 { 0 } else { attempted };
             assert_eq!((end, skipped(&got)), (Ok((used, want)), 3 - attempted));
+
+            let mut room = Spanned::new(3);
+            let out = &mut got.due(0..3);
+            let entries = &mut room.entries();
+            let end = either!(&mode, s => s.spans(0..3, 0..DAY, 1, effort, out, entries));
+            assert_eq!((end, skipped(&got)), (Ok((used, want)), 3 - attempted));
         }
     }
 }
@@ -709,6 +819,85 @@ fn due_of_one(mode: &Mode<'_>, items: u32, room: usize) -> Result<(usize, u32), 
     let out = &mut got.due(0..1);
     let end = either!(mode, s => s.due(0..1, window, items, effort, out, &mut pairs));
     end.map(|(used, _)| (used, got.status[0]))
+}
+
+fn spans_of_one(mode: &Mode<'_>, items: u32, room: usize) -> Result<(usize, u32), Stop> {
+    let mut got = Columns::new(1);
+    let mut room = Spanned::new(room);
+    let window = 0..90_000 * 60;
+    let effort = all(10_000_000);
+    let out = &mut got.due(0..1);
+    let entries = &mut room.entries();
+    let end = either!(mode, s => s.spans(0..1, window, items, effort, out, entries));
+    end.map(|(used, _)| (used, got.status[0]))
+}
+
+#[test]
+fn row_spans_at_the_limit() {
+    let table = Table::new([("cron-posix-2017", "* * * * *", None, None, None)]);
+    for mode in modes(&table) {
+        assert_eq!(spans_of_one(&mode, 1, 1), Ok((1, 0)));
+        assert_eq!(spans_of_one(&mode, 65_536, 65_536), Ok((65_536, 0)));
+    }
+}
+
+#[test]
+fn row_spans_past_the_limit() {
+    let table = Table::new([("cron-posix-2017", "* * * * *", None, None, None)]);
+    for mode in modes(&table) {
+        assert_eq!(spans_of_one(&mode, 0, 0), Ok((0, Status::Invalid.code())));
+        let past = spans_of_one(&mode, 65_537, 65_537);
+        assert_eq!(past, Ok((0, Status::InputLimit.code())));
+        // Too little room for one row.
+        let stop = spans_of_one(&mode, 2, 1).unwrap_err();
+        assert_eq!((stop.status, stop.detail), SHAPE);
+    }
+}
+
+/// Equal rows share their occurrences, and rows that differ in their length
+/// alone do not. The days are those of 1970.
+#[test]
+fn spans_entries_and_cursors() {
+    let mut table = Table::new([DAILY; 4]);
+    table.length = vec![Some("PT25H"), None, Some("PT25H"), Some("P1D")];
+    for mode in modes(&table) {
+        let mut got = Columns::new(4);
+        let mut room = Spanned::new(5);
+        let out = &mut got.due(0..4);
+        let entries = &mut room.entries();
+        let end = either!(&mode, s => s.spans(0..4, DAY..DAY + 1, 2, all(10_000), out, entries));
+        // Midnight of day 0 is in progress for 25 hours, and that of day 1
+        // starts. The third row has the two items of the first. The last has
+        // one item, for which there is no room.
+        assert_eq!(end, Ok((5, Some(3))));
+        assert_eq!(got.status, [0, 0, 0, 12]);
+        assert_eq!(got.more, [false; 4]);
+        let long = |row, t| (row, t, t, t + 25 * 3_600);
+        let want = [
+            long(0, 0),
+            long(0, DAY),
+            (1, DAY, DAY, DAY),
+            long(2, 0),
+            long(2, DAY),
+        ];
+        assert!(room.first(5).eq(want));
+        let out = &mut got.due(3..4);
+        let entries = &mut room.entries();
+        let end = either!(&mode, s => s.spans(3..4, DAY..DAY + 1, 2, all(10_000), out, entries));
+        assert_eq!(end, Ok((1, None)));
+        // A day from midnight of day 0 ends where the window starts.
+        assert!(room.first(1).eq([(3, DAY, DAY, 2 * DAY)]));
+    }
+    // The last item of a row with more is a cursor for its handle.
+    let batch = table.rows().open();
+    let long = batch.get(0).unwrap().unwrap();
+    let page = long
+        .resume_overlapping(DAY, DAY + 1, 0, 0, 1, 10_000)
+        .unwrap();
+    assert_eq!(
+        page.items.iter().map(|o| o.start).collect::<Vec<_>>(),
+        [DAY]
+    );
 }
 
 #[test]
@@ -739,11 +928,12 @@ fn shapes() {
     let one = [""];
     let none = [None];
     let bad = |r: Result<Rows<'_>, Stop>| r.map(|_| ()).unwrap_err().detail == Detail::BatchShape;
-    assert!(bad(Rows::new(&[], &one, &none, &none, &none)));
-    assert!(bad(Rows::new(&one, &[], &none, &none, &none)));
-    assert!(bad(Rows::new(&one, &one, &[], &none, &none)));
-    assert!(bad(Rows::new(&one, &one, &none, &[], &none)));
-    assert!(bad(Rows::new(&one, &one, &none, &none, &[])));
+    assert!(bad(Rows::new(&[], &one, &none, &none, &none, &none)));
+    assert!(bad(Rows::new(&one, &[], &none, &none, &none, &none)));
+    assert!(bad(Rows::new(&one, &one, &[], &none, &none, &none)));
+    assert!(bad(Rows::new(&one, &one, &none, &[], &none, &none)));
+    assert!(bad(Rows::new(&one, &one, &none, &none, &[], &none)));
+    assert!(bad(Rows::new(&one, &one, &none, &none, &none, &[])));
 
     let table = Table::new([DAILY; 4]);
     let refused = |end: Result<Option<usize>, Stop>, got: &Columns| {
@@ -789,6 +979,31 @@ fn shapes() {
                 unix: &mut unix,
             };
             let end = either!(&mode, s => s.due(1..3, 0..DAY, 1, effort, &mut out, &mut pairs));
+            refused(end.map(|e| e.1), &got);
+            let mut out = Due {
+                status: &mut got.status[..lengths[0]],
+                reason: &mut got.reason[..lengths[1]],
+                more: &mut got.more[..lengths[2]],
+            };
+            let mut room = Spanned::new(9);
+            let entries = &mut room.entries();
+            let end = either!(&mode, s => s.spans(1..3, 0..DAY, 1, effort, &mut out, entries));
+            refused(end.map(|e| e.1), &got);
+        }
+        // One column of the entries differs, or each has less than a row needs.
+        for short in [Some(0), Some(1), Some(2), Some(3), None] {
+            let mut room = Spanned::new(if short.is_some() { 2 } else { 1 });
+            if let Some(i) = short {
+                match i {
+                    0 => drop(room.row.pop()),
+                    1 => drop(room.key.pop()),
+                    2 => drop(room.start.pop()),
+                    _ => drop(room.end.pop()),
+                }
+            }
+            let out = &mut got.due(0..2);
+            let entries = &mut room.entries();
+            let end = either!(&mode, s => s.spans(1..3, 0..DAY, 2, effort, out, entries));
             refused(end.map(|e| e.1), &got);
         }
         for (rows, times) in [(2, 1), (1, 2)] {

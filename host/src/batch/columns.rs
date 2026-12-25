@@ -17,7 +17,7 @@ pub(super) fn same<const N: usize>(n: usize, lengths: [usize; N]) -> Result<(), 
 
 /// The columns of a batch, one row per schedule. Row `i` stands for
 /// [`open`](crate::open) with the values at `i`, where `format` and `policy`
-/// are names.
+/// are names and `length` is the value of a DURATION.
 ///
 /// The calls of this type open the schedules they need, answer and discard
 /// them, in chunks of at most 4,096 rows. Use [`Rows::open`] to keep them.
@@ -28,6 +28,7 @@ pub struct Rows<'a> {
     pub(super) start: &'a [Option<&'a str>],
     pub(super) zone: &'a [Option<&'a str>],
     pub(super) policy: &'a [Option<&'a str>],
+    pub(super) length: &'a [Option<&'a str>],
 }
 
 impl<'a> Rows<'a> {
@@ -42,10 +43,17 @@ impl<'a> Rows<'a> {
         start: &'a [Option<&'a str>],
         zone: &'a [Option<&'a str>],
         policy: &'a [Option<&'a str>],
+        length: &'a [Option<&'a str>],
     ) -> Result<Self, Stop> {
         same(
             text.len(),
-            [format.len(), start.len(), zone.len(), policy.len()],
+            [
+                format.len(),
+                start.len(),
+                zone.len(),
+                policy.len(),
+                length.len(),
+            ],
         )?;
         Ok(Self {
             format,
@@ -53,6 +61,7 @@ impl<'a> Rows<'a> {
             start,
             zone,
             policy,
+            length,
         })
     }
 
@@ -116,8 +125,8 @@ pub struct Answers<'a> {
     pub unix: &'a mut [i64],
 }
 
-/// The state of each row in the range of a `due` call, in columns of its
-/// length.
+/// The state of each row in the range of a `due` or `spans` call, in columns
+/// of its length.
 #[derive(Debug)]
 pub struct Due<'a> {
     /// [`Status::code`].
@@ -125,7 +134,10 @@ pub struct Due<'a> {
     /// [`Detail::code`].
     pub reason: &'a mut [u32],
     /// Whether the window holds more than the items written for the row. Its
-    /// last item is then a cursor for [`Handle::resume`](crate::Handle::resume).
+    /// last item is then a cursor: its instant for
+    /// [`Handle::resume`](crate::Handle::resume) after `due`, and its start
+    /// and key for [`Handle::resume_overlapping`](crate::Handle::resume_overlapping)
+    /// after `spans`.
     pub more: &'a mut [bool],
 }
 
@@ -137,6 +149,20 @@ pub struct Pairs<'a> {
     pub row: &'a mut [u64],
     /// The occurrence.
     pub unix: &'a mut [i64],
+}
+
+/// The occurrences that a `spans` call found, by row and then by start. The
+/// columns have one length, which caps the items of the call.
+#[derive(Debug)]
+pub struct Entries<'a> {
+    /// The row, counted from the first of the batch.
+    pub row: &'a mut [u64],
+    /// What names the occurrence in its schedule. It equals the start.
+    pub key: &'a mut [i64],
+    /// The start.
+    pub start: &'a mut [i64],
+    /// The end, which is exclusive.
+    pub end: &'a mut [i64],
 }
 
 /// The least results of `next` calls, by instant and then by row. The columns

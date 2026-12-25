@@ -33,6 +33,7 @@ type Key<'a> = (
     Option<&'a str>,
     Option<&'a str>,
     Option<&'a str>,
+    Option<&'a str>,
 );
 
 impl<'a> Rows<'a> {
@@ -48,11 +49,12 @@ impl<'a> Rows<'a> {
             self.start[i],
             self.zone[i],
             self.policy[i],
+            self.length[i],
         )
     }
 
     fn open_row(&self, i: usize, zones: &mut Zones<'a>) -> Result<Handle, Stop> {
-        let (text, format, start, zone, policy) = self.key(i);
+        let (text, format, start, zone, policy, length) = self.key(i);
         let format = Format::from_name(format)?;
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
         let load = |name: &'a str| -> Result<IanaZone, Error> {
@@ -63,7 +65,7 @@ impl<'a> Rows<'a> {
             zones.insert(name, loaded.clone());
             Ok(loaded)
         };
-        open_in(format, text, start, zone, policy, load)
+        open_in(format, text, start, zone, policy, length, load)
     }
 }
 
@@ -150,17 +152,18 @@ impl Batch {
 }
 
 /// Longer text and names are always refused, so reading them to find equal
-/// rows is a waste. `open` refuses them by their length.
+/// rows is a waste: `open` refuses them for their size. A longer value in the
+/// `length` column can be valid, with leading zeros, and is opened by itself.
 const TEXT_BYTES: usize = 65_536;
 const NAME_BYTES: usize = 255;
 
-fn sharable(&(text, format, start, zone, policy): &Key<'_>) -> bool {
-    let names = [Some(format), start, zone, policy];
+fn sharable(&(text, format, start, zone, policy, length): &Key<'_>) -> bool {
+    let names = [Some(format), start, zone, policy, length];
     text.len() <= TEXT_BYTES && names.iter().flatten().all(|n| n.len() <= NAME_BYTES)
 }
 
 /// For each row of a range, the position in it of the first equal row.
-/// A row that cannot be opened for its length stands for itself.
+/// A row with a value too long to compare stands for itself.
 fn firsts(rows: &Rows<'_>, range: Range<usize>) -> Vec<usize> {
     let key = |i: usize| rows.key(range.start + i);
     let rows = (0..range.len()).filter(|&i| sharable(&key(i)));
@@ -183,8 +186,8 @@ fn firsts(rows: &Rows<'_>, range: Range<usize>) -> Vec<usize> {
 }
 
 /// FNV-1a over the columns. Equality never depends on it.
-fn hash(&(text, format, start, zone, policy): &Key<'_>) -> u64 {
-    let parts = [Some(text), Some(format), start, zone, policy];
+fn hash(&(text, format, start, zone, policy, length): &Key<'_>) -> u64 {
+    let parts = [Some(text), Some(format), start, zone, policy, length];
     parts.iter().fold(0xcbf2_9ce4_8422_2325, |h, part| {
         let bytes = part.unwrap_or_default().bytes().chain([0xff]);
         bytes.fold(h, |h, b| {

@@ -116,13 +116,14 @@ which a query returns `BudgetExceeded`.
 - `Length`, the length of an occurrence in days and seconds. A plan takes it
   from DTEND or DURATION, or from `lasting` on `Plan`, `CronPlan` and
   `SpecPlan`, and `end_of` on them gives the end of the occurrence at a start.
-  The host API has numbers for the new reasons and no call for lengths yet
-  (#89).
+  The host API takes one as the last argument of `open` and as a column of
+  `Rows::new`, which changes both signatures, and has `Handle::end_of` (#151).
 - `overlapping` and `resume_overlapping` on `Plan`, `CronPlan`, `SpecPlan` and
   `RecurrenceSet` give a page of the occurrences that overlap a window, with
   their ends, as `Spans` of `Occurrence`. `Occurrences` has the provided method
   `spans`. A member that does not implement it has occurrences of length zero.
-  The host API does not have them yet (#55).
+  The host API has them as `Handle::overlapping` and
+  `Handle::resume_overlapping`, and as `spans` of a batch (#151).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.

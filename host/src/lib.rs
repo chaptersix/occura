@@ -8,7 +8,7 @@
 //! use occura_host::{open, Format, Status};
 //!
 //! let zone = Some("America/New_York");
-//! let daily = open(Format::CronKubernetes, "30 1 * * *", None, zone, None)?;
+//! let daily = open(Format::CronKubernetes, "30 1 * * *", None, zone, None, None)?;
 //! // 2025-11-02 01:30 occurs twice, at 05:30 and 06:30 UTC.
 //! assert_eq!(daily.next(1_762_056_000, 1_000), Ok(1_762_061_400));
 //! assert_eq!(daily.next(1_762_061_400, 1_000), Ok(1_762_065_000));
@@ -25,7 +25,9 @@ mod format;
 mod handle;
 mod status;
 
-pub use batch::{After, Answers, Batch, Due, Earliest, Effort, Groups, Pairs, Rows, NO_ROW};
+pub use batch::{
+    After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW,
+};
 pub use format::{versions, Format, NamedPolicy, Versions};
-pub use handle::{open, Handle, Page};
+pub use handle::{open, Handle, Occurrence, Page, Spans};
 pub use status::{Detail, Status, Stop};

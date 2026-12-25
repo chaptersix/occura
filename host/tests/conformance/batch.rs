@@ -282,7 +282,8 @@ fn mismatch(case: &Case, written_for: &str, running: &str) -> Option<String> {
     let start = column(&case.rows, |r| r.start.as_deref());
     let zone = column(&case.rows, |r| r.zone.as_deref());
     let policy = column(&case.rows, |r| r.policy.as_deref());
-    let rows = Rows::new(&format, &text, &start, &zone, &policy).unwrap();
+    let length = column(&case.rows, |r| r.length.as_deref());
+    let rows = Rows::new(&format, &text, &start, &zone, &policy, &length).unwrap();
     for keep in [false, true] {
         let mut best = Best::default();
         for (i, call) in case.calls.iter().enumerate() {
