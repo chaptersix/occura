@@ -62,12 +62,13 @@ impl Schedule {
     /// The RDATE values that are read as [`basis`](Self::basis) says, in the
     /// order written and with any repeats. The others are in
     /// [`utc_additions`](Self::utc_additions) and [`periods`](Self::periods).
+    /// Each call copies the values.
     pub fn additions(&self) -> impl ExactSizeIterator<Item = LocalDateTime> + '_ {
         let plain = self.plain().filter(|&t| t >= 0).map(LocalDateTime);
         plain.collect::<Vec<_>>().into_iter()
     }
     /// The EXDATE values, like [`additions`](Self::additions). The others are in
-    /// [`utc_exceptions`](Self::utc_exceptions).
+    /// [`utc_exceptions`](Self::utc_exceptions). Each call copies the values.
     pub fn exceptions(&self) -> impl ExactSizeIterator<Item = LocalDateTime> + '_ {
         let dates = self.exceptions.iter().copied().filter(|&t| t >= 0);
         dates.map(LocalDateTime).collect::<Vec<_>>().into_iter()
@@ -137,6 +138,7 @@ pub struct Period {
 }
 /// The end of a [`Period`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PeriodEnd {
     /// A date-time, read as the start is.
     At(LocalDateTime),

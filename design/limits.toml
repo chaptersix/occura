@@ -400,6 +400,8 @@ points = ["Schedule::parse"]
 at = "tests/limits.rs::longest_period"
 past = "tests/limits.rs::longest_period"
 
+# An end in UTC cannot leave the years, because it is read as an instant. Only the
+# end of a label in a zone or of a length can.
 [[limit]]
 id = "period-end-range"
 doc = "docs/rfc5545.md"
