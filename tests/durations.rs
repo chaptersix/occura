@@ -1943,3 +1943,28 @@ fn faults_of_a_period_line_and_its_parameters() {
     let two = "DTSTART:20240604T160000Z,20240604T120000";
     assert_eq!(refusal(two), Error::Unsupported(Reason::MixedTimeBases));
 }
+
+/// "A second of 60 belongs to the form of a value, so it comes before the basis."
+/// "A quoted value of VALUE names no value type and is
+/// `Unsupported(Reason::ValueType)`." "An empty parameter [...] is one without `=`."
+#[test]
+fn a_leap_second_a_quoted_value_type_and_an_empty_parameter() {
+    let leap = Error::Unsupported(Reason::LeapSecond);
+    let value_type = Error::Unsupported(Reason::ValueType);
+    let empty = Error::Invalid(Reason::Parameter);
+    let mixed = Error::Unsupported(Reason::MixedTimeBases);
+    for (line, error) in [
+        // Each is in another basis than the start as well.
+        ("RDATE:20240604T120060", &leap),
+        ("RDATE;VALUE=PERIOD:20240604T120060/PT1H", &leap),
+        ("RDATE;VALUE=PERIOD:20240604T120000/20240604T130060Z", &leap),
+        ("RDATE;VALUE=PERIOD:20240604T120000/PT1H", &mixed),
+        ("RDATE;VALUE=\"PERIOD\":20240604T160000Z/PT1H", &value_type),
+        ("RDATE;VALUE=PERIOD;:20240604T160000Z/PT1H", &empty),
+        ("RDATE;:20240604T160000Z", &empty),
+        ("EXDATE;:20240604T160000Z", &empty),
+    ] {
+        let text = new_york("20240603T120000", "", line);
+        assert_eq!(&refusal(&text), error, "{line}");
+    }
+}
