@@ -111,7 +111,50 @@ fn fault(error: Error) -> RefFault {
     }
 }
 
+/// Specs whose bounds or windows end at the first projection of a label that the change
+/// drops or repeats, or a second beside it. One calendar has that label and the one that is
+/// a start there, and mostly an exclusion has the start.
+fn in_the_last_second() -> impl Strategy<Value = Faulty> {
+    let place = (
+        faulty(),
+        0..96i64,
+        0..4u8,
+        prop::collection::vec(0..6usize, 4),
+    );
+    place.prop_map(|(mut c, quarter, exclude, picks)| {
+        let [before, after] = [c.near - 1, c.near].map(|t| kit::offset(c.zone, t));
+        let change = (after - before).abs();
+        // The label is off the clock, or on it twice, for as long as the change.
+        let first = c.near - change + quarter * QUARTER % change;
+        let label = |offset: i64| {
+            let label = Near::new(first + offset);
+            (label.hour, (first + offset).rem_euclid(HOUR) as i32 / 60)
+        };
+        let [start, rejected] = [before, after].map(label);
+        let mut both = daily_at(0, 0);
+        both.hour = [start.0, rejected.0].map(|h| rg(h, h, 1)).to_vec();
+        both.minute = [start.1, rejected.1].map(|m| rg(m, m, 1)).to_vec();
+        c.spec.calendars[0] = both;
+        if exclude > 0 {
+            c.spec.excludes.push(daily_at(start.0, start.1));
+        }
+        let beside = [0, 0, 0, 0, 1, -1];
+        c.spec.start = None;
+        c.spec.end = Some(first + beside[picks[0]]);
+        let first = first - c.near;
+        c.instants = [1, QUARTER, HOUR, DAY].map(|back| first - back).to_vec();
+        c.windows.truncate(3);
+        for (window, pick) in c.windows.iter_mut().zip(&picks[1..]) {
+            (window.0, window.1) = (first - window.0.abs(), first + beside[*pick]);
+        }
+        c
+    })
+}
+
 type Tally = Mutex<BTreeMap<String, usize>>;
+
+/// The questions on which the evaluator differs until #215 changes it.
+const WAITS: &str = "next, after an excluded start in the last second,";
 
 fn check(c: &Faulty, tally: &Tally) {
     let count = |what: &str, failed: bool| {
@@ -132,6 +175,17 @@ fn check(c: &Faulty, tally: &Tally) {
     };
     let range = c.near - 3 * DAY..c.near + 3 * DAY;
     let model = r::Queries::new(&c.spec, Some(c.zone), Some(c.policy), range);
+    let last = c.spec.end.unwrap();
+    // The last second of the bounds has a start, which every calendar with a rejected label
+    // there has too, and it is excluded.
+    let excluded_last = || {
+        let candidates = RefSpec {
+            excludes: vec![],
+            ..c.spec.clone()
+        };
+        let found = || r::next(&candidates, Some(c.zone), Some(c.policy), last - 1);
+        model.matches(last) == Ok(false) && found() == Ok(Some(last))
+    };
     for t in c.instants.iter().map(|t| c.near + t) {
         let got = plan.matches(inst(t), WORK).map_err(fault);
         assert_eq!(
@@ -148,8 +202,19 @@ fn check(c: &Faulty, tally: &Tally) {
                 _ => None,
             });
         let want = r::next(&c.spec, Some(c.zone), Some(c.policy), t);
-        assert_eq!(got, want, "next after {t}: occura, then the model");
-        count("next", got.is_err());
+        // "If `next` returns no start, its cutoff is the end of the bounds, also after an
+        // excluded start in their last second." The evaluator searches nothing after that
+        // start until #215 changes it. Nothing else may decide the fault: the bounds
+        // without their last second have no start and no fault after `t`.
+        let nothing_before = || model.between(t + 1..last, None, 1) == Ok((vec![], None));
+        let missing = want == Err(RefFault::MissingTime);
+        if t < last && missing && nothing_before() && excluded_last() {
+            assert_eq!(got, Ok(None), "next after {t} waits for #215 no longer");
+            count(WAITS, false);
+        } else {
+            assert_eq!(got, want, "next after {t}: occura, then the model");
+            count("next", got.is_err());
+        }
     }
     for &(a, b, after, items) in &c.windows {
         let w = c.near + a.min(b)..c.near + a.max(b) + 1;
@@ -217,6 +282,36 @@ fn rejected_labels_agree() {
         ("next fails", 29_997),
         ("overlapping answers", 62_226),
         ("overlapping fails", 17_774),
+    ];
+    let pinned = pinned.map(|(what, count)| (what.to_string(), count));
+    assert_eq!(tally, BTreeMap::from(pinned));
+}
+
+/// The questions that wait for #215 are counted here. `rejected_labels_agree` has none.
+#[test]
+fn exclusions_in_the_last_second_agree() {
+    let tally = Tally::default();
+    slow(3_000, in_the_last_second, |c| check(&c, &tally));
+    let tally = tally.into_inner().unwrap();
+    println!("{tally:?}");
+    let own = ["PROPTEST_CASES", "PROPTEST_RNG_SEED"];
+    if model_only() || own.iter().any(|name| std::env::var_os(name).is_some()) {
+        return;
+    }
+    let pinned = [
+        ("between answers", 3_837),
+        ("between fails", 4_905),
+        ("between, beyond the lookahead, fails", 258),
+        ("matches answers", 11_367),
+        ("matches fails", 633),
+        ("next answers", 6_590),
+        ("next fails", 3_958),
+        (
+            "next, after an excluded start in the last second, answers",
+            1_452,
+        ),
+        ("overlapping answers", 4_385),
+        ("overlapping fails", 4_615),
     ];
     let pinned = pinned.map(|(what, count)| (what.to_string(), count));
     assert_eq!(tally, BTreeMap::from(pinned));
@@ -292,6 +387,34 @@ fn a_label_at_a_start_in_the_last_second() {
         let page = set.between(inst(start)..inst(start + 1), limits).unwrap();
         assert_eq!(page.items, [inst(start)]);
     });
+}
+
+/// The smallest question that waits for #215, the example of docs/temporal.md. With bounds
+/// that end one second later the evaluator fails as the model does.
+#[test]
+fn next_after_an_excluded_start_in_the_last_second() {
+    let errors = Some((RefGap::Error, RefOverlap::Error));
+    let start = at("2011-12-30T09:00:00Z");
+    let mut excluded = daily_at(23, 0);
+    (excluded.month, excluded.day_of_month) = (one(12), one(29));
+    let missing = Err(RefFault::MissingTime);
+    for (end, evaluator) in [(start, Ok(Next::Exhausted)), (start + 1, missing)] {
+        let spec = RefSpec {
+            excludes: vec![excluded.clone()],
+            end: Some(end),
+            ..cal(daily_at(23, 0))
+        };
+        assert_eq!(
+            r::next(&spec, APIA, errors, start - 1),
+            Err(RefFault::MissingTime)
+        );
+        if !model_only() {
+            with_plan(&spec, APIA, errors, |plan| {
+                let got = plan.next(inst(start - 1), WORK).map_err(fault);
+                assert_eq!(got, evaluator, "bounds to {end}");
+            });
+        }
+    }
 }
 
 /// "A rejected label counts if its span meets the bounds." The missing 02:30 of March 9,
