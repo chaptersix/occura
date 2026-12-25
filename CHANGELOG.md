@@ -32,6 +32,11 @@ which a query returns `BudgetExceeded`.
 - Bundled IANA zones cover the whole documented range. Labels and instants
   after 9999-12-30T22:00:00Z returned `OutOfRange`, and an RDATE or EXDATE on
   99991231 made the whole schedule fail to compile.
+- Cron and Temporal queries in a bundled zone find every label of a day that
+  the zone left out, such as December 30, 2011 in Pacific/Apia. A search that
+  started more than four days before the change and ended less than a day before
+  it could miss them. `Gap::Error` then gave no `MissingTime`, and
+  `Gap::ShiftBackward` lost occurrences. Such a query can need more work.
 - `Schedule::from_rule` returns `InputLimit` when its source would exceed
   65,536 bytes. It used to return a schedule whose `source()` did not parse.
 - Quartz and EventBridge cron report an out-of-range or malformed operand
