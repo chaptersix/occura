@@ -367,27 +367,43 @@ struct Parameters {
     period: bool,
 }
 
-fn parameters(list: &[&str]) -> Result<Parameters, Fault> {
+/// "The parameters of these four lines are read from left to right, and all of them
+/// before the value. Each has its own fault where it is read".
+fn parameters(property: &str, list: &[&str]) -> Result<Parameters, Fault> {
     let (mut zone, mut value) = (None, None);
     for parameter in list {
-        let (name, text) = parameter.split_once('=').ok_or(Fault::NotModelled)?;
-        let slot = match name {
+        // "One without = is Invalid(Parameter), a parameter with an empty value, quoted
+        // or not, is Invalid(EmptyParameter) before its name is looked at".
+        let (name, text) = parameter.split_once('=').ok_or(Fault::Invalid)?;
+        if ["", "\"\""].contains(&text) {
+            return Err(Fault::Invalid);
+        }
+        // "The name of a parameter and the value of VALUE compare without regard to case".
+        let slot = match &*name.to_ascii_uppercase() {
             "TZID" => &mut zone,
             "VALUE" => &mut value,
-            _ => return Err(Fault::NotModelled),
+            _ => return Err(Fault::Parameter),
         };
         if slot.replace(text).is_some() {
-            return Err(Fault::NotModelled);
+            return Err(Fault::Invalid);
+        }
+        if !name.eq_ignore_ascii_case("VALUE") {
+            continue;
+        }
+        match &*text.to_ascii_uppercase() {
+            "DATE" | "DATE-TIME" => {}
+            "PERIOD" if property == "RDATE" => {}
+            // This model does not take the quotes off a value.
+            quoted if quoted.contains('"') => return Err(Fault::NotModelled),
+            _ => return Err(Fault::ValueType),
         }
     }
-    let (date, period) = match value {
-        None | Some("DATE-TIME") => (false, false),
-        Some("DATE") => (true, false),
-        Some("PERIOD") => (false, true),
-        Some(_) => return Err(Fault::NotModelled),
-    };
+    let is = |own: &str| value.is_some_and(|value: &str| value.eq_ignore_ascii_case(own));
+    let (date, period) = (is("DATE"), is("PERIOD"));
+    // "TZID together with VALUE=DATE is Invalid(DateParameters)", "after every parameter
+    // has been read with its own fault, and before the value".
     if date && zone.is_some() {
-        return Err(Fault::NotModelled);
+        return Err(Fault::Invalid);
     }
     Ok(Parameters {
         zone: zone.map(String::from),
@@ -399,19 +415,18 @@ fn parameters(list: &[&str]) -> Result<Parameters, Fault> {
 impl Parameters {
     /// One date or time of the line, with its basis.
     fn when(&self, text: &str) -> Result<(i64, Basis), Fault> {
-        let read = label(text, self.date);
-        let z = !self.date && text.ends_with(['Z', 'z']);
-        match (&self.zone, read) {
-            // No text says which of the two faults of such a value comes first.
-            (Some(_), Err(Fault::LeapSecond)) if z => Err(Fault::NotModelled),
-            (_, Err(fault)) => Err(fault),
-            // "A Z on a line with TZID stays Invalid."
-            (Some(_), Ok((_, true))) => Err(Fault::Invalid),
-            (Some(name), Ok((label, _))) => Ok((label, Basis::Zoned(name.clone()))),
-            (None, Ok((label, _))) if self.date => Ok((label, Basis::Date)),
-            (None, Ok((label, true))) => Ok((label, Basis::Utc)),
-            (None, Ok((label, false))) => Ok((label, Basis::Floating)),
+        // "A Z on a line with TZID is Invalid before its seconds are read".
+        if self.zone.is_some() && text.ends_with(['Z', 'z']) {
+            return Err(Fault::Invalid);
         }
+        let (label, utc) = label(text, self.date)?;
+        let basis = match &self.zone {
+            Some(name) => Basis::Zoned(name.clone()),
+            None if self.date => Basis::Date,
+            None if utc => Basis::Utc,
+            None => Basis::Floating,
+        };
+        Ok((label, basis))
     }
 }
 
@@ -437,35 +452,26 @@ impl Seen {
     }
 }
 
-/// The values of a line without periods.
+/// The values of a line without periods, "read from left to right, each with its form
+/// first and then its basis". That holds for a list in DTSTART or DTEND too, "before it
+/// is refused as a list".
 fn dates(
     line: &Parameters,
     value: &str,
     listed: bool,
     seen: &mut Seen,
 ) -> Result<Vec<Dated>, Fault> {
-    let mut found = Vec::new();
-    let mut mixed = Ok(());
-    for item in value.split(',') {
-        let (label, basis) = match line.when(item) {
-            Ok(when) => when,
-            // No text says which of these two values of one line is reported.
-            Err(_) if mixed.is_err() => return Err(Fault::NotModelled),
-            Err(fault) => return Err(fault),
-        };
+    let one = |item: &str| {
+        let (label, basis) = line.when(item)?;
         let utc = basis == Basis::Utc;
-        found.push(Dated {
+        seen.add(basis, listed)?;
+        Ok(Dated {
             label,
             utc,
             end: None,
-        });
-        // A list in DTSTART or DTEND is Invalid by itself, and no text says whether
-        // another basis within it is reported before that.
-        let inside = !listed && found.len() > 1;
-        let added = seen.add(basis, listed);
-        mixed = mixed.and(added.map_err(|fault| if inside { Fault::NotModelled } else { fault }));
-    }
-    mixed.map(|()| found)
+        })
+    };
+    value.split(',').map(one).collect()
 }
 
 /// "The values of a line are read from left to right, each with its form first, then
@@ -636,11 +642,8 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
                 }
             }
             "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => {
-                let line = parameters(&list)?;
+                let line = parameters(name, &list)?;
                 let listed = matches!(name, "RDATE" | "EXDATE");
-                if line.period && name != "RDATE" {
-                    return Err(Fault::ValueType);
-                }
                 let values = match line.period {
                     true => periods(&line, value, &mut seen)?,
                     false => dates(&line, value, listed, &mut seen)?,
