@@ -184,6 +184,30 @@ answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
+#### Periods and UTC values in the model
+
+The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
+[UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), from those two
+sections alone. The evaluator refuses both, so nothing compares them yet.
+[duration_periods.rs](../design/duration_periods.rs) holds the model's own tests, in the
+target `durations`:
+
+* One test for each rule, which quotes it, with values derived by hand: the reading of a
+  period, its two lengths, one start with several sources, exclusions, bounds, equality
+  of parsed values, each fault with its place in the order, and the search before a
+  window with the starts that it reads.
+* Two properties over generated schedules near the changes of 12 zones, under all 25
+  policies, with up to three added values. The occurrences equal those computed in a
+  second way: each period as an event of its own, laid over the same schedule with plain
+  RDATEs. And the search from the one lower bound equals the filter over every
+  occurrence, for pages of any size. A third test counts that the generator reaches the
+  interesting cases.
+
+The model answers `Fault::NotModelled` where the profile gives no order for two faults:
+a plain RDATE or EXDATE list with another basis in one value and a bad form in a later
+one, a list with two bases in DTSTART or DTEND, and one date-time with a TZID, a `Z` and a second of 60. It has no query for starts
+and so no `KnownEmpty`, and it counts no work.
+
 #### The evaluator against the cases and the model
 
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
@@ -278,18 +302,14 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 `mise run fresh-properties` also runs the properties of `series` [from a new
 seed](#fresh-seeds).
 
-A failed query returns every fault that it may report. Accept any of them. For
-`Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
-One is left: under the overlap policy Both, a label of the master with one of its two
-instants after the supported years.
+A failed query returns every fault that it may report. Accept any of them.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
-a set that are cron or Temporal plans, an `OutOfRange` label of the master at the
-edge of the supported years, and a master with
+a set that are cron or Temporal plans, the empty schedule as a master, and a master with
 [periods](rfc5545.md#periods-in-a-series) or
-[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). Those two are
-valid. The model of event ends does not read them, so the result is
-`Fault::NotModelled`.
+[UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). The last two are
+valid. The model of event ends reads them and the model of a series does not, so its
+result is `Fault::NotModelled`.
 
 ## CI
 
