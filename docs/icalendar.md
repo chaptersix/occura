@@ -849,6 +849,7 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | A: 9 = `RRULE:FREQ=DAILY;X-A=1` | Row `Unsupported(RulePart)`, line 4, by [the faults of a rule](rfc5545.md#the-faults-of-a-rule) |
 | A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT2H` | June 3 to 7 from 16:00Z to 17:00Z, and June 10 from 16:00Z to 18:00Z |
 | A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z/PT0S` | Row `Unsupported(LeapSecond)`, line 4. The start of a period is read before its end |
+| A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z` | Row `Invalid`, line 4. Without a `/` it is no period, whatever its second |
 | A: 9 + `EXDATE;VALUE=PERIOD:20240604T160000Z/PT2H` | Row `Unsupported(ValueType)`, line 10 |
 | A: 9 + `EXDATE:20240604T160000Z` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
 | B: 13 + `DTSTAMP:20240601T000000` | Row `Unsupported(ExpectedUtc)`, line 14 |
