@@ -1,0 +1,297 @@
+//! Specs under a policy that rejects a label: the evaluator against the model, near a
+//! change of offset. A child of `props` in `temporal.rs`.
+//!
+//! Calendars, exclusions, bounds and questions lie on quarters of an hour around the
+//! change, so that a rejected label often meets a start, an exclusion or a bound.
+use super::*;
+use occura::recurrence::{IanaZone, Length, Limits};
+use production::production_policy;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+const QUARTER: i64 = 900;
+const HOUR: i64 = 3_600;
+
+#[derive(Clone, Debug)]
+struct Faulty {
+    zone: &'static str,
+    /// The change.
+    near: i64,
+    spec: RefSpec,
+    policy: (RefGap, RefOverlap),
+    length: i64,
+    /// Offsets from the change of `matches` and `next`.
+    instants: Vec<i64>,
+    /// Two bounds, a cursor and a page size.
+    windows: Vec<(i64, i64, Option<i64>, usize)>,
+}
+
+/// A quarter of an hour near the change, or a second beside it.
+fn moment() -> impl Strategy<Value = i64> {
+    let beside = prop_oneof![4 => Just(0), 1 => Just(-1), 2 => Just(1)];
+    (-12..=12i64, beside).prop_map(|(quarters, beside)| quarters * QUARTER + beside)
+}
+
+/// One label a day, or the same minute of some hours. The label is that of an instant
+/// near the change, by the clock before or after it.
+fn labels(near: i64, offsets: [i64; 2]) -> impl Strategy<Value = RefCalendar> {
+    let hours = prop_oneof![3 => Just(0), 1 => 1..=3i32];
+    (-8..=8i64, 0..2usize, hours).prop_map(move |(quarters, side, more)| {
+        let label = Near::new(near + quarters * QUARTER + offsets[side]);
+        let minute = (near + quarters * QUARTER + offsets[side]).rem_euclid(HOUR) / 60;
+        let mut c = daily_at(label.hour, minute as i32);
+        c.hour = vec![rg(label.hour, (label.hour + more).min(23), 1)];
+        c
+    })
+}
+
+fn faulty() -> impl Strategy<Value = Faulty> {
+    let zones = ZONES
+        .into_iter()
+        .flatten()
+        .filter(|name| *name != "Asia/Kolkata");
+    let zones = prop::sample::select(zones.collect::<Vec<_>>());
+    (zones, 0..4_096usize).prop_flat_map(|(zone, pick)| {
+        let (near, before) = anchor(Some(zone), Place::Change(pick));
+        let offsets = [before, kit::offset(zone, near)];
+        let calendars = || labels(near, offsets);
+        let interval = (1..=8i64, 0..8i64).prop_map(|(every, phase)| {
+            let every = every * QUARTER;
+            (every, phase * QUARTER % every)
+        });
+        let bound = || moment().prop_map(move |t| near + t);
+        let spec = (
+            prop::collection::vec(calendars(), 1..4),
+            prop::collection::vec(calendars(), 0..4),
+            prop::option::weighted(0.2, interval),
+            prop::option::weighted(0.3, bound()),
+            // Exclusions can remove every start, and `next` would go on to 2101.
+            prop_oneof![2 => Just(near + 3 * DAY), 1 => bound()],
+        );
+        let spec = spec.prop_map(|(calendars, excludes, interval, start, end)| RefSpec {
+            calendars,
+            excludes,
+            intervals: interval.into_iter().collect(),
+            start,
+            end: Some(end),
+            ..RefSpec::default()
+        });
+        use {RefGap as G, RefOverlap as O};
+        let policy = prop_oneof![
+            3 => Just((G::Error, O::Error)),
+            1 => Just((G::Error, O::Both)),
+            1 => Just((G::Skip, O::Error)),
+        ];
+        let window = (moment(), moment(), prop::option::of(moment()), 1..=4usize);
+        (
+            spec,
+            policy,
+            prop::sample::select(vec![0, 1, HOUR, 5 * HOUR]),
+            prop::collection::vec(moment(), 8),
+            prop::collection::vec(window, 4),
+        )
+            .prop_map(move |(spec, policy, length, instants, windows)| Faulty {
+                zone,
+                near,
+                spec,
+                policy,
+                length,
+                instants,
+                windows,
+            })
+    })
+}
+
+fn fault(error: Error) -> RefFault {
+    match error {
+        Error::MissingTime => RefFault::MissingTime,
+        Error::RepeatedTime => RefFault::RepeatedTime,
+        Error::OutOfRange => RefFault::OutOfRange,
+        other => panic!("occura: {other:?}"),
+    }
+}
+
+type Tally = Mutex<BTreeMap<String, usize>>;
+
+fn check(c: &Faulty, tally: &Tally) {
+    let count = |what: &str, failed: bool| {
+        let outcome = if failed { "fails" } else { "answers" };
+        let what = format!("{what} {outcome}");
+        *tally.lock().unwrap().entry(what).or_default() += 1;
+    };
+    r::validate(&c.spec).unwrap();
+    let zone = IanaZone::load(c.zone).unwrap().as_zone();
+    let plan = production_spec(&c.spec).unwrap();
+    let plan = plan
+        .compile_in(zone, production_policy(Some(c.policy)))
+        .unwrap();
+    // Length zero is that of a plan without one.
+    let lasting = match c.length {
+        0 => plan.clone(),
+        length => plan.clone().lasting(Length::exact(length as u64)).unwrap(),
+    };
+    let range = c.near - 3 * DAY..c.near + 3 * DAY;
+    let queries =
+        |spec: &RefSpec| r::Queries::new(spec, Some(c.zone), Some(c.policy), range.clone());
+    let included = RefSpec {
+        excludes: vec![],
+        ..c.spec.clone()
+    };
+    let (model, candidates) = (queries(&c.spec), queries(&included));
+    for t in c.instants.iter().map(|t| c.near + t) {
+        let got = plan.matches(inst(t), WORK).map_err(fault);
+        assert_eq!(
+            got,
+            model.matches(t),
+            "matches at {t}: occura, then the model"
+        );
+        count("matches", got.is_err());
+        let got = plan
+            .next(inst(t), WORK)
+            .map_err(fault)
+            .map(|next| match next {
+                Next::At(t) => Some(t.unix_seconds()),
+                _ => None,
+            });
+        let want = r::next(&c.spec, Some(c.zone), Some(c.policy), t);
+        assert_eq!(got, want, "next after {t}: occura, then the model");
+        count("next", got.is_err());
+    }
+    for &(a, b, after, items) in &c.windows {
+        let w = c.near + a.min(b)..c.near + a.max(b) + 1;
+        let after = after.map(|t| c.near + t).filter(|t| w.contains(t));
+        let bounds = inst(w.start)..inst(w.end);
+        let limits = Limits { work: WORK, items };
+        let page = match after {
+            None => plan.between(bounds.clone(), limits),
+            Some(last) => plan.resume(bounds.clone(), inst(last), limits),
+        };
+        let got = page.map_err(fault).map(|page| {
+            let starts = page.items.iter().map(|t| t.unix_seconds());
+            (starts.collect(), page.more.map(|t| t.unix_seconds()))
+        });
+        let want = model.between(w.clone(), after, items);
+        let until = |end| {
+            let end = Some(end);
+            queries(&RefSpec {
+                end,
+                ..c.spec.clone()
+            })
+        };
+        // "`next`, `between` and `resume` can read a calendar beyond the start that they
+        // return or their lookahead, and fail for a label there."
+        let beyond = |model: &r::Queries, to| model.between(w.start..to, after, 65_536).err();
+        let only_occura = want.is_ok() && got.is_err();
+        // The last second that is in the window and in the bounds of the spec.
+        let last = c.spec.end.map_or(w.end - 1, |end| end.min(w.end - 1));
+        if only_occura && got.clone().err() == beyond(&model, w.end) {
+            count("between, beyond the lookahead,", true);
+        } else if only_occura
+            && candidates.matches(last) == Ok(true)
+            && got.clone().err() == beyond(&until(last + 1), last + 2)
+        {
+            // The label projects first to a start, perhaps an excluded one, in the last
+            // second. A search after it would fail, and the rules of a set ask for none.
+            count("between, at a start in the last second,", true);
+        } else {
+            let what = format!("{items} starts of {w:?} after {after:?}");
+            assert_eq!(got, want, "{what}: occura, then the model");
+            count("between", got.is_err());
+        }
+        let page = match after {
+            None => lasting.overlapping(bounds, limits),
+            Some(last) => lasting.resume_overlapping(bounds, (inst(last), inst(last)), limits),
+        };
+        let got = page.map_err(fault).map(|page| {
+            let starts = page.items().iter().map(|item| item.start().unix_seconds());
+            (
+                starts.collect(),
+                page.more().map(|more| more.0.unix_seconds()),
+            )
+        });
+        let want = model.overlapping(w.clone(), c.length, after, items);
+        assert_eq!(
+            got, want,
+            "{items} items of {w:?} after {after:?}: occura, then the model"
+        );
+        count("overlapping", got.is_err());
+    }
+}
+
+#[test]
+fn rejected_labels_agree() {
+    let tally = Tally::default();
+    slow(20_000, faulty, |c| check(&c, &tally));
+    let tally = tally.into_inner().unwrap();
+    println!("{tally:?}");
+    let own = ["PROPTEST_CASES", "PROPTEST_RNG_SEED"];
+    if model_only() || own.iter().any(|name| std::env::var_os(name).is_some()) {
+        return;
+    }
+    let pinned = [
+        ("between answers", 62_955),
+        ("between fails", 16_935),
+        ("between, at a start in the last second, fails", 27),
+        ("between, beyond the lookahead, fails", 83),
+        ("matches answers", 146_293),
+        ("matches fails", 13_707),
+        ("next answers", 130_003),
+        ("next fails", 29_997),
+        ("overlapping answers", 62_226),
+        ("overlapping fails", 17_774),
+    ];
+    let pinned = pinned.map(|(what, count)| (what.to_string(), count));
+    assert_eq!(tally, BTreeMap::from(pinned));
+}
+
+/// "A rejected label counts if its span meets the bounds." The missing 02:30 of March 9,
+/// 2025 has the span 06:30Z to 07:30Z, which can also hold both bounds.
+#[test]
+fn a_span_and_the_bounds() {
+    let near = at("2025-03-09T07:00:00Z");
+    let day = near - DAY..near + DAY;
+    let errors = Some((RefGap::Error, RefOverlap::Error));
+    let limits = Limits {
+        work: WORK,
+        items: 9,
+    };
+    for (start, end, counts) in [
+        (-900, 900, true),
+        (0, 0, true),
+        (1_800, 9_000, true),
+        (1_801, 9_000, false),
+        (-9_000, -1_800, true),
+        (-9_000, -1_801, false),
+    ] {
+        let spec = RefSpec {
+            start: Some(near + start),
+            end: Some(near + end),
+            ..cal(daily_at(2, 30))
+        };
+        let what = format!("{start} to {end}");
+        let (is, page) = match counts {
+            true => (Err(RefFault::MissingTime), Err(RefFault::MissingTime)),
+            false => (Ok(false), Ok((vec![], None))),
+        };
+        // The bounds that lie in the span, or both.
+        let inside = move |t: &i64| !counts || t.abs() <= 1_800;
+        let instants = [start, end].into_iter().filter(inside).map(|t| near + t);
+        let model = r::Queries::new(&spec, NY, errors, day.clone());
+        for t in instants.clone() {
+            assert_eq!(model.matches(t), is, "{what}: model");
+        }
+        assert_eq!(model.between(day.clone(), None, 9), page, "{what}: model");
+        if model_only() {
+            continue;
+        }
+        with_plan(&spec, NY, errors, |plan| {
+            for t in instants.clone() {
+                let got = plan.matches(inst(t), WORK).map_err(fault);
+                assert_eq!(got, is, "{what}: occura");
+            }
+            let got = plan.between(inst(day.start)..inst(day.end), limits);
+            let got = got.map(|page| page.items.len()).map_err(fault);
+            assert_eq!(got, page.map(|page| page.0.len()), "{what}: occura");
+        });
+    }
+}

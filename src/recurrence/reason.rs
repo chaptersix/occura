@@ -25,6 +25,8 @@ macro_rules! reasons {
     };
 }
 
+// In the order of their codes in docs/host.md, then those without a code. A recurrence set
+// ranks two faults of one status by it. A test of the host API checks it.
 reasons! {
     Cursor = "cursor",
     CursorVersion = "cursor format version",
@@ -59,15 +61,6 @@ reasons! {
     MixedTimeBases = "mixed time bases",
     DuplicateStart = "duplicate DTSTART",
     MissingStart = "missing DTSTART",
-    DuplicateEnd = "duplicate DTEND",
-    DuplicateDuration = "duplicate DURATION",
-    EndWithDuration = "DTEND with DURATION",
-    EndNotLater = "DTEND not later than DTSTART",
-    DurationSyntax = "duration syntax",
-    NegativeDuration = "negative duration",
-    ZeroLength = "length of zero",
-    DateLength = "DATE with a length in hours, minutes or seconds",
-    ExistingLength = "plan with a length already",
     NonAsciiRule = "non-ASCII RECUR",
     RuleWhitespace = "whitespace in RECUR",
     RulePart = "rule part",
@@ -153,6 +146,12 @@ reasons! {
     CronNearestDay = "nW day",
     CronNearestLarge = "nW beyond 28",
     CronNthWeekday = "nth weekday",
+    TemporalRangeStart = "range start outside the field",
+    TemporalRangeEnd = "range end outside the field",
+    TemporalRangeStep = "range step",
+    TemporalComment = "comment too long",
+    TemporalZeroInterval = "zero interval",
+    TemporalIntervalPhase = "interval phase at or beyond the period",
     CronDottedI = "U+0130 in a name",
     CronFiveToSevenFields = "expected five to seven fields",
     CronComment = "comment too long",
@@ -168,13 +167,16 @@ reasons! {
     CronFractionalDuration = "fractional duration",
     CronShortInterval = "interval below one second",
     CronIntervalPhase = "phase at or beyond the interval",
-    TemporalRangeStart = "range start outside the field",
-    TemporalRangeEnd = "range end outside the field",
-    TemporalRangeStep = "range step",
-    TemporalComment = "comment too long",
-    TemporalZeroInterval = "zero interval",
-    TemporalIntervalPhase = "interval phase at or beyond the period",
     TemporalZoneConflict = "conflicting time zone names",
+    DuplicateEnd = "duplicate DTEND",
+    DuplicateDuration = "duplicate DURATION",
+    EndWithDuration = "DTEND with DURATION",
+    EndNotLater = "DTEND not later than DTSTART",
+    DurationSyntax = "duration syntax",
+    NegativeDuration = "negative duration",
+    ZeroLength = "length of zero",
+    DateLength = "DATE with a length in hours, minutes or seconds",
+    ExistingLength = "plan with a length already",
     #[cfg(feature = "ical")]
     IcalStructure = "BEGIN and END do not nest, or a line outside every calendar",
     #[cfg(feature = "ical")]

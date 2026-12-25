@@ -317,6 +317,9 @@ are inclusive. The server compares at whole seconds, so an adapter rounds
 a fractional `start_time` and `end_time` down. A spec whose end precedes
 its start is empty.
 
+A rejected label counts if its span, from its first to its last projection, meets the
+bounds. If the whole span lies before `lower` or after `upper`, the label fails no query.
+
 ### Exclusions
 
 An occurrence is removed when its instant matches any exclusion calendar:
@@ -358,9 +361,7 @@ Under an error policy one member can fail where another has a start. The rules a
 and cron strings as the included members and the exclusion calendars as the excluded
 ones. An error wins among the first and an answer among the second. The order in which a
 spec lists its members does not change the answer, the fault or the budget that a query
-needs. How the budget is divided among the members is not specified beyond that. This is
-decided and not yet implemented
-([issue 156](https://github.com/chaptersix/occura/issues/156)).
+needs. How the budget is divided among the members is not specified beyond that.
 
 A spec is still one plan with one length, not a set. In `matches` and the overlap query
 an included calendar fails only for a label that counts by the starts of the whole spec,

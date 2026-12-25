@@ -80,6 +80,20 @@ which a query returns `BudgetExceeded`.
   DTSTART has a TZID. They were `Unsupported(ValueType)` and
   `Unsupported(MixedTimeBases)`. A value in UTC before a DTSTART with another basis
   can move the fault to a later line (#153).
+- The answer, the fault and the least budget of a query on a `RecurrenceSet` do not
+  depend on the order in which its members were added
+  ([the rules](docs/engine.md#when-a-member-of-a-set-fails)). The same holds for the
+  lists of a Temporal spec (#156). Where it depended on the order before:
+
+  | Query | Before, in one order or the other | Now |
+  |---|---|---|
+  | `matches` where an included member fails beside one with the start | `true` or `MissingTime` | `MissingTime` |
+  | Any query where an excluded member fails beside one that excludes the start | `MissingTime` or excluded | Excluded |
+  | `matches` where the first included member asked has the start | The others were not asked | Every included member is asked and charged for |
+
+  A step of a set charges a unit for each member it asks before it asks the first, and
+  each member then has the same budget. If several members fail in one step, the
+  fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.
 
 ### API changes to the unreleased recurrence module
 

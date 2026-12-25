@@ -259,21 +259,10 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-A query in one class, the set member order, is counted under its name and never as
-agreement. The model follows [the contract](engine.md#when-a-member-of-a-set-fails), so it
-gives one answer. The evaluator's still depends on the order of the members
-([issue 156](https://github.com/chaptersix/occura/issues/156)). A query is in the class only if
-the evaluator differs from the model, and its answer is what the same members give in
-some order when each step stops at the first that settles it. `outcomes` and `pages`
-derive those answers from the model's answer for each plan, and the model's own answer has
-to be among them. More than one is possible only where at one instant a member fails and
-another of the same kind has the start or fails too:
-`members_that_fail_and_have_the_start`, `matches_on_a_set_with_a_member_that_fails`.
-
-| Generated sets in the class | `matches` | Pages |
-|---|---|---|
-| Before, where the model or the text left the outcome open | 89 of 21,092 | 4 of 20,373 |
-| Now, where the evaluator differs from the model | 28 | 0 |
+Every query on a set agrees with the model, whatever the order of its members. The
+smallest sets with a member that fails beside one with the start are
+`members_that_fail_and_have_the_start` and `matches_on_a_set_with_a_member_that_fails`.
+[Another target](#the-order-of-the-members) asks every order.
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
 No generated input has one.
@@ -345,18 +334,20 @@ Generated, in [duration_periods_compared.rs](../design/duration_periods_compared
   are read as [above](#the-evaluator-against-the-cases-and-the-model), with all pages
   joined against one call. Two are read with `between` and `resume`.
 * 2,500 sets of three such events around one change, or with two in a set of their own:
-  the same pages, `matches`, and `next` and `between` where no policy rejects a label.
+  the same pages, `matches`, `next` and `between`. A rule there without an end gets an
+  UNTIL 30 days after the change, so that a set whose exclusions remove every start does
+  not search to the year 9999. `an_exclusion_that_removes_every_start` is one set that
+  does, by hand.
 * 20,000 fragments of good and faulty lines in any order, for the fault that is reported.
   Where the first fault is one for which the profile names the reason of `Invalid`, the
   reason is compared too. That is a bad parameter or a `Z` on a line with TZID.
 
-This comparison does not use the model's queries for starts. The overlap query on the
-event without lengths answers `between`, and that query up to the next start tells whether
-a rejected label fails `next`.
+For a single event this comparison does not use the model's queries for starts. The
+overlap query on the event without lengths answers `between`, and that query up to the
+next start tells whether a rejected label fails `next`. For a set under a policy that
+rejects a label it does use them.
 
-Every answer agrees or is in the class of the set member order, as above. In these sets it
-holds 86 answers of `matches` and no page. It held 173 while the model left the outcome
-open, and the evaluator agrees with the model on the other 87. The counts are asserted for the fixed seed. A
+Every answer agrees. The counts are asserted for the fixed seed. A
 failure shrinks and is repeated as above, with `periods_compared` as the name of the tests.
 It saves its seed in `design/duration_periods_compared.proptest-regressions`.
 They add 10 to 13 seconds to the design tests on four cores.
@@ -379,28 +370,59 @@ and faults, which can also need a given budget.
 
 The models run the table, each case in every order that `orders` lists:
 
-| Test target | Cases of 125 | A member that the model cannot express |
+| Test target | Cases of 126 | A member that the model cannot express |
 |---|---|---|
 | `durations` | 94 | A series, a Temporal plan |
 | `series`, with every plan as a series without overrides | 104 | A Temporal plan |
 | `temporal`, for a set of one Temporal plan | 8 | Any other member |
 
-The 13 cases about [the budget of a step](engine.md#the-budget-of-a-step) run in no model,
+The 14 cases about [the budget of a step](engine.md#the-budget-of-a-step) run in no model,
 since no model counts work. A type of the caller that no budget satisfies is a member that
 always fails, so the cases with one do run.
 [set_models.rs](../design/set_models.rs) holds the runner of the first two targets. Each
 target names the cases that it leaves out with the reason, or for `temporal` the ones that
 it runs, and fails if that list is not exact.
 
-No evaluator runs the table yet.
-[set_table.rs](../design/set_table.rs) checks its form: the documents have each quoted
-sentence, each sentence has a case, instants and answers are well formed, and a case has at
-least two orders. `WAITING` there names each file that is to run the cases and the part of
-issue 156 that adds it. An entry fails once its file uses the table.
+[set_evaluator.rs](../design/set_evaluator.rs) runs the table through the evaluator in the
+target `set_order`: 116 of the 126 cases, those about a budget included. The other ten have
+a series and wait for [package O4](../design/calendar.md). It names them, and fails if that
+list is not exact.
+
+[set_table.rs](../design/set_table.rs) checks the form of the table: the documents have
+each quoted sentence, each sentence has a case, instants and answers are well formed, and a
+case has at least two orders. It also checks that every runner reads the table.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test set_table
 cargo test --locked --manifest-path design/Cargo.toml --test durations --test series --test temporal sets_with_a_member_that_fails
+cargo test --locked --manifest-path design/Cargo.toml --test set_order hand_cases_in_every_order
+```
+
+#### The order of the members
+
+[set_order.rs](../design/set_order.rs) needs no model. It asks a generated set or Temporal
+spec the same questions in several orders of its members. Every order must give the same
+answer or fault, and need the same least budget:
+
+* 600 sets of two to four members, in every order of the members and with the lists
+  inside a member as they are and turned round. A member is a rule, a cron expression, a
+  Temporal spec, a type of the caller with given starts, faults and a least budget, or a set
+  of these. They lie near the changes of real and made-up zones, one of them in the last
+  hours of the year 9999, and mostly under policies that reject a label.
+* 600 Temporal specs, in every order of the calendars and of the exclusions. Cron strings
+  and intervals are turned round.
+* 12 questions for each: `matches`, `next`, `between`, `overlapping` and the two ways to
+  resume, in windows that often end in the last second after a start. The least budget is
+  found by bisection, up to 1,024 units.
+
+One test counts how often a member fails beside another with the start, so that the
+properties cannot pass on easy sets. The smallest counterexamples of the evaluator before
+this rule are named tests. An evaluator that is wrong in the same way in every order passes
+the two properties. The hand-derived cases and the comparisons with the models find that. It
+takes about 15 seconds.
+
+```sh
+PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test set_order
 ```
 
 ### Series
@@ -971,8 +993,21 @@ default and with random explicit policies.
 Under an error policy `Queries` in the model answers `matches`, `next`, `between` and the
 overlap query with the fault that [the profile](temporal.md#queries-and-work) gives, for
 lengths in seconds. Its tests in temporal.rs follow the sentences of that section, with
-the calendars and the exclusions in both orders. They ask the model alone: the comparison
-with Occura has no error policies.
+the calendars and the exclusions in both orders. They ask the model alone.
+
+[temporal_faults.rs](../design/temporal_faults.rs) compares the evaluator with those
+answers, for 20,000 generated specs in six zones that change their offset. Calendars,
+exclusions, bounds and questions lie on quarters of an hour near a change, so that a
+rejected label often meets a start. `matches`, `next` and the overlap query agree everywhere. `between` and `resume`
+agree except where the evaluator fails and the model does not, because the evaluator
+[can read a calendar beyond its lookahead](temporal.md#queries-and-work). Each such page
+has to fail in the model too when it is longer or ends a second later. That is 110 of
+80,000 pages, in two counted situations:
+
+| Situation | Pages |
+|---|---|
+| A rejected label after the lookahead | 83 |
+| A rejected label that projects first to a start in the last second of the window or of the bounds | 27 |
 
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.

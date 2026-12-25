@@ -343,11 +343,6 @@ Which of these member queries a set makes, and what it does with one that fails,
 
 ### When a member of a set fails
 
-**Decided, not yet implemented**
-([issue 156](https://github.com/chaptersix/occura/issues/156)). Until it is, the
-outcome can depend on the order where a member fails and another of the same kind,
-included or excluded, has the start or fails too.
-
 No query on a `RecurrenceSet` depends on the order in which its members were added:
 not its answer, not its fault, and not the budget it needs. A query is a sequence of
 steps. One step asks several members the same question.

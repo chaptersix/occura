@@ -1379,6 +1379,8 @@ fn mixed_faults_differ_in_precedence() {
 
 // ------------------------------------------------------------------ production comparison goes below
 
+// `faults` is a file beside this one.
+#[path = "."]
 mod props {
     use super::*;
     use chrono::{Datelike, Timelike};
@@ -2403,6 +2405,9 @@ mod props {
             }
         }
     }
+
+    #[path = "temporal_faults.rs"]
+    mod faults;
 
     /// Heavy sweep: more cases and wider windows.
     mod heavy {
