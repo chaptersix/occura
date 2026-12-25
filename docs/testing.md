@@ -996,6 +996,11 @@ The same tasks give the three libraries whole calendar files, for the reader of
 apart, and two generated sets. The results are in
 `design/results/ical-files-*.jsonl`.
 
+The files with a VTIMEZONE, those of `design/corpus/written/zones/` among them,
+and a set generated from a fixed seed are recorded with the offsets of
+[their own zones](../design/comparisons/ical/README.md#files-with-their-own-zones),
+in `design/results/ical-zones-*.jsonl`.
+
 ```sh
 mise run record-ical-rs
 mise run record-ical4j
