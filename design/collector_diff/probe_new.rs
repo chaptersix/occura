@@ -17,6 +17,7 @@ impl super::Plan {
             match from {
                 Retained::Point(t) => to.extend(t),
                 Retained::Page(set) => to.extend(set.iter()),
+                Retained::Spans(_) => unreachable!("no search for spans"),
             }
         }
         struct Trace<'a> {

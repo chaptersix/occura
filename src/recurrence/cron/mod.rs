@@ -23,12 +23,13 @@ mod tests;
 use super::calendar::{DAY, END};
 use super::length::{Ends, Span};
 use super::resolution::Mapping;
+use super::spans::{self, Items, Search, View};
 use super::zone::relevant_mapped;
 #[cfg(feature = "iana")]
 use super::zone::Neighborhood;
 use super::{
-    Error, Gap, Instant, Length, Limits, LocalDateTime, Next, Overlap, Page, Policy, Reason, Zone,
-    LITERAL_CLOCK, PRE_TRANSITION,
+    Error, Gap, Instant, IntoQueryTime, Length, Limits, LocalDateTime, Next, Overlap, Page, Policy,
+    Reason, Spans, Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -340,6 +341,51 @@ impl CronPlan {
         self.ends()
             .query(self.length, start, work, |work| self.matches(start, work))
     }
+    /// The first page of the occurrences that overlap a window, `start` up to
+    /// but not including `end`: every one that starts in it, whatever its
+    /// length, and every one in progress at `start`. An empty window overlaps
+    /// nothing. Without a length every
+    /// occurrence has length zero.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a window that ends before it starts or a page of zero
+    /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
+    /// ends after year 9999. A local time that the policy rejects fails the
+    /// query from the earliest start that could overlap the window up to the
+    /// last one that the page needs. Each end costs one unit of `work`
+    /// more than its start.
+    pub fn overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, None, limits)
+    }
+    /// Continue strictly after `last`, the pair from [`Spans::more`], with the
+    /// same window. The pair can lie before the window, where an occurrence in
+    /// progress can start. It is `Invalid` at or after the end of the window, or
+    /// if its two values differ.
+    pub fn resume_overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, Some(last), limits)
+    }
+}
+
+impl spans::Overlap for CronPlan {
+    fn search(&self, view: View, want: usize, mut work: usize) -> Result<Items, Error> {
+        let ends = self.ends();
+        let mut search = Search::new(view, want, ends, self.length);
+        let window = search.least..search.stop();
+        let mut found = Found::Spans(&mut search, Some(ends));
+        self.labels()
+            .collect(window.start, window.end, &mut found, &mut work)?;
+        Ok(search.items)
+    }
 }
 
 /// The occurrences of the labels that some fields select. Plans of other
@@ -377,12 +423,12 @@ impl Labels<'_> {
         work: usize,
     ) -> Result<Option<Instant>, Error> {
         let mut found = Found::Point(None);
-        self.collect(window.start.0, window.end.0, &mut found, work)?;
+        self.collect(window.start.0, window.end.0, &mut found, &mut { work })?;
         Ok(found.least().map(Instant))
     }
     pub(super) fn matches(&self, t: Instant, work: usize) -> Result<bool, Error> {
         let mut found = Found::Point(None);
-        self.collect(t.0, t.0 + 1, &mut found, work)?;
+        self.collect(t.0, t.0 + 1, &mut found, &mut { work })?;
         Ok(found.least().is_some())
     }
     pub(super) fn between(&self, window: Range<Instant>, l: Limits) -> Result<Page, Error> {
@@ -394,7 +440,7 @@ impl Labels<'_> {
             return Err(Error::InputLimit);
         }
         let mut found = Found::Page(BTreeSet::new(), l.items + 1);
-        self.collect(lo, hi, &mut found, l.work)?;
+        self.collect(lo, hi, &mut found, &mut { l.work })?;
         let Found::Page(mut ts, _) = found else {
             unreachable!()
         };
@@ -408,6 +454,21 @@ impl Labels<'_> {
             items: ts.into_iter().map(Instant).collect(),
             more,
         })
+    }
+
+    /// Report to `search` its first starts in a window, as many as are
+    /// missing, and the rejected labels up to the last of them. All before the
+    /// instant returned are then known.
+    pub(super) fn report(
+        &self,
+        window: &Range<Instant>,
+        search: &mut Search,
+        mut work: usize,
+    ) -> Result<i64, Error> {
+        let (lo, hi) = (window.start.0, window.end.0);
+        let mut found = Found::Spans(search, None);
+        self.collect(lo, hi, &mut found, &mut work)?;
+        Ok(found.upper(hi))
     }
 
     /// The policy for one label, and whether a repeated-time error means
@@ -492,7 +553,9 @@ impl Labels<'_> {
         label: i64,
         needed: Range<i64>,
     ) -> Result<[Option<i64>; 2], Error> {
-        let mapping = self.mapping(near, label)?;
+        self.instants(self.mapping(near, label)?, needed)
+    }
+    fn instants(&self, mapping: Mapping, needed: Range<i64>) -> Result<[Option<i64>; 2], Error> {
         let (policy, undefined) = self.policy(mapping);
         match relevant_mapped(mapping, policy, needed) {
             Err(Error::RepeatedTime) if undefined => {
@@ -575,7 +638,13 @@ impl Labels<'_> {
     /// The least `cap` occurrences in `[lo, hi)`. A label's instants lie in
     /// `[label - max, label - min]`, so labels from `lo + min` are searched
     /// until their instants cannot precede the retained items.
-    fn collect(&self, lo: i64, hi: i64, out: &mut Found, mut work: usize) -> Result<(), Error> {
+    fn collect(
+        &self,
+        lo: i64,
+        hi: i64,
+        out: &mut Found<'_>,
+        work: &mut usize,
+    ) -> Result<(), Error> {
         if lo >= hi {
             return Ok(());
         }
@@ -586,6 +655,8 @@ impl Labels<'_> {
         // `lo`, or at or above the bound, so it can neither answer nor fail.
         let (local_min, local_max, covered) = local_bounds(&near, (min, max));
         let mut from = lo.saturating_add(local_min).max(0);
+        // Whether `from` is a label that a search has found and paid for.
+        let mut paid = false;
         loop {
             let upper = out.upper(hi);
             let near_limit = upper.saturating_add(local_max);
@@ -596,18 +667,34 @@ impl Labels<'_> {
             }
             .min(self.bound);
             if from >= limit {
+                if out.resolved(upper, hi, work)? {
+                    continue;
+                }
                 break;
             }
-            let Some(label) = self.fields.search(from, limit, &mut work)? else {
-                break;
-            };
-            let hits = self.resolve(&near, label, lo..upper)?;
-            for t in hits.into_iter().flatten() {
-                if (lo..hi).contains(&t) {
-                    out.insert(t);
+            if !paid {
+                (from, paid) = self.fields.seek(from, limit, work)?;
+                if from < limit && !paid {
+                    // There is no later label.
+                    from = i64::MAX;
+                }
+                if !paid || from >= limit {
+                    continue;
                 }
             }
-            from = label + 1;
+            let mapping = self.mapping(&near, from)?;
+            match self.instants(mapping, lo..out.needed(upper, hi)) {
+                Ok(hits) => {
+                    for t in hits.into_iter().flatten() {
+                        if (lo..hi).contains(&t) {
+                            out.insert(t);
+                        }
+                    }
+                }
+                Err(error) => out.reject(mapping, error)?,
+            }
+            from += 1;
+            paid = false;
         }
         Ok(())
     }
@@ -636,12 +723,14 @@ type Near = Option<core::convert::Infallible>;
 
 /// Retained occurrences: the least one for point queries, which then need
 /// no allocation, or the least `cap` for pages.
-enum Found {
+enum Found<'a> {
     Point(Option<i64>),
     Page(BTreeSet<i64>, usize),
+    /// A search for spans. Without [`Ends`] it only collects starts.
+    Spans(&'a mut Search, Option<Ends<'a>>),
 }
 
-impl Found {
+impl Found<'_> {
     fn insert(&mut self, t: i64) {
         match self {
             Self::Point(best) => *best = Some(best.map_or(t, |b| b.min(t))),
@@ -651,6 +740,30 @@ impl Found {
                     set.pop_last();
                 }
             }
+            Self::Spans(search, _) => search.insert(t),
+        }
+    }
+    /// The bound for the instants of a label that can matter. A search for
+    /// spans can turn out to need one from `upper` on.
+    fn needed(&self, upper: i64, hi: i64) -> i64 {
+        match self {
+            Self::Spans(..) => hi,
+            _ => upper,
+        }
+    }
+    /// Fail with the error of a label, or keep it until it is known to count.
+    fn reject(&mut self, mapping: Mapping, error: Error) -> Result<(), Error> {
+        match self {
+            Self::Spans(search, _) => search.reject(mapping, error),
+            _ => return Err(error),
+        }
+        Ok(())
+    }
+    /// Told that every instant below `upper` is known. Whether to continue.
+    fn resolved(&mut self, upper: i64, hi: i64, work: &mut usize) -> Result<bool, Error> {
+        match self {
+            Self::Spans(search, Some(ends)) => Ok(search.settle(upper, *ends, work)? && upper < hi),
+            _ => Ok(false),
         }
     }
     /// Instants at or above this bound cannot change the answer.
@@ -658,6 +771,7 @@ impl Found {
         match self {
             Self::Point(Some(t)) => hi.min(*t),
             Self::Page(set, cap) if set.len() == *cap => hi.min(*set.last().unwrap()),
+            Self::Spans(search, _) => hi.min(search.cutoff()),
             _ => hi,
         }
     }
@@ -665,6 +779,7 @@ impl Found {
         match self {
             Self::Point(best) => *best,
             Self::Page(set, _) => set.first().copied(),
+            Self::Spans(..) => None,
         }
     }
 }

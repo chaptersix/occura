@@ -274,12 +274,23 @@ impl Ends<'_> {
             return Ok(None);
         }
         effort::spend();
-        let span = span.unwrap_or(Span::default_for(self.date));
-        supported(self.end(start.0, span)?).map(Some)
+        supported(self.end(start.0, self.span_or_default(span))?).map(Some)
+    }
+    pub(super) fn span_or_default(self, span: Option<Span>) -> Span {
+        span.unwrap_or(Span::default_for(self.date))
+    }
+    /// The most seconds that an occurrence can last. A zone moves the end of
+    /// some days by up to the distance between its offsets.
+    pub(super) fn reach(self, span: Span) -> i64 {
+        let shift = match self.zone {
+            Some(zone) if span.days > 0 => zone.offset_width(),
+            _ => 0,
+        };
+        span.days * DAY + span.seconds + shift
     }
     /// The end of the occurrence at `start`, which can be after the last
     /// supported instant.
-    fn end(self, start: i64, span: Span) -> Result<i64, Error> {
+    pub(super) fn end(self, start: i64, span: Span) -> Result<i64, Error> {
         let label = if self.date {
             self.midnight(start)
         } else if span.days == 0 {
