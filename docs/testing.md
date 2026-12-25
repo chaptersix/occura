@@ -981,6 +981,12 @@ lengths in seconds. Its tests in temporal.rs follow the sentences of that sectio
 the calendars and the exclusions in both orders. They ask the model alone: the comparison
 with Occura has no error policies.
 
+A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
+projects first to a start in the last second of the window, or of the bounds of the spec,
+fails `between` and `resume` if that start is not the lookahead. The model let them answer
+there, against its own overlap query of length 0:
+`a_label_that_projects_first_to_a_start_in_the_last_second`.
+
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.
 [temporal_cron.rs](../design/temporal_cron.rs) holds 43 tests with 1,037
