@@ -317,7 +317,11 @@ If a DST error affects that lookahead, the page fails even when next can
 already return the first hit. Once the lookahead is known, a candidate whose
 earliest projection is at or beyond that cutoff cannot change the page. For
 `matches` at t on a plan the cutoff is t if t is a start of that plan: a rejected
-label whose first projection is t does not fail it. A set asks each member.
+label whose first projection is t does not fail it. A set asks each member. A
+rejected label whose first projection is before the cutoff and whose last projection
+is at or after the lower bound still fails the query. A counted rule fails every
+query whose cutoff is after the first projection of a rejected label that its count
+reaches.
 
 ### Civil range errors at a transition
 
@@ -710,7 +714,11 @@ occurrence of a set member does. A series without overrides fails exactly when i
 plan does.
 
 For a counted rule each interval that is not empty begins at DTSTART, as for a
-plan. An empty interval fails on nothing. If more than one interval fails, the fault
+plan. An interval is empty only if it is empty before it is cut at s, and such an
+interval fails on nothing. An interval that is cut at s is not empty, also when it
+begins at s: it fails for a rejected label whose first projection is before s and
+whose last projection is at or after its beginning, and for a counted rule it begins
+at DTSTART. If more than one interval fails, the fault
 that is reported is unspecified, and a comparison accepts any of them. A DST error
 comes before the `OutOfRange` of an end.
 
