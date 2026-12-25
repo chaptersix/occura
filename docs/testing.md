@@ -875,8 +875,9 @@ from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
 [ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
 exists yet. The tests are of these kinds:
 
-* Every example of the document, one test for each. Another test compares the inputs
-  and the outcomes with the tables of the document, so a changed table fails.
+* Every example of the document but those of file C, one test for each. Another test
+  compares the inputs and the outcomes with the tables of the document, so a changed
+  table fails.
 * Vectors for the rules without an example and for pairs of faults, derived by hand
   from the two documents.
 * Second ways to compute: parameters cut character by character for every text of up
@@ -891,9 +892,30 @@ exists yet. The tests are of these kinds:
   the order of the rows are checked.
 
 Where the document gives only the class of an error, the model has no reason for it,
-and a comparison compares the class alone. The model does not cover the definitions in
-a VTIMEZONE, which the document skips, the queries of a series, or the work of the
-reader.
+and a comparison compares the class alone. The model does not cover the queries of a
+series or the work of the reader. It checks the lines and the nesting of a VTIMEZONE and
+does not use its definitions.
+
+[vtimezone_reference.rs](../design/vtimezone_reference.rs) models
+[the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone) on top of it, by the same
+rules: the three modes, the reading of the definitions of a name with the place of the
+first fault, their equality as read, the onsets, the table with its version, and the
+limits. It enumerates the labels of a rule itself, period by period, and finds the number
+of periods by the formula of the document. It does not call `enumeration.rs`, so that the
+two can be compared.
+
+[vtimezone.rs](../design/vtimezone.rs) also runs the model alone. Its tests are of these
+kinds:
+
+* Every example of file C, with the sentence of the document that decides it. Another test
+  compares the inputs, the outcomes and the sentences with the document.
+* Vectors for each fault, for the order of the faults and for what makes two definitions
+  equal, derived by hand.
+* Second ways to compute: the labels of random rules by `enumeration.rs`, the number of
+  periods by counting them, and the table by the formula for the offset at an instant.
+* The rules that RFC 5545 gives for New York against the bundled zone, through year 9999.
+* A definition with one octet replaced, at every place. Only the absence of a panic is
+  checked.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -907,7 +929,11 @@ modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone
 ```
+
+`mise run fresh-properties` also runs the properties of `vtimezone` [from a new
+seed](#fresh-seeds).
 
 ## Recorded iCalendar series
 
