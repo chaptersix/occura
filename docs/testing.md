@@ -152,8 +152,12 @@ The engine has [event ends](rfc5545.md#event-ends-and-durations) for single
 occurrences. It does not have
 [the overlap query](engine.md#occurrences-that-overlap-a-window) or the ends of a
 set yet. The independent model of all three came first.
-[duration_reference.rs](../design/duration_reference.rs) was written from those
-two sections alone. It reads a fragment, computes each end and answers a window
+[duration_reference.rs](../design/duration_reference.rs) was written from the
+documents alone: those two sections, and for DATE clock selectors, the empty
+schedule and rejected labels [Supported input](engine.md#supported-input),
+[When a DST error affects a query](engine.md#when-a-dst-error-affects-a-query), the
+[fragment parser](rfc5545.md#what-does-the-fragment-parser-accept) and the
+[RECUR reader audit](rfc5545.md#recur-reader-audit). It reads a fragment, computes each end and answers a window
 query in two ways: by a filter over every occurrence since DTSTART, and by the
 search that the profile describes. Offsets come from
 [the TZif decoder](#zone-data).
