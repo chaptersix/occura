@@ -3866,6 +3866,9 @@ cron search and `RecurrenceSet` rely on.
   `greatest_least_gap`: the [round trips](cron.md#previous-occurrence) of
   `next` and `previous`, for any set of instants. That `previous` returns the
   greatest member is tested against the model, not proved.
+* No proof covers the step by which a cron search passes over
+  [labels that its window does not need](cron.md#labels-that-a-window-needs).
+  It is tested.
 * `union`: the least of two exact successor oracles is an exact successor
   oracle for the union. `loop_found` and `loop_none` show that taking the
   union's successor and skipping excluded instants returns exactly the

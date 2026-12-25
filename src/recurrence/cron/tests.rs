@@ -2629,3 +2629,26 @@ fn skipped_labels_are_not_needed_in_iana_zones() {
     }
     assert!(jumps > 500, "{jumps}");
 }
+
+/// Near the ends of the era a label can have one instant in the window and the
+/// other outside years 1 through 9999. It fails the query, so a search must not
+/// pass over it, although the policy gives it no instant in the window.
+#[test]
+fn labels_with_an_instant_outside_the_era_are_not_skipped() {
+    for change in [43_200, END - 43_200] {
+        let changes = [Transition {
+            at: Instant(change),
+            offset: -36_000,
+        }];
+        let zone = Zone::new("Test", "1", 36_000, &changes).unwrap();
+        let plan = zoned(Dialect::Vixie, "* * * * *", &zone, overlap(Overlap::Both));
+        let t = Instant(change - 7_199);
+        assert_eq!(plan.matches(t, WORK), Err(Error::OutOfRange), "{t}");
+        let limits = Limits {
+            items: 3,
+            work: WORK,
+        };
+        let page = plan.between(t..Instant(t.0 + 50), limits);
+        assert_eq!(page, Err(Error::OutOfRange), "{t}");
+    }
+}

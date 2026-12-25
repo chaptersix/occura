@@ -107,13 +107,33 @@ hi + 14:00, December 30 03:00:01.
 `0 3 30 12 *` has only the missing label. The same window has one occurrence with
 ShiftBackward, 2011-12-29T13:00Z, and none with ShiftForward, Transition or Skip.
 
+Which labels are needed depends on the policy. For the change above, the matching
+labels L that a window needs are:
+
+| Label | Policy | Needed if |
+|---|---|---|
+| outside every gap and overlap | any | lo + o ≤ L < hi + o, with o the offset in force |
+| in a gap or overlap | Skip | never |
+| in a gap | ShiftForward | lo + a ≤ L < hi + a |
+| in a gap | ShiftBackward | lo + b ≤ L < hi + b |
+| in a gap | Transition | lo ≤ T < hi, and then every label in the gap |
+| in an overlap | Earlier | lo + a ≤ L < hi + a |
+| in an overlap | Later | lo + b ≤ L < hi + b |
+| in an overlap | Both | either of these two |
+| in a gap or overlap | Error | lo + min(a, b) ≤ L < hi + max(a, b) |
+
+Near the start of year 1 and the end of year 9999 the policy can give a label an instant outside
+the era. Such a label [counts as rejected](engine.md#civil-range-errors-at-a-transition),
+so the last line holds for it.
+
 A search visits labels in order. After one that says nothing about its window it
 goes on at the next label that the window needs. So an expression that matches
 every second does not pay for the labels between the offsets on the two sides of a
 change, or for a day of labels after its answer. The exception is an
 [overlap query](engine.md#search-and-work) of a cron plan near a gap whose labels
 the policy shifts or rejects. Its page can go through the labels between two
-ranges that it needs, which take less than two days, and pays for them.
+ranges that it needs, which take less than two days, and pays for them. Within
+six days of the ends of the era a search visits every label.
 
 ## Previous occurrence
 
