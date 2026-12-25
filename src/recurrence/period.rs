@@ -725,11 +725,12 @@ fn valid_day(day: i64) -> Date {
     }
 }
 
+/// Check one part of the product that a plain SECONDLY rule builds for any seed
+/// and any civil second, which `check` gets with it. One harness for every
+/// field does not finish. Together the harnesses show that the product is the
+/// one in `singleton_iteration`, with the fields of the second.
 #[cfg(all(kani, occura_partition))]
-#[kani::proof]
-#[kani::stub(date, valid_day)]
-#[kani::unwind(5)]
-fn secondly_product() {
+fn secondly_built(check: impl Fn(&Product<'_>, i64)) {
     // Ranked.secondly_domain proves the masks and projection bounds
     // below retain every civil seed and every one-second period.
     let end = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
@@ -737,22 +738,62 @@ fn secondly_product() {
     let tick = end - 1;
     let seed = (kani::any::<u64>() & ((1 << 39) - 1)) as i64;
     kani::assume(seed < END);
-    let day = tick / DAY;
-    let h = (tick / 3600 % 24) as u8;
-    let m = (tick / 60 % 60) as u8;
-    let s = (tick % 60) as u8;
-    kani::assume((0..3652059).contains(&day));
-    kani::assume((0..3652059).contains(&(seed / DAY)));
-    kani::assume(h < 24 && m < 60 && s < 60);
     let r = RRule::plain_grid(Secondly, 1, 0);
     let p = Period { start: tick, end };
     let product = r.product(seed, date(seed / DAY), p).unwrap();
-    let mut hits = product.iter();
-    let expected = day * DAY + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
-    assert!(hits.next() == Some(expected));
-    assert!(hits.next().is_none());
+    check(&product, tick);
     kani::cover!(tick == 0 && seed == END - 1, "earliest tick");
     kani::cover!(tick == END - 1 && seed == 0, "latest tick");
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_built_shape() {
+    secondly_built(|product, _| {
+        assert!(product.days.len() == 1);
+        assert!(product.positions.is_empty());
+        assert!(product.size == 1);
+    });
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_built_day() {
+    secondly_built(|product, t| assert!(product.days[0] == t / DAY));
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_built_hour() {
+    secondly_built(|product, t| {
+        assert!(matches!(product.hours, Field::One(v) if i64::from(v) == t / 3600 % 24));
+    });
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_built_minute() {
+    secondly_built(|product, t| {
+        assert!(matches!(product.minutes, Field::One(v) if i64::from(v) == t / 60 % 60));
+    });
+}
+
+#[cfg(all(kani, occura_partition))]
+#[kani::proof]
+#[kani::stub(date, valid_day)]
+#[kani::unwind(5)]
+fn secondly_built_second() {
+    secondly_built(|product, t| {
+        assert!(matches!(product.seconds, Field::One(v) if i64::from(v) == t % 60));
+    });
 }
 
 // Contract at the product/collector boundary, independent of how the

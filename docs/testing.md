@@ -148,9 +148,10 @@ compares ISO week numbers over a full Gregorian cycle.
 
 ### Event ends and overlap
 
-The engine does not have [event ends](rfc5545.md#event-ends-and-durations) or
-[the overlap query](engine.md#occurrences-that-overlap-a-window) yet. Their
-independent model came first.
+The engine has [event ends](rfc5545.md#event-ends-and-durations) for single
+occurrences. It does not have
+[the overlap query](engine.md#occurrences-that-overlap-a-window) or the ends of a
+set yet. The independent model of all three came first.
 [duration_reference.rs](../design/duration_reference.rs) was written from those
 two sections alone. It reads a fragment, computes each end and answers a window
 query in two ways: by a filter over every occurrence since DTSTART, and by the
@@ -179,14 +180,67 @@ answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
-To compare the evaluator, run each `Case` and `READING` row through Occura, then
-the output of `generated` and `neighbours` as text, and compare with
-`Source::query` and `Source::end_of`. `Plan::from_starts` takes the starts of the
-cron and Temporal models. Where the profile leaves the outcome open the model
-answers `Answer::Open`. Skip those and count them. Two are left, both about a set
-with a member that an error policy fails: asking it for the end of one start, and
-excluding it from another set. For `Answer::FailsWithOneOf` accept any of the
-faults. `Search` holds what the bound on work needs.
+#### The evaluator against the cases and the model
+
+[duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
+It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
+
+* Every hand-derived case. 152 of 246 are compared whole, with every start and its
+  end, one end, or the fault. For 28 pages the ends of the items are compared, but
+  not which items the page has. The other 66 are counted with the reason: 43 need
+  the overlap query, 22 the ends of a set, and one has a start in year 1, where an
+  interval has none.
+* All 61 rows of the reading table, and the four fragments kept for the other
+  implementations.
+* 4,000 generated events under all 25 policies near the changes of 12 zones, with
+  and without an attached length. The starts nearest to the change are asked about,
+  the seconds beside them, the ends of the spans of a gap or an overlap, and a few
+  other instants.
+* 4,000 starts of a plan in which every second is a start, so also in the second
+  pass of a repeated hour. An interval has starts from 1970 through 2100 only. The
+  others are counted.
+* 4,000 fragments of valid and faulty lines in any order, for the fault that is
+  reported.
+
+Every count is asserted for the fixed seed. A change of a generator changes them:
+look at what moved before you update one. Reasons of `Invalid` are not compared,
+because the model has only one.
+
+Two differences are known. Each has a test of its smallest case, and a function that
+says from the model's answers alone which cases belong to it. There the evaluator
+must give exactly the known answer. So the test fails if the difference grows,
+changes or disappears.
+
+| Class | Model of ends | Evaluator | Smallest case |
+|---|---|---|---|
+| Gap policy Error, at a start that is also the first projection of a missing label ([issue 124](https://github.com/chaptersix/occura/issues/124)) | `MissingTime` | the end | `smallest_known_difference` |
+| BYHOUR on a DATE start, which [the engine ignores](engine.md#supported-input) | `Unsynchronized` | reads it | `smallest_date_with_a_clock_selector` |
+
+`the_class_in_queries_for_starts` pins what `next`, `next_at_or_after`, `matches`,
+`between`, `resume` and `CronPlan::previous` do in the first class. When one side
+changes, the first class is gone: delete `known_difference` with its use in
+`check_end`, turn its smallest case into a plain regression with the settled
+answer, and update the counts. For the second, do the same with
+`clock_on_a_date`.
+
+A failure prints the shrunk input, and both answers or what both should have been.
+It also saves a seed in `design/duration_evaluator.proptest-regressions`, which the
+next run replays first. All generated tests replay every saved seed, so the counts
+are off until the file is deleted. Keep the counterexample as a named test instead
+of the seed. To repeat a run with another seed or more cases, which skips the
+counts:
+
+```sh
+PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
+```
+
+When the engine has the overlap query, compare the window cases, the set cases and
+the output of `neighbours` with `Source::query` and `Source::end_of`. Where the
+profile leaves the outcome open the model answers `Answer::Open`. Skip those and
+count them. Two are left, both about a set with a member that an error policy fails:
+asking it for the end of one start, and excluding it from another set. For
+`Answer::FailsWithOneOf` accept any of the faults. `Search` holds what the bound on
+work needs.
 
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
@@ -207,9 +261,26 @@ after it, with the inputs and results of the profile's examples. Its properties
 generate zoned series with ranges near offset changes. The two ways agree, pages
 join to one larger page, and `next` walks the starts of `between`.
 
+[series_cases.rs](../design/series_cases.rs) is a table of cases that another author
+derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
+[series_compared.rs](../design/series_compared.rs), by a third author, runs each case
+through the model and compares the whole outcome: every item, `more`, and whether the
+building or the query fails, with which fault. It pins the counts: 292 cases, of which
+288 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
+`Invalid`, so four of the 288 are compared without that reason. If a case differs, the
+profile decides which side is wrong. Report it, and do not change a count.
+
+The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
+first. No case has one. The comparison counts such a case as not comparable, so adding one
+fails the pinned list until a reader is in front of the model.
+
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test series
+cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
 ```
+
+`mise run fresh-properties` also runs the properties of `series` [from a new
+seed](#fresh-seeds).
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
