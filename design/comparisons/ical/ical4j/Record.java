@@ -3,7 +3,7 @@
 // files in place of series, "files", "zones" for files whose own zones are
 // recorded too, or "vendored" for files of which a line may hold no text: an
 // error is then its classes, and a row has "first", the place of its first
-// component, in place of its UID.
+// component, in place of its UID. "zones-vendored" is both.
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
@@ -284,14 +284,16 @@ class Record {
         return "{\"object\":0,\"tzid\":" + quoted(tzid) + "," + result + "}";
     }
 
-    static String zonedRow(String uid, Expansion expansion) {
+    static String zonedRow(String uid, int first, Expansion expansion) {
         String result;
         try {
             result = "\"status\":\"answered\"," + zonedOccurrences(expansion.run());
         } catch (Exception | OutOfMemoryError | StackOverflowError thrown) {
             result = error("failed", thrown);
         }
-        return "{\"object\":0,\"uid\":" + (uid == null ? "null" : quoted(uid)) + "," + result + "}";
+        String name = vendored ? "\"first\":" + first
+                : "\"uid\":" + (uid == null ? "null" : quoted(uid));
+        return "{\"object\":0," + name + "," + result + "}";
     }
 
     // The members of the answer for a file with zones of its own: the rows of
@@ -324,12 +326,18 @@ class Record {
             }
             List<String> rows = new ArrayList<>();
             for (String uid : uids) {
-                rows.add(zonedRow(uid, () -> new ComponentGroup<>(components, new Uid(uid))
+                int first = 0;
+                while (!uid.equals(uid(components.get(first)))) {
+                    first++;
+                }
+                rows.add(zonedRow(uid, first, () -> new ComponentGroup<>(components, new Uid(uid))
                         .<Temporal>calculateRecurrenceSet(window)));
             }
-            for (CalendarComponent component : components) {
+            for (int first = 0; first < components.size(); first++) {
+                CalendarComponent component = components.get(first);
                 if (uid(component) == null) {
-                    rows.add(zonedRow(null, () -> component.<Temporal>calculateRecurrenceSet(window)));
+                    rows.add(zonedRow(null, first,
+                            () -> component.<Temporal>calculateRecurrenceSet(window)));
                 }
             }
             List<String> zones = new ArrayList<>();
@@ -376,7 +384,7 @@ class Record {
     public static void main(String[] arguments) throws Exception {
         String version = arguments[0];
         String mode = arguments.length > 1 ? arguments[1] : "";
-        vendored = mode.equals("vendored");
+        vendored = mode.equals("vendored") || mode.equals("zones-vendored");
         boolean files = vendored || mode.equals("files");
         BufferedReader input =
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -385,7 +393,7 @@ class Record {
             String[] columns = line.split("\t");
             String[] window = columns[1].split(" ");
             String result;
-            if (mode.equals("zones")) {
+            if (mode.startsWith("zones")) {
                 result = zonedFile(Long.parseLong(window[0]), Long.parseLong(window[1]),
                         ranges(columns.length > 3 ? columns[3] : ""),
                         Files.readAllBytes(Path.of(columns[2])));

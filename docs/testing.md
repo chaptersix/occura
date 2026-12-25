@@ -1209,11 +1209,11 @@ seed](#fresh-seeds).
 ## Recorded iCalendar series
 
 [comparisons/ical](../design/comparisons/ical/README.md) gives series with
-overrides to ical-rs, ical4j and ical.js and writes what each returns to
+overrides to ical-rs, ical4j, ical.js and libical and writes what each returns to
 `design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
 ordinary series from a fixed seed and series aimed at what the plan excludes.
 
-The same tasks give the three libraries whole calendar files, for the reader of
+The same tasks give the four libraries whole calendar files, for the reader of
 [the iCalendar profile](icalendar.md): the hand-written files of
 `design/corpus/written/` without their expected answers, those with a VTIMEZONE
 apart, and two generated sets. The results are in
@@ -1229,13 +1229,15 @@ error its class alone.
 | ical-rs | 203 / 5 | 160 / 0 / 0 / 0 |
 | ical4j | 159 / 49 | 119 / 7 / 0 / 0 |
 | ical.js, each way of giving zones | 200 / 8 | 132 / 5 / 20 / 1 |
+| libical | 205 / 3 | 151 / 0 / 10 / 0 |
 
 The window of a file reaches from 40 days before its first DTSTART to 400 days
 after it. [The README](../design/comparisons/ical/README.md#vendored-files) has
 the other choices.
 
-The files with a VTIMEZONE, those of `design/corpus/written/zones/` among them,
-and a set generated from a fixed seed are recorded with the offsets of
+The files with a VTIMEZONE, those of `design/corpus/written/zones/` and the
+vendored ones among them, and a set generated from a fixed seed are recorded with
+the offsets of
 [their own zones](../design/comparisons/ical/README.md#files-with-their-own-zones),
 in `design/results/ical-zones-*.jsonl`.
 
@@ -1243,7 +1245,11 @@ in `design/results/ical-zones-*.jsonl`.
 mise run record-ical-rs
 mise run record-ical4j
 mise run record-icaljs
+mise run record-libical
 ```
+
+libical applies no override, so its lines of a series hold the instances of the
+master alone.
 
 The lines hold no expected value, and no check reads them yet. CI compiles and
 runs none of the recorders.
