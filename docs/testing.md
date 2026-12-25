@@ -385,9 +385,7 @@ target names the cases that it leaves out with the reason, or for `temporal` the
 it runs, and fails if that list is not exact.
 
 [set_evaluator.rs](../design/set_evaluator.rs) runs the table through the evaluator in the
-target `set_order`: 116 of the 126 cases, those about a budget included. The other ten have
-a series and wait for [package O4](../design/calendar.md). It names them, and fails if that
-list is not exact.
+target `set_order`: all 126 cases, those about a budget included.
 
 [set_table.rs](../design/set_table.rs) checks the form of the table: the documents have
 each quoted sentence, each sentence has a case, instants and answers are well formed, and a

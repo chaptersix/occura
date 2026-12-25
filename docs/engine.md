@@ -882,9 +882,10 @@ interval fails on nothing. An interval that is cut at s is not empty, also when 
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
 at DTSTART. If more than one interval fails, the fault
-that is reported is unspecified, and a comparison accepts any of them. Whether it gets
+that is reported is unspecified, and a comparison accepts any of them. Without a range
+there is only one interval, so that cannot happen yet. Whether the fault gets
 [the order of a set](#when-a-member-of-a-set-fails) is left to
-[the package that adds the series](https://github.com/chaptersix/occura/issues/152). A
+[the package that adds ranges](../design/calendar.md). A
 DST error comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,

@@ -17,20 +17,19 @@ const ENGINE: &str = include_str!("../docs/engine.md");
 const TEMPORAL_PLANS: &str = include_str!("../docs/temporal.md");
 const HOST: &str = include_str!("../docs/host.md");
 
-/// Files that run the cases, and what each says about those it cannot run.
-const RUNNERS: [(&str, &str, &str); 3] = [
+/// Files that run the cases, and what each says about those it cannot run, if any.
+const RUNNERS: [(&str, &str, Option<&str>); 3] = [
     (
         "set_models.rs",
         include_str!("set_models.rs"),
-        "pub const BUDGET",
+        Some("pub const BUDGET"),
     ),
-    // The evaluator has no series before package O4 of design/calendar.md, issue 152.
+    ("set_evaluator.rs", include_str!("set_evaluator.rs"), None),
     (
-        "set_evaluator.rs",
-        include_str!("set_evaluator.rs"),
-        "const SERIES",
+        "temporal.rs",
+        include_str!("temporal.rs"),
+        Some("set_models.rs"),
     ),
-    ("temporal.rs", include_str!("temporal.rs"), "set_models.rs"),
 ];
 
 fn cases() -> impl Iterator<Item = &'static Case> {
@@ -264,7 +263,7 @@ fn the_runners_read_every_part_of_the_table() {
         );
         assert!(text.contains("ALL"), "{file} does not run all parts");
         assert!(
-            text.contains(left),
+            left.is_none_or(|left| text.contains(left)),
             "{file} does not say what it leaves out"
         );
     }
