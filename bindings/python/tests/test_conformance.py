@@ -10,9 +10,13 @@ FILE = Path(__file__).parents[3] / "host" / "conformance.json"
 
 
 def number(value):
-    """Page and truth values in the form of the file."""
+    """Pages, instants and truth values in the form of the file."""
     if isinstance(value, occura.Page):
         return {"items": list(value.items), "more": value.more}
+    if isinstance(value, occura.Spans):
+        items = [list(item) for item in value.items]
+        more = None if value.more is None else list(value.more)
+        return {"items": items, "more": more}
     return value
 
 
@@ -26,6 +30,7 @@ def answer(case):
             start=given["start"],
             zone=given["zone"],
             policy=given["policy"],
+            length=given["length"],
         )
     except occura.OccuraError as error:
         return False, error.status, error.reason, None
@@ -83,12 +88,38 @@ def batch(source, query, best):
 
 
 class Conformance(unittest.TestCase):
+    def check(self, file, cases):
+        """Run single calls and compare every member of each expectation."""
+        running = occura.versions().tzdb
+        for case in cases:
+            with self.subTest(case["name"]):
+                expect = case["expect"]
+                self.assertLessEqual(expect.keys(), {"status", "reason", "value"})
+                opened, status, reason, value = answer(case)
+                if "reason" not in expect:
+                    reason = None
+                got = (opened, status, reason, value)
+                want = (
+                    case["query"] is not None,
+                    expect["status"],
+                    expect.get("reason"),
+                    expect.get("value"),
+                )
+                message = f"{case['name']}: file tzdb {file['tzdb']}, running {running}"
+                self.assertEqual(got, want, message)
+                self.assertIs(type(value), type(expect.get("value")), message)
+
+    def test_every_list_is_known(self):
+        """A new list needs a runner here."""
+        file = json.loads(FILE.read_text(encoding="utf-8"))
+        self.assertEqual(file.keys(), {"version", "tzdb", "cases", "batches", "spans"})
+
     def test_every_batch(self):
         """Every batch call, kept and streamed."""
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertGreater(len(file["batches"]), 0)
         for case in file["batches"]:
-            names = ("format", "text", "start", "zone", "policy")
+            names = ("format", "text", "start", "zone", "policy", "length")
             columns = occura.Rows(*(column(case["rows"], name) for name in names))
             for source in (columns, columns.open()):
                 best = None
@@ -107,32 +138,18 @@ class Conformance(unittest.TestCase):
                             self.assertEqual(value, want.get("value"))
                             self.assertEqual(reason, want.get("reason", reason))
 
-    @unittest.skip("`spans`: the package has no calls for lengths or overlap yet")
     def test_spans(self):
-        """The `spans` list of the file."""
+        """The `spans` list: lengths, `overlapping`, `resume_overlapping` and
+        `end_of`."""
+        file = json.loads(FILE.read_text(encoding="utf-8"))
+        self.assertGreater(len(file["spans"]), 0)
+        self.check(file, file["spans"])
 
     def test_every_case(self):
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertEqual(file["version"], 1)
         self.assertGreater(len(file["cases"]), 0)
-        running = occura.versions().tzdb
-        for case in file["cases"]:
-            with self.subTest(case["name"]):
-                expect = case["expect"]
-                self.assertLessEqual(expect.keys(), {"status", "reason", "value"})
-                opened, status, reason, value = answer(case)
-                if "reason" not in expect:
-                    reason = None
-                got = (opened, status, reason, value)
-                want = (
-                    case["query"] is not None,
-                    expect["status"],
-                    expect.get("reason"),
-                    expect.get("value"),
-                )
-                message = f"{case['name']}: file tzdb {file['tzdb']}, running {running}"
-                self.assertEqual(got, want, message)
-                self.assertIs(type(value), type(expect.get("value")), message)
+        self.check(file, file["cases"])
 
 
 if __name__ == "__main__":

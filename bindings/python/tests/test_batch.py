@@ -128,6 +128,161 @@ class Equality(unittest.TestCase):
             self.assertEqual(got.row.tolist(), [i for i in range(count) for _ in range(6)])
 
 
+def with_lengths(rows, seed=9):
+    """The rows with a length each, some of which `open` refuses."""
+    pick = random.Random(seed)
+    lengths = [None, None, "PT1H", "P1D", "P40D", "PT0S", "-PT1H", "1H"]
+    return [(*row, pick.choice(lengths)) for row in rows]
+
+
+class Lengths(unittest.TestCase):
+    """`spans` gives what `overlapping` gives, row by row."""
+
+    @classmethod
+    def setUpClass(cls):
+        more = [
+            # January 1, 2024 is a Monday.
+            ("rrule-value", "FREQ=WEEKLY;BYDAY=TU", "20240101T000000Z", None, None, None),
+            # 01:30 occurs twice in New York on November 7, 2027.
+            ("cron-posix-2017", "30 1 * * *", None, "America/New_York", "reject", "PT1H"),
+            ("rrule-fragment", "DTSTART:20270101T000000Z\nDURATION:PT1H", None, None, None, "PT1H"),
+            ("rrule-fragment", "DTSTART:99991231T230000Z\nDURATION:PT2H", None, None, None, None),
+        ]
+        cls.rows = with_lengths(population(2_000)) + more
+        columnar = occura.Rows(*columns(cls.rows))
+        cls.sources = [columnar, columnar.open()]
+
+    def test_spans(self):
+        # The spring and autumn changes of New York, and the end of the calendar.
+        last = 253_402_214_400  # 9999-12-31T00:00:00Z
+        autumn = 1_825_545_600  # 2027-11-07T00:00:00Z
+        windows = [(AFTER, AFTER + DAY), (autumn, autumn + DAY), (last, last + 86_000)]
+        seen = set()
+        for (start, end), max_items, effort in itertools.chain(
+            ((window, n, 100_000) for window in windows for n in (1, 40)),
+            ((windows[0], n, 100_000) for n in (0, 65_537, 2**32 - 1)),
+            [(windows[0], 3, 0)],
+        ):
+            pages = [
+                single(row, lambda s: s.overlapping(start, end, max_items, effort=effort))
+                for row in self.rows
+            ]
+            entries = [
+                (i, *item)
+                for i, (_, _, page) in enumerate(pages)
+                if page
+                for item in page.items
+            ]
+            more = [page is not None and page.more is not None for _, _, page in pages]
+            seen |= {status for status, _, _ in pages}
+            for source in self.sources:
+                for threads in (1, 4):
+                    got = source.spans(start, end, max_items, effort=effort, threads=threads)
+                    self.assertEqual(got.status.tolist(), [p[0] for p in pages])
+                    self.assertEqual(got.reason.tolist(), [p[1] for p in pages])
+                    self.assertEqual(got.more.tolist(), more)
+                    found = zip(got.row, got.key, got.start, got.end, strict=True)
+                    self.assertEqual(list(found), entries)
+                    self.assertIsNone(got.resume)
+        # Every status of a batch `spans` but not-attempted.
+        self.assertEqual(seen, {0, 3, 4, 5, 6, 7, 8, 9, 10, 11})
+
+    def test_datetime_window(self):
+        window = [datetime.fromtimestamp(t, UTC) for t in (AFTER, AFTER + DAY)]
+        for source in self.sources:
+            want, got = source.spans(AFTER, AFTER + DAY, 2), source.spans(*window, 2)
+            self.assertEqual(lists(got), lists(want))
+            with self.assertRaises(TypeError):
+                source.spans(AFTER, window[1], 2)
+
+    def test_columns(self):
+        for source in self.sources:
+            got = source.spans(AFTER, AFTER + DAY, 2)
+            for name, format in (
+                ("status", "I"),
+                ("reason", "I"),
+                ("more", "?"),
+                ("row", "q"),
+                ("key", "q"),
+                ("start", "q"),
+                ("end", "q"),
+            ):
+                column = getattr(got, name)
+                self.assertEqual((column.format, column.readonly), (format, True), name)
+
+    def test_entries_that_do_not_fit(self):
+        for source in self.sources:
+            want, _ = lists(source.spans(AFTER, AFTER + DAY, 3))
+            rows = want["row"]
+            count = len(self.rows)
+            for most, asked in ((3, 60), (500, count), (len(rows) - 1, count), (len(rows), count)):
+                first = count - asked
+                for threads in (1, 3):
+                    got = {name: [] for name in ("row", "key", "start", "end")}
+                    at, calls = first, 0
+                    while at is not None:
+                        part = source.spans(
+                            AFTER,
+                            AFTER + DAY,
+                            3,
+                            max_entries=most,
+                            rows=range(at, count),
+                            threads=threads,
+                        )
+                        self.assertLessEqual(len(part.row), most)
+                        done = count if part.resume is None else part.resume
+                        self.assertGreater(done, at)
+                        self.assertEqual(part.status.tolist()[done - at :], [12] * (count - done))
+                        self.assertEqual(part.more.tolist()[: done - at], want["more"][at:done])
+                        for name, values in got.items():
+                            values.extend(getattr(part, name))
+                        at, calls = part.resume, calls + 1
+                    keep = [i for i, row in enumerate(rows) if row >= first]
+                    for name, values in got.items():
+                        self.assertEqual(values, [want[name][i] for i in keep], name)
+                    self.assertEqual(calls > 1, most < len(keep))
+
+    def test_more_rows_than_a_block_and_more_entries_than_its_room(self):
+        count = 40_000
+        text = [f"{i % 60} * * * *" for i in range(count)]
+        rows = occura.Rows("cron-kubernetes", text, length="PT1M")
+        starts = [AFTER + i % 60 * 60 + h * 3_600 for i in range(count) for h in range(6)]
+        for threads in (1, 4):
+            got = rows.spans(AFTER, AFTER + 6 * 3_600, 6, threads=threads)
+            self.assertEqual(got.start.tolist(), starts)
+            self.assertEqual(got.key.tolist(), starts)
+            self.assertEqual(got.end.tolist(), [t + 60 for t in starts])
+            self.assertEqual(got.row.tolist(), [i for i in range(count) for _ in range(6)])
+
+    def test_the_length_column(self):
+        text = ["0 9 * * *"] * 2
+        for length in ("PT1H", ["PT1H", "PT1H"], iter(["PT1H", "PT1H"])):
+            rows = occura.Rows("cron-vixie", text, None, None, None, length)
+            got = rows.spans(0, DAY, 1)
+            self.assertEqual(got.end.tolist(), [36_000] * 2)
+        got = occura.Rows("cron-vixie", text, length=[None, "PT1M"]).spans(0, DAY, 1)
+        self.assertEqual(got.end.tolist(), [32_400, 32_460])
+        with self.assertRaisesRegex(ValueError, "length has 1 rows, not 2"):
+            occura.Rows("cron-vixie", text, length=["PT1H"])
+        with self.assertRaisesRegex(TypeError, "length in row 1 has type"):
+            occura.Rows("cron-vixie", text, length=[None, 3_600])
+        # A length changes no other query.
+        with_length = occura.Rows("cron-vixie", text, length="P1D").next(AFTER)
+        self.assertEqual(with_length.unix, occura.Rows("cron-vixie", text).next(AFTER).unix)
+
+    def test_limits(self):
+        rows = occura.Rows("cron-vixie", ["* * * * *"] * 5)
+        for source in (rows, rows.open()):
+            with self.assertRaisesRegex(ValueError, "max_entries is less than max_items"):
+                source.spans(0, 60, 5, max_entries=4)
+            got = source.spans(0, 60, 1, effort=10, call_effort=39)
+            self.assertEqual((got.status.tolist()[3:], got.resume), ([12, 12], 3))
+            self.assertEqual(source.spans(0, 60, 1, rows=range(3, 5)).row.tolist(), [3, 4])
+            for wrong in (-1, 2**32):
+                with self.assertRaises(OverflowError):
+                    source.spans(0, 60, wrong)
+
+
 def lists(result):
     """Every column of a result, and `resume`."""
     names = [n for n in dir(result) if not n.startswith("_") and n != "best"]
@@ -168,6 +323,7 @@ class Parts(unittest.TestCase):
             **o,
         )
         yield lambda rows, last, **o: source.due(AFTER, AFTER + DAY, 3, rows=rows, **o)
+        yield lambda rows, last, **o: source.spans(AFTER, AFTER + DAY, 3, rows=rows, **o)
 
     def test_threads_and_sources_agree(self):
         every = range(self.count)
