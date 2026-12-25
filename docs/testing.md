@@ -189,7 +189,7 @@ what is not compared.
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
 It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
 
-* Every hand-derived case. 159 of 253 are compared whole, with every start and its
+* Every hand-derived case. 161 of 255 are compared whole, with every start and its
   end, one end, or the fault. For 29 pages the ends of the items are compared, but
   not which items the page has. The other 65 are counted with the reason: 42 need
   the overlap query, 22 the ends of a set, and one has a start in year 1, where an

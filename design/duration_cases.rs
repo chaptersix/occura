@@ -719,6 +719,10 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T061500Z") => End(Some("20240310T071500Z"));
     "end-of-counted-after-the-span", "with COUNT the span begins at DTSTART, and after the rejected 02:15 the count is undefined",
         [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T121500Z") => Fails(MissingTime);
+    "end-of-a-count-that-stops-before-the-label", "00:15 and 01:15 use up the count, so it does not reach the missing 02:15, and nothing starts at 07:15Z",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=2", STRICT)], EndOf("20240310T071500Z") => End(None);
+    "end-of-a-count-that-reaches-the-label", "the missing 02:15 is the third label, and 08:15Z is after its first projection",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=3", STRICT)], EndOf("20240310T081500Z") => Fails(MissingTime);
     "end-of-at-the-last-second", "59 seconds after 23:59:00 is the last supported second",
         [utc("DTSTART:99991231T235900Z\nDURATION:PT59S")], EndOf("99991231T235900Z") => End(Some("99991231T235959Z"));
     "set-error-in-a-member", "the other member has no missing label",
