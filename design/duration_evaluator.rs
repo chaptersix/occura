@@ -257,7 +257,7 @@ fn hand_derived_cases_in_the_evaluator() {
         ("profile", Scope::EndsOfAPage, 6),
         ("profile", Scope::NoOverlapQuery, 3),
         ("profile", Scope::NoEndsOfSets, 1),
-        ("queries", Scope::Whole, 17),
+        ("queries", Scope::Whole, 18),
         ("queries", Scope::EndsOfAPage, 21),
         ("queries", Scope::NoOverlapQuery, 38),
         ("queries", Scope::NoEndsOfSets, 21),

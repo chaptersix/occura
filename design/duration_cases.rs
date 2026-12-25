@@ -715,6 +715,8 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20240309T021459", "DURATION:PT1H\nRRULE:FREQ=DAILY\nRDATE;TZID=America/New_York:20240310T011500", STRICT)], EndOf("20240310T061500Z") => Fails(MissingTime);
     "end-of-uncounted-after-the-span", "08:15 EDT is 12:15Z, five hours after the span of 02:15",
         [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY", STRICT)], EndOf("20240310T121500Z") => End(Some("20240310T131500Z"));
+    "end-of-counted-at-the-first-projection", "06:15Z is a start and the cutoff, which is not after the first projection of the missing 02:15. The count has reached 01:15",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T061500Z") => End(Some("20240310T071500Z"));
     "end-of-counted-after-the-span", "with COUNT the span begins at DTSTART, and after the rejected 02:15 the count is undefined",
         [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T121500Z") => Fails(MissingTime);
     "end-of-at-the-last-second", "59 seconds after 23:59:00 is the last supported second",
