@@ -3274,9 +3274,11 @@ the test does not see:
   [runner](../design/kani.rs) compares every method and the failed assertion
   for each sequence of five changes with the values 0 to 3. The test
   `the_set_model_lends_no_value_to_an_enum` checks that the set has no spare
-  value. With one, the compiler can keep the variant of `Retained` in the set.
-  Kani then also checks the search for spans in the harnesses that cannot
-  reach it, and the page harnesses run out of memory.
+  value, in which the compiler could store the variant of `Retained`. An earlier
+  set of two options had some. That fitted while `Retained` had two variants.
+  With a third one, for a search for spans, the formula of the page harnesses
+  contained that search, which they cannot reach, and ran out of memory. With a
+  separate word for the variant it does not contain it.
 * `kani::stub` replaces a called function. Each harness names its stubs.
 * [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
   `resolution.rs` and `reason.rs` unchanged with models of the modules around

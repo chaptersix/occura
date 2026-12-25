@@ -745,9 +745,9 @@ fn limit(log: &str) -> Option<(Cause, &str)> {
     .or_else(|| find(Cause::Time, &["cbmc timed out"]))
 }
 
-/// With room for a further value in the set, an enum around it keeps its
-/// variant there. `Retained` does. Kani then checks the cases that a harness
-/// cannot reach too, and the page harnesses run out of memory.
+/// With room for a further value in the set, the compiler can store the variant
+/// of an enum around it there, as it did for `Retained`. Once that had a third
+/// variant, the page harnesses ran out of memory.
 #[test]
 fn the_set_model_lends_no_value_to_an_enum() {
     type Model = query_set::BTreeSet<i64>;

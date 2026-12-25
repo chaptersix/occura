@@ -2,10 +2,11 @@ use core::ops::Range;
 // Two values suffice for a cap of one, including transient overflow.
 // Explicit assertion guards against widening the harness silently.
 //
-// The entries are integers and a length, not options. An option lends its
-// spare values to an enum around the set, as `Retained` is. The variant would
-// then be read from a word that also says whether the set has an entry. Kani
-// would not know it and would check every variant in each harness.
+// The entries are integers and a length, not options. An option has spare
+// values, in which the compiler can store the variant of an enum around the
+// set, as it did for `Retained`. Once that had a third variant, for a search
+// for spans, the formula of a page harness contained that search and did not
+// fit in memory. With a separate word for the variant it does not contain it.
 #[derive(Clone, Debug, Default)]
 pub struct BTreeSet<T> {
     least: T,
