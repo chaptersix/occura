@@ -406,7 +406,7 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     let without = format!("{text}\nEXDATE;TZID=America/New_York:20240310T011500");
     assert_eq!(strict(&without, &zone).end_of(six), Err(missing.clone()));
 
-    // A set of one plan answers as the plan does.
+    // A set of one plan answers as the plan does, but for the last window.
     for source in [
         plan,
         Source::Set(vec![(Side::Include, strict(text, &zone))]),
@@ -424,7 +424,17 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
             source.query(short(six), None, 9),
             page(&[(five, five + half)], None)
         );
-        assert_eq!(source.query(short(six + 1), None, 9), missing);
+        // 06:15Z is a start in the last second of the window.
+        let last = source.query(short(six + 1), None, 9);
+        match source {
+            Source::Plan(_) => assert_eq!(last, missing),
+            // "A set asks each member again from the instant after each start it
+            // finds", and "a query from a lower bound at or after the end of its
+            // window searches nothing and fails on nothing".
+            Source::Set(_) => {
+                assert_eq!(last, page(&[(five, five + half), (six, six + half)], None))
+            }
+        }
     }
 
     // "An excluded member fails when `matches` fails at a start that the merge
@@ -441,6 +451,157 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     let excluded = strict(&without, &zone);
     let set = Source::Set(vec![(Side::Include, one), (Side::Exclude, excluded)]);
     assert_eq!(set.query(window, None, 9), missing);
+}
+
+/// "A set asks each member again from the instant after each start it finds, with
+/// the cutoff of that member query, so a set fails only where one of those member
+/// queries fails." The missing 02:15 of the test above again, from 06:15Z to 07:15Z.
+#[test]
+fn a_member_is_asked_again_after_each_start() {
+    let zone = zone("America/New_York");
+    let hourly = |rest: &str| {
+        let start = "DTSTART;TZID=America/New_York:20240308T001500";
+        strict(&format!("{start}\nRRULE:FREQ=HOURLY{rest}"), &zone)
+    };
+    let missing = Answer::Fails(Fault::MissingTime);
+    let six = instant("20240310T061500Z");
+    let page = |items: &[i64]| {
+        let items = items.iter().map(|&s| (s, s)).collect();
+        Answer::Page(Page { items, more: None })
+    };
+    let set = |members: Vec<Source>| {
+        Source::Set(members.into_iter().map(|m| (Side::Include, m)).collect())
+    };
+    let ask = |source: &Source, from, to| source.query(Window::whole(from, to), None, 9);
+
+    // From 06:15:01Z nothing is left before 06:15:01Z. Before 06:15:02Z one second
+    // is, which the label reaches.
+    for source in [set(vec![hourly("")]), set(vec![set(vec![hourly("")])])] {
+        assert_eq!(ask(&source, six, six + 1), page(&[six]));
+        assert_eq!(ask(&source, six, six + 2), missing);
+        // A query that begins after 06:15Z finds no start and goes to b.
+        assert_eq!(ask(&source, six + 1, six + 2), missing);
+    }
+    assert_eq!(ask(&hourly(""), six, six + 1), missing);
+    // "A counted rule fails every query whose cutoff is after the first projection":
+    // the only cutoff is 06:15Z itself.
+    let counted = set(vec![hourly(";COUNT=100")]);
+    assert_eq!(ask(&counted, six, six + 1), page(&[six]));
+    assert_eq!(ask(&counted, six, six + 2), missing);
+
+    // A member that does not have the start is searched up to b, also when another
+    // member has it. 01:15 is excluded from the second one.
+    let without = strict(
+        "DTSTART;TZID=America/New_York:20240308T001500\nRRULE:FREQ=HOURLY\n\
+         EXDATE;TZID=America/New_York:20240310T011500",
+        &zone,
+    );
+    let two = set(vec![hourly(""), without]);
+    assert_eq!(ask(&two, six, six + 1), missing);
+}
+
+/// "An UNTIL before the start, `Invalid(UntilBeforeStart)`." "For a start in UTC,
+/// floating or a DATE, UNTIL and the start are compared as written."
+#[test]
+fn an_until_before_the_start_is_refused() {
+    let read = |start: &str, until: &str| {
+        let text = format!("DTSTART{start}\nRRULE:FREQ=DAILY;UNTIL={until}");
+        read(&text).map(|_| ()).err()
+    };
+    let invalid = Some(Fault::Invalid);
+    // The row of the profile, and the second before the start.
+    assert_eq!(read(":20240603T160000Z", "20240602T160000Z"), invalid);
+    assert_eq!(read(":20240603T160000Z", "20240603T155959Z"), invalid);
+    assert_eq!(read(":20240603T160000Z", "20240603T160000Z"), None);
+    assert_eq!(read(":20240603T120000", "20240603T115959"), invalid);
+    assert_eq!(read(":20240603T120000", "20240603T120000"), None);
+    assert_eq!(read(";VALUE=DATE:20240603", "20240602"), invalid);
+    assert_eq!(read(";VALUE=DATE:20240603", "20240603"), None);
+}
+
+/// "For a start with a TZID, UNTIL is compared with the first instant that the
+/// policy selects for the start, and an UNTIL at that instant is no fault. Where
+/// the policy selects none, there is no comparison."
+#[test]
+fn an_until_before_a_zoned_start_is_refused_at_compilation() {
+    let zone = zone("America/New_York");
+    let starts = |start: &str, until: &str, gap, fold| {
+        let start = format!("DTSTART;TZID=America/New_York:{start}");
+        let text = format!("{start}\nRRULE:FREQ=DAILY;UNTIL={until}");
+        let plan = read(&text).unwrap().compile(&zone, Policy { gap, fold })?;
+        let starts = Source::from(plan).occurrences(LAST + 1);
+        Ok(starts.into_keys().map(shown).collect::<Vec<_>>())
+    };
+    let one = |start: &str| Ok(vec![start.to_string()]);
+    let invalid = Err(Fault::Invalid);
+
+    // 12:00 EDT is 16:00Z.
+    let noon = |until| starts("20240603T120000", until, Gap::Forward, Fold::Earlier);
+    assert_eq!(noon("20240603T155959Z"), invalid);
+    assert_eq!(noon("20240603T160000Z"), one("20240603T160000Z"));
+
+    // The missing 02:30 is 07:30Z forward, 06:30Z backward and 07:00Z at the change.
+    let gap = |until, gap| starts("20240310T023000", until, gap, Fold::Earlier);
+    let seven = "20240310T070000Z";
+    assert_eq!(gap(seven, Gap::Forward), invalid);
+    assert_eq!(gap(seven, Gap::Backward), one("20240310T063000Z"));
+    assert_eq!(gap(seven, Gap::Boundary), one(seven));
+    assert_eq!(gap(seven, Gap::Skip), Ok(vec![]));
+    assert_eq!(gap("20240301T000000Z", Gap::Skip), Ok(vec![]));
+    assert_eq!(gap(seven, Gap::Reject), Err(Fault::MissingTime));
+
+    // The repeated 01:30 is 05:30Z and 06:30Z.
+    let fold = |fold| starts("20241103T013000", "20241103T060000Z", Gap::Forward, fold);
+    assert_eq!(fold(Fold::Earlier), one("20241103T053000Z"));
+    assert_eq!(fold(Fold::Both), one("20241103T053000Z"));
+    assert_eq!(fold(Fold::Later), invalid);
+    assert_eq!(fold(Fold::Skip), Ok(vec![]));
+}
+
+/// "After the faults of DTSTART and the length", "last, a start that the rule does
+/// not generate". For a TZID "it is made at compilation, after the labels of EXDATE,
+/// RDATE and DTSTART and before that of DTEND, so an `Unsynchronized` start is
+/// reported first".
+#[test]
+fn the_place_of_an_until_before_the_start() {
+    let zone = zone("America/New_York");
+    let fault = |text: &str| {
+        let text = text
+            .replace('@', ";TZID=America/New_York:")
+            .replace(' ', "\n");
+        let fragment = read(&text)?;
+        fragment.compile(&zone, STRICT).map(|_| ())
+    };
+    let utc = "DTSTART:20240309T120000Z RRULE:FREQ=DAILY;UNTIL=20240308T120000Z";
+    assert_eq!(
+        read(&format!("{utc};BYHOUR=13").replace(' ', "\n")).unwrap_err(),
+        Fault::Invalid
+    );
+    assert_eq!(
+        fault(&format!("{utc} DURATION:P99999999D")),
+        Err(Fault::OutOfRange)
+    );
+
+    let zoned = "DTSTART@20240309T120000 RRULE:FREQ=DAILY;UNTIL=20240308T120000Z";
+    assert_eq!(
+        fault(&format!("{zoned};BYHOUR=13")),
+        Err(Fault::Unsynchronized)
+    );
+    // 02:30 on March 10 is missing.
+    assert_eq!(
+        fault(&format!("{zoned} EXDATE@20240310T023000")),
+        Err(Fault::MissingTime)
+    );
+    assert_eq!(
+        fault(&format!("{zoned} RDATE@20240310T023000")),
+        Err(Fault::MissingTime)
+    );
+    assert_eq!(
+        fault(&format!("{zoned} DTEND@20240310T023000")),
+        Err(Fault::Invalid)
+    );
+    let period = "RDATE;VALUE=PERIOD@20240309T130000/20240310T023000";
+    assert_eq!(fault(&format!("{zoned} {period}")), Err(Fault::Invalid));
 }
 
 /// The missing 02:15 of the test above, from 06:15Z to 07:15Z, and starts after it.
