@@ -2087,6 +2087,8 @@ fn a_master_with_utc_dates_or_periods_is_not_modelled() {
         "EXDATE:20240604T160000Z",
         "RDATE@20240604T180000 RDATE:20240604T220000Z",
         "RDATE;VALUE=PERIOD:20240604T220000Z/PT1H",
+        "RDATE;value=Period:20240604T220000Z/PT1H",
+        "RDATE;tzid=America/New_York:20240604T180000 RDATE:20240604T220000Z",
         "RDATE;TZID=America/New_York;VALUE=PERIOD:20240604T180000/20240604T193000",
     ] {
         assert_eq!(ask(&format!("{zoned} {line}")), unread, "{line}");
