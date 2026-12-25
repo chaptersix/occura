@@ -599,4 +599,4 @@ run = [
 
 [tasks.verify]
 description = "Everything CI runs on a push"
-run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "fuzz" }]
+run = [{ task = "check" }, { task = "sweeps" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "python" }, { task = "proofs" }, { task = "verus" }, { task = "kani-types" }, { task = "fuzz" }]
