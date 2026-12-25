@@ -121,7 +121,7 @@ not_covered = "Not covered"
 source = "src/recurrence/ical"
 profile = "docs/icalendar.md"
 model = ["design/ical_reference.rs", "design/vtimezone_reference.rs"]
-tests = ["ical", "vtimezone", "vtimezone_compared", "vtimezone_evaluator"]
+tests = ["ical", "vtimezone", "vtimezone_compared", "vtimezone_evaluator", "vtimezone_recorded"]
 sweep = { missing = "package R13 adds the sweep over the vendored files" }
 upstream = { missing = "package R8 compares the files that package R7 records" }
 fuzz = { missing = "package R9 adds the two fuzz targets and their seeds" }
