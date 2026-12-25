@@ -1094,6 +1094,18 @@ const VALUES: &[Case] = cases! {
     "two-starts-in-one-line", IANA, [], ["| Another form than eight digits for a DATE", "The value of RECURRENCE-ID, DTSTART, DTEND, DUE and DTSTAMP is one date or time"]
         => Rows(&[event(4, W1, fails(FORM, 15, "DTSTART;TZID="))]),
         "A list with a comma is no date-time.", "";
+    "two-time-bases-in-one-start", IANA, [], ["| Another form than eight digits for a DATE", "except a list: a fragment reads a list value by value, and here a comma is a fault of the form"]
+        => Rows(&[event(4, W1, fails(FORM, 15, "DTSTART:20250122T010000Z,"))]),
+        "The comma is the fault. The list is not read value by value, so its two time bases do not show.", "";
+    "list-with-a-leap-second", IANA, [], ["| Another form than eight digits for a DATE", "except a list: a fragment reads a list value by value, and here a comma is a fault of the form"]
+        => Rows(&[event(4, W1, fails(FORM, 16, "DTEND;TZID="))]),
+        "The form comes before the seconds, and the list has a wrong form. A fragment would read the first value first, whose seconds are 60.", "";
+    "two-instances-in-one-key", IANA, [], ["| Another form than eight digits for a DATE", "except a list: a fragment reads a list value by value, and here a comma is a fault of the form"]
+        => Rows(&[event(4, W1, fails(FORM, 14, "RECURRENCE-ID;TZID="))]),
+        "Each value alone names an instance of the series, but a list is no key.", "";
+    "leap-second-in-a-stamp", IANA, [], ["| The seconds are 60 |", "so a leap second is `Unsupported` in each of the five"]
+        => Rows(&[event(4, W1, fails(LEAP, 13, "DTSTAMP:20250102T090060Z"))]),
+        "It ends in Z and has the right form, and its seconds are 60.", "";
     "leap-second-in-a-key", IANA, [], ["| The seconds are 60 |"]
         => Rows(&[event(4, W1, fails(LEAP, 14, "RECURRENCE-ID;TZID="))]),
         "The form is right and the seconds are 60.", "";

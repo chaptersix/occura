@@ -146,6 +146,7 @@ last-of-equal-overrides.ics 600 205eae135d2cf82d
 later-stamp.ics 577 895b497a85a4f016
 leap-second-before-a-bad-second.ics 228 271ca43df40b2adf
 leap-second-in-a-key.ics 455 82396137bf35d71e
+leap-second-in-a-stamp.ics 455 49e3d718c34c9426
 leap-second-on-a-date.ics 216 4f4805ce425c67d7
 leap-second-on-a-missing-date.ics 455 166dadf721ff592c
 length-before-the-type-of-until.ics 228 589fab244e122141
@@ -156,6 +157,7 @@ line-feed-in-a-zone-name.ics 257 13d86ea216bfed4a
 line-number-after-folds.ics 229 6f86db1a85e8b0ae
 line-without-a-name.ics 201 087ed273cc7178a3
 lines-that-a-caller-reads.ics 278 b7a4dad51a7911c5
+list-with-a-leap-second.ics 471 d5b96fa78bec576b
 lowercase-letters-in-dates.ics 440 dbb1c5d5fde317fc
 malformed-line-before-the-missing-uid.ics 179 ea309b08aab00811
 malformed-lines-in-an-alarm.ics 251 1d9304261b93093e
@@ -303,6 +305,7 @@ to-do-with-every-property.ics 540 1b721c204c864d7d
 to-do-with-exrule-and-no-start.ics 166 82c3885c1cc78e0d
 to-do-with-rdate-and-no-start.ics 171 4f3da9fd4e7414ac
 to-do-without-an-end.ics 173 5a9bf1b968ffab9e
+two-instances-in-one-key.ics 471 620f7ed3b2c61003
 two-keys.ics 460 475bd95b8e6ab211
 two-masters.ics 289 2e75618199a06ab4
 two-masters-and-a-bad-line.ics 297 5ce6f097a07f2c38
@@ -311,6 +314,7 @@ two-names-of-one-zone.ics 247 cc67ceb91ff22cf9
 two-objects.ics 466 a141f15ee760f40d
 two-rules.ics 282 45d5cc670b658e1f
 two-starts-in-one-line.ics 471 4a01fde197211d88
+two-time-bases-in-one-start.ics 456 663e9a38cfccd683
 two-undated-to-dos.ics 232 12a2390dea58cf6f
 two-values-of-which-one-is-empty.ics 208 691d5ca5996ee85e
 two-zones-in-one-parameter.ics 307 1f785e92f024b336

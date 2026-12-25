@@ -47,6 +47,7 @@ included.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+| `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](#recorded-icalendar-series). Not part of `verify` |
 
 [CI](#ci) runs the parts of these tasks side by side.
 
@@ -203,10 +204,10 @@ target `durations`:
   occurrence, for pages of any size. A third test counts that the generator reaches the
   interesting cases.
 
-The model answers `Fault::NotModelled` where the profile gives no order for two faults:
-a plain RDATE or EXDATE list with another basis in one value and a bad form in a later
-one, a list with two bases in DTSTART or DTEND, and one date-time with a TZID, a `Z` and a second of 60. It has no query for starts
-and so no `KnownEmpty`, and it counts no work.
+The order of two faults in one line, or of two starts that fail, follows the sentences
+that the profile has for it. Two of its answers cannot be compared before the evaluator
+reads periods: a repeated `VALUE=PERIOD` on an RDATE, and a `Z` in a period with a TZID.
+The model has no query for starts and so no `KnownEmpty`, and it counts no work.
 
 #### The evaluator against the cases and the model
 
@@ -220,6 +221,11 @@ It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
   interval has none.
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
+* 68 of 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
+  the reason where the profile names one. The other seven are listed by name: six have a
+  period and one starts with a UTC value on a zoned start, which the evaluator refuses.
+  The model runs all rows. It gives no answer to six, also listed by name, which have
+  a quoted value of VALUE or a quoted TZID.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
   and without an attached length. The starts nearest to the change are asked about,
   the seconds beside them, the ends of the spans of a gap or an overlap, and a few
@@ -916,6 +922,22 @@ modelled.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
 ```
+
+## Recorded iCalendar series
+
+[comparisons/ical](../design/comparisons/ical/README.md) gives series with
+overrides to ical-rs, ical4j and ical.js and writes what each returns to
+`design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
+ordinary series from a fixed seed and series aimed at what the plan excludes.
+
+```sh
+mise run record-ical-rs
+mise run record-ical4j
+mise run record-icaljs
+```
+
+The lines hold no expected value, and no check reads them yet. CI compiles and
+runs none of the recorders.
 
 ## Zone data
 

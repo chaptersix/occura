@@ -218,6 +218,77 @@ fn reading_and_limits() {
     }
 }
 
+/// Every sentence is in the profile, and every row of its table of parameters
+/// is a case with the same line and fault.
+#[test]
+fn date_lines_quote_the_profile() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let profile = include_str!("../docs/rfc5545.md");
+    let flat = words(profile);
+    for (name, rule, ..) in duration_cases::DATE_LINES {
+        assert!(flat.contains(rule), "{name}: {rule}");
+    }
+    let (_, table) = profile
+        .split_once("| Line, after a DTSTART in New York | Error |")
+        .unwrap();
+    let rows = table.lines().skip(2);
+    let rows: Vec<_> = rows.take_while(|row| row.starts_with("  |")).collect();
+    assert_eq!(rows.len(), 9);
+    for row in rows {
+        let cells: Vec<_> = row.split('`').collect();
+        let fault = cells[3].replace("Reason::", "");
+        let found = duration_cases::DATE_LINES.iter().any(|case| {
+            let line = case.3.split_once('\n').map(|(_, line)| line);
+            line == Some(cells[1]) && case.4 == Err(fault.as_str())
+        });
+        assert!(found, "{row}");
+    }
+}
+
+#[test]
+fn date_lines_by_hand() {
+    let zone = zone("America/New_York");
+    let (mut wrong, mut unmodelled) = (Vec::new(), Vec::new());
+    for &(name, _, why, text, want) in duration_cases::DATE_LINES {
+        let source = read(text)
+            .and_then(|fragment| fragment.compile(&zone, duration_cases::READING_POLICY))
+            .map(Source::from);
+        let got = source.map(|source| {
+            let ends = source.occurrences(LAST + 1);
+            ends.into_iter()
+                .map(|(s, e)| (shown(s), shown(e)))
+                .collect::<Vec<_>>()
+        });
+        if got == Err(Fault::NotModelled) {
+            unmodelled.push(name);
+            continue;
+        }
+        // The model has one `Invalid`, and names an `Unsupported` by its reason.
+        let want = want.map(rows).map_err(|fault| match fault.split_once('(') {
+            Some(("Invalid", _)) => "Invalid",
+            Some((_, reason)) => reason.trim_end_matches(')'),
+            None => fault,
+        });
+        let got = got.map_err(|fault| format!("{fault:?}"));
+        if got != want.clone().map_err(String::from) {
+            wrong.push(format!(
+                "{name}: {why}\n  {text:?}\n  by hand {want:?}\n  model   {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // The model gives no answer to a quoted value of VALUE or a quoted TZID.
+    let quoted = [
+        "a quoted DATE in DTSTART",
+        "a quoted DATE-TIME in DTEND",
+        "a quoted PERIOD in an RDATE",
+        "a quoted DATE in an EXDATE before the basis",
+        "a quoted DATE with TZID",
+        "a quoted TZID",
+    ];
+    assert_eq!(unmodelled, quoted);
+}
+
 #[test]
 fn compared_refusals_are_refused() {
     let mut refused = 0;
