@@ -1,19 +1,23 @@
 // What ical.js returns for the inputs of ../inputs, one JSON object for each
 // line of standard input and for each way of giving it zones. The arguments are
 // the directory that holds node_modules and, for calendar files in place of
-// series, "files", or "zones" for files whose own zones are recorded too.
+// series, "files", "zones" for files whose own zones are recorded too, or
+// "vendored" for files of which a line may hold no text: an error is then its
+// name, and a row has "first", the place of its first component, in place of its
+// UID.
 import { isUtf8 } from "node:buffer";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createContext, Script } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 
 const root = process.argv[2];
 const mode = process.argv[3];
 const zoned = mode === "zones";
-const files = mode === "files" || zoned;
+const vendored = mode === "vendored";
+const files = vendored || zoned || mode === "files";
 const require = createRequire(join(root, "package.json"));
 const version = (name) =>
   JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")).version;
@@ -24,6 +28,8 @@ const zones = require("timezones-ical-library");
 const MOST = 100;
 const STEPS = 5_000_000;
 const DAY = 86_400;
+// The longest that a series of a vendored file may take, in milliseconds.
+const PATIENCE = 20_000;
 
 const ZONES = `timezones-ical-library ${version("timezones-ical-library")}`;
 
@@ -32,7 +38,7 @@ function shown(time) {
   if (!time) return null;
   // A value of another type, such as the string of a DTEND;VALUE=TIME, is
   // written as the library returned it.
-  if (!(time instanceof ICAL.Time)) return String(time);
+  if (!(time instanceof ICAL.Time)) return vendored ? "other" : String(time);
   const floating = time.zone === ICAL.Timezone.localTimezone;
   const utc = time.isDate || floating ? time : time.convertToZone(ICAL.Timezone.utcTimezone);
   const two = (n) => String(n).padStart(2, "0");
@@ -63,7 +69,10 @@ function register(text) {
   }
 }
 
-const failure = (status, error) => ({ status, error: `${error?.name}: ${error?.message}` });
+const failure = (status, error) => ({
+  status,
+  error: vendored ? String(error?.name) : `${error?.name}: ${error?.message}`,
+});
 
 function answer(from, to, text) {
   let events;
@@ -141,15 +150,11 @@ const OWN = "file";
 // ever. In zones mode each walk and each zone gets this long. It is far above
 // what an ending one takes, so that the line does not depend on the machine.
 const SECONDS = 10;
-const sandbox = createContext({});
-const call = new Script("run()");
 
-/** What `run` returns, or `late` if it did not end in time. */
-function bounded(run, late) {
-  if (!zoned) return run();
-  sandbox.run = run;
+/** What `run` returns, or `late` if it did not end in the time. */
+function bounded(run, milliseconds, late) {
   try {
-    return call.runInContext(sandbox, { timeout: SECONDS * 1000 });
+    return runInContext("run()", createContext({ run }), { timeout: milliseconds });
   } catch (error) {
     if (error?.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw error;
     return late;
@@ -242,7 +247,7 @@ function zonesOf(calendar, object, ranges) {
         return failure("failed", error);
       }
     };
-    return { object, tzid, ...bounded(answered, late()) };
+    return { object, tzid, ...bounded(answered, SECONDS * 1000, late()) };
   });
 }
 
@@ -263,19 +268,24 @@ function registerOwn(text) {
   }
 }
 
+/** walk, ended after a time: a call of the library may never return. */
+function limited(from, to, master, exceptions) {
+  const run = () => walk(from, to, master, exceptions);
+  if (zoned) return bounded(run, SECONDS * 1000, { ...late(), occurrences: [] });
+  if (!vendored) return run();
+  const reason = `the recorder stopped after ${PATIENCE / 1000} seconds`;
+  return bounded(run, PATIENCE, { status: "stopped", error: reason, occurrences: [] });
+}
+
 /** One row of a file, for the events of one UID. */
-function rows(from, to, object, uid, events) {
+function rows(from, to, object, name, events) {
   try {
     const masters = events.filter((event) => !event.hasProperty("recurrence-id"));
     const exceptions = events.filter((event) => event.hasProperty("recurrence-id"));
-    if (!masters.length) return [{ object, uid, ...noMaster() }];
-    return masters.map((master) => ({
-      object,
-      uid,
-      ...bounded(() => walk(from, to, master, exceptions), { ...late(), occurrences: [] }),
-    }));
+    if (!masters.length) return [{ object, ...name, ...noMaster() }];
+    return masters.map((master) => ({ object, ...name, ...limited(from, to, master, exceptions) }));
   } catch (error) {
-    return [{ object, uid, ...failure("failed", error), occurrences: [] }];
+    return [{ object, ...name, ...failure("failed", error), occurrences: [] }];
   }
 }
 
@@ -295,12 +305,15 @@ function file(from, to, text, ranges) {
       const calendar = new ICAL.Component(jcal);
       const components = calendar.getAllSubcomponents();
       const events = new Map();
-      for (const component of components) {
-        if (!["vevent", "vtodo", "vjournal"].includes(component.name)) continue;
+      const series = components.filter((c) => ["vevent", "vtodo", "vjournal"].includes(c.name));
+      const name = (uid, component) =>
+        vendored ? { first: series.indexOf(component) } : { uid };
+      for (const component of series) {
         const uid = component.getFirstPropertyValue("uid");
         if (component.name !== "vevent") {
           const error = "ICAL.Event is the class for a VEVENT";
-          found.push({ object, uid, type: component.name, status: "inexpressible", error });
+          const row = { object, ...name(uid, component), type: component.name };
+          found.push({ ...row, status: "inexpressible", error });
           continue;
         }
         // A component without a UID is a series of its own.
@@ -310,7 +323,7 @@ function file(from, to, text, ranges) {
       }
       for (const [key, all] of events) {
         const uid = typeof key === "string" ? key : null;
-        found.push(...rows(from, to, object, uid, all));
+        found.push(...rows(from, to, object, name(uid, all[0]), all));
       }
       if (zoned) used.push(...zonesOf(calendar, object, ranges));
     });

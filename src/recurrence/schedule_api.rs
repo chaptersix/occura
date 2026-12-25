@@ -1,6 +1,10 @@
 //! Reading, building and comparing `Schedule` values, and the types that the
 //! format accessors share.
-use super::{Basis, Error, LocalDateTime, RRule, Reason, Schedule};
+use super::{
+    length::{End, Periods},
+    query::utc,
+    Basis, Error, Instant, Length, LocalDateTime, RRule, Reason, Schedule,
+};
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::fmt::Write;
 use core::hash::{Hash, Hasher};
@@ -55,15 +59,91 @@ impl Schedule {
     pub fn start(&self) -> Option<LocalDateTime> {
         self.start.map(LocalDateTime)
     }
-    /// The RDATE values, read as [`basis`](Self::basis) says, in the order
-    /// written and with any repeats.
+    /// The RDATE values that are read as [`basis`](Self::basis) says, in the
+    /// order written and with any repeats. The others are in
+    /// [`utc_additions`](Self::utc_additions) and [`periods`](Self::periods).
+    /// Each call copies the values.
     pub fn additions(&self) -> impl ExactSizeIterator<Item = LocalDateTime> + '_ {
-        self.additions.iter().copied().map(LocalDateTime)
+        let plain = self.plain().filter(|&t| t >= 0).map(LocalDateTime);
+        plain.collect::<Vec<_>>().into_iter()
     }
-    /// The EXDATE values, like [`additions`](Self::additions).
+    /// The EXDATE values, like [`additions`](Self::additions). The others are in
+    /// [`utc_exceptions`](Self::utc_exceptions). Each call copies the values.
     pub fn exceptions(&self) -> impl ExactSizeIterator<Item = LocalDateTime> + '_ {
-        self.exceptions.iter().copied().map(LocalDateTime)
+        let dates = self.exceptions.iter().copied().filter(|&t| t >= 0);
+        dates.map(LocalDateTime).collect::<Vec<_>>().into_iter()
     }
+    /// The RDATE values in UTC of a schedule whose DTSTART has a TZID, in the
+    /// order written and with any repeats. In a schedule with a UTC start every
+    /// value is one of [`additions`](Self::additions).
+    pub fn utc_additions(&self) -> impl Iterator<Item = Instant> + '_ {
+        self.plain().filter(|&t| t < 0).map(|t| Instant(utc(t)))
+    }
+    /// The EXDATE values in UTC of a schedule whose DTSTART has a TZID, like
+    /// [`utc_additions`](Self::utc_additions).
+    pub fn utc_exceptions(&self) -> impl Iterator<Item = Instant> + '_ {
+        let dates = self.exceptions.iter().copied().filter(|&t| t < 0);
+        dates.map(|t| Instant(utc(t)))
+    }
+    /// The values of each RDATE with `VALUE=PERIOD`, in the order written and
+    /// with any repeats.
+    pub fn periods(&self) -> impl ExactSizeIterator<Item = Period> + '_ {
+        self.written().iter().map(|&(place, end)| {
+            let start = self.additions[place];
+            Period {
+                start: LocalDateTime(if start < 0 { utc(start) } else { start }),
+                end: match end {
+                    End::At(t) => PeriodEnd::At(LocalDateTime(t)),
+                    End::After(span) => PeriodEnd::After(span.length()),
+                },
+                utc: start < 0 || self.basis == Basis::Utc,
+            }
+        })
+    }
+
+    pub(super) fn ends_of_periods(&self) -> Option<&Periods> {
+        self.periods.as_deref()
+    }
+    /// The place of each period in the additions, and its end.
+    fn written(&self) -> &[(usize, End)] {
+        self.ends_of_periods()
+            .map_or(&[], |periods| &periods.written)
+    }
+    /// The additions that are no periods.
+    fn plain(&self) -> impl Iterator<Item = i64> + '_ {
+        let mut periods = self.written().iter().map(|&(place, _)| place).peekable();
+        let dates = self.additions.iter().enumerate();
+        dates.filter_map(move |(i, &t)| periods.next_if_eq(&i).is_none().then_some(t))
+    }
+    /// The periods as a set of starts with their ends.
+    fn period_set(&self) -> Vec<(i64, End)> {
+        let dates = self.written().iter();
+        let mut set: Vec<_> = dates.map(|&(i, end)| (self.additions[i], end)).collect();
+        set.sort_unstable();
+        set.dedup();
+        set
+    }
+}
+
+/// One value of an RDATE with `VALUE=PERIOD`: a start with a length of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Period {
+    /// The start as written: the UTC reading if [`utc`](Self::utc) is set, and
+    /// otherwise the reading that [`Schedule::basis`] names.
+    pub start: LocalDateTime,
+    pub end: PeriodEnd,
+    /// Whether the period is in UTC. It can be when DTSTART has a TZID.
+    pub utc: bool,
+}
+/// The end of a [`Period`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PeriodEnd {
+    /// A date-time, read as the start is.
+    At(LocalDateTime),
+    /// A duration.
+    After(Length),
 }
 
 // RDATE and EXDATE are sets. Borrow when they were written in order.
@@ -78,8 +158,10 @@ fn set(values: &[i64]) -> Cow<'_, [i64]> {
 }
 
 /// Equal schedules have the same basis, DTSTART, rule, sets of RDATE and
-/// EXDATE values, and DTEND or DURATION. Layout, property order and the order or repetition of dates
-/// do not matter. Schedules with the same occurrences but different parts,
+/// EXDATE values, and DTEND or DURATION. Layout, property order and the order or
+/// repetition of dates do not matter. Periods are equal if their starts are
+/// written alike and their ends are equal date-times or equal lengths. A value in
+/// UTC and one with a TZID are unequal. Schedules with the same occurrences but different parts,
 /// such as an EXDATE that excludes nothing, or a DTEND in place of a DURATION
 /// of the same length, are unequal. TZID names are compared as written.
 impl PartialEq for Schedule {
@@ -91,12 +173,19 @@ impl PartialEq for Schedule {
             rule,
             additions,
             exceptions,
+            periods,
             end,
         } = self;
         *basis == other.basis
             && *start == other.start
             && *rule == other.rule
-            && set(additions) == set(&other.additions)
+            && match (periods, &other.periods) {
+                (None, None) => set(additions) == set(&other.additions),
+                _ => {
+                    let plain = |s: &Self| set(&s.plain().collect::<Vec<_>>()).into_owned();
+                    plain(self) == plain(other) && self.period_set() == other.period_set()
+                }
+            }
             && set(exceptions) == set(&other.exceptions)
             && *end == other.end
     }
@@ -111,12 +200,15 @@ impl Hash for Schedule {
             rule,
             additions,
             exceptions,
+            periods,
             end,
         } = self;
         basis.hash(state);
         start.hash(state);
         rule.hash(state);
+        // An equal schedule has the same starts, also as periods.
         set(additions).hash(state);
+        periods.is_some().hash(state);
         set(exceptions).hash(state);
         end.hash(state);
     }

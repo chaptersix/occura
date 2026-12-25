@@ -1,4 +1,5 @@
 import doctest
+import json
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -8,6 +9,7 @@ import occura
 
 UTC = timezone.utc
 NEW_YORK = "America/New_York"
+CONFORMANCE = Path(__file__).parents[3] / "host" / "conformance.json"
 
 
 def daily(zone=None):
@@ -85,6 +87,108 @@ class Forms(unittest.TestCase):
             daily().resume(0, 100, self.first, 1)
 
 
+class Spans(unittest.TestCase):
+    """Lengths, the overlap query and `end_of`."""
+
+    # January 5, 2025 is a Sunday. Ten hours from 22:00 end at 08:00 on Monday.
+    start = datetime(2025, 1, 5, 22, tzinfo=UTC)
+    end = datetime(2025, 1, 6, 8, tzinfo=UTC)
+    week = timedelta(days=7)
+
+    def weekly(self):
+        return occura.open("cron-posix-2017", "0 22 * * 0", length="PT10H")
+
+    def test_datetime(self):
+        schedule = self.weekly()
+        window = (self.end - timedelta(seconds=1), self.start + self.week * 2)
+        first = (self.start,) * 2 + (self.end,)
+        second = (self.start + self.week,) * 2 + (self.end + self.week,)
+        page = schedule.overlapping(*window, 1)
+        self.assertEqual((page.items, page.more), ((first,), (self.start, self.start)))
+        for value in (*page.items[0], *page.more):
+            self.assertIs(value.tzinfo, UTC)
+        page = schedule.resume_overlapping(*window, *page.more, 5)
+        self.assertEqual((page.items, page.more), ((second,), None))
+        found = schedule.end_of(self.start)
+        self.assertEqual(found, self.end)
+        self.assertIs(found.tzinfo, UTC)
+        self.assertIsNone(schedule.end_of(self.end))
+
+    def test_seconds(self):
+        schedule = self.weekly()
+        item = (1_736_114_400, 1_736_114_400, 1_736_150_400)
+        page = schedule.overlapping(1_736_150_399, 1_736_150_400, 10)
+        self.assertEqual((page.items, page.more), ((item,), None))
+        self.assertEqual(
+            repr(page), "Spans(items=((1736114400, 1736114400, 1736150400),), more=None)"
+        )
+        self.assertEqual(schedule.end_of(1_736_114_400), 1_736_150_400)
+        page = schedule.overlapping(start=item[0], end=item[2], max_items=1, effort=2**32 - 1)
+        self.assertEqual(page.items, (item,))
+        self.assertIs(occura.Spans[int].__origin__, occura.Spans)
+
+    def test_without_a_length(self):
+        schedule = occura.open("cron-posix-2017", "0 22 * * 0")
+        self.assertEqual(schedule.end_of(1_736_114_400), 1_736_114_400)
+        page = schedule.overlapping(1_736_114_401, 1_736_200_000, 10)
+        self.assertEqual((page.items, page.more), ((), None))
+
+    def test_mixed_forms(self):
+        schedule = self.weekly()
+        with self.assertRaises(TypeError):
+            schedule.overlapping(0, self.end, 1)
+        for window, cursor in (((0, 100), (self.start, 0)), ((0, 100), (0, self.start))):
+            with self.assertRaises(TypeError):
+                schedule.resume_overlapping(*window, *cursor, 1)
+        with self.assertRaises(TypeError):
+            schedule.resume_overlapping(self.start, self.end, 0, self.start, 1)
+
+    def test_statuses(self):
+        """The class of each status that a call with lengths can give."""
+        file = json.loads(CONFORMANCE.read_text(encoding="utf-8"))
+        seen = set()
+        for case in file["spans"]:
+            status = case["expect"]["status"]
+            if status == 0:
+                continue
+            query = dict(case["query"] or {"call": "open"})
+            name = query.pop("call")
+            seen.add((name, status))
+            kind = getattr(occura, occura.STATUS_NAMES[status].title().replace("-", ""))
+            with self.subTest(case["name"]), self.assertRaises(kind) as caught:
+                schedule = occura.open(**case["open"])
+                getattr(schedule, name)(**query)
+            self.assertEqual(caught.exception.status, status)
+        calls = ("overlapping", "resume_overlapping")
+        want = {(call, status) for call in calls for status in (3, 6, 7, 8, 10, 11)}
+        want |= {("end_of", status) for status in (6, 8, 10, 11)}
+        want |= {("open", status) for status in (3, 6)}
+        self.assertEqual(seen, want)
+
+    def test_length_of_another_type(self):
+        with self.assertRaises(TypeError):
+            occura.open("cron-posix-2017", "0 22 * * 0", length=36_000)
+
+    def test_arguments_of_another_size(self):
+        schedule = self.weekly()
+        for wrong in (-1, 2**32):
+            with self.assertRaises(OverflowError):
+                schedule.overlapping(0, 1, wrong)
+            with self.assertRaises(OverflowError):
+                schedule.resume_overlapping(0, 1, 0, 0, wrong)
+            with self.assertRaises(OverflowError):
+                schedule.end_of(0, effort=wrong)
+        with self.assertRaises(TypeError):
+            schedule.end_of(0, 100_000)
+        for value in (253_402_300_800, 2**70):
+            with self.assertRaises(occura.OutOfRange):
+                schedule.end_of(value)
+            with self.assertRaises(occura.OutOfRange):
+                schedule.overlapping(0, value, 1)
+            with self.assertRaises(occura.OutOfRange):
+                schedule.resume_overlapping(0, 1, value, value, 1)
+
+
 class Refusals(unittest.TestCase):
     def calls(self, value):
         schedule = daily()
@@ -96,10 +200,16 @@ class Refusals(unittest.TestCase):
         yield lambda: schedule.between(value, aware, 1)
         yield lambda: schedule.between(aware, value, 1)
         yield lambda: schedule.resume(aware, aware, value, 1)
+        yield lambda: schedule.end_of(value)
+        yield lambda: schedule.overlapping(value, aware, 1)
+        yield lambda: schedule.overlapping(aware, value, 1)
+        yield lambda: schedule.resume_overlapping(aware, aware, value, aware, 1)
+        yield lambda: schedule.resume_overlapping(aware, aware, aware, value, 1)
         for source in (rows, rows.open()):
             yield lambda: source.next(value)
             yield lambda: source.next([value])
             yield lambda: source.due(value, aware, 1)
+            yield lambda: source.spans(value, aware, 1)
 
     def test_naive_datetime(self):
         class Silent(tzinfo):
