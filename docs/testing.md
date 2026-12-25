@@ -220,6 +220,10 @@ It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
   interval has none.
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
+* All 73 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
+  the reason where the profile names one. Six have a period, which the evaluator
+  refuses, and are counted. The model runs the same rows. It gives no answer to six,
+  which have a quoted value of VALUE or a quoted TZID, and those are listed by name.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
   and without an attached length. The starts nearest to the change are asked about,
   the seconds beside them, the ends of the spans of a gap or an overlap, and a few

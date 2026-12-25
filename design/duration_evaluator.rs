@@ -323,6 +323,39 @@ fn reading_table_in_the_evaluator() {
     assert_eq!((duration_cases::READING.len(), values), (61, 13));
 }
 
+/// The first fault of each line with dates, with its reason where the profile
+/// names one. A period is refused so far, which is counted.
+#[test]
+fn date_lines_in_the_evaluator() {
+    let (mut wrong, mut periods) = (Vec::new(), 0);
+    for &(name, _, why, text, want) in duration_cases::DATE_LINES {
+        let got = compile(text, "America/New_York", duration_cases::READING_POLICY);
+        let value_type = Error::Unsupported(Reason::ValueType);
+        let period = |line: &str| {
+            let line = line.to_ascii_uppercase();
+            line.starts_with("RDATE;VALUE=PERIOD;")
+        };
+        if text.lines().any(period) && got.as_ref().err() == Some(&value_type) {
+            periods += 1;
+            continue;
+        }
+        let same = match (&got, want) {
+            (Ok(plan), Ok(items)) => occurrences(plan) == by_hand(items),
+            (Err(Error::Invalid(_)), Err("Invalid")) => true,
+            (Err(error), Err(fault)) => format!("{error:?}") == fault,
+            _ => false,
+        };
+        if !same {
+            let got = got.map(|plan| occurrences(&plan));
+            wrong.push(format!(
+                "{name}: {why}\n  {text:?}\n  by hand   {want:?}\n  evaluator {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!((duration_cases::DATE_LINES.len(), periods), (73, 6));
+}
+
 /// The cases that `duration_cases` keeps for other implementations. Each window
 /// has every item that starts in it, so `between` lists them.
 #[test]
