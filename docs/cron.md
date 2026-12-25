@@ -107,6 +107,14 @@ hi + 14:00, December 30 03:00:01.
 `0 3 30 12 *` has only the missing label. The same window has one occurrence with
 ShiftBackward, 2011-12-29T13:00Z, and none with ShiftForward, Transition or Skip.
 
+A search visits labels in order. After one that says nothing about its window it
+goes on at the next label that the window needs. So an expression that matches
+every second does not pay for the labels between the offsets on the two sides of a
+change, or for a day of labels after its answer. The exception is an
+[overlap query](engine.md#search-and-work) of a cron plan near a gap whose labels
+the policy shifts or rejects. Its page can go through the labels between two
+ranges that it needs, which take less than two days, and pays for them.
+
 ## Previous occurrence
 
 `previous` is the mirror of `next`: the greatest occurrence strictly before
@@ -173,9 +181,9 @@ inspected, and one per year for a jump across rejected years. Each search for
 a matching label inspects at most 400 years of civil time before its starting
 label for an expression without a year field. Insufficient work is
 `BudgetExceeded`, without a partial answer. In a zone, a query can go on
-through up to about a day of further labels after it has a candidate, because
-an earlier label can have a later instant. This matters for expressions that
-match every second. `previous` allocates nothing.
+after it has a candidate, because an earlier label can have a later instant.
+It then goes on at the next label
+[that it needs](#labels-that-a-window-needs). `previous` allocates nothing.
 
 **Examples.** New York changes at 2025-03-09T07:00Z (02:00 EST to 03:00 EDT)
 and 2025-11-02T06:00Z (02:00 EDT to 01:00 EST). Lord Howe changes at

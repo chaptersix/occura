@@ -889,6 +889,13 @@ week. The unit test `wide_changes_match_a_table` in
 TZif data and compares them with tables. [Hand-derived cases](../tests/day_changes.rs)
 cover Apia, Kwajalein, Kiritimati, Kanton and Fakaofo.
 
+A search passes over labels that its window does not need. The unit tests
+`skipped_labels_are_not_needed` and `skipped_labels_are_not_needed_in_iana_zones`
+compare each such step with the instants of the labels themselves: every label in
+tables with offsets of a few minutes, and a sample at one change of each bundled
+zone. Tests with small budgets bound the labels that an expression for every
+second visits near a change and years after a cursor.
+
 For Quartz and EventBridge a second generator puts one odd item in an
 otherwise valid expression: up to three range ends and up to two steps, each
 a value, a special token, a near miss of one, `*` joined to other text, text
@@ -939,7 +946,9 @@ steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
 and mix the strings with calendars, intervals and exclusions in pages,
 `next` chains and `matches`. The slowest properties divide their cases among
 all cores with `on_every_core` in [the kit](#shared-test-kit). The seed, the
-cases and their number are those of one thread. Two more compare the class of error and the
+cases and their number are those of one thread. A case that takes more than 30
+seconds is written to stderr while it is still being checked, so the log of a run
+that its time limit stopped names it. Two more compare the class of error and the
 selected labels for generated text, for mutations of it and for arbitrary
 strings.
 

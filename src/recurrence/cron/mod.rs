@@ -22,7 +22,7 @@ mod tests;
 
 use super::calendar::{DAY, END};
 use super::length::{Ends, Span};
-use super::resolution::Mapping;
+use super::resolution::{classify, Mapping};
 use super::spans::{self, Items, Search, View};
 use super::zone::relevant_mapped;
 #[cfg(feature = "iana")]
@@ -222,6 +222,9 @@ enum Choice {
 }
 
 const THREE_HOURS: i64 = 3 * 3600;
+/// Labels whose instants, and those of the labels within four days of them, are
+/// all in years 1 through 9999.
+const ERA: Range<i64> = 6 * DAY..END - 6 * DAY;
 const FIXED_TIME: Policy = Policy {
     gap: Gap::Transition,
     overlap: Overlap::Earlier,
@@ -527,8 +530,7 @@ impl Labels<'_> {
                 }
                 Neighborhood::Change(s) if label < lo + 4 * DAY => {
                     let (old, new) = (s.before as i32, s.after as i32);
-                    return super::resolution::classify(label, s.at, old, new)
-                        .map_err(|_| Error::OutOfRange);
+                    return classify(label, s.at, old, new).map_err(|_| Error::OutOfRange);
                 }
                 _ => {}
             }
@@ -576,6 +578,99 @@ impl Labels<'_> {
                 Err(Error::Unsupported(Reason::CronBackwardChange))
             }
             candidate => candidate.map(|c| c.hits),
+        }
+    }
+
+    /// The least label in `labels` that `window` needs and one more than the
+    /// greatest, or `i64::MAX` and 0. A label is needed if the policy gives it an
+    /// instant in the window, or rejects it and the window is between its two
+    /// projections or holds one. `None` if an offset is not known.
+    fn needed(&self, labels: Range<i64>, window: &Range<i64>) -> Option<(i64, i64)> {
+        let zone = self.zone?;
+        let mut hull = (i64::MAX, 0);
+        // The labels from `start` to `end` that show `window` with an offset from
+        // `least` to `greatest`.
+        let mut show = |start: i64, end: i64, (least, greatest): (i64, i64)| {
+            let start = start.max(window.start + least);
+            let end = end.min(labels.end).min(window.end + greatest);
+            if start < end {
+                hull = (hull.0.min(start), hull.1.max(end));
+            }
+        };
+        // A label is less than a day from its projections, so changes further
+        // away say nothing about these labels. See `last_before` for the
+        // distance between changes.
+        let mut t = labels.start - DAY;
+        let mut offset = zone.reading(t).ok()? - t;
+        let mut start = labels.start;
+        while let Some((at, before, after)) = zone
+            .change_after(t)
+            .filter(|&(at, _, _)| at <= labels.end + DAY)
+        {
+            let (min, max) = (before.min(after), before.max(after));
+            show(start, at + min, (before, before));
+            // Now the labels in the gap or overlap. They share a policy.
+            start = start.max(at + min);
+            let mapping = classify(at + min, at, before as i32, after as i32).ok()?;
+            let policy = self.policy(mapping).0;
+            let offsets = match (mapping, policy.gap, policy.overlap) {
+                (Mapping::Unique(_), ..)
+                | (Mapping::Gap { .. }, Gap::Skip, _)
+                | (Mapping::Overlap { .. }, _, Overlap::Skip) => None,
+                (Mapping::Gap { .. }, Gap::ShiftForward, _)
+                | (Mapping::Overlap { .. }, _, Overlap::Earlier) => Some((before, before)),
+                (Mapping::Gap { .. }, Gap::ShiftBackward, _)
+                | (Mapping::Overlap { .. }, _, Overlap::Later) => Some((after, after)),
+                (Mapping::Gap { .. }, Gap::Transition, _) => {
+                    window.contains(&at).then_some((-2 * DAY, 2 * DAY))
+                }
+                (Mapping::Overlap { .. }, _, Overlap::Both) => {
+                    show(start, at + max, (before, before));
+                    Some((after, after))
+                }
+                (Mapping::Gap { .. }, Gap::Error, _)
+                | (Mapping::Overlap { .. }, _, Overlap::Error) => Some((min, max)),
+            };
+            if let Some(offsets) = offsets {
+                show(start, at + max, offsets);
+            }
+            start = start.max(at + max);
+            (t, offset) = (at, after);
+        }
+        show(start, labels.end, (offset, offset));
+        Some(hull)
+    }
+    /// No label in `[from, result)` is needed by `window`. The result is
+    /// `i64::MAX` if no label from `from` on is.
+    fn skip_forward(&self, from: i64, window: &Range<i64>) -> i64 {
+        let last = window.end + DAY;
+        if from >= last {
+            return i64::MAX;
+        }
+        let stop = last.min(from + 4 * DAY);
+        // Nearer to the ends of the era an instant can be outside it.
+        let near = ERA.contains(&from).then(|| self.needed(from..stop, window));
+        match near.flatten() {
+            None => from,
+            Some((i64::MAX, _)) if stop < last => stop,
+            Some((least, _)) => least,
+        }
+    }
+    /// No label in `[result, below)` is needed by `window`. The result is 0 if
+    /// no label below `below` is.
+    fn skip_back(&self, below: i64, window: &Range<i64>) -> i64 {
+        let first = window.start - DAY;
+        if below <= first {
+            return 0;
+        }
+        let stop = first.max(below - 4 * DAY);
+        let near = ERA
+            .contains(&below)
+            .then(|| self.needed(stop..below, window));
+        match near.flatten() {
+            None => below,
+            Some((_, 0)) if stop > first => stop,
+            Some((_, end)) => end,
         }
     }
 
@@ -635,8 +730,9 @@ impl Labels<'_> {
             let Some(label) = self.fields.search_back(floor, below, &mut work)? else {
                 break;
             };
+            let (window, last) = (best + 1..t, best);
             for hit in self
-                .resolve(&near, label, best + 1..t)?
+                .resolve(&near, label, window.clone())?
                 .into_iter()
                 .flatten()
             {
@@ -645,6 +741,9 @@ impl Labels<'_> {
                 }
             }
             below = label;
+            if best == last {
+                below = self.skip_back(below, &window);
+            }
         }
         Ok((best >= 0).then_some(Instant(best)))
     }
@@ -675,6 +774,9 @@ impl Labels<'_> {
         let mut later_gap = None;
         // Whether `from` is a label that a search has found and paid for.
         let mut paid = false;
+        // The `upper` of the last skip, and the least label from there on that
+        // matters for it.
+        let mut idle = (-1, 0);
         loop {
             let upper = out.upper(hi);
             let near_limit = upper.saturating_add(local_max);
@@ -689,7 +791,7 @@ impl Labels<'_> {
                 upper.saturating_add(max)
             }
             .min(self.bound);
-            if from >= limit {
+            if from >= limit || idle == (upper, i64::MAX) {
                 if out.resolved(upper, hi, work)? {
                     continue;
                 }
@@ -706,18 +808,43 @@ impl Labels<'_> {
                 }
             }
             let mapping = self.mapping(&near, from)?;
-            match self.instants(mapping, lo..out.needed(upper, hi)) {
+            let needed = lo..out.needed(upper, hi);
+            let mut useful = false;
+            match self.instants(mapping, needed.clone()) {
                 Ok(hits) => {
                     for t in hits.into_iter().flatten() {
                         if (lo..hi).contains(&t) {
                             out.insert(t);
+                            useful |= t < upper;
                         }
                     }
                 }
-                Err(error) => out.reject(mapping, error)?,
+                Err(error) => {
+                    out.reject(mapping, error)?;
+                    useful = true;
+                }
             }
-            from += 1;
             paid = false;
+            from = match mapping {
+                // The other labels of the gap give the same instant.
+                Mapping::Gap {
+                    backward,
+                    transition,
+                    ..
+                } if self.policy(mapping).0.gap == Gap::Transition => from - backward + transition,
+                _ => from + 1,
+            };
+            // Every second can be a label. So after one that says nothing about
+            // this window go to the next one that can, not through up to two
+            // days of others.
+            if !useful && (idle.0 != upper || from >= idle.1) {
+                idle = (upper, self.skip_forward(from, &(lo..upper)));
+                from = if out.ends_at(upper, hi) {
+                    idle.1
+                } else {
+                    self.skip_forward(from, &needed)
+                };
+            }
         }
         Ok(())
     }
@@ -773,6 +900,12 @@ impl Found<'_> {
             Self::Spans(..) => hi,
             _ => upper,
         }
+    }
+    /// Whether this search never looks for an instant from `upper` on. One that
+    /// computes ends can turn out to. Without them the caller searches again from
+    /// there.
+    fn ends_at(&self, upper: i64, hi: i64) -> bool {
+        upper == hi || !matches!(self, Self::Spans(_, Some(_)))
     }
     /// Fail with the error of a label, or keep it until it is known to count.
     fn reject(&mut self, mapping: Mapping, error: Error) -> Result<(), Error> {
