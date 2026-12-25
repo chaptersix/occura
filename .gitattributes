@@ -1,2 +1,3 @@
 fuzz/seeds/** binary
 design/corpus/written/*.ics -text
+design/corpus/vendored/** binary
