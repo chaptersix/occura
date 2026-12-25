@@ -703,6 +703,34 @@ fn a_computed_end_of_a_period_raises_no_error() {
     same(&text, STRICT, "0101T1700 0309T0730-0310T0730");
 }
 
+/// Three questions that the profile does not answer. The model must not pick one.
+#[test]
+fn the_order_of_two_faults_that_no_text_gives() {
+    let zoned = |line: &str, want| fails(&format!("{START} {line}"), want);
+    // A plain list with another basis in one value and a bad form in a later one.
+    // "Its form first, then its basis" is said of the values of a period line.
+    let mixed = "20240604T160000Z,20240604T120000";
+    for name in ["RDATE", "EXDATE"] {
+        zoned(&format!("{name}:{mixed},x"), Fault::NotModelled);
+        let leap = format!("{name}:{mixed},20240604T120060");
+        zoned(&leap, Fault::NotModelled);
+        // In the other order both readings agree.
+        zoned(&format!("{name}:x,{mixed}"), Fault::Invalid);
+    }
+    // A list where one date belongs, with two bases. With one basis it is Invalid.
+    fails(&format!("DTSTART:{mixed}"), Fault::NotModelled);
+    fails("DTSTART:20240604T120000,20240605T120000", Fault::Invalid);
+    // A Z on a line with TZID and a second of 60 in one date-time.
+    for line in [
+        "RDATE@20240604T160060Z",
+        "EXDATE@20240604T160060Z",
+        "RDATE%@20240604T160060Z/PT1H",
+        "RDATE%@20240604T120000/20240604T170060Z",
+    ] {
+        zoned(line, Fault::NotModelled);
+    }
+}
+
 // ---------------------------------------------------------------- overlap queries
 
 fn ask(text: &str, policy: Policy, from: &str, to: &str) -> (Answer, Search) {

@@ -1,8 +1,8 @@
 //! Independent reference model of event ends and of the overlap query.
 //!
-//! Written from the documents alone, chiefly "Event ends and durations" in
-//! `docs/rfc5545.md` and "Occurrences that overlap a window" in
-//! `docs/engine.md`. It is simple rather than fast and never calls Occura.
+//! Written from the documents alone, chiefly "Event ends and durations" and "UTC
+//! values on a zoned start" in `docs/rfc5545.md` and "Occurrences that overlap a
+//! window" in `docs/engine.md`. It is simple rather than fast and never calls Occura.
 //! Zone data comes from `tzif_model.rs`, which decodes the bundled TZif bytes.
 //! The labels of a rule come from `enumeration.rs`, and `projection.rs` turns
 //! a label into instants.
@@ -18,8 +18,8 @@
 //! "RECUR reader audit" in `docs/rfc5545.md`.
 //!
 //! `read` takes unfolded lines with the parameters TZID and VALUE. It knows
-//! the faults that the profile gives for DTEND and DURATION and their order. A
-//! fault that other sections define is `NotModelled` unless it is named below.
+//! the faults that the profile gives for DTEND, DURATION and periods and their
+//! order. A fault that other sections define is `NotModelled` unless it is named below.
 //! Elapsed sub-daily rules, cron and Temporal are not read. Their starts, from
 //! another model, go into `Plan::from_starts`.
 //!
@@ -204,7 +204,7 @@ impl Zone {
 // ---------------------------------------------------------------- lengths
 
 /// "The length of a plan": days first, then elapsed seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Length {
     pub days: i64,
     pub seconds: i64,
@@ -294,10 +294,19 @@ enum Basis {
     Date,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum End {
     At(i64),
     After(Length),
+}
+
+/// One value of RDATE or EXDATE. `utc` is true for a value in UTC, whatever the
+/// basis of the start. Only an RDATE has an end, if the value is a period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Dated {
+    label: i64,
+    utc: bool,
+    end: Option<End>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -315,8 +324,8 @@ pub struct Fragment {
     start: Option<i64>,
     end: Option<End>,
     rule: Option<(Rule, Bound)>,
-    additions: Vec<i64>,
-    exclusions: Vec<i64>,
+    additions: Vec<Dated>,
+    exclusions: Vec<Dated>,
 }
 
 fn civil(label: i64) -> chrono::NaiveDateTime {
@@ -325,7 +334,8 @@ fn civil(label: i64) -> chrono::NaiveDateTime {
         .naive_utc()
 }
 
-/// A label, and whether it ends in Z. DATE values have no time.
+/// A label, and whether it ends in Z. DATE values have no time. "After lexical
+/// recognition, second 60 yields Unsupported even if another field is out of range."
 fn label(text: &str, date: bool) -> Result<(i64, bool), Fault> {
     let utc = !date && text.ends_with(['Z', 'z']);
     let body = if utc { &text[..text.len() - 1] } else { text };
@@ -334,9 +344,13 @@ fn label(text: &str, date: bool) -> Result<(i64, bool), Fault> {
     } else {
         body.to_ascii_uppercase()
     };
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if whole.len() != 15 || !digits(&whole[..8]) || &whole[8..9] != "T" || !digits(&whole[9..]) {
+    let digits = |s: &[u8]| s.iter().all(|b| b.is_ascii_digit());
+    let bytes = whole.as_bytes();
+    if bytes.len() != 15 || !digits(&bytes[..8]) || bytes[8] != b'T' || !digits(&bytes[9..]) {
         return Err(Fault::Invalid);
+    }
+    if whole.ends_with("60") {
+        return Err(Fault::LeapSecond);
     }
     let parsed = chrono::NaiveDateTime::parse_from_str(&whole, "%Y%m%dT%H%M%S");
     let value = parsed.map_err(|_| Fault::Invalid)?.and_utc().timestamp();
@@ -346,37 +360,143 @@ fn label(text: &str, date: bool) -> Result<(i64, bool), Fault> {
     Ok((value, utc))
 }
 
-/// The basis and the labels of a line with dates.
-fn dates(parameters: &[&str], value: &str) -> Result<(Basis, Vec<i64>), Fault> {
-    let mut zone = None;
-    let mut date = false;
-    for parameter in parameters {
-        match parameter.split_once('=') {
-            Some(("TZID", name)) => zone = Some(name.to_string()),
-            Some(("VALUE", "DATE")) => date = true,
-            Some(("VALUE", "DATE-TIME")) => {}
+/// The parameters of a line with dates.
+struct Parameters {
+    zone: Option<String>,
+    date: bool,
+    period: bool,
+}
+
+fn parameters(list: &[&str]) -> Result<Parameters, Fault> {
+    let (mut zone, mut value) = (None, None);
+    for parameter in list {
+        let (name, text) = parameter.split_once('=').ok_or(Fault::NotModelled)?;
+        let slot = match name {
+            "TZID" => &mut zone,
+            "VALUE" => &mut value,
             _ => return Err(Fault::NotModelled),
+        };
+        if slot.replace(text).is_some() {
+            return Err(Fault::NotModelled);
         }
     }
-    let mut labels = Vec::new();
-    let mut kinds = BTreeSet::new();
-    for item in value.split(',') {
-        let (label, utc) = label(item, date)?;
-        labels.push(label);
-        kinds.insert(utc);
-    }
-    let basis = match (
-        zone,
-        date,
-        kinds.into_iter().collect::<Vec<_>>()[..].as_ref(),
-    ) {
-        (None, true, [false]) => Basis::Date,
-        (None, false, [true]) => Basis::Utc,
-        (None, false, [false]) => Basis::Floating,
-        (Some(name), false, [false]) => Basis::Zoned(name),
-        _ => return Err(Fault::NotModelled),
+    let (date, period) = match value {
+        None | Some("DATE-TIME") => (false, false),
+        Some("DATE") => (true, false),
+        Some("PERIOD") => (false, true),
+        Some(_) => return Err(Fault::NotModelled),
     };
-    Ok((basis, labels))
+    if date && zone.is_some() {
+        return Err(Fault::NotModelled);
+    }
+    Ok(Parameters {
+        zone: zone.map(String::from),
+        date,
+        period,
+    })
+}
+
+impl Parameters {
+    /// One date or time of the line, with its basis.
+    fn when(&self, text: &str) -> Result<(i64, Basis), Fault> {
+        let read = label(text, self.date);
+        let z = !self.date && text.ends_with(['Z', 'z']);
+        match (&self.zone, read) {
+            // No text says which of the two faults of such a value comes first.
+            (Some(_), Err(Fault::LeapSecond)) if z => Err(Fault::NotModelled),
+            (_, Err(fault)) => Err(fault),
+            // "A Z on a line with TZID stays Invalid."
+            (Some(_), Ok((_, true))) => Err(Fault::Invalid),
+            (Some(name), Ok((label, _))) => Ok((label, Basis::Zoned(name.clone()))),
+            (None, Ok((label, _))) if self.date => Ok((label, Basis::Date)),
+            (None, Ok((label, true))) => Ok((label, Basis::Utc)),
+            (None, Ok((label, false))) => Ok((label, Basis::Floating)),
+        }
+    }
+}
+
+/// The bases of the dates so far, and of each whether it is in RDATE or EXDATE.
+#[derive(Default)]
+struct Seen(Vec<(Basis, bool)>);
+
+impl Seen {
+    /// "A line has the fault if the basis of one of its values differs from that of
+    /// any date before it [...] An RDATE or EXDATE in UTC does not count as different
+    /// from a value with a TZID."
+    fn add(&mut self, basis: Basis, listed: bool) -> Result<(), Fault> {
+        let exempt = |utc: &(Basis, bool), zoned: &(Basis, bool)| {
+            *utc == (Basis::Utc, true) && matches!(zoned.0, Basis::Zoned(_))
+        };
+        let new = (basis, listed);
+        let same = |old: &(Basis, bool)| old.0 == new.0 || exempt(old, &new) || exempt(&new, old);
+        if !self.0.iter().all(same) {
+            return Err(Fault::MixedTimeBases);
+        }
+        self.0.push(new);
+        Ok(())
+    }
+}
+
+/// The values of a line without periods.
+fn dates(
+    line: &Parameters,
+    value: &str,
+    listed: bool,
+    seen: &mut Seen,
+) -> Result<Vec<Dated>, Fault> {
+    let mut found = Vec::new();
+    let mut mixed = Ok(());
+    for item in value.split(',') {
+        let (label, basis) = match line.when(item) {
+            Ok(when) => when,
+            // No text says which of these two values of one line is reported.
+            Err(_) if mixed.is_err() => return Err(Fault::NotModelled),
+            Err(fault) => return Err(fault),
+        };
+        let utc = basis == Basis::Utc;
+        found.push(Dated {
+            label,
+            utc,
+            end: None,
+        });
+        // A list in DTSTART or DTEND is Invalid by itself, and no text says whether
+        // another basis within it is reported before that.
+        let inside = !listed && found.len() > 1;
+        let added = seen.add(basis, listed);
+        mixed = mixed.and(added.map_err(|fault| if inside { Fault::NotModelled } else { fault }));
+    }
+    mixed.map(|()| found)
+}
+
+/// "The values of a line are read from left to right, each with its form first, then
+/// its basis, then the comparison of a UTC end."
+fn periods(line: &Parameters, value: &str, seen: &mut Seen) -> Result<Vec<Dated>, Fault> {
+    let one = |item: &str| {
+        // "A value without a / is no period. That is a fault of its form and comes
+        // before its start is read". "The start of a period is read before its end."
+        let (start, end) = item.split_once('/').ok_or(Fault::Invalid)?;
+        let (start, basis) = line.when(start)?;
+        let utc = basis == Basis::Utc;
+        let (end, end_basis) = match end.starts_with(['P', 'p', '+', '-']) {
+            true => (End::After(duration(end)?.0), basis.clone()),
+            false => line.when(end).map(|(end, basis)| (End::At(end), basis))?,
+        };
+        let same = end_basis == basis;
+        seen.add(basis, true)?;
+        // "Both date-times of a period have one basis."
+        if !same {
+            return Err(Fault::MixedTimeBases);
+        }
+        if utc && matches!(end, End::At(end) if end <= start) {
+            return Err(Fault::Invalid);
+        }
+        Ok(Dated {
+            label: start,
+            utc,
+            end: Some(end),
+        })
+    };
+    value.split(',').map(one).collect()
 }
 
 /// "Readers validate their grammar and discard all three for DATE": one or two
@@ -487,6 +607,7 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
             exclusions: vec![],
         });
     }
+    let mut seen = Seen::default();
     let mut basis: Option<Basis> = None;
     let (mut start, mut dtend, mut length, mut rule_text) = (None, None, None, None);
     let (mut additions, mut exclusions) = (Vec::new(), Vec::new());
@@ -496,10 +617,10 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
         let (head, value) = line.split_once(':').ok_or(Fault::NotModelled)?;
         let mut head = head.split(';');
         let name = head.next().unwrap();
-        let parameters: Vec<&str> = head.collect();
+        let list: Vec<&str> = head.collect();
         match name {
             "DURATION" => {
-                if !parameters.is_empty() {
+                if !list.is_empty() {
                     return Err(Fault::Parameter);
                 }
                 if length.replace(duration(value)?).is_some() {
@@ -507,7 +628,7 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
                 }
             }
             "RRULE" => {
-                if !parameters.is_empty() {
+                if !list.is_empty() {
                     return Err(Fault::Parameter);
                 }
                 if rule_text.replace(value).is_some() {
@@ -515,30 +636,39 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
                 }
             }
             "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => {
-                let (own, labels) = dates(&parameters, value)?;
-                if *basis.get_or_insert_with(|| own.clone()) != own {
-                    return Err(Fault::MixedTimeBases);
+                let line = parameters(&list)?;
+                let listed = matches!(name, "RDATE" | "EXDATE");
+                if line.period && name != "RDATE" {
+                    return Err(Fault::ValueType);
                 }
+                let values = match line.period {
+                    true => periods(&line, value, &mut seen)?,
+                    false => dates(&line, value, listed, &mut seen)?,
+                };
                 let slot = match name {
                     "RDATE" => {
-                        additions.extend(labels);
+                        additions.extend(values);
                         continue;
                     }
                     "EXDATE" => {
-                        exclusions.extend(labels);
+                        exclusions.extend(values);
                         continue;
                     }
                     "DTSTART" => &mut start,
                     _ => &mut dtend,
                 };
-                if labels.len() != 1 || slot.replace(labels[0]).is_some() {
+                if values.len() != 1 || slot.replace(values[0].label).is_some() {
                     return Err(Fault::Invalid);
                 }
+                // An RDATE in UTC says nothing about the basis of the start.
+                basis = seen.0.last().map(|date| date.0.clone());
             }
             _ => return Err(Fault::NotModelled),
         }
     }
-    let basis = basis.unwrap_or(Basis::Utc);
+    // Without a DTSTART only the faults of the rule are left to find.
+    let other = || seen.0.last().map(|date| date.0.clone());
+    let basis = basis.or_else(other).unwrap_or(Basis::Utc);
     let rule = match rule_text {
         Some(value) => Some(rule(value, &basis)?),
         None => None,
@@ -558,6 +688,13 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
         (None, Some((length, _))) => Some(End::After(within_limit(length)?)),
         (None, None) => None,
     };
+    // "After the length of the event is checked against it, before the rule is bound
+    // to its start".
+    for period in &additions {
+        if let Some(End::After(length)) = period.end {
+            within_limit(length)?;
+        }
+    }
     if let Some((rule, _)) = &rule {
         let first = rule.enumerate(civil(start), civil(start), 1);
         if first != Ok(vec![civil(start)]) {
@@ -606,14 +743,28 @@ pub struct Plan {
     length: Length,
     /// A length that was written or attached, not the default.
     given: bool,
+    periods: Periods,
     starts: Starts,
+}
+
+/// The lengths that periods bring.
+#[derive(Debug, Default)]
+struct Periods {
+    /// "That of each period as written, excluded, skipped or merged ones included."
+    written: Vec<Length>,
+    /// P(s): the lengths of the periods that produce a start, excluded or not.
+    at: BTreeMap<i64, Vec<Length>>,
 }
 
 impl Fragment {
     /// Whether the RDATE and the EXDATE values of two fragments are equal as
     /// parsed values, "as sets".
-    pub fn same_dates(&self, _other: &Fragment) -> bool {
-        unimplemented!("equality of parsed dates")
+    pub fn same_dates(&self, other: &Fragment) -> bool {
+        let sets = |fragment: &Fragment| {
+            [&fragment.additions, &fragment.exclusions]
+                .map(|dates| BTreeSet::from_iter(dates.clone()))
+        };
+        self.basis == other.basis && sets(self) == sets(other)
     }
 
     /// Compiles in `zone`, which is UTC for a UTC fragment and the projection
@@ -638,9 +789,29 @@ impl Fragment {
             }
             Ok(instants)
         };
-        let all = |labels: &[i64]| -> Result<BTreeSet<i64>, Fault> {
-            let instants: Result<Vec<_>, _> = labels.iter().map(|&label| written(label)).collect();
+        // "A UTC value never meets the gap or the overlap policy". It is in the
+        // supported years, "also if its reading in the zone is not in them".
+        let starts = |date: &Dated| match date.utc {
+            true => Ok(vec![date.label]),
+            false => written(date.label),
+        };
+        let all = |dates: &[Dated]| -> Result<BTreeSet<i64>, Fault> {
+            let instants: Result<Vec<_>, _> = dates.iter().map(starts).collect();
             Ok(instants?.into_iter().flatten().collect())
+        };
+        // "t = R(end) - R(start)" for two labels.
+        let between = |start: i64, end: i64| {
+            // Raises the error of an error policy. Otherwise R decides.
+            zone.resolve(end, policy)?;
+            let end = zone.one(end, policy);
+            if !supported(&end) {
+                return Err(Fault::OutOfRange);
+            }
+            let start = zone.one(start, policy);
+            if end <= start {
+                return Err(Fault::Invalid);
+            }
+            Ok(Length::new(0, end - start))
         };
         // "All present checks come first: the zone, then EXDATE, RDATE and
         // DTSTART, then the rule. DTEND is resolved after them."
@@ -654,26 +825,31 @@ impl Fragment {
             Some(End::After(length)) => length,
             // "A DATE DTEND is only a count of days and is never resolved."
             Some(End::At(end)) if date => Length::new((end - first) / DAY, 0),
-            Some(End::At(end)) => {
-                // Raises the error of an error policy. Otherwise R decides.
-                zone.resolve(end, policy)?;
-                let end = zone.one(end, policy);
-                if !supported(&end) {
-                    return Err(Fault::OutOfRange);
-                }
-                let start = zone.one(first, policy);
-                if end <= start {
-                    return Err(Fault::Invalid);
-                }
-                Length::new(0, end - start)
-            }
+            Some(End::At(end)) => between(first, end)?,
         };
+        // "The periods are taken in the order written, each with its end label first
+        // and then the comparison", "whether or not an EXDATE removes its start or a
+        // policy skips it".
+        let mut periods = Periods::default();
+        for date in &self.additions {
+            let length = match date.end {
+                None => continue,
+                Some(End::After(length)) => length,
+                Some(End::At(end)) if date.utc => Length::new(0, end - date.label),
+                Some(End::At(end)) => between(date.label, end)?,
+            };
+            periods.written.push(length);
+            for s in starts(date)? {
+                periods.at.entry(s).or_default().push(length);
+            }
+        }
         Ok(Plan {
             zone: zone.clone(),
             policy,
             date,
             length,
             given: self.end.is_some(),
+            periods,
             starts: Starts::Ruled {
                 first,
                 rule: self.rule,
@@ -697,6 +873,7 @@ impl Plan {
             date: false,
             length: Length::default(),
             given: false,
+            periods: Periods::default(),
             starts: Starts::Listed(starts.into_iter().collect()),
         }
     }
@@ -711,21 +888,31 @@ impl Plan {
         Ok(self)
     }
 
+    /// The length of the event. A period has its own.
     pub fn length(&self) -> Length {
         self.length
     }
 
-    /// V of the search bound.
-    fn spread(&self) -> i64 {
-        match self.length.days {
-            0 => 0,
-            _ => self.zone.spread(),
-        }
+    /// The largest N + V of the lengths of the plan. V is 0 without days.
+    fn reach(&self) -> i64 {
+        let of = |length: &Length| match length.days {
+            0 => length.nominal(),
+            _ => length.nominal() + self.zone.spread(),
+        };
+        let periods = self.periods.written.iter().map(of);
+        periods.fold(of(&self.length), i64::max)
     }
 
-    /// The end of the occurrence that starts at `s`, reportable or not.
+    /// The end of the occurrence that starts at `s`, reportable or not. "P(s) empty:
+    /// the end of s with the length of the event, otherwise: the latest of the ends
+    /// of s with the lengths of P(s)".
     pub fn end(&self, s: i64) -> i64 {
-        let Length { days, seconds } = self.length;
+        let periods = self.periods.at.get(&s).into_iter().flatten();
+        let ends = periods.map(|&length| self.end_after(s, length));
+        ends.max().unwrap_or_else(|| self.end_after(s, self.length))
+    }
+
+    fn end_after(&self, s: i64, Length { days, seconds }: Length) -> i64 {
         if self.date {
             let midnight = self.date_of(s) + days * DAY;
             return s.max(self.zone.one(midnight, self.policy));
@@ -1145,10 +1332,10 @@ fn failures(
 }
 
 impl Plan {
-    /// Where step 1 begins.
+    /// Where step 1 begins: "the least of the bounds [...] of these lengths".
     fn lower(&self, window: Window, after: Option<i64>) -> i64 {
-        let reach = self.length.nominal() + self.spread();
-        let lower = window.from.ceil().min(window.from.floor() - reach + 1);
+        let before = window.from.floor() - self.reach() + 1;
+        let lower = window.from.ceil().min(before);
         lower.max(FIRST).max(after.map_or(FIRST, |after| after + 1))
     }
 
