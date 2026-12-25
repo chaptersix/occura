@@ -450,8 +450,8 @@ impl Starts {
 
 // ---------------------------------------------------------------- joined pages
 
-/// All pages of a window against one call. A set can report the fault of another
-/// member, which is unspecified.
+/// All pages of a window against one call. The evaluator can still report the fault of
+/// another member of a set (issue 156).
 fn check_joined(plan: &dyn Overlapping, window: Bounds, items: usize, set: bool, tally: &Tally) {
     let whole = plan.page(window, None, MANY);
     // At most about ten pages.
