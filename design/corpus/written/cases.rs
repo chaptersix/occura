@@ -12,7 +12,8 @@
 //! that, and the form of this table. It evaluates nothing.
 //!
 //! Offsets used: Asia/Tokyo and Asia/Seoul +09:00. Europe/Paris +01:00, and
-//! +02:00 from 2025-03-30 01:00Z, so 02:00 to 03:00 is missing on that day.
+//! +02:00 from 2025-03-30 01:00Z, so 02:00 to 03:00 is missing on that day. It is
+//! +01:00 again from 2025-10-26 01:00Z, so 02:00 to 03:00 is there twice on that day.
 //! Africa/Cairo +02:00, and +03:00 from 2025-04-24 22:00Z, so 00:00 to 01:00 is
 //! missing on April 25.
 //! January 14, 2025 is a Tuesday.
@@ -104,6 +105,14 @@ pub enum Gap {
     Error,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlap {
+    /// The first of the two instants, the rule of §3.3.5.
+    Default,
+    Later,
+    Both,
+}
+
 /// What the caller gives beside the octets.
 #[derive(Clone, Copy, Debug)]
 pub struct Setting {
@@ -111,6 +120,7 @@ pub struct Setting {
     pub names: &'static [(&'static str, Answer)],
     pub projection: Option<&'static str>,
     pub gap: Gap,
+    pub overlap: Overlap,
     /// The window of the overlap query for the items: from, and up to.
     pub window: (&'static str, &'static str),
 }
@@ -164,6 +174,7 @@ pub const IANA: Setting = Setting {
     names: &[],
     projection: None,
     gap: Gap::Default,
+    overlap: Overlap::Default,
     window: WHOLE,
 };
 const IN_TOKYO: Setting = Setting {
@@ -181,6 +192,14 @@ const GAP_SKIP: Setting = Setting {
 };
 const GAP_ERROR: Setting = Setting {
     gap: Gap::Error,
+    ..IANA
+};
+const OVERLAP_LATER: Setting = Setting {
+    overlap: Overlap::Later,
+    ..IANA
+};
+const OVERLAP_BOTH: Setting = Setting {
+    overlap: Overlap::Both,
     ..IANA
 };
 const fn named(names: &'static [(&'static str, Answer)]) -> Setting {
@@ -1405,7 +1424,7 @@ const OPEN: &str = "BEGIN:VEVENT\r\nUID:w1@example.com\r\n";
 /// Six lines, 114 octets.
 const OTHER_EVENT: &str = "BEGIN:VEVENT\r\nUID:w2@example.com\r\nDTSTAMP:20250102T090000Z\r\nDTSTART:20250205T110000Z\r\nDURATION:PT10M\r\nEND:VEVENT\r\n";
 
-/// Each file is [`ONE`] with an RRULE on line 9, or a DATE with one on line 8.
+/// Most files are [`ONE`] with an RRULE on line 9, or a DATE with one on line 8.
 const RULES: &[Case] = cases! {
     "rule-after-all-lines", IANA, [], ["The value of the RRULE is read after all lines"]
         => Rows(&[event(4, W1, fails(FORM, 4, BEGIN))]),
@@ -1560,15 +1579,48 @@ const RULES: &[Case] = cases! {
     "until-before-the-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
         => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
         "January 13 is before the DATE January 14. HOURLY is refused on a DATE too, but later.", "";
-    "until-a-second-before-a-utc-start", IANA, [], ["5. After the faults of DTSTART"]
+    "until-a-second-before-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
         => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
         "UNTIL is 08:29:59Z and the start 08:30Z, both in UTC.", "";
-    "until-on-a-utc-start", IANA, [], ["5. After the faults of DTSTART"]
+    "until-on-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
         => Rows(&[event(4, W1, ONE)]),
         "UNTIL is the start, which is not before it. The bound is part of the rule, so the start is the one instance.", "";
-    "until-a-second-before-a-floating-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
+    "until-a-second-before-a-floating-start", IN_TOKYO, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
         => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
         "Both are floating, 17:29:59 and 17:30.", "";
+    "until-a-second-before-a-zoned-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "17:30 in Tokyo is 08:30Z, and UNTIL is 08:29:59Z.", "";
+    "until-on-a-zoned-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, ONE)]),
+        "UNTIL is the instant of the start. The start is the one instance.", "";
+    "until-between-the-instants-of-a-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, Items(&[("20251026T003000Z", "20251026T003000Z", "20251026T011500Z")]))]),
+        "02:30 on October 26 is 00:30Z and 01:30Z in Paris. The policy selects the first, and UNTIL is 01:00Z, after it. 45 minutes from 00:30Z is 01:15Z. The start of October 27 is after UNTIL.", "";
+    "until-between-the-instants-of-a-start-that-is-both", OVERLAP_BOTH, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, Items(&[("20251026T003000Z", "20251026T003000Z", "20251026T011500Z")]))]),
+        "The policy selects both instants, and UNTIL is compared with the first, 00:30Z. The second, 01:30Z, is after UNTIL and is no instance.", "";
+    "until-between-the-instants-of-a-start-that-is-the-later", OVERLAP_LATER, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "The policy selects 01:30Z alone. UNTIL, 01:00Z, is before it, although it is after the first instant of the label.", "";
+    "until-before-both-instants-of-a-start", OVERLAP_BOTH, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "UNTIL is one second before 00:30Z, the first of the two instants.", "";
+    "until-before-a-start-that-is-skipped", GAP_SKIP, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "02:30 on March 30 is missing in Paris and the policy skips it, so UNTIL is compared with nothing. Every later instance is after UNTIL. No item is left, and that is no fault.", "";
+    "unsynchronized-start-after-until", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Unsynchronized, 4, BEGIN))]),
+        "January 14 is a Tuesday and the rule selects Wednesdays. UNTIL is January 1, but it is compared only once the zone is known, and this fault is one of the fragment.", "";
+    "unknown-zone-before-until", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
+        "UNTIL is January 1. The comparison needs the zone, which nobody knows.", "";
+    "excluded-label-before-until", GAP_ERROR, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(MissingTime, 4, BEGIN))]),
+        "The EXDATE names 02:30 on March 30, which is missing in Paris, and the policy makes that an error. Its label comes before the comparison of UNTIL, March 28, with the start, March 29.", "";
+    "until-before-the-label-of-the-end", GAP_ERROR, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "The DTEND names 02:30 on March 30, which is missing in Paris. Its label comes after the comparison of UNTIL, March 28, with the start, March 29.", "";
     "hourly-on-a-date", IN_TOKYO, [], ["5. After the faults of DTSTART"]
         => Rows(&[event(4, W1, fails(Unsupported("SubdailyDate"), 4, BEGIN))]),
         "The start is a DATE. BYSETPOS has only a clock part beside it, which is asked later.", "";
