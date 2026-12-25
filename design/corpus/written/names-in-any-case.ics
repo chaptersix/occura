@@ -1,0 +1,11 @@
+begin:vcalendar
+Version:2.0
+PRODID:-//Example//Written//EN
+Begin:vEvent
+uid:w1@example.com
+DTSTAMP:20250102T090000Z
+dtstart;tzid=Asia/Tokyo:20250114T173000
+DtEnd;Tzid=Asia/Tokyo:20250114T181500
+rrule:FREQ=WEEKLY;COUNT=3
+END:vevent
+end:VCalendar
