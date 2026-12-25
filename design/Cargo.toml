@@ -165,6 +165,10 @@ path = "vtimezone_compared.rs"
 name = "vtimezone_evaluator"
 path = "vtimezone_evaluator.rs"
 
+[[test]]
+name = "vtimezone_recorded"
+path = "vtimezone_recorded.rs"
+
 # zone_data compiles engine sources that carry the Kani and Verus conditions,
 # and the condition of the reader, which it leaves off.
 [lints.rust]

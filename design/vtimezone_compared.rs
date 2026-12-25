@@ -1,43 +1,32 @@
-//! The hand-derived cases for zones from a VTIMEZONE against the independent model.
+//! The hand-derived cases for zones from a VTIMEZONE against the independent model, and
+//! the model against the evaluator on those cases and on generated files.
 //!
-//! The cases, `vtimezone_cases.rs`, and the model, `vtimezone_reference.rs`, have
-//! different authors, and this comparison a third. Nothing here uses Occura yet.
-//! A case that differs is reported and decided by the profile. Never change an
-//! expected value, the model or a pinned count only to make this pass.
+//! The cases, `vtimezone_cases.rs`, the model, `vtimezone_reference.rs`, and the evaluator
+//! have different authors, and this comparison a fourth. A difference is reported and
+//! decided by the profile. Never change an expected value, a side, the generator or a
+//! pinned count only to make this pass.
 //!
 //! [`compare`] looks at everything that a case states: the rows with their object, kind,
 //! UID, METHOD and line, their items in the window, each fault with its class, reason and
 //! line, and each zone that a row takes from the file. A case is compared whole or fails.
 //!
-//! To compare another implementation, write one [`Runner`] beside [`model`]. It gets the
-//! octets and the case, of which it uses the mode and the setting alone, and returns an
-//! [`Answer`]. Then give it to [`every_case`] in a test.
+//! `vtimezone_sides.rs` runs the two sides. `vtimezone_evaluator.rs` compares the
+//! evaluator with the cases. [`generated`] holds the comparison on generated files.
+#[path = "vtimezone_generated.rs"]
+mod generated;
 #[allow(dead_code)]
-#[path = "corpus/written/cases.rs"]
-mod cases;
+#[path = "kit.rs"]
+mod kit;
 #[allow(dead_code)]
-mod vtimezone_cases;
-#[allow(dead_code)]
-#[path = "vtimezone_reference.rs"]
-mod vtimezone_reference;
+#[path = "vtimezone_sides.rs"]
+mod sides;
 
-use cases::{Expect, Gives, Kind, Part, Setting, Source};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::panic::resume_unwind;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use vtimezone_cases::{Case, Defined, Mode, Rest, ALL};
-use vtimezone_reference::{self as reference, ical_reference as ical};
+use sides::cases::{self, Expect, Gives, Kind, Part, Source};
+use sides::vtimezone_cases::{Case, Defined, Mode, Rest, ALL};
+use sides::{evaluator, instant, names, on_every_core, Definitions, Place, Row, Same, Zone, FIRST};
+use std::collections::BTreeSet;
 
-// ---------------------------------------------------------------- notation
-
-const FORM: &str = "%Y%m%dT%H%M%SZ";
-const FIRST: &str = "00010101T000000Z";
-
-fn instant(text: &str) -> i64 {
-    let time = chrono::NaiveDateTime::parse_from_str(text, FORM);
-    time.expect(text).and_utc().timestamp()
-}
+type Answer = sides::Answer<Zone>;
 
 /// The file of a case.
 fn octets(case: &Case) -> Vec<u8> {
@@ -56,43 +45,6 @@ fn octets(case: &Case) -> Vec<u8> {
     }
     assert_eq!(octets.len(), length, "{name}: the number of octets");
     octets
-}
-
-// ---------------------------------------------------------------- an answer
-
-/// A fault as `Class(Reason)`, or the class alone, and its line.
-type Place = (String, usize);
-
-/// Key, start and end.
-type Item = (i64, i64, i64);
-
-/// The rows of a stream, or its fault.
-type Answer = Result<Vec<Row>, Place>;
-
-type Runner = fn(&[u8], &Case) -> Answer;
-
-struct Row {
-    /// The place of the VCALENDAR in the stream, from 1.
-    object: usize,
-    kind: Kind,
-    uid: Option<String>,
-    method: Option<String>,
-    line: usize,
-    /// The items that meet the window, in the order (start, key).
-    gives: Result<Vec<Item>, Place>,
-    /// The zone that a row without a fault takes from the file. Two would be two bases.
-    zone: Option<Zone>,
-}
-
-struct Zone {
-    name: String,
-    /// The offset at the first supported instant.
-    first: i64,
-    /// Every change through year 9999, each with its new offset.
-    changes: Vec<(i64, i64)>,
-    version: String,
-    /// What the zone answers for an instant, beside its table.
-    offset: Box<dyn Fn(i64) -> i64>,
 }
 
 // ---------------------------------------------------------------- comparing
@@ -148,10 +100,10 @@ impl Comparison {
         }
     }
 
-    fn row(&mut self, found: &Row, stated: &cases::Row) {
+    fn row(&mut self, found: &Row<Zone>, stated: &cases::Row) {
         self.counts.rows += 1;
         self.same("line", found.line, stated.line);
-        self.same("object", found.object, stated.object);
+        self.same("object", found.object, Some(stated.object));
         self.same("kind", found.kind, stated.kind);
         self.same("UID", found.uid.as_deref(), stated.uid);
         self.same("METHOD", found.method.as_deref(), stated.method);
@@ -201,10 +153,10 @@ impl Comparison {
         }
     }
 
-    fn zones(&mut self, found: &[Row], stated: &[Defined]) {
-        let of = |row: &Row| row.zone.as_ref().map(|z| (row.object, z.name.clone()));
+    fn zones(&mut self, found: &[Row<Zone>], stated: &[Defined]) {
+        let of = |row: &Row<Zone>| row.zone.as_ref().map(|z| (row.object, z.name.clone()));
         let taken: BTreeSet<_> = found.iter().filter_map(of).collect();
-        let named = |zone: &Defined| (zone.object, zone.name.to_string());
+        let named = |zone: &Defined| (Some(zone.object), zone.name.to_string());
         self.same(
             "zones",
             taken,
@@ -284,42 +236,33 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
     ("SIZES", [18, 0, 18, 8, 20, 10, 10, 20, 0]),
 ];
 
-/// Runs every case, in its own mode and on every core. No case may differ.
-fn every_case(run: Runner) {
-    let groups = ALL.iter().enumerate();
-    let cases: Vec<(usize, &Case)> = groups
-        .flat_map(|(group, cases)| cases.iter().map(move |case| (group, case)))
-        .collect();
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut done = Vec::new();
-        while let Some((_, case)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((case.case.name, compare(case, &run(&octets(case), case))));
-        }
-        done
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let done: BTreeMap<&str, Comparison> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        let done = threads.into_iter().map(|thread| thread.join());
-        done.flat_map(|done| done.unwrap_or_else(|panic| resume_unwind(panic)))
-            .collect()
-    });
-    assert_eq!(done.len(), cases.len());
+/// The answer of the model to a case.
+fn model(case: &Case) -> Answer {
+    sides::model(&octets(case), case.mode, &case.case.setting)
+}
 
+/// Every case with the place of its group, in the order of `ALL`.
+fn cases() -> Vec<(usize, &'static Case)> {
+    let groups = ALL.iter().enumerate();
+    groups
+        .flat_map(|(group, cases)| cases.iter().map(move |case| (group, case)))
+        .collect()
+}
+
+// ---------------------------------------------------------------- the tests
+
+#[test]
+fn the_model_gives_every_case() {
+    let cases = cases();
+    let done = on_every_core(&cases, |(_, case)| compare(case, &model(case)));
     let mut differences = Vec::new();
     assert_eq!(ALL.len(), COUNTS.len());
     let mut counts = COUNTS.map(|(name, _)| (name, [0; 9]));
-    for (group, case) in cases {
+    for ((group, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
-        let found = &done[name];
-        differences.extend(
-            found
-                .differences
-                .iter()
-                .map(|text| format!("{name}: {text}")),
-        );
-        let sums = counts[group].1.iter_mut();
+        let texts = found.differences.iter();
+        differences.extend(texts.map(|text| format!("{name}: {text}")));
+        let sums = counts[*group].1.iter_mut();
         sums.zip(found.counts.columns())
             .for_each(|(sum, n)| *sum += n);
     }
@@ -327,132 +270,167 @@ fn every_case(run: Runner) {
     assert_eq!(counts, COUNTS);
 }
 
-// ---------------------------------------------------------------- the model
+// ---------------------------------------------------------------- both sides
 
-fn said(error: ical::Error) -> Place {
-    (name_of(error.fault), error.line)
+/// The rows whose items are not compared, by the file and the line of the row. The
+/// evaluator of events, part 2 of package Z4, will run them.
+const WAITING: [(&str, usize, &str); 5] = [
+    (
+        "end-across-a-change-of-a-definition",
+        35,
+        "DUE is no property of a fragment",
+    ),
+    (
+        "fault-of-an-override-before-the-definition",
+        12,
+        "has an override",
+    ),
+    (
+        "faulty-definition-that-an-override-asks-for",
+        12,
+        "has an override",
+    ),
+    ("override-in-a-zone-of-a-definition", 17, "has an override"),
+    (
+        "override-that-asks-for-the-definition",
+        17,
+        "has an override",
+    ),
+];
+
+/// What both sides were compared on in a case.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Both {
+    stream_faults: usize,
+    /// Rows with items, with a fault, and those that wait.
+    rows: [usize; 3],
+    items: usize,
+    /// Rows that take their zone from the file.
+    taken: usize,
+    /// Names asked for, in each row: with a zone, with a fault, and undefined.
+    names: [usize; 3],
+    waiting: Vec<(usize, &'static str)>,
+    differences: Vec<String>,
 }
 
-/// A class without a reason is written like that of a case.
-fn name_of(fault: ical::Fault) -> String {
-    use ical::Fault::{Invalid, Unsupported};
-    match fault {
-        Invalid(reason) => format!("Invalid({})", reason.unwrap_or_default()),
-        Unsupported(reason) => format!("Unsupported({})", reason.unwrap_or_default()),
-        other => format!("{other:?}"),
-    }
-}
-
-/// The resolver of a setting.
-fn resolve(setting: &Setting, name: &str) -> Result<ical::Zone, ical::Fault> {
-    use cases::{Answer, Fault};
-    let given = setting.names.iter().find(|given| given.0 == name);
-    match given.map(|given| given.1) {
-        None => ical::iana(name),
-        Some(Answer::Zone(name)) => ical::iana(name),
-        Some(Answer::Fails(Fault::OutOfRange)) => Err(ical::Fault::OutOfRange),
-        Some(Answer::Fails(fault)) => panic!("no zone case has a resolver with {fault:?}"),
-    }
-}
-
-fn policy(setting: &Setting) -> ical::Policy {
-    ical::Policy {
-        gap: match setting.gap {
-            cases::Gap::Default => ical::PRE_TRANSITION.gap,
-            cases::Gap::Skip => ical::Gap::Skip,
-            cases::Gap::Error => ical::Gap::Reject,
-        },
-        fold: match setting.overlap {
-            cases::Overlap::Default => ical::PRE_TRANSITION.fold,
-            cases::Overlap::Later => ical::Fold::Later,
-            cases::Overlap::Both => ical::Fold::Both,
-        },
-    }
-}
-
-/// The answer of the model.
-fn model(octets: &[u8], case: &Case) -> Answer {
-    let setting = &case.case.setting;
-    let mode = match case.mode {
-        Mode::ResolverOnly => reference::Mode::ResolverOnly,
-        Mode::UnknownNames => reference::Mode::UnknownNames,
-        Mode::Always => reference::Mode::Always,
-    };
-    let projection = setting.projection.map(|name| ical::iana(name).unwrap());
-    let window = (instant(setting.window.0), instant(setting.window.1));
-    let file = reference::File::read(octets).map_err(said)?;
-    let lines = ical::unfold(octets);
-    let (nodes, _) = ical::nest(&lines);
-    let objects = nodes.iter().filter(|node| node.parent.is_none());
-    let objects: Vec<usize> = objects.map(|node| lines[node.begin].number).collect();
-
-    let build = |row: &ical::Row| {
-        // The names for which the resolver gave the zone.
-        let resolved = RefCell::new(BTreeSet::new());
-        let zones = |name: &str| {
-            let zone = resolve(setting, name)?;
-            resolved.borrow_mut().insert(name.to_string());
-            Ok(zone)
-        };
-        let context = ical::Context {
-            zones: &zones,
-            projection: projection.as_ref(),
-            policy: policy(setting),
-        };
-        let series = file.compile(row, mode, context).map_err(said)?;
-        // The fault of a query names no line, and no case states one.
-        let items = series.items(window.1 - 1);
-        let mut items = items.map_err(|fault| (name_of(fault), 0))?;
-        items.retain(|i| i.start < window.1 && (i.start >= window.0 || i.end > window.0));
-        let items = items.iter().map(|i| (i.key, i.start, i.end)).collect();
-        // A zoned series has asked for its zone. If not the resolver, the file gave it.
-        let zone = match &series.basis {
-            Some(ical::Basis::Zoned(name)) if !resolved.borrow().contains(name) => {
-                let defined = file.definition(row, name).expect("a definition");
-                Some(taken(defined.map_err(said)?))
+/// The model and the evaluator on one case, without its expected values.
+fn both(case: &Case) -> Both {
+    let mut out = Both::default();
+    let octets = octets(case);
+    let model = model(case);
+    let evaluator = evaluator(&octets, case.mode, &case.case.setting);
+    let (model, evaluator) = match (model, evaluator) {
+        (Ok(model), Ok(evaluator)) => (model, evaluator),
+        (model, evaluator) => {
+            out.stream_faults = 1;
+            let (model, evaluator) = (model.err(), evaluator.err());
+            if model != evaluator {
+                let text = format!("stream: model {model:?}, evaluator {evaluator:?}");
+                out.differences.push(text);
             }
-            _ => None,
-        };
-        Ok((items, zone))
-    };
-    let row = |row: &ical::Row| {
-        let (gives, zone) = match build(row) {
-            Ok((items, zone)) => (Ok(items), zone),
-            Err(fault) => (Err(fault), None),
-        };
-        Row {
-            object: objects.iter().filter(|&&begin| begin < row.line).count(),
-            kind: match row.kind {
-                ical::Kind::Event => Kind::Event,
-                ical::Kind::ToDo => Kind::Todo,
-                ical::Kind::Journal => Kind::Journal,
-            },
-            uid: row.uid.clone(),
-            method: row.method.clone(),
-            line: row.line,
-            gives,
-            zone,
+            return out;
         }
     };
-    Ok(file.rows.iter().map(row).collect())
-}
-
-fn taken(defined: reference::Defined) -> Zone {
-    let zone = defined.zone;
-    Zone {
-        name: zone.name.clone(),
-        first: defined.initial,
-        changes: defined.changes,
-        version: defined.version,
-        offset: Box::new(move |at| zone.offset(at)),
+    if model.len() != evaluator.len() {
+        let numbers = (model.len(), evaluator.len());
+        out.differences.push(format!("number of rows: {numbers:?}"));
     }
+    for (model, evaluator) in model.iter().zip(&evaluator) {
+        let head = |line, kind, uid: &Option<String>, method: &Option<String>| {
+            (line, kind, uid.clone(), method.clone())
+        };
+        let ours = head(model.line, model.kind, &model.uid, &model.method);
+        let theirs = head(
+            evaluator.line,
+            evaluator.kind,
+            &evaluator.uid,
+            &evaluator.method,
+        );
+        if ours != theirs {
+            let text = format!("row: model {ours:?}, evaluator {theirs:?}");
+            out.differences.push(text);
+        }
+        if let Some(reason) = evaluator.waits {
+            out.rows[2] += 1;
+            out.waiting.push((model.line, reason));
+            continue;
+        }
+        if model.gives != evaluator.gives {
+            let sides = (&model.gives, &evaluator.gives);
+            out.differences
+                .push(format!("line {}: {sides:?}", model.line));
+        }
+        match &model.gives {
+            Ok(items) => {
+                out.rows[0] += 1;
+                out.items += items.len();
+            }
+            Err(_) => out.rows[1] += 1,
+        }
+        let ours = model
+            .zone
+            .as_ref()
+            .map(|zone| (&*zone.name, &*zone.version));
+        let theirs = evaluator.zone.as_ref();
+        let theirs = theirs.map(|zone| (zone.name(), zone.version()));
+        out.taken += usize::from(ours.is_some());
+        if ours != theirs {
+            let text = format!("zone of line {}: {ours:?} and {theirs:?}", model.line);
+            out.differences.push(text);
+        }
+    }
+    // Every name in the file, in every row, whether the row asks for it or not.
+    let definitions = Definitions::read(&octets).expect("the same rows");
+    let definitions = definitions.expect("no fault of the stream");
+    for row in 0..definitions.rows().len() {
+        for name in names(&octets) {
+            match definitions.zone(row, &name) {
+                Ok(Same::Zone(_)) => out.names[0] += 1,
+                Ok(Same::Fault(_)) => out.names[1] += 1,
+                Ok(Same::Nothing) => out.names[2] += 1,
+                Err(text) => out.differences.push(text),
+            }
+        }
+    }
+    out
 }
 
-// ---------------------------------------------------------------- the tests
-
+/// Every case through both sides, with each name of a definition or a date. A case that is
+/// added changes the numbers. Look at what moved.
 #[test]
-fn the_model_gives_every_case() {
-    every_case(model);
+fn both_sides_agree_on_every_case() {
+    let cases = cases();
+    let done = on_every_core(&cases, |(_, case)| both(case));
+    let mut sum = Both::default();
+    let mut waiting = Vec::new();
+    for ((_, case), found) in cases.iter().zip(done) {
+        let name = case.case.name;
+        let rows = found.waiting.iter();
+        waiting.extend(rows.map(|&(line, reason)| (name, line, reason)));
+        let texts = found.differences.iter();
+        sum.differences
+            .extend(texts.map(|text| format!("{name}: {text}")));
+        sum.stream_faults += found.stream_faults;
+        sum.items += found.items;
+        sum.taken += found.taken;
+        for place in 0..3 {
+            sum.rows[place] += found.rows[place];
+            sum.names[place] += found.names[place];
+        }
+    }
+    assert_eq!(cases.len(), 194);
+    waiting.sort_unstable();
+    assert_eq!(waiting, WAITING);
+    let expected = Both {
+        stream_faults: 2,
+        rows: [134, 175, 5],
+        items: 250,
+        taken: 126,
+        names: [225, 1_458, 80],
+        waiting: vec![],
+        differences: vec![],
+    };
+    assert_eq!(sum, expected);
 }
 
 fn case(name: &str) -> Case {
@@ -462,7 +440,7 @@ fn case(name: &str) -> Case {
 
 /// The differences of the model from a case.
 fn differences(case: &Case) -> Vec<String> {
-    compare(case, &model(&octets(case), case)).differences
+    compare(case, &model(case)).differences
 }
 
 /// The file and the resolver are the same in both cases, and the mode alone decides.
@@ -505,7 +483,7 @@ fn a_wrong_value_is_found() {
         Case { case, ..good }
     }
     let found = |good: &Case, wrong: &[(&str, Case)]| {
-        let answer = model(&octets(good), good);
+        let answer = model(good);
         assert_eq!(compare(good, &answer).differences, [""; 0]);
         for (place, (words, case)) in wrong.iter().enumerate() {
             let found = compare(case, &answer).differences;

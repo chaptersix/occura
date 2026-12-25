@@ -1507,10 +1507,10 @@ product.
 ## Not covered
 
 * The three modes for [zones from a VTIMEZONE](#zones-from-a-vtimezone). `Event::defined_zone` gives
-  the zone of a definition, which was compared with
-  [the hand-derived cases](testing.md#calendar-files) and not yet with the model. Part 2 of package Z4
-  of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes, and package Z5 the
-  comparison. No outside result was compared with that section.
+  the zone of a definition. It was compared with
+  [the hand-derived cases, the model](testing.md#the-zones-of-the-model-and-the-evaluator) and
+  [the recorded offsets of four libraries](testing.md#recorded-zones). Part 2 of package Z4
+  of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The fixed work of an evaluator for a period without an onset. The limit on periods counts such
