@@ -162,6 +162,11 @@ path = "vtimezone_compared.rs"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)', 'cfg(feature, values("ical"))'] }
 
+# Light optimization for the tests: they run far longer than they compile.
+# Overflow checks and debug assertions stay on, as in the dev profile.
+[profile.test]
+opt-level = 1
+
 # Release speed with the checks left on, for the long sweeps in mise.toml.
 [profile.sweep]
 inherits = "release"
