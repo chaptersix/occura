@@ -1166,7 +1166,8 @@ at = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 past = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 
 # The overrides of one series, 65,536, are counted when the series is built,
-# which the reader does not do yet. The two limits of a VTIMEZONE are the same.
+# which the reader does not do yet. The three limits of a VTIMEZONE, on its
+# observances, onsets and periods, wait for package Z4.
 
 [[limit]]
 id = "ical-text"

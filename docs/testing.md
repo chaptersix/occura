@@ -204,10 +204,10 @@ target `durations`:
   occurrence, for pages of any size. A third test counts that the generator reaches the
   interesting cases.
 
-The model answers `Fault::NotModelled` where the profile gives no order for two faults:
-a plain RDATE or EXDATE list with another basis in one value and a bad form in a later
-one, a list with two bases in DTSTART or DTEND, and one date-time with a TZID, a `Z` and a second of 60. It has no query for starts
-and so no `KnownEmpty`, and it counts no work.
+The order of two faults in one line, or of two starts that fail, follows the sentences
+that the profile has for it. Two of its answers cannot be compared before the evaluator
+reads periods: a repeated `VALUE=PERIOD` on an RDATE, and a `Z` in a period with a TZID.
+The model has no query for starts and so no `KnownEmpty`, and it counts no work.
 
 #### The evaluator against the cases and the model
 

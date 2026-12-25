@@ -703,31 +703,239 @@ fn a_computed_end_of_a_period_raises_no_error() {
     same(&text, STRICT, "0101T1700 0309T0730-0310T0730");
 }
 
-/// Three questions that the profile does not answer. The model must not pick one.
+/// "The values of a plain RDATE or EXDATE list are read from left to right, each with
+/// its form first and then its basis, as those of a period line."
 #[test]
-fn the_order_of_two_faults_that_no_text_gives() {
-    let zoned = |line: &str, want| fails(&format!("{START} {line}"), want);
-    // A plain list with another basis in one value and a bad form in a later one.
-    // "Its form first, then its basis" is said of the values of a period line.
-    let mixed = "20240604T160000Z,20240604T120000";
+fn the_first_fault_of_a_plain_list() {
+    let (floating, good) = ("20240604T120000", "20240604T160000Z");
     for name in ["RDATE", "EXDATE"] {
-        zoned(&format!("{name}:{mixed},x"), Fault::NotModelled);
-        let leap = format!("{name}:{mixed},20240604T120060");
-        zoned(&leap, Fault::NotModelled);
-        // In the other order both readings agree.
-        zoned(&format!("{name}:x,{mixed}"), Fault::Invalid);
+        let zoned = |list: String, want| fails(&format!("{START} {name}:{list}"), want);
+        for bad in ["x", "20240631T120000", "20240604"] {
+            zoned(format!("{floating},{bad}"), Fault::MixedTimeBases);
+            zoned(format!("{good},{floating},{bad}"), Fault::MixedTimeBases);
+            zoned(format!("{bad},{floating}"), Fault::Invalid);
+            zoned(format!("{good},{bad},{floating}"), Fault::Invalid);
+        }
+        let leap = "20240604T160060Z";
+        zoned(format!("{floating},{leap}"), Fault::MixedTimeBases);
+        zoned(format!("{leap},{floating}"), Fault::LeapSecond);
     }
-    // A list where one date belongs, with two bases. With one basis it is Invalid.
-    fails(&format!("DTSTART:{mixed}"), Fault::NotModelled);
+}
+
+/// "A list in DTSTART or DTEND is read value by value before it is refused as a list, so
+/// two bases in it are Unsupported(Reason::MixedTimeBases). [...] With one basis [...]
+/// the list is Invalid".
+#[test]
+fn a_list_where_one_date_belongs() {
+    let (floating, utc) = ("20240604T120000", "20240604T160000Z");
+    for before in ["DTSTART:", "DTSTART:20240603T160000Z DTEND:"] {
+        fails(&format!("{before}{utc},{floating}"), Fault::MixedTimeBases);
+        fails(
+            &format!("{before}{utc},{floating},x"),
+            Fault::MixedTimeBases,
+        );
+        fails(&format!("{before}{utc},x,{floating}"), Fault::Invalid);
+        fails(
+            &format!("{before}{utc},20240605T160060Z"),
+            Fault::LeapSecond,
+        );
+        fails(&format!("{before}{utc},20240605T160000Z"), Fault::Invalid);
+    }
+    fails(&format!("DTSTART:{floating},{utc}"), Fault::MixedTimeBases);
     fails("DTSTART:20240604T120000,20240605T120000", Fault::Invalid);
-    // A Z on a line with TZID and a second of 60 in one date-time.
+}
+
+/// "A Z on a line with TZID is Invalid before its seconds are read [...] The same holds
+/// for the start and the end of a period."
+#[test]
+fn a_z_on_a_line_with_a_zone_comes_before_a_second_of_60() {
+    let zoned = |line: &str, want| fails(&format!("{START} {line}"), want);
     for line in [
         "RDATE@20240604T160060Z",
-        "EXDATE@20240604T160060Z",
+        "EXDATE@20240604T160060z",
+        "DTEND@20240604T160060Z",
         "RDATE%@20240604T160060Z/PT1H",
         "RDATE%@20240604T120000/20240604T170060Z",
     ] {
-        zoned(line, Fault::NotModelled);
+        zoned(line, Fault::Invalid);
+    }
+    fails("DTSTART@20240604T160060Z", Fault::Invalid);
+    // The first value, and the start of a period, are read before the Z.
+    zoned("RDATE@20240604T120060,20240604T160000Z", Fault::LeapSecond);
+    zoned("RDATE%@20240604T120060/20240604T170000Z", Fault::LeapSecond);
+}
+
+/// "A parameter written twice is Invalid(DuplicateParameter), also if both are equal.
+/// This concerns TZID and VALUE on DTSTART, DTEND, RDATE and EXDATE".
+#[test]
+fn a_repeated_parameter() {
+    let ny = ";TZID=America/New_York";
+    for twice in [
+        format!("{ny}{ny}"),
+        format!("{ny};TZID=Europe/Berlin"),
+        format!("{ny};VALUE=DATE-TIME;VALUE=DATE-TIME"),
+        format!(";VALUE=DATE-TIME{ny};VALUE=DATE-TIME"),
+    ] {
+        fails(&format!("DTSTART{twice}:20240603T120000"), Fault::Invalid);
+        for name in ["DTEND", "RDATE", "EXDATE"] {
+            let line = format!("{name}{twice}:20240604T120000");
+            fails(&format!("{START} {line}"), Fault::Invalid);
+        }
+    }
+    let line = format!("RDATE%%{ny}:20240604T120000/PT1H");
+    fails(&format!("{START} {line}"), Fault::Invalid);
+    // Before the value is read: another basis, a second of 60 and no date at all.
+    for rest in [
+        ";TZID=Europe/Berlin;TZID=Europe/Berlin:20240604T120000",
+        ";TZID=America/New_York;TZID=America/New_York:20240604T120060",
+        ";VALUE=DATE;VALUE=DATE:x",
+    ] {
+        fails(&format!("{START} RDATE{rest}"), Fault::Invalid);
+    }
+    // "DURATION takes no parameter. Any parameter is Unsupported(Reason::Parameter)".
+    fails(&format!("{START} DURATION{ny}{ny}:PT1H"), Fault::Parameter);
+}
+
+/// "The parameters of these four lines are read from left to right, and all of them before
+/// the value. Each has its own fault where it is read".
+#[test]
+fn the_first_fault_of_the_parameters() {
+    let ny = "TZID=America/New_York";
+    for name in ["DTEND", "EXDATE"] {
+        for (list, want) in [
+            ("VALUE=PERIOD;VALUE=PERIOD".to_string(), Fault::ValueType),
+            (format!("VALUE=PERIOD;{ny};{ny}"), Fault::ValueType),
+            (format!("{ny};{ny};VALUE=PERIOD"), Fault::Invalid),
+            // "Whatever its value".
+            ("VALUE=DATE;VALUE=PERIOD".to_string(), Fault::Invalid),
+            ("VALUE=PERIOD;X-A=1".to_string(), Fault::ValueType),
+            ("X-A=1;VALUE=PERIOD".to_string(), Fault::Parameter),
+        ] {
+            fails(&format!("{START} {name};{list}:20240604"), want);
+        }
+    }
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for (list, want) in [
+            ("X-A=1;X-A=1".to_string(), Fault::Parameter),
+            (format!("X-A=1;{ny};{ny}"), Fault::Parameter),
+            (format!("{ny};X-A=1;{ny}"), Fault::Parameter),
+            (format!("{ny};{ny};X-A=1"), Fault::Invalid),
+            ("VALUE=TEXT".to_string(), Fault::ValueType),
+            (format!("VALUE=TEXT;{ny};{ny}"), Fault::ValueType),
+        ] {
+            fails(&format!("{START} {name};{list}:x"), want);
+        }
+    }
+    fails(&format!("DTSTART;X-A=1;{ny};{ny}:x"), Fault::Parameter);
+    // An RDATE takes periods, so there the repetition is the fault.
+    fails(
+        &format!("{START} RDATE%%:20240604T160000Z/PT1H"),
+        Fault::Invalid,
+    );
+}
+
+/// "One without = is Invalid(Parameter), a parameter with an empty value, quoted or not,
+/// is Invalid(EmptyParameter) before its name is looked at".
+#[test]
+fn a_parameter_without_a_value() {
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for (list, want) in [
+            ("VALUE=DATE;VALUE=", Fault::Invalid),
+            ("X-A=", Fault::Invalid),
+            ("X-A=\"\"", Fault::Invalid),
+            ("TZID=;X-A=1", Fault::Invalid),
+            ("TZID=\"\";X-A=1", Fault::Invalid),
+            ("VALUE=;X-A=1", Fault::Invalid),
+            ("X-A;X-B=1", Fault::Invalid),
+            ("TZID;X-B=1", Fault::Invalid),
+            // The first of two parameters has its fault first.
+            ("X-A=1;TZID=", Fault::Parameter),
+            ("X-B=1;X-A", Fault::Parameter),
+            // "A name other than TZID and VALUE, also an empty one".
+            ("=1", Fault::Parameter),
+            ("=", Fault::Invalid),
+            ("VALUE=TEXT;TZID=", Fault::ValueType),
+        ] {
+            fails(&format!("{START} {name};{list}:x"), want);
+        }
+    }
+    fails("DTSTART;TZID=;X-A=1:20240603T120000", Fault::Invalid);
+    // DURATION and RRULE take no parameter, so any is Unsupported(Reason::Parameter).
+    for line in [
+        "DURATION;X-A=:PT1H",
+        "RRULE;X-A=:FREQ=DAILY",
+        "RRULE;X-A:FREQ=DAILY",
+    ] {
+        fails(&format!("{START} {line}"), Fault::Parameter);
+    }
+}
+
+/// "TZID together with VALUE=DATE is Invalid(DateParameters). [...] It is found after
+/// every parameter has been read with its own fault, and before the value and its basis."
+#[test]
+fn a_zone_on_a_date() {
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for both in [
+            "TZID=America/New_York;VALUE=DATE",
+            "VALUE=DATE;TZID=America/New_York",
+        ] {
+            let line = |rest: &str| format!("{START} {name};{both}{rest}");
+            // A DATE would be another basis than that of the start.
+            fails(&line(":20240604"), Fault::Invalid);
+            fails(&line(":x"), Fault::Invalid);
+            fails(&line(";X-A=1:20240604"), Fault::Parameter);
+            fails(&line(";VALUE=DATE:20240604"), Fault::Invalid);
+            fails(&line(";X-A=:20240604"), Fault::Invalid);
+        }
+    }
+    let line = "DTSTART;TZID=America/New_York;VALUE=DATE:20240604";
+    fails(line, Fault::Invalid);
+}
+
+/// "The name of a parameter and the value of VALUE compare without regard to case".
+#[test]
+fn the_case_of_a_parameter_does_not_matter() {
+    let evening = "0603T1600 0604T2200-0604T2300";
+    for line in [
+        "RDATE;tzid=America/New_York;Value=Period:20240604T180000/PT1H",
+        "RDATE;value=period:20240604T220000Z/PT1H",
+    ] {
+        same(&format!("{START} {line}"), DEFAULT, evening);
+    }
+    let text = "DTSTART;Value=Date:20240309 RDATE;VALUE=date:20240311";
+    same(text, DEFAULT, "0309T0500-0310T0500 0311T0400-0312T0400");
+    for (line, want) in [
+        (
+            "EXDATE;tzid=America/New_York;TZID=America/New_York:x",
+            Fault::Invalid,
+        ),
+        ("EXDATE;value=DATE;VALUE=PERIOD:x", Fault::Invalid),
+        ("EXDATE;value=Period;X-A=1:x", Fault::ValueType),
+        ("EXDATE;x-a=1;value=period:x", Fault::Parameter),
+    ] {
+        fails(&format!("{START} {line}"), want);
+    }
+}
+
+/// "The values of all RDATE lines, the starts of periods included, are resolved in the
+/// order written, and the first that fails is reported." November 3 01:30 is repeated
+/// and March 10 02:30 is missing.
+#[test]
+fn the_first_start_that_fails_is_reported() {
+    let (repeated, missing) = ("20241103T013000", "20240310T023000");
+    for (a, b, want) in [
+        (repeated, missing, Fault::RepeatedTime),
+        (missing, repeated, Fault::MissingTime),
+    ] {
+        for lines in [
+            format!("RDATE@{a},{b}"),
+            format!("RDATE@{a} RDATE@{b}"),
+            format!("RDATE%@{a}/PT1H RDATE@{b}"),
+            format!("RDATE@{a} RDATE%@{b}/PT1H"),
+            format!("RDATE%@{a}/PT1H,{b}/PT1H"),
+        ] {
+            fails_later(&format!("{START} {lines}"), STRICT, want);
+        }
     }
 }
 
