@@ -1,7 +1,7 @@
-# What iCalendar libraries return for a series
+# What iCalendar libraries return for series and files
 
 The recorders of [the plan](../../calendar.md#outside-implementations) for
-overrides. Each gives the same series to one library, calls the library's own
+overrides and of files. Each gives the same input to one library, calls the library's own
 code and writes one JSON object per line to `design/results/`. Nothing here
 reads Occura or its model, and no line holds an expected value. The comparison
 is a later step. CI checks the formatting of the Rust programs and runs
@@ -125,3 +125,65 @@ This is not the comparison: it is what was noticed while recording.
 
 All three also return answers for many series that the profile refuses, such as
 a `RECURRENCE-ID` whose basis is not the master's.
+
+## Files
+
+The same tasks give each library whole files: the hand-written `.ics` files of
+[the corpus](../../corpus/written/) and two generated sets. The expected answers
+are not read. A result file is named
+`ical-files-<library>-<version>-<set>.jsonl`.
+
+| Set | Inputs |
+|---|---|
+| `written` | Every `.ics` file of `design/corpus/written/` without a VTIMEZONE of its own. The five with one are left for a later package |
+| `generated` | 200 files from a fixed seed, in June: one to three events, to-dos or journals, with rules, EXDATE, RDATE, ends, durations, alarms and single overrides |
+| `irregular` | 12 files of each of 24 kinds from a fixed seed: periods, gaps and overlaps, negative lengths, names and zones the profile treats apart, folding, line ends and the others in [files/generate.rs](inputs/src/files/generate.rs) |
+
+The bytes of a file go to a recorder as they are. The window reaches from 40
+days before the first date that the file writes in DTSTART, DTEND, DUE,
+RECURRENCE-ID, RDATE or EXDATE, at 03:07:13, to 40 days after the last, at the
+same time. Only years 1970 to 2100 count. If the two dates are more than 400
+days apart, it is 40 days on each side of the first written. A file without
+such a date has its window around January 1, 2024. A file with a rule by the
+second has 30 seconds on each side of its last written date: there every second
+is an instance, both edges fall on one, and the libraries differ by one line at
+the edges.
+
+A line has `file`, or `case`, `input` and `crlf` for a generated file, then
+`window` and `status`.
+
+| `status` | Meaning | Then |
+|---|---|---|
+| `read` | The library's parser returned | `rows` |
+| `refused` | The parser rejected the file | `error` |
+| `failed` | The recorder's call ended in an error outside a series | `error` |
+
+A row has `object`, the number of the calendar in the file, `uid` or `null`,
+and a `status`, `occurrences`, `more` and `error` as for a series. A row can be
+`stopped`: ical.js was followed for 5,000,000 instances. No line holds that
+now. An `error` for an exhausted Java heap is the class name alone.
+
+How each recorder divides a file into rows is its own choice:
+
+* **ical-rs**: `IcalCst::parse_many`. An error in any object makes the whole
+  file `refused`, and the rows of the objects before it are dropped. In each
+  object there is one row per UID among its VEVENT, VTODO and VJOURNAL
+  components (`of_uid`), then one per component without a UID
+  (`of_component`).
+* **ical4j**: `CalendarBuilder.build` on the bytes with its defaults.
+  `validate()` is not called. The builder returns one calendar, so `object` is
+  always 0, and of a file with two objects only the second is in the rows. Rows
+  are one per UID among VEVENT, VTODO and VJOURNAL (`ComponentGroup` over all
+  three), then one per component without a UID. It runs with `-Xmx1g`.
+* **ical.js**: `ICAL.parse`. It takes a string, so the recorder decodes the
+  bytes as UTF-8, keeping a byte order mark. A line with `replaced_bytes` had
+  bytes that are not UTF-8, and U+FFFD went in for them. There is one row per
+  VEVENT without a RECURRENCE-ID, each with every override of its UID. A UID
+  with overrides only is `inexpressible`, and so is each VTODO and VJOURNAL,
+  which also has `type`: `ICAL.Event` is the class for a VEVENT. Both ways of
+  giving zones are recorded, and the recorder registers each TZID written in
+  the file that the zone package knows. The window filter of the series applies.
+
+The iterator of ical.js returns an `ICAL.Period` for an RDATE of a period. The
+recorder hands it to `getOccurrenceDetails` like any other value, which raises a
+`TypeError`, so that row is `failed`.

@@ -910,6 +910,12 @@ overrides to ical-rs, ical4j and ical.js and writes what each returns to
 `design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
 ordinary series from a fixed seed and series aimed at what the plan excludes.
 
+The same tasks give the three libraries whole calendar files, for the reader of
+[the iCalendar profile](icalendar.md): the hand-written files of
+`design/corpus/written/` without their expected answers, those with a VTIMEZONE
+apart, and two generated sets. The results are in
+`design/results/ical-files-*.jsonl`.
+
 ```sh
 mise run record-ical-rs
 mise run record-ical4j
