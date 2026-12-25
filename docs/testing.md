@@ -1193,12 +1193,8 @@ built from their description, and the number of their octets is checked. If a ca
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
 count. Two more tests change the mode or one stated value of a case and require a difference.
 
-A second implementation needs one function there, from the octets and the case to an
-`Answer`, and a test that gives it to `every_case`. It must use only the mode and the setting
-of the case.
-
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
-comparison fails if one is added. The reader is not compared yet.
+comparison fails if one is added.
 
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
 `Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
@@ -1222,6 +1218,43 @@ schedules in UTC. They come from `RRule::readings`, which is no documented API, 
 [ical_outside.rs](../design/ical_outside.rs).
 The cases and the properties of the evaluator take about 11 seconds of the design tests on four
 cores.
+
+### The zones of the model and the evaluator
+
+[vtimezone_sides.rs](../design/vtimezone_sides.rs) asks the model and the evaluator for the zone
+of one name, by an author who wrote neither. Both give the same answer if
+
+* both give a zone, or both refuse with the same reason and line, or both find no definition,
+* the versions are equal, and so the tables, whose hash the version is,
+* the offsets are equal at the first and the last supported instant and at each change of the
+  model, one second before it and halfway to the next.
+
+[vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
+first is every hand-derived case, with every name in its file and not only the names that its rows
+use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
+part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
+that a row takes is compared by its version there. An ignored test asks for its offsets.
+
+[vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files by
+default: one to four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside
+it, starts outside the rule, RDATE values before and after the start or on an onset of another
+observance, a second definition that is equal as read or differs in one thing, folded lines,
+unusual names and edits of single lines. An UNTIL or RDATE that has to meet an onset takes it
+from the model. That only aims: both sides then read the text. 284 of the 500 files give a
+zone, 11 have no definition of the name, and the others are refused for 25 reasons. The count of
+each answer is pinned for the fixed seed. A last test has 33 pairs of definitions at a limit and
+one past it, built from the arithmetic of the document. In six of them the last period reaches
+the limit on the days of the periods.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared
+PROPTEST_CASES=20000 cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated
+PROPTEST_RNG_SEED=7 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated
+```
+
+A difference prints the shrunk file and both answers. It is not saved, because the pinned counts
+are those of the fixed seed alone: keep the printed file as a test. `mise run fresh-properties`
+runs the generated files from a new seed.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1287,8 +1320,52 @@ mise run record-libical
 libical applies no override, so its lines of a series hold the instances of the
 master alone.
 
-The lines hold no expected value, and no check reads them yet. CI compiles and
-runs none of the recorders.
+The lines hold no expected value. CI compiles and runs none of the recorders. The
+lines of the zones are compared as follows. No check reads the others yet.
+
+### Recorded zones
+
+[vtimezone_recorded.rs](../design/vtimezone_recorded.rs) compares the recorded offsets with the
+zone of the model, for the written, the generated and the vendored files. The evaluator gives the
+same zones, with the same version and the same offsets in the recorded ranges.
+
+[vtimezone_libraries.rs](../design/vtimezone_libraries.rs) has the known habits of each library:
+the things that it does in another way than the profile, each found in the source of the recorded
+version. A recorded answer has to be the zone of the profile with a few of these habits, to the
+second and as the recorder samples it. If no habits give the answer, the test fails. Look for the
+cause in the lines, in the library and in the profile. Do not widen a habit.
+
+These are the counts for the 128 written, 168 generated and 77 vendored definitions that the
+profile accepts. For ical.js the first column has the zones that differ only by its way of
+asking: it looks an offset up by a clock reading, and gives 0 before the first onset.
+
+| Library | Agrees | Differs by its habits | No answer |
+|---|---|---|---|
+| ical-rs | 233 | 136 | 4 |
+| ical4j | 293 | 41 | 39 |
+| ical.js | 278 | 69 | 26 |
+| libical | 318 | 53 | 2 |
+
+The tests pin the number for each combination of habits, what each library does with each
+definition that the profile refuses, and one example for each habit with the instant, both offsets
+and the sentence of the profile. Two more lists are pinned:
+
+* the definitions for which all four libraries have the same offsets and the profile others or
+  none, and the files that all four read and the profile refuses,
+* the vendored definitions with a name of the bundled zone data whose offsets from 2000 through
+  2025 differ from that data, with the reason.
+
+ical4j continues the last rules of a zone from the day of the recording, 2026-12-25. If the
+results are recorded again, the date in `vtimezone_libraries.rs` changes with them.
+
+By default the evaluator reads 12 generated files, 16 vendored ones with different definitions and
+the written files that `vtimezone_compared.rs` does not have. The model reads all of them. An
+ignored test gives the evaluator the rest, and `mise run fresh-properties` runs it.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_recorded
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_recorded -- --include-ignored
+```
 
 ## Zone data
 
