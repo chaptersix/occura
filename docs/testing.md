@@ -537,10 +537,9 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
-[The Python package](../bindings/python/README.md) runs `spans` and passes
-`length` in `cases` and `batches`. Its runner fails on a list that it does not
-know. The WebAssembly binding has no calls for `spans` yet and has a skipped
-test that says so (package D10 of [the plan](../design/calendar.md)).
+[The Python package](../bindings/python/README.md) and the
+[WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
+`batches`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -599,7 +598,11 @@ tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
 crate.
 
 `mise run wasm` runs the file through the
-[TypeScript wrapper](wasm.md) in Node.
+[TypeScript wrapper](wasm.md) in Node. Its
+[tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
+streamed, with `overlapping` of each row, and check what only this binding can
+get wrong: the buffers of the new exports, the room for entries and numbers
+that WebAssembly would wrap.
 
 ## Fuzzing
 
