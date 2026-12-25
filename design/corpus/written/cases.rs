@@ -1437,6 +1437,9 @@ const RULES: &[Case] = cases! {
     "count-with-a-sign", IANA, [], ["| COUNT or INTERVAL that is no integer"]
         => Rows(&[event(4, W1, fails(Invalid("PositiveInteger"), 4, BEGIN))]),
         "COUNT has digits alone. A sign is outside its grammar.", "";
+    "interval-with-a-sign", IANA, [], ["| COUNT or INTERVAL that is no integer"]
+        => Rows(&[event(4, W1, fails(Invalid("PositiveInteger"), 4, BEGIN))]),
+        "INTERVAL has digits alone too. Without the sign the rule would be sound.", "";
     "blank-elsewhere-in-a-bad-rule", IANA, [], ["If this fault is an `Invalid` one", "| COUNT or INTERVAL that is no integer"]
         => Rows(&[event(4, W1, fails(Invalid("RuleWhitespace"), 4, BEGIN))]),
         "INTERVAL=0 is the first fault and an `Invalid` one. The blank stands in WKST, a later part, and still changes the error.", "";
@@ -1473,6 +1476,15 @@ const RULES: &[Case] = cases! {
     "sign-alone-in-months", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
         => Rows(&[event(4, W1, fails(Invalid("SelectorSyntax"), 4, BEGIN))]),
         "BYMONTH has no sign, so `-` is a fault of the form.", "";
+    "month-with-a-sign", IANA, [], ["| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |", "The items of a list are read from left to right"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorSyntax"), 4, BEGIN))]),
+        "BYMONTH has no sign, so `+1` is a fault of the form. The month 1 is that of the start.", "";
+    "sign-alone-in-minutes", IANA, [], ["The items of a list are read from left to right"]
+        => Rows(&[event(4, W1, fails(Invalid("ClockSyntax"), 4, BEGIN))]),
+        "BYMINUTE has no sign. A sign without a digit is a fault of its form and not of its range.", "";
+    "second-with-a-sign", IANA, [], ["| BYHOUR, BYMINUTE, BYSECOND |", "The items of a list are read from left to right"]
+        => Rows(&[event(4, W1, fails(Invalid("ClockSyntax"), 4, BEGIN))]),
+        "BYSECOND has no sign, so `+0` is a fault of the form. The second 0 is that of the start.", "";
     "weekday-before-its-number", IANA, [], ["The items of a list are read from left to right", "| The day in BYDAY, also a missing one"]
         => Rows(&[event(4, W1, fails(Invalid("Weekday"), 4, BEGIN))]),
         "ZZ is no day. 99 is out of range too, but the day is read first.", "";
@@ -1548,6 +1560,15 @@ const RULES: &[Case] = cases! {
     "until-before-the-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
         => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
         "January 13 is before the DATE January 14. HOURLY is refused on a DATE too, but later.", "";
+    "until-a-second-before-a-utc-start", IANA, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "UNTIL is 08:29:59Z and the start 08:30Z, both in UTC.", "";
+    "until-on-a-utc-start", IANA, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, ONE)]),
+        "UNTIL is the start, which is not before it. The bound is part of the rule, so the start is the one instance.", "";
+    "until-a-second-before-a-floating-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "Both are floating, 17:29:59 and 17:30.", "";
     "hourly-on-a-date", IN_TOKYO, [], ["5. After the faults of DTSTART"]
         => Rows(&[event(4, W1, fails(Unsupported("SubdailyDate"), 4, BEGIN))]),
         "The start is a DATE. BYSETPOS has only a clock part beside it, which is asked later.", "";
