@@ -76,8 +76,8 @@ none does. `overlapping` returns a page of columns, `key`, `start` and `end`,
 with `more` as `between` has it, except that the cursor has two values:
 pass `more.start` and `more.key` to `resumeOverlapping`. `batch.spans` is for
 overlap what `batch.due` is for `between`. Its `entries` are the columns
-`row`, `key`, `start` and `end`, and it reserves room for them as `due` does
-for its pairs. A row with `more` goes on with `resumeOverlapping` of its
+`row`, `key`, `start` and `end`, and `room` is for them what it is for the
+pairs of `due`. A row with `more` goes on with `resumeOverlapping` of its
 schedule, after the start and key of its last entry.
 
 **Limits.** `effort` is 100,000 unless given, as in the Rust crate, and
@@ -93,8 +93,10 @@ example to `resume` a page. It stays valid when the batch is closed.
 return typed arrays that the caller owns. `openBatch(rows, false)` keeps the
 text and not the plans, as [`Rows`](host.md#batches) does. If `resume` is not
 null, continue with a span from that row. `due` reserves room for `maxItems`
-pairs of every row, up to 1,048,576 in all unless given another `room`. What
-does not fit is left to `resume`.
+pairs of every row, up to 1,048,576 in all unless given another `room`.
+`spans` does the same with entries, up to 449,389, which take as many bytes as
+those pairs, about 12 MiB. A larger `maxItems` raises either default to itself,
+so that one row always fits. What does not fit is left to `resume`.
 
 **Types.** `occura.d.ts` declares `Symbol.dispose`, so compile against it with
 `esnext.disposable` in `lib`.
