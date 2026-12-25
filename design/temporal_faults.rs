@@ -278,8 +278,9 @@ fn a_page_with_a_label_after_the_lookahead() {
 }
 
 /// "`between` and `resume` fail, as the overlap query does, for a rejected label that
-/// projects first to a start in the last second before the end of the window." The example
-/// of docs/temporal.md, through the evaluator. A set of the spec searches no further.
+/// projects first to a start in the last second that they search", at the end of the window
+/// or at the inclusive `upper`. The examples of docs/temporal.md, through the evaluator. A
+/// set of the spec searches no further where the window ends.
 #[test]
 fn a_label_at_a_start_in_the_last_second() {
     if model_only() {
@@ -291,17 +292,27 @@ fn a_label_at_a_start_in_the_last_second() {
         work: WORK,
         items: 9,
     };
-    with_plan(&cal(daily_at(23, 0)), APIA, errors, |plan| {
-        let window = || inst(start)..inst(start + 1);
-        let missing = Err(Error::MissingTime);
-        assert_eq!(plan.between(window(), limits).map(|_| ()), missing);
-        let earlier = inst(start - 1)..inst(start + 1);
-        let resumed = plan.resume(earlier, inst(start - 1), limits);
-        assert_eq!(resumed.map(|_| ()), missing);
-        assert_eq!(plan.overlapping(window(), limits).map(|_| ()), missing);
-        assert_eq!(plan.matches(inst(start), WORK), Ok(true));
+    let missing = Err(Error::MissingTime);
+    let spec = cal(daily_at(23, 0));
+    let bounded = RefSpec {
+        end: Some(start),
+        ..spec.clone()
+    };
+    for (spec, end) in [(&spec, start + 1), (&bounded, at("2011-12-30T12:00:00Z"))] {
+        with_plan(spec, APIA, errors, |plan| {
+            let window = || inst(start)..inst(end);
+            assert_eq!(plan.between(window(), limits).map(|_| ()), missing);
+            let earlier = inst(start - 1)..inst(end);
+            let resumed = plan.resume(earlier, inst(start - 1), limits);
+            assert_eq!(resumed.map(|_| ()), missing);
+            assert_eq!(plan.overlapping(window(), limits).map(|_| ()), missing);
+            assert_eq!(plan.matches(inst(start), WORK), Ok(true));
+        });
+    }
+    with_plan(&spec, APIA, errors, |plan| {
         let set = RecurrenceSet::new().include(plan.clone());
-        assert_eq!(set.between(window(), limits).unwrap().items, [inst(start)]);
+        let page = set.between(inst(start)..inst(start + 1), limits).unwrap();
+        assert_eq!(page.items, [inst(start)]);
     });
 }
 
