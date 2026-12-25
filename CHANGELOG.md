@@ -94,6 +94,10 @@ which a query returns `BudgetExceeded`.
   A step of a set charges a unit for each member it asks before it asks the first, and
   each member then has the same budget. If several members fail in one step, the
   fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.
+- Cron and Temporal queries in a zone can need less work. A search no longer
+  goes through every label between the offsets on the two sides of a change, or
+  through a day of labels after an answer that is days away. No answer or error
+  changes, apart from `BudgetExceeded` under a budget that is now enough.
 
 ### API changes to the unreleased recurrence module
 
