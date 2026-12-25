@@ -130,6 +130,10 @@ name = "series"
 path = "series.rs"
 
 [[test]]
+name = "set_order"
+path = "set_order.rs"
+
+[[test]]
 name = "series_table"
 path = "series_table.rs"
 

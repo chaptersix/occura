@@ -831,6 +831,9 @@ pub const BUDGET: &[Case] = cases![
     "an-inner-set-has-enough", CHARGE,
         [with(Set(&[with(utc("DTSTART:20240310T050000Z")), with(utc("DTSTART:20240310T060000Z")), with(SEVEN)])), with(EIGHT)], Matches("20240310T070000Z"), work 8
         => Is(true), "The outer step leaves 6 for each of its members, and the inner one 3 for each of its own. A plan with one date reads at most that date, 1 unit.";
+    "no-charge-for-a-search-at-the-end-of-the-window", WINDOW_ENDS,
+        [with(OWN_SEVEN), with(OWN_NOTHING)], Between("20240310T060000Z", "20240310T070001Z", 9, None), work 2
+        => Starts(&["20240310T070000Z"], None), "The one search costs 2 and leaves 0. Its start is in the last second of the window, so no search follows it, and no member is excluded.";
 ];
 
 /// A Temporal plan, as the only member of a set. The orders are those of its
