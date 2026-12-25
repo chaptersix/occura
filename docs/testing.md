@@ -536,7 +536,7 @@ either runs out or gives the full answer, and for a rule the bound on work
 against a query for starts. The model has no
 [`UntilBeforeStart`](rfc5545.md#the-faults-of-a-rule), so that fragment is not
 compared, and `fuzz/seeds/spans/until-before-start` holds one. A set is compared
-with the model only while the window ends within 300 of its starts. The cron
+with the model only while the window ends within 100 of its starts. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,

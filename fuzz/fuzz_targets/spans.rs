@@ -20,16 +20,17 @@ use std::ops::Range;
 /// More than any case here needs. A search that runs out of it is not compared.
 const WORK: usize = 200_000;
 /// For a set. Its unit is a member query, and a length of ten thousand years
-/// over members that exclude each other spends any budget, a few microseconds
-/// a unit.
-const SET_WORK: usize = 5_000;
+/// over members that exclude each other spends any budget.
+const SET_WORK: usize = 1_000;
 const DAY: i64 = 86_400;
 const FIRST: i64 = model::FIRST;
 const LAST: i64 = model::LAST;
-/// The most pages that one input walks.
+/// The most pages that one input walks, and of those the ones that the model
+/// is asked for again. Each of its answers walks a rule from its start.
 const PAGES: usize = 24;
+const MODEL_PAGES: usize = 6;
 /// The most starts of a set that the model is asked about.
-const SET_STARTS: usize = 300;
+const SET_STARTS: usize = 100;
 
 /// Reads zero once the input is used up.
 struct Bytes<'a>(&'a [u8]);
@@ -750,7 +751,7 @@ fn rules(bytes: &mut Bytes, set: bool) {
                 bound(&plan, &source, &ask, least, items.len(), &case);
             }
         }
-        pages(&plan, &source, &ask, PAGES, &case);
+        pages(&plan, &source, &ask, MODEL_PAGES, &case);
         return joined(&plan, &ask);
     };
     if arguments(query, &ask) {
@@ -764,7 +765,7 @@ fn rules(bytes: &mut Bytes, set: bool) {
     // The model asks an excluded member about each start that the merge tests,
     // and each question walks the member from its start.
     if source.occurrences(ask.rounded().2).len() <= SET_STARTS {
-        pages(query, &source, &ask, 6, &case);
+        pages(query, &source, &ask, MODEL_PAGES, &case);
     }
 }
 
@@ -961,7 +962,12 @@ fn others(bytes: &mut Bytes) {
     ask.snap(bytes, &listed);
     let shape = bytes.below(4);
     if shape == 0 {
-        // One plan.
+        // One plan. A length of years collects every item of a page from year
+        // 1, and the budget is searched for by asking again and again, so such
+        // a page is small.
+        if before(&ask, one.n()).is_none() && ask.items == 65_536 {
+            ask.items = 5;
+        }
         let plan = one.query();
         if arguments(plan, &ask) {
             return;
