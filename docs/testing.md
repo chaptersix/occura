@@ -818,6 +818,42 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
+## Calendar files
+
+[ical_reference.rs](../design/ical_reference.rs) is an independent model of
+[the reader of calendar files](icalendar.md). It was written from that document and
+the sections of [docs/rfc5545.md](rfc5545.md) that it names, before the reader. It
+goes from octets to rows, and from a row to its master, overrides and lengths or to
+the error with its class, reason and line. It is simple rather than fast: it finds
+every fault of a stream and takes the first, and it applies the overrides to an
+enumerated master. Zones, the resolution of labels and the grammar of DURATION come
+from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
+`enumeration.rs`.
+
+[ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
+exists yet. The tests are of these kinds:
+
+* Every example of the document, one test for each. Another test compares the inputs
+  and the outcomes with the tables of the document, so a changed table fails.
+* Vectors for the rules without an example and for pairs of faults, derived by hand
+  from the two documents.
+* Second ways to compute: parameters cut character by character for every text of up
+  to six characters of a small alphabet, nesting by recursion for every sequence of
+  up to six lines of a small set, folds at every octet of a file, and plans that
+  `duration_reference.rs` reads from their text.
+* A file with one octet replaced, at every place. Only the absence of a panic and
+  the order of the rows are checked.
+
+The model answers `Open` where the document can be read in two ways, and `Elsewhere`
+where a fault of RRULE has no class in the sections above. A comparison must count
+these cases and compare nothing in them. The test `open_points` lists the first kind.
+It does not cover the definitions in a VTIMEZONE, which the document skips, the
+queries of a series, or the work of the reader.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test ical
+```
+
 ## Zone data
 
 [tzif_model.rs](../design/tzif_model.rs) decodes TZif bytes and the
