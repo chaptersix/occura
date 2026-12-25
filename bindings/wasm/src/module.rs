@@ -405,6 +405,7 @@ impl Module {
             view.start.push(self.optional(text(2))?);
             view.zone.push(self.optional(text(3))?);
             view.policy.push(self.optional(text(4))?);
+            view.length.push(None);
         }
         Ok(view)
     }
@@ -657,7 +658,7 @@ fn open_names(
 ) -> Result<Handle, Stop> {
     let format = Format::from_name(format)?;
     let policy = policy.map(NamedPolicy::from_name).transpose()?;
-    occura_host::open(format, text, start, zone, policy)
+    occura_host::open(format, text, start, zone, policy, None)
 }
 
 /// Borrowed columns.
@@ -668,6 +669,8 @@ struct View<'a> {
     start: Vec<Option<&'a str>>,
     zone: Vec<Option<&'a str>>,
     policy: Vec<Option<&'a str>>,
+    /// The module takes no lengths yet, so every row has none.
+    length: Vec<Option<&'a str>>,
 }
 
 impl View<'_> {
@@ -678,6 +681,7 @@ impl View<'_> {
             &self.start,
             &self.zone,
             &self.policy,
+            &self.length,
         );
         Ok(rows?)
     }
@@ -721,6 +725,7 @@ impl OwnedRows {
             view.start.push(start.as_deref());
             view.zone.push(zone.as_deref());
             view.policy.push(policy.as_deref());
+            view.length.push(None);
         }
         view
     }

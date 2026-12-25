@@ -51,6 +51,7 @@ types = [    "Schedule",
 "Handle::matches" = "passes its arguments to the engine, whose limits it has"
 "Handle::previous" = "passes its arguments to the engine, whose limits it has"
 "Handle::next" = "passes its arguments to the engine, whose limits it has"
+"Handle::end_of" = "passes its arguments to the engine, whose limits it has"
 "Schedule::basis" = "accessor of a value that was already checked"
 "Schedule::source" = "accessor of a value that was already checked"
 "Schedule::rule" = "accessor of a value that was already checked"
@@ -383,6 +384,11 @@ past = "tests/limits.rs::longest_duration_in_a_fragment"
 points = ["Plan::lasting", "CronPlan::lasting", "SpecPlan::lasting"]
 at = "tests/limits.rs::longest_attached_length"
 past = "tests/limits.rs::longest_attached_length"
+
+[[limit.entry]]
+points = ["open"]
+at = "host/tests/spans.rs::faults_of_a_length"
+past = "host/tests/spans.rs::faults_of_a_length"
 
 [[limit]]
 id = "period-most"
@@ -1118,6 +1124,16 @@ points = ["Batch::due", "Rows::due"]
 at = "host/tests/batch.rs::row_items_at_the_limit"
 past = "host/tests/batch.rs::row_items_past_the_limit"
 
+[[limit.entry]]
+points = ["Handle::overlapping", "Handle::resume_overlapping"]
+at = "host/tests/spans.rs::arguments_of_the_queries"
+past = "host/tests/spans.rs::arguments_of_the_queries"
+
+[[limit.entry]]
+points = ["Batch::spans", "Rows::spans"]
+at = "host/tests/batch.rs::row_spans_at_the_limit"
+past = "host/tests/batch.rs::row_spans_past_the_limit"
+
 [[limit]]
 id = "host-batch-effort"
 doc = "docs/host.md"
@@ -1129,8 +1145,10 @@ points = [
     "Batch::due",
     "Batch::earliest",
     "Batch::least",
+    "Batch::spans",
     "Rows::next",
     "Rows::due",
+    "Rows::spans",
     "Rows::earliest",
     "Rows::least",
 ]

@@ -8,10 +8,18 @@ use occura_host::{Format, Status};
 use std::{collections::BTreeSet, path::Path};
 
 const KINDS: [Kind; 4] = [Kind::Next, Kind::Due, Kind::Earliest, Kind::Least];
+/// The older seeds make no `spans` call.
+const ALL: [Kind; 5] = [
+    Kind::Next,
+    Kind::Due,
+    Kind::Earliest,
+    Kind::Least,
+    Kind::Spans,
+];
 
 fn kinds(seed: &Reached, which: impl Fn(&Call) -> bool) -> Vec<Kind> {
     let has = |kind: &Kind| seed.calls.iter().any(|c| c.kind == *kind && which(c));
-    KINDS.into_iter().filter(has).collect()
+    ALL.into_iter().filter(has).collect()
 }
 
 fn statuses(seed: &Reached) -> BTreeSet<u32> {
@@ -58,6 +66,9 @@ fn reaches(name: &str, seed: &Reached) -> bool {
         "resume-due" => resumes(seed, Kind::Due),
         "resume-earliest" => resumes(seed, Kind::Earliest),
         "resume-least" => resumes(seed, Kind::Least),
+        // Every row has a length, and one row is of each schedule.
+        "spans" => answers(seed, &[Kind::Spans], 40) && seed.formats.len() == 2,
+        "resume-spans" => resumes(seed, Kind::Spans),
         _ => panic!("{name}: say here what this seed reaches"),
     }
 }
@@ -81,5 +92,5 @@ fn each_seed_reaches_what_its_name_says() {
         names.insert(name);
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
-    assert_eq!(names.len(), 12);
+    assert_eq!(names.len(), 14);
 }

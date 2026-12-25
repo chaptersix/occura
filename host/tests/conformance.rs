@@ -1,7 +1,7 @@
 //! Runs host/conformance.json, the cases that every host has to pass. See
 //! docs/testing.md. Nothing here knows an expected result.
-use occura::recurrence::Instant;
-use occura_host::{open, versions, Format, NamedPolicy, Status, Stop};
+use occura::recurrence::{Instant, Reason};
+use occura_host::{open, versions, Detail, Format, NamedPolicy, Spans, Status, Stop};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -19,6 +19,9 @@ struct File {
     cases: Vec<Case>,
     /// Calls over many rows.
     batches: Vec<batch::Case>,
+    /// Single calls of `overlapping`, `resume_overlapping` and `end_of`, and
+    /// lengths that `open` refuses.
+    spans: Vec<Case>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -45,6 +48,7 @@ struct Open {
     start: Option<String>,
     zone: Option<String>,
     policy: Option<String>,
+    length: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -75,6 +79,36 @@ enum Query {
         max_items: u32,
         effort: u32,
     },
+    Overlapping {
+        start: i64,
+        end: i64,
+        max_items: u32,
+        effort: u32,
+    },
+    #[serde(rename = "resume_overlapping")]
+    ResumeOverlapping {
+        start: i64,
+        end: i64,
+        last_start: i64,
+        last_key: i64,
+        max_items: u32,
+        effort: u32,
+    },
+    #[serde(rename = "end_of")]
+    EndOf {
+        start: i64,
+        effort: u32,
+    },
+}
+
+impl Query {
+    /// Whether the call belongs to the `spans` list.
+    fn is_of_spans(&self) -> bool {
+        matches!(
+            self,
+            Self::Overlapping { .. } | Self::ResumeOverlapping { .. } | Self::EndOf { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -83,8 +117,14 @@ struct Expect {
     status: u32,
     /// Absent if the documents do not fix it.
     reason: Option<u32>,
-    /// Present for status 0 alone.
+    /// Present for status 0 alone. `end_of` can give `null`.
+    #[serde(default, deserialize_with = "written")]
     value: Option<Value>,
+}
+
+/// Without this, serde reads a value of `null` as an absent one.
+fn written<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 fn load() -> File {
@@ -99,10 +139,12 @@ fn answer(case: &Case) -> (bool, Result<Value, Stop>) {
         start,
         zone,
         policy,
+        length,
     } = &case.open;
     let handle = Format::from_name(format).and_then(|format| {
         let policy = policy.as_deref().map(NamedPolicy::from_name).transpose()?;
-        open(format, text, start.as_deref(), zone.as_deref(), policy)
+        let (start, zone) = (start.as_deref(), zone.as_deref());
+        open(format, text, start, zone, policy, length.as_deref())
     });
     let handle = match handle {
         Ok(handle) => handle,
@@ -132,8 +174,32 @@ fn answer(case: &Case) -> (bool, Result<Value, Stop>) {
         }) => handle
             .resume(start, end, last, max_items, effort)
             .map(|p| json!({"items": p.items, "more": p.more})),
+        Some(Query::Overlapping {
+            start,
+            end,
+            max_items,
+            effort,
+        }) => handle.overlapping(start, end, max_items, effort).map(spans),
+        Some(Query::ResumeOverlapping {
+            start,
+            end,
+            last_start,
+            last_key,
+            max_items,
+            effort,
+        }) => handle
+            .resume_overlapping(start, end, last_start, last_key, max_items, effort)
+            .map(spans),
+        Some(Query::EndOf { start, effort }) => handle.end_of(start, effort).map(Value::from),
     };
     (true, value)
+}
+
+/// A page of spans as the file writes it: items of key, start and end, and a
+/// cursor of start and key.
+fn spans(page: Spans) -> Value {
+    let items: Vec<_> = page.items.iter().map(|o| [o.key, o.start, o.end]).collect();
+    json!({"items": items, "more": page.more})
 }
 
 /// What differs from the expectation, with everything needed to judge it.
@@ -169,9 +235,45 @@ fn every_case() {
     let found: Vec<_> = file
         .cases
         .iter()
+        .chain(&file.spans)
         .filter_map(|case| mismatch(case, &file.tzdb, &running))
         .collect();
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+}
+
+/// Every way to change one part of a value.
+fn changed(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Null => vec![json!(0)],
+        Value::Bool(b) => vec![json!(!b)],
+        Value::Number(n) => vec![json!(n.as_i64().unwrap() + 1), Value::Null],
+        Value::Array(items) => {
+            let mut all = vec![json!([items.as_slice(), &[json!(0)]].concat())];
+            for (i, item) in items.iter().enumerate() {
+                for other in changed(item) {
+                    let mut items = items.clone();
+                    items[i] = other;
+                    all.push(Value::Array(items));
+                }
+                let mut shorter = items.clone();
+                shorter.remove(i);
+                all.push(Value::Array(shorter));
+            }
+            all
+        }
+        Value::Object(members) => {
+            let mut all = Vec::new();
+            for (key, member) in members {
+                for other in changed(member) {
+                    let mut members = members.clone();
+                    members.insert(key.clone(), other);
+                    all.push(Value::Object(members));
+                }
+            }
+            all
+        }
+        Value::String(_) => unreachable!("no call gives text"),
+    }
 }
 
 /// Every way to change one value of an expectation.
@@ -191,31 +293,8 @@ fn altered(expect: &Expect) -> Vec<Expect> {
             ..expect.clone()
         });
     }
-    let mut values = Vec::new();
-    match &expect.value {
-        None => {}
-        Some(Value::Bool(b)) => values.push(json!(!b)),
-        Some(Value::Number(n)) => values.push(json!(n.as_i64().unwrap() + 1)),
-        Some(page) => {
-            let items = page["items"].as_array().unwrap();
-            let more = &page["more"];
-            for i in 0..items.len() {
-                let mut changed = items.clone();
-                changed[i] = json!(items[i].as_i64().unwrap() + 1);
-                values.push(json!({"items": changed, "more": more}));
-                changed.remove(i);
-                values.push(json!({"items": changed, "more": more}));
-            }
-            let longer = [items.as_slice(), &[json!(0)]].concat();
-            values.push(json!({"items": longer, "more": more}));
-            let other = more.as_i64().map_or(json!(0), |_| Value::Null);
-            values.push(json!({"items": items, "more": other}));
-            if let Some(t) = more.as_i64() {
-                values.push(json!({"items": items, "more": t + 1}));
-            }
-        }
-    }
-    all.extend(values.into_iter().map(|value| Expect {
+    let values = expect.value.iter().flat_map(changed);
+    all.extend(values.map(|value| Expect {
         value: Some(value),
         ..expect.clone()
     }));
@@ -226,7 +305,8 @@ fn altered(expect: &Expect) -> Vec<Expect> {
 /// both releases of the zone data.
 #[test]
 fn every_changed_expectation_is_reported() {
-    for case in load().cases {
+    let file = load();
+    for case in file.cases.into_iter().chain(file.spans) {
         for expect in altered(&case.expect) {
             let case = Case {
                 expect,
@@ -258,7 +338,8 @@ fn number(value: &Value) -> Value {
 fn readable_instants_equal_the_numbers() {
     // Numbers outside years 1 through 9999 have no readable form.
     let domain = -62_135_596_800..=253_402_300_799;
-    for case in load().cases {
+    let file = load();
+    for case in file.cases.into_iter().chain(file.spans) {
         let mut want = Map::new();
         if let Some(query) = &case.query {
             let query = serde_json::to_value(query).unwrap();
@@ -271,7 +352,7 @@ fn readable_instants_equal_the_numbers() {
         }
         match &case.expect.value {
             Some(Value::Object(page)) => want.extend(page.clone()),
-            Some(value @ Value::Number(_)) => {
+            Some(value @ (Value::Number(_) | Value::Null)) if case.query.is_some() => {
                 want.insert("value".into(), value.clone());
             }
             _ => {}
@@ -354,12 +435,64 @@ fn coverage() {
     assert!(resumed);
 }
 
+/// Each call of `spans` has a case for each status that it can give, and the
+/// older lists have none of them, which a binding would not know.
+#[test]
+fn spans_coverage() {
+    use Status::*;
+    let file = load();
+    let cases = file.cases.iter();
+    let names: BTreeSet<_> = cases
+        .chain(&file.spans)
+        .map(|c| c.name.as_str())
+        .chain(file.batches.iter().map(|c| c.name.as_str()))
+        .collect();
+    let all = file.cases.len() + file.spans.len() + file.batches.len();
+    assert_eq!(names.len(), all, "a name is used twice");
+    for case in &file.cases {
+        assert!(case.open.length.is_none(), "{}", case.name);
+        let new = case.query.as_ref().is_some_and(Query::is_of_spans);
+        assert!(!new, "{}", case.name);
+    }
+    let found = |call: &str, status: Status| {
+        file.spans.iter().any(|c| {
+            let query = c.query.as_ref();
+            let query = query.map(|q| serde_json::to_value(q).unwrap());
+            query.is_some_and(|q| q["call"] == call) && c.expect.status == status.code()
+        })
+    };
+    let faults = [OutOfRange, BudgetExceeded, MissingTime, RepeatedTime];
+    for call in ["overlapping", "resume_overlapping", "end_of"] {
+        for status in [Ok].into_iter().chain(faults) {
+            assert!(found(call, status), "{call} {status:?}");
+        }
+    }
+    for call in ["overlapping", "resume_overlapping"] {
+        for status in [Invalid, InputLimit] {
+            assert!(found(call, status), "{call} {status:?}");
+        }
+    }
+    // What `open` says about a length.
+    for reason in [
+        Reason::DurationSyntax,
+        Reason::NegativeDuration,
+        Reason::ZeroLength,
+        Reason::DateLength,
+        Reason::ExistingLength,
+    ] {
+        let code = Detail::Engine(reason).code();
+        let refused = |c: &Case| c.query.is_none() && c.expect.reason == Some(code);
+        assert!(file.spans.iter().any(refused), "{reason:?}");
+    }
+}
+
 /// A source is a heading that exists, by the anchor that GitHub gives it.
 #[test]
 fn sources_exist() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let file = load();
-    let single = file.cases.into_iter().map(|c| (c.name, c.source, c.why));
+    let single = file.cases.into_iter().chain(file.spans);
+    let single = single.map(|c| (c.name, c.source, c.why));
     let batches = file.batches.into_iter().map(|c| (c.name, c.source, c.why));
     for (name, source, why) in single.chain(batches) {
         assert!(!why.is_empty(), "{name}");

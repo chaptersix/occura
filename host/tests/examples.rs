@@ -33,9 +33,10 @@ fn readme_last_friday_of_the_month() {
         Some("20250131T090000Z"),
         None,
         None,
+        None,
     );
     let text = format!("DTSTART:20250131T090000Z\nRRULE:{rule}");
-    let fragment = open(Format::RruleFragment, &text, None, None, None);
+    let fragment = open(Format::RruleFragment, &text, None, None, None, None);
     for handle in [value.unwrap(), fragment.unwrap()] {
         let (jan, feb) = (jan.unix_seconds(), feb.unix_seconds());
         assert_eq!(handle.next(jan, EFFORT), Ok(feb));
@@ -64,8 +65,22 @@ fn new_york(start: &str, rule: &str, name: Option<NamedPolicy>, policy: Policy, 
     assert_eq!(core_items, want, "{text}");
 
     let (lo, hi) = (range.start.unix_seconds(), range.end.unix_seconds());
-    let fragment = open(Format::RruleFragment, &text, None, Some(NEW_YORK), name);
-    let value = open(Format::RruleValue, rule, Some(start), Some(NEW_YORK), name);
+    let fragment = open(
+        Format::RruleFragment,
+        &text,
+        None,
+        Some(NEW_YORK),
+        name,
+        None,
+    );
+    let value = open(
+        Format::RruleValue,
+        rule,
+        Some(start),
+        Some(NEW_YORK),
+        name,
+        None,
+    );
     for handle in [fragment.unwrap(), value.unwrap()] {
         let page = handle.between(lo, hi, want.len() as u32, EFFORT).unwrap();
         assert_eq!(page.items, want, "{text}");
@@ -156,7 +171,14 @@ fn a_handle_outlives_its_inputs_and_crosses_threads() {
         let text = String::from("FREQ=DAILY");
         let start = String::from("20250101T090000");
         let zone = String::from(NEW_YORK);
-        let handle = open(Format::RruleValue, &text, Some(&start), Some(&zone), None);
+        let handle = open(
+            Format::RruleValue,
+            &text,
+            Some(&start),
+            Some(&zone),
+            None,
+            None,
+        );
         drop((text, start, zone));
         handle
     }

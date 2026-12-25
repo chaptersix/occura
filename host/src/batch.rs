@@ -9,5 +9,5 @@ mod open;
 #[cfg(test)]
 mod tests;
 
-pub use columns::{After, Answers, Due, Earliest, Effort, Groups, Pairs, Rows, NO_ROW};
+pub use columns::{After, Answers, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW};
 pub use open::Batch;

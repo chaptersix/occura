@@ -140,7 +140,7 @@ fn main() {
     let text: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
     let zone: Vec<Option<&str>> = rows.iter().map(|r| r.2).collect();
     let none = vec![None; count];
-    let input = Rows::new(&format, &text, &none, &zone, &none).expect("one length");
+    let input = Rows::new(&format, &text, &none, &zone, &none, &none).expect("one length");
     let next = |from: usize, to: usize| {
         let n = to - from;
         let (mut status, mut reason, mut unix) = (vec![0; n], vec![0; n], vec![0; n]);
