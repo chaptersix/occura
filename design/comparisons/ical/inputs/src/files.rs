@@ -1,6 +1,7 @@
 //! Calendar files for the recorders: the hand-written ones of
-//! `design/corpus/written/`, and two generated sets. Only the `.ics` files are
-//! read, never the expected answers beside them.
+//! `design/corpus/written/`, two generated sets and the vendored ones of
+//! `design/corpus/vendored/`. Only the `.ics` files are read, never the expected
+//! answers beside the first.
 //!
 //! A line of `files-<set>.tsv` has three columns, separated by tabs: the members
 //! of a JSON object that name the input, the window in Unix seconds, and the path
@@ -8,6 +9,7 @@
 //! recorder as they are.
 
 mod generate;
+mod vendored;
 
 use crate::{instant, json, parse, seconds};
 use chrono::{NaiveDateTime, TimeDelta};
@@ -125,4 +127,7 @@ pub fn write(directory: &str) {
         std::fs::write(format!("{directory}/files-{set}.tsv"), rows.concat()).unwrap();
         println!("files {set}: {} inputs", rows.len());
     }
+    let rows = vendored::rows();
+    std::fs::write(format!("{directory}/vendored.tsv"), rows.concat()).unwrap();
+    println!("vendored: {} inputs", rows.len());
 }

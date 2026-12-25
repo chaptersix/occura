@@ -133,10 +133,11 @@ The same tasks give each library whole files: the hand-written `.ics` files of
 are not read. A result file is named
 `ical-files-<library>-<version>-<set>.jsonl`.
 
-Two parts of the scope are missing. `cases.rs` describes 24 of its cases by
-parts, and they have no file, so nothing is recorded for them. The vendored
-corpus was not in the main branch when these lines were recorded. It follows in
-a later change.
+`cases.rs` describes 24 of its cases by parts. They have no file, so nothing is
+recorded for them. The [vendored files](#vendored-files) have their own result
+files.
+The files of `written/zones/` are for the use of a VTIMEZONE and are not
+recorded here: a later package takes them.
 
 | Set | Inputs |
 |---|---|
@@ -201,3 +202,71 @@ without a start or an end instant is kept by its key.
 The iterator of ical.js returns an `ICAL.Period` for an RDATE of a period. The
 recorder hands it to `getOccurrenceDetails` like any other value, which raises a
 `TypeError`, so that row is `failed`.
+
+## Vendored files
+
+The same tasks give each library the 208 files of
+[corpus/vendored](../../corpus/vendored/), as they are, with their own
+VTIMEZONE or without. They have no expected values. A result file is named
+`ical-vendored-<library>-<version>.jsonl`.
+
+### What a line holds
+
+A line may hold nothing of a file but its path, how many components it has of
+each kind, the names of its zones, and dates and times. So it differs from a
+line of the other files:
+
+* `file` is the path below `corpus/vendored/`, and there is no input.
+* `components` counts the BEGIN lines by name. A name that is not one of RFC
+  5545, VAVAILABILITY or AVAILABLE is counted as `other`.
+* `tzids` has every TZID parameter and TZID property, as written.
+* A row has no `uid`. `first` is the place of its first component among the
+  VEVENT, VTODO and VJOURNAL components of the object, from 0.
+* An `error` is the class alone: the name of the variant for ical-rs, the class
+  and that of its cause for ical4j, the name of the error for ical.js. A panic
+  is `panic`. The messages that the recorders write themselves are whole.
+* A value of ical.js that is no time is `other`.
+
+`object`, `status`, `occurrences`, `more`, `window`, `kept_bom` and
+`replaced_bytes` are as above.
+
+### Windows
+
+No seed takes part. The window of a file reaches from 40 days before its first
+DTSTART to 400 days after it, at 03:07:13, so that a yearly rule shows a second
+instance. The first DTSTART is the first one written in a VEVENT, VTODO or
+VJOURNAL, not one of a VTIMEZONE. Without one the first DUE there counts, and
+without either January 1, 2024, also for a file with no such component. A file
+with a rule by the second has 30 seconds on each side of that time. An instance
+or an override outside the window is not recorded, so an empty `occurrences`
+does not say that a series is empty.
+
+### A series that does not end
+
+`ICAL.Event` does not return from the series of
+`icalendar/calendars-invalid_duration.ics`, whose DURATION is
+`P999999999999999999W`. The recorder ends a series of a vendored file after 20
+seconds. That row is `stopped`, and its `occurrences` are empty. The limit is
+the recorder's and not the library's.
+
+### Zones of a file
+
+In a probe with a VTIMEZONE at +03:00, named `America/New_York` or `MyZone`, all
+three libraries used the definition of the file and not their own zone data.
+
+* **ical-rs**: `tzdb::zones` takes each VTIMEZONE of the object, and its own
+  zone for a name that the file does not define. A name that neither has is read
+  as a time without a zone, which the library gives as UTC.
+* **ical4j**: `CalendarBuilder` registers the definitions of the file. A name
+  that neither has raises a `ZoneRulesException`.
+* **ical.js**: a property takes the definition of its calendar. With
+  `timezones-ical-library` the package's zones stand in for the names that the
+  file does not define. With `none` such a time has no zone.
+
+### Counts
+
+| Library | Files read | Refused | Rows answered | Failed | Inexpressible | Stopped |
+|---|---|---|---|---|---|---|
+| ical-rs | 203 | 5 | 160 | 0 | 0 | 0 |
+| ical4j | 159 | 49 | 119 | 7 | 0 | 0 |
+| ical.js, each way of giving zones | 200 | 8 | 132 | 5 | 20 | 1 |
