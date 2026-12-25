@@ -40,6 +40,22 @@ const { status, unix } = batch.next(1_762_056_000n); // Uint32Array, BigInt64Arr
 batch.close();
 ```
 
+A schedule can give every occurrence a length, and then answers which
+[occurrences overlap](host.md#overlapping-occurrences) a window:
+
+```js
+const nights = occura.open("cron-kubernetes", "0 22 * * *", { length: "PT10H" });
+// 2025-01-01T22:00:00Z, which lasts until 08:00 the next day.
+nights.endOf(1_735_768_800n); // 1735804800n
+// From midnight to 06:00 that night is still in progress.
+const page = nights.overlapping(1_735_776_000n, 1_735_797_600n);
+page.key; // BigInt64Array [1735768800n]
+page.start; // BigInt64Array [1735768800n]
+page.end; // BigInt64Array [1735804800n]
+page.more; // null, or { start, key } for resumeOverlapping
+nights.close();
+```
+
 **Instants** are whole Unix seconds as `bigint`, and `BigInt64Array` in
 batches. That is the engine's own unit: nothing is rounded, and a column is
 copied as it is. For a `Date`, use `new Date(Number(instant) * 1000)`.
@@ -52,6 +68,18 @@ each row instead. They throw only if their arguments do not fit together or
 the batch is closed (`closed-handle`).
 `Status` has the number of each status by name.
 
+**Lengths and overlap.** `length` is an option of `open` and a column of
+`openBatch`, the [value of a DURATION](host.md#opening-a-schedule). The rows
+of a batch are those of `text`, whatever this column is called. `endOf`
+returns the end of the occurrence that starts at an instant, or `null` if
+none does. `overlapping` returns a page of columns, `key`, `start` and `end`,
+with `more` as `between` has it, except that the cursor has two values:
+pass `more.start` and `more.key` to `resumeOverlapping`. `batch.spans` is for
+overlap what `batch.due` is for `between`. Its `entries` are the columns
+`row`, `key`, `start` and `end`, and it reserves room for them as `due` does
+for its pairs. A row with `more` goes on with `resumeOverlapping` of its
+schedule, after the start and key of its last entry.
+
 **Limits.** `effort` is 100,000 unless given, as in the Rust crate, and
 `callEffort` has no limit. A number that does not fit its WebAssembly type is
 a `RangeError`, because the runtime would wrap it silently.
@@ -61,7 +89,7 @@ a `RangeError`, because the runtime would wrap it silently.
 `closed-handle`. `batch.row(i)` gives a schedule of its own to close, for
 example to `resume` a page. It stays valid when the batch is closed.
 
-**Batches.** `next`, `earliest`, `least` and `due` take a span of rows and
+**Batches.** `next`, `earliest`, `least`, `due` and `spans` take a span of rows and
 return typed arrays that the caller owns. `openBatch(rows, false)` keeps the
 text and not the plans, as [`Rows`](host.md#batches) does. If `resume` is not
 null, continue with a span from that row. `due` reserves room for `maxItems`
@@ -134,35 +162,40 @@ Unless the status is 0, nothing but the record is written.
 |---|---|
 | `occura_alloc(len) → address` | None. The address is 0 if there is no memory or `len` is 2 GiB or more |
 | `occura_free(address)` | None |
-| `occura_open(format, format_len, text, text_len, start, start_len, zone, zone_len, policy, policy_len, out)` | `value`: a handle. An absent argument has address and length 0 |
+| `occura_open(format, format_len, text, text_len, start, start_len, zone, zone_len, policy, policy_len, length, length_len, out)` | `value`: a handle. An absent argument has address and length 0 |
 | `occura_close(handle)` | None. Closes a schedule or a batch |
 | `occura_next(handle, after, effort, out)` | `value`: the instant |
 | `occura_previous(handle, before, effort, out)` | `value`: the instant. [Cron formats only](host.md#previous-occurrence) |
 | `occura_matches(handle, at, effort, out)` | `value`: 1 or 0 |
 | `occura_between(handle, start, end, max_items, effort, items, room, out)` | `count` instants at `items`, a column of `room` `i64`. `value`: the cursor |
 | `occura_resume(handle, start, end, last, max_items, effort, items, room, out)` | The same |
+| `occura_end_of(handle, start, effort, out)` | `value`: the end. `count`: 0 if no occurrence starts at `start`, else 1 |
+| `occura_overlapping(handle, start, end, max_items, effort, keys, starts, ends, cursor, room, out)` | `count` occurrences in the columns `keys`, `starts` and `ends`, each of `room` `i64`. With `more` 1, `cursor`, two `i64`, has the start and the key to resume after. `value` is 0 |
+| `occura_resume_overlapping(handle, start, end, last_start, last_key, max_items, effort, keys, starts, ends, cursor, room, out)` | The same |
 | `occura_versions(text, room, out)` | `count` bytes of JSON at `text`: `engine`, `tzdb` and `profiles` |
 | `occura_message(text, room, out)` | `count` bytes at `text`: why the last call had no value. The calls of this one, `occura_alloc` and `occura_free` do not count |
 | `occura_batch_open(cells, rows, keep, out)` | `value`: a handle. For bad text, the row |
 | `occura_batch_row(handle, row, out)` | `value`: the handle of a schedule |
 | `occura_batch_next(handle, start, end, after, each, row_effort, call_effort, status, reason, unix, out)` | `value`: the row to continue from |
 | `occura_batch_due(handle, start, end, from, to, max_items, row_effort, call_effort, status, reason, more, pair_row, pair_unix, room, out)` | The same. `count`: pairs written |
+| `occura_batch_spans(handle, start, end, from, to, max_items, row_effort, call_effort, status, reason, more, entry_row, entry_key, entry_start, entry_end, room, out)` | The same. `count`: entries written |
 | `occura_batch_earliest(handle, start, end, after, each, row_effort, call_effort, status, reason, unix, best_row, best_unix, room, len, out)` | The same. `count`: the new `len` |
 | `occura_batch_least(handle, start, end, after, each, row_effort, call_effort, status, reason, unix, group, best_row, best_unix, groups, out)` | `value`: the row to continue from |
 
 Instants and `call_effort` are 64 bits wide, and every other number is `u32`.
 In a batch:
 
-* `cells` has ten `u32` per row: the address and length of format, text,
-  start, zone and policy. Rows can share the bytes, and then the module copies
-  them once. The buffers can be freed
-  after the call. With `keep` 0 the text is kept and not the plans.
+* `cells` has twelve `u32` per row: the address and length of format, text,
+  start, zone, policy and length. Rows can share the bytes, and then the
+  module copies them once. The buffers can be freed after the call. With `keep` 0 the text is kept and not the plans.
 * `start` and `end` are the range of rows. `each` is a column with a cursor
   for each of them, or 0 to use `after` for all.
 * `status`, `reason` and `group` are columns of `u32`, `unix` of `i64` and
   `more` of `u8`, with an entry for each row of the range.
 * `pair_row` and `best_row` are columns of `u32`, `pair_unix` and `best_unix`
   of `i64`, with `room` or `groups` entries. The number for no row is 2³² − 1.
+* `entry_row` is a column of `u32` and `entry_key`, `entry_start` and
+  `entry_end` of `i64`, each with `room` entries.
 
 A module has one thread and one state. Use an instance per thread. If the
 module runs out of memory within a call it traps, and so would a fault in
@@ -216,7 +249,7 @@ func main() {
 	format, formatLen := text("cron-kubernetes")
 	cron, cronLen := text("30 1 * * *")
 	zone, zoneLen := text("America/New_York")
-	status := call("occura_open", format, formatLen, cron, cronLen, 0, 0, zone, zoneLen, 0, 0, out)
+	status := call("occura_open", format, formatLen, cron, cronLen, 0, 0, zone, zoneLen, 0, 0, 0, 0, out)
 	if status != 0 {
 		log.Fatalf("status %d", status)
 	}

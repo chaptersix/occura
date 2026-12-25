@@ -3,8 +3,8 @@ use crate::memory::{Field, Memory};
 use crate::problem::{Own, Problem};
 use core::fmt::Write;
 use occura_host::{
-    After, Answers, Batch, Detail, Due, Earliest, Effort, Format, Groups, Handle, NamedPolicy,
-    Page, Pairs, Rows, Status, Stop, NO_ROW,
+    After, Answers, Batch, Detail, Due, Earliest, Effort, Entries, Format, Groups, Handle,
+    NamedPolicy, Page, Pairs, Rows, Status, Stop, NO_ROW,
 };
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
@@ -112,7 +112,7 @@ pub struct Columns {
     pub status: usize,
     /// `u32`.
     pub reason: usize,
-    /// `i64`, or `u8` for `due`.
+    /// `i64`, or `u8` for `due` and `spans`.
     pub last: usize,
 }
 
@@ -123,6 +123,19 @@ pub struct Found {
     pub row: usize,
     /// `i64`.
     pub unix: usize,
+    /// How many each column holds.
+    pub room: u32,
+}
+
+/// The addresses of the three `i64` columns of occurrences, and their length.
+#[derive(Debug, Clone, Copy)]
+pub struct Occurrences {
+    /// What names each occurrence in its schedule.
+    pub key: usize,
+    /// The starts.
+    pub start: usize,
+    /// The ends, which are exclusive.
+    pub end: usize,
     /// How many each column holds.
     pub room: u32,
 }
@@ -199,6 +212,7 @@ impl Module {
     }
 
     /// Open one schedule. The value is its handle.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
         format: Text,
@@ -206,6 +220,7 @@ impl Module {
         start: Text,
         zone: Text,
         policy: Text,
+        length: Text,
         out: usize,
     ) -> u32 {
         self.simple(out, |m| {
@@ -215,6 +230,7 @@ impl Module {
                 m.optional(start)?,
                 m.optional(zone)?,
                 m.optional(policy)?,
+                m.optional(length)?,
             )?;
             Ok(m.insert(Object::Schedule(Box::new(handle))))
         })
@@ -324,6 +340,76 @@ impl Module {
         })
     }
 
+    /// The end of the occurrence at an instant. The count is 0 if none
+    /// starts there, and else 1 with the end as the value.
+    pub fn end_of(&mut self, handle: u64, start: i64, effort: u32, out: usize) -> u32 {
+        self.simple(out, |m| {
+            let end = m.schedule(handle)?.end_of(start, effort)?;
+            Ok(Record {
+                value: end.unwrap_or(0),
+                count: end.is_some().into(),
+                ..Record::default()
+            })
+        })
+    }
+
+    fn check_occurrences(&self, to: Occurrences) -> Result<(), Problem> {
+        for column in [to.key, to.start, to.end] {
+            self.memory.check::<i64>(column, to.room as usize)?;
+        }
+        Ok(())
+    }
+
+    /// A page of the occurrences that overlap a window, written to `to`: the
+    /// first one, or the one after `last`, the start and the key of an
+    /// occurrence. With more, those of the cursor go to the two `i64` at
+    /// `cursor`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn overlapping(
+        &mut self,
+        handle: u64,
+        window: Range<i64>,
+        last: Option<(i64, i64)>,
+        max_items: u32,
+        effort: u32,
+        to: Occurrences,
+        cursor: usize,
+        out: usize,
+    ) -> u32 {
+        self.call(out, |m| {
+            let plain = |problem| (problem, Record::default());
+            m.check_occurrences(to).map_err(plain)?;
+            m.memory.check::<i64>(cursor, 2).map_err(plain)?;
+            let Range { start, end } = window;
+            let page = m.schedule(handle).and_then(|h| {
+                Ok(match last {
+                    None => h.overlapping(start, end, max_items, effort),
+                    Some((s, k)) => h.resume_overlapping(start, end, s, k, max_items, effort),
+                }?)
+            });
+            let page = page.map_err(plain)?;
+            let mut record = Record {
+                count: page.items.len() as u32,
+                ..Record::default()
+            };
+            if record.count > to.room {
+                return Err((Problem::Own(Own::BufferTooSmall), record));
+            }
+            for (at, item) in (0..).step_by(8).zip(&page.items) {
+                m.memory.store(to.key + at, &[item.key]).map_err(plain)?;
+                m.memory
+                    .store(to.start + at, &[item.start])
+                    .map_err(plain)?;
+                m.memory.store(to.end + at, &[item.end]).map_err(plain)?;
+            }
+            if let Some((start, key)) = page.more {
+                m.memory.store(cursor, &[start, key]).map_err(plain)?;
+                record.more = 1;
+            }
+            Ok(record)
+        })
+    }
+
     /// Write text. The count is its length even if there is no room for it.
     fn write_text(&mut self, text: &str, address: usize, room: u32, out: usize) -> u32 {
         self.call(out, |m| {
@@ -370,7 +456,7 @@ impl Module {
         self.write_text(&json, address, room, out)
     }
 
-    /// Open `rows` rows. `cells` has five (address, length) pairs per row, in
+    /// Open `rows` rows. `cells` has six (address, length) pairs per row, in
     /// the order of the arguments of `open`. With `keep`, the plans are kept,
     /// else a copy of the text. The value is a handle.
     ///
@@ -395,9 +481,9 @@ impl Module {
         let bad = Problem::Own(Own::BadBuffer);
         let cells = self
             .memory
-            .load::<u32>(cells, rows.checked_mul(10).ok_or(bad)?)?;
+            .load::<u32>(cells, rows.checked_mul(12).ok_or(bad)?)?;
         let mut view = View::default();
-        for (row, cell) in cells.chunks_exact(10).enumerate() {
+        for (row, cell) in cells.chunks_exact(12).enumerate() {
             *at = row;
             let text = |i: usize| (cell[2 * i] as usize, cell[2 * i + 1] as usize);
             view.format.push(self.text(text(0))?);
@@ -405,7 +491,7 @@ impl Module {
             view.start.push(self.optional(text(2))?);
             view.zone.push(self.optional(text(3))?);
             view.policy.push(self.optional(text(4))?);
-            view.length.push(None);
+            view.length.push(self.optional(text(5))?);
         }
         Ok(view)
     }
@@ -586,45 +672,70 @@ impl Module {
         })
     }
 
-    /// `between` of each row. The count is the number of `pairs`.
+    /// `between` of each row, or `overlapping` of each if `spans` has the
+    /// addresses of the columns of starts and ends. The instants, which are
+    /// the keys for `spans`, go to `items`. The count is the number of pairs
+    /// or entries.
     #[allow(clippy::too_many_arguments)]
-    pub fn batch_due(
+    pub fn batch_pages(
         &mut self,
         handle: u64,
         span: Span,
         window: Range<i64>,
         max_items: u32,
         columns: Columns,
-        pairs: Found,
+        items: Found,
+        spans: Option<(usize, usize)>,
         out: usize,
     ) -> u32 {
         self.simple(out, |m| {
             let n = m.rows_in(handle, span)?;
             m.check_columns::<u8>(columns, n)?;
-            m.check_found(pairs)?;
-            // The rows cannot have more pairs than this, and the host API
+            m.check_found(items)?;
+            if let Some((starts, ends)) = spans {
+                m.memory.check::<i64>(starts, items.room as usize)?;
+                m.memory.check::<i64>(ends, items.room as usize)?;
+            }
+            // The rows cannot have more items than this, and the host API
             // asks for room for one row even if there is none.
             let most = max_items.saturating_mul(n.max(1) as u32);
-            let room = pairs.room.min(most) as usize;
+            let room = items.room.min(most) as usize;
             let (mut status, mut reason, mut more) = (vec![0; n], vec![0; n], vec![false; n]);
             let (mut row, mut unix) = (vec![0; room], vec![0; room]);
+            let each = if spans.is_some() { room } else { 0 };
+            let (mut start, mut end) = (vec![0; each], vec![0; each]);
             let mut due = Due {
                 status: &mut status,
                 reason: &mut reason,
                 more: &mut more,
             };
-            let mut found = Pairs {
-                row: &mut row,
-                unix: &mut unix,
-            };
             let (used, resume) = with_batch!(m, handle, batch => {
-                batch.due(span.range(), window, max_items, span.effort(), &mut due, &mut found)?
+                let (range, effort) = (span.range(), span.effort());
+                if spans.is_some() {
+                    let mut found = Entries {
+                        row: &mut row,
+                        key: &mut unix,
+                        start: &mut start,
+                        end: &mut end,
+                    };
+                    batch.spans(range, window, max_items, effort, &mut due, &mut found)?
+                } else {
+                    let mut found = Pairs {
+                        row: &mut row,
+                        unix: &mut unix,
+                    };
+                    batch.due(range, window, max_items, effort, &mut due, &mut found)?
+                }
             });
             let more: Vec<u8> = more.into_iter().map(u8::from).collect();
             m.memory.store(columns.status, &status)?;
             m.memory.store(columns.reason, &reason)?;
             m.memory.store(columns.last, &more)?;
-            m.store_found(pairs, &row[..used], &unix[..used])?;
+            m.store_found(items, &row[..used], &unix[..used])?;
+            if let Some((starts, ends)) = spans {
+                m.memory.store(starts, &start[..used])?;
+                m.memory.store(ends, &end[..used])?;
+            }
             Ok(Record::resume(used, resume))
         })
     }
@@ -655,10 +766,11 @@ fn open_names(
     start: Option<&str>,
     zone: Option<&str>,
     policy: Option<&str>,
+    length: Option<&str>,
 ) -> Result<Handle, Stop> {
     let format = Format::from_name(format)?;
     let policy = policy.map(NamedPolicy::from_name).transpose()?;
-    occura_host::open(format, text, start, zone, policy, None)
+    occura_host::open(format, text, start, zone, policy, length)
 }
 
 /// Borrowed columns.
@@ -669,7 +781,6 @@ struct View<'a> {
     start: Vec<Option<&'a str>>,
     zone: Vec<Option<&'a str>>,
     policy: Vec<Option<&'a str>>,
-    /// The module takes no lengths yet, so every row has none.
     length: Vec<Option<&'a str>>,
 }
 
@@ -689,7 +800,7 @@ impl View<'_> {
 
 /// Owned rows, with the arguments of `open` in their order.
 #[derive(Debug)]
-struct OwnedRows(Vec<[Option<Rc<str>>; 5]>);
+struct OwnedRows(Vec<[Option<Rc<str>>; 6]>);
 
 impl OwnedRows {
     fn copy(view: &View<'_>) -> Self {
@@ -710,6 +821,7 @@ impl OwnedRows {
                     own(view.start[i]),
                     own(view.zone[i]),
                     own(view.policy[i]),
+                    own(view.length[i]),
                 ]
             })
             .collect(),
@@ -718,26 +830,27 @@ impl OwnedRows {
 
     fn view(&self) -> View<'_> {
         let mut view = View::default();
-        for [format, text, start, zone, policy] in &self.0 {
+        for [format, text, start, zone, policy, length] in &self.0 {
             // `copy` always gives the first two.
             view.format.push(format.as_deref().unwrap_or_default());
             view.text.push(text.as_deref().unwrap_or_default());
             view.start.push(start.as_deref());
             view.zone.push(zone.as_deref());
             view.policy.push(policy.as_deref());
-            view.length.push(None);
+            view.length.push(length.as_deref());
         }
         view
     }
 
     fn open(&self, row: usize) -> Result<Handle, Problem> {
-        let [format, text, start, zone, policy] = self.0.get(row).ok_or(SHAPE)?;
+        let [format, text, start, zone, policy, length] = self.0.get(row).ok_or(SHAPE)?;
         Ok(open_names(
             format.as_deref().unwrap_or_default(),
             text.as_deref().unwrap_or_default(),
             start.as_deref(),
             zone.as_deref(),
             policy.as_deref(),
+            length.as_deref(),
         )?)
     }
 }
