@@ -75,7 +75,14 @@ impl TableFunctionCallbacks for Between {
         let effort = required(&arguments, 7)?;
         let schedule = Format::from_name(&format).and_then(|format| {
             let policy = policy.as_deref().map(NamedPolicy::from_name).transpose()?;
-            open(format, &text, dtstart.as_deref(), zone.as_deref(), policy)
+            open(
+                format,
+                &text,
+                dtstart.as_deref(),
+                zone.as_deref(),
+                policy,
+                None,
+            )
         });
         Ok(Bound {
             schedule: schedule.map_err(failed)?,

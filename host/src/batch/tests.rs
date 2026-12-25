@@ -64,7 +64,7 @@ fn with_rows<T>(rows: &[(&str, &str, Option<&str>)], f: impl for<'a> FnOnce(Rows
     let text: Vec<_> = rows.iter().map(|r| r.1).collect();
     let zone: Vec<_> = rows.iter().map(|r| r.2).collect();
     let none = vec![None; rows.len()];
-    f(Rows::new(&format, &text, &none, &zone, &none).unwrap())
+    f(Rows::new(&format, &text, &none, &zone, &none, &none).unwrap())
 }
 
 #[test]
@@ -155,6 +155,29 @@ fn rows_too_long_are_not_shared() {
                 assert_eq!(status, [Status::MissingZone.code(); 2]);
             },
         );
+    }
+}
+
+/// A length is part of what makes rows equal. One too long to compare is
+/// opened by itself, and can be valid.
+#[test]
+fn lengths_tell_rows_apart() {
+    let format = ["cron-vixie"; 3];
+    let text = ["0 0 * * *"; 3];
+    let none = [None; 3];
+    let with = |length: &[Option<&str>; 3], want: usize, status: [Status; 3]| {
+        let rows = Rows::new(&format, &text, &none, &none, &none, length).unwrap();
+        assert_eq!(rows.open().entries(), want, "{length:?}");
+        let (_, got, ..) = run_next(&rows, After::All(0), EFFORT);
+        assert_eq!(got, status.map(Status::code), "{length:?}");
+    };
+    let ok = Status::Ok;
+    with(&[Some("P1D"), Some("P2D"), Some("P1D")], 2, [ok; 3]);
+    with(&[None, Some(""), None], 2, [ok, Status::Invalid, ok]);
+    for (bytes, want) in [(255, 1), (256, 3)] {
+        let length = alloc::format!("P{}1D", "0".repeat(bytes - 3));
+        assert_eq!(length.len(), bytes);
+        with(&[Some(length.as_str()); 3], want, [ok; 3]);
     }
 }
 

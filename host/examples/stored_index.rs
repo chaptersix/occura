@@ -36,7 +36,7 @@ fn stamp(format: Format) -> String {
 /// Compute a row from a cursor.
 fn row(schedule: Schedule, cursor: i64) -> Row {
     let Schedule { format, text, zone } = schedule;
-    let handle: Result<Handle, Stop> = open(format, text, None, zone, None);
+    let handle: Result<Handle, Stop> = open(format, text, None, zone, None, None);
     let next = handle.and_then(|h| h.next(cursor, EFFORT));
     Row {
         schedule,
@@ -90,7 +90,7 @@ fn recompute(rows: &[&Row]) -> Vec<Result<i64, Status>> {
     let cursor: Vec<_> = rows.iter().map(|r| r.cursor).collect();
     let none = vec![None; n];
     let (mut status, mut reason, mut unix) = (vec![0; n], vec![0; n], vec![0; n]);
-    let batch = Rows::new(&format, &text, &none, &zone, &none).unwrap();
+    let batch = Rows::new(&format, &text, &none, &zone, &none, &none).unwrap();
     let effort = Effort {
         row: EFFORT,
         call: u64::MAX,

@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+CALSCALE:GREGORIAN
+PRODID:-//Example Inc.//Example Calendar//EN
+VERSION:2.0
+BEGIN:VTODO
+DTSTAMP:20060313T145240Z
+STATUS;REASON={com.example}delivery-success;MODIFIED=20130212T120000Z;GROUP=G1:COMPLETE
+SUMMARY:Test Task #5
+UID:uidrandom
+LINK;LINK-TYPE={com.example}signature-image:http://example.com/
+LINK;LINK-TYPE={com.example}signer-image:http://example.com/
+END:VTODO
+END:VCALENDAR

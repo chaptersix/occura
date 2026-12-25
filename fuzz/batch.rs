@@ -4,7 +4,7 @@
 //! `Rows` opens in up to five chunks. Tests in host/src/batch cover the
 //! greatest chunks. host/tests/batch_seeds.rs runs the seeds.
 use occura_host::{
-    open, After, Answers, Batch, Detail, Due, Earliest, Effort, Format, Groups, Handle,
+    open, After, Answers, Batch, Detail, Due, Earliest, Effort, Entries, Format, Groups, Handle,
     NamedPolicy, Pairs, Rows, Status, Stop, NO_ROW,
 };
 use std::{
@@ -61,6 +61,18 @@ const ZONES: [Option<&str>; 7] = [
     Some("UTC"),
     Some("america/new_york"),
     Some("Mars/Olympus"),
+    Some(""),
+];
+
+const LENGTHS: [Option<&str>; 9] = [
+    None,
+    Some("PT90M"),
+    Some("P1D"),
+    Some("P1DT2H"),
+    Some("P2W"),
+    Some("PT315537897599S"),
+    Some("PT315537897600S"),
+    Some("P0D"),
     Some(""),
 ];
 
@@ -150,6 +162,7 @@ struct Row {
     start: Option<String>,
     zone: Option<String>,
     policy: Option<String>,
+    length: Option<String>,
 }
 
 impl Row {
@@ -177,13 +190,17 @@ impl Row {
                 .collect();
             self.policy = bytes.name(&all);
         }
+        if mask & 32 == 0 {
+            self.length = bytes.name(&LENGTHS);
+        }
         self
     }
     fn open(&self) -> Result<Handle, Stop> {
         let format = Format::from_name(&self.format)?;
         let policy = self.policy.as_deref().map(NamedPolicy::from_name);
         let (start, zone) = (self.start.as_deref(), self.zone.as_deref());
-        open(format, &self.text, start, zone, policy.transpose()?)
+        let length = self.length.as_deref();
+        open(format, &self.text, start, zone, policy.transpose()?, length)
     }
 }
 
@@ -198,7 +215,8 @@ fn codes<T>(result: &Result<T, Stop>) -> (u32, u32) {
 const SKIPPED: (u32, u32) = (Status::NotAttempted as u32, 0);
 
 type Next = ((u32, u32), i64);
-type Page = ((u32, u32), Vec<i64>, bool);
+/// The key, start and end of each item. `due` has a start alone.
+type Page = ((u32, u32), Vec<[i64; 3]>, bool);
 
 /// A call that agreed with the model, and what it reached.
 #[derive(Debug)]
@@ -241,11 +259,24 @@ impl Model<'_> {
             (codes(&one), one.unwrap_or(0))
         })
     }
-    fn page(&self, id: usize, window: &Range<i64>, items: u32, effort: u32) -> Page {
+    /// The page of `between` for `due`, or of `overlapping` for `spans`.
+    fn page(&self, id: usize, q: &Query, items: u32, effort: u32) -> Page {
         let handle = self.handles[id].as_ref().map_err(|s| *s);
-        let one = handle.and_then(|h| h.between(window.start, window.end, items, effort));
+        let Range { start, end } = q.window;
+        if q.kind == Kind::Spans {
+            let one = handle.and_then(|h| h.overlapping(start, end, items, effort));
+            let code = codes(&one);
+            return one.map_or((code, vec![], false), |p| {
+                let items = p.items.iter().map(|o| [o.key, o.start, o.end]);
+                (code, items.collect(), p.more.is_some())
+            });
+        }
+        let one = handle.and_then(|h| h.between(start, end, items, effort));
         let code = codes(&one);
-        one.map_or((code, vec![], false), |p| (code, p.items, p.more.is_some()))
+        one.map_or((code, vec![], false), |p| {
+            let items = p.items.into_iter().map(|t| [0, t, 0]);
+            (code, items.collect(), p.more.is_some())
+        })
     }
 }
 
@@ -267,9 +298,12 @@ struct Lengths {
     /// `After::Each` and `group`.
     each: usize,
     group: usize,
-    /// The columns of the pairs or of `best`.
+    /// The columns of the pairs, the entries or `best`.
     row: usize,
     unix: usize,
+    /// The other two columns of the entries.
+    key: usize,
+    end: usize,
     /// Entries that `Earliest` claims to hold, beyond those it does.
     extra: usize,
 }
@@ -284,10 +318,12 @@ impl Lengths {
             group: n,
             row: room,
             unix: room,
+            key: room,
+            end: room,
             extra: 0,
         }
     }
-    fn read(bytes: &mut Bytes<'_>, n: usize, room: usize) -> Self {
+    fn read(bytes: &mut Bytes<'_>, kind: Kind, n: usize, room: usize) -> Self {
         let mut l = Self::fit(n, room);
         for length in [
             &mut l.status,
@@ -301,6 +337,9 @@ impl Lengths {
         ] {
             *length = bytes.length(*length);
         }
+        if kind == Kind::Spans {
+            (l.key, l.end) = (bytes.length(l.key), bytes.length(l.end));
+        }
         l
     }
 }
@@ -311,6 +350,14 @@ pub enum Kind {
     Due,
     Earliest,
     Least,
+    Spans,
+}
+
+impl Kind {
+    /// Whether the call writes a page for each row.
+    fn pages(self) -> bool {
+        matches!(self, Self::Due | Self::Spans)
+    }
 }
 
 /// The arguments that do not depend on the range of a call.
@@ -326,8 +373,8 @@ struct Query {
     items: u32,
 }
 
-/// The outputs of a call. The last three are the pairs or `best`, which is
-/// an input too.
+/// The outputs of a call. `row` and `time` are the pairs, the rows and starts
+/// of the entries, or `best`, which is an input too.
 #[derive(Debug, Clone, PartialEq)]
 struct Outputs {
     status: Vec<u32>,
@@ -336,6 +383,8 @@ struct Outputs {
     more: Vec<bool>,
     row: Vec<u64>,
     time: Vec<i64>,
+    key: Vec<i64>,
+    end: Vec<i64>,
     len: usize,
 }
 
@@ -353,6 +402,8 @@ impl Outputs {
             more: vec![true; l.value],
             row: vec![row; l.row],
             time: vec![UNSET.into(); l.unix],
+            key: vec![UNSET.into(); l.key],
+            end: vec![UNSET.into(); l.end],
             len: l.extra,
         }
     }
@@ -360,8 +411,12 @@ impl Outputs {
     fn settle(&mut self, kind: Kind, used: usize) {
         match kind {
             Kind::Next => {}
-            Kind::Due | Kind::Earliest => {
-                let used = if kind == Kind::Due { used } else { self.len };
+            Kind::Due | Kind::Earliest | Kind::Spans => {
+                let used = if kind.pages() { used } else { self.len };
+                if kind == Kind::Spans {
+                    self.key[used..].fill(0);
+                    self.end[used..].fill(0);
+                }
                 self.row[used..].fill(0);
                 self.time[used..].fill(0);
             }
@@ -374,7 +429,7 @@ impl Outputs {
     }
 }
 
-/// The pairs that `due` wrote, 0 for the others, and where to continue.
+/// The pairs that `due` or the entries that `spans` wrote, 0 for the others, and where to continue.
 type End = Result<(usize, Option<usize>), Stop>;
 
 /// `n` values of a column that has one for every row, from `start`.
@@ -401,6 +456,20 @@ macro_rules! source {
                 let cursors = q.each.as_ref().map(|all| part(all, r.start, l.each));
                 let after = cursors.as_ref().map_or(After::All(q.after), |c| After::Each(c));
                 let (row, unix) = (&mut o.row[..], &mut o.time[..]);
+                if q.kind == Kind::Spans {
+                    let mut out = Due {
+                        status: &mut o.status,
+                        reason: &mut o.reason,
+                        more: &mut o.more,
+                    };
+                    let mut entries = Entries {
+                        row,
+                        key: &mut o.key,
+                        start: unix,
+                        end: &mut o.end,
+                    };
+                    return self.spans(r, q.window.clone(), q.items, e, &mut out, &mut entries);
+                }
                 if q.kind == Kind::Due {
                     let mut out = Due {
                         status: &mut o.status,
@@ -441,10 +510,11 @@ impl Model<'_> {
             return false;
         }
         let n = r.end - r.start;
-        let cursors = q.kind == Kind::Due || q.each.is_none() || l.each == n;
+        let cursors = q.kind.pages() || q.each.is_none() || l.each == n;
         let rest = match q.kind {
             Kind::Next => true,
             Kind::Due => l.row == l.unix && q.items as usize <= l.row,
+            Kind::Spans => [l.unix, l.key, l.end] == [l.row; 3] && q.items as usize <= l.row,
             Kind::Earliest => l.row == l.unix && len <= l.row,
             Kind::Least => {
                 let group = &q.group[r.clone()];
@@ -473,17 +543,22 @@ impl Model<'_> {
         let mut pages = BTreeMap::new();
         while done < attempts {
             let row = r.start + done;
-            if q.kind == Kind::Due {
+            if q.kind.pages() {
                 let id = self.rows[row];
                 let (code, items, more) = pages
                     .entry(id)
-                    .or_insert_with(|| self.page(id, &q.window, q.items, e.row));
+                    .or_insert_with(|| self.page(id, q, q.items, e.row));
                 let to = used + items.len();
                 if to > l.row {
                     break;
                 }
                 o.row[used..to].fill(row as u64);
-                o.time[used..to].copy_from_slice(items);
+                for (at, &[key, start, end]) in (used..).zip(items.iter()) {
+                    o.time[at] = start;
+                    if q.kind == Kind::Spans {
+                        (o.key[at], o.end[at]) = (key, end);
+                    }
+                }
                 used = to;
                 (o.status[done], o.reason[done]) = *code;
                 o.more[done] = *more;
@@ -500,7 +575,7 @@ impl Model<'_> {
         }
         for i in done..n {
             (o.status[i], o.reason[i]) = SKIPPED;
-            if q.kind == Kind::Due {
+            if q.kind.pages() {
                 o.more[i] = false;
             } else {
                 o.unix[i] = 0;
@@ -606,10 +681,10 @@ fn resume(bytes: &mut Bytes<'_>, model: &mut Model<'_>, rows: &Rows<'_>, batch: 
         call: u64::MAX,
     };
     // Enough for every item, so that one call needs no other.
-    let all = if q.kind == Kind::Due {
+    let all = if q.kind.pages() {
         let mut sizes = BTreeMap::new();
         let mut size = |&id| {
-            let page = || model.page(id, &q.window, q.items, work).1.len();
+            let page = || model.page(id, q, q.items, work).1.len();
             *sizes.entry(id).or_insert_with(page)
         };
         model.rows.iter().map(&mut size).sum()
@@ -618,7 +693,7 @@ fn resume(bytes: &mut Bytes<'_>, model: &mut Model<'_>, rows: &Rows<'_>, batch: 
     };
     let width = match q.kind {
         Kind::Next => 0,
-        Kind::Due => all.max(q.items as usize),
+        Kind::Due | Kind::Spans => all.max(q.items as usize),
         Kind::Earliest => bytes.next() % 8,
         Kind::Least => q.group.iter().max().map_or(0, |&g| g as usize + 1),
     };
@@ -635,8 +710,9 @@ fn resume(bytes: &mut Bytes<'_>, model: &mut Model<'_>, rows: &Rows<'_>, batch: 
     ];
     cuts.sort_unstable();
     let mut parts: Vec<_> = cuts.windows(2).map(|w| w[0]..w[1]).collect();
-    // `due` appends in the order of the rows. A reduction needs no order.
-    if q.kind != Kind::Due && bytes.next() % 2 == 1 {
+    // `due` and `spans` append in the order of the rows. A reduction needs
+    // no order.
+    if !q.kind.pages() && bytes.next() % 2 == 1 {
         parts.reverse();
     }
     let mut total = Outputs::new(q.kind, &fit);
@@ -655,14 +731,14 @@ fn resume(bytes: &mut Bytes<'_>, model: &mut Model<'_>, rows: &Rows<'_>, batch: 
             } else {
                 most
             };
-            let room = if q.kind == Kind::Due && short {
+            let room = if q.kind.pages() && short {
                 q.items as usize + bytes.next() % 16
             } else {
                 width
             };
             let l = Lengths::fit(r.len(), room);
             let mut o = Outputs::new(q.kind, &l);
-            if q.kind != Kind::Due {
+            if !q.kind.pages() {
                 // `best` is passed on.
                 (o.row, o.time) = (total.row.clone(), total.time.clone());
                 o.len = total.len;
@@ -680,9 +756,13 @@ fn resume(bytes: &mut Bytes<'_>, model: &mut Model<'_>, rows: &Rows<'_>, batch: 
             total.reason[to.clone()].copy_from_slice(&o.reason[..done]);
             total.unix[to.clone()].copy_from_slice(&o.unix[..done]);
             total.more[to].copy_from_slice(&o.more[..done]);
-            if q.kind == Kind::Due {
+            if q.kind.pages() {
                 total.row[used..used + wrote].copy_from_slice(&o.row[..wrote]);
                 total.time[used..used + wrote].copy_from_slice(&o.time[..wrote]);
+                if q.kind == Kind::Spans {
+                    total.key[used..used + wrote].copy_from_slice(&o.key[..wrote]);
+                    total.end[used..used + wrote].copy_from_slice(&o.end[..wrote]);
+                }
                 used += wrote;
             } else {
                 (total.row, total.time, total.len) = (o.row, o.time, o.len);
@@ -723,15 +803,18 @@ pub fn run(data: &[u8]) -> Reached {
     let start = column(|r| &r.start);
     let zone = column(|r| &r.zone);
     let policy = column(|r| &r.policy);
+    let length = column(|r| &r.length);
 
     // Columns of any length.
     let l = [(); 5].map(|()| bytes.length(n).min(n));
+    // The lengths are as many as the texts, so this draws no byte.
     let some = Rows::new(
         &format[..l[0]],
         &text[..l[1]],
         &start[..l[2]],
         &zone[..l[3]],
         &policy[..l[4]],
+        &length[..l[1]],
     );
     let fits = l.iter().all(|&length| length == l[0]);
     assert_eq!(some.is_ok(), fits, "{l:?}");
@@ -742,7 +825,8 @@ pub fn run(data: &[u8]) -> Reached {
         );
     }
 
-    let rows = Rows::new(&format, &text, &start, &zone, &policy).expect("the columns fit");
+    let rows = Rows::new(&format, &text, &start, &zone, &policy, &length);
+    let rows = rows.expect("the columns fit");
     let batch = rows.open();
     let mut model = Model {
         handles: pool.iter().map(Row::open).collect(),
@@ -764,7 +848,11 @@ pub fn run(data: &[u8]) -> Reached {
         let choice = bytes.next();
         let times = [(); 4].map(|()| bytes.time());
         let q = Query {
-            kind: [Kind::Next, Kind::Due, Kind::Earliest, Kind::Least][choice % 4],
+            // A `due` call with this bit is one of `spans`.
+            kind: match [Kind::Next, Kind::Due, Kind::Earliest, Kind::Least][choice % 4] {
+                Kind::Due if choice & 16 != 0 => Kind::Spans,
+                kind => kind,
+            },
             each: (choice & 4 != 0).then(|| cursor.iter().map(|&i| times[i]).collect()),
             after: times[0],
             group: group.clone(),
@@ -780,10 +868,11 @@ pub fn run(data: &[u8]) -> Reached {
             let r = range(&mut bytes, n);
             let e = effort(&mut bytes);
             let usual = match q.kind {
-                Kind::Due => (q.items as usize).min(65_538) + bytes.next(),
+                Kind::Due | Kind::Spans => (q.items as usize).min(65_538) + bytes.next(),
                 _ => 5,
             };
-            let l = Lengths::read(&mut bytes, r.end.saturating_sub(r.start).min(n), usual);
+            let n = r.end.saturating_sub(r.start).min(n);
+            let l = Lengths::read(&mut bytes, q.kind, n, usual);
             let mut read = Outputs::new(q.kind, &l);
             let mut kept = read.clone();
             let end = model.check(&rows, &q, r.clone(), e, &l, &mut read);

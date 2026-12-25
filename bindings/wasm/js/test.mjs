@@ -144,6 +144,12 @@ function askBatch(batch, query, best) {
   return { ...answers, value };
 }
 
+test(
+  "spans of host/conformance.json",
+  { skip: "the module has no calls for lengths or overlap yet" },
+  () => {},
+);
+
 test("every batch of host/conformance.json", () => {
   assert(file.batches?.length > 0, "the file has no batches");
   for (const { name, rows, calls } of file.batches) {

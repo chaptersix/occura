@@ -331,7 +331,7 @@ and `Series`, and the fragment parser reads those values.
 
 ```rust
 let fragments = occura_host::split_calendar(text)?; // one fragment per VEVENT
-let handle = occura_host::open(Format::RruleFragment, &fragments[0].text, None, zone, None)?;
+let handle = occura_host::open(Format::RruleFragment, &fragments[0].text, None, zone, None, None)?;
 ```
 
 This is the least code, and [the fragment profile](../docs/rfc5545.md#what-does-the-fragment-parser-accept)
@@ -912,7 +912,7 @@ Acceptance: as D7.
 | R3 | Evaluator, part 1: content lines, parameters, components, limits | R1 confirmed | Semantics | `src/recurrence/ical/` (`mod.rs`, `lines.rs`, `component.rs`), the module line and exports in `src/recurrence/mod.rs`, `Zones` in `zone.rs`, the feature in `Cargo.toml`, `design/ical_outside.rs`, `tests/ical_lines.rs`, lists |
 | R4 | Evaluator, part 2: events to series | R3, R5, O5, F3 | Semantics | `src/recurrence/ical/event.rs`, `tests/ical.rs`, lists |
 | R5 | Hand-written files with expected values | R1 | Semantics, not the author of R2, R3 or R4 | `design/corpus/written/` |
-| R6 | Vendored corpus | R1 | Mechanical | `design/corpus/vendored/`, `design/corpus/NOTICE.md` |
+| R6 | Vendored corpus | R1 | Mechanical | `design/corpus/vendored/`, `design/corpus/NOTICE.md`, `design/corpus/vendored.json`, `design/corpus/vendored.sha256`, `design/vendor.rs`, the task `vendor`, the section of `docs/testing.md`, lists |
 | R7 | Recorders for whole files | R5 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-files-*.jsonl`, lists |
 | R8 | Comparison | R2, R4, R6, R7 | Semantics, not the author of R2, R3 or R4 | `design/ical.rs`, `design/ical_recorded.rs`, the section of `docs/testing.md`, lists |
 | R9 | Fuzz targets and the byte-count tests | R4 | Mechanical | `fuzz/fuzz_targets/ical.rs`, `ical_events.rs`, their seeds, `tests/limits.rs`, the Fuzzing section, lists |

@@ -149,6 +149,10 @@ path = "series_compared.rs"
 name = "ical"
 path = "ical.rs"
 
+[[test]]
+name = "vtimezone"
+path = "vtimezone.rs"
+
 # zone_data compiles engine sources that carry the Kani and Verus conditions,
 # and the condition of the reader, which it leaves off.
 [lints.rust]
@@ -159,3 +163,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)'
 inherits = "release"
 overflow-checks = true
 debug-assertions = true
+
+[[test]]
+name = "vendor"
+path = "vendor.rs"
