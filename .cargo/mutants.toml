@@ -15,9 +15,12 @@ examine_globs = [
 exclude_globs = ["design/**", "fuzz/**", "formal/**"]
 
 # Kani harnesses are not compiled by `cargo test`, so no test can catch these.
+# A test in design/formats.rs compares the names with the harness code.
 exclude_re = [
-  'period\.rs:.*\b(calendar_day_arguments|calendar_grid_seek_month|calendar_grid_seek_year|calendar_month_key|calendar_period_probe|check|civil_day|clock_reads|compare_slot|day_identity|day_passes|field_selection|fixed_period_edges|fixed_seek_safety|grid_daily|grid_hourly|grid_minutely|grid_secondly|grid_weekly|mask_day|missed_position|month_argument|no_positions|observe_month|position_collection_pair|position_membership|positioned_product_iteration|product_annual_rank|product_block|product_field_decode|product_interior_decode|product_presence|product_projection|rank_search|read|record|record_probe|recorded_take|secondly_product|signed_position_domain|singleton_iteration|sort_pair|subday_product|three_slots|unfunded_product|valid_day)\b',
-  'zone\.rs:.*\b(boundary|counted_transition_image|indexed_mapping|record|same_snapshot|success|two_transition_inverse|validated_offsets|zone_constructor)\b',
+  'period\.rs:.*\b(calendar_day_arguments|calendar_grid_seek_month|calendar_grid_seek_year|calendar_month_key|calendar_period_probe|check|civil_day|clock_reads|code|compare_slot|day_identity|day_passes|field_selection|fixed_period_edges|fixed_seek_safety|grid_daily|grid_hourly|grid_minutely|grid_secondly|grid_weekly|mask_day|missed_position|month_argument|narrowed|no_positions|observe_month|position_collection_pair|position_membership|positioned_product_iteration|product_annual_rank|product_block|product_field_decode|product_interior_decode|product_presence|product_projection|rank_search|read|record|record_probe|recorded_take|secondly_built|secondly_built_day|secondly_built_hour|secondly_built_minute|secondly_built_second|secondly_built_shape|signed_position_domain|singleton_iteration|sort_pair|subday_product|three_slots|unfunded_product|valid_day)\b',
+  # Constants outside a function. Only harness code has a negated one here.
+  'period\.rs:[0-9:]+ delete -$',
+  'zone\.rs:.*\b(apart_domain|boundary|bounded|counted_transition_image|indexed_mapping|observed_apart|observed_widen|offset|same_snapshot|spaced|two_days|two_transition_inverse|validated_offsets|widen_domain|widened|zone_constructor)\b',
 ]
 
 all_features = true

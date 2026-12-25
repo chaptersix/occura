@@ -137,6 +137,14 @@ path = "series_table.rs"
 name = "ical_table"
 path = "ical_table.rs"
 
+[[test]]
+name = "series_compared"
+path = "series_compared.rs"
+
+[[test]]
+name = "ical"
+path = "ical.rs"
+
 # zone_data compiles engine sources that carry the Kani and Verus conditions.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)'] }

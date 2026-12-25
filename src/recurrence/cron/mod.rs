@@ -21,12 +21,13 @@ pub use value::DayRule;
 mod tests;
 
 use super::calendar::{DAY, END};
+use super::length::{Ends, Span};
 use super::resolution::Mapping;
 use super::zone::relevant_mapped;
 #[cfg(feature = "iana")]
 use super::zone::Neighborhood;
 use super::{
-    Error, Gap, Instant, Limits, LocalDateTime, Next, Overlap, Page, Policy, Reason, Zone,
+    Error, Gap, Instant, Length, Limits, LocalDateTime, Next, Overlap, Page, Policy, Reason, Zone,
     LITERAL_CLOCK, PRE_TRANSITION,
 };
 use alloc::collections::BTreeSet;
@@ -170,6 +171,7 @@ impl Cron {
             fields: self.fields.clone(),
             zone: None,
             choice: Choice::Fixed(PRE_TRANSITION),
+            length: None,
         })
     }
     /// Evaluate labels in a zone. `None` selects the dialect's default
@@ -203,6 +205,7 @@ impl Cron {
             fields: self.fields.clone(),
             zone: Some(zone),
             choice,
+            length: None,
         })
     }
 }
@@ -231,9 +234,21 @@ pub struct CronPlan {
     fields: Fields,
     zone: Option<Zone>,
     choice: Choice,
+    length: Option<Span>,
 }
 
 impl CronPlan {
+    fn ends(&self) -> Ends<'_> {
+        Ends {
+            zone: self.zone.as_ref(),
+            policy: match self.choice {
+                Choice::Fixed(policy) => policy,
+                // The job decides about a start. It says nothing about ends.
+                Choice::Vixie { .. } => PRE_TRANSITION,
+            },
+            date: false,
+        }
+    }
     fn labels(&self) -> Labels<'_> {
         Labels {
             fields: &self.fields,
@@ -298,6 +313,32 @@ impl CronPlan {
             return Err(Error::Invalid(Reason::Cursor));
         }
         self.between(Instant(last.0 + 1)..window.end, limits)
+    }
+    /// This plan with a length for its occurrences. It changes no start. Read
+    /// the end of an occurrence with [`CronPlan::end_of`].
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` if the plan has a length already or if the length is zero.
+    /// `OutOfRange` for a length of more than 315,537,897,599 seconds, with
+    /// 86,400 for each day.
+    pub fn lasting(mut self, length: Length) -> Result<Self, Error> {
+        self.length = Some(length.attach(self.length, false)?);
+        Ok(self)
+    }
+    /// The end of the occurrence that starts at `start`, or `None` if none
+    /// does. It is exclusive, and equals `start` for an occurrence of length
+    /// zero. That is every occurrence of a plan without a length.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CronPlan::matches`]. `OutOfRange` if the end is after year
+    /// 9999. A local time that the policy rejects never fails as an end: it
+    /// is read as RFC 5545 section 3.3.5 says. The end costs one unit of
+    /// `work` more than the search for the start.
+    pub fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
+        self.ends()
+            .query(self.length, start, work, |work| self.matches(start, work))
     }
 }
 

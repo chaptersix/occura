@@ -19,8 +19,10 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   match on. The displayed text can change. An unknown property name is
   Unsupported, whatever its value.
 * Empty input denotes the empty set. Otherwise require exactly one DTSTART,
-  at most one RRULE and any number of RDATE and EXDATE lists. A standalone
-  DTSTART is a single occurrence. All dates share a time basis.
+  at most one RRULE, at most one of
+  [DTEND and DURATION](rfc5545.md#reading-dtend-and-duration), and any number
+  of RDATE and EXDATE lists. A standalone DTSTART is a single occurrence. All
+  dates share a time basis.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   The TZID can be quoted. The quotes are not part of the name.
@@ -106,12 +108,12 @@ transition of a zone meets its rule for later years.
 
 A compiled plan owns its schedule and zone, so it can be returned from a
 function, cached, moved to another thread or held behind a handle. Plans are
-Send and Sync. The crate does no reference counting of its own: wrap a plan
-in Arc, or whatever the target offers, to share it. Compilation copies the
-schedule and takes the zone. Clone a zone to compile several plans with it.
-That copies the whole table of a `Zone::new` zone, 16 bytes per transition,
-into each plan. Zones from `as_zone()` share the loaded data and clone
-without allocating.
+Send and Sync. Wrap a plan in Arc to share it, also between recurrence sets.
+Compilation copies the schedule and takes the zone. Clone a zone to compile
+several plans with it. The clones share the loaded data or the table of
+`Zone::new` and do not allocate. A target without atomic pointers, such as
+thumbv6m, has no Arc. There each clone of a `Zone::new` zone copies the table,
+16 bytes per transition.
 
 PRE_TRANSITION follows the pre-transition offset. LITERAL_CLOCK skips
 missing times and emits both branches of overlaps. A custom Policy controls
@@ -274,7 +276,8 @@ One unit is one of these steps:
 * read one explicit date from the compiled set,
 * evaluate one period of the rule and resolve the first label in it,
 * resolve one further label in that period,
-* test one step of a rule in elapsed time.
+* test one step of a rule in elapsed time,
+* compute the end of an occurrence.
 
 Evaluating a period covers its BY parts on at most 366 dates. Resolving a
 label covers its lookup in the zone. A period that turns out to be empty still
@@ -312,7 +315,24 @@ before the lower bound when computing consumed occurrences.
 A page needs one more distinct hit than it returns to determine Page.more.
 If a DST error affects that lookahead, the page fails even when next can
 already return the first hit. Once the lookahead is known, a candidate whose
-earliest projection is at or beyond that cutoff cannot change the page.
+earliest projection is at or beyond that cutoff cannot change the page. For
+`matches` at t on a plan the cutoff is t if t is a start of that plan: a rejected
+label whose first projection is t does not fail it. A
+rejected label whose first projection is before the cutoff and whose last projection
+is at or after the lower bound still fails the query. That holds for a search that
+is not empty: a query from a lower bound at or after the end of its window searches nothing and fails on
+nothing. A set asks each member again from the instant after each start it finds,
+with the cutoff of that member query, so a set fails only where one of those member
+queries fails. A counted rule fails every
+query whose cutoff is after the first projection of a rejected label that its count
+reaches.
+
+`matches` at t on a set fails only with the fault of a member that fails at t. It
+fails if an included member fails and no included member has a start at t. It fails
+if an included member has a start at t, an excluded member fails and no excluded
+member has a start at t. An excluded member does not fail it when no included member
+has a start at t. Otherwise, where one member fails and another of the same kind has
+a start at t, whether it fails is unspecified.
 
 ### Civil range errors at a transition
 
@@ -329,7 +349,8 @@ without a query cutoff.
 
 ## Occurrences that overlap a window
 
-**Specified, not implemented.** The engine answers queries about starts only.
+**Specified, not implemented**, except that `end_of` gives the end of one
+occurrence from its start. All other queries are about starts.
 This section is the profile for a query that
 [issue 55](https://github.com/chaptersix/occura/issues/55) will add. Lengths and
 ends are defined in
@@ -387,7 +408,7 @@ An item whose end is outside the supported years fails the page with
 `OutOfRange`. The lookahead that sets `Page.more` needs no reportable end and
 does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
 item, the lookahead excepted, whose end is outside the supported years. The page
-fails with the DST error if the rule below gives one up to and including that
+fails with the DST error if the rule below gives one before that
 start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
 earliest first projection is reported. So the first fault in the search is the
 same for every page that reaches it.
@@ -440,10 +461,10 @@ and tests exclusions by start. Each member query is one unit.
 
 The set stops at its lookahead, at the first item whose end is outside the
 supported years, or at b. Each included member is searched as a plan, from its own
-lower bound or just after the cursor, whichever is later, through its own first
+lower bound or just after the cursor, whichever is later, up to its own first
 occurrence at or after that point that meets the window, excluded or not, or
-through b. An excluded member fails when `matches` fails at a start that the merge
-tests. If several members fail, the fault that is reported is unspecified, and a
+up to b. An excluded member fails when `matches` fails at a start that the merge
+tests, unless another excluded member has that start, where it is unspecified. If several members fail, the fault that is reported is unspecified, and a
 comparison accepts any of them. Example: a daily event at 02:30 in New York from
 March 8, 2024, with the start on March 9 excluded and an error policy. A page of
 one item from March 8 fails with `MissingTime`, because the lookahead is March 11,
@@ -451,7 +472,7 @@ beyond the missing March 10.
 
 Under an error policy a missing or repeated start label fails the query exactly
 when it would fail a `between` query for starts, with no item limit, over the
-instants from where step 1 begins up to and including the last start that step 2
+instants from where step 1 begins up to but not including the last start that step 2
 tests, the lookahead counted, or up to b if the search gets there. The [relevance
 rule](#when-a-dst-error-affects-a-query) is unchanged. V is fixed above so that
 this does not depend on the implementation. A computed end never raises one.
@@ -668,12 +689,14 @@ Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
 that is returned, or the end of the domain. For a series that is a member of a set, T
 is the point where the set stops. For `matches` at t the window is t to t + 1 second,
-or to the end of the domain at the last supported second. A rejected label counts as
+or to the end of the domain at the last supported second. If t is the start of an item, T is
+t: a rejected label of that item's source whose first projection is t does not fail
+`matches` at t. A rejected label counts as
 no start when T is determined. The query fails when `between` on the master, without
 an item limit, fails over one of these intervals:
 
-* before the first range, from the bound above through s,
-* for a range, from the bound above through s − D(g) + W.
+* before the first range, from the bound above up to but not including s,
+* for a range, from the bound above up to but not including s − D(g) + W.
 
 The interval of a range begins after its key and ends before the key of the next range,
 cancelled or not, if these are tighter. The interval before the first range ends before
@@ -684,7 +707,7 @@ keys. (Choice) Take New York under gap Error, with
 `FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50`. A range moves March 9 00:10 → 00:15, a shift of
 300 seconds, and a cancelled range has the key `20240310T060000Z`. `next` after March 10
 05:54Z is March 10 05:55Z, from the instance 05:50Z. The alternative does not stop at
-the next key. The interval would run through 06:50Z and meet the missing 02:10, whose
+the next key. The interval would run up to 06:50Z and meet the missing 02:10, whose
 first projection is 06:10Z, and the query would fail with `MissingTime` for a label that
 the cancelled range covers.
 
@@ -702,7 +725,11 @@ occurrence of a set member does. A series without overrides fails exactly when i
 plan does.
 
 For a counted rule each interval that is not empty begins at DTSTART, as for a
-plan. An empty interval fails on nothing. If more than one interval fails, the fault
+plan. An interval is empty only if it is empty before it is cut at s, and such an
+interval fails on nothing. An interval that is cut at s is not empty, also when it
+begins at s: it fails for a rejected label whose first projection is before s and
+whose last projection is at or after its beginning, and for a counted rule it begins
+at DTSTART. If more than one interval fails, the fault
 that is reported is unspecified, and a comparison accepts any of them. A DST error
 comes before the `OutOfRange` of an end.
 
@@ -721,7 +748,7 @@ the search of no other source. (Choice, from [the rule for the members of a
 set](#search-and-work)) A query can therefore fail although its answer is such an item.
 In the example, `next` after March 8 07:30Z fails with `MissingTime`: the answer would be
 March 9 19:00Z, but the first instance under the range at or after it is that of March
-11, and the interval through March 11 07:30Z holds the missing label of March 10.
+11, and the interval up to March 11 07:30Z holds the missing label of March 10.
 `matches` at March 9 19:00Z is true, and the overlap window from 19:00Z to 19:01Z on
 March 9 returns the item, because the searches of the range end at March 9 08:30:01Z and
 08:31:00Z. Under gap Skip the same `next` is March 9 19:00Z. The alternative ends every
@@ -737,7 +764,7 @@ New York from March 8, 2024, gap Error, with the range March 9 → 14:00–14:30
 set with `DTSTART:20240309T200000Z`. A page of one item from March 9 18:00Z to March
 12 00:00Z fails with `MissingTime`. The set stops at its lookahead, 20:00Z. The next
 item of the series after that is March 11 18:00Z, so the interval of the range runs
-through March 11 07:30Z and meets the missing 02:30 of March 10. The alternative ends
+up to March 11 07:30Z and meets the missing 02:30 of March 10. The alternative ends
 the search of the member where the set stops. It returns the item of March 9 19:00Z
 with `more`.
 

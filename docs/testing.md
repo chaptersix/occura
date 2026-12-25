@@ -148,11 +148,16 @@ compares ISO week numbers over a full Gregorian cycle.
 
 ### Event ends and overlap
 
-The engine does not have [event ends](rfc5545.md#event-ends-and-durations) or
-[the overlap query](engine.md#occurrences-that-overlap-a-window) yet. Their
-independent model came first.
-[duration_reference.rs](../design/duration_reference.rs) was written from those
-two sections alone. It reads a fragment, computes each end and answers a window
+The engine has [event ends](rfc5545.md#event-ends-and-durations) for single
+occurrences. It does not have
+[the overlap query](engine.md#occurrences-that-overlap-a-window) or the ends of a
+set yet. The independent model of all three came first.
+[duration_reference.rs](../design/duration_reference.rs) was written from the
+documents alone: those two sections, and for DATE clock selectors, the empty
+schedule and rejected labels [Supported input](engine.md#supported-input),
+[When a DST error affects a query](engine.md#when-a-dst-error-affects-a-query), the
+[fragment parser](rfc5545.md#what-does-the-fragment-parser-accept) and the
+[RECUR reader audit](rfc5545.md#recur-reader-audit). It reads a fragment, computes each end and answers a window
 query in two ways: by a filter over every occurrence since DTSTART, and by the
 search that the profile describes. Offsets come from
 [the TZif decoder](#zone-data).
@@ -179,14 +184,59 @@ answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
-To compare the evaluator, run each `Case` and `READING` row through Occura, then
-the output of `generated` and `neighbours` as text, and compare with
-`Source::query` and `Source::end_of`. `Plan::from_starts` takes the starts of the
-cron and Temporal models. Where the profile leaves the outcome open the model
-answers `Answer::Open`. Skip those and count them. Two are left, both about a set
-with a member that an error policy fails: asking it for the end of one start, and
-excluding it from another set. For `Answer::FailsWithOneOf` accept any of the
-faults. `Search` holds what the bound on work needs.
+#### The evaluator against the cases and the model
+
+[duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
+It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
+
+* Every hand-derived case. 161 of 255 are compared whole, with every start and its
+  end, one end, or the fault. For 29 pages the ends of the items are compared, but
+  not which items the page has. The other 65 are counted with the reason: 42 need
+  the overlap query, 22 the ends of a set, and one has a start in year 1, where an
+  interval has none.
+* All 61 rows of the reading table, and the four fragments kept for the other
+  implementations.
+* 4,000 generated events under all 25 policies near the changes of 12 zones, with
+  and without an attached length. The starts nearest to the change are asked about,
+  the seconds beside them, the ends of the spans of a gap or an overlap, and a few
+  other instants.
+* 4,000 starts of a plan in which every second is a start, so also in the second
+  pass of a repeated hour. An interval has starts from 1970 through 2100 only. The
+  others are counted.
+* 4,000 fragments of valid and faulty lines in any order, for the fault that is
+  reported.
+
+Every count is asserted for the fixed seed. A change of a generator changes them:
+look at what moved before you update one. Reasons of `Invalid` are not compared,
+because the model has only one.
+
+No difference is known. The comparison found three, all settled by the documents
+against the model of ends, and each has a regression:
+
+* A start that is also the first projection of a rejected label
+  ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
+  `a_label_that_projects_first_to_a_start`. `the_same_label_in_queries_for_starts`
+  pins what the queries that `end_of` rests on do there.
+* BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
+* The empty string is the empty schedule: `the_empty_string_has_no_ends`.
+
+A failure prints the shrunk input and both answers. It also saves a seed in
+`design/duration_evaluator.proptest-regressions`, which the next run replays
+first. All generated tests replay every saved seed, so the counts are off until
+the file is deleted. Keep the counterexample as a named test instead of the seed.
+To repeat a run with another seed or more cases, which skips the counts:
+
+```sh
+PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
+```
+
+When the engine has the overlap query, compare the window cases, the set cases and
+the output of `neighbours` with `Source::query` and `Source::end_of`. Where the
+profile leaves the outcome open the model answers `Answer::Open`. Skip those and
+count them. Two are left, both about a set with a member that an error policy fails:
+asking it for the end of one start, and excluding it from another set. For
+`Answer::FailsWithOneOf` accept any of the faults. `Search` holds what the bound on
+work needs.
 
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
@@ -207,9 +257,26 @@ after it, with the inputs and results of the profile's examples. Its properties
 generate zoned series with ranges near offset changes. The two ways agree, pages
 join to one larger page, and `next` walks the starts of `between`.
 
+[series_cases.rs](../design/series_cases.rs) is a table of cases that another author
+derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
+[series_compared.rs](../design/series_compared.rs), by a third author, runs each case
+through the model and compares the whole outcome: every item, `more`, and whether the
+building or the query fails, with which fault. It pins the counts: 292 cases, of which
+288 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
+`Invalid`, so four of the 288 are compared without that reason. If a case differs, the
+profile decides which side is wrong. Report it, and do not change a count.
+
+The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
+first. No case has one. The comparison counts such a case as not comparable, so adding one
+fails the pinned list until a reader is in front of the model.
+
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test series
+cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
 ```
+
+`mise run fresh-properties` also runs the properties of `series` [from a new
+seed](#fresh-seeds).
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
@@ -501,10 +568,12 @@ keep it.
 
 cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
 harness, so every mutant inside one survives. The `exclude_re` list in the
-settings names the harness functions of `period.rs` and `zone.rs`. Add a new
-harness there. A few mutants still get through: constants outside a function
-and deleted struct fields. A miss inside `cfg(kani)` code, or in code that
-all features compile out, needs no test.
+settings names every function in `period.rs` and `zone.rs` that only Kani
+compiles, and a design test fails if a name is missing or belongs to shipped
+code. The list does not reach a deleted struct field: a harness that has one
+carries `#[cfg_attr(test, mutants::skip)]`. A negated constant outside a
+function of `period.rs` is excluded as well, since only harnesses have one. A
+miss in code that all features compile out needs no test.
 
 A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
 `-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two
@@ -763,6 +832,55 @@ mise run record-temporal
 
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
+
+## Calendar files
+
+[ical_reference.rs](../design/ical_reference.rs) is an independent model of
+[the reader of calendar files](icalendar.md). It was written from that document and
+the sections of [docs/rfc5545.md](rfc5545.md) that it names, before the reader. It
+goes from octets to rows, and from a row to its master, overrides and lengths or to
+the error with its class, reason and line. It is simple rather than fast: it finds
+every fault of a stream and takes the first, and it applies the overrides to an
+enumerated master. Zones, the resolution of labels and the grammar of DURATION come
+from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
+`enumeration.rs`.
+
+[ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
+exists yet. The tests are of these kinds:
+
+* Every example of the document, one test for each. Another test compares the inputs
+  and the outcomes with the tables of the document, so a changed table fails.
+* Vectors for the rules without an example and for pairs of faults, derived by hand
+  from the two documents.
+* Second ways to compute: parameters cut character by character for every text of up
+  to six characters of a small alphabet, nesting by recursion for every sequence of
+  up to six lines of a small set, folds at every octet of a file, and plans that
+  `duration_reference.rs` reads from their text.
+* A comparison with [the model of a series](../design/series_reference.rs), by another
+  author, around the March change in New York: up to two overrides in each time basis,
+  with and without a master, under four policies. That model has no periods and no UTC
+  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
+* A file with one octet replaced, at every place. Only the absence of a panic and
+  the order of the rows are checked.
+
+Where the document gives only the class of an error, the model has no reason for it,
+and a comparison compares the class alone. The model does not cover the definitions in
+a VTIMEZONE, which the document skips, the queries of a series, or the work of the
+reader.
+
+`Series::items(through)` lists every override, and the master from DTSTART to that
+second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
+cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
+at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
+its first projection is at `through` or before. A query has a lower bound too, and an
+uncounted rule does not fail it for a label whose last projection is before that bound.
+This list has none, so a comparison of such faults needs a window that begins at DTSTART
+or earlier. The cutoff of each source of a series and of each member of a set is not
+modelled.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test ical
+```
 
 ## Zone data
 
