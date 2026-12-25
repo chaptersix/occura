@@ -1,7 +1,8 @@
 //! The form of the calendar files in `corpus/written` and of their table.
 //!
 //! This test reads no calendar and needs neither the model nor Occura. It checks
-//! that every rule of `docs/icalendar.md` and every Choice has a case, that the
+//! that every rule of `docs/icalendar.md`, every fault of a rule in
+//! `docs/rfc5545.md` and every Choice has a case, that the
 //! files are the octets that were written, and that rows, lines and instants
 //! are well formed. An answer can pass and be wrong.
 // What the caller gives is in the table for its readers. The form needs the window.
@@ -15,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const PROFILE: &str = include_str!("../docs/icalendar.md");
+/// The profile of the fragment, and its one section that is covered here.
+const FRAGMENT: &str = include_str!("../docs/rfc5545.md");
+const FAULTS_OF_A_RULE: &str = "The faults of a rule";
 const OCTETS: &str = include_str!("corpus/written/octets.txt");
 
 /// Sections that state no rule of their own. "Choices" is read by number.
@@ -28,15 +32,11 @@ const WITHOUT_RULES: [&str; 6] = [
 ];
 
 /// Words of each rule without a case, and why it has none.
-const WITHOUT_CASE: [(&str, &str); 12] = [
+const WITHOUT_CASE: [(&str, &str); 11] = [
     ("*Read* means that the value is used", "defines words"),
     ("E is VEVENT, T is VTODO", "defines words"),
     ("**Writing a file, scheduling messages", "no input is read"),
     ("**A file, a socket or a URL.**", "about the interface"),
-    (
-        "A caller can read the content lines of a component",
-        "the text does not say whether BEGIN, END and skipped components are included",
-    ),
     (
         "A content line has a **name**",
         "leads to the list after it",
@@ -83,6 +83,14 @@ struct Unit {
 }
 
 fn units() -> Vec<Unit> {
+    let mut units = units_of(PROFILE);
+    units.retain(|unit| !WITHOUT_RULES.contains(&unit.section));
+    let rules = units_of(FRAGMENT).into_iter();
+    units.extend(rules.filter(|unit| unit.section == FAULTS_OF_A_RULE));
+    units
+}
+
+fn units_of(profile: &'static str) -> Vec<Unit> {
     let mut units = Vec::new();
     let mut section = "";
     let mut open = String::new();
@@ -90,13 +98,13 @@ fn units() -> Vec<Unit> {
     let mut formula = false;
     let mut close = |section, text: &mut String| {
         let words: Vec<_> = text.split_whitespace().collect();
-        if !words.is_empty() && !WITHOUT_RULES.contains(&section) {
+        if !words.is_empty() {
             let text = words.join(" ");
             units.push(Unit { section, text });
         }
         text.clear();
     };
-    for line in PROFILE.lines() {
+    for line in profile.lines() {
         let number = line
             .trim_start()
             .trim_start_matches(|c: char| c.is_ascii_digit());
@@ -113,14 +121,20 @@ fn units() -> Vec<Unit> {
             close(section, &mut open);
             section = line.trim_matches(['#', ' ']);
             table = None;
-        } else if line.starts_with('|') {
+        } else if line.trim_start().starts_with('|') {
+            // A table can stand in a list item.
+            let line = line.trim_start();
             close(section, &mut open);
             let Some(head) = table else {
                 table = Some(line);
                 continue;
             };
             // A table of inputs holds examples.
-            if !line.starts_with("|---") && !head.starts_with("| Input") {
+            if !line.starts_with("|---")
+                && !["| Input", "| RRULE"]
+                    .iter()
+                    .any(|name| head.starts_with(name))
+            {
                 open = line.into();
                 close(section, &mut open);
             }
@@ -232,7 +246,10 @@ fn named(fault: Fault) -> Result<(), String> {
         // An error of the resolver, or of the policy of the caller.
         Fault::OutOfRange | Fault::MissingTime => return Ok(()),
     };
-    ensure(PROFILE.contains(&text), &format!("no error {text}"))
+    let known = PROFILE.contains(&text)
+        || FRAGMENT.contains(&text)
+        || FRAGMENT.contains(&text.replace('(', "(Reason::"));
+    ensure(known, &format!("no error {text}"))
 }
 
 fn place((fault, line, at): Place, lines: &BTreeMap<usize, Vec<u8>>) -> Result<(), String> {
@@ -394,7 +411,7 @@ fn every_rule_has_a_case() {
 #[test]
 fn every_choice_has_a_case() {
     let numbers = choices();
-    assert_eq!(numbers, (1..=42).collect());
+    assert_eq!(numbers, (1..=43).collect());
     for number in numbers {
         let mut found = cases().filter(|case| case.choices.contains(&number));
         // The profile says that a limit of 65,536 dates could never be reached.
@@ -403,6 +420,67 @@ fn every_choice_has_a_case() {
             differs,
             "no case tells Choice {number} from its alternative"
         );
+    }
+}
+
+/// The lines of [`READ`] are lines of the file of a case that gives rows. That
+/// none is left out is not checked.
+fn reads((name, begin, given): &Read) -> Result<(), String> {
+    let case = cases().find(|case| case.name == *name).ok_or("no case")?;
+    ensure(!matches!(case.expect, Expect::Stream(_)), "no rows")?;
+    let lines = lines(&octets(case)?);
+    let kinds = [Kind::Event, Kind::Todo, Kind::Journal];
+    let first = lines.get(begin).ok_or("no line")?;
+    let begins = kinds.iter().any(|kind| is(first, component(*kind)));
+    ensure(begins, "no component that is read")?;
+    let Some(given) = given else {
+        let mut after = lines.range(begin..).map(|line| line.1);
+        let bad = after.any(|line| std::str::from_utf8(line).is_err());
+        return ensure(bad, "every line is UTF-8");
+    };
+    let [(from, _), .., (_, last)] = given else {
+        return Err("fewer than two lines".into());
+    };
+    ensure(from == begin, "the first line")?;
+    let end = String::from_utf8_lossy(first).replacen("BEGIN", "END", 1);
+    ensure(is(last.as_bytes(), &end), "the last line")?;
+    let ordered = given.windows(2).all(|pair| pair[0].0 < pair[1].0);
+    ensure(ordered, "lines out of order")?;
+    let found =
+        |(at, text): &&(usize, &str)| lines.get(at).is_none_or(|line| line != text.as_bytes());
+    match given.iter().find(found) {
+        Some((at, _)) => Err(format!("line {at} is another")),
+        None => Ok(()),
+    }
+}
+
+#[test]
+fn lines_that_a_caller_reads_are_in_the_files() {
+    for read in READ {
+        assert_eq!(reads(read), Ok(()), "{} {}", read.0, read.1);
+    }
+    let (name, begin, Some(given)) = READ[0] else {
+        panic!("the first gives lines");
+    };
+    let bad: [(&str, Read); 8] = [
+        ("no case", ("no-such-case", begin, None)),
+        ("no rows", ("end-of-an-event-without-a-colon", begin, None)),
+        ("no component that is read", (name, begin + 1, None)),
+        ("every line is UTF-8", (name, begin, None)),
+        ("the first line", (name, begin, Some(&given[1..]))),
+        ("the last line", (name, begin, Some(&given[..5]))),
+        ("fewer than two lines", (name, begin, Some(&given[..1]))),
+        (
+            "line 6 is another",
+            (
+                name,
+                begin,
+                Some(&[(4, "BEGIN:VEVENT"), (6, "@example.com"), (17, "end:vevent")]),
+            ),
+        ),
+    ];
+    for (reason, read) in &bad {
+        assert_eq!(reads(read), Err(reason.to_string()));
     }
 }
 
@@ -563,9 +641,9 @@ fn the_check_finds_faults() {
             },
         ),
         (
-            "no Choice 43",
+            "no Choice 44",
             Case {
-                choices: &[43],
+                choices: &[44],
                 otherwise: "Other.",
                 ..good
             },

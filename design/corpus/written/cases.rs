@@ -13,6 +13,8 @@
 //!
 //! Offsets used: Asia/Tokyo and Asia/Seoul +09:00. Europe/Paris +01:00, and
 //! +02:00 from 2025-03-30 01:00Z, so 02:00 to 03:00 is missing on that day.
+//! Africa/Cairo +02:00, and +03:00 from 2025-04-24 22:00Z, so 00:00 to 01:00 is
+//! missing on April 25.
 //! January 14, 2025 is a Tuesday.
 //!
 //! Most files are one of these with a change:
@@ -138,7 +140,8 @@ pub struct Case {
     /// The rows of the table "Choices" that the case tests.
     pub choices: &'static [u8],
     /// Words from each rule that the case tests. They are in one table row, list
-    /// item or paragraph of `docs/icalendar.md`.
+    /// item or paragraph of `docs/icalendar.md`, or of "The faults of a rule" in
+    /// `docs/rfc5545.md`.
     pub rules: &'static [&'static str],
     pub expect: Expect,
     /// The derivation.
@@ -165,6 +168,11 @@ pub const IANA: Setting = Setting {
 };
 const IN_TOKYO: Setting = Setting {
     projection: Some("Asia/Tokyo"),
+    ..IANA
+};
+const CAIRO_GAP_ERROR: Setting = Setting {
+    projection: Some("Africa/Cairo"),
+    gap: Gap::Error,
     ..IANA
 };
 const GAP_SKIP: Setting = Setting {
@@ -297,8 +305,65 @@ macro_rules! cases {
     };
 }
 
+/// What a caller reads of one component: the case, the BEGIN line, and each
+/// content line with its number. `None` if the component gives no lines.
+pub type Read = (
+    &'static str,
+    usize,
+    Option<&'static [(usize, &'static str)]>,
+);
+
+pub static READ: &[Read] = &[
+    // Line 6 is a fold, line 11 is empty and line 16 is a fold inside a character.
+    (
+        "lines-that-a-caller-reads",
+        4,
+        Some(&[
+            (4, "BEGIN:VEVENT"),
+            (5, "UID:w1@example.com"),
+            (7, "DTSTAMP:20250102T090000Z"),
+            (8, "DTSTART:20250114T083000Z"),
+            (9, "DURATION:PT45M"),
+            (10, "X-NOTE;X-A=\"1;2\":one\\, two^n"),
+            (12, "begin:valarm"),
+            (13, "Room 4"),
+            (14, "END:VALARM"),
+            (15, "SUMMARY:Caf\u{e9}"),
+            (17, "end:vevent"),
+        ]),
+    ),
+    // The master beside the override that gives none.
+    (
+        "component-that-gives-no-lines",
+        4,
+        Some(&[
+            (4, "BEGIN:VEVENT"),
+            (5, "UID:w1@example.com"),
+            (6, "DTSTAMP:20250102T090000Z"),
+            (7, "DTSTART;TZID=Asia/Tokyo:20250114T173000"),
+            (8, "DTEND;TZID=Asia/Tokyo:20250114T181500"),
+            (9, "RRULE:FREQ=WEEKLY;COUNT=3"),
+            (10, "END:VEVENT"),
+        ]),
+    ),
+    ("component-that-gives-no-lines", 11, None),
+    // A malformed line is a fault of the row and is given all the same.
+    (
+        "malformed-line-before-the-missing-uid",
+        4,
+        Some(&[
+            (4, "BEGIN:VEVENT"),
+            (5, "DTSTAMP:20250102T090000Z"),
+            (6, "DTSTART:20250114T083000Z"),
+            (7, "DURATION:PT45M"),
+            (8, "Room 4"),
+            (9, "END:VEVENT"),
+        ]),
+    ),
+];
+
 pub static ALL: &[&[Case]] = &[
-    LINES, PARAMETERS, COMPONENTS, OBJECTS, GROUPS, VALUES, ZONES, ORDER, LIMITS,
+    LINES, PARAMETERS, COMPONENTS, OBJECTS, GROUPS, VALUES, ZONES, ORDER, RULES, LIMITS,
 ];
 
 const LINES: &[Case] = cases! {
@@ -457,6 +522,34 @@ const LINES: &[Case] = cases! {
     "prose-in-an-object", IANA, [23], ["| Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL |", "| A fault of one line directly in an object |", "A fault in one of these, a malformed line directly in the object"]
         => Stream((LINE, 4, "Team calendar")),
         "Line 4 is malformed and belongs to the object, so the stream fails with the sound object after it.", "The row of the first object fails. The second object gives its event.";
+
+    // The lines that a caller reads. `READ` has them.
+    "lines-that-a-caller-reads", IANA, [], ["A caller can read all content lines of a component that is read"]
+        => Rows(&[event(4, W1, ONE)]),
+        "Lines 6 and 16 are folds and line 11 is empty. The fold on line 16 splits C3 A9, which is whole once unfolded. The malformed line 13 is in an alarm.", "";
+    "component-that-gives-no-lines", IANA, [43], ["A caller can read all content lines of a component that is read", "a line that is not UTF-8 in a component skipped inside it"]
+        => Rows(&[event(4, W1, fails(LINE, 18, "COMMENT:"))]),
+        "FF is no UTF-8. It is in the alarm of the override, so the override gives no lines, and the master gives 4 to 10.", "The override gives the lines 11 to 17, 19 and 20. The row has the same fault.";
+
+    // BEGIN and END without `;` or `:`.
+    "begin-alone-in-an-event", IANA, [], ["Any other line is malformed", "| Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL |"]
+        => Rows(&[event(4, W1, fails(LINE, 9, "BEGIN"))]),
+        "Line 9 has a name and no `;` or `:`. It is malformed and opens nothing, so the lines after it nest.", "";
+    "end-alone-in-an-event", IANA, [], ["Any other line is malformed", "| Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL |"]
+        => Rows(&[event(4, W1, fails(LINE, 9, "end"))]),
+        "It closes nothing. Line 10 closes the event.", "";
+    "begin-without-a-colon-in-an-object", IANA, [], ["Any other line is malformed", "| A fault of one line directly in an object |"]
+        => Stream((LINE, 4, "BEGIN VTODO")),
+        "A blank follows the name. The malformed line is directly in the object, so the stream fails.", "";
+    "end-of-an-event-without-a-colon", IANA, [], ["Any other line is malformed", "`BEGIN:X` opens the component X"]
+        => Stream((STRUCTURE, 10, "END:VCALENDAR")),
+        "Line 9 closes nothing. That is a fault of the row, but line 10 then meets an open VEVENT, and the stream gives no rows.", "";
+    "begin-with-a-semicolon-alone", IANA, [], ["the character after the name is `;` or `:`", "its value must be a name of one or more letters"]
+        => Stream((STRUCTURE, 9, "BEGIN;VALARM")),
+        "`;` follows the name, so the line is well formed and structure. It has no value.", "";
+    "end-of-an-alarm-that-is-not-utf-8", IANA, [], ["A line that is not UTF-8 is never structure", "`BEGIN:X` opens the component X"]
+        => Stream((STRUCTURE, 11, "END:VEVENT")),
+        "Line 10 closes nothing, so line 11 meets an open VALARM.", "";
 };
 
 const PARAMETERS: &[Case] = cases! {
@@ -669,7 +762,7 @@ const COMPONENTS: &[Case] = cases! {
     "end-with-a-blank", IANA, [], ["its value must be a name of one or more letters", "Nothing is trimmed anywhere"]
         => Stream((STRUCTURE, 9, "END:VEVENT ")),
         "A blank is no letter, digit or `-`, and nothing is trimmed.", "";
-    "bad-name-in-a-skipped-component", IANA, [], ["| In a skipped component, at any depth |", "Inside it the encoding, the nesting, its depth"]
+    "bad-name-in-a-skipped-component", IANA, [], ["| In a skipped component, at any depth |", "Inside it these are checked and nothing else"]
         => Stream((STRUCTURE, 10, "BEGIN:X ROOM")),
         "BEGIN with `:` is structure in an alarm too, and `X ROOM` is no name. The stream fails, although the alarm is in an event.", "";
     "crossed-components", IANA, [], ["`BEGIN:X` opens the component X", "| [A fault in the nesting]"]
@@ -708,6 +801,12 @@ const COMPONENTS: &[Case] = cases! {
     "second-object-not-closed", IANA, [17], ["A fault here fails the stream", "The first one ends the reading, and the stream gives no rows"]
         => Stream((STRUCTURE, 11, "BEGIN:VCALENDAR")),
         "The first object is sound, and the stream gives no rows all the same.", "Both events are complete and are kept.";
+    "event-in-an-event-of-a-skipped-component", IANA, [], ["VFREEBUSY and VTIMEZONE do not open directly", "Inside it these are checked and nothing else"]
+        => Rows(&[event(12, W1, ONE)]),
+        "The VAVAILABILITY is skipped, and the components in it are not read. They can hold one another. They take the lines 4 to 11.", "";
+    "end-with-a-parameter-in-an-alarm", IANA, [], ["its value must be a name of one or more letters", "Inside it these are checked and nothing else"]
+        => Stream((STRUCTURE, 10, "END;X-A=1:VALARM")),
+        "The form of an END line is checked in a skipped component too.", "";
 };
 
 const OBJECTS: &[Case] = cases! {
@@ -837,7 +936,7 @@ const GROUPS: &[Case] = cases! {
     "start-that-the-rule-does-not-select", IANA, [], ["| Handle `Unsynchronized` |"]
         => Rows(&[event(4, W1, fails(Unsynchronized, 4, BEGIN))]),
         "January 14, 2025 is a Tuesday, and the rule selects Wednesdays.", "";
-    "fragment-faults-in-the-order-of-lines", IANA, [], ["The faults of a master are those of this text", "DTSTART, DTEND, DUE, RDATE, EXDATE name"]
+    "fragment-faults-in-the-order-of-lines", IANA, [], ["The faults of a master are those of this text", "DTSTART, DTEND, DUE, RDATE, EXDATE name", "| Write a DTEND in another zone than DTSTART"]
         => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
         "DTEND in Seoul comes before EXRULE in the file and so in the fragment. Both show in one line, and the first is reported. Seoul and Tokyo have one offset, but they are two bases.", "";
 
@@ -916,6 +1015,29 @@ const GROUPS: &[Case] = cases! {
     "cancelled-undated-master", IANA, [], ["A row with an undated master is built as a series"]
         => Rows(&[event(5, W1, KnownEmpty).method("CANCEL")]),
         "The event has no DTSTART and is undated by METHOD. It is cancelled, so the override does not stand either.", "";
+
+    "second-start", IANA, [], ["it occurs a second time", "The faults of a master are those of this text"]
+        => Rows(&[event(4, W1, fails(Invalid("DuplicateStart"), 4, BEGIN))]),
+        "Line 10 repeats line 7 in the same basis. It is a fault of the fragment and names the BEGIN line.", "";
+    "floating-until-on-the-last-start", IN_TOKYO, [], ["| RRULE | yes | yes | yes |"]
+        => Rows(&[event(4, W1, WEEKS)]),
+        "UNTIL is floating like the start and is the reading of January 28. The bound is part of the rule.", "";
+    "floating-until-before-the-last-start", IN_TOKYO, [], ["| RRULE | yes | yes | yes |"]
+        => Rows(&[event(4, W1, Items(&[FIRST, SECOND]))]),
+        "UNTIL is one second before the reading of January 28.", "";
+    "until-on-the-last-date", IN_TOKYO, [], ["| RRULE | yes | yes | yes |"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250113T150000Z", "20250113T150000Z", "20250114T150000Z"),
+            ("20250114T150000Z", "20250114T150000Z", "20250115T150000Z"),
+            ("20250115T150000Z", "20250115T150000Z", "20250116T150000Z"),
+        ]))]),
+        "January 14, 15 and 16. The date of UNTIL is part of the rule. Midnight in Tokyo is 15:00Z of the day before.", "";
+    "period-that-starts-in-a-leap-second", IANA, [], ["| Decide on an RDATE with periods |"]
+        => Rows(&[event(4, W1, fails(LEAP, 4, BEGIN))]),
+        "The second of the start is 60, and the duration is zero. The start is read first.", "";
+    "period-without-an-end", IANA, [], ["| Decide on an RDATE with periods |"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "Without a `/` the value is no period. That comes before its second of 60.", "";
 };
 
 const VALUES: &[Case] = cases! {
@@ -1017,6 +1139,9 @@ const VALUES: &[Case] = cases! {
     "every-instance-cancelled", IANA, [], ["An override is cancelled if its STATUS is"]
         => Rows(&[event(4, W1, Items(&[]))]),
         "The one instance is cancelled. The master is neither cancelled nor empty, so a query for starts answers `Exhausted` and not `KnownEmpty`.", "";
+    "stamp-in-an-unknown-zone", IANA, [], ["A TZID on DTSTAMP is not handed on"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "The TZID is skipped, so no zone is asked for and it does not meet the Z.", "";
 };
 
 const ZONES: &[Case] = cases! {
@@ -1100,6 +1225,12 @@ const ZONES: &[Case] = cases! {
     "date-key-and-a-key-in-an-unknown-zone", IN_TOKYO, [], ["The zone is asked for when the basis of that value is checked"]
         => Rows(&[event(4, W1, fails(BASES, 9, BEGIN))]),
         "The first key is a DATE. The second is compared with it before its zone is asked for, and a zoned value is no DATE.", "";
+    "utc-start-and-an-end-in-an-unknown-zone", IANA, [], ["The zone is asked for when the basis of that value is checked", "names it. That DTSTART and DTEND are both in UTC"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "The key and the start are in UTC. The end is zoned and the two of one override must agree. That is part of its basis, which comes before the zone is asked for.", "";
+    "utc-start-and-zoned-end-without-a-master", IANA, [], ["names it. That DTSTART and DTEND are both in UTC"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "The second key names Tokyo, so the series is in that zone. The first override has a start in UTC and an end in Tokyo.", "";
 };
 
 const ORDER: &[Case] = cases! {
@@ -1154,6 +1285,12 @@ const ORDER: &[Case] = cases! {
     "basis-of-the-key-before-a-second-key", IANA, [], ["the value of the key, its basis"]
         => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
         "The first key is in Seoul and the master in Tokyo. The second RECURRENCE-ID on line 15 comes after that.", "";
+    "control-in-a-second-key", IANA, [], ["a second RECURRENCE-ID", "the line is malformed, or has a control character"]
+        => Rows(&[event(4, W1, fails(LINE, 15, "RECURRENCE-ID:"))]),
+        "Line 15 repeats line 14 and has the octet 01. Among the faults of one line the control character comes first.", "";
+    "bad-parameters-in-a-second-key", IANA, [], ["a second RECURRENCE-ID"]
+        => Rows(&[event(4, W1, fails(REPEATED, 15, "RECURRENCE-ID;RANGE:x"))]),
+        "RANGE has no `=` and the value is no date, but neither is read in a second key.", "";
     "two-keys", IANA, [15], ["a second RECURRENCE-ID", "it occurs a second time"]
         => Rows(&[event(4, W1, fails(REPEATED, 15, "RECURRENCE-ID:"))]),
         "Both name one instant. The bad DTSTART on line 16 is a fault of a later step.", "The last one counts. Then the DTSTART on line 16 is `Invalid(DateTimeSyntax)`.";
@@ -1210,6 +1347,12 @@ const ORDER: &[Case] = cases! {
     "override-that-ends-when-it-starts", IANA, [], ["the comparisons and labels that are listed there"]
         => Rows(&[event(4, W1, fails(INVALID, 11, BEGIN))]),
         "The end is not later than the start. A comparison names the BEGIN line.", "";
+    "date-end-on-a-missing-midnight", CAIRO_GAP_ERROR, [], ["the comparisons and labels that are listed there"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250422T220000Z", "20250422T220000Z", "20250424T220000Z"),
+            ("20250429T210000Z", "20250429T210000Z", "20250430T210000Z"),
+        ]))]),
+        "In Cairo midnight of April 25 is missing, and the policy makes a missing label an error. The DATE DTEND of the override is no label. It gives two days from April 23, and that end takes the offset before the gap, +02:00: April 24 22:00Z. April 30 has +03:00 and lasts one day.", "";
     "hours-on-a-date", IN_TOKYO, [], ["the comparisons and labels that are listed there"]
         => Rows(&[event(4, W1, fails(INVALID, 11, BEGIN))]),
         "`PT5H` is a sound value, but the start is the key, a DATE, and takes days or weeks only. That is seen after the lines, so it names the BEGIN line and not line 15.", "";
@@ -1261,6 +1404,163 @@ const CANCELLED: &str = "BEGIN:VEVENT\r\nUID:w1@example.com\r\nRECURRENCE-ID:202
 const OPEN: &str = "BEGIN:VEVENT\r\nUID:w1@example.com\r\n";
 /// Six lines, 114 octets.
 const OTHER_EVENT: &str = "BEGIN:VEVENT\r\nUID:w2@example.com\r\nDTSTAMP:20250102T090000Z\r\nDTSTART:20250205T110000Z\r\nDURATION:PT10M\r\nEND:VEVENT\r\n";
+
+/// Each file is [`ONE`] with an RRULE on line 9, or a DATE with one on line 8.
+const RULES: &[Case] = cases! {
+    "rule-after-all-lines", IANA, [], ["The value of the RRULE is read after all lines"]
+        => Rows(&[event(4, W1, fails(FORM, 4, BEGIN))]),
+        "EXDATE on line 10 has a bad form. The unknown frequency on line 9 is a fault of the rule, which is read after all lines.", "";
+    "rule-before-the-missing-start", IANA, [], ["The value of the RRULE is read after all lines"]
+        => Rows(&[event(4, W1, fails(Invalid("Frequency"), 4, BEGIN))]),
+        "There is no DTSTART. A fault in the value of the rule comes before that.", "";
+    "rule-outside-ascii", IANA, [], ["1. A value over 65,536 bytes"]
+        => Rows(&[event(4, W1, fails(Invalid("NonAsciiRule"), 4, BEGIN))]),
+        "The value has C3 89. That is asked before the parts, one of which is an unknown frequency, and before the blank.", "";
+    "rule-without-a-value", IANA, [], ["| No `=`."]
+        => Rows(&[event(4, W1, fails(Invalid("RulePart"), 4, BEGIN))]),
+        "An empty value is one part without `=`.", "";
+    "rule-that-ends-with-a-semicolon", IANA, [], ["| No `=`."]
+        => Rows(&[event(4, W1, fails(Invalid("RulePart"), 4, BEGIN))]),
+        "After the `;` stands an empty part.", "";
+    "rule-part-without-a-value", IANA, [], ["| Nothing before or after the `=` |"]
+        => Rows(&[event(4, W1, fails(Invalid("EmptyRulePart"), 4, BEGIN))]),
+        "BYHOUR has nothing after its `=`. That comes before the items of its list.", "";
+    "unknown-rule-part-before-a-bad-count", IANA, [], ["2. The parts, from left to right", "| An unknown name |"]
+        => Rows(&[event(4, W1, fails(Unsupported("RulePart"), 4, BEGIN))]),
+        "BYEASTER is unknown. The parts are taken from the left, so the bad COUNT after it is not reached.", "";
+    "bad-count-before-an-unknown-rule-part", IANA, [], ["2. The parts, from left to right", "| COUNT or INTERVAL that is no integer"]
+        => Rows(&[event(4, W1, fails(Invalid("PositiveInteger"), 4, BEGIN))]),
+        "COUNT stands on the left and `x` is no integer. Its value is read before the next part.", "";
+    "unknown-frequency", IANA, [], ["| FREQ with an unknown value |"]
+        => Rows(&[event(4, W1, fails(Invalid("Frequency"), 4, BEGIN))]),
+        "FORTNIGHTLY is no frequency.", "";
+    "count-with-a-sign", IANA, [], ["| COUNT or INTERVAL that is no integer"]
+        => Rows(&[event(4, W1, fails(Invalid("PositiveInteger"), 4, BEGIN))]),
+        "COUNT has digits alone. A sign is outside its grammar.", "";
+    "blank-elsewhere-in-a-bad-rule", IANA, [], ["If this fault is an `Invalid` one", "| COUNT or INTERVAL that is no integer"]
+        => Rows(&[event(4, W1, fails(Invalid("RuleWhitespace"), 4, BEGIN))]),
+        "INTERVAL=0 is the first fault and an `Invalid` one. The blank stands in WKST, a later part, and still changes the error.", "";
+    "blank-after-an-unknown-rule-part", IANA, [], ["If this fault is an `Invalid` one", "| An unknown name |"]
+        => Rows(&[event(4, W1, fails(Unsupported("RulePart"), 4, BEGIN))]),
+        "The first fault is an unknown name, which is `Unsupported`. The blank at the end changes nothing.", "";
+    "empty-item-in-days-of-the-month", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "14 is sound. The empty item is a fault of the range and comes before `x`, a fault of the form.", "";
+    "empty-item-in-hours", IANA, [], ["The items of a list are read from left to right", "| BYHOUR, BYMINUTE, BYSECOND |"]
+        => Rows(&[event(4, W1, fails(Invalid("ClockRange"), 4, BEGIN))]),
+        "An empty item follows the comma.", "";
+    "empty-item-in-positions", IANA, [], ["The items of a list are read from left to right", "| BYYEARDAY, BYSETPOS |"]
+        => Rows(&[event(4, W1, fails(Invalid("OrdinalRange"), 4, BEGIN))]),
+        "An empty item follows the comma.", "";
+    "empty-item-in-weekdays", IANA, [], ["The items of a list are read from left to right", "| The day in BYDAY, also a missing one"]
+        => Rows(&[event(4, W1, fails(Invalid("Weekday"), 4, BEGIN))]),
+        "The empty item between TU and WE has no day.", "";
+    "one-letter-in-weekdays", IANA, [], ["The items of a list are read from left to right", "| The day in BYDAY, also a missing one"]
+        => Rows(&[event(4, W1, fails(Invalid("Weekday"), 4, BEGIN))]),
+        "`W` is too short for a day.", "";
+    "sign-alone-in-days-of-the-month", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "BYMONTHDAY can have a sign, so a sign without a digit is a fault of the range.", "";
+    "sign-alone-in-weeks", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "BYWEEKNO can have a sign too.", "";
+    "sign-alone-in-positions", IANA, [], ["The items of a list are read from left to right", "| BYYEARDAY, BYSETPOS |"]
+        => Rows(&[event(4, W1, fails(Invalid("OrdinalRange"), 4, BEGIN))]),
+        "BYSETPOS can have a sign too.", "";
+    "sign-alone-in-weekdays", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "TU is a day. Its number is a sign without a digit.", "";
+    "sign-alone-in-months", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorSyntax"), 4, BEGIN))]),
+        "BYMONTH has no sign, so `-` is a fault of the form.", "";
+    "weekday-before-its-number", IANA, [], ["The items of a list are read from left to right", "| The day in BYDAY, also a missing one"]
+        => Rows(&[event(4, W1, fails(Invalid("Weekday"), 4, BEGIN))]),
+        "ZZ is no day. 99 is out of range too, but the day is read first.", "";
+    "number-of-a-weekday-out-of-range", IANA, [], ["| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "No year has 54 Tuesdays.", "";
+    "letters-before-a-weekday", IANA, [], ["| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorSyntax"), 4, BEGIN))]),
+        "TU is a day, and `x` is no number.", "";
+    "range-before-syntax-in-a-list", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorRange"), 4, BEGIN))]),
+        "32 is no day of a month. It stands before `x`.", "";
+    "syntax-before-range-in-a-list", IANA, [], ["The items of a list are read from left to right", "| BYMONTH, BYMONTHDAY, BYWEEKNO, or the number in BYDAY |"]
+        => Rows(&[event(4, W1, fails(Invalid("SelectorSyntax"), 4, BEGIN))]),
+        "`x` stands before 32.", "";
+    "range-before-syntax-in-days-of-the-year", IANA, [], ["The items of a list are read from left to right", "| BYYEARDAY, BYSETPOS |"]
+        => Rows(&[event(4, W1, fails(Invalid("OrdinalRange"), 4, BEGIN))]),
+        "No year has 367 days. The item stands before `x`.", "";
+    "syntax-before-range-in-days-of-the-year", IANA, [], ["The items of a list are read from left to right", "| BYYEARDAY, BYSETPOS |"]
+        => Rows(&[event(4, W1, fails(Invalid("OrdinalSyntax"), 4, BEGIN))]),
+        "`x` stands before 367.", "";
+    "leap-second-before-a-bad-second", IANA, [], ["The items of a list are read from left to right", "| BYHOUR, BYMINUTE, BYSECOND |"]
+        => Rows(&[event(4, W1, fails(LEAP, 4, BEGIN))]),
+        "60 stands before `x`, and the start is a time.", "";
+    "bad-second-before-a-leap-second", IANA, [], ["The items of a list are read from left to right", "| BYHOUR, BYMINUTE, BYSECOND |"]
+        => Rows(&[event(4, W1, fails(Invalid("ClockSyntax"), 4, BEGIN))]),
+        "`x` stands before 60.", "";
+    "start-of-the-week-of-two-letters", IANA, [], ["| The day in BYDAY, also a missing one"]
+        => Rows(&[event(4, W1, fails(Invalid("Weekday"), 4, BEGIN))]),
+        "XY has two letters and is no day.", "";
+    "start-of-the-week-of-three-letters", IANA, [], ["| WKST of another length |"]
+        => Rows(&[event(4, W1, fails(Invalid("WeekStart"), 4, BEGIN))]),
+        "MON has three letters.", "";
+    "until-on-no-date", IANA, [], ["| UNTIL | As a date of DTSTART"]
+        => Rows(&[event(4, W1, fails(NO_DATE, 4, BEGIN))]),
+        "There is no February 30.", "";
+    "until-in-a-leap-second", IANA, [], ["| UNTIL | As a date of DTSTART"]
+        => Rows(&[event(4, W1, fails(LEAP, 4, BEGIN))]),
+        "The second is 60.", "";
+    "until-without-its-form-on-a-date", IN_TOKYO, [], ["| UNTIL | As a date of DTSTART"]
+        => Rows(&[event(4, W1, fails(FORM, 4, BEGIN))]),
+        "2025 has neither form. On a DATE start the error is still that of a date-time.", "";
+    "rule-part-twice", IANA, [], ["| A name that occurs a second time |"]
+        => Rows(&[event(4, W1, fails(Invalid("DuplicateRulePart"), 4, BEGIN))]),
+        "`count` is COUNT, in another case.", "";
+    "bad-value-before-its-repetition", IANA, [], ["2. The parts, from left to right", "| A name that occurs a second time |"]
+        => Rows(&[event(4, W1, fails(Invalid("PositiveInteger"), 4, BEGIN))]),
+        "The second COUNT is 0. Its value is read before the repetition is seen.", "";
+    "no-frequency-before-a-combination", IANA, [], ["3. No FREQ"]
+        => Rows(&[event(4, W1, fails(Invalid("MissingFrequency"), 4, BEGIN))]),
+        "COUNT with UNTIL and BYSETPOS alone are refused combinations. The missing FREQ comes before them.", "";
+    "count-and-until-before-a-day-of-the-month", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("CountWithUntil"), 4, BEGIN))]),
+        "BYMONTHDAY with WEEKLY is refused too, and stands between the two bounds. COUNT with UNTIL is the first combination.", "";
+    "day-of-the-month-before-a-numbered-weekday", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("WeeklyMonthDay"), 4, BEGIN))]),
+        "2TU is refused with WEEKLY too and stands first, but BYMONTHDAY with WEEKLY comes before it in the order of the combinations.", "";
+    "numbered-weekday-before-a-week-number", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("OrdinalWeekday"), 4, BEGIN))]),
+        "With DAILY both parts are refused. The numbered day is asked first.", "";
+    "week-number-before-a-day-of-the-year", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("WeekNumberFrequency"), 4, BEGIN))]),
+        "With MONTHLY both parts are refused. BYWEEKNO is asked first.", "";
+    "day-of-the-year-in-a-month", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("YearDayFrequency"), 4, BEGIN))]),
+        "BYYEARDAY is refused with MONTHLY. BYSETPOS has it beside it and is no fault.", "";
+    "position-alone", IANA, [], ["4. A refused combination"]
+        => Rows(&[event(4, W1, fails(Invalid("PositionAlone"), 4, BEGIN))]),
+        "BYSETPOS has no other BY part beside it.", "";
+    "length-before-the-type-of-until", IANA, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(OutOfRange, 4, BEGIN))]),
+        "3,652,059 days are 315,537,897,600 seconds, one more than a length can have. UNTIL is a DATE on a UTC start, which is asked after the length.", "";
+    "until-before-the-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
+        "January 13 is before the DATE January 14. HOURLY is refused on a DATE too, but later.", "";
+    "hourly-on-a-date", IN_TOKYO, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(Unsupported("SubdailyDate"), 4, BEGIN))]),
+        "The start is a DATE. BYSETPOS has only a clock part beside it, which is asked later.", "";
+    "position-beside-a-clock-on-a-date", IN_TOKYO, [], ["5. After the faults of DTSTART"]
+        => Rows(&[event(4, W1, fails(Invalid("PositionWithoutDate"), 4, BEGIN))]),
+        "BYHOUR is ignored on a DATE, and nothing is left beside BYSETPOS.", "";
+    "leap-second-on-a-date", IN_TOKYO, [], ["| BYHOUR, BYMINUTE, BYSECOND |"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250113T150000Z", "20250113T150000Z", "20250114T150000Z"),
+            ("20250114T150000Z", "20250114T150000Z", "20250115T150000Z"),
+        ]))]),
+        "A clock part is read and then ignored on a DATE, 60 included. January 14 and 15 remain.", "";
+};
 
 const LIMITS: &[Case] = cases! {
     // Nesting.
@@ -1314,6 +1614,18 @@ const LIMITS: &[Case] = cases! {
         Described(&[Once(HEAD), Once("BEGIN:VEVENT\r\n\r\n"), Times(4_094, "COMMENT:x\r\n"), Once("DTSTART:20250114T083000Z\r\nDURATION:PT45M\r\nUID:w1@example.com\r\n"), Once(END_EVENT), Once(OTHER_EVENT), Once(END)], 45_315)
         => Rows(&[event(4, "", fails(InputLimit, 4_102, "UID:w1@")), event(4_104, W2, OTHER)]),
         "UID is property 4,097, on line 4,102. Its line has a fault, so the UID is not known. The second event is read.", "The stream fails with `InputLimit` on line 4,102.";
+    "bad-octet-in-the-last-property", IANA, [], ["A line that is not UTF-8 counts like any other", "it is not among the first 4,096 properties"],
+        Described(&[Once(HEAD), Once(EVENT), Times(4_091, "COMMENT:x\r\n"), Once("X-A:"), Ff(1), Once("\r\n"), Once(END_EVENT), Once(END)], 45_199)
+        => Rows(&[event(4, W1, fails(LINE, 4_100, "X-A:"))]),
+        "The event has four properties on lines 5 to 8, then 4,091 COMMENT. X-A is number 4,096, on line 4,100, and is not UTF-8. 62 + 102 + 11 × 4,091 + 7 + 12 + 15 = 45,199.", "";
+    "bad-octet-in-a-property-too-many", IANA, [], ["A line that is not UTF-8 counts like any other", "it is not among the first 4,096 properties"],
+        Described(&[Once(HEAD), Once(EVENT), Times(4_092, "COMMENT:x\r\n"), Once("X-A:"), Ff(1), Once("\r\n"), Once(END_EVENT), Once(END)], 45_210)
+        => Rows(&[event(4, W1, fails(InputLimit, 4_101, "X-A:"))]),
+        "X-A is number 4,097, on line 4,101. The number is asked before the form of the line. 11 octets more than 45,199.", "";
+    "end-alone-in-a-property-too-many", IANA, [], ["it is not among the first 4,096 properties"],
+        Described(&[Once(HEAD), Once(EVENT), Times(4_092, "COMMENT:x\r\n"), Once("END\r\n"), Once(END_EVENT), Once(END)], 45_208)
+        => Rows(&[event(4, W1, fails(InputLimit, 4_101, "END"))]),
+        "`END` without `:` is no structure, so it counts. It is number 4,097. 62 + 102 + 11 × 4,092 + 5 + 12 + 15 = 45,208.", "";
     "lines-of-a-skipped-component-are-not-counted", IANA, [], ["| Properties directly in one component | 4,096 |"],
         Described(&[Once(HEAD), Once(EVENT), Once("BEGIN:VALARM\r\n"), Times(5_000, "X-A:1\r\n"), Once("END:VALARM\r\n"), Once(END_EVENT), Once(END)], 35_217)
         => Rows(&[event(4, W1, ONE)]),
