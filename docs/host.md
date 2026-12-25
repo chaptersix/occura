@@ -45,7 +45,7 @@ a query neither parses nor compiles.
 3. The syntax and sign of the length, and whether it is zero.
 4. Loading the zone.
 5. Compiling the text with the zone and policy.
-6. Attaching the length: a second length, then hours, minutes or seconds for a
+6. With the text compiled, then the length attached: a second length, then hours, minutes or seconds for a
    DATE schedule, then the limit.
 
 Without a length, steps 3 and 6 do nothing.

@@ -200,8 +200,26 @@ fn faults_of_a_length() {
         let got = codes(open(FRAGMENT, utc, None, None, None, Some(too_long)));
         assert_eq!(got, (Status::OutOfRange, Detail::None), "{too_long}");
     }
-    // The text is read first, then the length, then the zone.
     let mars = Some("Mars/Olympus");
+    // The text is read first, then the length, then the zone.
+    let cron = Format::CronVixie;
+    let got = codes(open(cron, "bad", None, mars, None, Some("x")));
+    assert_eq!(got, codes(open(cron, "bad", None, mars, None, None)));
+    // One field is not five.
+    assert_eq!(got, (Status::Invalid, engine(Reason::CronFiveFields)));
+    // A fault of compiling comes before one of attaching the length: New York
+    // skips this start, and the fragment has a length already.
+    let skipped = "DTSTART;TZID=America/New_York:20250309T023000\nDURATION:PT1H";
+    let reject = Some(NamedPolicy::Reject);
+    let got = codes(open(
+        FRAGMENT,
+        skipped,
+        None,
+        NEW_YORK,
+        reject,
+        Some("PT1H"),
+    ));
+    assert_eq!(got, (Status::MissingTime, Detail::None));
     let got = codes(open(
         FRAGMENT,
         "RRULE:FREQ=DAILY",

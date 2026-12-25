@@ -463,8 +463,9 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
-The Python and WebAssembly bindings have no calls for `spans` yet and do not
-run that list (packages D9 and D10 of [the plan](../design/calendar.md)).
+The Python and WebAssembly bindings have no calls for `spans` yet. Each has a
+skipped test that says so (packages D9 and D10 of
+[the plan](../design/calendar.md)).
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:

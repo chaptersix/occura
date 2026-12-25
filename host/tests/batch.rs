@@ -169,6 +169,7 @@ fn row(r: &mut Random) -> Row {
         "DTSTART;TZID=America/New_York:20250307T023000\nRRULE:FREQ=DAILY",
         "DTSTART:20250307T023000Z\nRRULE:FREQ=WEEKLY;COUNT=400",
         "DTSTART;TZID=America/New_York:20250309T023000",
+        "DTSTART;TZID=America/New_York:20251102T013000",
         "DTSTART;VALUE=DATE:20250308\nRRULE:FREQ=DAILY;BYDAY=SU,MO",
         "",
         "RRULE:FREQ=DAILY",
@@ -380,6 +381,7 @@ const CASES: u64 = 400;
 #[test]
 fn a_batch_equals_single_calls() {
     let mut codes = BTreeSet::<u32>::new();
+    let mut of_spans = BTreeSet::<u32>::new();
     for seed in 0..CASES {
         let case = Case::new(seed);
         let n = case.len();
@@ -448,14 +450,19 @@ fn a_batch_equals_single_calls() {
             want.unix = got.unix.clone();
             assert_eq!(got, want, "{seed}");
             assert!(room.first(items.len()).eq(items), "{seed}");
-            codes.extend(&got.status);
+            of_spans.extend(&got.status);
         }
     }
     // The generator reaches every status that a query of these texts can
-    // have. The others are input-limit and repeated-time.
+    // have. The other is input-limit. Known-empty and exhausted are answers
+    // of `next` alone.
     assert_eq!(
         codes.into_iter().collect::<Vec<_>>(),
-        [0, 1, 2, 3, 4, 5, 6, 8, 9, 10]
+        [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11]
+    );
+    assert_eq!(
+        of_spans.into_iter().collect::<Vec<_>>(),
+        [0, 3, 4, 5, 6, 8, 9, 10, 11]
     );
 }
 

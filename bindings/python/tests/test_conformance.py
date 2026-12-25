@@ -107,6 +107,10 @@ class Conformance(unittest.TestCase):
                             self.assertEqual(value, want.get("value"))
                             self.assertEqual(reason, want.get("reason", reason))
 
+    @unittest.skip("`spans`: the package has no calls for lengths or overlap yet")
+    def test_spans(self):
+        """The `spans` list of the file."""
+
     def test_every_case(self):
         file = json.loads(FILE.read_text(encoding="utf-8"))
         self.assertEqual(file["version"], 1)

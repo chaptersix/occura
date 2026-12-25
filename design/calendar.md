@@ -331,7 +331,7 @@ and `Series`, and the fragment parser reads those values.
 
 ```rust
 let fragments = occura_host::split_calendar(text)?; // one fragment per VEVENT
-let handle = occura_host::open(Format::RruleFragment, &fragments[0].text, None, zone, None)?;
+let handle = occura_host::open(Format::RruleFragment, &fragments[0].text, None, zone, None, None)?;
 ```
 
 This is the least code, and [the fragment profile](../docs/rfc5545.md#what-does-the-fragment-parser-accept)

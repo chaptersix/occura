@@ -74,7 +74,8 @@ macro_rules! with_plan {
 /// # Errors
 ///
 /// The text is read first, then the length, then the zone is loaded, then
-/// they are combined. The first problem is reported.
+/// the text is compiled, then the length attached. The first problem is
+/// reported.
 pub fn open(
     format: Format,
     text: &str,
