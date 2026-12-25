@@ -169,8 +169,6 @@ which a query returns `BudgetExceeded`.
   file defines for a name. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. See
   [the profile](docs/icalendar.md).
-- With the feature `ical`, `RRule::readings` gives the clock readings that the
-  parts of a rule select from a start that need not be one of them.
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).
 - `Plan::first_page` and `Plan::next_page` page with a `Cursor` that keeps the

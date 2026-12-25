@@ -1167,8 +1167,10 @@ case differs, report it as above. Two properties are over generated definitions:
   one offset at an instant.
 
 `tests/ical_zones.rs` has the examples of the document and the limits, derived by hand. One test
-there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has the
-tests of `RRule::readings`, also derived by hand, and compares it with schedules in UTC.
+there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has
+the tests of the labels of a rule from any start, also derived by hand, and compares them with
+schedules in UTC. They come from `RRule::readings`, which is no documented API, see
+[ical_outside.rs](../design/ical_outside.rs).
 The cases and the properties of the evaluator take about 11 seconds of the design tests on four
 cores.
 

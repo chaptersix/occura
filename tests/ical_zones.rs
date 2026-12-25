@@ -485,6 +485,24 @@ fn extra_onsets() {
     gives(before, &DEPOT);
 }
 
+/// March 10, 2024 is given by the RDATE alone, a year before the start. It is the
+/// onset at 07:00Z to −04:00, so noon is 17:00Z on March 9 and 16:00Z after that.
+/// Without it −05:00 would hold from November 5, 2023 until March 9, 2025.
+#[test]
+fn an_extra_onset_before_the_start() {
+    let alone = c()
+        .set(7, "DTSTART:20250309T020000")
+        .set(8, "RDATE:20240310T020000");
+    gives(alone, &DEPOT);
+    // March 9, 2025 is the second Sunday, so this rule begins with its start.
+    let ruled = c()
+        .set(7, "DTSTART:20250309T020000")
+        .after(8, ["RDATE:20240310T020000"]);
+    gives(ruled, &DEPOT);
+    let without = c().set(7, "DTSTART:20250309T020000");
+    gives(without, &WINTER);
+}
+
 #[test]
 fn observances_that_overlap() {
     gives(

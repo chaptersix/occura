@@ -1,5 +1,11 @@
-//! The readings of a rule from any start. Its one user is the reader of
-//! calendar files, whose feature it needs. No query uses it.
+//! The readings of a rule from any start, for the reader of calendar files.
+//!
+//! An observance of a VTIMEZONE can have a start that its rule does not generate,
+//! which a schedule refuses. No query uses this file.
+//!
+//! [`RRule::readings`] is public because the reader uses public items only, and
+//! hidden because no budget bounds a step of it. Every other entry point has one.
+//! The reader bounds the periods of a definition before it asks.
 use super::calendar::{date, DAY};
 use super::period::{Grid, Product};
 use super::{LocalDateTime, RRule};
@@ -15,7 +21,8 @@ impl RRule {
     /// is not, it is left out. BYSETPOS counts in whole periods, so also the
     /// readings of the first one that are before `start`.
     ///
-    /// COUNT and UNTIL have no effect. A reading has no zone, so one that a zone
+    /// COUNT and UNTIL have no effect. An HOURLY, MINUTELY or SECONDLY rule steps
+    /// through clock readings, never through elapsed time. A reading has no zone, so one that a zone
     /// skips or repeats is here like any other, once.
     ///
     /// ```
@@ -38,9 +45,11 @@ impl RRule {
     /// # Cost
     ///
     /// Each step examines the periods up to the next reading and keeps the
-    /// days of one period, at most 366. No budget bounds a step: a rule that
+    /// days of one period, at most 366, and the positions that BYSETPOS lists. It
+    /// does not walk through the readings before `start`. No budget bounds a step: a rule that
     /// selects nothing examines every period through `end`, which for a SECONDLY
     /// rule is every second. Choose `end` with that in mind.
+    #[doc(hidden)]
     pub fn readings(
         &self,
         start: LocalDateTime,

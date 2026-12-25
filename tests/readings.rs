@@ -1,6 +1,7 @@
 #![cfg(feature = "ical")]
-//! `RRule::readings`. Expected values are derived by hand from "Readings from any
-//! start" in docs/engine.md and a calendar. March 1, 2024 is a Friday.
+//! `RRule::readings`, a hidden item for the reader of calendar files. Expected
+//! values are derived by hand from its doc comment and a calendar. March 1, 2024 is
+//! a Friday.
 use occura::recurrence::{Error, Instant, Limits, LocalDateTime, RRule, Reason, Schedule};
 
 fn local(text: &str) -> LocalDateTime {

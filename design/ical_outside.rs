@@ -3,7 +3,9 @@
 //! These are the files of `src/recurrence/ical`, against the public API of
 //! `occura`. They reach the crate through `super`, which here holds public items
 //! only. If the reader names a private one, this target does not build, so the
-//! public API stays enough for a reader outside the crate.
+//! public API stays enough for a reader outside the crate, with one exception:
+//! `RRule::readings` is public but hidden from the documents, since no budget
+//! bounds it. It is the one undocumented item that the reader uses.
 extern crate alloc;
 
 #[allow(unused_imports)]
