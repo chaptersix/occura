@@ -73,6 +73,8 @@ run = [
   "cargo fmt --manifest-path bindings/python/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/wasm/Cargo.toml --check",
   "cargo fmt --manifest-path design/comparisons/ends/ical-rs/Cargo.toml --check",
+  "cargo fmt --manifest-path design/comparisons/ical/inputs/Cargo.toml --check",
+  "cargo fmt --manifest-path design/comparisons/ical/ical-rs/Cargo.toml --check",
 ]
 
 [tasks.clippy]
@@ -209,6 +211,7 @@ run = [
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test stored_index",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test durations",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test series",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test vtimezone",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
 ]
@@ -383,6 +386,44 @@ url = "https://codeload.github.com/libical/libical/tar.gz/refs/tags/v4.0.9"
 checksum = "sha256:7f3769bc420694630b81bd0a49a7031efabaca78d6b797afd276ab8f045b1e58"
 format = "tar.gz"
 strip_components = 1
+
+# The recorders of design/comparisons/ical/, one task for each library. Every
+# recorder runs with TZ=UTC. See design/comparisons/ical/README.md.
+[tasks.record-ical-inputs]
+description = "Write the inputs of the iCalendar recorders to design/target/ical"
+run = "cargo run -q --locked --release --manifest-path design/comparisons/ical/inputs/Cargo.toml --target-dir design/target/ical/build/inputs -- design/target/ical/inputs"
+
+[tasks.record-ical-rs]
+description = "Regenerate the recorded ical-rs results for a series"
+env = { TZ = "UTC" }
+run = [
+  { task = "record-ical-inputs" },
+  "cargo build -q --locked --release --manifest-path design/comparisons/ical/ical-rs/Cargo.toml --target-dir design/target/ical/build/ical-rs",
+  "for set in cases generated irregular; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical-rs-0.7.3-$set.jsonl || exit 1; done",
+]
+
+[tasks.record-ical4j]
+description = "Regenerate the recorded ical4j results for a series"
+env = { TZ = "UTC" }
+tools = { java = "temurin-21.0.13+9.0.LTS", maven = "3.10.3" }
+run = [
+  { task = "record-ical-inputs" },
+  "rm -rf design/target/ical/ical4j && mvn -q -B -f design/comparisons/ical/ical4j/pom.xml dependency:copy-dependencies -DoutputDirectory={{ config_root }}/design/target/ical/ical4j",
+  # The five jars that the lines were recorded with, and no other.
+  "cd design/target/ical/ical4j && sha256sum -c --strict --quiet ../../../comparisons/ical/ical4j/jars.sha256 && [ $(ls *.jar | wc -l) = 5 ]",
+  "for set in cases generated irregular; do java -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical4j-4.5.2-$set.jsonl || exit 1; done",
+]
+
+[tasks.record-icaljs]
+description = "Regenerate the recorded ical.js results for a series"
+env = { TZ = "UTC" }
+tools = { node = "24.22.3" }
+run = [
+  { task = "record-ical-inputs" },
+  "mkdir -p design/target/ical/js && cp design/comparisons/ical/icaljs/package.json design/comparisons/ical/icaljs/package-lock.json design/target/ical/js/",
+  "npm ci --prefix design/target/ical/js --ignore-scripts --no-audit --no-fund",
+  "for set in cases generated irregular; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js < design/target/ical/inputs/$set.tsv > design/results/ical-series-icaljs-2.2.1-$set.jsonl || exit 1; done",
+]
 
 [tasks.compare-js]
 description = "Compare zoned RRULEs with rrule-temporal"
