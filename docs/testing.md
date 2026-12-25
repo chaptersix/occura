@@ -1333,16 +1333,16 @@ version. A recorded answer has to be the zone of the profile with a few of these
 second and as the recorder samples it. If no habits give the answer, the test fails. Look for the
 cause in the lines, in the library and in the profile. Do not widen a habit.
 
-These are the counts for the 128 written, 168 generated and 75 vendored definitions that the
+These are the counts for the 128 written, 168 generated and 77 vendored definitions that the
 profile accepts. For ical.js the first column has the zones that differ only by its way of
 asking: it looks an offset up by a clock reading, and gives 0 before the first onset.
 
 | Library | Agrees | Differs by its habits | No answer |
 |---|---|---|---|
-| ical-rs | 231 | 136 | 4 |
-| ical4j | 291 | 41 | 39 |
-| ical.js | 277 | 68 | 26 |
-| libical | 316 | 53 | 2 |
+| ical-rs | 233 | 136 | 4 |
+| ical4j | 293 | 41 | 39 |
+| ical.js | 278 | 69 | 26 |
+| libical | 318 | 53 | 2 |
 
 The tests pin the number for each combination of habits, what each library does with each
 definition that the profile refuses, and one example for each habit with the instant, both offsets

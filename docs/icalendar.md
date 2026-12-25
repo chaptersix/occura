@@ -1552,8 +1552,6 @@ product.
   [the hand-derived cases, the model](testing.md#the-zones-of-the-model-and-the-evaluator) and
   [the recorded offsets of four libraries](testing.md#recorded-zones). Part 2 of package Z4
   of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes.
-* The reading of an object without a [VERSION](#calendar-objects). It is specified, and the reader and
-  the model still refuse the stream with `IcalVersion` (#220).
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The time that a definition takes. The limit on the days bounds the days that are searched and not

@@ -94,7 +94,6 @@ struct Open {
 }
 
 struct Object {
-    line: usize,
     properties: usize,
     version: bool,
     scale: bool,
@@ -262,7 +261,6 @@ impl<'a> Reader<'a> {
         };
         if self.open.is_empty() {
             self.object = Some(Object {
-                line,
                 properties: 0,
                 version: false,
                 scale: false,
@@ -323,9 +321,6 @@ impl<'a> Reader<'a> {
             self.component(draft, rest)
                 .map_err(|(error, line)| (error, Some(line)))?;
         } else if let Some(object) = self.object.take() {
-            if !object.version {
-                return Err((Error::Invalid(Reason::IcalVersion), Some(object.line)));
-            }
             let method = object.method.is_some();
             for row in self.stream.rows.iter_mut().skip(object.rows) {
                 row.fault = row.first_fault(method);

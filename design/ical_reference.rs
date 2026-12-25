@@ -592,8 +592,7 @@ pub fn read_stream(stream: &[u8]) -> Result<Vec<Row>, Error> {
     let lines = unfold(stream);
     let (nodes, fault) = nest(&lines);
     // Every fault with the place where it is found. A fault of the nesting has the
-    // last place that was reached, so no two faults have one place, but for the END
-    // of a calendar, where only VERSION can be missing.
+    // last place that was reached, so no two faults have one place.
     let mut faults: Vec<(usize, Error)> = fault.into_iter().collect();
     let mut rows: BTreeMap<usize, Row> = BTreeMap::new();
     let mut keys: BTreeMap<(usize, Kind, String), usize> = BTreeMap::new();
@@ -605,9 +604,6 @@ pub fn read_stream(stream: &[u8]) -> Result<Vec<Row>, Error> {
                 if let Err(fault) = calendar_line(property) {
                     faults.push((place, property.at(fault)));
                 }
-            }
-            if !direct().iter().any(|p| p.name == "VERSION") {
-                faults.push((node.end, Invalid(Some("IcalVersion")).at(begin)));
             }
             continue;
         };

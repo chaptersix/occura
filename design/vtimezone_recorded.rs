@@ -529,13 +529,18 @@ fn vendored_definitions_of_bundled_names() {
     for file in files("vendored") {
         for (key, ours) in file.zones.iter().flatten() {
             let bundled = ical::iana(key.1.strip_prefix(PREFIX).unwrap_or(&key.1));
-            let (Ours::Zone(zone), Ok(bundled)) = (ours, &bundled) else {
-                assert!(bundled.is_err(), "{}: a fault in {}", file.id, key.1);
-                found
-                    .entry("no such name".into())
-                    .or_default()
-                    .push(&file.id);
-                continue;
+            let (zone, bundled) = match (ours, &bundled) {
+                (Ours::Zone(zone), Ok(bundled)) => (zone, bundled),
+                (Ours::Zone(_), Err(_)) => {
+                    let class = found.entry("no such name".into());
+                    class.or_default().push(&file.id);
+                    continue;
+                }
+                (Ours::Fault((fault, _)), _) => {
+                    let class = found.entry(format!("{} refused, {fault}", key.1));
+                    class.or_default().push(&file.id);
+                    continue;
+                }
             };
             let zone = &zone.0.zone;
             let edges = [zone, bundled].map(|zone| zone.changes().into_iter().map(|c| c.0));
@@ -663,27 +668,28 @@ const GENERATED: &[&str] = &[
 ];
 
 const VENDORED: &[&str] = &[
-    "7 files with a fault of the stream",
+    "4 files with a fault of the stream",
     "ical-rs-0.7.3: 9 DatabaseAround",
     "ical-rs-0.7.3: 3 StartCounts",
     "ical-rs-0.7.3: 21 StartCounts DatabaseAround",
     "ical-rs-0.7.3: 18 UntilAsReading",
-    "ical-rs-0.7.3: 23 agrees",
+    "ical-rs-0.7.3: 25 agrees",
     "ical-rs-0.7.3: 1 file refused",
     "ical4j-4.5.2: 21 StartCounts",
     "ical4j-4.5.2: 2 YearlyFromNow",
-    "ical4j-4.5.2: 46 agrees",
+    "ical4j-4.5.2: 48 agrees",
     "ical4j-4.5.2: 6 file refused",
-    "icaljs-2.2.1: 39 InstantAsReading ZeroBefore",
+    "icaljs-2.2.1: 40 InstantAsReading ZeroBefore",
     "icaljs-2.2.1: 5 InstantAsReading ZeroBefore SecondsLost",
-    "icaljs-2.2.1: 6 InstantAsReading ZeroBefore StartDropped",
+    "icaljs-2.2.1: 7 InstantAsReading ZeroBefore StartDropped",
     "icaljs-2.2.1: 20 InstantAsReading ZeroBefore StartDropped SecondsLost",
     "icaljs-2.2.1: 1 InstantAsReading ZeroBefore StartDropped SecondsLost OffsetsWrapped",
     "icaljs-2.2.1: 1 ZeroBefore",
     "icaljs-2.2.1: 1 agrees",
     "icaljs-2.2.1: 2 file refused",
     "libical-4.0.9: 24 StartCounts",
-    "libical-4.0.9: 51 agrees",
+    "libical-4.0.9: 53 agrees",
+    "Invalid(IcalOffset): ical-rs 1 answers; ical4j 1 file refused; icaljs 1 answers; libical 1 answers",
 ];
 
 /// The one zone of these is in the last week of the year 9999. Three libraries count its
@@ -709,8 +715,6 @@ const AGAINST: &[&str] = &[
     "zones/properties-that-occur-twice.ics D2: Invalid(IcalRepeated)",
     "zones/properties-that-occur-twice.ics D3: Invalid(IcalRepeated)",
     "zones/second-rule-of-an-observance.ics Depot: Unsupported(MultipleRules)",
-    "icalendar/calendars-america_new_york.ics: a fault of the stream",
-    "icalendar/calendars-issue_722_timezone_transition_ambiguity.ics: a fault of the stream",
 ];
 
 const MODERN: &str =
@@ -721,7 +725,7 @@ const OLD: &str =
 
 /// The name, the first and the last day with a change at which the two differ, the number of
 /// files, and why.
-const BUNDLED: [(&str, &str); 12] = [
+const BUNDLED: [(&str, &str); 13] = [
     ("39 the same", ""),
     (
         "America/Los_Angeles from 2000-04-02, last 2006-04-02: 3",
@@ -741,6 +745,10 @@ const BUNDLED: [(&str, &str); 12] = [
         "Its one observance is the winter time.",
     ),
     (
+        "Europe/Prague refused, Invalid(IcalOffset): 1",
+        "Its offset has 57 hours.",
+    ),
+    (
         "GMT from 2000-01-01, last 2025-04-06: 1",
         "The rules are those of London, with summer time.",
     ),
@@ -749,7 +757,7 @@ const BUNDLED: [(&str, &str); 12] = [
     ("US/Pacific from 2000-01-01, last 2025-10-26: 1", OLD),
     ("US/Pacific from 2000-04-02, last 2006-04-02: 3", MODERN),
     (
-        "no such name: 5",
+        "no such name: 7",
         "Names of Windows, of the writer or with another prefix.",
     ),
 ];
