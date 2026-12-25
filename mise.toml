@@ -337,16 +337,32 @@ bin_path = "bin"
 url = "https://github.com/cli/cli/releases/download/v2.89.0/gh_2.89.0_linux_amd64.tar.gz"
 checksum = "sha256:d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba3490d8"
 
+# The three long runs go side by side, and the two longest are each split into
+# two halves with random seeds of their own. The halves share a corpus. The
+# last lines wait for every run, so that one failure does not hide another.
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
   "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/batch",
+  "cargo fuzz build",
+  "cargo fuzz build batch --features host",
   "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024 {{ vars.fuzz_limits }}",
   "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12 {{ vars.fuzz_limits }}",
   "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
-  "cargo fuzz run cursor fuzz/corpus/cursor fuzz/seeds/cursor -- -runs=50000 -max_len=256 {{ vars.fuzz_limits }}",
-  "cargo fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
-  "cargo fuzz run batch fuzz/corpus/batch fuzz/seeds/batch --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }}",
+  '''
+  pids=
+  for half in 1 2; do
+    cargo fuzz run temporal fuzz/corpus/temporal fuzz/seeds/temporal -- -runs=100000 -max_len=256 {{ vars.fuzz_limits }} &
+    pids="$pids $!"
+    cargo fuzz run cursor fuzz/corpus/cursor fuzz/seeds/cursor -- -runs=25000 -max_len=256 {{ vars.fuzz_limits }} &
+    pids="$pids $!"
+  done
+  cargo fuzz run batch fuzz/corpus/batch fuzz/seeds/batch --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }} &
+  pids="$pids $!"
+  failed=0
+  for pid in $pids; do wait "$pid" || failed=1; done
+  exit "$failed"
+  ''',
 ]
 
 [tasks.fuzz.tools]
