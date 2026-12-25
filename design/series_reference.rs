@@ -983,9 +983,13 @@ impl Series {
                 *source == stretch.from && item.start >= cutoff && ask.wants(item)
             });
             if let Some((item, _)) = own {
-                // Through s, or through s - D(g) + W, and never past the key of
-                // the next range.
-                to = to.min(item.start - stretch.shift + self.wide(&stretch) + 1);
+                // Up to but not including s, or s - D(g) + W, and never past the
+                // key of the next range.
+                let end = item.start - stretch.shift + self.wide(&stretch);
+                if end <= from && from < to {
+                    faults.extend(self.fails_before(from));
+                }
+                to = to.min(end);
             }
             faults.extend(self.between_fails(from, to));
         }
@@ -993,6 +997,17 @@ impl Series {
             true => Ok(()),
             false => Err(faults.into_iter().collect()),
         }
+    }
+
+    /// "An interval that is cut at s is not empty, also when it begins at s": the
+    /// fault of a rejected label whose first projection is before `s` and whose last
+    /// one is at or after it, or that a count reaches. Such a label concerns both
+    /// seconds beside `s`. Two labels cannot do so in its place, one that ends at
+    /// s - 1 and one that begins at s: at one change every first projection is
+    /// before every last one.
+    fn fails_before(&self, s: i64) -> Option<Fault> {
+        self.between_fails(s, s + 1)
+            .and(self.between_fails(s - 1, s))
     }
 
     /// The overlap query. `after` is the start and the key of the last item.
@@ -1096,14 +1111,17 @@ impl Series {
     /// Whether an item starts at `t`.
     pub fn matches(&self, t: i64) -> Asked<bool> {
         let window = Window::whole(t, t + 1);
+        let found = self.found(t + 1);
+        // "If t is the start of an item, T is t."
+        let starts = found.iter().any(|(item, _)| item.start == t);
         let ask = Ask {
             window,
             after: After::Nothing,
             lengths: false,
         };
-        let found = self.found(t + 1);
-        self.fails(&ask, t + 1, &found)?;
-        Ok(found.iter().any(|(item, _)| item.start == t))
+        let cutoff = if starts { t } else { t + 1 };
+        self.fails(&ask, cutoff, &found)?;
+        Ok(starts)
     }
 
     /// The first start after `t`.
@@ -1144,16 +1162,21 @@ impl Series {
     pub fn unmatched(&self) -> Result<Vec<i64>, Fault> {
         let mut out = Vec::new();
         for &key in self.overrides.keys() {
-            if let Some(fault) = self.between_fails(key, key + 1) {
-                return Err(fault);
-            }
             let instance = |master: &Compiled| {
                 let instances = master.bare.occurrences(key + 1);
                 instances.contains_key(&key)
             };
-            if !self.master.as_ref().is_some_and(instance) {
-                out.push(key);
+            if self.master.as_ref().is_some_and(instance) {
+                // T is the key, so the interval begins where it is cut.
+                match self.fails_before(key) {
+                    Some(fault) => return Err(fault),
+                    None => continue,
+                }
             }
+            if let Some(fault) = self.between_fails(key, key + 1) {
+                return Err(fault);
+            }
+            out.push(key);
         }
         Ok(out)
     }
