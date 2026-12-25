@@ -113,7 +113,7 @@ class Record {
                 result = answer(Long.parseLong(window[0]), Long.parseLong(window[1]),
                         columns[2].replace("\\n", "\r\n"));
             }
-            out.print("{\"library\":\"ical4j " + version + "\",\"zone_data\":\"bundled\","
+            out.print("{\"library\":\"ical4j " + version + "\",\"zone_data\":\"2026e bundled\","
                     + columns[0] + "," + result + "}\n");
         }
     }

@@ -47,7 +47,7 @@ included.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
-| `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](../design/comparisons/ical/README.md). Not part of `verify` |
+| `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](#recorded-icalendar-series). Not part of `verify` |
 
 [CI](#ci) runs the parts of these tasks side by side.
 
@@ -902,6 +902,22 @@ modelled.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
 ```
+
+## Recorded iCalendar series
+
+[comparisons/ical](../design/comparisons/ical/README.md) gives series with
+overrides to ical-rs, ical4j and ical.js and writes what each returns to
+`design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
+ordinary series from a fixed seed and series aimed at what the plan excludes.
+
+```sh
+mise run record-ical-rs
+mise run record-ical4j
+mise run record-icaljs
+```
+
+The lines hold no expected value, and no check reads them yet. CI compiles and
+runs none of the recorders.
 
 ## Zone data
 

@@ -408,6 +408,8 @@ tools = { java = "temurin-21.0.13+9.0.LTS", maven = "3.10.3" }
 run = [
   { task = "record-ical-inputs" },
   "rm -rf design/target/ical/ical4j && mvn -q -B -f design/comparisons/ical/ical4j/pom.xml dependency:copy-dependencies -DoutputDirectory={{ config_root }}/design/target/ical/ical4j",
+  # The five jars that the lines were recorded with, and no other.
+  "cd design/target/ical/ical4j && sha256sum -c --strict --quiet ../../../comparisons/ical/ical4j/jars.sha256 && [ $(ls *.jar | wc -l) = 5 ]",
   "for set in cases generated irregular; do java -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical4j-4.5.2-$set.jsonl || exit 1; done",
 ]
 

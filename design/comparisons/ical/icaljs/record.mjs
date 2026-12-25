@@ -54,6 +54,8 @@ function answer(from, to, text) {
   } catch (error) {
     return failure("refused", error);
   }
+  // Kept outside the try: an error leaves those found before it in the line.
+  const occurrences = [];
   try {
     const master = events.find((event) => !event.hasProperty("recurrence-id"));
     if (!master) {
@@ -69,7 +71,6 @@ function answer(from, to, text) {
     const keys = exceptions.map((e) => new ICAL.Event(e).recurrenceId.toUnixTime());
     const stop = keys.reduce((a, b) => Math.max(a, b), to) + 40 * DAY;
     const iterator = series.iterator();
-    const occurrences = [];
     let more = false;
     let steps = 0;
     for (let next; (next = iterator.next()); ) {
@@ -94,7 +95,7 @@ function answer(from, to, text) {
     }
     return { status: "answered", occurrences, more };
   } catch (error) {
-    return failure("failed", error);
+    return { ...failure("failed", error), occurrences };
   }
 }
 

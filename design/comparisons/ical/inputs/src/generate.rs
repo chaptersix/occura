@@ -384,7 +384,10 @@ fn exclusion(kind: &str, number: usize, random: &mut Random) -> Input {
             } else {
                 key
             };
-            window = (at - TimeDelta::hours(20), at + TimeDelta::hours(20));
+            // The instant by the June offset, so that no instance of another
+            // day reaches the window or ends on its edge.
+            let at = at - TimeDelta::hours(plan.zone.2);
+            window = (at - TimeDelta::hours(12), at + TimeDelta::hours(12));
             vec![far]
         }
         "no-master" => vec![single(key), single(plan.at(k + 1))],

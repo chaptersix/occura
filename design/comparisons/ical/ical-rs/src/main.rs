@@ -11,8 +11,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The most occurrences that a line holds.
 const MOST: usize = 100;
-/// The last year for which the zones are completed from the database.
-const THROUGH: i32 = 2100;
+/// The last year for which the zones are completed from the database. The
+/// library completes none past 1 January 9999, whatever is asked.
+const THROUGH: i32 = 9999;
 const UID: &str = "series@example.com";
 
 fn text(time: IcalRecurDateTime, date: bool) -> String {

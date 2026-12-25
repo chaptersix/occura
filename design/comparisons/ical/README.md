@@ -13,7 +13,7 @@ libraries are separate and stay as they were.
 | Task | Library | Version and pin | Zone data |
 |---|---|---|---|
 | `mise run record-ical-rs` | [ical-rs](ical-rs/src/main.rs), `IcalRecurTimeline` | 0.7.3, `ical-rs/Cargo.lock` | 2026f, bundled |
-| `mise run record-ical4j` | [ical4j](ical4j/Record.java), `ComponentGroup.calculateRecurrenceSet` | 4.5.2, `ical4j/pom.xml`. Java and Maven on the task | bundled |
+| `mise run record-ical4j` | [ical4j](ical4j/Record.java), `ComponentGroup.calculateRecurrenceSet` | 4.5.2, `ical4j/pom.xml`, the five jars checked against `ical4j/jars.sha256`. Java and Maven on the task | 2026e, bundled |
 | `mise run record-icaljs` | [ical.js](icaljs/record.mjs), `ICAL.Event` | 2.2.1, `icaljs/package-lock.json`. Node on the task | none of its own |
 
 The versions are those the plan names. Each was still the newest release of its
@@ -26,6 +26,12 @@ with a TZID is read as a time without a zone. With `timezones-ical-library
 package's VTIMEZONE for each TZID first.
 
 Each task runs with `TZ=UTC`, and two runs give the same bytes.
+
+The ical-rs recorder asks for zone data up to the year 9999. The library
+completes no zone past 1 January 9999, so in that year the last offset before it
+holds. In `dst-error-before-an-end-out-of-range` and
+`end-out-of-range-behind-the-dst-error`, Berlin has no change to summer time in
+March 9999 for ical-rs, and it has one for the other two libraries.
 
 ## Inputs
 
@@ -43,10 +49,16 @@ override, in the order of the case. Each gets `UID:series@example.com` and, if
 it has none, `DTSTAMP:19700101T000000Z`, which is earlier than any that a case
 writes. A cancelled master gets `STATUS:CANCELLED`.
 
-The window of a line is that of the case's question, if it has one of at most
-400 days. Otherwise it reaches from 40 days before the first date written in the
-input to 40 days after the last one. If those are more than 400 days apart, it
-is 40 days on each side of the first.
+The window of a line of `cases` is that of the case's question, if it has one of
+at most 400 days. Otherwise it reaches from 40 days before the first date written
+in the input to 40 days after the last one. If those are more than 400 days
+apart, it is 40 days on each side of the first.
+
+The window of a generated or irregular series reaches from 10 days before its
+first start to 10 days after the start of its last instance by the rule. For
+`moved-into-window` and `moved-out-of-window` it is 12 hours on each side of the
+new start or of the key, taken as an instant by the zone's offset in June. No
+instance of another day reaches it.
 
 ## A line
 
@@ -59,13 +71,14 @@ two instants.
 |---|---|---|
 | `answered` | The library returned | `occurrences`, at most 100 in the library's order, and `more` if there were others |
 | `refused` | Its parser rejected the input | `error` |
-| `failed` | It raised an error or panicked while expanding | `error` |
+| `failed` | It raised an error or panicked while expanding | `error`. For ical.js also `occurrences`, those found before the error |
 | `inexpressible` | The library was not called | `error` says why |
 
 An occurrence is `[key, start, end]`. A value with `Z` is an instant. One
 without is a date, or a time without a zone, as the library returned it. `null`
 is a value that the library did not give. ical4j gives a key only for an
-occurrence that an override placed.
+occurrence that an override placed. It writes a year above 9999 with a `+`, as
+in `+100000101T000000Z`.
 
 ## What the libraries could not be asked
 
@@ -84,6 +97,13 @@ occurrence that an override placed.
   length and start inside, and one without a start or an end if its key lies
   inside. It follows the iterator to 40 days after the window and the latest
   key. This filter is the recorder's and not the library's.
+* **An unmatched key**, for ical.js. The recorder walks `series.iterator()`,
+  which visits the instances of the master only, and asks
+  `getOccurrenceDetails` for each. An override whose key is none of them is
+  never asked for, so "leaves it out" below follows from this way of walking.
+* **The rest of a series after an error**, for ical.js. One `TypeError` from
+  `getOccurrenceDetails` ends the walk and marks the line `failed`. Its
+  `occurrences` hold what was found before, and no later instance.
 
 ## Observed
 
