@@ -47,6 +47,7 @@ included.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+| `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](../design/comparisons/ical/README.md). Not part of `verify` |
 
 [CI](#ci) runs the parts of these tasks side by side.
 

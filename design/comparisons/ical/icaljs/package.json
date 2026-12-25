@@ -1,0 +1,9 @@
+{
+  "name": "record-icaljs",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ical.js": "2.2.1",
+    "timezones-ical-library": "3.2.0"
+  }
+}
