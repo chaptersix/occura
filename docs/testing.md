@@ -567,9 +567,12 @@ of each start by `end_of`, from well before the bound that the search uses. It
 also checks the order of the argument faults, that pages join, that a budget
 either runs out or gives the full answer, and for a rule the bound on work
 against a query for starts. The model has no
-[`UntilBeforeStart`](rfc5545.md#the-faults-of-a-rule), so that fragment is not
-compared, and `fuzz/seeds/spans/until-before-start` holds one. A set is compared
-with the model only while the window ends within 100 of its starts. The cron
+check for [`UntilBeforeStart`](rfc5545.md#the-faults-of-a-rule), so that
+fragment is not compared, and `fuzz/seeds/spans/until-before-start` holds one.
+A set is compared with the model only while the window ends within 100 of its
+starts. Where the model fails a set for a rejected label, the set may also give
+the page without its error policies, as at a label that projects first to the
+last second of the window, held by `fuzz/seeds/spans/last-second`. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,

@@ -566,8 +566,8 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
                 }
             }
         }
-        // The model has no check for an UNTIL before the start, which "Reading,
-        // building and comparing" adds to the faults of a rule.
+        // The model has no check for an UNTIL before the start, which "The
+        // faults of a rule" in docs/rfc5545.md names.
         (Err(Error::Invalid(Reason::UntilBeforeStart)), Ok(_)) => None,
         (compiled, modelled) => {
             assert_eq!(
@@ -577,6 +577,15 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
             );
             None
         }
+    }
+}
+
+fn label_fault(answer: &Answer) -> bool {
+    let of_a_label = |f: &Fault| matches!(f, Fault::MissingTime | Fault::RepeatedTime);
+    match answer {
+        Answer::Fails(fault) => of_a_label(fault),
+        Answer::FailsWithOneOf(faults) => faults.iter().all(of_a_label),
+        _ => false,
     }
 }
 
@@ -594,7 +603,30 @@ fn compare(
         return None;
     }
     let after = ask.after;
-    match source.query(ask.model(), after, ask.items) {
+    let want = source.query(ask.model(), after, ask.items);
+    if matches!(source, Source::Set(_)) && label_fault(&want) {
+        // The model reads a member as the plan alone, and a set asks a member
+        // only from the instant after each start it finds: after one in the
+        // last second of the window nothing is left to ask. "Where one member
+        // fails and another of the same kind has a start at t, whether it
+        // fails is unspecified." Either way the set has a fault of a label or
+        // the page without its error policies. design/duration_evaluator.rs
+        // tells the two apart.
+        match &got {
+            Err(Error::MissingTime | Error::RepeatedTime) => {}
+            Ok((items, more)) => {
+                let page = model::Page {
+                    items: items.clone(),
+                    more: *more,
+                };
+                let filtered = source.filtered(ask.model(), after, ask.items);
+                assert_eq!(Answer::Page(page), filtered, "{ask:?}\n{case}");
+            }
+            Err(other) => panic!("{other:?} for {want:?}, {ask:?}\n{case}"),
+        }
+        return Some(got);
+    }
+    match want {
         Answer::Page(want) => assert_eq!(got, Ok((want.items, want.more)), "{ask:?}\n{case}"),
         Answer::Fails(want) => assert_eq!(
             got.as_ref().map_err(fault).err(),
