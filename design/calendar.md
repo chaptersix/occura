@@ -1075,8 +1075,8 @@ and one with a change of rules.
 **Z4. Build a zone from a VTIMEZONE.**
 Acceptance: the cases of Z3 are tests that fail before the change; the
 weighted periods are checked by their formula before a rule is expanded,
-and no onset before the start of its observance is produced; each limit has
-a test at it and one past it.
+and a rule gives no onset before the start of its observance; each limit
+has a test at it and one past it.
 
 **Z5. Compare zones built from definitions.**
 Scope: model against evaluator, and the results of Z7. Acceptance: as D5; for each vendored definition of an
