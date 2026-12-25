@@ -368,6 +368,50 @@ fn elapsed_filter_at_the_last_local_year() {
     assert_eq!(plan.next(plus(start, 3600), 100), Err(Error::OutOfRange));
 }
 
+/// The ends of the items that overlap the second from `start`, where no
+/// earlier occurrence reaches it. Both overlap queries must agree.
+macro_rules! ends_from {
+    ($plan:expr, $start:expr) => {{
+        let (plan, start) = ($plan, $start);
+        let window = start..plus(start, 1);
+        let before = plus(start, -1);
+        let l = limits(5, 100_000);
+        let first = plan.overlapping(window.clone(), l);
+        let resumed = plan.resume_overlapping(window, (before, before), l);
+        assert_eq!(first, resumed);
+        first.map(|p| p.items().iter().map(|item| item.end()).collect::<Vec<_>>())
+    }};
+}
+
+/// An item can end at the last second and not one second later, through every
+/// overlap query.
+#[test]
+fn an_item_that_ends_at_the_last_second() {
+    macro_rules! check {
+        ($plan:expr, $start:expr, $length:expr) => {{
+            let (plan, start, length) = ($plan, t($start), $length);
+            let at = plan.clone().lasting(Length::exact(length)).unwrap();
+            let last = Ok(vec![t("99991231T235959Z")]);
+            assert_eq!(ends_from!(&at, start), last);
+            assert_eq!(ends_from!(RecurrenceSet::new().include(at), start), last);
+            let past = plan.lasting(Length::exact(length + 1)).unwrap();
+            let none = Err(Error::OutOfRange);
+            assert_eq!(ends_from!(&past, start), none);
+            assert_eq!(ends_from!(RecurrenceSet::new().include(past), start), none);
+        }};
+    }
+    // Daily. The occurrence of December 30 ends at the window at the latest.
+    let rule = schedule("DTSTART:99991201T000000Z\nRRULE:FREQ=DAILY");
+    check!(rule.compile().unwrap(), "99991231T000000Z", 86_399);
+    let cron = Cron::parse(Dialect::Posix2017, "0 0 * * *").unwrap();
+    check!(cron.compile().unwrap(), "99991231T000000Z", 86_399);
+    // A spec has no times near the last year, so this one starts in 1970.
+    let start = "19700101T000000Z";
+    let spec = Spec::new().interval(Interval::new(86_400, 0).unwrap());
+    let spec = spec.unwrap().starting(t(start));
+    check!(spec.compile().unwrap(), start, LAST as u64);
+}
+
 // ---- pages ----
 
 /// 65,536 items are returned with more to follow, and 65,537 are refused.
@@ -387,6 +431,11 @@ fn taken(page: Page) -> usize {
     page.items.len()
 }
 
+fn taken_spans(page: Spans) -> usize {
+    assert!(page.more().is_some());
+    page.items().len()
+}
+
 /// Run a page check through every method that takes a page size.
 fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     const WORK: usize = 1_000_000;
@@ -398,6 +447,11 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     let rule = s.compile().unwrap();
     check(&|n| rule.between(window.clone(), l(n)).map(taken));
     check(&|n| rule.resume(window.clone(), start, l(n)).map(taken));
+    check(&|n| rule.overlapping(window.clone(), l(n)).map(taken_spans));
+    check(&|n| {
+        rule.resume_overlapping(window.clone(), (start, start), l(n))
+            .map(taken_spans)
+    });
     check(&|n| {
         rule.first_page(window.clone(), l(n)).map(|p| {
             assert!(p.more.is_some());
@@ -416,15 +470,30 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
     let cron = cron.compile().unwrap();
     check(&|n| cron.between(window.clone(), l(n)).map(taken));
     check(&|n| cron.resume(window.clone(), start, l(n)).map(taken));
+    check(&|n| cron.overlapping(window.clone(), l(n)).map(taken_spans));
+    check(&|n| {
+        cron.resume_overlapping(window.clone(), (start, start), l(n))
+            .map(taken_spans)
+    });
 
     let spec = Spec::new().interval(Interval::new(1, 0).unwrap()).unwrap();
     let spec = spec.compile().unwrap();
     check(&|n| spec.between(window.clone(), l(n)).map(taken));
     check(&|n| spec.resume(window.clone(), start, l(n)).map(taken));
+    check(&|n| spec.overlapping(window.clone(), l(n)).map(taken_spans));
+    check(&|n| {
+        spec.resume_overlapping(window.clone(), (start, start), l(n))
+            .map(taken_spans)
+    });
 
     let set = RecurrenceSet::new().include(rule.clone());
     check(&|n| set.between(window.clone(), l(n)).map(taken));
     check(&|n| set.resume(window.clone(), start, l(n)).map(taken));
+    check(&|n| set.overlapping(window.clone(), l(n)).map(taken_spans));
+    check(&|n| {
+        set.resume_overlapping(window.clone(), (start, start), l(n))
+            .map(taken_spans)
+    });
 }
 
 #[test]
@@ -485,6 +554,11 @@ fn work_budget_rule_plans() {
     needs(2, |w| plan.end_of(start, w));
     needs(6, |w| plan.between(window.clone(), limits(5, w)));
     needs(6, |w| plan.resume(window.clone(), start, limits(5, w)));
+    // Six starts and their six ends.
+    needs(12, |w| plan.overlapping(window.clone(), limits(5, w)));
+    needs(12, |w| {
+        plan.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
     needs(6, |w| plan.first_page(window.clone(), limits(5, w)));
     let cursor = plan.first_page(window.clone(), limits(5, 100)).unwrap();
     let cursor = cursor.more.unwrap();
@@ -518,6 +592,11 @@ fn work_budget_cron_plans() {
     needs(3, |w| plan.end_of(start, w));
     needs(12, |w| plan.between(window.clone(), limits(5, w)));
     needs(12, |w| plan.resume(window.clone(), start, limits(5, w)));
+    // Two units for each of six labels, and one for each end.
+    needs(18, |w| plan.overlapping(window.clone(), limits(5, w)));
+    needs(18, |w| {
+        plan.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
     needs(2, |w| {
         cron.next_local("20250101T000000".parse().unwrap(), w)
     });
@@ -536,6 +615,11 @@ fn work_budget_temporal_plans() {
     needs(2, |w| plan.end_of(start, w));
     needs(1, |w| plan.between(window.clone(), limits(5, w)));
     needs(1, |w| plan.resume(window.clone(), start, limits(5, w)));
+    // The member, and six ends.
+    needs(7, |w| plan.overlapping(window.clone(), limits(5, w)));
+    needs(7, |w| {
+        plan.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
 
     // A calendar costs one unit and then the two units of a cron search.
     let every = Calendar::daily()
@@ -552,6 +636,12 @@ fn work_budget_temporal_plans() {
     // searches for a seventh: 1 + 7 x 2.
     needs(15, |w| plan.between(window.clone(), limits(5, w)));
     needs(15, |w| plan.resume(window.clone(), start, limits(5, w)));
+    // For this query the calendar searches for the six labels only, 1 + 6 x 2.
+    // The ends come out of the same units as the member's own work.
+    needs(13, |w| plan.overlapping(window.clone(), limits(5, w)));
+    needs(13, |w| {
+        plan.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
 }
 
 #[test]
@@ -568,6 +658,11 @@ fn work_budget_sets() {
     // query still needs a unit.
     needs(7, |w| set.between(window.clone(), limits(5, w)));
     needs(7, |w| set.resume(window.clone(), start, limits(5, w)));
+    // The sixth member query needs a unit for the start and one for its end.
+    needs(8, |w| set.overlapping(window.clone(), limits(5, w)));
+    needs(8, |w| {
+        set.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
 }
 
 // ---- default limits ----
