@@ -898,3 +898,212 @@ fn pages_join_and_equal_a_test_of_each_start() {
         check(&spec, &all, &mut draw, &format!("spec {length} {policy:?}"));
     }
 }
+
+// ---- "Periods in an overlap query" in docs/rfc5545.md ----
+
+/// June 3, 4 and 5 from 12:00 to 13:00 in New York, 16:00Z to 17:00Z.
+fn noon_series(period: &str) -> String {
+    format!(
+        "DTSTART;TZID={NEW_YORK}:20240603T120000\nDTEND;TZID={NEW_YORK}:20240603T130000\n\
+         RRULE:FREQ=DAILY;COUNT=3\nRDATE;TZID={NEW_YORK};VALUE=PERIOD:{period}"
+    )
+}
+fn zoned(text: &str, policy: Policy) -> Vec<Plan> {
+    let schedule = schedule(text);
+    let compile = |zone| schedule.compile_in(zone, policy).expect(text);
+    new_york().into_iter().map(compile).collect()
+}
+const NOON: (&str, &str) = ("20240604T160000Z", "20240604T170000Z");
+
+/// "the window June 4 from 16:30Z to 17:00Z is empty: the only occurrence of
+/// that day has ended."
+#[test]
+fn a_shorter_period_has_ended() {
+    let short = ("20240604T160000Z", "20240604T163000Z");
+    let half = at("20240604T163000Z")..at("20240604T170000Z");
+    let before = at("20240604T162959Z")..at("20240604T170000Z");
+    for plan in zoned(&noon_series("20240604T120000/PT30M"), PRE_TRANSITION) {
+        assert_eq!(plan.page(half.clone(), limits(9)), found(&[], None));
+        let page = plan.page(before.clone(), limits(9));
+        assert_eq!(page, found(&[short], None));
+        // "a set of this series and the plain noon series has June 4 from
+        // 16:00Z to 17:00Z."
+        let plain = zoned(&noon_series("20240604T180000/PT1H"), PRE_TRANSITION).remove(0);
+        let set = RecurrenceSet::new().include(plan).include(plain);
+        let page = set.page(half.clone(), limits(9));
+        assert_eq!(page, found(&[NOON], None));
+    }
+}
+
+/// "The noon series with period May 31 12:00/P7D has an occurrence from May 31
+/// 16:00Z to June 7 16:00Z. The window June 5 from 18:00Z to 19:00Z meets it."
+#[test]
+fn a_long_period_is_in_progress() {
+    let long = ("20240531T160000Z", "20240607T160000Z");
+    let window = at("20240605T180000Z")..at("20240605T190000Z");
+    let period = "20240531T120000/P7D";
+    for plan in zoned(&noon_series(period), PRE_TRANSITION) {
+        for items in [1, 9] {
+            let page = plan.page(window.clone(), limits(items));
+            assert_eq!(page, found(&[long], None));
+        }
+        let set = only(only(plan.clone()));
+        let page = set.page(window.clone(), limits(9));
+        assert_eq!(page, found(&[long], None));
+        let last = at("20240607T155959Z")..at("20240607T160000Z");
+        assert_eq!(plan.page(last, limits(9)), found(&[long], None));
+        let past = at("20240607T160000Z")..at("20240608T000000Z");
+        assert_eq!(plan.page(past, limits(9)), found(&[], None));
+        // Pages of one item through all that is in progress on June 4.
+        let noon = at("20240604T160000Z")..at("20240604T163000Z");
+        let page = plan.joined(noon, limits(1));
+        assert_eq!(page, found(&[long, NOON], None));
+    }
+}
+
+/// "Daily at 02:30 in New York from March 8, 2024 for one hour, gap Error, with
+/// period March 1 12:00/P14D".
+fn daily_in_the_gap(more: &str) -> String {
+    format!("DTSTART;TZID={NEW_YORK}:20240308T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY\n{more}")
+}
+#[test]
+fn a_long_period_widens_the_span_of_an_error() {
+    let mut zones = new_york();
+    zones[0] = table(
+        NEW_YORK,
+        -5 * HOUR,
+        &[
+            ("20240310T070000Z", -4 * HOUR),
+            ("20241103T060000Z", -5 * HOUR),
+            ("20250309T070000Z", -4 * HOUR),
+        ],
+    );
+    let period = format!("RDATE;TZID={NEW_YORK};VALUE=PERIOD:20240301T120000/P14D");
+    let exdate = format!("{period}\nEXDATE;TZID={NEW_YORK}:20240301T120000");
+    let march_20 = at("20240320T180000Z")..at("20240320T190000Z");
+    let a_year_later = at("20250320T180000Z")..at("20250320T190000Z");
+    let inside = at("20240312T180000Z")..at("20240312T190000Z");
+    // The lower bound is 14 days and an hour of V before the window, plus a
+    // second. March 10 02:30 projects to 06:30Z and 07:30Z, and that is the
+    // bound of a window from March 24 08:29:59Z.
+    let edge = |t: &str| at(t)..plus(at(t), 1);
+    for zone in zones {
+        let plan = |more: &str, policy| {
+            let schedule = schedule(&daily_in_the_gap(more));
+            schedule.compile_in(zone.clone(), policy).unwrap()
+        };
+        let without = plan("", REJECT);
+        // "every period as written, excluded, skipped or merged ones included"
+        for with in [plan(&period, REJECT), plan(&exdate, REJECT)] {
+            for window in [&march_20, &a_year_later, &inside] {
+                let page = with.page(window.clone(), limits(9));
+                assert_eq!(page, Err(Error::MissingTime));
+            }
+            for window in [&march_20, &a_year_later] {
+                let page = without.page(window.clone(), limits(9));
+                assert_eq!(page, found(&[], None));
+            }
+            let page = with.page(edge("20240324T082959Z"), limits(9));
+            assert_eq!(page, Err(Error::MissingTime));
+            let page = with.page(edge("20240324T083000Z"), limits(9));
+            assert_eq!(page, found(&[], None));
+            // A query for starts takes no length.
+            let starts = with.between(march_20.clone(), limits(9)).unwrap();
+            assert_eq!(starts.items, []);
+        }
+        let skipped = format!("RDATE;TZID={NEW_YORK};VALUE=PERIOD:20240310T023000/P14D");
+        let schedule = schedule(&format!("{}{period}", daily_in_the_gap("")));
+        let first = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
+        let long = ("20240301T170000Z", "20240315T160000Z");
+        let page = first.page(inside.clone(), limits(9));
+        assert_eq!(page, found(&[long], None));
+        // Gap Skip and overlap Error: the skipped period reaches back to the
+        // repeated 01:30 of November 3.
+        let policy = Policy {
+            gap: Gap::Skip,
+            ..REJECT
+        };
+        let november = at("20241112T180000Z")..at("20241112T190000Z");
+        for (more, expected) in [
+            (&*skipped, Err(Error::RepeatedTime)),
+            ("", found(&[], None)),
+        ] {
+            let text = daily_in_the_gap(more).replace("T023000\nD", "T013000\nD");
+            let plan = Schedule::parse(&text).unwrap();
+            let plan = plan.compile_in(zone.clone(), policy).unwrap();
+            assert_eq!(plan.page(november.clone(), limits(9)), expected);
+        }
+    }
+}
+
+/// Every window against a test of each start, for schedules with periods of
+/// all kinds around both clock changes.
+#[test]
+fn pages_of_periods_equal_a_test_of_each_start() {
+    let mut draw = Draw(41);
+    let policies = [
+        PRE_TRANSITION,
+        LITERAL_CLOCK,
+        Policy {
+            gap: Gap::ShiftBackward,
+            overlap: Overlap::Later,
+            ..PRE_TRANSITION
+        },
+        PRE_TRANSITION.elapsed(),
+    ];
+    let rules = [
+        "RRULE:FREQ=HOURLY;INTERVAL=5;COUNT=400",
+        "RRULE:FREQ=MINUTELY;INTERVAL=90;UNTIL=20241201T000000Z",
+        "RRULE:FREQ=DAILY",
+        "RRULE:FREQ=WEEKLY;COUNT=60",
+        "",
+    ];
+    let ends = [
+        "PT1S", "PT45M", "PT5H", "P1D", "P1DT1H", "P3D", "PT72H", "P2W",
+    ];
+    for case in 0..160 {
+        let month = draw.pick(&["202403", "202411"]);
+        let (first, days) = if month == "202403" { (8, 5) } else { (1, 5) };
+        let mut text = format!("DTSTART;TZID={NEW_YORK}:{month}01T013000\n");
+        text += draw.pick(&["", "DURATION:PT2H\n", "DURATION:P1D\n"]);
+        text += draw.pick(&rules);
+        let mut utc = String::new();
+        for _ in 0..1 + draw.below(5) {
+            let day = first + draw.below(days);
+            let hour = draw.below(5);
+            let half = draw.pick(&["00", "30"]);
+            let end = draw.pick(&ends);
+            let start = format!("{month}{day:02}T{hour:02}{half}00");
+            text += &format!("\nRDATE;TZID={NEW_YORK};VALUE=PERIOD:{start}/{end}");
+            let day = first + draw.below(days);
+            utc = format!("{month}{day:02}T{:02}{half}00Z", 5 + draw.below(5));
+        }
+        text += &format!("\nRDATE;VALUE=PERIOD:{utc}/{}", draw.pick(&ends));
+        text += &format!("\nEXDATE;TZID={NEW_YORK}:{month}{first:02}T023000");
+        let policy = draw.pick(&policies);
+        for plan in zoned(&text, policy) {
+            let last = if month == "202403" {
+                "20240420T000000Z"
+            } else {
+                "20241220T000000Z"
+            };
+            let mut all = vec![];
+            let window = at("20240101T000000Z")..at(last);
+            for s in plan.between(window, limits(65_536)).unwrap().items {
+                all.push((s, plan.end_of(s, 1_000_000).unwrap().unwrap()));
+            }
+            for _ in 0..12 {
+                let day = first + draw.below(20);
+                let a = at(&format!("{month}{day:02}T000000Z"));
+                let a = plus(a, draw.below(86_400) as i64);
+                let b = plus(a, 1 + draw.below(200_000) as i64);
+                let met = |&&(s, e): &&(Instant, Instant)| s < b && (e > a || s >= a);
+                let expected: Vec<_> = all.iter().filter(met).copied().collect();
+                for items in [1, 3, 500] {
+                    let page = plan.joined(a..b, limits(items));
+                    assert_eq!(page, Ok((expected.clone(), None)), "{case} {text}");
+                }
+            }
+        }
+    }
+}

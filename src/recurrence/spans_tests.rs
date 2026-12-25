@@ -95,7 +95,8 @@ fn answer(page: &Spans) -> (Vec<(i64, i64)>, bool) {
     (items.collect(), page.more().is_some())
 }
 
-/// Every case: a plan with its length, N + V, a window and a page size.
+/// Every case: a plan with its length, the greatest N + V of that and its
+/// periods, a window and a page size.
 fn cases(policy: Policy, mut check: impl FnMut(&str, &Plan, i64, Range<i64>, usize)) {
     for zone in zones() {
         for rule in RULES {
@@ -105,29 +106,39 @@ fn cases(policy: Policy, mut check: impl FnMut(&str, &Plan, i64, Range<i64>, usi
                 } else {
                     &format!("\nRRULE:{rule}")
                 };
-                let text = format!(
+                let dates = format!(
                     "DTSTART;TZID={NAME}:{start}{rule}\n\
                      RDATE;TZID={NAME}:20240309T123456,20240311T010000,20240311T040000,20241103T030000"
                 );
-                let Ok(schedule) = Schedule::parse(&text) else {
-                    continue;
-                };
-                let plan = schedule.compile_in(zone.clone(), policy).unwrap();
-                for (length, reach) in [
-                    (Length::exact(0), 0),
-                    (Length::exact(5 * 3600), 5 * HOUR),
-                    (Length::nominal(1, 0), 25 * HOUR),
-                    (Length::nominal(1, 3600), 26 * HOUR),
-                ] {
-                    let plan = match length.seconds() + length.days() {
-                        0 => plan.clone(),
-                        _ => plan.clone().lasting(length).unwrap(),
+                // The longest is excluded, and still counts. Two are at one start,
+                // one of them in UTC.
+                let periods = format!(
+                    "{dates}\nRDATE;TZID={NAME};VALUE=PERIOD:20240301T120000/P3D,\
+                     20240311T010000/PT30M,20241102T120000/20241104T030000\n\
+                     RDATE;VALUE=PERIOD:20240311T050000Z/P1DT5M\n\
+                     EXDATE:20240301T170000Z"
+                );
+                for (text, longest) in [(dates, 0), (periods, 73 * HOUR)] {
+                    let Ok(schedule) = Schedule::parse(&text) else {
+                        continue;
                     };
-                    for (a, width) in WINDOWS {
-                        let a = at(a);
-                        for items in [1, 2, 7] {
-                            let case = format!("{text} {length:?} {a} {items}");
-                            check(&case, &plan, reach, a..a + width, items);
+                    let plan = schedule.compile_in(zone.clone(), policy).unwrap();
+                    for (length, reach) in [
+                        (Length::exact(0), 0),
+                        (Length::exact(5 * 3600), 5 * HOUR),
+                        (Length::nominal(1, 0), 25 * HOUR),
+                        (Length::nominal(1, 3600), 26 * HOUR),
+                    ] {
+                        let plan = match length.seconds() + length.days() {
+                            0 => plan.clone(),
+                            _ => plan.clone().lasting(length).unwrap(),
+                        };
+                        for (a, width) in WINDOWS {
+                            let a = at(a);
+                            for items in [1, 2, 7] {
+                                let case = format!("{text} {length:?} {a} {items}");
+                                check(&case, &plan, reach.max(longest), a..a + width, items);
+                            }
                         }
                     }
                 }
@@ -360,4 +371,24 @@ fn the_width_of_a_bundled_zone_covers_every_change() {
         n += 1;
     }
     assert!(n > 500, "{n}");
+}
+
+/// Every second is a start, and a period of four hours is days before the window.
+/// V is zero in UTC, and 14,399 starts are rejected all the same. They cost what
+/// the contract says.
+#[test]
+fn a_long_period_rejects_many_starts_within_work() {
+    let text = "DTSTART:20240301T000000Z\nRRULE:FREQ=SECONDLY\n\
+                RDATE;VALUE=PERIOD:20240302T000000Z/PT4H";
+    let plan = Schedule::parse(text).unwrap().compile().unwrap();
+    let window = at("20240311T080000Z")..at("20240311T080001Z");
+    let (page, spent) = measure(|| query(&plan, &window, 9, usize::MAX));
+    let page = page.unwrap();
+    assert_eq!(answer(&page), (vec![(window.start, window.start)], false));
+    // The rejected ones and the one in the window, each with its end.
+    assert!(spent <= 2 * 14_400, "{spent}");
+    assert!(spent >= 14_400, "{spent}");
+    assert_eq!(query(&plan, &window, 9, spent), Ok(page));
+    let short = query(&plan, &window, 9, spent - 1);
+    assert_eq!(short, Err(Error::BudgetExceeded));
 }

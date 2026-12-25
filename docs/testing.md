@@ -188,7 +188,8 @@ what is not compared.
 
 The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
 [UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), from those two
-sections alone. The evaluator refuses both, so nothing compares them yet.
+sections alone. The evaluator reads both, with
+[the examples as tests](../tests/durations.rs). Nothing compares the two yet.
 [duration_periods.rs](../design/duration_periods.rs) holds the model's own tests, in the
 target `durations`:
 

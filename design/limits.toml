@@ -54,6 +54,9 @@ types = [    "Schedule",
 "Schedule::basis" = "accessor of a value that was already checked"
 "Schedule::source" = "accessor of a value that was already checked"
 "Schedule::rule" = "accessor of a value that was already checked"
+"Schedule::periods" = "accessor of a value that was already checked"
+"Schedule::utc_additions" = "accessor of a value that was already checked"
+"Schedule::utc_exceptions" = "accessor of a value that was already checked"
 "RRule::source" = "accessor of a value that was already checked"
 "Instant::unix_seconds" = "accessor of a value that was already checked"
 "LocalDateTime::date" = "accessor of a value that was already checked"
@@ -380,6 +383,26 @@ past = "tests/limits.rs::longest_duration_in_a_fragment"
 points = ["Plan::lasting", "CronPlan::lasting", "SpecPlan::lasting"]
 at = "tests/limits.rs::longest_attached_length"
 past = "tests/limits.rs::longest_attached_length"
+
+[[limit]]
+id = "period-most"
+doc = "docs/rfc5545.md"
+phrase = "`20240604T160000Z/P3652059D` is `OutOfRange` when parsed"
+
+[[limit.entry]]
+points = ["Schedule::parse"]
+at = "tests/limits.rs::longest_period"
+past = "tests/limits.rs::longest_period"
+
+[[limit]]
+id = "period-end-range"
+doc = "docs/rfc5545.md"
+phrase = "An end outside the supported years is `OutOfRange`"
+
+[[limit.entry]]
+points = ["Schedule::compile_in"]
+at = "tests/durations.rs::a_period_that_ends_after_the_last_second"
+past = "tests/durations.rs::a_period_that_ends_after_the_last_second"
 
 [[limit]]
 id = "length-least"

@@ -545,3 +545,56 @@ fn equal_crons() {
         cron(Temporal, "0 9 * * * # a"),
     ]);
 }
+
+/// Each value is in one of the accessors, and those of the basis stay where
+/// they were.
+#[test]
+fn periods_and_utc_values_have_their_own_accessors() {
+    let s = schedule(
+        "DTSTART;TZID=Europe/Paris:20250106T090000\n\
+         RDATE;TZID=Europe/Paris:20250301T100000,20250201T100000\n\
+         RDATE:20250401T080000Z,20250401T080000Z\n\
+         RDATE;TZID=Europe/Paris;VALUE=PERIOD:20250302T100000/PT90M,\
+         20250303T100000/20250304T100000\n\
+         RDATE;VALUE=PERIOD:20250305T090000Z/20250305T100000Z\n\
+         EXDATE:20250107T080000Z\n\
+         EXDATE;TZID=Europe/Paris:20250106T090000",
+    );
+    let additions = [local("20250301T100000"), local("20250201T100000")];
+    assert_eq!(s.additions().len(), 2);
+    assert_eq!(s.additions().collect::<Vec<_>>(), additions);
+    let exceptions = [local("20250106T090000")];
+    assert_eq!(s.exceptions().collect::<Vec<_>>(), exceptions);
+    let t = "20250401T080000Z".parse().unwrap();
+    assert_eq!(s.utc_additions().collect::<Vec<_>>(), [t, t]);
+    let t = "20250107T080000Z".parse().unwrap();
+    assert_eq!(s.utc_exceptions().collect::<Vec<_>>(), [t]);
+    let read = |s: &Schedule| -> Vec<_> { s.periods().map(|p| (p.start, p.end, p.utc)).collect() };
+    let second = PeriodEnd::At(local("20250304T100000"));
+    let third = PeriodEnd::At(local("20250305T100000"));
+    assert_eq!(
+        read(&s),
+        [
+            (
+                local("20250302T100000"),
+                PeriodEnd::After(Length::exact(5400)),
+                false
+            ),
+            (local("20250303T100000"), second, false),
+            (local("20250305T090000"), third, true),
+        ]
+    );
+    assert_eq!(s.periods().len(), 3);
+
+    // In a schedule with a UTC start a value in UTC is one of its basis.
+    let s = schedule(
+        "RDATE:20250401T080000Z\nEXDATE:20250402T080000Z\n\
+         RDATE;VALUE=PERIOD:20250305T090000Z/P1D\nDTSTART:20250106T090000Z",
+    );
+    let (one, two) = (local("20250401T080000"), local("20250402T080000"));
+    assert_eq!(s.additions().collect::<Vec<_>>(), [one]);
+    assert_eq!(s.exceptions().collect::<Vec<_>>(), [two]);
+    assert_eq!(s.utc_additions().chain(s.utc_exceptions()).count(), 0);
+    let day = PeriodEnd::After(Length::nominal(1, 0));
+    assert_eq!(read(&s), [(local("20250305T090000"), day, true)]);
+}

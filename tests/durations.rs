@@ -1056,3 +1056,837 @@ fn a_last_date_that_shares_its_start_with_the_next_midnight() {
     let change = "99991231T120000Z";
     assert_eq!(spans(&plan), pairs(&[(change, change)]));
 }
+
+// ---- UTC values on a zoned start ----
+
+const NEW_YORK: &str = "America/New_York";
+
+/// Daily with COUNT=3 from a local time in New York, with one more line.
+fn three_days(start: &str, rest: &str) -> String {
+    new_york(start, "", &format!("RRULE:FREQ=DAILY;COUNT=3\n{rest}"))
+}
+/// The starts of rule A, B, C or D of the profile with one more line.
+fn with_line(first: &str, policy: Policy, line: &str, expected: &[&str]) {
+    for zone in zones(NEW_YORK) {
+        let text = three_days(first, line);
+        let schedule = Schedule::parse(&text).expect(&text);
+        let plan = schedule.compile_in(zone, policy).expect(&text);
+        let expected: Vec<_> = expected.iter().map(|t| at(t)).collect();
+        assert_eq!(starts(&plan), expected, "{text}");
+    }
+}
+const A: &str = "20240309T120000";
+const B: &str = "20240309T023000";
+const C: &str = "20241102T013000";
+const D: &str = "20241102T120000";
+// "Every value was derived by hand." Each row of "Examples of UTC values".
+rows! { with_line:
+    utc_exdate_after_the_spring_change(A, PRE_TRANSITION, "EXDATE:20240310T160000Z",
+        &["20240309T170000Z", "20240311T160000Z"]);
+    utc_exdate_at_an_hour_later(A, PRE_TRANSITION, "EXDATE:20240310T170000Z",
+        &["20240309T170000Z", "20240310T160000Z", "20240311T160000Z"]);
+    utc_exdate_after_the_autumn_change(D, PRE_TRANSITION, "EXDATE:20241103T170000Z",
+        &["20241102T160000Z", "20241104T170000Z"]);
+    utc_exdate_at_an_hour_earlier(D, PRE_TRANSITION, "EXDATE:20241103T160000Z",
+        &["20241102T160000Z", "20241103T170000Z", "20241104T170000Z"]);
+    utc_exdate_of_a_start_moved_by_the_gap(B, PRE_TRANSITION, "EXDATE:20240310T073000Z",
+        &["20240309T073000Z", "20240311T063000Z"]);
+    utc_rdate_is_never_skipped(B, gap(Gap::Skip), "RDATE:20240310T073000Z",
+        &["20240309T073000Z", "20240310T073000Z", "20240311T063000Z", "20240312T063000Z"]);
+    zoned_rdate_is_skipped(B, gap(Gap::Skip), "RDATE;TZID=America/New_York:20240310T023000",
+        &["20240309T073000Z", "20240311T063000Z", "20240312T063000Z"]);
+    utc_exdate_of_the_first_pass(C, PRE_TRANSITION, "EXDATE:20241103T053000Z",
+        &["20241102T053000Z", "20241104T063000Z"]);
+    utc_exdate_of_the_second_pass(C, PRE_TRANSITION, "EXDATE:20241103T063000Z",
+        &["20241102T053000Z", "20241103T053000Z", "20241104T063000Z"]);
+    utc_rdate_names_the_second_pass(C, PRE_TRANSITION, "RDATE:20241103T063000Z",
+        &["20241102T053000Z", "20241103T053000Z", "20241103T063000Z", "20241104T063000Z"]);
+    utc_exdate_of_the_first_pass_under_later(C, overlap(Overlap::Later),
+        "EXDATE:20241103T053000Z",
+        &["20241102T053000Z", "20241103T063000Z", "20241104T063000Z"]);
+    zoned_exdate_under_later(C, overlap(Overlap::Later),
+        "EXDATE;TZID=America/New_York:20241103T013000",
+        &["20241102T053000Z", "20241104T063000Z"]);
+    utc_exdate_of_one_pass_under_both(C, overlap(Overlap::Both), "EXDATE:20241103T063000Z",
+        &["20241102T053000Z", "20241103T053000Z", "20241104T063000Z"]);
+    zoned_exdate_under_both(C, overlap(Overlap::Both),
+        "EXDATE;TZID=America/New_York:20241103T013000",
+        &["20241102T053000Z", "20241104T063000Z"]);
+    utc_rdate_at_a_generated_start(A, PRE_TRANSITION, "RDATE:20240310T160000Z",
+        &["20240309T170000Z", "20240310T160000Z", "20240311T160000Z"]);
+}
+
+/// "The zone, the policy, and the length of the event with its days are those
+/// of the zoned start."
+#[test]
+fn a_utc_rdate_counts_its_days_in_the_zone() {
+    let day = "DURATION:P1D\nRDATE:";
+    let spring = three_days(A, &format!("{day}20240309T180000Z"));
+    let autumn = three_days(D, &format!("{day}20241102T170000Z"));
+    for (text, expected) in [
+        (
+            spring,
+            [
+                ("20240309T170000Z", "20240310T160000Z"),
+                ("20240309T180000Z", "20240310T170000Z"),
+                ("20240310T160000Z", "20240311T160000Z"),
+                ("20240311T160000Z", "20240312T160000Z"),
+            ],
+        ),
+        (
+            autumn,
+            [
+                ("20241102T160000Z", "20241103T170000Z"),
+                ("20241102T170000Z", "20241103T180000Z"),
+                ("20241103T170000Z", "20241104T170000Z"),
+                ("20241104T170000Z", "20241105T170000Z"),
+            ],
+        ),
+    ] {
+        assert_spans(NEW_YORK, PRE_TRANSITION, &text, &expected);
+    }
+}
+
+/// "A UTC value never meets the gap or the overlap policy, so it cannot raise
+/// `MissingTime` or `RepeatedTime`".
+#[test]
+fn a_utc_value_compiles_under_an_error_policy() {
+    for (line, start, second) in [
+        (
+            "RDATE:20240310T073000Z",
+            "20240309T170000Z",
+            "20240310T073000Z",
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240310T073000Z/PT1H\nEXDATE:20241103T053000Z",
+            "20240309T170000Z",
+            "20240310T073000Z",
+        ),
+    ] {
+        for zone in zones(NEW_YORK) {
+            let strict = Policy {
+                gap: Gap::Error,
+                overlap: Overlap::Error,
+                ..PRE_TRANSITION
+            };
+            let schedule = Schedule::parse(&new_york(A, "", line)).unwrap();
+            let plan = schedule.compile_in(zone, strict).unwrap();
+            assert_eq!(starts(&plan), [at(start), at(second)], "{line}");
+        }
+    }
+    let zoned = new_york(A, "", "RDATE;TZID=America/New_York:20240310T023000");
+    assert_refused(NEW_YORK, gap(Gap::Error), &zoned, Error::MissingTime);
+}
+
+/// "Any instant in years 1 through 9999 is accepted, also if its reading in the
+/// zone is not in them."
+#[test]
+fn a_utc_value_whose_reading_leaves_the_years() {
+    let first = "00010101T000000Z";
+    // 19:00 on December 31 of year 0, and a day later 19:00 on January 1.
+    let west = table("Z", -5 * HOUR, &[]);
+    let text = format!("DTSTART;TZID=Z:20240101T000000\nDURATION:P1D\nRDATE:{first}");
+    let plan = Schedule::parse(&text).unwrap();
+    let plan = plan.compile_in(west, PRE_TRANSITION).unwrap();
+    let day = ("20240101T050000Z", "20240102T050000Z");
+    assert_eq!(spans(&plan), pairs(&[(first, "00010102T000000Z"), day]));
+    // The last second reads 13:59:59 in the year 10000.
+    let east = table("Z", 14 * HOUR, &[]);
+    let text = format!("DTSTART;TZID=Z:20240101T140000\nRDATE:{LAST}\nEXDATE:{first}");
+    let plan = Schedule::parse(&text).unwrap();
+    let plan = plan.compile_in(east, PRE_TRANSITION).unwrap();
+    assert_eq!(plan.matches(at(LAST), WORK), Ok(true));
+}
+
+/// "What stays refused, each time with `Unsupported(Reason::MixedTimeBases)`",
+/// and "Which line has the fault". An unknown property after a line shows that
+/// the fault is reported there and not later.
+#[test]
+fn which_line_has_another_basis() {
+    let mixed = Error::Unsupported(Reason::MixedTimeBases);
+    let zoned = "DTSTART;TZID=America/New_York:20240603T120000";
+    let utc = "DTSTART:20240603T160000Z";
+    let exdate = "EXDATE:20240604T160000Z";
+    let local = "EXDATE;TZID=America/New_York:20240604T120000";
+    for lines in [
+        // The table of what stays refused.
+        &[zoned, "DTEND;TZID=Europe/Berlin:20240603T190000"][..],
+        &[zoned, "DTEND:20240603T170000Z"],
+        &[zoned, "EXDATE;TZID=Europe/Berlin:20240604T180000"],
+        &[zoned, "RDATE;TZID=Europe/Berlin:20240604T180000"],
+        &[zoned, "EXDATE:20240604T120000"],
+        &[zoned, "EXDATE;VALUE=DATE:20240604"],
+        &[utc, local],
+        &["DTSTART:20240603T120000", exdate],
+        &["DTSTART;VALUE=DATE:20240603", exdate],
+        &["DTSTART;VALUE=DATE:20240603", "RDATE:20240604T160000Z"],
+        // The table of lines in order.
+        &[exdate, local, utc],
+        &[exdate, zoned, "RDATE;TZID=Europe/Berlin:20240604T180000"],
+        &[exdate, zoned, "DTEND:20240603T170000Z"],
+        // A value in UTC differs from one that is floating or a date.
+        &[exdate, "DTSTART:20240603T120000"],
+        &[exdate, "DTSTART;VALUE=DATE:20240603"],
+        &["RDATE:20240604T120000", "EXDATE:20240604T160000Z,20240605"],
+    ] {
+        let text = lines.join("\n");
+        assert_eq!(refusal(&text), mixed, "{text}");
+        assert_eq!(refusal(&format!("{text}\nX-A:1")), mixed, "{text}");
+        // Not one line earlier.
+        let before = lines[..lines.len() - 1].join("\n");
+        let unknown = Error::Unsupported(Reason::Property);
+        assert_eq!(refusal(&format!("{before}\nX-A:1")), unknown, "{text}");
+    }
+    for lines in [
+        &[exdate, zoned][..],
+        &[exdate, local, zoned],
+        &[local, exdate, zoned],
+        &[zoned, exdate, local, exdate],
+        &["RDATE:20240604T160000Z", zoned, local],
+        &[exdate, utc],
+    ] {
+        let text = lines.join("\n");
+        assert!(Schedule::parse(&text).is_ok(), "{text}");
+    }
+    // "Without any DTSTART the first two lines are the fault of a missing
+    // DTSTART here."
+    let missing = Error::Invalid(Reason::MissingStart);
+    assert_eq!(refusal(&format!("{exdate}\n{local}")), missing);
+    // "A `Z` on a line with TZID stays `Invalid`."
+    let text = format!("{zoned}\nEXDATE;TZID=America/New_York:20240604T160000Z");
+    assert_eq!(refusal(&text), Error::Invalid(Reason::DateParameters));
+}
+
+/// "As parsed values, a UTC and a zoned RDATE or EXDATE are not equal, even if
+/// they name one instant."
+#[test]
+fn a_utc_and_a_zoned_value_are_unequal() {
+    let schedule = |lines: &str| Schedule::parse(&new_york(A, "", lines)).expect(lines);
+    let utc = schedule("EXDATE:20240604T160000Z");
+    assert_ne!(
+        utc,
+        schedule("EXDATE;TZID=America/New_York:20240604T120000")
+    );
+    // The same digits.
+    assert_ne!(
+        utc,
+        schedule("EXDATE;TZID=America/New_York:20240604T160000")
+    );
+    let more = "EXDATE:20240605T160000Z,20240604T160000Z\nEXDATE:20240604T160000Z";
+    assert_ne!(utc, schedule(more));
+    assert_eq!(
+        schedule("EXDATE:20240604T160000Z,20240605T160000Z"),
+        schedule(more)
+    );
+}
+
+// ---- RDATE with periods ----
+
+/// "DTSTART;TZID=America/New_York:20240603T120000, DTEND at 13:00 and
+/// FREQ=DAILY;COUNT=3, which is June 3, 4 and 5 from 16:00Z to 17:00Z."
+fn noon_series(rest: &str) -> String {
+    new_york(
+        "20240603T120000",
+        "20240603T130000",
+        &format!("RRULE:FREQ=DAILY;COUNT=3\n{rest}"),
+    )
+}
+/// A line with periods in local times of New York.
+fn local(periods: &str) -> String {
+    format!("RDATE;TZID=America/New_York;VALUE=PERIOD:{periods}")
+}
+const JUNE_3: (&str, &str) = ("20240603T160000Z", "20240603T170000Z");
+const JUNE_4: (&str, &str) = ("20240604T160000Z", "20240604T170000Z");
+const JUNE_5: (&str, &str) = ("20240605T160000Z", "20240605T170000Z");
+
+fn noon_with(rest: &str, expected: &[(&str, &str)]) {
+    assert_spans(NEW_YORK, PRE_TRANSITION, &noon_series(rest), expected);
+}
+
+/// §3.8.5.2: a period adds its start and a length for that start alone.
+#[test]
+fn a_period_brings_its_own_length() {
+    let added = ("20240604T220000Z", "20240604T233000Z");
+    let expected = [JUNE_3, JUNE_4, added, JUNE_5];
+    noon_with(&local("20240604T180000/20240604T193000"), &expected);
+    noon_with(&local("20240604T180000/PT1H30M"), &expected);
+    noon_with(&local("20240604T180000/pt90m"), &expected);
+    noon_with(
+        "RDATE;VALUE=PERIOD:20240604T220000Z/20240604T233000Z",
+        &expected,
+    );
+    noon_with("rdate;value=period:20240604T220000z/PT1H30M", &expected);
+}
+
+/// "§5 item 2 [...] It applies to a shorter period too."
+#[test]
+fn a_period_replaces_the_length_of_its_start() {
+    let half = ("20240604T160000Z", "20240604T163000Z");
+    noon_with(&local("20240604T120000/PT30M"), &[JUNE_3, half, JUNE_5]);
+    noon_with(
+        "RDATE;VALUE=PERIOD:20240604T160000Z/PT30M",
+        &[JUNE_3, half, JUNE_5],
+    );
+    // "DTSTART and a plain RDATE at the start of a period give way in the same
+    // manner."
+    let first = ("20240603T160000Z", "20240603T163000Z");
+    noon_with(&local("20240603T120000/PT30M"), &[first, JUNE_4, JUNE_5]);
+    let plain = "RDATE;TZID=America/New_York:20240604T180000";
+    let period = local("20240604T180000/PT30M");
+    let evening = ("20240604T220000Z", "20240604T223000Z");
+    for rest in [format!("{plain}\n{period}"), format!("{period}\n{plain}")] {
+        noon_with(&rest, &[JUNE_3, JUNE_4, evening, JUNE_5]);
+    }
+    // "*The same start* is the same instant": 02:30 is 03:30 on March 10.
+    assert_spans(
+        NEW_YORK,
+        PRE_TRANSITION,
+        &new_york(
+            "20240309T033000",
+            "PT1H",
+            &format!(
+                "RRULE:FREQ=DAILY;COUNT=2\n{}",
+                local("20240310T023000/PT2H")
+            ),
+        ),
+        &[
+            ("20240309T083000Z", "20240309T093000Z"),
+            ("20240310T073000Z", "20240310T093000Z"),
+        ],
+    );
+}
+
+/// "Two periods with one start give the later end [...] in either order." "The
+/// ends are compared, not the lengths."
+#[test]
+fn the_latest_of_several_periods_counts() {
+    let long = ("20240604T160000Z", "20240604T180000Z");
+    for periods in [
+        "20240604T120000/PT30M,20240604T120000/PT2H",
+        "20240604T120000/PT2H,20240604T120000/PT30M",
+    ] {
+        noon_with(&local(periods), &[JUNE_3, long, JUNE_5]);
+    }
+    let utc = "RDATE;VALUE=PERIOD:20240604T160000Z/PT2H";
+    let both = format!("{}\n{utc}", local("20240604T120000/PT30M"));
+    noon_with(&both, &[JUNE_3, long, JUNE_5]);
+}
+
+/// "Excluding by the start alone", with the table of "Exclusions, bounds and
+/// equality".
+#[test]
+fn an_exdate_removes_a_period_by_its_start() {
+    let evening = local("20240604T180000/20240604T193000");
+    let added = ("20240604T220000Z", "20240604T233000Z");
+    let exdate = |time| format!("\nEXDATE;TZID=America/New_York:20240604T{time}");
+    let all = [JUNE_3, JUNE_4, JUNE_5];
+    noon_with(&(evening.clone() + &exdate("180000")), &all);
+    for time in ["190000", "193000"] {
+        let kept = [JUNE_3, JUNE_4, added, JUNE_5];
+        noon_with(&(evening.clone() + &exdate(time)), &kept);
+    }
+    let noon = local("20240604T120000/PT30M");
+    noon_with(&(noon.clone() + &exdate("120000")), &[JUNE_3, JUNE_5]);
+    noon_with(&(noon + "\nEXDATE:20240604T160000Z"), &[JUNE_3, JUNE_5]);
+}
+
+/// "A period spends no COUNT and is not cut off by UNTIL, and one that equals a
+/// generated start does not refill the count".
+#[test]
+fn count_and_until_do_not_see_a_period() {
+    let long = ("20240604T160000Z", "20240604T180000Z");
+    noon_with(&local("20240604T120000/PT2H"), &[JUNE_3, long, JUNE_5]);
+    let evening = ("20240604T220000Z", "20240604T230000Z");
+    let four = [JUNE_3, JUNE_4, evening, JUNE_5];
+    noon_with(&local("20240604T180000/PT1H"), &four);
+    let until = |period| {
+        let rest = format!("RRULE:FREQ=DAILY;UNTIL=20240605T160000Z\n{}", local(period));
+        new_york("20240603T120000", "20240603T130000", &rest)
+    };
+    let after = ("20240610T160000Z", "20240610T170000Z");
+    let before = ("20240531T160000Z", "20240531T170000Z");
+    for (period, expected) in [
+        ("20240610T120000/PT1H", [JUNE_3, JUNE_4, JUNE_5, after]),
+        ("20240531T120000/PT1H", [before, JUNE_3, JUNE_4, JUNE_5]),
+    ] {
+        assert_spans(NEW_YORK, PRE_TRANSITION, &until(period), &expected);
+    }
+}
+
+/// "A fragment without DTEND and DURATION keeps the zero length for all starts
+/// but those of its periods. A length can still be attached".
+#[test]
+fn a_length_is_attached_beside_periods() {
+    let period = local("20240604T180000/PT2H");
+    let text = three_days("20240603T120000", &period);
+    for zone in zones(NEW_YORK) {
+        let schedule = Schedule::parse(&text).unwrap();
+        let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
+        let evening = ("20240604T220000Z", "20240605T000000Z");
+        let zero = |day: (&'static str, _)| (day.0, day.0);
+        let without = [zero(JUNE_3), zero(JUNE_4), evening, zero(JUNE_5)];
+        assert_eq!(spans(&plan), pairs(&without));
+        let plan = plan.lasting(Length::exact(3600)).unwrap();
+        assert_eq!(spans(&plan), pairs(&[JUNE_3, JUNE_4, evening, JUNE_5]));
+        // It is the length of the event now.
+        let again = plan.lasting(Length::exact(3600)).map(|_| ());
+        assert_eq!(again, Err(Error::Invalid(Reason::ExistingLength)));
+    }
+}
+
+/// One row of "Period examples": the occurrences of the periods beside an event
+/// of length zero on January 1 at noon, 17:00Z.
+fn example(periods: &str, policy: Policy, expected: &[(&str, &str)]) {
+    let line = if periods.contains('Z') {
+        format!("RDATE;VALUE=PERIOD:{periods}")
+    } else {
+        local(periods)
+    };
+    let new_year = "20240101T170000Z";
+    let all = [&[(new_year, new_year)], expected].concat();
+    let text = new_york("20240101T120000", "", &line);
+    assert_spans(NEW_YORK, policy, &text, &all);
+}
+fn example_refused(period: &str, policy: Policy, error: Error) {
+    let text = new_york("20240101T120000", "", &local(period));
+    assert_refused(NEW_YORK, policy, &text, error);
+}
+rows! { example:
+    period_june("20240604T180000/20240604T193000", PRE_TRANSITION,
+        &[("20240604T220000Z", "20240604T233000Z")]);
+    period_june_utc("20240604T220000Z/20240604T233000Z", PRE_TRANSITION,
+        &[("20240604T220000Z", "20240604T233000Z")]);
+    period_june_utc_duration("20240604T220000Z/PT1H30M", PRE_TRANSITION,
+        &[("20240604T220000Z", "20240604T233000Z")]);
+    period_spring_end("20240309T120000/20240310T120000", PRE_TRANSITION,
+        &[("20240309T170000Z", "20240310T160000Z")]);
+    period_spring_day("20240309T120000/P1D", PRE_TRANSITION,
+        &[("20240309T170000Z", "20240310T160000Z")]);
+    period_spring_day_utc("20240309T170000Z/P1D", PRE_TRANSITION,
+        &[("20240309T170000Z", "20240310T160000Z")]);
+    period_spring_hours("20240309T120000/PT24H", PRE_TRANSITION,
+        &[("20240309T170000Z", "20240310T170000Z")]);
+    period_autumn_end("20241102T120000/20241103T120000", PRE_TRANSITION,
+        &[("20241102T160000Z", "20241103T170000Z")]);
+    period_autumn_day("20241102T120000/P1D", PRE_TRANSITION,
+        &[("20241102T160000Z", "20241103T170000Z")]);
+    period_autumn_day_utc("20241102T160000Z/P1D", PRE_TRANSITION,
+        &[("20241102T160000Z", "20241103T170000Z")]);
+    period_autumn_hours("20241102T120000/PT24H", PRE_TRANSITION,
+        &[("20241102T160000Z", "20241103T160000Z")]);
+    period_two_in_spring("20240309T120000/PT24H,20240309T120000/P1D", PRE_TRANSITION,
+        &[("20240309T170000Z", "20240310T170000Z")]);
+    period_two_in_autumn("20241102T120000/PT24H,20241102T120000/P1D", PRE_TRANSITION,
+        &[("20241102T160000Z", "20241103T170000Z")]);
+    period_start_in_gap("20240310T023000/PT1H", PRE_TRANSITION,
+        &[("20240310T073000Z", "20240310T083000Z")]);
+    period_start_in_gap_skip("20240310T023000/PT1H", gap(Gap::Skip), &[]);
+    // "March 10 02:30/04:00 has an end after its start [...] and only adds
+    // nothing."
+    period_skipped_with_an_end("20240310T023000/20240310T040000", gap(Gap::Skip), &[]);
+    period_end_in_gap("20240309T220000/20240310T023000", PRE_TRANSITION,
+        &[("20240310T030000Z", "20240310T073000Z")]);
+    period_computed_end_in_gap_error("20240309T220000/PT4H30M", gap(Gap::Error),
+        &[("20240310T030000Z", "20240310T073000Z")]);
+    period_end_from_both_passes("20241103T013000/20241103T023000", overlap(Overlap::Both),
+        &[("20241103T053000Z", "20241103T073000Z"), ("20241103T063000Z", "20241103T083000Z")]);
+    period_day_from_both_passes("20241103T013000/P1D", overlap(Overlap::Both),
+        &[("20241103T053000Z", "20241104T063000Z"), ("20241103T063000Z", "20241104T063000Z")]);
+    period_in_the_second_pass("20241103T063000Z/PT1H", PRE_TRANSITION,
+        &[("20241103T063000Z", "20241103T073000Z")]);
+}
+rows! { example_refused:
+    period_start_in_gap_error("20240310T023000/PT1H", gap(Gap::Error), Error::MissingTime);
+    period_end_in_gap_error("20240309T220000/20240310T023000", gap(Gap::Error),
+        Error::MissingTime);
+    period_end_in_overlap_error("20241102T220000/20241103T013000", overlap(Overlap::Error),
+        Error::RepeatedTime);
+    period_end_before_moved_start("20240310T023000/20240310T031500", PRE_TRANSITION,
+        Error::Invalid(Reason::EndNotLater));
+    // "Under gap Skip the same period has no start, and it is `Invalid` too".
+    period_skipped_and_invalid("20240310T023000/20240310T031500", gap(Gap::Skip),
+        Error::Invalid(Reason::EndNotLater));
+}
+
+#[test]
+fn periods_of_a_floating_and_of_a_utc_event() {
+    let text = "DTSTART:20240310T000000\nRDATE;VALUE=PERIOD:20240310T013000/20240310T033000";
+    let floating = |zone, midnight: &'static str, span| {
+        assert_spans(zone, PRE_TRANSITION, text, &[(midnight, midnight), span]);
+    };
+    floating(
+        NEW_YORK,
+        "20240310T050000Z",
+        ("20240310T063000Z", "20240310T073000Z"),
+    );
+    floating(
+        "Europe/London",
+        "20240310T000000Z",
+        ("20240310T013000Z", "20240310T033000Z"),
+    );
+    for (text, expected) in [
+        (
+            "DTSTART:20240309T170000Z\nRDATE;VALUE=PERIOD:20240309T170000Z/P1D",
+            &[("20240309T170000Z", "20240310T170000Z")][..],
+        ),
+        // The RDATE of §3.8.5.2.
+        (
+            "DTSTART:19960402T010000Z\nDURATION:PT1H\nRDATE;VALUE=PERIOD:\
+             19960403T020000Z/19960403T040000Z,19960404T010000Z/PT3H",
+            &[
+                ("19960402T010000Z", "19960402T020000Z"),
+                ("19960403T020000Z", "19960403T040000Z"),
+                ("19960404T010000Z", "19960404T040000Z"),
+            ],
+        ),
+    ] {
+        let plan = Schedule::parse(text).unwrap().compile().unwrap();
+        assert_eq!(spans(&plan), pairs(expected), "{text}");
+    }
+}
+
+/// Each fault of a line, from "Reading a period" and "Faults of a period". An
+/// unknown property follows, so none of them waits for the last line.
+#[test]
+fn faults_of_a_period_in_its_line() {
+    let invalid = Error::Invalid;
+    let leap = Error::Unsupported(Reason::LeapSecond);
+    let mixed = Error::Unsupported(Reason::MixedTimeBases);
+    let ny = "TZID=America/New_York;VALUE=PERIOD";
+    for (line, error) in [
+        // Forms.
+        (
+            "RDATE:20240604T160000Z/PT1H".into(),
+            invalid(Reason::DateTimeSyntax),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z".into(),
+            invalid(Reason::ValueType),
+        ),
+        ("RDATE;VALUE=PERIOD:".into(), invalid(Reason::ValueType)),
+        (
+            "RDATE;VALUE=PERIOD:20240604/20240605".into(),
+            invalid(Reason::DateTimeSyntax),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/".into(),
+            invalid(Reason::DateTimeSyntax),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:/PT1H".into(),
+            invalid(Reason::DateTimeSyntax),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/PT1H/PT1H".into(),
+            invalid(Reason::DurationSyntax),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/P1W2D".into(),
+            invalid(Reason::DurationSyntax),
+        ),
+        // "a leading `-` and a total of zero are `Invalid`"
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/-PT1H".into(),
+            invalid(Reason::NegativeDuration),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/PT0S".into(),
+            invalid(Reason::ZeroLength),
+        ),
+        // "a `Z` at the start or the end of a period on a line with TZID is
+        // `Invalid`"
+        (
+            format!("RDATE;{ny}:20240604T160000Z/PT1H"),
+            invalid(Reason::DateParameters),
+        ),
+        (
+            format!("RDATE;{ny}:20240604T120000/20240604T170000Z"),
+            invalid(Reason::DateParameters),
+        ),
+        // Leap seconds, and "The start of a period is read before its end."
+        (
+            "RDATE;VALUE=PERIOD:20240604T160060Z/PT0S".into(),
+            leap.clone(),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/20240604T170060Z".into(),
+            leap,
+        ),
+        // "A value without a `/` is no period [...] and comes before its start
+        // is read".
+        (
+            "RDATE;VALUE=PERIOD:20240604T160060Z".into(),
+            invalid(Reason::ValueType),
+        ),
+        // Two bases in one period, and the form of the end before the basis.
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/20240604T130000".into(),
+            mixed.clone(),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000/20240604T170000Z".into(),
+            mixed.clone(),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000/PT0S".into(),
+            invalid(Reason::ZeroLength),
+        ),
+        // A floating period of a zoned event.
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000/PT1H".into(),
+            mixed.clone(),
+        ),
+        (
+            "RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20240604T160000/PT1H".into(),
+            mixed,
+        ),
+        // "End not later than the start, both in UTC".
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/20240604T160000Z".into(),
+            invalid(Reason::EndNotLater),
+        ),
+        // Values from left to right.
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/20240604T160000Z,x".into(),
+            invalid(Reason::EndNotLater),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240604T160000Z/PT1H,20240604T160000/PT1H,x".into(),
+            Error::Unsupported(Reason::MixedTimeBases),
+        ),
+        // "Only RDATE takes periods."
+        (
+            "EXDATE;VALUE=PERIOD:20240604T160000Z/PT1H".into(),
+            Error::Unsupported(Reason::ValueType),
+        ),
+        (
+            "DTEND;VALUE=PERIOD:20240604T160000Z/PT1H".into(),
+            Error::Unsupported(Reason::ValueType),
+        ),
+    ] {
+        let line: String = line;
+        let text = new_york("20240603T120000", "", &format!("{line}\nX-A:1"));
+        assert_eq!(refusal(&text), error, "{line}");
+    }
+    let start = "DTSTART;VALUE=PERIOD:20240604T160000Z/PT1H";
+    assert_eq!(refusal(start), Error::Unsupported(Reason::ValueType));
+    // "A DATE event with a period is `Unsupported(Reason::MixedTimeBases)`".
+    for period in ["20240604T160000Z/PT1H", "20240604T160000/P1D"] {
+        let text = format!("DTSTART;VALUE=DATE:20240603\nRDATE;VALUE=PERIOD:{period}");
+        let mixed = Error::Unsupported(Reason::MixedTimeBases);
+        assert_eq!(refusal(&text), mixed, "{text}");
+        let start_last = "DTSTART;VALUE=DATE:20240603";
+        let text = format!("RDATE;VALUE=PERIOD:{period}\n{start_last}");
+        assert_eq!(refusal(&text), mixed, "{text}");
+    }
+}
+
+/// "Duration over the limit: `OutOfRange`, after the length of the event is
+/// checked against it, before the rule is bound to its start".
+#[test]
+fn a_period_over_the_limit_comes_after_the_event() {
+    let invalid = Error::Invalid;
+    let over = "RDATE;VALUE=PERIOD:20240604T160000Z/P3652059D\n";
+    // June 3, 2024 is a Monday.
+    let unsynchronized = "RRULE:FREQ=DAILY;BYDAY=TU\n";
+    let start = "DTSTART:20240603T160000Z\n";
+    for (lines, error) in [
+        ([over, start, unsynchronized, ""], Error::OutOfRange),
+        (
+            [over, start, "", "X-A:1"],
+            Error::Unsupported(Reason::Property),
+        ),
+        (
+            [over, start, "RRULE:FREQ=X", ""],
+            invalid(Reason::Frequency),
+        ),
+        ([over, "", "", ""], invalid(Reason::MissingStart)),
+        (
+            [over, start, "DTEND:20240603T160000Z", ""],
+            invalid(Reason::EndNotLater),
+        ),
+        (
+            [over, start, "DURATION:PT1H\n", "DTEND:20240603T170000Z"],
+            invalid(Reason::EndWithDuration),
+        ),
+    ] {
+        let text = lines.concat();
+        assert_eq!(refusal(&text), error, "{text}");
+    }
+}
+
+/// "Compilation, with the other RDATE values", and the ends "after DTEND is
+/// compared with DTSTART", "in the order written, each with its end label first
+/// and then the comparison".
+#[test]
+fn faults_of_periods_at_compilation_in_order() {
+    let strict = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+        ..PRE_TRANSITION
+    };
+    let not_later = Error::Invalid(Reason::EndNotLater);
+    let missing = "20240310T023000";
+    let repeated = "20241103T013000";
+    let noon = "20240309T120000";
+    let end_missing = format!("20240309T220000/{missing}");
+    let end_repeated = format!("20241102T220000/{repeated}");
+    let reversed = "20240604T120000/20240604T110000";
+    let plain = |label| format!("RDATE;TZID=America/New_York:{label}");
+    for (text, error) in [
+        // Starts, among the other RDATE values in the order written.
+        (
+            new_york(
+                noon,
+                "",
+                &[plain(repeated), local(&format!("{missing}/PT1H"))].join("\n"),
+            ),
+            Error::RepeatedTime,
+        ),
+        (
+            new_york(
+                noon,
+                "",
+                &[local(&format!("{missing}/PT1H")), plain(repeated)].join("\n"),
+            ),
+            Error::MissingTime,
+        ),
+        // A later RDATE and DTSTART come before an end.
+        (
+            new_york(noon, "", &[local(&end_missing), plain(repeated)].join("\n")),
+            Error::RepeatedTime,
+        ),
+        (
+            new_york(repeated, "", &local(&end_missing)),
+            Error::RepeatedTime,
+        ),
+        // So does DTEND, and its comparison.
+        (
+            new_york(noon, repeated, &local(&end_missing)),
+            Error::RepeatedTime,
+        ),
+        (
+            new_york(noon, "20240309T110000", &local(&end_missing)),
+            not_later.clone(),
+        ),
+        // The periods in order.
+        (
+            new_york(noon, "", &local(&format!("{end_missing},{reversed}"))),
+            Error::MissingTime,
+        ),
+        (
+            new_york(noon, "", &local(&format!("{reversed},{end_missing}"))),
+            not_later.clone(),
+        ),
+        (
+            new_york(noon, "", &local(&format!("{end_repeated},{end_missing}"))),
+            Error::RepeatedTime,
+        ),
+    ] {
+        assert_refused(NEW_YORK, strict, &text, error);
+    }
+    // "A period is checked whether or not an EXDATE removes its start".
+    let excluded = format!(
+        "{}\nEXDATE;TZID=America/New_York:{missing}",
+        local("20240310T023000/20240310T031500")
+    );
+    let text = new_york(noon, "", &excluded);
+    assert_refused(NEW_YORK, PRE_TRANSITION, &text, not_later);
+}
+
+/// "An end outside the supported years is `OutOfRange`", and a computed one
+/// "only when it is reported".
+#[test]
+fn a_period_that_ends_after_the_last_second() {
+    let west = || table("Z", -5 * HOUR, &[]);
+    let compile = |end: &str| {
+        let text = format!(
+            "DTSTART;TZID=Z:20240101T000000\nRDATE;TZID=Z;VALUE=PERIOD:99991231T180000/{end}"
+        );
+        Schedule::parse(&text)
+            .unwrap()
+            .compile_in(west(), PRE_TRANSITION)
+    };
+    // 18:00 is 23:00Z, and 20:00 is in the year 10000.
+    let refused = compile("99991231T200000").map(|_| ());
+    assert_eq!(refused, Err(Error::OutOfRange));
+    let start = at("99991231T230000Z");
+    let plan = compile("99991231T185959").unwrap();
+    assert_eq!(plan.end_of(start, WORK), Ok(Some(at(LAST))));
+    let plan = compile("PT1H").unwrap();
+    assert_eq!(plan.end_of(start, WORK), Err(Error::OutOfRange));
+    assert_eq!(plan.matches(start, WORK), Ok(true));
+    let first = at("20240101T050000Z");
+    assert_eq!(plan.end_of(first, WORK), Ok(Some(first)));
+}
+
+/// "two periods are equal if the starts are written alike, in basis and time,
+/// and the ends are equal date-times or equal pairs (d, t)".
+#[test]
+fn periods_compare_as_written() {
+    let schedule = |lines: &str| Schedule::parse(&new_york(A, "", lines)).expect(lines);
+    let period = |text: &str| schedule(&local(text));
+    let hour = period("20240604T120000/PT1H");
+    assert_eq!(hour, period("20240604T120000/PT60M"));
+    let week = period("20240604T120000/P1W");
+    assert_eq!(week, period("20240604T120000/P7D"));
+    let day = period("20240604T120000/P1D");
+    for other in [
+        "20240604T120000/PT24H",
+        "20240604T120000/20240605T120000",
+        "20240604T130000/P1D",
+        "20240604T120000/P1D,20240604T120000/PT1H",
+    ] {
+        assert_ne!(day, period(other), "{other}");
+    }
+    assert_ne!(hour, schedule("RDATE;VALUE=PERIOD:20240604T160000Z/PT1H"));
+    let plain = "RDATE;TZID=America/New_York:20240604T120000";
+    assert_ne!(hour, schedule(plain));
+    let both = schedule(&format!("{plain}\n{}", local("20240604T120000/PT1H")));
+    assert_ne!(hour, both);
+    // Values compare as sets.
+    let (a, b) = ("20240604T120000/PT1H", "20240604T120000/PT2H");
+    assert_eq!(period(&format!("{a},{b}")), period(&format!("{b},{a},{b}")));
+    use std::hash::{BuildHasher, RandomState};
+    let state = RandomState::new();
+    let hash = |s: &Schedule| state.hash_one(s);
+    assert_eq!(hash(&hour), hash(&period("20240604T120000/PT60M")));
+    assert_eq!(
+        hash(&period(&format!("{a},{b}"))),
+        hash(&period(&format!("{b},{a},{b}")))
+    );
+}
+
+/// "Take the event of June 3 12:00 without a rule, with an EXDATE for it and
+/// the periods June 4 18:00/PT30M and June 4 18:00/PT2H."
+#[test]
+fn a_period_is_an_explicit_date_for_known_empty() {
+    let periods = local("20240604T180000/PT30M,20240604T180000/PT2H");
+    let exdate = "\nEXDATE;TZID=America/New_York:20240603T120000";
+    let evening = at("20240604T220000Z");
+    for zone in zones(NEW_YORK) {
+        let compile = |more: &str| {
+            let rest = format!("{periods}{exdate}{more}");
+            let schedule = Schedule::parse(&new_york("20240603T120000", "", &rest));
+            schedule
+                .unwrap()
+                .compile_in(zone.clone(), PRE_TRANSITION)
+                .unwrap()
+        };
+        let plan = compile("");
+        assert_eq!(plan.next(at("20240101T000000Z"), 1), Ok(Next::At(evening)));
+        assert_eq!(plan.next(evening, WORK), Ok(Next::Exhausted));
+        let window = at("20240604T000000Z")..at("20240606T000000Z");
+        let limits = |work| Limits { items: 9, work };
+        let page = plan.overlapping(window.clone(), limits(2)).unwrap();
+        let [item] = page.items() else { panic!() };
+        assert_eq!(
+            (item.start(), item.end()),
+            (evening, at("20240605T000000Z"))
+        );
+        let short = plan.overlapping(window, limits(1));
+        assert_eq!(short, Err(Error::BudgetExceeded));
+        let empty = compile(",20240604T180000");
+        assert_eq!(empty.next(evening, 0), Ok(Next::KnownEmpty));
+    }
+}

@@ -2,11 +2,12 @@
 //! durations" in docs/rfc5545.md.
 use super::{
     calendar::{DAY, END},
-    query::effort,
+    query::{effort, instants, utc},
     resolution::Mapping,
     zone::{apply, hits},
     Basis, Error, Gap, Instant, Overlap, Policy, Reason, Zone,
 };
+use alloc::{collections::BinaryHeap, vec::Vec};
 use core::str::FromStr;
 
 /// How long each occurrence of a plan lasts: a number of days on the calendar
@@ -161,10 +162,10 @@ impl FromStr for Length {
     }
 }
 
-/// The end of the event as a fragment gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The end of the event or of a period as a fragment gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum End {
-    /// DTEND, read as the basis says.
+    /// DTEND, read as the basis says. In a period, read as its start is.
     At(i64),
     /// DURATION, or the resolved or attached length of a plan.
     After(Span),
@@ -196,8 +197,8 @@ impl End {
             }
         })
     }
-    /// The span from DTSTART to this end. A written end is a label that the
-    /// policy can reject.
+    /// The span from DTSTART, or the start of a period, to this end. A written
+    /// end is a label that the policy can reject.
     pub(super) fn span(self, start: i64, ends: Ends<'_>) -> Result<Span, Error> {
         let end = match self {
             Self::After(span) => return Ok(span),
@@ -227,13 +228,17 @@ impl End {
 }
 
 /// A length within the limit. Zero for a timed start without an end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct Span {
     days: i64,
     seconds: i64,
 }
 
 impl Span {
+    pub(super) fn length(self) -> Length {
+        // Neither part is negative.
+        Length::nominal(self.days as u64, self.seconds as u64)
+    }
     /// The length of an event without DTEND and DURATION.
     fn default_for(date: bool) -> Self {
         Self {
@@ -250,6 +255,46 @@ fn supported(t: i64) -> Result<Instant, Error> {
         .ok_or(Error::OutOfRange)
 }
 
+/// The periods of a fragment and, in a plan, the ends that they give. See "RDATE
+/// with periods" in docs/rfc5545.md.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Periods {
+    /// The place of each period in the additions, ascending, and its end.
+    pub written: Vec<(usize, End)>,
+    /// Each start that a period has in a plan and its end there, ascending. So
+    /// the latest end of a start is the last one. An excluded start is among
+    /// them, and nothing asks for its end.
+    ends: Vec<(i64, i64)>,
+    /// The most seconds that one of the periods can last, also one without a
+    /// start.
+    reach: i64,
+}
+
+impl Periods {
+    /// Resolve the ends, in the order written. `dates` are the additions.
+    pub(super) fn resolve(&mut self, dates: &[i64], ends: Ends<'_>) -> Result<(), Error> {
+        let mut found = BinaryHeap::new();
+        for &(place, end) in &self.written {
+            let date = dates[place];
+            let span = match end {
+                // Two instants. A fragment holds them in order.
+                End::At(end) if date < 0 => Span {
+                    days: 0,
+                    seconds: end - utc(date),
+                },
+                _ => end.span(date, ends)?,
+            };
+            self.reach = self.reach.max(ends.reach(span));
+            let starts = instants(ends.zone, ends.policy, date)?;
+            for start in starts.into_iter().flatten() {
+                found.push((start, ends.end(start, span)?));
+            }
+        }
+        self.ends = found.into_sorted_vec();
+        Ok(())
+    }
+}
+
 /// What the end of an occurrence depends on besides its start and length.
 #[derive(Clone, Copy)]
 pub(super) struct Ends<'a> {
@@ -257,6 +302,8 @@ pub(super) struct Ends<'a> {
     pub policy: Policy,
     /// Whether the starts are the midnights of dates.
     pub date: bool,
+    /// Those of the plan, which replace the length at their starts.
+    pub periods: Option<&'a Periods>,
 }
 
 impl Ends<'_> {
@@ -279,18 +326,28 @@ impl Ends<'_> {
     pub(super) fn span_or_default(self, span: Option<Span>) -> Span {
         span.unwrap_or(Span::default_for(self.date))
     }
-    /// The most seconds that an occurrence can last. A zone moves the end of
-    /// some days by up to the distance between its offsets.
+    /// The most seconds that an occurrence can last, of this length or of a
+    /// period. A zone moves the end of some days by up to the distance between
+    /// its offsets.
     pub(super) fn reach(self, span: Span) -> i64 {
         let shift = match self.zone {
             Some(zone) if span.days > 0 => zone.offset_width(),
             _ => 0,
         };
-        span.days * DAY + span.seconds + shift
+        let periods = self.periods.map_or(0, |periods| periods.reach);
+        periods.max(span.days * DAY + span.seconds + shift)
     }
     /// The end of the occurrence at `start`, which can be after the last
     /// supported instant.
     pub(super) fn end(self, start: i64, span: Span) -> Result<i64, Error> {
+        if let Some(periods) = self.periods {
+            let after = periods.ends.partition_point(|&(s, _)| s <= start);
+            if let Some(&(s, end)) = periods.ends[..after].last() {
+                if s == start {
+                    return Ok(end);
+                }
+            }
+        }
         let label = if self.date {
             self.midnight(start)
         } else if span.days == 0 {
