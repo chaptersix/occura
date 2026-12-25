@@ -71,6 +71,10 @@ which a query returns `BudgetExceeded`.
   affected.
 - `Schedule::parse` reads one DTEND or DURATION. Both were
   `Unsupported(Reason::Property)`. They change no start and no work (#89).
+- `Schedule::parse` accepts `RDATE;VALUE=PERIOD`, and RDATE and EXDATE in UTC when
+  DTSTART has a TZID. They were `Unsupported(ValueType)` and
+  `Unsupported(MixedTimeBases)`. A value in UTC before a DTSTART with another basis
+  can move the fault to a later line (#153).
 
 ### API changes to the unreleased recurrence module
 
@@ -180,6 +184,9 @@ which a query returns `BudgetExceeded`.
   specs and `RecurrenceSet` do not have it (#38).
 - `Eq` and `Hash` on `RRule`, `Schedule`, `Cron` and `Basis`. They compare
   the validated parts, not the source text (#17).
+- `Schedule::periods` with the types `Period` and `PeriodEnd`, `utc_additions` and
+  `utc_exceptions`. `additions` and `exceptions` still return the values that are
+  read as the basis says, and no others (#153).
 
 ## 0.1.0-alpha.1
 

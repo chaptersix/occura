@@ -22,7 +22,11 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
   at most one RRULE, at most one of
   [DTEND and DURATION](rfc5545.md#reading-dtend-and-duration), and any number
   of RDATE and EXDATE lists. A standalone DTSTART is a single occurrence. All
-  dates share a time basis.
+  dates share a time basis, except that
+  [RDATE and EXDATE can be in UTC](rfc5545.md#utc-values-on-a-zoned-start) when
+  DTSTART has a TZID. An RDATE can hold
+  [periods](rfc5545.md#rdate-with-periods), which add starts with a length of
+  their own.
 * Use Gregorian whole seconds, years 0001–9999. UTC uses YYYYMMDDTHHMMSSZ.
   Named local times use `DTSTART;TZID=Area/Location:YYYYMMDDTHHMMSS`.
   The TZID can be quoted. The quotes are not part of the name.
@@ -49,7 +53,12 @@ the property name. Bind it to a UTC start with `Schedule::from_rule`.
 
 `RRule`, `Schedule` and `Cron` report their validated parts, so an editor
 does not have to parse the text again. `Schedule::start`, `additions` and
-`exceptions` return civil readings, to be read as `Schedule::basis` says.
+`exceptions` return civil readings, to be read as `Schedule::basis` says. Three
+other accessors return the values that need more than a reading:
+`utc_additions` and `utc_exceptions` the instants of values in UTC beside a start
+with a TZID, and `periods` each period with its end. Every RDATE value is in
+exactly one of `additions`, `utc_additions` and `periods`. `ScheduleBuilder` has
+no method for these forms. Write them as text.
 
 `RRule::builder` and `Schedule::builder` write their parts as text and parse
 it. A builder therefore accepts what the parser accepts and returns the
@@ -424,7 +433,9 @@ when `matches` at that instant fails.
 
 ### Search and work
 
-Let N = 86,400 d + t be the length of a plan. An occurrence in progress at a
+Let N = 86,400 d + t be the length of a plan. A plan with periods has several, and
+its lower bound is [the least that they give](rfc5545.md#periods-in-an-overlap-query).
+An occurrence in progress at a
 starts at a − N − V + 1 or later. V is 0 when d = 0 or the plan is in UTC.
 Otherwise it is the largest minus the smallest UTC offset that the zone snapshot
 has at any supported instant. For New York that is one hour. It is always below
@@ -451,7 +462,9 @@ rule can only be counted from DTSTART.
 A call that returns n items therefore costs at most what a query for starts, from
 where step 1 begins, costs to reach its (n + 1 + r)th start or b, plus n + 1 + r.
 Here r is the number of starts tested and rejected. All of them lie within 2V of
-the lower bound, so r does not grow with the length, and r = 0 when V = 0. For a
+the lower bound, so r does not grow with the length, and r = 0 when V = 0. That
+does not hold for a plan with periods. There r can be every start of the rule
+within the longest period. For a
 nominal length on a frequent rule r can still be large: up to 7,200 for a rule of
 every second in New York. The bound of 2V is largest for zones that crossed the
 date line. In Pacific/Apia V is 25 hours 30 minutes and 2V is 183,600 seconds. A

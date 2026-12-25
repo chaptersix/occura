@@ -622,6 +622,7 @@ impl SpecPlan {
             zone: self.zone.as_ref(),
             policy: self.policy,
             date: false,
+            periods: None,
         }
     }
     /// The occurrences of one calendar for labels below `bound`.

@@ -252,6 +252,24 @@ pub struct Plan<S = BTreeSet<i64>> {
     removed: S,
 }
 
+/// An RDATE or EXDATE in UTC on a zoned start, as a [`Schedule`] holds it among
+/// labels, or the instant from that. It is the complement. Labels and instants
+/// are not negative, so the two are never confused.
+pub(super) const fn utc(t: i64) -> i64 {
+    !t
+}
+/// The instants of an RDATE or EXDATE. One in UTC meets no policy.
+pub(super) fn instants(
+    zone: Option<&Zone>,
+    policy: Policy,
+    date: i64,
+) -> Result<[Option<i64>; 2], Error> {
+    if date < 0 {
+        return Ok([Some(utc(date)), None]);
+    }
+    hits(zone, policy, date)
+}
+
 impl Schedule {
     pub(super) fn plan<S: Instants>(&self) -> Result<Plan<S>, Error> {
         if self.basis != Basis::Utc {
@@ -279,12 +297,12 @@ impl<S: Instants> Plan<S> {
         let mut extra = S::default();
         let mut removed = S::default();
         for &t in &s.exceptions {
-            for t in hits(borrowed, policy, t)?.into_iter().flatten() {
+            for t in instants(borrowed, policy, t)?.into_iter().flatten() {
                 removed.insert(t);
             }
         }
         for &t in &s.additions {
-            for t in hits(borrowed, policy, t)?.into_iter().flatten() {
+            for t in instants(borrowed, policy, t)?.into_iter().flatten() {
                 extra.insert(t);
             }
         }
@@ -463,6 +481,7 @@ impl<S: Instants> Plan<S> {
             zone: self.zone.as_ref(),
             policy: self.policy,
             date: self.schedule.basis == Basis::Date,
+            periods: self.schedule.ends_of_periods(),
         }
     }
     /// The occurrences that overlap the window of a search. The scan settles
@@ -1437,6 +1456,7 @@ fn same(a: &Schedule, b: &Schedule) -> bool {
         rule,
         additions,
         exceptions,
+        periods,
     } = a;
     *basis == b.basis
         && *start == b.start
@@ -1444,6 +1464,8 @@ fn same(a: &Schedule, b: &Schedule) -> bool {
         && *rule == b.rule
         && *additions == b.additions
         && *exceptions == b.exceptions
+        && periods.is_none()
+        && b.periods.is_none()
 }
 
 #[cfg(all(kani, occura_small_set))]

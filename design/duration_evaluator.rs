@@ -490,8 +490,7 @@ fn reading_table_in_the_evaluator() {
 }
 
 /// The first fault of each line with dates, with its reason where the profile
-/// names one. A period and a UTC value on a zoned start are refused so far, so the
-/// rows that need one are not compared.
+/// names one. Every row is compared.
 #[test]
 fn date_lines_in_the_evaluator() {
     let (mut wrong, mut refused) = (Vec::new(), Vec::new());
@@ -527,15 +526,7 @@ fn date_lines_in_the_evaluator() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    let names = [
-        "Z and a leap second in the start of a period",
-        "Z and a leap second in the end of a period",
-        "a floating value after one in UTC",
-        "PERIOD in lowercase",
-        "a period repeated, then an RDATE missing",
-        "an RDATE missing, then a period repeated",
-        "two periods, repeated first",
-    ];
+    let names: [&str; 0] = [];
     assert_eq!(refused, names);
     assert_eq!(duration_cases::DATE_LINES.len(), 75);
 }

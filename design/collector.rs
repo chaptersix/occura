@@ -68,6 +68,12 @@ struct Schedule {
     #[cfg(not(collector_explicit_model))]
     exceptions: Vec<i64>,
 }
+impl Schedule {
+    // No query for starts reads the periods of a fragment.
+    fn ends_of_periods(&self) -> Option<&()> {
+        None
+    }
+}
 mod calendar {
     pub const DAY: i64 = 86400;
     pub const END: i64 = 315537897600;
@@ -195,6 +201,7 @@ mod length {
         pub zone: Option<&'a Zone>,
         pub policy: Policy,
         pub date: bool,
+        pub periods: Option<&'a ()>,
     }
 }
 mod spans {

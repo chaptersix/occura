@@ -82,6 +82,27 @@ fn longest_duration_in_a_fragment() {
     assert_eq!(parse(date, "P3652059D"), Err(Error::OutOfRange));
 }
 
+#[test]
+fn longest_period() {
+    let parse = |value: &str| {
+        let text = format!("DTSTART:20240604T160000Z\nRDATE;VALUE=PERIOD:20240604T160000Z/{value}");
+        Schedule::parse(&text)
+    };
+    for (at, past) in [
+        ("PT315537897599S", "PT315537897600S"),
+        ("P3652058D", "P3652059D"),
+        ("P521722W", "P99999999999999999999999999W"),
+    ] {
+        // Its end is out of range only when it is reported.
+        let plan = parse(at).unwrap().compile().unwrap();
+        let start = t("20240604T160000Z");
+        assert_eq!(plan.end_of(start, 9), Err(Error::OutOfRange), "{at}");
+        assert_eq!(plan.matches(start, 9), Ok(true), "{at}");
+        let refused = parse(past).map(|_| ());
+        assert_eq!(refused, Err(Error::OutOfRange), "{past}");
+    }
+}
+
 /// A plan of each format, each with a start at 1970-01-01T00:00:00Z.
 macro_rules! each_plan {
     (|$plan:ident| $check:block) => {{
