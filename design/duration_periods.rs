@@ -784,8 +784,54 @@ fn a_repeated_parameter() {
     }
     let line = format!("RDATE%%{ny}:20240604T120000/PT1H");
     fails(&format!("{START} {line}"), Fault::Invalid);
+    // Before the value is read: another basis, a second of 60 and no date at all.
+    for rest in [
+        ";TZID=Europe/Berlin;TZID=Europe/Berlin:20240604T120000",
+        ";TZID=America/New_York;TZID=America/New_York:20240604T120060",
+        ";VALUE=DATE;VALUE=DATE:x",
+    ] {
+        fails(&format!("{START} RDATE{rest}"), Fault::Invalid);
+    }
     // "DURATION takes no parameter. Any parameter is Unsupported(Reason::Parameter)".
     fails(&format!("{START} DURATION{ny}{ny}:PT1H"), Fault::Parameter);
+}
+
+/// "The parameters of these four lines are read from left to right, and all of them before
+/// the value. Each has its own fault where it is read".
+#[test]
+fn the_first_fault_of_the_parameters() {
+    let ny = "TZID=America/New_York";
+    for name in ["DTEND", "EXDATE"] {
+        for (list, want) in [
+            ("VALUE=PERIOD;VALUE=PERIOD".to_string(), Fault::ValueType),
+            (format!("VALUE=PERIOD;{ny};{ny}"), Fault::ValueType),
+            (format!("{ny};{ny};VALUE=PERIOD"), Fault::Invalid),
+            // "Whatever its value".
+            ("VALUE=DATE;VALUE=PERIOD".to_string(), Fault::Invalid),
+            ("VALUE=PERIOD;X-A=1".to_string(), Fault::ValueType),
+            ("X-A=1;VALUE=PERIOD".to_string(), Fault::Parameter),
+        ] {
+            fails(&format!("{START} {name};{list}:20240604"), want);
+        }
+    }
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for (list, want) in [
+            ("X-A=1;X-A=1".to_string(), Fault::Parameter),
+            (format!("X-A=1;{ny};{ny}"), Fault::Parameter),
+            (format!("{ny};X-A=1;{ny}"), Fault::Parameter),
+            (format!("{ny};{ny};X-A=1"), Fault::Invalid),
+            ("VALUE=TEXT".to_string(), Fault::ValueType),
+            (format!("VALUE=TEXT;{ny};{ny}"), Fault::ValueType),
+        ] {
+            fails(&format!("{START} {name};{list}:x"), want);
+        }
+    }
+    fails(&format!("DTSTART;X-A=1;{ny};{ny}:x"), Fault::Parameter);
+    // An RDATE takes periods, so there the repetition is the fault.
+    fails(
+        &format!("{START} RDATE%%:20240604T160000Z/PT1H"),
+        Fault::Invalid,
+    );
 }
 
 /// "The values of all RDATE lines, the starts of periods included, are resolved in the
