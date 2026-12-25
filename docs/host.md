@@ -9,12 +9,15 @@ selects the parser and translates the result.
 
 | Call | Value |
 |---|---|
-| `open(format, text, start, zone, policy)` | A handle |
+| `open(format, text, start, zone, policy, length)` | A handle |
 | `next(after, effort)` | The least occurrence strictly after `after` |
 | `previous(before, effort)` | The greatest occurrence strictly before `before`. [Cron formats only](#previous-occurrence) |
 | `matches(at, effort)` | Whether `at` is an occurrence |
 | `between(start, end, max_items, effort)` | A page: the first occurrences in `[start, end)` and a cursor if there are more |
 | `resume(start, end, last, max_items, effort)` | The page after the cursor `last` of the same window |
+| `overlapping(start, end, max_items, effort)` | A page of the [occurrences that overlap](#overlapping-occurrences) `[start, end)`, with their ends |
+| `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
+| `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
 | `versions()` | The versions below. It cannot fail |
 
 The same schedules can be queried [many at a time](#batches).
@@ -35,8 +38,17 @@ A handle owns copies of what it needs, so the arguments can be freed. It is
 immutable and can be shared between threads. It keeps the compiled plan, so
 a query neither parses nor compiles.
 
-The text is read first, then the zone is loaded, then the two are combined.
-The first problem is reported.
+`open` works in these steps and reports the first problem:
+
+1. A start with a format that takes none.
+2. The text, with the start of `rrule-value`.
+3. The syntax and sign of the length, and whether it is zero.
+4. Loading the zone.
+5. Compiling the text with the zone and policy.
+6. With the text compiled, then the length attached: a second length, then hours, minutes or seconds for a
+   DATE schedule, then the limit.
+
+Without a length, steps 3 and 6 do nothing.
 
 | Format | Text | Default policy | Profile |
 |---|---|---|---|
@@ -80,6 +92,24 @@ that part.
 
 An unknown format or policy name is `unsupported`.
 
+**Length.** The value of a DURATION property, such as `P1DT2H`, or none. It
+gives every occurrence that [length](rfc5545.md#event-ends-and-durations):
+days move the date and keep the clock reading, and hours, minutes and seconds
+are elapsed time. A fragment with DTEND or DURATION has a length of its own.
+Every format takes this argument. It changes no start. Without any length an
+occurrence ends where it starts.
+
+| Length | Status and reason |
+|---|---|
+| Not a `dur-value` | `invalid`, `DurationSyntax` |
+| Negative | `invalid`, `NegativeDuration` |
+| Zero | `invalid`, `ZeroLength` |
+| Hours, minutes or seconds other than zero, for a DATE schedule | `invalid`, `DateLength` |
+| The text has DTEND or DURATION | `invalid`, `ExistingLength` |
+| Over 315,537,897,599 seconds, with 86,400 for each day | `out-of-range` |
+
+The last three belong to step 6 above and the others to step 3.
+
 ## Effort
 
 `effort` is an upper bound on the work of one query, from 0 through 2³² − 1.
@@ -104,6 +134,34 @@ The cursor is a plain instant and does not record where it came from.
 Resume with the same schedule, zone, policy and window. A rule with COUNT is
 generally charged from DTSTART for every page, so prefer large pages for it.
 
+## Overlapping occurrences
+
+`overlapping`, `resume_overlapping` and `end_of` are the queries of
+[the engine contract](engine.md#occurrences-that-overlap-a-window), for every
+format. A page holds items of key, start and end, in the order of their starts.
+The answer is every occurrence that starts in the window and every one that is
+in progress at its start, so an item can start before the window. An end is
+exclusive, equals the start for a length of zero and can be out of order. The
+key names an occurrence within its schedule and equals the start for every
+format here.
+
+`max_items` and the window are as for [pages](#pages). A page is `ok` even if
+it has no items. Its cursor is the start and the key of its last item, and is
+present only if another occurrence overlaps the window. The cursor can lie
+before the window. One whose start is at or after `end`, or whose two values
+differ, is `invalid` with the reason `Cursor`.
+
+An item that ends after year 9999 fails the page with `out-of-range`.
+
+For an instant at which no occurrence starts, `end_of` succeeds with no value:
+status 0 and a null end, as `matches` there gives `false`. It is not a fault.
+An occurrence that ends after year 9999 has a start and no end that can be
+reported, so `end_of` at that start is `out-of-range` instead.
+
+Under a policy that rejects a local time these
+queries can return `missing-time` or `repeated-time`, as
+[the contract](engine.md#search-and-work) says.
+
 ## Previous occurrence
 
 `previous` is defined for the cron formats, `cron-temporal` included, by
@@ -125,11 +183,11 @@ occurrence at that second.
 
 ## Batches
 
-A batch takes columns: parallel slices of format name, text, start, zone and
-policy name, one row per schedule. A row means what `open` means with its
-values. Two values accept the same calls:
+A batch takes columns: parallel slices of format name, text, start, zone,
+policy name and length, one row per schedule. A row means what `open` means
+with its values. Two values accept the same calls:
 
-* `Rows::new(format, text, start, zone, policy)` holds the columns. A call
+* `Rows::new(format, text, start, zone, policy, length)` holds the columns. A call
   opens the schedules in chunks, answers and discards them. Its memory does
   not grow with the number of rows, apart from the caller's own slices and,
   for `earliest`, a copy of `best`.
@@ -141,21 +199,28 @@ values. Two values accept the same calls:
 |---|---|
 | `next(range, after, effort, out)` | `next` of each row, after one cursor or a cursor per row |
 | `due(range, start..end, max_items, effort, out, pairs)` | `between` of each row, as (row, instant) pairs in the order of rows and then instants |
+| `spans(range, start..end, max_items, effort, out, entries)` | `overlapping` of each row, as (row, key, start, end) entries in the order of rows and then starts |
 | `earliest(range, after, effort, out, best)` | `next`, and the least results with their rows, as many as `best` holds |
 | `least(range, group, after, effort, out, best)` | `next`, and the least result of each group with its row |
 
 **Results.** The caller owns every output slice. `out` has one entry for each
 row of `range`: a status code, a reason code and, for `next`, an instant that
-is 0 unless the status is 0. For `due` it says instead whether the window holds
-more than the items written. No row can fail the call, and every row has the
-status that the single call would have if the call succeeds. That includes a bad cursor, window or
-`max_items`.
+is 0 unless the status is 0. For `due` and `spans` it says instead whether the
+window holds more than the items written. No row can fail the call, and every
+row has the status that the single call would have if the call succeeds. That
+includes a bad cursor, window or `max_items`.
+
+The [conformance file](testing.md#conformance-cases) has no case for `spans`
+of a batch. Its `batches` list is for calls that every binding makes, and a
+binding fails on a call there that it does not know, while its `spans` list
+holds single calls. The [batch tests](../host/tests/batch.rs) compare `spans`
+with `overlapping` row by row.
 
 **Shape.** A call fails only if its arguments do not fit together. It is then
 `invalid` with the reason `BatchShape` and has written nothing. That covers
 columns of different lengths, a range that is reversed or beyond the rows, a
-group or a `len` beyond the columns of `best`, and pairs with less room than
-`max_items`, even if `max_items` is itself over its limit.
+group or a `len` beyond the columns of `best`, and pairs or entries with less
+room than `max_items`, even if `max_items` is itself over its limit.
 
 **Effort.** `effort` has two limits. `row` is the limit of each query. `call`
 is from 0 through 2⁶⁴ − 1, and every row that is attempted takes `row` from it,
@@ -164,16 +229,17 @@ whatever its query needs or its status is. A call therefore attempts at most
 `call` has no effect. The engine does not report what a query used, so `call`
 is a bound and not a measurement.
 
-**Continuing.** If `call` runs out, or the pairs of a row do not fit in the
+**Continuing.** If `call` runs out, or the items of a row do not fit in the
 room that is left, the call returns the row to continue from. That row and
-those after it are `not-attempted`, and no pair belongs to them. Call again
+those after it are `not-attempted`, and no item belongs to them. Call again
 with a range from that row and the matching part of each slice. The outputs
 together equal those of one call without the limit. A row whose pairs did not
 fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
 16 rows, or as many as the call had passed.
 
-`due` writes at most `max_items` for a row in all. For a row with more, pass
-its last item to `resume` of its handle.
+`due` and `spans` write at most `max_items` for a row in all. For a row with
+more, pass its last instant to `resume` of its handle after `due`, and the
+start and key of its last entry to `resume_overlapping` after `spans`.
 
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row
@@ -189,12 +255,13 @@ Any division into ranges gives the same results, so threads can share a
 
 **Sharing.** Equal rows are opened once, and equal rows with an equal cursor
 are answered once in a call. Each zone is loaded once. For `Rows` this holds
-within a chunk of at most 4,096 rows, which ends early once its text has 1 MiB,
-and zones are kept for the whole call. The first chunks of a call are smaller:
-16 rows, then as many as the call has passed. Rows with text over 65,536 bytes
-or a name or start over 255 are refused one by one. A `Batch` call with
-repeated rows needs working memory in proportion to its range. Sharing never changes a result or what
-is taken from `call`.
+within a chunk of at most 4,096 rows, which ends early once its text has 1
+MiB, and zones are kept for the whole call. The first chunks of a call are
+smaller: 16 rows, then as many as the call has passed. Rows with text over
+65,536 bytes or a name or start over 255 are refused one by one. A length over
+255 bytes can be valid and is opened by itself. A `Batch` call with repeated
+rows needs working memory in proportion to its range. Sharing never changes a
+result or what is taken from `call`.
 
 [Measurements](performance.md#batches) at a million rows compare the two.
 

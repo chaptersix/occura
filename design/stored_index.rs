@@ -84,6 +84,7 @@ impl Zones {
         let start: Vec<_> = specs.iter().map(|s| s.start).collect();
         let zone: Vec<_> = specs.iter().map(|s| s.zone).collect();
         let policy: Vec<_> = specs.iter().map(|s| s.policy).collect();
+        let length = vec![None; n];
         let (mut status, mut reason, mut unix) = (vec![777; n], vec![777; n], vec![777; n]);
         let mut out = Answers {
             status: &mut status,
@@ -94,7 +95,7 @@ impl Zones {
             row: WORK,
             call: u64::from(WORK) * u64::from(limit),
         };
-        let rows = Rows::new(&format, &text, &start, &zone, &policy).unwrap();
+        let rows = Rows::new(&format, &text, &start, &zone, &policy, &length).unwrap();
         let rest = (n > limit as usize).then_some(limit as usize);
         assert_eq!(rows.next(0..n, after, effort, &mut out), Ok(rest));
         (0..n).map(|i| (status[i], reason[i], unix[i])).collect()
@@ -104,7 +105,7 @@ impl Zones {
 fn bundled_next(s: &Spec, after: i64) -> Result<i64, Stop> {
     let format = Format::from_name(s.format)?;
     let policy = s.policy.map(NamedPolicy::from_name).transpose()?;
-    open(format, &s.text, s.start, s.zone, policy)?.next(after, WORK)
+    open(format, &s.text, s.start, s.zone, policy, None)?.next(after, WORK)
 }
 
 fn context(zone: &Zone, policy: Option<&str>) -> Context {
@@ -141,7 +142,7 @@ fn stop(status: Status) -> Stop {
         Status::KnownEmpty => "DTSTART:20270101T000000Z\nEXDATE:20270101T000000Z",
         _ => "DTSTART:20270101T000000Z\nRRULE:FREQ=DAILY;COUNT=1",
     };
-    let handle = open(Format::RruleFragment, text, None, None, None).unwrap();
+    let handle = open(Format::RruleFragment, text, None, None, None, None).unwrap();
     let stop = handle.next(T0, WORK).unwrap_err();
     assert_eq!(stop.status, status);
     stop
@@ -571,6 +572,7 @@ fn late_fires() {
         None,
         Some("America/New_York"),
         None,
+        None,
     )
     .unwrap();
     let cursor = index.0[0].cursor;
@@ -585,7 +587,7 @@ fn late_fires() {
 #[test]
 fn retry_after_a_fault() {
     let s = nine_in_new_york();
-    let handle = open(Format::CronKubernetes, &s.text, None, s.zone, None).unwrap();
+    let handle = open(Format::CronKubernetes, &s.text, None, s.zone, None, None).unwrap();
     let fired = T0 + 14 * HOUR;
     let stop = handle.next(fired, 0).unwrap_err();
     assert_eq!(stop.status, Status::BudgetExceeded);

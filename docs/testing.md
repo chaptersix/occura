@@ -411,10 +411,13 @@ code tables with `docs/host.md` and read the engine's source to find an
 the list in [status.rs](../host/src/status.rs) and to the document with the
 next free number, wherever it stands in the engine's enum.
 
+[The tests of lengths and overlap](../host/tests/spans.rs) hold the examples of
+[the contract](engine.md#occurrences-that-overlap-a-window) as host calls.
+
 [The batch tests](../host/tests/batch.rs) compare each batch call with the
 single calls, row by row, for 400 generated batches of valid and invalid rows,
-kept and streamed. They repeat each batch in random ranges with small limits
-and compare the parts with the whole. Unit tests in
+kept and streamed. Some rows have a length. They repeat each batch in random
+ranges with small limits and compare the parts with the whole. Unit tests in
 [tests.rs](../host/src/batch/tests.rs) turn sharing off and test the edges of
 a chunk.
 
@@ -431,17 +434,19 @@ them. Tests by hand cover late fires and what a new snapshot moves.
 ### Conformance cases
 
 [host/conformance.json](../host/conformance.json) holds one list of cases for
-every host: this crate and each binding. `cases` has single calls and
-`batches` has [batch calls](#batch-cases). [The test](../host/tests/conformance.rs)
-runs it here. Each member of `cases` has:
+every host: this crate and each binding. `cases` has single calls,
+`batches` has [batch calls](#batch-cases) and `spans` has the single calls of
+[lengths and overlap](host.md#overlapping-occurrences).
+[The test](../host/tests/conformance.rs) runs it here. Each member of `cases`
+and `spans` has:
 
 | Member | Contents |
 |---|---|
 | `name` | Unique. `gap-POLICY` and `overlap-POLICY` cover the named policies |
 | `source`, `why` | The heading that fixes the result, and how the result follows from it |
-| `open` | The arguments of `open`. `null` is an absent argument |
+| `open` | The arguments of `open`. `null` is an absent argument. `length` is `null` outside `spans` |
 | `query` | The call and its arguments, or `null` if `open` has to fail |
-| `expect` | `status`, the `reason` if the documents fix it, and for status 0 the `value`: an instant, a truth value, or a page with `items` and `more` |
+| `expect` | `status`, the `reason` if the documents fix it, and for status 0 the `value`: an instant, a truth value, or a page with `items` and `more`. In `spans`, `end_of` gives an instant or `null`, and an item is `[key, start, end]` and `more` is `[start, key]` |
 | `utc` | The instants of `query` and `expect` in readable form, for reviewers |
 
 To add a case, derive the result by hand from the source, as
@@ -452,8 +457,15 @@ an input whose meaning is still open. The test checks that the readable
 instants equal the numbers, that each source exists, that every format, named
 policy and status code of a single call is covered, that `previous` has an
 answer in every cron format, both local-time errors, `exhausted` and the refusal
-of every RRULE format, and that any change to an
-expected value is reported.
+of every RRULE format, that `spans` has a case for every status that each of
+its calls can give and that the other lists use none of those calls, and that
+any change to an expected value is reported. `spans` has no batch call: the
+[batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
+calls.
+
+The Python and WebAssembly bindings have no calls for `spans` yet. Each has a
+skipped test that says so (packages D9 and D10 of
+[the plan](../design/calendar.md)).
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -539,7 +551,8 @@ UTC and in a zone with one forward and one backward change. Inputs that
 start with `PAGE` build up to 1,024 intervals and pages of up to 65,536
 items. The batch target builds a table of up to 255 rows, many of them equal
 or different in one column, and makes the [batch calls](host.md#batches) of
-the host API on it, streamed and kept. It compares every output with a model
+the host API on it, `spans` included, streamed and kept. Some rows have a
+length text. It compares every output with a model
 that opens and queries one row at a time, also for ranges, limits and slices
 that do not fit, and joins calls that were cut short. The code is in
 [fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that

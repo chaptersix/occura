@@ -24,7 +24,8 @@ fn status(
     after: &str,
     effort: u32,
 ) -> (Status, Detail) {
-    let answer = open(format, text, start, zone, policy).and_then(|h| h.next(at(after), effort));
+    let answer =
+        open(format, text, start, zone, policy, None).and_then(|h| h.next(at(after), effort));
     let detail = answer.as_ref().err().map_or(Detail::None, |s| s.detail);
     (Status::of(&answer), detail)
 }
@@ -191,21 +192,21 @@ fn faults_of_open_carry_their_reason() {
         ),
     ];
     for ((format, text, start, zone), status, detail) in cases {
-        let stop = open(format, text, start, zone, None).unwrap_err();
+        let stop = open(format, text, start, zone, None, None).unwrap_err();
         assert_eq!(
             (stop.status, stop.detail),
             (status, detail),
             "{text} {start:?} {zone:?}"
         );
     }
-    let stop = open(Format::CronVixie, "@reboot", None, None, None).unwrap_err();
+    let stop = open(Format::CronVixie, "@reboot", None, None, None, None).unwrap_err();
     assert_eq!(stop.to_string(), "unsupported: @reboot");
     assert_eq!((stop.status.code(), stop.detail.code()), (4, 163));
 }
 
 #[test]
 fn query_arguments() {
-    let handle = open(Format::CronPosix2017, "0 0 * * *", None, None, None).unwrap();
+    let handle = open(Format::CronPosix2017, "0 0 * * *", None, None, None, None).unwrap();
     let day = 86_400;
     let code = |r: Result<Page, Stop>| Status::of(&r);
     for bad in [i64::MIN, -62_135_596_801, 253_402_300_800, i64::MAX] {
@@ -246,9 +247,9 @@ fn query_arguments() {
     assert_eq!(handle.between(1, 2, 1, EFFORT), Ok(empty));
     // The last second of the domain can be found, but no window holds it.
     // New York is five hours behind UTC in winter.
-    let utc = open(FRAGMENT, "DTSTART:99991231T235959Z", None, None, None);
+    let utc = open(FRAGMENT, "DTSTART:99991231T235959Z", None, None, None, None);
     let text = "DTSTART;TZID=America/New_York:99991231T185959";
-    let zoned = open(FRAGMENT, text, None, NEW_YORK, None);
+    let zoned = open(FRAGMENT, text, None, NEW_YORK, None, None);
     for end in [utc.unwrap(), zoned.unwrap()] {
         assert_eq!(end.next(0, EFFORT), Ok(253_402_300_799));
         assert_eq!(end.matches(253_402_300_799, EFFORT), Ok(true));
@@ -262,7 +263,7 @@ fn query_arguments() {
 #[test]
 fn formats_keep_their_meaning() {
     let next = |format, text, zone, after| {
-        open(format, text, None, zone, None).and_then(|h| h.next(at(after), EFFORT))
+        open(format, text, None, zone, None, None).and_then(|h| h.next(at(after), EFFORT))
     };
     let new_year = "20250101T000000Z";
     // POSIX: February or any Monday. The others: Mondays in February.
@@ -339,7 +340,15 @@ fn formats_keep_their_meaning() {
 #[test]
 fn named_policies() {
     let day = |text, name| {
-        let handle = open(Format::CronPosix2017, text, None, NEW_YORK, Some(name)).unwrap();
+        let handle = open(
+            Format::CronPosix2017,
+            text,
+            None,
+            NEW_YORK,
+            Some(name),
+            None,
+        )
+        .unwrap();
         let (lo, hi) = ("20250301T000000Z", "20251201T000000Z");
         handle.between(at(lo), at(hi), 10, EFFORT).map(|p| p.items)
     };
@@ -427,7 +436,7 @@ fn cron_agrees_with_the_format_api() {
                             Some(z) => c.compile_in(z.as_zone(), policy),
                             None => c.compile(),
                         });
-                    let handle = open(format, text, None, zone.and(NEW_YORK), name);
+                    let handle = open(format, text, None, zone.and(NEW_YORK), name, None);
                     let (plan, handle) = match (plan, handle) {
                         (Ok(plan), Ok(handle)) => (plan, handle),
                         (plan, handle) => {
@@ -477,7 +486,7 @@ fn cron_agrees_with_the_format_api() {
 #[test]
 fn previous_occurrences() {
     let previous = |format, text, zone, policy, before, effort| {
-        open(format, text, None, zone, policy)
+        open(format, text, None, zone, policy, None)
             .unwrap()
             .previous(at(before), effort)
     };
@@ -533,7 +542,7 @@ fn previous_occurrences() {
         plain(Status::BudgetExceeded)
     );
     // Quartz selects years through 2199.
-    let every_second = open(Format::CronQuartz, "* * * * * ? *", None, None, None).unwrap();
+    let every_second = open(Format::CronQuartz, "* * * * * ? *", None, None, None, None).unwrap();
     let last = at("21991231T235959Z");
     assert_eq!(every_second.previous(253_402_300_799, EFFORT), Ok(last));
     // The RRULE formats have no such query, whatever they hold.
@@ -542,7 +551,7 @@ fn previous_occurrences() {
         assert_eq!(status(previous(FRAGMENT, text, None, None, noon, 0)), other);
     }
     let start = Some("20250101T000000Z");
-    let value = open(VALUE, "FREQ=DAILY", start, None, None).unwrap();
+    let value = open(VALUE, "FREQ=DAILY", start, None, None, None).unwrap();
     assert_eq!(status(value.previous(at(noon), EFFORT)), other);
     let stop = value.previous(at(noon), EFFORT).unwrap_err();
     assert_eq!((stop.status.code(), stop.detail.code()), (4, 6));
@@ -577,7 +586,7 @@ fn more_effort_never_loses_an_answer() {
             Some(NamedPolicy::LiteralClock),
             Some(NamedPolicy::Reject),
         ] {
-            let handle = open(format, text, None, NEW_YORK, policy).unwrap();
+            let handle = open(format, text, None, NEW_YORK, policy, None).unwrap();
             let run = |effort| {
                 (
                     handle.next(after, effort),
@@ -623,7 +632,7 @@ fn more_effort_never_loses_a_previous_answer() {
         (Format::CronQuartz, "0 30 1 LW * ?"),
     ] {
         for policy in [None, Some(NamedPolicy::Reject)] {
-            let handle = open(format, text, None, NEW_YORK, policy).unwrap();
+            let handle = open(format, text, None, NEW_YORK, policy, None).unwrap();
             let before = at("20251104T120000Z");
             let full = handle.previous(before, u32::MAX);
             let first = (0..).find(|&e| handle.previous(before, e) == full).unwrap();

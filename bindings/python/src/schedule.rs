@@ -30,7 +30,7 @@ pub fn open(
 ) -> PyResult<Schedule> {
     let handle = Format::from_name(format).and_then(|format| {
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
-        occura_host::open(format, text, start, zone, policy)
+        occura_host::open(format, text, start, zone, policy, None)
     });
     handle.map(Schedule).map_err(|stop| raise(py, stop))
 }

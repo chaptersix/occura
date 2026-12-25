@@ -49,6 +49,8 @@ pub struct Columns<'a> {
     pub start: Vec<Option<&'a str>>,
     pub zone: Vec<Option<&'a str>>,
     pub policy: Vec<Option<&'a str>>,
+    /// The functions take no lengths, so every row has none.
+    pub length: Vec<Option<&'a str>>,
 }
 
 impl<'a> Columns<'a> {
@@ -77,6 +79,7 @@ impl<'a> Columns<'a> {
             out.start.push(start.get(i)?);
             out.zone.push(zone.get(i)?);
             out.policy.push(policy.get(i)?);
+            out.length.push(None);
         }
         Ok(out)
     }
@@ -88,6 +91,7 @@ impl<'a> Columns<'a> {
             &self.start,
             &self.zone,
             &self.policy,
+            &self.length,
         )
         .expect("the columns have one length")
     }
@@ -108,6 +112,7 @@ impl<'a> Columns<'a> {
                 self.start[i],
                 self.zone[i],
                 policy,
+                None,
             )?)
         };
         single().err().map(|stop: Stop| stop.to_string())
