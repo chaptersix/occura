@@ -287,7 +287,9 @@ are [zones.rs](inputs/src/zones.rs) and
 Nothing under `design/corpus/` changes, and no expected answer is read. The
 cases that `cases.rs` describes by parts have no file and are not recorded. The
 vendored files are recorded [above](#vendored-files), without the offsets of
-their zones, and libical has no recorder here.
+their zones, and libical has no recorder here. The eleven files of the limit on
+the days of a definition (#194), `days-*.ics` and
+`count-does-not-bound-the-days.ics`, are newer than the results and not recorded.
 
 ### The window and the ranges
 
