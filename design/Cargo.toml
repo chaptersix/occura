@@ -134,6 +134,10 @@ name = "series_table"
 path = "series_table.rs"
 
 [[test]]
+name = "series_evaluator"
+path = "series_evaluator.rs"
+
+[[test]]
 name = "set_table"
 path = "set_table.rs"
 

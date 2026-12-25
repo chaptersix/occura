@@ -8,7 +8,10 @@ use alloc::{format, string::String, vec};
 use core::fmt::Debug;
 
 /// Check both promises. Return the units used by an unlimited query.
-fn promises<T: PartialEq + Debug>(case: &str, query: impl Fn(usize) -> Result<T, Error>) -> usize {
+pub(in crate::recurrence) fn promises<T: PartialEq + Debug>(
+    case: &str,
+    query: impl Fn(usize) -> Result<T, Error>,
+) -> usize {
     let (full, spent) = measure(|| query(usize::MAX));
     assert_ne!(full, Err(Error::BudgetExceeded), "{case}");
     let mut budgets: Vec<_> = (0..=12)
@@ -110,7 +113,10 @@ const RULES: [&str; 22] = [
 ];
 
 /// DTSTART on Monday 1 January 2024 where the rule allows it.
-fn schedules(prefix: &str, suffix: &str) -> impl Iterator<Item = (String, Schedule)> {
+pub(in crate::recurrence) fn schedules(
+    prefix: &str,
+    suffix: &str,
+) -> impl Iterator<Item = (String, Schedule)> {
     let mut all = vec![];
     for rule in RULES {
         let start = "20240101T020000";
@@ -136,7 +142,7 @@ fn schedules(prefix: &str, suffix: &str) -> impl Iterator<Item = (String, Schedu
     all.into_iter()
 }
 
-const CURSORS: [&str; 5] = [
+pub(in crate::recurrence) const CURSORS: [&str; 5] = [
     "20231225T000000Z",
     "20240101T020000Z",
     "20240309T235959Z",
@@ -157,7 +163,7 @@ fn utc_queries_keep_both_promises() {
     assert!(n > 800, "{n}");
 }
 
-const ERROR_AT_GAP: Policy = Policy {
+pub(in crate::recurrence) const ERROR_AT_GAP: Policy = Policy {
     gap: crate::recurrence::Gap::Error,
     ..PRE_TRANSITION
 };

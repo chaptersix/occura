@@ -1189,7 +1189,7 @@ pub(super) mod effort {
 
 #[cfg(test)]
 #[path = "work_tests.rs"]
-mod work_tests;
+pub(in crate::recurrence) mod work_tests;
 
 #[cfg(test)]
 #[path = "mode_tests.rs"]

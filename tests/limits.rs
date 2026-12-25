@@ -158,6 +158,80 @@ fn an_end_at_the_last_second() {
     });
 }
 
+// ---- overrides ----
+
+const JANUARY: &str = "DTSTART:20250101T000000Z\nRRULE:FREQ=DAILY";
+
+/// Overrides of one key count as others do, and all but one are dropped.
+fn overrides_of(count: usize) -> Result<Series, Error> {
+    let master = schedule(JANUARY).compile().unwrap();
+    let text = "RECURRENCE-ID:20250102T000000Z\nSTATUS:CANCELLED";
+    let builder = Series::builder(master);
+    let add = |builder: SeriesBuilder, _| builder.with_override(text);
+    (0..count).fold(builder, add).build()
+}
+#[test]
+fn overrides_of_a_series_at() {
+    let series = overrides_of(65_536).unwrap();
+    let start = t("20250101T000000Z");
+    let next = Ok(Next::At(t("20250103T000000Z")));
+    assert_eq!(series.next(start, 100), next);
+}
+#[test]
+fn overrides_of_a_series_past() {
+    let refused = overrides_of(65_537).map(|_| ());
+    assert_eq!(refused, Err(Error::InputLimit));
+    // Without a master too, and also if a text is at fault.
+    let builder = Series::without_master(None, PRE_TRANSITION);
+    let add = |builder: SeriesBuilder, _| builder.with_override("");
+    let refused = (0..65_537).fold(builder, add).build().map(|_| ());
+    assert_eq!(refused, Err(Error::InputLimit));
+}
+
+fn one_override(text: &str) -> Result<Series, Error> {
+    let master = schedule(JANUARY).compile().unwrap();
+    Series::builder(master).with_override(text).build()
+}
+#[test]
+fn greatest_sequence_of_an_override() {
+    let of = |n: &str| {
+        one_override(&format!("RECURRENCE-ID:20250102T000000Z\nSEQUENCE:{n}")).map(|_| ())
+    };
+    let invalid = Err(Error::Invalid(Reason::Property));
+    assert_eq!(of("2147483647"), Ok(()));
+    assert_eq!(of("2147483648"), invalid);
+    assert_eq!(of("0"), Ok(()));
+    assert_eq!(of("-1"), invalid);
+}
+#[test]
+fn longest_duration_of_an_override() {
+    let of = |value: &str| {
+        one_override(&format!("RECURRENCE-ID:20250102T000000Z\nDURATION:{value}")).map(|_| ())
+    };
+    assert_eq!(of(&format!("PT{LONGEST}S")), Ok(()));
+    assert_eq!(of(&format!("PT{}S", LONGEST + 1)), Err(Error::OutOfRange));
+}
+/// The table of "Building a series", with a zone at -10:00: 13:59:59 on the last
+/// day is the last supported second.
+#[test]
+fn a_date_of_an_override_at_the_last_second() {
+    let schedule = schedule("DTSTART;TZID=Test:99991230T120000\nRRULE:FREQ=DAILY");
+    let plan = schedule.compile_in(zone(-36_000), PRE_TRANSITION).unwrap();
+    let of = |key: &str, more: &str| {
+        let text = format!("RECURRENCE-ID;TZID=Test:{key}{more}");
+        let builder = Series::builder(plan.clone()).with_override(&text);
+        builder.build().map(|_| ())
+    };
+    let noon = "99991231T120000";
+    let past = Err(Error::OutOfRange);
+    for (last, expected) in [("135959", Ok(())), ("140000", past)] {
+        let label = format!("99991231T{last}");
+        assert_eq!(of(&label, ""), expected);
+        assert_eq!(of(noon, &format!("\nDTSTART;TZID=Test:{label}")), expected);
+        assert_eq!(of(noon, &format!("\nDTEND;TZID=Test:{label}")), expected);
+    }
+}
+
 /// `from_local` with a source of exactly `len` bytes, using COUNT digits.
 fn local_of(len: usize) -> Result<Schedule, Error> {
     let start = LocalDateTime::new(2025, 1, 1, 0, 0, 0).unwrap();
@@ -339,6 +413,24 @@ fn the_last_second_is_the_last_occurrence() {
     assert_eq!(cron.next_local(label, 1000), Ok(None));
 }
 
+/// The last second is the start of an override, and no later one follows.
+#[test]
+fn the_last_second_is_a_start_of_a_series() {
+    let last = Instant::from_unix(LAST).unwrap();
+    let before = plus(last, -1);
+    let plan = schedule("DTSTART:99991231T000000Z").compile().unwrap();
+    let moved = format!("RECURRENCE-ID:99991231T000000Z\nDTSTART:{last}");
+    let series = Series::builder(plan).with_override(&moved).build().unwrap();
+    assert_eq!(series.next(before, 100), Ok(Next::At(last)));
+    assert_eq!(series.next_at_or_after(last, 100), Ok(Next::At(last)));
+    assert_eq!(series.next(last, 100), Ok(Next::Exhausted));
+    assert_eq!(series.matches(last, 100), Ok(true));
+    let end = QueryTime::from_unix(LAST, 1).unwrap();
+    let window = QueryTime::from(before)..end;
+    let page = series.between(window, limits(10, 100)).unwrap();
+    assert_eq!((page.items, page.more), (vec![last], None));
+}
+
 /// docs/cron.md, "Previous occurrence".
 #[test]
 fn previous_at_the_ends_of_the_era() {
@@ -420,6 +512,23 @@ fn an_item_that_ends_at_the_last_second() {
             assert_eq!(ends_from!(&past, start), none);
             assert_eq!(ends_from!(RecurrenceSet::new().include(past), start), none);
         }};
+    }
+    // By an override. The plan has no other occurrence that ends so late.
+    let once = schedule("DTSTART:99991201T000000Z").compile().unwrap();
+    let key = "RECURRENCE-ID:99991201T000000Z\nDTSTART:99991231T000000Z";
+    let start = t("99991231T000000Z");
+    for (length, ends) in [
+        (86_399, Ok(vec![t("99991231T235959Z")])),
+        (86_400, Err(Error::OutOfRange)),
+    ] {
+        let builder = Series::builder(once.clone());
+        let builder = builder.with_override(&format!("{key}\nDURATION:PT{length}S"));
+        let series = builder.build().unwrap();
+        assert_eq!(ends_from!(&series, start), ends);
+        assert_eq!(
+            ends_from!(RecurrenceSet::new().include(series), start),
+            ends
+        );
     }
     // Daily. The occurrence of December 30 ends at the window at the latest.
     let rule = schedule("DTSTART:99991201T000000Z\nRRULE:FREQ=DAILY");
@@ -507,6 +616,23 @@ fn every_pager(check: fn(&dyn Fn(usize) -> Result<usize, Error>)) {
             .map(taken_spans)
     });
 
+    // Without overrides, and with one that removes an instance of every page.
+    let cancelled = format!("RECURRENCE-ID:{}\nSTATUS:CANCELLED", plus(start, 1));
+    for series in [
+        Series::builder(rule.clone()),
+        Series::builder(rule.clone()).with_override(&cancelled),
+    ] {
+        let series = series.build().unwrap();
+        check(&|n| series.between(window.clone(), l(n)).map(taken));
+        check(&|n| series.resume(window.clone(), start, l(n)).map(taken));
+        check(&|n| series.overlapping(window.clone(), l(n)).map(taken_spans));
+        check(&|n| {
+            series
+                .resume_overlapping(window.clone(), (start, start), l(n))
+                .map(taken_spans)
+        });
+    }
+
     let set = RecurrenceSet::new().include(rule.clone());
     check(&|n| set.between(window.clone(), l(n)).map(taken));
     check(&|n| set.resume(window.clone(), start, l(n)).map(taken));
@@ -584,6 +710,32 @@ fn work_budget_rule_plans() {
     let cursor = plan.first_page(window.clone(), limits(5, 100)).unwrap();
     let cursor = cursor.more.unwrap();
     needs(6, |w| plan.next_page(window.clone(), &cursor, limits(5, w)));
+}
+
+#[test]
+fn work_budget_series() {
+    // What the plan spends, and one unit for the override, which each query
+    // reads once. It removes the second instant.
+    let s = schedule(EVERY_SECOND);
+    let start = t("20250101T000000Z");
+    let window = start..plus(start, 100);
+    let cancelled = format!("RECURRENCE-ID:{}\nSTATUS:CANCELLED", plus(start, 1));
+    let series = Series::builder(s.compile().unwrap());
+    let series = series.with_override(&cancelled).build().unwrap();
+    // The removed instant and the one after it.
+    needs(3, |w| series.next(start, w));
+    needs(2, |w| series.next_at_or_after(start, w));
+    needs(2, |w| series.matches(plus(start, 1), w));
+    // Five starts, the lookahead and the removed one.
+    needs(8, |w| series.between(window.clone(), limits(5, w)));
+    needs(8, |w| series.resume(window.clone(), start, limits(5, w)));
+    // The removed one needs no end.
+    needs(14, |w| series.overlapping(window.clone(), limits(5, w)));
+    needs(14, |w| {
+        series.resume_overlapping(window.clone(), (start, start), limits(5, w))
+    });
+    // The key and the search for it.
+    needs(2, |w| series.unmatched(w));
 }
 
 #[test]

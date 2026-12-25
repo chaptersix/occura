@@ -317,4 +317,4 @@ pub(super) fn first(
 
 #[cfg(test)]
 #[path = "spans_tests.rs"]
-mod tests;
+pub(in crate::recurrence) mod tests;

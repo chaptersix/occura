@@ -141,8 +141,12 @@ macro_rules! query {
         }
     )*};
 }
-query!(Plan, CronPlan, SpecPlan, RecurrenceSet);
+query!(Plan, CronPlan, SpecPlan, RecurrenceSet, Series);
 
+/// A series without overrides, which answers as its plan does.
+fn series(plan: Plan) -> Series {
+    Series::builder(plan).build().unwrap()
+}
 fn only(member: impl Occurrences + Send + Sync + 'static) -> RecurrenceSet {
     RecurrenceSet::new().include(member)
 }
@@ -159,6 +163,8 @@ fn at_nine(length: Option<Length>) -> Vec<Box<dyn Query>> {
     }
     vec![
         Box::new(rule.clone()),
+        Box::new(series(rule.clone())),
+        Box::new(only(series(rule.clone()))),
         Box::new(cron.clone()),
         Box::new(spec.clone()),
         Box::new(only(rule)),

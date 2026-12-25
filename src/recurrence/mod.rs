@@ -384,6 +384,8 @@ mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
+mod series;
+pub use series::{Series, SeriesBuilder};
 mod set;
 pub use set::{Occurrences, RecurrenceSet};
 mod spans;

@@ -15,7 +15,7 @@ const HOUR: i64 = 3600;
 fn at(text: &str) -> i64 {
     text.parse::<Instant>().unwrap().0
 }
-fn zones() -> Vec<Zone> {
+pub(in crate::recurrence) fn zones() -> Vec<Zone> {
     let change = |t, offset| Transition {
         at: Instant(at(t)),
         offset,
@@ -30,7 +30,7 @@ fn zones() -> Vec<Zone> {
         super::super::IanaZone::load(NAME).unwrap().as_zone(),
     ]
 }
-const REJECT: Policy = Policy {
+pub(in crate::recurrence) const REJECT: Policy = Policy {
     gap: Gap::Error,
     overlap: Fold::Error,
     ..PRE_TRANSITION
@@ -97,7 +97,10 @@ fn answer(page: &Spans) -> (Vec<(i64, i64)>, bool) {
 
 /// Every case: a plan with its length, the greatest N + V of that and its
 /// periods, a window and a page size.
-fn cases(policy: Policy, mut check: impl FnMut(&str, &Plan, i64, Range<i64>, usize)) {
+pub(in crate::recurrence) fn cases(
+    policy: Policy,
+    mut check: impl FnMut(&str, &Plan, i64, Range<i64>, usize),
+) {
     for zone in zones() {
         for rule in RULES {
             for start in ["20240301T024500", "20240301T003000"] {
