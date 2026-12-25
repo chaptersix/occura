@@ -466,18 +466,37 @@ fn artifact_lock() -> std::fs::File {
 
 #[test]
 #[ignore = "requires Kani 0.68.0 with stubbing"]
-fn secondly_product() {
-    check(
-        "occura_partition",
-        "stubbing",
-        "secondly_product",
-        &[
-            ("hits.next() == Some(expected)", "SUCCESS"),
-            ("hits.next().is_none()", "SUCCESS"),
-            ("earliest tick", "SATISFIED"),
-            ("latest tick", "SATISFIED"),
-        ],
-    );
+fn secondly_built() {
+    let parts: [(&str, &[&str]); 5] = [
+        (
+            "secondly_built_shape",
+            &[
+                "product.days.len() == 1",
+                "product.positions.is_empty()",
+                "product.size == 1",
+            ],
+        ),
+        ("secondly_built_day", &["product.days[0] == t / DAY"]),
+        (
+            "secondly_built_hour",
+            &["product.hours, Field::One(v) if i64::from(v) == t / 3600 % 24"],
+        ),
+        (
+            "secondly_built_minute",
+            &["product.minutes, Field::One(v) if i64::from(v) == t / 60 % 60"],
+        ),
+        (
+            "secondly_built_second",
+            &["product.seconds, Field::One(v) if i64::from(v) == t % 60"],
+        ),
+    ];
+    each(&parts.map(|(harness, _)| harness), |harness| {
+        let (_, asserted) = parts.iter().find(|(name, _)| *name == harness).unwrap();
+        let mut checks: Vec<_> = asserted.iter().map(|text| (*text, "SUCCESS")).collect();
+        checks.push(("earliest tick", "SATISFIED"));
+        checks.push(("latest tick", "SATISFIED"));
+        check("occura_partition", "stubbing", harness, &checks);
+    });
 }
 
 #[test]
@@ -583,7 +602,11 @@ fn check(cfg: &str, feature: &str, harness: &str, checks: &[(&str, &str)]) {
                 &["--object-bits", "14"][..]
             } else if matches!(
                 harness,
-                "secondly_product"
+                "secondly_built_shape"
+                    | "secondly_built_day"
+                    | "secondly_built_hour"
+                    | "secondly_built_minute"
+                    | "secondly_built_second"
                     | "product_presence"
                     | "product_block"
                     | "month_intersection"
