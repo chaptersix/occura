@@ -2455,7 +2455,8 @@ emit the civil tick in the formula of [Clock.tick](../formal/Clock.lean)
 exactly once and stay within the civil domain. Both extreme ticks were
 reachable. This checks the assumptions on the output side of the
 product builder. It does not establish that the builder creates these
-axes or connect the Rust expression to Lean automatically.
+axes, which the checks below do. It does not connect the Rust expression to
+Lean automatically.
 
 [Ranked.secondly_domain](../formal/Ranked.lean) proves that every
 supported seed and exclusive period end fits in the 39-bit inputs,
@@ -2474,28 +2475,36 @@ second is checked separately. This samples day and clock combinations.
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit secondly_across_civil_days -- --ignored
 ```
 
-The combined builder and iterator check remains open. Replay this experimental check separately.
+The builder has its own checks:
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_product -- --ignored
+cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_built -- --ignored
 ```
 
-`secondly_product` is not currently proved on the nightly runner
-([#78](https://github.com/chaptersix/occura/issues/78)), and no passing run is on
-record. It runs out of time.
+For any valid seed and any civil second t, five [harnesses](../src/recurrence/period.rs)
+construct a plain SECONDLY rule with interval one, Monday week start
+and no limits. They exercise the production product builder, date predicate
+and clock selection on [t, t + 1). Each checks one part of the product:
 
-For any valid seed and any civil second t, the [Rust check](../src/recurrence/period.rs)
-constructs a plain SECONDLY rule with interval one, Monday week start
-and no limits. It exercises the production product builder, date predicate,
-clock selection and iterator on [t, t + 1). The first item must equal
+* `secondly_built_shape`: one day, no positions and size one
+* `secondly_built_day`: the day is t / 86400
+* `secondly_built_hour`: the hour is the single value t / 3600 % 24
+* `secondly_built_minute`: the minute is the single value t / 60 % 60
+* `secondly_built_second`: the second is the single value t % 60
+
+These are the products that `singleton_iteration` accepts. Together the six
+harnesses therefore show that the first item is
 
 ```text
 (t / 86400) * 86400 + (t / 3600 % 24) * 3600 + (t / 60 % 60) * 60 + t % 60
 ```
 
-and the next call must return None. Both civil extremes are required
-witnesses. The date stub asserts the day input is in range and preserves
-it, with arbitrary year and day-of-month and any month from 1 to 12.
+and that the next call returns None. This composition is by inspection. One
+harness for the builder and the iterator together ran out of time at 60 minutes
+([#78](https://github.com/chaptersix/occura/issues/78)). Each of the five
+requires both civil extremes as witnesses. The date stub asserts the day input
+is in range and preserves it, with arbitrary year and day-of-month and any month
+from 1 to 12.
 This includes all correct Gregorian conversions. The plain predicate
 still calls days_in_month, so it requires a valid month.
 
@@ -3203,7 +3212,7 @@ An entry also names a defect in the harness itself if one is known. They still
 run, and the runner prints `not proved` with the issue and the defect. A failed
 check, another cause or a pass fails the test. After a pass, remove the entry.
 A design test compares the list with the harnesses and with this document,
-which says at each of them that it is not proved.
+which says at each of them that it is not proved. The list is empty now.
 
 [A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
 every night in shards. `OCCURA_KANI_SHARD=K/N` selects shard K of N, counted

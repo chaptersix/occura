@@ -134,6 +134,10 @@ name = "series_table"
 path = "series_table.rs"
 
 [[test]]
+name = "series_compared"
+path = "series_compared.rs"
+
+[[test]]
 name = "ical"
 path = "ical.rs"
 

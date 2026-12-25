@@ -637,6 +637,7 @@ mod last_transition {
 // Compare the full candidate path with local interval membership around
 // one transition. The oracle never calls classify, resolve or mapping.
 #[cfg(all(kani, not(feature = "iana")))]
+#[cfg_attr(test, mutants::skip)] // exclude_re does not reach struct fields
 #[kani::proof]
 #[kani::unwind(5)]
 fn counted_transition_image() {

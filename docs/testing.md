@@ -261,9 +261,26 @@ after it, with the inputs and results of the profile's examples. Its properties
 generate zoned series with ranges near offset changes. The two ways agree, pages
 join to one larger page, and `next` walks the starts of `between`.
 
+[series_cases.rs](../design/series_cases.rs) is a table of cases that another author
+derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
+[series_compared.rs](../design/series_compared.rs), by a third author, runs each case
+through the model and compares the whole outcome: every item, `more`, and whether the
+building or the query fails, with which fault. It pins the counts: 292 cases, of which
+288 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
+`Invalid`, so four of the 288 are compared without that reason. If a case differs, the
+profile decides which side is wrong. Report it, and do not change a count.
+
+The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
+first. No case has one. The comparison counts such a case as not comparable, so adding one
+fails the pinned list until a reader is in front of the model.
+
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test series
+cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
 ```
+
+`mise run fresh-properties` also runs the properties of `series` [from a new
+seed](#fresh-seeds).
 
 A failed query returns every fault that it may report. Accept any of them. For
 `Fault::Open` the profile leaves the outcome open. Skip such a case and count it.
@@ -555,10 +572,12 @@ keep it.
 
 cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
 harness, so every mutant inside one survives. The `exclude_re` list in the
-settings names the harness functions of `period.rs` and `zone.rs`. Add a new
-harness there. A few mutants still get through: constants outside a function
-and deleted struct fields. A miss inside `cfg(kani)` code, or in code that
-all features compile out, needs no test.
+settings names every function in `period.rs` and `zone.rs` that only Kani
+compiles, and a design test fails if a name is missing or belongs to shipped
+code. The list does not reach a deleted struct field: a harness that has one
+carries `#[cfg_attr(test, mutants::skip)]`. A negated constant outside a
+function of `period.rs` is excluded as well, since only harnesses have one. A
+miss in code that all features compile out needs no test.
 
 A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
 `-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two
