@@ -38,8 +38,17 @@ A handle owns copies of what it needs, so the arguments can be freed. It is
 immutable and can be shared between threads. It keeps the compiled plan, so
 a query neither parses nor compiles.
 
-The text is read first, then the length, then the zone is loaded, then they
-are combined. The first problem is reported.
+`open` works in these steps and reports the first problem:
+
+1. A start with a format that takes none.
+2. The text, with the start of `rrule-value`.
+3. The syntax and sign of the length, and whether it is zero.
+4. Loading the zone.
+5. Compiling the text with the zone and policy.
+6. Attaching the length: a second length, then hours, minutes or seconds for a
+   DATE schedule, then the limit.
+
+Without a length, steps 3 and 6 do nothing.
 
 | Format | Text | Default policy | Profile |
 |---|---|---|---|
@@ -99,7 +108,7 @@ occurrence ends where it starts.
 | The text has DTEND or DURATION | `invalid`, `ExistingLength` |
 | Over 315,537,897,599 seconds, with 86,400 for each day | `out-of-range` |
 
-The last three are found when the schedule is combined with the zone.
+The last three belong to step 6 above and the others to step 3.
 
 ## Effort
 
@@ -143,8 +152,13 @@ before the window. One whose start is at or after `end`, or whose two values
 differ, is `invalid` with the reason `Cursor`.
 
 An item that ends after year 9999 fails the page with `out-of-range`.
-`end_of` gives nothing, which is status 0 without an instant, for an instant
-at which no occurrence starts. Under a policy that rejects a local time these
+
+For an instant at which no occurrence starts, `end_of` succeeds with no value:
+status 0 and a null end, as `matches` there gives `false`. It is not a fault.
+An occurrence that ends after year 9999 has a start and no end that can be
+reported, so `end_of` at that start is `out-of-range` instead.
+
+Under a policy that rejects a local time these
 queries can return `missing-time` or `repeated-time`, as
 [the contract](engine.md#search-and-work) says.
 
@@ -195,6 +209,12 @@ is 0 unless the status is 0. For `due` and `spans` it says instead whether the
 window holds more than the items written. No row can fail the call, and every
 row has the status that the single call would have if the call succeeds. That
 includes a bad cursor, window or `max_items`.
+
+The [conformance file](testing.md#conformance-cases) has no case for `spans`
+of a batch. Its `batches` list is for calls that every binding makes, and a
+binding fails on a call there that it does not know, while its `spans` list
+holds single calls. The [batch tests](../host/tests/batch.rs) compare `spans`
+with `overlapping` row by row.
 
 **Shape.** A call fails only if its arguments do not fit together. It is then
 `invalid` with the reason `BatchShape` and has written nothing. That covers

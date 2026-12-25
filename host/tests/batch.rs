@@ -854,6 +854,93 @@ fn row_spans_past_the_limit() {
     }
 }
 
+/// `spans` of each row against `overlapping` of its handle, with a row of
+/// every status that it can give. conformance.json has no `spans` batch.
+#[test]
+fn spans_of_every_status_equal_single_calls() {
+    let long: &'static str = " ".repeat(65_537).leak();
+    let fragment = |text, zone, policy| ("rrule-fragment", text, None, zone, policy);
+    let cron = |text, zone| ("cron-posix-2017", text, None, zone, None);
+    let reject = Some("reject");
+    let table = Table::new([
+        DAILY,
+        cron("99 * * * *", None),
+        ("cron-vixie", "@reboot", None, None, None),
+        cron("0 0 * * *", Some("Mars/Olympus")),
+        fragment(
+            "DTSTART;TZID=America/New_York:99991231T235959",
+            NEW_YORK,
+            None,
+        ),
+        cron(long, None),
+        fragment(
+            "DTSTART:20250101T000000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO",
+            None,
+            None,
+        ),
+        // Both fail in the query, at the third start.
+        fragment(
+            "DTSTART;TZID=America/New_York:20250307T023000\nRRULE:FREQ=DAILY",
+            NEW_YORK,
+            reject,
+        ),
+        fragment(
+            "DTSTART;TZID=America/New_York:20251031T013000\nRRULE:FREQ=DAILY",
+            NEW_YORK,
+            reject,
+        ),
+        DAILY,
+    ]);
+    let n = table.text.len();
+    let window = at("20250301T000000Z")..at("20251201T000000Z");
+    let mut seen = BTreeSet::new();
+    for mode in modes(&table) {
+        // Enough effort, none, and too little of the call for the last rows.
+        for effort in [
+            all(10_000),
+            all(0),
+            Effort {
+                row: 10_000,
+                call: 90_000,
+            },
+        ] {
+            let mut got = Columns::new(n);
+            let mut room = Spanned::new(40);
+            let (window, out) = (window.clone(), &mut got.due(0..n));
+            let entries = &mut room.entries();
+            let end = either!(&mode, s => s.spans(0..n, window.clone(), 3, effort, out, entries));
+            let attempted = if effort.call == 90_000 { 9 } else { n };
+            let (used, resume) = end.unwrap();
+            assert_eq!(resume, (attempted < n).then_some(attempted));
+            let mut entries = room.first(used);
+            for i in 0..n {
+                let one = table.open(i);
+                let one = one.and_then(|h| h.overlapping(window.start, window.end, 3, effort.row));
+                let want = if i < attempted {
+                    let detail = one.as_ref().map_or_else(|s| s.detail.code(), |_| 0);
+                    let more = one.as_ref().is_ok_and(|p| p.more.is_some());
+                    (Status::of(&one).code(), detail, more)
+                } else {
+                    (Status::NotAttempted.code(), 0, false)
+                };
+                assert_eq!((got.status[i], got.reason[i], got.more[i]), want, "{i}");
+                if i < attempted {
+                    for o in one.iter().flat_map(|p| &p.items) {
+                        let entry = (i as u64, o.key, o.start, o.end);
+                        assert_eq!(entries.next(), Some(entry), "{i}");
+                    }
+                }
+                seen.insert(want.0);
+            }
+            assert_eq!(entries.next(), None);
+        }
+    }
+    // Known-empty and exhausted are answers of `next` alone.
+    let want: Vec<u32> = Status::ALL.iter().map(|s| s.code()).collect();
+    let want: Vec<u32> = want.into_iter().filter(|c| ![1, 2].contains(c)).collect();
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), want);
+}
+
 /// Equal rows share their occurrences, and rows that differ in their length
 /// alone do not. The days are those of 1970.
 #[test]

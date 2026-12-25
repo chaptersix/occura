@@ -296,3 +296,136 @@ fn rejected_labels() {
         assert_eq!(codes(handle.end_of(label, EFFORT)).0, want);
     }
 }
+
+/// Without a length, or with a good one, `open` reports what it reported
+/// before it took one.
+#[test]
+fn a_length_changes_no_other_fault() {
+    let mars = Some("Mars/Olympus");
+    let gap = "DTSTART;TZID=America/New_York:20250309T023000";
+    let engine = Detail::Engine;
+    let invalid = |reason| (Status::Invalid, engine(reason));
+    let missing = (Status::MissingZone, Detail::None);
+    let reject = Some(NamedPolicy::Reject);
+    let value = Format::RruleValue;
+    let bridge = Format::CronEventBridge;
+    for (format, text, start, zone, policy, want) in [
+        (
+            Format::CronVixie,
+            "x",
+            Some("20250101T000000Z"),
+            mars,
+            None,
+            (Status::Invalid, Detail::UnexpectedStart),
+        ),
+        (
+            value,
+            "FREQ=OFTEN",
+            Some("20250101T000000"),
+            mars,
+            None,
+            invalid(Reason::Frequency),
+        ),
+        (bridge, "0 9 * * ? *", None, mars, None, missing),
+        (
+            bridge,
+            "0 9 * * ? *",
+            None,
+            NEW_YORK,
+            None,
+            (Status::Unsupported, engine(Reason::CronPolicy)),
+        ),
+        (
+            FRAGMENT,
+            gap,
+            None,
+            NEW_YORK,
+            reject,
+            (Status::MissingTime, Detail::None),
+        ),
+    ] {
+        for length in [None, Some("P1D")] {
+            let got = codes(open(format, text, start, zone, policy, length));
+            assert_eq!(got, want, "{text} {length:?}");
+        }
+    }
+}
+
+/// Each step of `open` in docs/host.md reports before the next one. Every
+/// input has the faults of two neighbouring steps.
+#[test]
+fn the_order_of_faults() {
+    let mars = Some("Mars/Olympus");
+    let engine = Detail::Engine;
+    let invalid = |reason| (Status::Invalid, engine(reason));
+    let missing = (Status::MissingZone, Detail::None);
+    let start = Some("20250101T000000Z");
+    let utc = "DTSTART:20250101T000000Z";
+    let date = "DTSTART;VALUE=DATE:20250101";
+    let ended = "DTSTART:20250101T000000Z\nDURATION:PT1H";
+    let gap = "DTSTART;TZID=America/New_York:20250309T023000\nDURATION:PT1H";
+    let dated = "DTSTART;VALUE=DATE:20250101\nDURATION:P1D";
+    let too_long = "PT315537897600S";
+    let reject = Some(NamedPolicy::Reject);
+    let open = |format, text, start, zone, policy, length| {
+        codes(open(format, text, start, zone, policy, length))
+    };
+    // A start that the format does not take, then the text.
+    assert_eq!(
+        open(FRAGMENT, "x", start, None, None, None),
+        (Status::Invalid, Detail::UnexpectedStart)
+    );
+    // The text, then the length.
+    assert_eq!(
+        open(FRAGMENT, "x", None, None, None, Some("x")),
+        invalid(Reason::ContentLine)
+    );
+    // The length, then the zone.
+    assert_eq!(
+        open(FRAGMENT, utc, None, mars, None, Some("x")),
+        invalid(Reason::DurationSyntax)
+    );
+    // Loading the zone, then compiling: EventBridge needs a policy.
+    assert_eq!(
+        open(
+            Format::CronEventBridge,
+            "0 9 * * ? *",
+            None,
+            mars,
+            None,
+            None
+        ),
+        missing
+    );
+    // Compiling, then attaching the length.
+    assert_eq!(
+        open(FRAGMENT, gap, None, NEW_YORK, reject, Some("PT1H")),
+        (Status::MissingTime, Detail::None)
+    );
+    // Within the last step: a second length, a DATE, the limit.
+    assert_eq!(
+        open(FRAGMENT, dated, None, NEW_YORK, None, Some("PT1H")),
+        invalid(Reason::ExistingLength)
+    );
+    assert_eq!(
+        open(FRAGMENT, ended, None, None, None, Some(too_long)),
+        invalid(Reason::ExistingLength)
+    );
+    assert_eq!(
+        open(FRAGMENT, date, None, NEW_YORK, None, Some(too_long)),
+        invalid(Reason::DateLength)
+    );
+}
+
+/// No end to report is a value of nothing. An end that cannot be reported is
+/// a fault.
+#[test]
+fn no_start_is_not_an_end_past_year_9999() {
+    let text = "DTSTART:99991230T230000Z\nDURATION:PT2H\nRRULE:FREQ=DAILY";
+    let daily = fragment(text, None, None);
+    let last = at("99991231T230000Z");
+    assert_eq!(daily.end_of(last - 1, EFFORT), Ok(None));
+    assert_eq!(daily.end_of(last + 1, EFFORT), Ok(None));
+    let past = codes(daily.end_of(last, EFFORT));
+    assert_eq!(past, (Status::OutOfRange, Detail::None));
+}
