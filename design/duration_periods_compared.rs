@@ -324,8 +324,8 @@ fn event(base: impl Strategy<Value = Generated>) -> impl Strategy<Value = Event>
 
 // ---------------------------------------------------------------- queries for starts
 
-/// The starts of an event by the model, for `next`, `between` and `resume`. The model
-/// has only the overlap query. Without lengths that is a query for starts: "a
+/// The starts of an event by the model, for `next`, `between` and `resume`. This
+/// uses only its overlap query. Without lengths that is a query for starts: "a
 /// missing or repeated start label fails the query exactly when it would fail a
 /// `between` query for starts".
 struct Starts {
@@ -678,7 +678,7 @@ fn sets_with_periods_equal_the_model() {
                 tally.add("instants", 1);
                 match check_match(&set, &source, t) {
                     (Compared::Class(_), _) => {
-                        tally.add("instants, set member order, unspecified", 1)
+                        tally.add("instants, set member order, the evaluator differs", 1)
                     }
                     (_, Err(_)) => tally.add("instants, rejected labels that agree", 1),
                     (_, Ok(true)) => tally.add("instants, starts that agree", 1),
@@ -711,8 +711,8 @@ fn sets_with_periods_equal_the_model() {
         ("empty pages that agree", 1_095),
         ("ends out of range that agree", 294),
         ("instants", 27_348),
-        ("instants, rejected labels that agree", 867),
-        ("instants, set member order, unspecified", 173),
+        ("instants, rejected labels that agree", 954),
+        ("instants, set member order, the evaluator differs", 86),
         ("instants, starts that agree", 8_090),
         ("joined pages that equal one call", 4_833),
         ("next, starts that agree", 7_269),
