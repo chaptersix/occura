@@ -297,6 +297,159 @@ fn open_outcomes() {
     assert_eq!(nested.query(window, None, 9), missing);
 }
 
+const STRICT: Policy = Policy {
+    gap: Gap::Reject,
+    fold: Fold::Reject,
+};
+
+fn strict(text: &str, zone: &Zone) -> Source {
+    read(text).unwrap().compile(zone, STRICT).unwrap().into()
+}
+
+/// "The instants from where step 1 begins up to but not including the last
+/// start that step 2 tests, the lookahead counted", and for `matches` "the
+/// cutoff is t if t is a start". New York is at -05:00 until 07:00Z on March 10
+/// and then at -04:00. The missing 02:15 is 06:15Z at the later offset and 07:15Z
+/// at the earlier one, and 01:15 is a start at 06:15Z.
+#[test]
+fn a_rejected_label_at_the_cutoff_does_not_fail() {
+    let zone = zone("America/New_York");
+    let text = "DTSTART;TZID=America/New_York:20240308T001500\n\
+                DURATION:PT30M\nRRULE:FREQ=HOURLY";
+    let missing = Answer::Fails(Fault::MissingTime);
+    let [five, six] = ["20240310T051500Z", "20240310T061500Z"].map(instant);
+    let half = 1_800;
+    let page = |items: &[(i64, i64)], more| {
+        let items = items.to_vec();
+        Answer::Page(Page { items, more })
+    };
+    let window = Window::whole(five, six + 2 * 3_600);
+
+    let plan = strict(text, &zone);
+    assert_eq!(plan.end_of(six), Ok(Some(six + half)));
+    // Inside the span and no start.
+    assert_eq!(plan.end_of(six + 1), Err(missing.clone()));
+    // An excluded start is none, so the window of `matches` is one second long.
+    let without = format!("{text}\nEXDATE;TZID=America/New_York:20240310T011500");
+    assert_eq!(strict(&without, &zone).end_of(six), Err(missing.clone()));
+
+    // A set of one plan answers as the plan does.
+    for source in [
+        plan,
+        Source::Set(vec![(Side::Include, strict(text, &zone))]),
+    ] {
+        // The lookahead is 06:15Z.
+        let first = page(&[(five, five + half)], Some(five));
+        assert_eq!(source.query(window, None, 1), first);
+        // The lookahead is 07:15Z, after a cursor or with a larger page.
+        assert_eq!(source.query(window, None, 2), missing);
+        assert_eq!(source.query(window, Some(five), 1), missing);
+        assert_eq!(source.query(window, Some(six), 1), missing);
+        // Without a lookahead the search goes to b.
+        let short = |to| Window::whole(five, to);
+        assert_eq!(
+            source.query(short(six), None, 9),
+            page(&[(five, five + half)], None)
+        );
+        assert_eq!(source.query(short(six + 1), None, 9), missing);
+    }
+
+    // "An excluded member fails when `matches` fails at a start that the merge
+    // tests." It does not fail at 06:15Z, and it excludes that start.
+    let one = Plan::from_starts([six], &Zone::utc(), PRE_TRANSITION).into();
+    let set = Source::Set(vec![
+        (Side::Include, one),
+        (Side::Exclude, strict(text, &zone)),
+    ]);
+    assert_eq!(set.query(window, None, 9), page(&[], None));
+}
+
+/// "The page fails with the DST error if the rule below gives one before that
+/// start, and with `OutOfRange` otherwise." The gap above, on the last day. The
+/// event at 05:15Z ends at 23:15Z and the one at 06:15Z after the last second.
+#[test]
+fn an_end_out_of_range_comes_before_a_label_at_its_start() {
+    let change = instant("99991231T070000Z");
+    let zone = Zone::table("Test/Late", -18_000, &[(change, -14_400)]);
+    let text = "DTSTART;TZID=Test/Late:99991230T001500\nDURATION:PT18H\nRRULE:FREQ=HOURLY";
+    let source = strict(text, &zone);
+    let after = Some(instant("99991231T050000Z"));
+    let window = Window::whole(instant("99991231T050000Z"), instant("99991231T080000Z"));
+    let answer = source.query(window, after, 5);
+    assert_eq!(answer, Answer::Fails(Fault::OutOfRange));
+    let start = instant("99991231T051500Z");
+    let page = Page {
+        items: vec![(start, start + 18 * 3_600)],
+        more: Some(start),
+    };
+    assert_eq!(source.query(window, after, 1), Answer::Page(page));
+}
+
+/// "For DATE, validate clock selectors and ignore them, including BYSECOND=60."
+/// "A malformed list still fails."
+#[test]
+fn clock_selectors_of_a_date_are_ignored() {
+    let days = |rule: &str| {
+        let text = format!("DTSTART;VALUE=DATE:20240102\nRRULE:FREQ=DAILY;COUNT=2{rule}");
+        let plan = read(&text)?.compile(&Zone::utc(), PRE_TRANSITION)?;
+        Ok(Source::from(plan).occurrences(LAST + 1))
+    };
+    let first = instant("20240102T000000Z");
+    let two = BTreeMap::from([(first, first + DAY), (first + DAY, first + 2 * DAY)]);
+    for rule in [
+        "",
+        ";BYHOUR=9",
+        ";BYHOUR=0,23;BYMINUTE=59",
+        ";BYSECOND=60",
+        ";BYHOUR=09;BYMINUTE=5;BYSECOND=0,60;BYMONTH=1",
+    ] {
+        assert_eq!(days(rule), Ok(two.clone()), "{rule}");
+    }
+    for rule in [
+        ";BYHOUR=24",
+        ";BYHOUR=",
+        ";BYHOUR=9,",
+        ";BYHOUR=+9",
+        ";BYHOUR=009",
+        ";BYMINUTE=60",
+        ";BYSECOND=61",
+        ";BYSECOND=x",
+    ] {
+        assert_eq!(days(rule), Err(Fault::Invalid), "{rule}");
+    }
+    // "Subdaily DATE rules, BYSETPOS left without a selector after discarding
+    // DATE clocks [...] remain outside the accepted domain."
+    assert_eq!(days(";BYHOUR=9;BYSETPOS=1"), Err(Fault::NotModelled));
+    let hourly = "DTSTART;VALUE=DATE:20240102\nRRULE:FREQ=HOURLY;BYHOUR=9";
+    assert_eq!(read(hourly).unwrap_err(), Fault::NotModelled);
+    // A timed start keeps the selector: midnight is no instance.
+    let timed = "DTSTART:20240102T000000Z\nRRULE:FREQ=DAILY;BYHOUR=9";
+    assert_eq!(read(timed).unwrap_err(), Fault::Unsynchronized);
+}
+
+/// "Empty input denotes the empty set." "Only the empty string is the empty
+/// schedule. Blank lines alone are an error". It names no zone.
+#[test]
+fn the_empty_string_is_the_empty_schedule() {
+    let start = instant("20240102T000000Z");
+    for name in ["UTC", "America/New_York"] {
+        let plan = read("").unwrap().compile(&zone(name), STRICT).unwrap();
+        assert_eq!(plan.length(), Length::default());
+        let source = Source::from(plan);
+        assert_eq!(source.occurrences(LAST + 1), BTreeMap::new());
+        assert_eq!(source.end_of(start), Ok(None));
+        let nothing = Page {
+            items: vec![],
+            more: None,
+        };
+        let window = Window::whole(FIRST, LAST);
+        assert_eq!(source.query(window, None, 1), Answer::Page(nothing));
+    }
+    for blank in ["\n", "\r\n", "\n\n"] {
+        assert!(read(blank).is_err(), "{blank:?}");
+    }
+}
+
 /// A member of a set can be a set. Its start comes with the end it reports.
 #[test]
 fn nested_sets() {

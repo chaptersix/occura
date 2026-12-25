@@ -1,6 +1,6 @@
 //! Independent reference model of event ends and of the overlap query.
 //!
-//! Written from two sections alone: "Event ends and durations" in
+//! Written from the documents alone, chiefly "Event ends and durations" in
 //! `docs/rfc5545.md` and "Occurrences that overlap a window" in
 //! `docs/engine.md`. It is simple rather than fast and never calls Occura.
 //! Zone data comes from `tzif_model.rs`, which decodes the bundled TZif bytes.
@@ -11,6 +11,11 @@
 //! 1970-01-01T00:00:00 on a wall clock. Neither is limited to the supported
 //! years, so an end beyond them is an ordinary number here and becomes
 //! `OutOfRange` only where it is reported.
+//!
+//! DATE clock selectors, the empty schedule and rejected labels follow the
+//! sections that define them: "Supported input" and "When a DST error affects a
+//! query" in `docs/engine.md`, "What does the fragment parser accept?" and
+//! "RECUR reader audit" in `docs/rfc5545.md`.
 //!
 //! `read` takes unfolded lines with the parameters TZID and VALUE. It knows
 //! the faults that the profile gives for DTEND and DURATION and their order. A
@@ -35,6 +40,7 @@ mod tzif_model;
 use enumeration::{Frequency, Rule};
 pub use projection::{Fold, Gap};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 pub const DAY: i64 = 86_400;
 /// 0001-01-01T00:00:00 and 9999-12-31T23:59:59, as instants and as labels.
@@ -301,7 +307,8 @@ enum Bound {
 #[derive(Debug)]
 pub struct Fragment {
     basis: Basis,
-    start: i64,
+    /// None for the empty schedule.
+    start: Option<i64>,
     end: Option<End>,
     rule: Option<(Rule, Bound)>,
     additions: Vec<i64>,
@@ -368,6 +375,24 @@ fn dates(parameters: &[&str], value: &str) -> Result<(Basis, Vec<i64>), Fault> {
     Ok((basis, labels))
 }
 
+/// "Readers validate their grammar and discard all three for DATE": one or two
+/// digits for each item, and second 60.
+fn ignored_clock(name: &str, value: &str) -> Result<(), Fault> {
+    let most = match name {
+        "BYHOUR" => 23,
+        "BYMINUTE" => 59,
+        _ => 60,
+    };
+    let valid = |item: &str| {
+        let digits = item.bytes().all(|b| b.is_ascii_digit());
+        digits && item.len() <= 2 && item.parse::<u32>().is_ok_and(|number| number <= most)
+    };
+    match value.split(',').all(valid) {
+        true => Ok(()),
+        false => Err(Fault::Invalid),
+    }
+}
+
 fn rule(value: &str, basis: &Basis) -> Result<(Rule, Bound), Fault> {
     let mut parts = BTreeMap::new();
     for part in value.split(';') {
@@ -418,6 +443,9 @@ fn rule(value: &str, basis: &Basis) -> Result<(Rule, Bound), Fault> {
             }
             "BYMONTH" => rule.months = list(value)?,
             "BYMONTHDAY" => rule.month_days = list(value)?,
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" if *basis == Basis::Date => {
+                ignored_clock(name, value)?;
+            }
             "BYHOUR" => rule.hours = list(value)?,
             "BYMINUTE" => rule.minutes = list(value)?,
             "BYSECOND" => rule.seconds = list(value)?,
@@ -428,11 +456,33 @@ fn rule(value: &str, basis: &Basis) -> Result<(Rule, Bound), Fault> {
     if rule.interval == 0 || matches!(bound, Bound::Count(0)) {
         return Err(Fault::Invalid);
     }
+    // "Subdaily DATE rules, BYSETPOS left without a selector after discarding
+    // DATE clocks [...] remain outside the accepted domain."
+    let subdaily = matches!(
+        rule.freq,
+        Frequency::Secondly | Frequency::Minutely | Frequency::Hourly
+    );
+    let selects =
+        !(rule.months.is_empty() && rule.month_days.is_empty()) || !rule.weekdays.is_empty();
+    if *basis == Basis::Date && (subdaily || !rule.positions.is_empty() && !selects) {
+        return Err(Fault::NotModelled);
+    }
     Ok((rule, bound))
 }
 
 /// "Reading DTEND and DURATION".
 pub fn read(text: &str) -> Result<Fragment, Fault> {
+    // "Only the empty string is the empty schedule."
+    if text.is_empty() {
+        return Ok(Fragment {
+            basis: Basis::Floating,
+            start: None,
+            end: None,
+            rule: None,
+            additions: vec![],
+            exclusions: vec![],
+        });
+    }
     let mut basis: Option<Basis> = None;
     let (mut start, mut dtend, mut length, mut rule_text) = (None, None, None, None);
     let (mut additions, mut exclusions) = (Vec::new(), Vec::new());
@@ -512,7 +562,7 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
     }
     Ok(Fragment {
         basis,
-        start,
+        start: Some(start),
         end,
         rule,
         additions,
@@ -559,6 +609,9 @@ impl Fragment {
     /// Compiles in `zone`, which is UTC for a UTC fragment and the projection
     /// zone for a floating or DATE one.
     pub fn compile(self, zone: &Zone, policy: Policy) -> Result<Plan, Fault> {
+        let Some(first) = self.start else {
+            return Ok(Plan::from_starts([], zone, policy));
+        };
         let named = match &self.basis {
             Basis::Utc => "UTC",
             Basis::Zoned(name) => name,
@@ -583,14 +636,14 @@ impl Fragment {
         // DTSTART, then the rule. DTEND is resolved after them."
         let exclusions = all(&self.exclusions)?;
         let additions = all(&self.additions)?;
-        written(self.start)?;
+        written(first)?;
         let date = self.basis == Basis::Date;
         let length = match self.end {
             None if date => Length::new(1, 0),
             None => Length::default(),
             Some(End::After(length)) => length,
             // "A DATE DTEND is only a count of days and is never resolved."
-            Some(End::At(end)) if date => Length::new((end - self.start) / DAY, 0),
+            Some(End::At(end)) if date => Length::new((end - first) / DAY, 0),
             Some(End::At(end)) => {
                 // Raises the error of an error policy. Otherwise R decides.
                 zone.resolve(end, policy)?;
@@ -598,7 +651,7 @@ impl Fragment {
                 if !supported(&end) {
                     return Err(Fault::OutOfRange);
                 }
-                let start = zone.one(self.start, policy);
+                let start = zone.one(first, policy);
                 if end <= start {
                     return Err(Fault::Invalid);
                 }
@@ -612,7 +665,7 @@ impl Fragment {
             length,
             given: self.end.is_some(),
             starts: Starts::Ruled {
-                first: self.start,
+                first,
                 rule: self.rule,
                 civil_until: matches!(self.basis, Basis::Floating | Basis::Date),
                 additions,
@@ -1009,9 +1062,10 @@ impl Source {
         let own = cutoff.and_then(|cutoff| hits.find(|&s| s >= cutoff));
         match self {
             Source::Plan(plan) => {
-                let stop = own.map_or(window.to.ceil(), |s| s + 1);
+                let end = window.to.ceil();
+                let stop = own.unwrap_or(end);
                 let labels = plan.walk(stop).1;
-                let fault = plan.rejects(&labels, plan.lower(window, after), stop);
+                let fault = plan.rejects(&labels, plan.lower(window, after)..end, stop);
                 fault.into_iter().map(Some).collect()
             }
             Source::Set(members) => failures(members, window, after, own),
@@ -1028,10 +1082,15 @@ impl Source {
     /// of a set fails, since no rule says when the set then fails.
     fn matches(&self, s: i64) -> Result<(), Option<Fault>> {
         match self {
-            Source::Plan(plan) => match plan.rejects(&plan.walk(s + 1).1, s, s + 1) {
-                Some(fault) => Err(Some(fault)),
-                None => Ok(()),
-            },
+            Source::Plan(plan) => {
+                let (starts, labels) = plan.walk(s + 1);
+                // "For `matches` at t the cutoff is t if t is a start."
+                let stop = if starts.contains(&s) { s } else { s + 1 };
+                match plan.rejects(&labels, s..s + 1, stop) {
+                    Some(fault) => Err(Some(fault)),
+                    None => Ok(()),
+                }
+            }
             Source::Set(members) => match members.iter().any(|m| m.1.matches(s).is_err()) {
                 true => Err(None),
                 false => Ok(()),
@@ -1083,14 +1142,16 @@ impl Plan {
     }
 
     /// "When a DST error affects a query": the fault of the rejected label with
-    /// the earliest first projection, of those whose closed span meets the
-    /// instants from `lower` up to but not including `stop`. For a counted rule
-    /// they begin at DTSTART, "when anything is searched".
-    fn rejects(&self, labels: &[Rejected], lower: i64, stop: i64) -> Option<Fault> {
-        if lower >= stop {
+    /// the earliest first projection, of those that begin before `stop` and
+    /// reach the first of the instants `asked`. `stop` is the last start that is
+    /// tested, itself not included, or the end of `asked`: "a candidate whose
+    /// earliest projection is at or beyond that cutoff cannot change the page".
+    /// For a counted rule they begin at DTSTART, "when anything is searched".
+    fn rejects(&self, labels: &[Rejected], asked: Range<i64>, stop: i64) -> Option<Fault> {
+        if asked.is_empty() {
             return None;
         }
-        let lower = if self.counted() { FIRST } else { lower };
+        let lower = if self.counted() { FIRST } else { asked.start };
         let met = labels
             .iter()
             .filter(|label| label.early < stop && label.late >= lower);
@@ -1113,8 +1174,8 @@ impl Plan {
 
         let mut hits = Vec::new();
         let mut tested = 0;
-        // Where step 2 stops: after the lookahead, after the first item whose
-        // end cannot be reported, or at b.
+        // Where step 2 stops: at the lookahead, at the first item whose end
+        // cannot be reported, or at b.
         let mut stop = end;
         for &s in starts.range(lower.min(end)..) {
             tested += 1;
@@ -1122,7 +1183,7 @@ impl Plan {
             if window.meets(s, e) {
                 hits.push((s, e));
                 if hits.len() > items || e > LAST {
-                    stop = s + 1;
+                    stop = s;
                     break;
                 }
             }
@@ -1132,7 +1193,7 @@ impl Plan {
             tested,
             rejected: tested - hits.len(),
         };
-        let answer = match self.rejects(&labels, lower, stop) {
+        let answer = match self.rejects(&labels, lower..end, stop) {
             Some(fault) => Answer::Fails(fault),
             None => page(hits, items),
         };
