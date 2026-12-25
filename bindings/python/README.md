@@ -21,17 +21,47 @@ datetime.datetime(2025, 11, 2, 6, 30, tzinfo=datetime.timezone.utc)
 
 ```
 
-`Schedule` has `next`, `previous`, `matches`, `between` and `resume`. `effort`, the limit
+`Schedule` has `next`, `previous`, `matches`, `between`, `resume` and, for
+[lengths and overlap](#lengths-and-overlap), `end_of`, `overlapping` and
+`resume_overlapping`. `effort`, the limit
 on the work of one query, is a keyword argument with the default 100,000. A
 schedule can be shared between threads. `previous` is
 [for the cron formats alone](../../docs/host.md#previous-occurrence) and raises
 `Unsupported` for the others. The batch calls have no `previous`.
 
+## Lengths and overlap
+
+`open` takes a `length`, the value of a DURATION such as `P1DT2H`, which gives
+every occurrence that length. [The host document](../../docs/host.md#opening-a-schedule)
+has what a day means and which lengths are refused.
+`overlapping(start, end, max_items)` returns `Spans`: every occurrence that
+starts in `[start, end)` or is in progress at `start`, as a tuple of key, start
+and exclusive end. The key names an occurrence within its schedule and equals
+its start for every format. If there are more, `more` is the pair of start and
+key to pass to `resume_overlapping` with the same window. `end_of(start)` is
+the end of the occurrence at `start`, or None if none starts there.
+
+```python
+>>> weekly = occura.open("cron-posix-2017", "0 22 * * 0", length="PT10H")
+>>> monday, later = 1_736_121_600, 1_736_726_400
+>>> page = weekly.overlapping(monday, later, 1)
+>>> page.items, page.more
+(((1736114400, 1736114400, 1736150400),), (1736114400, 1736114400))
+>>> weekly.resume_overlapping(monday, later, *page.more, 10).items
+((1736719200, 1736719200, 1736755200),)
+>>> weekly.end_of(1_736_114_400)
+1736150400
+>>> weekly.end_of(monday) is None
+True
+
+```
+
 ## Instants
 
 An instant is an int of Unix seconds or an aware `datetime`. Results have the
-form of the arguments, and a `datetime` result is in UTC. The ends of a window
-and its cursor must have the same form.
+form of the arguments, and a `datetime` result is in UTC. That holds for the
+keys, starts and ends of `Spans` too. The ends of a window and its cursor must
+have the same form.
 
 A naive `datetime` is a `ValueError`, since it does not name one instant. So
 is a `datetime` with a fraction of a second. Rounding down never changes the
@@ -80,8 +110,8 @@ or count that its integer type cannot hold is an `OverflowError`, such as an
 
 ```
 
-`Rows(format, text, start, zone, policy)` takes any iterable of `str` for each
-column. Every column but `text` can also be one value for all rows. A row means
+`Rows(format, text, start, zone, policy, length)` takes any iterable of `str`
+for each column. Every column but `text` can also be one value for all rows. A row means
 what `open` means with its values.
 
 | Call | Result |
@@ -91,6 +121,7 @@ what `open` means with its values.
 | `earliest(after, most)` | `Reduced`: what `next` gives, and in `best` the `most` least results as the columns `row` and `unix`, in ascending order |
 | `least(after, group, groups)` | `Reduced`: what `next` gives, and in `best` the least result of each group. A group without one has the row -1 |
 | `due(start, end, max_items)` | `Due` with `status`, `reason` and `more` for each row, and all occurrences as the columns `row` and `unix` |
+| `spans(start, end, max_items)` | `Entries` with `status`, `reason` and `more` for each row, and what `overlapping` gives for each as the columns `row`, `key`, `start` and `end` |
 
 Use `Rows` for one call and `Batch` for several. `Batch` needs more memory. No
 schedule can fail a call. A row has its codes in `status` and `reason`, and
@@ -101,13 +132,29 @@ an array of int8 or uint8. Of equal instants the lower
 row wins. `earliest` and `least` leave out rows that failed: read their
 statuses.
 
+```python
+>>> rows_with_lengths = occura.Rows(
+...     "cron-kubernetes", ["0 22 * * 0", "0 9 * * 1"], length=["PT10H", None]
+... )
+>>> entries = rows_with_lengths.spans(monday, later, 10)
+>>> entries.row.tolist(), entries.start.tolist()
+([0, 0, 1], [1736114400, 1736719200, 1736154000])
+>>> entries.end.tolist()
+[1736150400, 1736755200, 1736154000]
+
+```
+
+For a row whose `more` is true, open its schedule with `occura.open` and pass
+the start and key of its last entry to `resume_overlapping`.
+
 **Limits and continuing.** `effort` limits each row. `call_effort` limits the
 call: every row that is attempted takes `effort` from it, whatever it needs, so
 a call attempts at most `call_effort / effort` rows. With an `effort` of 0 it has
 no effect. If it is less than `effort`, the call attempts no row, `resume` is the
 first one, and a loop over the parts would not end. For `due`, `max_pairs`
 limits the occurrences of the call, and a row is written whole or not at all.
-It must be at least `max_items`. The row that does not fit is evaluated again in
+It must be at least `max_items`. `spans` has `max_entries`, which does the same
+for its entries. The row that does not fit is evaluated again in
 the next call. With several threads, so are some rows after it. A call that stops at a limit has the row to
 continue from in `resume`, which is otherwise None. That row and those after it
 have the status 12, `not-attempted`.
@@ -133,14 +180,14 @@ The parts together equal one call without a limit:
 
 ```
 
-`due` takes 16 bytes for each occurrence, so `max_items` and the window bound
-its memory. If memory runs out, a batch call is a `MemoryError` if this crate
+`due` takes 16 bytes for each occurrence and `spans` 32, so `max_items` and the
+window bound their memory. If memory runs out, a batch call is a `MemoryError` if this crate
 or Python notices first. The engine cannot report it, and then the process
 ends. Opening rows takes the most memory.
 
 **Arrays.** Every result column is a read-only `memoryview` over one block of
-memory. `status` and `reason` are uint32, `unix` and `row` are int64 and `more`
-is bool. NumPy, Arrow and Polars read such a buffer without a copy:
+memory. `status` and `reason` are uint32, `unix`, `row`, `key`, `start` and
+`end` are int64 and `more` is bool. NumPy, Arrow and Polars read such a buffer without a copy:
 
 ```python
 >>> import numpy
@@ -167,8 +214,8 @@ evaluates, and so does `rows.open()`. It holds the lock while it reads the
 columns of the rows that it attempts and copies the results. `threads` splits the rows over that many
 threads, at most one for each processor. It never changes a result.
 `rows.open()` uses one thread. Ctrl-C ends the other batch calls after the
-rows in work, at most 16,384 for each thread, and fewer for `due` with a
-`max_items` over 16. It does not end `rows.open()`. A single call
+rows in work, at most 16,384 for each thread, and fewer for `due` and `spans`
+with a `max_items` over 16. It does not end `rows.open()`. A single call
 releases the lock only if its `effort` is over the default, and it does not look
 for signals.
 
@@ -180,8 +227,8 @@ mise run python-bench  # compare with python-dateutil and croniter
 ```
 
 The tests run [the conformance cases](../../docs/testing.md#conformance-cases).
-They compare every member of every case, single and batch, and fail on a kind of
-call that they do not know.
+They compare every member of every case, single and batch, and fail on a list or
+a kind of call that they do not know.
 [Measurements](../../docs/performance.md#python-package) are with the others.
 There is no unsafe code in this crate, and the compiler enforces that. The
 wheel uses the stable ABI, so each platform has one for all versions. That ABI

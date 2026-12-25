@@ -215,13 +215,13 @@ The model has no query for starts and so no `KnownEmpty`, and it counts no work.
 #### The evaluator against the cases and the model
 
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
-It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
+It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
+`resume_overlapping`, and the last two and `matches` also on a `RecurrenceSet`:
 
-* Every hand-derived case. 161 of 255 are compared whole, with every start and its
-  end, one end, or the fault. For 29 pages the ends of the items are compared, but
-  not which items the page has. The other 65 are counted with the reason: 42 need
-  the overlap query, 22 the ends of a set, and one has a start in year 1, where an
-  interval has none.
+* Every hand-derived case. 254 of 255 are compared whole: every start with its end,
+  one end, a page with its cursor, or the fault. The other has a start in year 1,
+  where an interval has none. A case that lists all occurrences of a set is read one
+  start at a time, since a page fails as a whole if one end is `OutOfRange`.
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
 * All 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
@@ -234,6 +234,14 @@ It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
 * 4,000 starts of a plan in which every second is a start, so also in the second
   pass of a repeated hour. An interval has starts from 1970 through 2100 only. The
   others are counted.
+* Windows near the same changes: eight for each of 6,000 events, three for each of
+  2,000 sets of up to three neighbours, and six for each of 1,500 plans of an interval
+  or a cron expression. Some windows begin within a second of an end, or end just after
+  a start. Up to six pages of each are read, then one page of everything and one after
+  an unrelated cursor. In a set each member is included or excluded, or two are a set of
+  their own. Some rules get an UNTIL, and some events and members an attached length,
+  up to the longest one. That is about 225,000 page queries.
+* `matches` on each of those sets at the starts, the changes and the seconds beside them.
 * 4,000 fragments of valid and faulty lines in any order, for the fault that is
   reported.
 
@@ -241,8 +249,20 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-No difference is known. The comparison found three, all settled by the documents
-against the model of ends, and each has a regression:
+A query in one class, the set member order, is counted under its name and never as
+agreement. One member fails and another member of the same kind has the start.
+[The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and the
+evaluator's depends on the order of the members
+([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
+the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
+answers `Answer::Open` for `matches` whenever a member fails. Where the text settles the
+outcome, `outcomes` derives it from the model's answer for each member, and the
+comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
+
+The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
+No generated input has one.
+
+Five earlier differences are settled by the documents, and each has a regression:
 
 * A start that is also the first projection of a rejected label
   ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
@@ -250,6 +270,13 @@ against the model of ends, and each has a regression:
   pins what the queries that `end_of` rests on do there.
 * BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
 * The empty string is the empty schedule: `the_empty_string_has_no_ends`.
+* A rejected label that projects first to a start in the last second of the window. A
+  plan fails, and a set of it does not, since after that start nothing is left to ask
+  its member. The model failed the set too: `a_label_at_a_start_in_the_last_second`.
+  `windows_that_end_beside_a_label` compares 2,900 pages of sets there.
+* An UNTIL before the start is
+  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model read
+  it: `an_until_before_the_start`.
 
 A failure prints the shrunk input and both answers. It also saves a seed in
 `design/duration_evaluator.proptest-regressions`, which the next run replays
@@ -260,14 +287,6 @@ To repeat a run with another seed or more cases, which skips the counts:
 ```sh
 PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
 ```
-
-When the engine has the overlap query, compare the window cases, the set cases and
-the output of `neighbours` with `Source::query` and `Source::end_of`. Where the
-profile leaves the outcome open the model answers `Answer::Open`. Skip those and
-count them. Two are left, both about a set with a member that an error policy fails:
-asking it for the end of one start, and excluding it from another set. For
-`Answer::FailsWithOneOf` accept any of the faults. `Search` holds what the bound on
-work needs.
 
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
@@ -464,9 +483,10 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
-The Python and WebAssembly bindings have no calls for `spans` yet. Each has a
-skipped test that says so (packages D9 and D10 of
-[the plan](../design/calendar.md)).
+[The Python package](../bindings/python/README.md) runs `spans` and passes
+`length` in `cases` and `batches`. Its runner fails on a list that it does not
+know. The WebAssembly binding has no calls for `spans` yet and has a skipped
+test that says so (package D10 of [the plan](../design/calendar.md)).
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -959,6 +979,37 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 194 cases for
+[the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
+who did not see the model, with their files in `design/corpus/written/zones`.
+[ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
+section has a case, the files are the octets that were written, and each version is the
+hash of its table.
+
+[vtimezone_compared.rs](../design/vtimezone_compared.rs), by a third author, runs each case
+through the model in the mode that the case names, and compares all that it states:
+
+* the rows with their object, kind, UID, METHOD and line,
+* the items in the window of the case, or the fault with its class, reason and line,
+* the zones that the rows take from the file, none missing and none more. For each its
+  offset at the first supported instant, its changes and its version, and what it answers
+  on both sides of each change. For a zone with more changes than the case lists, the
+  listed ones and the offsets that the case gives for later instants.
+
+All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
+with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
+change and the version. The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If a case differs,
+the profile decides which side is wrong. Report it, and do not change a case, the model or a
+count. Two more tests change the mode or one stated value of a case and require a difference.
+
+A second implementation needs one function there, from the octets and the case to an
+`Answer`, and a test that gives it to `every_case`. It must use only the mode and the setting
+of the case.
+
+No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
+comparison fails if one is added. The reader is not compared yet.
+
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
 cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
@@ -971,7 +1022,7 @@ modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
-cargo test --locked --manifest-path design/Cargo.toml --test vtimezone
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
@@ -983,6 +1034,27 @@ seed](#fresh-seeds).
 overrides to ical-rs, ical4j and ical.js and writes what each returns to
 `design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
 ordinary series from a fixed seed and series aimed at what the plan excludes.
+
+The same tasks give the three libraries whole calendar files, for the reader of
+[the iCalendar profile](icalendar.md): the hand-written files of
+`design/corpus/written/` without their expected answers, those with a VTIMEZONE
+apart, and two generated sets. The results are in
+`design/results/ical-files-*.jsonl`.
+
+They also give them the [vendored files](#vendored-calendar-files), those with a
+VTIMEZONE among them, in `design/results/ical-vendored-*.jsonl`. These lines
+hold no text of a file: no UID, summary, description, name or address, and of an
+error its class alone.
+
+| Library | Files read / refused | Rows answered / failed / inexpressible / stopped |
+|---|---|---|
+| ical-rs | 203 / 5 | 160 / 0 / 0 / 0 |
+| ical4j | 159 / 49 | 119 / 7 / 0 / 0 |
+| ical.js, each way of giving zones | 200 / 8 | 132 / 5 / 20 / 1 |
+
+The window of a file reaches from 40 days before its first DTSTART to 400 days
+after it. [The README](../design/comparisons/ical/README.md#vendored-files) has
+the other choices.
 
 ```sh
 mise run record-ical-rs

@@ -23,7 +23,7 @@ const SIGNALS: Duration = Duration::from_millis(50);
 /// number in the same way, and would need room for as many pairs.
 const MAX_ITEMS: u32 = 65_537;
 
-/// The most pairs that the host writes at a time.
+/// The most pairs or entries that the host writes at a time.
 const PAIRS: usize = 4 * MAX_ITEMS as usize;
 
 /// Columns of schedules, one row each. Every call opens them again, in
@@ -35,6 +35,7 @@ pub struct Rows {
     start: Column,
     zone: Column,
     policy: Column,
+    length: Column,
 }
 
 /// Opened schedules, one for each row, for repeated calls.
@@ -110,6 +111,29 @@ pub struct Due {
     resume: Option<usize>,
 }
 
+/// The occurrences that overlap a window, as entries of `row`, `key`, `start`
+/// and `end` in the order of rows and then starts. Every column is a
+/// `memoryview`.
+#[pyclass(frozen, get_all, module = "occura")]
+pub struct Entries {
+    /// The status code of each row, uint32.
+    status: Py<PyAny>,
+    /// The reason code of each row, uint32.
+    reason: Py<PyAny>,
+    /// Whether the window of each row holds more than its entries, bool.
+    more: Py<PyAny>,
+    /// The row of each entry, int64.
+    row: Py<PyAny>,
+    /// The key of each occurrence, int64.
+    key: Py<PyAny>,
+    /// The start of each occurrence in Unix seconds, int64.
+    start: Py<PyAny>,
+    /// The exclusive end of each occurrence in Unix seconds, int64.
+    end: Py<PyAny>,
+    /// The row to continue from, or None if the call reached its last row.
+    resume: Option<usize>,
+}
+
 /// The columns of [`Rows`] as the host reads them.
 struct Borrowed<'a> {
     format: Vec<&'a str>,
@@ -117,7 +141,6 @@ struct Borrowed<'a> {
     start: Vec<Option<&'a str>>,
     zone: Vec<Option<&'a str>>,
     policy: Vec<Option<&'a str>>,
-    /// The package takes no lengths yet, so every row has none.
     length: Vec<Option<&'a str>>,
 }
 
@@ -504,41 +527,66 @@ fn least(
     next.reduced(py, extent, Best::new(py, entries, true)?)
 }
 
-/// The pairs of a block. Rows count from the first of the call.
-#[derive(Default)]
-struct Found {
+/// The occurrences of a block, as `N` values each beside their row: the
+/// instant for `due`, and key, start and end for `spans`. Rows count from the
+/// first of the call.
+struct Found<const N: usize> {
     row: Vec<u64>,
-    unix: Vec<i64>,
+    values: [Vec<i64>; N],
     /// The first row that does not fit, at which the block ended.
     rest: Option<usize>,
 }
 
-/// The arguments of `due` that all rows share.
+impl<const N: usize> Default for Found<N> {
+    fn default() -> Self {
+        Self {
+            row: Vec::new(),
+            values: std::array::from_fn(|_| Vec::new()),
+            rest: None,
+        }
+    }
+}
+
+/// The columns of a result with its states and occurrences.
+struct Listed<const N: usize> {
+    status: Py<PyAny>,
+    reason: Py<PyAny>,
+    more: Py<PyAny>,
+    row: Py<PyAny>,
+    values: [Py<PyAny>; N],
+    resume: Option<usize>,
+}
+
+/// The arguments of `due` and `spans` that all rows share.
 struct Query {
     window: Range<i64>,
     max_items: u32,
     effort: u32,
-    /// The most pairs of the call.
+    /// The most pairs or entries of the call.
     max_pairs: usize,
 }
 
-/// Evaluate a block up to the first row that does not fit into `left` pairs.
-/// No row is evaluated twice, and none after that one. The result is not
-/// complete if `go` returned false.
-fn due_block(
+/// Evaluate a block up to the first row that does not fit into `left` pairs or
+/// entries. No row is evaluated twice, and none after that one. The result is
+/// not complete if `go` returned false. `N` is 1 for `due` and 3 for `spans`.
+fn block_of<const N: usize>(
     source: Source<'_>,
     rows: Range<usize>,
     query: &Query,
     left: usize,
     out: occura_host::Due<'_>,
     go: &dyn Fn() -> bool,
-) -> PyResult<Found> {
-    let mut found = Found::default();
+) -> PyResult<Found<N>> {
+    let mut found = Found::<N>::default();
     let most = query.max_items as usize;
     // The host needs room for one full row.
     let len = most.saturating_mul(rows.len());
     let len = len.min(PAIRS).min(left.max(most));
-    let (mut row, mut unix) = (filled(0, len, "row")?, filled(0, len, "unix")?);
+    let mut row = filled(0, len, "row")?;
+    let mut values: [Vec<i64>; N] = std::array::from_fn(|_| Vec::new());
+    for column in &mut values {
+        *column = filled(0, len, "the occurrences")?;
+    }
     let mut from = rows.start;
     while from < rows.end && go() {
         let left = left - found.row.len();
@@ -560,28 +608,48 @@ fn due_block(
             reason: &mut out.reason[done..done + n],
             more: &mut out.more[done..done + n],
         };
-        let mut pairs = Pairs {
-            row: &mut row[..room],
-            unix: &mut unix[..room],
-        };
         let (range, window) = (from..from + n, query.window.clone());
         let effort = limit(query.effort);
-        let (used, stop) = call!(
-            source,
-            due(range, window, most as u32, effort, &mut out, &mut pairs)
-        );
+        let row_out = &mut row[..room];
+        let (used, stop) = match &mut values[..] {
+            [unix] => {
+                let mut pairs = Pairs {
+                    row: row_out,
+                    unix: &mut unix[..room],
+                };
+                call!(
+                    source,
+                    due(range, window, most as u32, effort, &mut out, &mut pairs)
+                )
+            }
+            [key, start, end] => {
+                let mut entries = occura_host::Entries {
+                    row: row_out,
+                    key: &mut key[..room],
+                    start: &mut start[..room],
+                    end: &mut end[..room],
+                };
+                call!(
+                    source,
+                    spans(range, window, most as u32, effort, &mut out, &mut entries)
+                )
+            }
+            _ => unreachable!("`due` has one value and `spans` three"),
+        };
         if used > left {
             found.rest = Some(from);
             break;
         }
-        let memory = |_| PyMemoryError::new_err("no memory for the pairs. Lower max_items");
+        let memory = |_| PyMemoryError::new_err("no memory for the occurrences. Lower max_items");
         found.row.try_reserve(used).map_err(memory)?;
         let base = source.base();
         found
             .row
             .extend(row[..used].iter().map(|&row| row - base as u64));
-        found.unix.try_reserve(used).map_err(memory)?;
-        found.unix.extend_from_slice(&unix[..used]);
+        for (found, values) in found.values.iter_mut().zip(&values) {
+            found.try_reserve(used).map_err(memory)?;
+            found.extend_from_slice(&values[..used]);
+        }
         if let Some(stop) = stop {
             found.rest = Some(stop - base);
             break;
@@ -591,14 +659,19 @@ fn due_block(
     Ok(found)
 }
 
-fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> PyResult<Due> {
+fn listed<const N: usize>(
+    py: Python<'_>,
+    source: Source<'_>,
+    extent: &Extent,
+    query: &Query,
+) -> PyResult<Listed<N>> {
     let (rows, block) = (extent.rows, extent.block);
     let mut status = filled(Status::NotAttempted.code(), rows, "status")?;
     let mut reason = filled(0, rows, "reason")?;
     let mut more = filled(false, rows, "more")?;
-    let mut found: Vec<PyResult<Found>> = Vec::new();
+    let mut found: Vec<PyResult<Found<N>>> = Vec::new();
     found.resize_with(extent.attempts.div_ceil(block), || Ok(Found::default()));
-    // How many pairs each block has, once it is done.
+    // How many occurrences each block has, once it is done.
     let pairs: Vec<AtomicUsize> = found.iter().map(|_| AtomicUsize::new(0)).collect();
     let blocks = status[..extent.attempts]
         .chunks_mut(block)
@@ -623,7 +696,7 @@ fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> Py
                 reason: &mut reason[..len],
                 more: &mut more[..len],
             };
-            *found = due_block(source, extent.block(i, len), query, left, out, go);
+            *found = block_of(source, extent.block(i, len), query, left, out, go);
             // An error ends the call, and leaves memory for the MemoryError.
             found.as_ref().is_ok_and(|found| {
                 pairs[i].store(found.row.len(), Ordering::Relaxed);
@@ -631,14 +704,18 @@ fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> Py
             })
         },
     )?;
-    let mut found: Vec<Found> = found.into_iter().collect::<PyResult<_>>()?;
+    let mut found: Vec<Found<N>> = found.into_iter().collect::<PyResult<_>>()?;
     let done = cut(&mut found, query.max_pairs).unwrap_or(extent.attempts);
     status[done..].fill(Status::NotAttempted.code());
     reason[done..].fill(0);
     more[done..].fill(false);
     let row: Vec<&[u64]> = found.iter().map(|f| &f.row[..]).collect();
-    let unix: Vec<&[i64]> = found.iter().map(|f| &f.unix[..]).collect();
-    Ok(Due {
+    let column = |i: usize| {
+        let parts: Vec<&[i64]> = found.iter().map(|f| &f.values[i][..]).collect();
+        array(py, "q", &parts, i64::to_ne_bytes)
+    };
+    let columns = (0..N).map(column).collect::<PyResult<Vec<_>>>()?;
+    Ok(Listed {
         status: array(py, "I", &[&status], u32::to_ne_bytes)?,
         reason: array(py, "I", &[&reason], u32::to_ne_bytes)?,
         more: array(py, "?", &[&more], |more| [u8::from(more)])?,
@@ -646,23 +723,53 @@ fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> Py
         row: array(py, "q", &row, |row| {
             (row + extent.first as u64).to_ne_bytes()
         })?,
-        unix: array(py, "q", &unix, i64::to_ne_bytes)?,
+        values: columns.try_into().expect("one array for each value"),
         resume: extent.resume(done),
     })
 }
 
-/// Drop the first row whose pairs do not fit, and all after it. Returns that
-/// row. A block did not know of the pairs in earlier blocks that were still in
+fn due(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> PyResult<Due> {
+    let listed = listed::<1>(py, source, extent, query)?;
+    let [unix] = listed.values;
+    Ok(Due {
+        status: listed.status,
+        reason: listed.reason,
+        more: listed.more,
+        row: listed.row,
+        unix,
+        resume: listed.resume,
+    })
+}
+
+fn spans(py: Python<'_>, source: Source<'_>, extent: &Extent, query: &Query) -> PyResult<Entries> {
+    let listed = listed::<3>(py, source, extent, query)?;
+    let [key, start, end] = listed.values;
+    Ok(Entries {
+        status: listed.status,
+        reason: listed.reason,
+        more: listed.more,
+        row: listed.row,
+        key,
+        start,
+        end,
+        resume: listed.resume,
+    })
+}
+
+/// Drop the first row whose occurrences do not fit, and all after it. Returns
+/// that row. A block did not know of those in earlier blocks that were still in
 /// work, so it can have too many.
-fn cut(found: &mut [Found], max_pairs: usize) -> Option<usize> {
+fn cut<const N: usize>(found: &mut [Found<N>], max_pairs: usize) -> Option<usize> {
     let mut room = max_pairs;
     for i in 0..found.len() {
-        // The pair that is one too many belongs to the row that does not fit.
+        // The occurrence that is one too many belongs to the row that does not fit.
         let row = found[i].row.get(room).map(|&row| row as usize);
         if let Some(row) = row.or(found[i].rest) {
             let keep = found[i].row.partition_point(|&r| r < row as u64);
             found[i].row.truncate(keep);
-            found[i].unix.truncate(keep);
+            for column in &mut found[i].values {
+                column.truncate(keep);
+            }
             found[i + 1..].fill_with(Found::default);
             return Some(row);
         }
@@ -677,11 +784,13 @@ fn query(
     max_items: u32,
     max_pairs: Option<usize>,
     effort: u32,
+    name: &str,
 ) -> PyResult<Query> {
     let (start, end, _) = read_window(start, end)?;
     // Otherwise a row could never fit, and no call would get past it.
     if max_pairs.is_some_and(|most| most < max_items as usize) {
-        return Err(PyValueError::new_err("max_pairs is less than max_items"));
+        let text = format!("{name} is less than max_items");
+        return Err(PyValueError::new_err(text));
     }
     Ok(Query {
         window: start..end,
@@ -702,10 +811,8 @@ impl Rows {
         let mut format = room(rows.len(), "format")?;
         // Column::read refuses None for this one.
         format.extend(formats.into_iter().flatten());
-        let mut length = room(rows.len(), "length")?;
-        length.resize(rows.len(), None);
         Ok(Borrowed {
-            length,
+            length: self.length.view(py, rows.clone())?,
             text,
             format,
             start: self.start.view(py, rows.clone())?,
@@ -718,13 +825,14 @@ impl Rows {
 #[pymethods]
 impl Rows {
     #[new]
-    #[pyo3(signature = (format, text, start=None, zone=None, policy=None))]
+    #[pyo3(signature = (format, text, start=None, zone=None, policy=None, length=None))]
     fn new(
         format: &Bound<'_, PyAny>,
         text: &Bound<'_, PyAny>,
         start: Option<&Bound<'_, PyAny>>,
         zone: Option<&Bound<'_, PyAny>>,
         policy: Option<&Bound<'_, PyAny>>,
+        length: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let text = texts(text)?;
         let rows = text.len();
@@ -738,6 +846,7 @@ impl Rows {
             start: optional("start", start)?,
             zone: optional("zone", zone)?,
             policy: optional("policy", policy)?,
+            length: optional("length", length)?,
         })
     }
 
@@ -850,7 +959,7 @@ impl Rows {
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
     ) -> PyResult<Due> {
-        let query = query(start, end, max_items, max_pairs, effort)?;
+        let query = query(start, end, max_items, max_pairs, effort, "max_pairs")?;
         let options = Options {
             effort,
             call_effort,
@@ -861,6 +970,35 @@ impl Rows {
         let columns = self.borrow(py, extent.attempted())?;
         let source = Source::Rows(columns.rows());
         due(py, source, &extent, &query)
+    }
+
+    /// The first `max_items` occurrences of each row that overlap
+    /// `[start, end)`, with their ends.
+    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[allow(clippy::too_many_arguments)]
+    fn spans(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        max_items: u32,
+        max_entries: Option<usize>,
+        effort: u32,
+        call_effort: Option<u64>,
+        rows: Option<Bound<'_, PyAny>>,
+        threads: usize,
+    ) -> PyResult<Entries> {
+        let query = query(start, end, max_items, max_entries, effort, "max_entries")?;
+        let options = Options {
+            effort,
+            call_effort,
+            rows,
+            threads,
+        };
+        let extent = Extent::new(&options, self.text.len())?;
+        let columns = self.borrow(py, extent.attempted())?;
+        let source = Source::Rows(columns.rows());
+        spans(py, source, &extent, &query)
     }
 }
 
@@ -965,7 +1103,7 @@ impl Batch {
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
     ) -> PyResult<Due> {
-        let query = query(start, end, max_items, max_pairs, effort)?;
+        let query = query(start, end, max_items, max_pairs, effort, "max_pairs")?;
         let options = Options {
             effort,
             call_effort,
@@ -975,6 +1113,34 @@ impl Batch {
         let extent = Extent::new(&options, self.0.len())?;
         let source = Source::Batch(&self.0, extent.first);
         due(py, source, &extent, &query)
+    }
+
+    /// The first `max_items` occurrences of each row that overlap
+    /// `[start, end)`, with their ends.
+    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[allow(clippy::too_many_arguments)]
+    fn spans(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        max_items: u32,
+        max_entries: Option<usize>,
+        effort: u32,
+        call_effort: Option<u64>,
+        rows: Option<Bound<'_, PyAny>>,
+        threads: usize,
+    ) -> PyResult<Entries> {
+        let query = query(start, end, max_items, max_entries, effort, "max_entries")?;
+        let options = Options {
+            effort,
+            call_effort,
+            rows,
+            threads,
+        };
+        let extent = Extent::new(&options, self.0.len())?;
+        let source = Source::Batch(&self.0, extent.first);
+        spans(py, source, &extent, &query)
     }
 }
 

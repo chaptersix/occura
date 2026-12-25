@@ -1,4 +1,5 @@
-//! The form of the calendar files in `corpus/written` and of their table.
+//! The form of the calendar files in `corpus/written` and of their two tables, with
+//! that of the files in `zones`.
 //!
 //! This test reads no calendar and needs neither the model nor Occura. It checks
 //! that every rule of `docs/icalendar.md`, every fault of a rule in
@@ -9,17 +10,21 @@
 #[allow(dead_code)]
 #[path = "corpus/written/cases.rs"]
 mod cases;
+#[allow(dead_code)]
+mod vtimezone_cases;
 
 use cases::*;
 use chrono::NaiveDateTime;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use vtimezone_cases::{Case as ZoneCase, Defined, Mode, Offset, Rest};
 
 const PROFILE: &str = include_str!("../docs/icalendar.md");
 /// The profile of the fragment, and its one section that is covered here.
 const FRAGMENT: &str = include_str!("../docs/rfc5545.md");
 const FAULTS_OF_A_RULE: &str = "The faults of a rule";
 const OCTETS: &str = include_str!("corpus/written/octets.txt");
+const ZONE_OCTETS: &str = include_str!("corpus/written/zones/octets.txt");
 
 /// Sections that state no rule of their own. "Choices" is read by number.
 const WITHOUT_RULES: [&str; 6] = [
@@ -32,7 +37,7 @@ const WITHOUT_RULES: [&str; 6] = [
 ];
 
 /// Words of each rule without a case, and why it has none.
-const WITHOUT_CASE: [(&str, &str); 11] = [
+const WITHOUT_CASE: [(&str, &str); 15] = [
     ("*Read* means that the value is used", "defines words"),
     ("E is VEVENT, T is VTODO", "defines words"),
     ("**Writing a file, scheduling messages", "no input is read"),
@@ -58,6 +63,16 @@ const WITHOUT_CASE: [(&str, &str); 11] = [
         "explains an example",
     ),
     (
+        "In the third row the rule has a period for each day",
+        "explains examples",
+    ),
+    (
+        "These are the instants of file C",
+        "leads to the list after it",
+    ),
+    ("* **The depot series.**", "derives the examples of file C"),
+    ("* **The other onset.**", "derives the examples of file C"),
+    (
         "Reading does no recurrence work",
         "the octets examined are counted by package R9",
     ),
@@ -69,148 +84,29 @@ const WITHOUT_CASE: [(&str, &str); 11] = [
 
 /// Words of each rule that waits for its case, with the package that writes the
 /// case and removes the entry.
-const WAITING_RULES: &[(&str, &str)] = &[
-    ("**Specified, not implemented.** A", "Z3"),
-    ("The caller selects one", "Z3"),
-    ("| *resolver only*, the", "Z3"),
-    ("| *unknown names* | That", "Z3"),
-    ("| *always* | That of the", "Z3"),
-    ("* Any other error of the", "Z3"),
-    ("* A definition with a fault", "Z3"),
-    ("* A definition that no", "Z3"),
-    ("* Definitions serve only", "Z3"),
-    ("* A floating or DATE value", "Z3"),
-    ("* The mode changes nothing", "Z3"),
-    ("**The name of a definition**", "Z3"),
-    ("The value is TEXT, decoded", "Z3"),
-    ("A definition is read when", "Z3"),
-    ("| TZID | VTIMEZONE | TEXT", "Z3"),
-    ("| DTSTART | Observance", "Z3"),
-    ("| TZOFFSETFROM, TZOFFSETTO", "Z3"),
-    ("| RRULE | Observance |", "Z3"),
-    ("| RDATE | Observance |", "Z3"),
-    ("| EXDATE, EXRULE | Observance", "Z3"),
-    ("| TZNAME, COMMENT, LAST-MODIFIED,", "Z3"),
-    ("**An offset** is `+` or", "Z3"),
-    ("**DTSTART and RDATE** hold", "Z3"),
-    ("1. it ends in `Z` or `z`:", "Z3"),
-    ("2. it is not eight digits,", "Z3"),
-    ("3. its seconds are 60:", "Z3"),
-    ("4. there is no such date", "Z3"),
-    ("**The RRULE** has [the", "Z3"),
-    ("**The faults of a definition**", "Z3"),
-    ("1. it comes after the 4,096th", "Z3"),
-    ("2. it is malformed, or", "Z3"),
-    ("3. it is an EXDATE or EXRULE", "Z3"),
-    ("4. it is a second DTSTART,", "Z3"),
-    ("5. it has a fault in [its", "Z3"),
-    ("6. it has a fault in its", "Z3"),
-    ("Four faults come from a", "Z3"),
-    ("| BEGIN of an observance", "Z3"),
-    ("| END of an observance |", "Z3"),
-    ("| END of an observance,", "Z3"),
-    ("| END of the VTIMEZONE", "Z3"),
-    ("A malformed line fails", "Z3"),
-    ("**Several definitions of", "Z3"),
-    ("Two definitions are equal", "Z3"),
-    ("* DTSTART, as a clock reading,", "Z3"),
-    ("* TZOFFSETFROM and TZOFFSETTO,", "Z3"),
-    ("* RDATE, as the set of", "Z3"),
-    ("* RRULE: both have none,", "Z3"),
-    ("**The line of a fault**", "Z3"),
-    ("For an observance o let", "Z3"),
-    ("labels(o) = {start(o)}", "Z3"),
-    ("* *dates(o)* are the values", "Z3"),
-    ("* *rule(o)* are the labels", "Z3"),
-    ("* A start that its rule", "Z3"),
-    ("* No gap or overlap policy", "Z3"),
-    ("An onset x of o has the", "Z3"),
-    ("offset(t) = to(o) for the", "Z3"),
-    ("* The offset changes at", "Z3"),
-    ("* Before the first onset", "Z3"),
-    ("* After the last onset", "Z3"),
-    ("* TZOFFSETFROM has no other", "Z3"),
-    ("* Observances overlap freely.", "Z3"),
-    ("* STANDARD, DAYLIGHT and", "Z3"),
-    ("The zone is a table: the", "Z3"),
-    ("The name of the zone is", "Z3"),
-    ("**The faults of the zone**", "Z3"),
-    ("1. [the weighted periods](#periods-of-a-definition)", "Z3"),
-    ("2. the sum over all o of", "Z3"),
-    ("3. there is no onset at", "Z3"),
-    ("4. two observances have", "Z3"),
-    ("5. two neighbouring changes", "Z3"),
-    ("**Gaps and overlaps** of", "Z3"),
-    ("Two limits bound the work", "Z3"),
-    ("The number is found by", "Z3"),
-    ("end(o) = 9999-12-31T23:59:59", "Z3"),
-    ("Both ends are clock readings", "Z3"),
-    ("| YEARLY | y |", "Z3"),
-    ("| MONTHLY | 12 y + m |", "Z3"),
-    ("| WEEKLY | ⌊(d − w) / 7⌋,", "Z3"),
-    ("| DAILY | d |", "Z3"),
-    ("| HOURLY | ⌊(86,400 d +", "Z3"),
-    ("| MINUTELY | ⌊(86,400 d", "Z3"),
-    ("| SECONDLY | 86,400 d +", "Z3"),
-    ("For each FREQ, *days(o)*", "Z3"),
-    ("The **weighted periods**", "Z3"),
-    ("* A yearly rule for the", "Z3"),
-    ("* A daily rule from January", "Z3"),
-    (
-        "* `FREQ=YEARLY;BYDAY=SU,MO,TU,WE,TH,FR,SA;BYSETPOS=-1`",
-        "Z3",
-    ),
-    ("These are inclusive, like", "Z3"),
-    ("| Observances of a definition", "Z3"),
-    ("| Weighted periods of a", "Z3"),
-    ("| Onsets of a definition", "Z3"),
-    ("In the third row the rule", "Z3"),
-    ("These are the instants", "Z3"),
-    ("* **The depot series.**", "Z3"),
-    ("* **The other onset.**", "Z3"),
-    ("* **A TZOFFSETFROM that", "Z3"),
-    ("* **An overlapping observance.**", "Z3"),
-    ("* **A start in 1601.**", "Z3"),
-    ("* **The count.** From 1601", "Z3"),
-    ("* **A version.** A definition", "Z3"),
-    ("| `IcalOffset` | TZOFFSETFROM", "Z3"),
-    ("| `IcalOnset` | DTSTART", "Z3"),
-    ("| `IcalObservance` | A", "Z3"),
-    ("| `IcalConflict` | Two", "Z3"),
-    ("| Weighted periods of the", "Z3"),
-];
+const WAITING_RULES: &[(&str, &str)] = &[];
 
 /// The same for a Choice, by its number.
-const WAITING_CHOICES: &[(u8, &str)] = &[
-    (44, "Z3"),
-    (45, "Z3"),
-    (46, "Z3"),
-    (47, "Z3"),
-    (48, "Z3"),
-    (49, "Z3"),
-    (50, "Z3"),
-    (51, "Z3"),
-    (52, "Z3"),
-    (53, "Z3"),
-    (54, "Z3"),
-    (55, "Z3"),
-    (56, "Z3"),
-    (57, "Z3"),
-    (58, "Z3"),
-    (59, "Z3"),
-    (60, "Z3"),
-    (61, "Z3"),
-    (62, "Z3"),
-    (63, "Z3"),
-    (64, "Z3"),
-];
+const WAITING_CHOICES: &[(u8, &str)] = &[];
 
-fn cases() -> impl Iterator<Item = &'static Case> {
+fn written() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
 
-fn folder() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("corpus/written")
+fn zone_cases() -> impl Iterator<Item = &'static ZoneCase> {
+    vtimezone_cases::ALL.iter().flat_map(|part| part.iter())
+}
+
+/// Those of both tables.
+fn cases() -> impl Iterator<Item = &'static Case> {
+    written().chain(zone_cases().map(|zoned| &zoned.case))
+}
+
+/// The folders of the two tables. No name is in both.
+fn folders() -> [PathBuf; 2] {
+    let written = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("corpus/written");
+    let zones = written.join("zones");
+    [written, zones]
 }
 
 /// A table row, list item, paragraph or formula, with its section and with one
@@ -311,8 +207,9 @@ fn choices() -> BTreeSet<u8> {
 
 fn octets(case: &Case) -> Result<Vec<u8>, String> {
     let Source::Described(parts, length) = case.source else {
-        let path = folder().join(format!("{}.ics", case.name));
-        return std::fs::read(path).map_err(|_| "no file".into());
+        let paths = folders().map(|folder| folder.join(format!("{}.ics", case.name)));
+        let found = paths.iter().find_map(|path| std::fs::read(path).ok());
+        return found.ok_or("no file".into());
     };
     let mut octets = Vec::with_capacity(length);
     for part in parts {
@@ -422,7 +319,30 @@ fn items(items: &[Item], window: (&str, &str)) -> Result<(), String> {
     Ok(())
 }
 
-fn row(row: &Row, window: (&str, &str), lines: &BTreeMap<usize, Vec<u8>>) -> Result<(), String> {
+/// The line is in a VTIMEZONE that is directly in an object.
+fn in_a_definition(at: usize, lines: &BTreeMap<usize, Vec<u8>>) -> bool {
+    let mut open: Vec<&[u8]> = Vec::new();
+    for (number, line) in lines {
+        if line.len() > 6 && is(&line[..6], "BEGIN:") {
+            open.push(&line[6..]);
+        }
+        if *number == at {
+            return open.get(1).is_some_and(|name| is(name, "VTIMEZONE"));
+        }
+        if line.len() > 4 && is(&line[..4], "END:") {
+            open.pop();
+        }
+    }
+    false
+}
+
+/// A fault of a definition can stand before the row, if `defines`.
+fn row(
+    row: &Row,
+    defines: bool,
+    window: (&str, &str),
+    lines: &BTreeMap<usize, Vec<u8>>,
+) -> Result<(), String> {
     let begin = component(row.kind);
     let found = lines.get(&row.line).is_some_and(|line| is(line, begin));
     ensure(found, &format!("line {} is no {begin}", row.line))?;
@@ -451,16 +371,21 @@ fn row(row: &Row, window: (&str, &str), lines: &BTreeMap<usize, Vec<u8>>) -> Res
         Gives::Items(found) => items(found, window),
         Gives::KnownEmpty => Ok(()),
         Gives::Fails(fault) => {
-            ensure(
-                fault.1 >= row.line && fault.1 < end,
-                "a fault outside the row",
-            )?;
+            let from = match defines && in_a_definition(fault.1, lines) {
+                true => objects[object - 1],
+                false => row.line,
+            };
+            ensure(fault.1 >= from && fault.1 < end, "a fault outside the row")?;
             place(fault, lines)
         }
     }
 }
 
 fn check(case: &Case, units: &[Unit]) -> Result<(), String> {
+    check_in(case, false, units)
+}
+
+fn check_in(case: &Case, defines: bool, units: &[Unit]) -> Result<(), String> {
     let kebab = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     ensure(
         !case.name.is_empty() && case.name.chars().all(kebab),
@@ -505,7 +430,72 @@ fn check(case: &Case, units: &[Unit]) -> Result<(), String> {
         rows.windows(2).all(|pair| pair[0].line < pair[1].line),
         "rows out of order",
     )?;
-    rows.iter().try_for_each(|found| row(found, window, &lines))
+    rows.iter()
+        .try_for_each(|found| row(found, defines, window, &lines))
+}
+
+/// Unix seconds, and an offset that a UTC-OFFSET can have.
+fn offset((at, offset): Offset) -> Result<(i64, i32), String> {
+    ensure(offset.abs() < 86_400, "an offset of a day")?;
+    Ok((instant(at)?.and_utc().timestamp(), offset))
+}
+
+/// The form of a table, and the version that its text gives. That the changes are
+/// those of the file is not checked.
+fn defined(zone: &Defined, lines: &BTreeMap<usize, Vec<u8>>) -> Result<(), String> {
+    let mut object = 0;
+    let holds = |(number, line): (&usize, &Vec<u8>)| {
+        object += usize::from(is(line, "BEGIN:VCALENDAR"));
+        object == zone.object && is(line, "BEGIN:VTIMEZONE") && in_a_definition(*number, lines)
+    };
+    ensure(lines.iter().any(holds), "a zone without a definition")?;
+    ensure(!zone.name.is_empty(), "a zone without a name")?;
+    ensure(zone.first.abs() < 86_400, "an offset of a day")?;
+    let mut text = zone.first.to_string();
+    let (mut before, mut last) = (zone.first, None);
+    let first = instant("00010101T000000Z")?.and_utc().timestamp();
+    for change in zone.changes {
+        let (at, to) = offset(*change)?;
+        ensure(at > first, "a change at the first second")?;
+        ensure(to != before, "a change that repeats the offset")?;
+        let spaced = last.is_none_or(|last| at - last >= 172_800);
+        ensure(spaced, "changes less than 48 hours apart")?;
+        text += &format!(";{at},{to}");
+        (before, last) = (to, Some(at));
+    }
+    match zone.rest {
+        Rest::Nothing(version) => {
+            let found = format!("vtimezone-{:016x}", hash(text.as_bytes()));
+            ensure(found == version, "the version")
+        }
+        Rest::Continues(later) => {
+            ensure(!later.is_empty(), "nothing after the listed changes")?;
+            for next in later {
+                let (at, _) = offset(*next)?;
+                ensure(last < Some(at), "offsets out of order")?;
+                last = Some(at);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn check_zones(zoned: &ZoneCase, units: &[Unit]) -> Result<(), String> {
+    let defines = zoned.mode != Mode::ResolverOnly;
+    check_in(&zoned.case, defines, units)?;
+    let lines = lines(&octets(&zoned.case)?);
+    let gives = |row: &Row| !matches!(row.gives, Gives::Fails(_));
+    let gives = matches!(zoned.case.expect, Expect::Rows(rows) if rows.iter().any(gives));
+    ensure(
+        zoned.zones.is_empty() || defines && gives,
+        "a zone that no row takes",
+    )?;
+    let mut names = BTreeSet::new();
+    for zone in zoned.zones {
+        defined(zone, &lines)?;
+        ensure(names.insert((zone.object, zone.name)), "a zone twice")?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -513,8 +503,10 @@ fn cases_are_well_formed() {
     let units = units();
     let mut names = BTreeSet::new();
     let mut faults = Vec::new();
-    for case in cases() {
-        if let Err(fault) = check(case, &units) {
+    let checked = written().map(|case| (case, check(case, &units)));
+    let zones = zone_cases().map(|zoned| (&zoned.case, check_zones(zoned, &units)));
+    for (case, result) in checked.chain(zones) {
+        if let Err(fault) = result {
             faults.push(format!("{}: {fault}", case.name));
         }
         if !names.insert(case.name) {
@@ -698,13 +690,25 @@ fn hash(octets: &[u8]) -> u64 {
     })
 }
 
-/// Each stored file is in the table and in `octets.txt`, and nothing else is.
+/// Each stored file is in its table and in `octets.txt`, and nothing else is.
 /// Git, an editor or a formatter that changes one octet fails here.
 #[test]
 fn files_are_the_octets_that_were_written() {
-    let listed: BTreeSet<String> = OCTETS.lines().map(str::to_string).collect();
+    let [written_in, zones_in] = folders();
+    same_octets(written_in, OCTETS, "corpus/written", written());
+    let zones = zone_cases().map(|zoned| &zoned.case);
+    same_octets(zones_in, ZONE_OCTETS, "corpus/written/zones", zones);
+}
+
+fn same_octets(
+    folder: PathBuf,
+    octets: &str,
+    place: &str,
+    cases: impl Iterator<Item = &'static Case>,
+) {
+    let listed: BTreeSet<String> = octets.lines().map(str::to_string).collect();
     let mut found = BTreeSet::new();
-    for entry in std::fs::read_dir(folder()).unwrap() {
+    for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|end| end == "ics") {
             let octets = std::fs::read(&path).unwrap();
@@ -713,12 +717,12 @@ fn files_are_the_octets_that_were_written() {
         }
     }
     assert_eq!(found, listed);
-    let stored = cases().filter(|case| matches!(case.source, Source::Stored));
+    let stored = cases.filter(|case| matches!(case.source, Source::Stored));
     let stored: BTreeSet<_> = stored.map(|case| format!("{}.ics", case.name)).collect();
     let names = listed.iter().filter_map(|line| line.split(' ').next());
     assert_eq!(stored, names.map(str::to_string).collect());
     let attributes = include_str!("../.gitattributes");
-    let line = "design/corpus/written/*.ics -text";
+    let line = format!("design/{place}/*.ics -text");
     assert!(attributes.lines().any(|found| found == line));
 }
 
@@ -950,6 +954,110 @@ fn the_check_finds_faults() {
     ];
     for (reason, case) in &bad {
         let fault = check(case, &units).expect_err(reason);
+        assert!(fault.starts_with(reason), "{fault:?} is not {reason:?}");
+    }
+}
+
+/// The same for what `check_zones` adds.
+#[test]
+fn the_check_of_zones_finds_faults() {
+    let units = units();
+    let zoned = |name| {
+        *zone_cases()
+            .find(|zoned| zoned.case.name == name)
+            .expect("the case exists")
+    };
+    let good = zoned("definition-of-an-unknown-name");
+    assert_eq!(check_zones(&good, &units), Ok(()));
+    let [depot] = good.zones else {
+        panic!("one zone");
+    };
+    let with = |zone: Defined| ZoneCase {
+        zones: Box::leak(Box::new([zone])),
+        ..good
+    };
+    const A: Offset = ("20241027T010000Z", 3600);
+    const B: Offset = ("20250330T010000Z", 7200);
+    let changes = |changes| with(Defined { changes, ..*depot });
+    let later = |later| {
+        with(Defined {
+            rest: Rest::Continues(later),
+            ..*depot
+        })
+    };
+    let faulty = zoned("faulty-definition-is-not-replaced");
+    assert_eq!(check_zones(&faulty, &units), Ok(()));
+    let bad = [
+        (
+            "a fault outside the row",
+            ZoneCase {
+                mode: Mode::ResolverOnly,
+                ..faulty
+            },
+        ),
+        (
+            "a zone that no row takes",
+            ZoneCase {
+                zones: good.zones,
+                ..faulty
+            },
+        ),
+        (
+            "a zone that no row takes",
+            ZoneCase {
+                mode: Mode::ResolverOnly,
+                ..good
+            },
+        ),
+        (
+            "a zone twice",
+            ZoneCase {
+                zones: Box::leak(Box::new([*depot, *depot])),
+                ..good
+            },
+        ),
+        (
+            "a zone without a definition",
+            with(Defined {
+                object: 2,
+                ..*depot
+            }),
+        ),
+        (
+            "a zone without a name",
+            with(Defined { name: "", ..*depot }),
+        ),
+        (
+            "an offset of a day",
+            with(Defined {
+                first: 86_400,
+                ..*depot
+            }),
+        ),
+        ("an offset of a day", changes(&[(A.0, -86_400)])),
+        (
+            "a change at the first second",
+            changes(&[("00010101T000000Z", 0)]),
+        ),
+        ("a change that repeats the offset", changes(&[(A.0, 7200)])),
+        (
+            "a change that repeats the offset",
+            changes(&[A, (B.0, 3600)]),
+        ),
+        (
+            "changes less than 48 hours apart",
+            changes(&[A, ("20241029T005959Z", 7200)]),
+        ),
+        (
+            "changes less than 48 hours apart",
+            changes(&[(B.0, 3600), (A.0, 7200)]),
+        ),
+        ("the version", changes(&[A])),
+        ("nothing after the listed changes", later(&[])),
+        ("offsets out of order", later(&[B])),
+    ];
+    for (reason, zoned) in &bad {
+        let fault = check_zones(zoned, &units).expect_err(reason);
         assert!(fault.starts_with(reason), "{fault:?} is not {reason:?}");
     }
 }

@@ -1,13 +1,20 @@
 //! What ical-rs returns for the inputs of `../inputs`, one JSON object for each
-//! line of standard input. The argument is the version of ical-rs.
+//! line of standard input. The arguments are the version of ical-rs and, for
+//! calendar files in place of series, `files`, or `vendored` for files of which
+//! a line may hold no text: an error is then its class, and a row has `first`, the
+//! place of its first component, in place of its UID.
 
 use ical::{
+    component::{IcalComponent, IcalComponentKind, IcalComponentName},
+    prop::{IcalPropKind, IcalPropName},
     recur::{IcalRecurDateTime, instant::IcalRecurTimeline},
     tree::cst::IcalCst,
     tzdb,
+    value::IcalValue,
 };
 use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most occurrences that a line holds.
 const MOST: usize = 100;
@@ -57,6 +64,11 @@ fn answer(from: i64, to: i64, calendar: &str) -> String {
     let calendar = calendar.decode();
     let zones = tzdb::zones(&calendar.components, THROUGH);
     let series = IcalRecurTimeline::of_uid(&calendar.components, UID, &zones);
+    format!("\"status\":\"answered\",{}", occurrences(&series, from, to))
+}
+
+/// The members `occurrences` and `more` of a series.
+fn occurrences(series: &IcalRecurTimeline, from: i64, to: i64) -> String {
     let mut found: Vec<String> = series
         .expand(from, to)
         .take(MOST + 1)
@@ -71,14 +83,123 @@ fn answer(from: i64, to: i64, calendar: &str) -> String {
         .collect();
     let more = found.len() > MOST;
     found.truncate(MOST);
-    format!(
-        "\"status\":\"answered\",\"occurrences\":[{}],\"more\":{more}",
-        found.join(",")
+    format!("\"occurrences\":[{}],\"more\":{more}", found.join(","))
+}
+
+fn uid(component: &IcalComponent<'_>) -> Option<String> {
+    component.props.iter().find_map(|prop| match prop.value {
+        IcalValue::Text(ref text) if matches!(prop.name, IcalPropName::Kind(IcalPropKind::Uid)) => {
+            Some(text.0.to_string())
+        }
+        _ => None,
+    })
+}
+
+fn has_occurrences(component: &IcalComponent<'_>) -> bool {
+    matches!(
+        component.name,
+        IcalComponentName::Kind(
+            IcalComponentKind::VEvent | IcalComponentKind::VTodo | IcalComponentKind::VJournal
+        )
     )
+}
+
+/// Set for the vendored files, of which a line holds no text.
+static VENDORED: AtomicBool = AtomicBool::new(false);
+
+fn vendored() -> bool {
+    VENDORED.load(Ordering::Relaxed)
+}
+
+/// One row: the answer for a series, or what went wrong.
+fn expanded(
+    object: usize,
+    uid: Option<&str>,
+    first: usize,
+    from: i64,
+    to: i64,
+    series: impl FnOnce() -> IcalRecurTimeline,
+) -> String {
+    let result = catch_unwind(AssertUnwindSafe(|| occurrences(&series(), from, to))).map_or_else(
+        |panic| format!("\"status\":\"failed\",{}", panicked(&*panic)),
+        |found| format!("\"status\":\"answered\",{found}"),
+    );
+    let name = if vendored() {
+        format!("\"first\":{first}")
+    } else {
+        format!("\"uid\":{}", uid.map_or_else(|| "null".into(), quoted))
+    };
+    format!("{{\"object\":{object},{name},{result}}}")
+}
+
+/// The members of the answer for a calendar file: every object, and in each the
+/// series of every UID, then every component without one.
+fn file(from: i64, to: i64, octets: &[u8]) -> String {
+    let mut rows = Vec::new();
+    for (object, calendar) in IcalCst::parse_many(octets).enumerate() {
+        let calendar = match calendar {
+            Ok(calendar) => calendar,
+            Err(error) => {
+                return format!(
+                    "\"status\":\"refused\",\"error\":{}",
+                    if vendored() {
+                        // The name of the variant, without the line that it holds.
+                        quoted(format!("{error:?}").split('(').next().unwrap())
+                    } else {
+                        quoted(&error.to_string())
+                    }
+                );
+            }
+        };
+        let calendar = calendar.decode();
+        let components = &calendar.components;
+        let zones = tzdb::zones(components, THROUGH);
+        let mut uids: Vec<String> = Vec::new();
+        for found in components
+            .iter()
+            .filter(|c| has_occurrences(c))
+            .filter_map(uid)
+        {
+            if !uids.contains(&found) {
+                uids.push(found);
+            }
+        }
+        let series: Vec<_> = components.iter().filter(|c| has_occurrences(c)).collect();
+        for found in &uids {
+            let first = series
+                .iter()
+                .position(|c| uid(c).as_deref() == Some(found))
+                .unwrap();
+            rows.push(expanded(object, Some(found), first, from, to, || {
+                IcalRecurTimeline::of_uid(components, found, &zones)
+            }));
+        }
+        for (first, component) in series.iter().enumerate().filter(|(_, c)| uid(c).is_none()) {
+            rows.push(expanded(object, None, first, from, to, || {
+                IcalRecurTimeline::of_component(component, &zones)
+            }));
+        }
+    }
+    format!("\"status\":\"read\",\"rows\":[{}]", rows.join(","))
+}
+
+fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
+    if vendored() {
+        return "\"error\":\"panic\"".into();
+    }
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|m| (*m).to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    format!("\"error\":{}", quoted(&message))
 }
 
 fn main() {
     let version = std::env::args().nth(1).expect("the version of ical-rs");
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    VENDORED.store(mode == "vendored", Ordering::Relaxed);
+    let files = mode == "files" || vendored();
     let zones = tzdb::version().expect("bundled zone data");
     eprintln!("ical-rs {version}, tzdb {zones} bundled");
     std::panic::set_hook(Box::new(|_| {}));
@@ -91,19 +212,18 @@ fn main() {
         let calendar = columns.next().unwrap();
         let (from, to) = window.split_once(' ').unwrap();
         let (from, to) = (from.parse().unwrap(), to.parse().unwrap());
-        let result = if calendar == "-" {
+        let result = if files {
+            // The third column is the path of the file.
+            let octets = std::fs::read(calendar).expect("the calendar file");
+            catch_unwind(AssertUnwindSafe(|| file(from, to, &octets)))
+                .unwrap_or_else(|p| format!("\"status\":\"failed\",{}", panicked(&*p)))
+        } else if calendar == "-" {
             "\"status\":\"inexpressible\",\"error\":\"an attached length is no part of a calendar\""
                 .into()
         } else {
             let calendar = calendar.replace("\\n", "\r\n");
-            catch_unwind(AssertUnwindSafe(|| answer(from, to, &calendar))).unwrap_or_else(|panic| {
-                let message = panic
-                    .downcast_ref::<&str>()
-                    .map(|m| (*m).to_string())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                format!("\"status\":\"failed\",\"error\":{}", quoted(&message))
-            })
+            catch_unwind(AssertUnwindSafe(|| answer(from, to, &calendar)))
+                .unwrap_or_else(|p| format!("\"status\":\"failed\",{}", panicked(&*p)))
         };
         writeln!(out, "{{\"library\":\"ical-rs {version}\",\"zone_data\":\"{zones} bundled\",{head},{result}}}").unwrap();
     }

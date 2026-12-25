@@ -165,7 +165,8 @@ real time, from the instant that DTSTART resolves to.
 * DTSTART and a floating UNTIL must each resolve to exactly one instant.
   Otherwise compilation returns `Reason::ElapsedInstant`. LITERAL_CLOCK
   thus refuses a DTSTART in a gap or fold. An error policy returns its own
-  error. An UNTIL before the DTSTART instant is Invalid.
+  error. An UNTIL before the DTSTART instant is Invalid, as it is for
+  every rule.
 * A filtered rule returns OutOfRange when it inspects a candidate whose
   local reading is outside years 1 through 9999.
 

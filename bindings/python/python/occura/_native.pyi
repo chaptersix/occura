@@ -18,6 +18,7 @@ __all__ = [
     "Best",
     "BudgetExceeded",
     "Due",
+    "Entries",
     "Exhausted",
     "InputLimit",
     "Invalid",
@@ -32,6 +33,7 @@ __all__ = [
     "RepeatedTime",
     "Rows",
     "Schedule",
+    "Spans",
     "Unsupported",
     "Unsynchronized",
     "Versions",
@@ -57,6 +59,7 @@ def open(
     start: str | None = None,
     zone: str | None = None,
     policy: str | None = None,
+    length: str | None = None,
 ) -> Schedule: ...
 
 @final
@@ -66,6 +69,14 @@ class Page(Generic[_Instant]):
     def items(self) -> tuple[_Instant, ...]: ...
     @property
     def more(self) -> _Instant | None: ...
+
+@final
+class Spans(Generic[_Instant]):
+    def __class_getitem__(cls, item: Any) -> GenericAlias: ...
+    @property
+    def items(self) -> tuple[tuple[_Instant, _Instant, _Instant], ...]: ...
+    @property
+    def more(self) -> tuple[_Instant, _Instant] | None: ...
 
 @final
 class Schedule:
@@ -106,6 +117,40 @@ class Schedule:
         *,
         effort: int = 100_000,
     ) -> Page[datetime]: ...
+    @overload
+    def end_of(self, start: SupportsIndex, *, effort: int = 100_000) -> int | None: ...
+    @overload
+    def end_of(self, start: datetime, *, effort: int = 100_000) -> datetime | None: ...
+    @overload
+    def overlapping(
+        self, start: SupportsIndex, end: SupportsIndex, max_items: int, *, effort: int = 100_000
+    ) -> Spans[int]: ...
+    @overload
+    def overlapping(
+        self, start: datetime, end: datetime, max_items: int, *, effort: int = 100_000
+    ) -> Spans[datetime]: ...
+    @overload
+    def resume_overlapping(
+        self,
+        start: SupportsIndex,
+        end: SupportsIndex,
+        last_start: SupportsIndex,
+        last_key: SupportsIndex,
+        max_items: int,
+        *,
+        effort: int = 100_000,
+    ) -> Spans[int]: ...
+    @overload
+    def resume_overlapping(
+        self,
+        start: datetime,
+        end: datetime,
+        last_start: datetime,
+        last_key: datetime,
+        max_items: int,
+        *,
+        effort: int = 100_000,
+    ) -> Spans[datetime]: ...
 
 @final
 class Rows:
@@ -116,6 +161,7 @@ class Rows:
         start: _Optional = None,
         zone: _Optional = None,
         policy: _Optional = None,
+        length: _Optional = None,
     ) -> Rows: ...
     def __len__(self) -> int: ...
     def open(self) -> Batch: ...
@@ -163,6 +209,18 @@ class Rows:
         rows: range | None = None,
         threads: int = 1,
     ) -> Due: ...
+    def spans(
+        self,
+        start: _AnyInstant,
+        end: _AnyInstant,
+        max_items: int,
+        *,
+        max_entries: int | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Entries: ...
 
 @final
 class Batch:
@@ -211,6 +269,18 @@ class Batch:
         rows: range | None = None,
         threads: int = 1,
     ) -> Due: ...
+    def spans(
+        self,
+        start: _AnyInstant,
+        end: _AnyInstant,
+        max_items: int,
+        *,
+        max_entries: int | None = None,
+        effort: int = 100_000,
+        call_effort: int | None = None,
+        rows: range | None = None,
+        threads: int = 1,
+    ) -> Entries: ...
 
 @final
 class Answers:
@@ -258,6 +328,25 @@ class Due:
     def row(self) -> memoryview: ...
     @property
     def unix(self) -> memoryview: ...
+    @property
+    def resume(self) -> int | None: ...
+
+@final
+class Entries:
+    @property
+    def status(self) -> memoryview: ...
+    @property
+    def reason(self) -> memoryview: ...
+    @property
+    def more(self) -> memoryview: ...
+    @property
+    def row(self) -> memoryview: ...
+    @property
+    def key(self) -> memoryview: ...
+    @property
+    def start(self) -> memoryview: ...
+    @property
+    def end(self) -> memoryview: ...
     @property
     def resume(self) -> int | None: ...
 
