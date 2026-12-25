@@ -2843,6 +2843,11 @@ What is not proved:
 * That V as code will compute it from a zone snapshot equals the V of the table.
 * Anything about the search: that it seeks to the bound, tests every start,
   pages correctly, spends the stated work or reports the right error.
+* That a plan with [periods](rfc5545.md#rdate-with-periods), whose length depends on
+  the start, is searched from the least bound of its lengths. The theorems hold for
+  any length, so `search_bound` covers each start with its own, and of several
+  periods at one start the one that gives the latest end. That the least of these
+  bounds covers all of them follows, but it is not stated.
 * Reading DTEND and DURATION, sets, and the limits of the supported years and of
   machine integers. The model uses unbounded integers.
 * That the bound is the best possible.

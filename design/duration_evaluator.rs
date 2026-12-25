@@ -139,10 +139,6 @@ impl Bounds {
         let [from, to] = [self.from, self.to].map(|(s, n)| QueryTime::from_unix(s, n).unwrap());
         from..to
     }
-    /// The last second that can hold a start.
-    fn last(self) -> i64 {
-        self.model().to.ceil() - 1
-    }
 }
 
 /// Start and end of each item and the cursor, or the fault.
@@ -494,8 +490,7 @@ fn reading_table_in_the_evaluator() {
 }
 
 /// The first fault of each line with dates, with its reason where the profile
-/// names one. A period and a UTC value on a zoned start are refused so far, so the
-/// rows that need one are not compared.
+/// names one. Every row is compared.
 #[test]
 fn date_lines_in_the_evaluator() {
     let (mut wrong, mut refused) = (Vec::new(), Vec::new());
@@ -531,15 +526,7 @@ fn date_lines_in_the_evaluator() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    let names = [
-        "Z and a leap second in the start of a period",
-        "Z and a leap second in the end of a period",
-        "a floating value after one in UTC",
-        "PERIOD in lowercase",
-        "a period repeated, then an RDATE missing",
-        "an RDATE missing, then a period repeated",
-        "two periods, repeated first",
-    ];
+    let names: [&str; 0] = [];
     assert_eq!(refused, names);
     assert_eq!(duration_cases::DATE_LINES.len(), 75);
 }
@@ -924,11 +911,6 @@ const SET_MEMBER_ORDER: &str = "set member order, unspecified";
 /// A page of a set that this file cannot settle, because it does not know whether an
 /// included member fails. It accepts a fault of a label or the page.
 const NOT_SETTLED: &str = "set with a member that fails, not settled here";
-/// "A set asks each member again from the instant after each start it finds", and
-/// after a start in the last second of the window nothing is left to ask about. So
-/// a label that projects first to that second fails a plan and not a set of it. The
-/// model reads a member as the plan alone.
-const LAST_SECOND: &str = "label at a start in the last second, plan and set";
 
 fn label_fault(answer: &Answer) -> bool {
     match answer {
@@ -1031,14 +1013,16 @@ fn set_stops(source: &Source, window: model::Window, after: Option<i64>, items: 
 
 /// Whether a label fails an included member. "Each included member is searched as a
 /// plan [...] up to its own first occurrence at or after that point that meets the
-/// window [...] or up to b." None if that is not a query on a plan.
+/// window [...] or up to b." After one in the last second nothing is left to ask it.
+/// None if that is not a query on a plan.
 fn included_members_fail(
     source: &Source,
     window: model::Window,
     after: Option<i64>,
     items: usize,
 ) -> Option<bool> {
-    let stop = set_stops(source, window, after, items);
+    let last = window.to.ceil() - 1;
+    let stop = set_stops(source, window, after, items).min(last);
     let mut fail = false;
     for member in of_side(source, Side::Include) {
         let own = hits(member, window, after);
@@ -1090,50 +1074,6 @@ fn excluded_members(
     all
 }
 
-/// The plans that a set includes, at any depth, and what it excludes there.
-fn parts<'a>(source: &'a Source, plans: &mut Vec<&'a Source>, excluded: &mut Vec<&'a Source>) {
-    if let Source::Plan(_) = source {
-        return plans.push(source);
-    }
-    excluded.extend(of_side(source, Side::Exclude));
-    for member in of_side(source, Side::Include) {
-        parts(member, plans, excluded);
-    }
-}
-
-/// Whether only labels of the class [`LAST_SECOND`] fail the query: a plan in the
-/// set has a start and a rejected label's first projection in the last second, and
-/// up to there nothing fails.
-fn only_the_last_second(source: &Source, window: Bounds, after: Option<i64>, items: usize) -> bool {
-    let last = window.last();
-    let (mut included, mut excluded) = (Vec::new(), Vec::new());
-    parts(source, &mut included, &mut excluded);
-    let second = model::Window::whole(last, last + 1);
-    let fails = |answer| label_fault(&answer);
-    // The cutoff of `end_of` at a start is the start, and that of the window its end.
-    let class = |plan: &&Source| {
-        plan.end_of(last).is_ok_and(|end| end.is_some())
-            && fails(plan.query(second, Some(last - 1), 1))
-    };
-    let begins = window.model().from < model::Bounded::at(last, 0);
-    let before = Bounds {
-        to: (last, 0),
-        ..window
-    };
-    let before_fails = begins
-        && after.is_none_or(|t| t < last)
-        && fails(source.query(before.model(), after, items));
-    // The other plans do not fail in the last second.
-    let others = included.iter().filter(|plan| !class(plan));
-    let mut others = others.map(|plan| plan.query(second, Some(last - 1), 1));
-    included.iter().any(class)
-        && !before_fails
-        && !others.any(fails)
-        && !excluded
-            .iter()
-            .any(|m| outcomes(m, last).iter().any(|outcome| outcome.is_err()))
-}
-
 /// Fails unless the evaluator gives the model's page, or the difference is in a
 /// class. Returns the model's page to go on with.
 fn check_page(
@@ -1151,9 +1091,6 @@ fn check_page(
     let label = matches!(got, Err(Fault::MissingTime | Fault::RepeatedTime));
     let class = if !set || !label_fault(&want) {
         None
-    } else if only_the_last_second(source, window, after, items) {
-        assert_eq!(answer(&got), definition(), "evaluator, then the page");
-        Some(LAST_SECOND)
     } else {
         let window = window.model();
         let open = matches!(want, Answer::Open(_));
@@ -1288,47 +1225,11 @@ fn with_until(g: &mut Generated, (offset, _): (i64, u32)) {
     g.text = g.text.lines().map(line).collect::<Vec<_>>().join("\n");
 }
 
-/// The model reads an UNTIL before the start, which docs/rfc5545.md refuses under
-/// "The faults of a rule": `Invalid(UntilBeforeStart)`. The evaluator is right. When the
-/// model refuses it, delete the constant with its uses and [`until_before_start`].
-const EARLY_UNTIL: &str = "UNTIL before the start, not refused by the model";
-
-/// "For a start in UTC, floating or a DATE, UNTIL and the start are compared as
-/// written. For a start with a TZID, UNTIL is compared with the first instant that
-/// the policy selects for the start [...] Where the policy selects none, there is no
-/// comparison."
-fn until_before_start(g: &Generated) -> bool {
-    let Some((_, until)) = g.text.split_once(";UNTIL=") else {
-        return false;
-    };
-    let until = until.lines().next().unwrap();
-    let line = g.text.lines().next().unwrap();
-    let (name, start) = line.rsplit_once(':').unwrap();
-    if !name.contains("TZID") {
-        return until < start;
-    }
-    let first = zone(g.zone).resolve(instant(start), g.policy);
-    let first = first.ok().and_then(|instants| instants.into_iter().min());
-    first.is_some_and(|first| instant(until) < first)
-}
-
 /// Both sides of an event, if it compiles. A length is attached where both take it.
-fn both(g: &Generated, more: Option<(i64, i64)>, tally: &Tally) -> Option<(ModelPlan, Plan)> {
+fn both(g: &Generated, more: Option<(i64, i64)>) -> Option<(ModelPlan, Plan)> {
     let one = || {
         let ours = modelled(&g.text, g.zone, g.policy);
         let theirs = compile(&g.text, g.zone, g.policy);
-        let early = Error::Invalid(Reason::UntilBeforeStart);
-        if until_before_start(g) {
-            // Otherwise a fault that comes before this one, which both report.
-            let error = theirs
-                .as_ref()
-                .map(|_| ())
-                .expect_err("an UNTIL before the start");
-            if *error == early {
-                tally.add(EARLY_UNTIL, 1);
-                return None;
-            }
-        }
         let refused = (
             ours.as_ref().map(|_| ()).map_err(|f| *f),
             theirs.as_ref().map(|_| ()).map_err(|e| fault(e.clone())),
@@ -1358,8 +1259,7 @@ fn strict_new_york(text: &str) -> (Source, Plan) {
     (ours.into(), compile(&text, NEW_YORK, MISSING).unwrap())
 }
 
-/// The smallest case of [`EARLY_UNTIL`]: one second before the start. At the start it
-/// is no fault.
+/// One second before the start. At the start it is no fault.
 #[test]
 fn an_until_before_the_start() {
     let of = "DTSTART:20240310T070000Z\nRRULE:FREQ=DAILY;UNTIL=20240310T";
@@ -1369,12 +1269,12 @@ fn an_until_before_the_start() {
         (ours, compile(&text, "UTC", MISSING).map(|_| ()))
     };
     let early = Error::Invalid(Reason::UntilBeforeStart);
-    assert_eq!(read("065959"), (Ok(()), Err(early)));
+    assert_eq!(read("065959"), (Err(Fault::Invalid), Err(early)));
     assert_eq!(read("070000"), (Ok(()), Ok(())));
 }
 
-/// The smallest case of [`LAST_SECOND`]. 01:15 EST is 06:15Z, and the missing 02:15
-/// projects first to it.
+/// 01:15 EST is 06:15Z, and the missing 02:15 projects first to it. A plan fails, and
+/// a set of it does not.
 #[test]
 fn a_label_at_a_start_in_the_last_second() {
     let text = "20240310T011500\nRRULE:FREQ=HOURLY";
@@ -1395,12 +1295,79 @@ fn a_label_at_a_start_in_the_last_second() {
     assert!(compared == Compared::Equal && found == missing);
     // The set finds the start, with that as the cutoff, and has nothing left to ask.
     let (compared, found) = check_page(&set, &source, last, None, 9);
-    assert!(compared == Compared::Class(LAST_SECOND));
+    assert!(compared == Compared::Equal);
     let items = vec![(start, start)];
     assert_eq!(found, Ok(model::Page { items, more: None }));
+    // Also less a set that has no start and whose own excluded member fails there. "An
+    // excluded member does not fail it when no included member has a start at t."
+    let utc = "DTSTART:20240310T080000Z";
+    let none = modelled(utc, "UTC", MISSING).unwrap().into();
+    let without = format!("{text}\nEXDATE;TZID=America/New_York:20240310T011500");
+    let [(member, included), (fails, excluded)] = [text, &without].map(strict_new_york);
+    let inner = Source::Set(vec![(Side::Include, none), (Side::Exclude, fails)]);
+    let less = Source::Set(vec![(Side::Include, member), (Side::Exclude, inner)]);
+    let inner = RecurrenceSet::new().include(compile(utc, "UTC", MISSING).unwrap());
+    let theirs = RecurrenceSet::new().include(included);
+    let theirs = theirs.exclude(inner.exclude(excluded));
+    let (compared, page) = check_page(&theirs, &less, last, None, 9);
+    assert!(compared == Compared::Equal && page == found);
     // With one second more it asks again from 06:15:01Z.
     let (compared, found) = check_page(&set, &source, window("20240310T061502Z"), None, 9);
     assert!(compared == Compared::Equal && found == missing);
+}
+
+/// Members around the last second of the window, one, two or three in a set or a set
+/// in a set. Each starts at 01:15 or not, and the missing 02:15 reaches it from
+/// 06:15Z, or its count stops before. Every window ends within two seconds of 06:15Z.
+#[test]
+fn windows_that_end_beside_a_label() {
+    let six = instant("20240310T061500Z");
+    let without = "\nEXDATE;TZID=America/New_York:20240310T011500";
+    let texts = [
+        "20240309T221500\nRRULE:FREQ=HOURLY".to_string(),
+        "20240309T221500\nDURATION:PT2H\nRRULE:FREQ=HOURLY".to_string(),
+        format!("20240309T221500\nRRULE:FREQ=HOURLY{without}"),
+        "20240309T221500\nRRULE:FREQ=HOURLY;COUNT=9".to_string(),
+        "20240309T221500\nRRULE:FREQ=HOURLY;COUNT=4".to_string(),
+    ];
+    let (mut equal, mut failed, mut classes) = (0, 0, 0);
+    let mut ask = |set: &RecurrenceSet, source: &Source| {
+        for from in [six - 3_600, six - 1, six, six + 1] {
+            for to in (six - 1..=six + 2).filter(|&to| to > from) {
+                for (after, items) in [(None, 1), (None, 9), (Some(six - 1), 9)] {
+                    if after.is_some_and(|after| after >= to) {
+                        continue;
+                    }
+                    let window = Bounds {
+                        from: (from, 0),
+                        to: (to, 0),
+                    };
+                    match check_page(set, source, window, after, items) {
+                        (Compared::Equal, Ok(_)) => equal += 1,
+                        (Compared::Equal, Err(_)) => failed += 1,
+                        (Compared::Class(_), _) => classes += 1,
+                    }
+                }
+            }
+        }
+    };
+    for a in &texts {
+        for b in &texts {
+            for side in [Side::Include, Side::Exclude] {
+                let put = |set: RecurrenceSet, plan| match side {
+                    Side::Include => set.include(plan),
+                    Side::Exclude => set.exclude(plan),
+                };
+                let [(p, first), (q, second)] = [a, b].map(|text| strict_new_york(text));
+                let inner = Source::Set(vec![(Side::Include, p), (side, q)]);
+                let set = put(RecurrenceSet::new().include(first), second);
+                ask(&set, &inner);
+                let nested = RecurrenceSet::new().include(set);
+                ask(&nested, &Source::Set(vec![(Side::Include, inner)]));
+            }
+        }
+    }
+    assert_eq!((equal, failed, classes), (1_574, 1_326, 0));
 }
 
 /// The smallest cases of [`SET_MEMBER_ORDER`]. 07:00Z is inside the span of the
@@ -1521,7 +1488,7 @@ fn generated_pages_equal_the_model() {
             if let Some(until) = until {
                 with_until(&mut g, until);
             }
-            let Some((ours, theirs)) = both(&g, more, &tally) else {
+            let Some((ours, theirs)) = both(&g, more) else {
                 return tally.add("events not compiled", 1);
             };
             let source = Source::from(ours);
@@ -1532,7 +1499,6 @@ fn generated_pages_equal_the_model() {
         },
     );
     tally.check(&[
-        (EARLY_UNTIL, 272),
         ("empty pages that agree", 14_847),
         ("ends out of range that agree", 2_571),
         ("events", 5_351),
@@ -1565,9 +1531,7 @@ fn generated_sets_equal_the_model() {
                     with_until(g, until);
                 }
             }
-            let [Some(p), Some(q), Some(r)] =
-                [0, 1, 2].map(|i| both(&three[i], lengths[i], &tally))
-            else {
+            let [Some(p), Some(q), Some(r)] = [0, 1, 2].map(|i| both(&three[i], lengths[i])) else {
                 return tally.add("sets with a member not compiled", 1);
             };
             let side = |included| match included {
@@ -1626,7 +1590,6 @@ fn generated_sets_equal_the_model() {
         },
     );
     tally.check(&[
-        (EARLY_UNTIL, 145),
         ("empty pages that agree", 1_282),
         ("ends out of range that agree", 312),
         ("instants", 21_092),

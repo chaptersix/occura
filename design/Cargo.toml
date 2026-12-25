@@ -153,6 +153,10 @@ path = "ical.rs"
 name = "vtimezone"
 path = "vtimezone.rs"
 
+[[test]]
+name = "vtimezone_compared"
+path = "vtimezone_compared.rs"
+
 # zone_data compiles engine sources that carry the Kani and Verus conditions,
 # and the condition of the reader, which it leaves off.
 [lints.rust]

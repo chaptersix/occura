@@ -248,6 +248,7 @@ impl CronPlan {
                 Choice::Vixie { .. } => PRE_TRANSITION,
             },
             date: false,
+            periods: None,
         }
     }
     fn labels(&self) -> Labels<'_> {

@@ -99,9 +99,10 @@ impl Schedule {
     /// HOURLY with BYMINUTE, and with [`Reason::ElapsedInstant`] if the
     /// policy resolves DTSTART or a floating UNTIL to no instant or to two.
     ///
-    /// A DTEND is resolved last. It can return [`Error::MissingTime`] and
-    /// [`Error::RepeatedTime`] as DTSTART can, and is [`Error::Invalid`] if
-    /// its instant is not later than that of DTSTART.
+    /// A DTEND is resolved after all starts. It can return
+    /// [`Error::MissingTime`] and [`Error::RepeatedTime`] as DTSTART can, and is
+    /// [`Error::Invalid`] if its instant is not later than that of DTSTART. The
+    /// written ends of periods follow, with the same errors.
     ///
     /// [`PRE_TRANSITION`]: super::PRE_TRANSITION
     /// [`Reason::ElapsedSelector`]: super::Reason::ElapsedSelector
@@ -112,13 +113,18 @@ impl Schedule {
 }
 
 impl Plan {
-    /// Resolve the end that the schedule gives, after everything else in it.
+    /// Resolve the end that the schedule gives, after everything else in it,
+    /// and then those of its periods.
     fn new(plan: query::Plan) -> Result<Self, Error> {
         let mut plan = Self(plan);
         let schedule = &plan.0.schedule;
         if let (Some(start), Some(end)) = (schedule.start, schedule.end.as_deref()) {
             let span = end.span(start, plan.ends())?;
             plan.set_length(span);
+        }
+        if let Some(mut periods) = plan.0.schedule.periods.take() {
+            periods.resolve(&plan.0.schedule.additions, plan.ends())?;
+            plan.0.schedule.periods = Some(periods);
         }
         Ok(plan)
     }
@@ -221,7 +227,7 @@ impl Plan {
     /// # Errors
     ///
     /// `Invalid` if the plan has a length already, also from DTEND or
-    /// DURATION, if a DATE schedule gets seconds, or if the length is zero.
+    /// DURATION but not from a period, which keeps its own, if a DATE schedule gets seconds, or if the length is zero.
     /// `OutOfRange` for a length of more than 315,537,897,599 seconds, with
     /// 86,400 for each day.
     pub fn lasting(mut self, length: Length) -> Result<Self, Error> {

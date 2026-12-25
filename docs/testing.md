@@ -189,7 +189,10 @@ what is not compared.
 
 The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
 [UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), from those two
-sections alone. The evaluator refuses both, so nothing compares them yet.
+sections alone. The evaluator reads both, with
+[the examples as tests](../tests/durations.rs). Of the hand-derived cases, only
+the [rows on faulty date lines](#the-evaluator-against-the-cases-and-the-model) are compared
+with both so far.
 [duration_periods.rs](../design/duration_periods.rs) holds the model's own tests, in the
 target `durations`:
 
@@ -221,11 +224,9 @@ It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
   start at a time, since a page fails as a whole if one end is `OutOfRange`.
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
-* 68 of 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
-  the reason where the profile names one. The other seven are listed by name: six have a
-  period and one starts with a UTC value on a zoned start, which the evaluator refuses.
-  The model runs all rows. It gives no answer to six, also listed by name, which have
-  a quoted value of VALUE or a quoted TZID.
+* All 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
+  the reason where the profile names one. The model runs all rows. It gives no answer to
+  six, listed by name, which have a quoted value of VALUE or a quoted TZID.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
   and without an attached length. The starts nearest to the change are asked about,
   the seconds beside them, the ends of the spans of a gap or an overlap, and a few
@@ -248,29 +249,20 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-A query in one of three classes is counted under its name and never as agreement. Each
-class has its smallest case as a test:
-
-* The set member order. One member fails and another member of the same kind has the
-  start. [The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and
-  the evaluator's depends on the order of the members
-  ([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
-  the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
-  answers `Answer::Open` for `matches` whenever a member fails. Where the text settles
-  the outcome, `outcomes` derives it from the model's answer for each member, and the
-  comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
-* A rejected label that projects first to a start in the last second of the window. A
-  plan fails, and a set of it does not, since after that start nothing is left to ask
-  its member. The model fails the set too:
-  `a_label_at_a_start_in_the_last_second`.
-* An UNTIL before the start is
-  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model reads
-  it: `an_until_before_the_start`.
+A query in one class, the set member order, is counted under its name and never as
+agreement. One member fails and another member of the same kind has the start.
+[The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and the
+evaluator's depends on the order of the members
+([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
+the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
+answers `Answer::Open` for `matches` whenever a member fails. Where the text settles the
+outcome, `outcomes` derives it from the model's answer for each member, and the
+comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
 No generated input has one.
 
-Three earlier differences are settled by the documents, and each has a regression:
+Five earlier differences are settled by the documents, and each has a regression:
 
 * A start that is also the first projection of a rejected label
   ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
@@ -278,6 +270,13 @@ Three earlier differences are settled by the documents, and each has a regressio
   pins what the queries that `end_of` rests on do there.
 * BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
 * The empty string is the empty schedule: `the_empty_string_has_no_ends`.
+* A rejected label that projects first to a start in the last second of the window. A
+  plan fails, and a set of it does not, since after that start nothing is left to ask
+  its member. The model failed the set too: `a_label_at_a_start_in_the_last_second`.
+  `windows_that_end_beside_a_label` compares 2,900 pages of sets there.
+* An UNTIL before the start is
+  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model read
+  it: `an_until_before_the_start`.
 
 A failure prints the shrunk input and both answers. It also saves a seed in
 `design/duration_evaluator.proptest-regressions`, which the next run replays
@@ -1003,7 +1002,31 @@ kinds:
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
 section has a case, the files are the octets that were written, and each version is the
-hash of its table. No test runs a model or the reader on them yet.
+hash of its table.
+
+[vtimezone_compared.rs](../design/vtimezone_compared.rs), by a third author, runs each case
+through the model in the mode that the case names, and compares all that it states:
+
+* the rows with their object, kind, UID, METHOD and line,
+* the items in the window of the case, or the fault with its class, reason and line,
+* the zones that the rows take from the file, none missing and none more. For each its
+  offset at the first supported instant, its changes and its version, and what it answers
+  on both sides of each change. For a zone with more changes than the case lists, the
+  listed ones and the offsets that the case gives for later instants.
+
+All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
+with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
+change and the version. The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If a case differs,
+the profile decides which side is wrong. Report it, and do not change a case, the model or a
+count. Two more tests change the mode or one stated value of a case and require a difference.
+
+A second implementation needs one function there, from the octets and the case to an
+`Answer`, and a test that gives it to `every_case`. It must use only the mode and the setting
+of the case.
+
+No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
+comparison fails if one is added. The reader is not compared yet.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1017,7 +1040,7 @@ modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
-cargo test --locked --manifest-path design/Cargo.toml --test vtimezone
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
