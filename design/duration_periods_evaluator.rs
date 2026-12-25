@@ -154,7 +154,8 @@ impl Plan {
     /// fail a query. That takes the lengths of this plan with another rule: 01:30
     /// daily from November 1, 2025 in New York, with an end as late after it. On
     /// November 2 the label is 05:30Z and 06:30Z. A query fails if it begins at or
-    /// before the second of these.
+    /// before the second of these. The bound of `window` then follows from the formula
+    /// of the profile. So this checks the reach and not where that query itself begins.
     fn lower(&self, window: Window) -> i64 {
         assert_eq!(self.zone, "America/New_York");
         let label = |line: &str| {

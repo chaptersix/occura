@@ -307,9 +307,11 @@ By hand, whole:
   new assertion there is thus compared too. The file also asserts where a search begins
   and how many starts it tests, which no query returns. Both are measured. The first is
   the distance from which a repeated label still fails a query, with the lengths of the
-  same event. The second is the least budget of the overlap query less that of `between`
-  over the same instants, since [each end costs one more
-  unit](engine.md#search-and-work).
+  same event. That event is moved to a change of November 2025, and the profile's formula
+  then gives the bound of the window, so this checks how far a search goes back and not
+  the instant at which the search of the query itself begins. The second is the
+  least budget of the overlap query less that of `between` over the same instants, since
+  [each end costs one more unit](engine.md#search-and-work).
 
 Generated, in [duration_periods_compared.rs](../design/duration_periods_compared.rs):
 
@@ -336,12 +338,13 @@ Every answer agrees or is in the class of the set member order, as above. In the
 holds 173 answers of `matches` and no page. The counts are asserted for the fixed seed. A
 failure shrinks and is repeated as above, with `periods_compared` as the name of the tests.
 It saves its seed in `design/duration_periods_compared.proptest-regressions`.
-They add about 10 seconds to the design tests on four cores.
-[Fresh seeds](#fresh-seeds) run them with more cases.
+They add 10 to 13 seconds to the design tests on four cores.
+`mise run fresh-properties` runs them [from a new seed](#fresh-seeds).
 
-Not covered: `first_page` and `next_page`, `work` beyond the count of tested starts, quoted
-parameters except in the hand-derived lines, cron and Temporal plans in one set with a
-period, and rules in elapsed time.
+Not covered: `first_page` and `next_page`, `work` beyond the count of tested starts, the
+instant at which the search of a query begins, quoted parameters except in the
+hand-derived lines, cron and Temporal plans in one set with a period, and rules in elapsed
+time.
 
 ### Series
 
