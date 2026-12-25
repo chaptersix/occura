@@ -205,6 +205,19 @@ impl Fields {
         limit: i64,
         work: &mut usize,
     ) -> Result<Option<i64>, Error> {
+        let (at, found) = self.seek(from, limit, work)?;
+        Ok((found && at < limit).then_some(at))
+    }
+    /// Where [`Self::search`] stops, and whether that is a label. There is none
+    /// between `from` and it. It can lie past `limit`: a later search from there
+    /// does not charge for the same day again. If it is before `limit` and no
+    /// label, none follows.
+    pub(super) fn seek(
+        &self,
+        from: i64,
+        limit: i64,
+        work: &mut usize,
+    ) -> Result<(i64, bool), Error> {
         let mut charge = |units| {
             *work = work.checked_sub(units).ok_or(Error::BudgetExceeded)?;
             Ok::<(), Error>(())
@@ -242,14 +255,11 @@ impl Fields {
             }
             charge(1)?;
             match self.time_at_or_after(t - day * DAY) {
-                Some(sod) => {
-                    let label = day * DAY + sod;
-                    return Ok((label < limit).then_some(label));
-                }
+                Some(sod) => return Ok((day * DAY + sod, true)),
                 None => t = (day + 1) * DAY,
             }
         }
-        Ok(None)
+        Ok((t, false))
     }
     /// Greatest matching label in `[floor, below)`, the mirror of `search`
     /// with the same charges. Without a year field the search ends one

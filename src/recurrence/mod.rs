@@ -316,6 +316,8 @@ pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
 mod set;
 pub use set::{Occurrences, RecurrenceSet};
+mod spans;
+pub use spans::{Occurrence, Spans};
 pub mod temporal;
 #[cfg(any(feature = "iana", verus_keep_ghost))]
 mod transition;

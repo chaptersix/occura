@@ -202,6 +202,7 @@ fn list(found: Retained) -> Vec<i64> {
     match found {
         Retained::Point(t) => t.into_iter().collect(),
         Retained::Page(set) => set.into_iter().collect(),
+        Retained::Spans(_) => unreachable!("no search for spans"),
     }
 }
 
