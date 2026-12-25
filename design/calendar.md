@@ -290,7 +290,7 @@ let series = Series::new(plan)
 let page = series.overlapping(a..b, Limits::default())?; // key, start, end
 
 // A file. Feature `ical`. The octets come from the caller.
-let stream = ical::Stream::read(bytes, ical::ReadLimits::default())?;
+let stream = ical::Stream::read(bytes)?;
 for event in stream.events() {
     match event.compile(&IanaZones, None, PRE_TRANSITION) {
         Ok(series) => show(event.uid(), series.overlapping(a..b, Limits::default())?),
@@ -303,9 +303,9 @@ for event in stream.events() {
 
 ```rust
 use occura::recurrence::{IanaZones, Limits, Series};
-use occura_ical::{ReadLimits, Stream};
+use occura_ical::Stream;
 
-let stream = Stream::read(bytes, ReadLimits::default())?;
+let stream = Stream::read(bytes)?;
 let series: Series = stream.events().next().unwrap().compile(&IanaZones, None, PRE_TRANSITION)?;
 ```
 
@@ -558,13 +558,18 @@ today.
 
 ### WebAssembly
 
-The module is 215,193 bytes after gzip, against a limit of 220,000: 4,807
-bytes are left. Roughly 130,000 of them are code and 84,000 zone data.
+The module was 215,193 bytes after gzip when this plan was written, against
+a limit of 220,000. Roughly 130,000 of them were code and 84,000 zone data.
+It was 218,068 before the overlap query, 220,787 after it and 221,538 after
+the host calls for lengths.
 
 * **Lengths, spans and series go into the present module.** They are core
-  and small. Each package states the size before and after. The limit is
-  raised by the measured amount in the commit that needs it, with the
-  reason, as [mise.toml](../mise.toml) requires.
+  and small. Each package that changes the module states its size before
+  and after, raw and after gzip, what the growth is for, and the running
+  total. It sets the default of `OCCURA_GZIP_LIMIT` in
+  [mise.toml](../mise.toml) to the measured size plus less than 1,000
+  bytes. Growth that is not new behaviour is removed, not paid for. Of two
+  such packages, the one that merges second measures again.
 * **The reader goes into a second module**, `occura_calendar.wasm`, built
   from the same crate with the feature `calendar`. It holds everything the
   first does and has its own limit, set from its first build. A page that
@@ -1017,7 +1022,9 @@ that broke other libraries are seeds.
 **R10. Open a calendar through the host API.**
 Scope: `open_calendar` with `zones` fixed to the bundled data, `uid`,
 `line`, the `calendars` list, a `calendar` fuzz target on the host call.
-Acceptance: each status has a case; a stream with one bad event gives a
+Acceptance: each status has a case; every reason of the reader, the `Ical`
+reasons of [the profile](../docs/icalendar.md), has a code in the host's
+table; a stream with one bad event gives a
 batch whose other rows work; limits entries for the new methods; the
 WebAssembly crate takes the host without its default features, and its
 module is unchanged to the byte.
@@ -1053,20 +1060,23 @@ Scope: from the observances of a definition to offsets. Before the first
 onset the first TZOFFSETFROM holds. After the last onset the last offset
 holds. An observance contributes its offset and no name. Two definitions
 with equal observances are the same zone: the version text that `Zone`
-needs is a hash of the canonical observances. A definition with two changes
+needs is a hash of the offsets it gives, so definitions with the same
+offsets at all times are one zone. A definition with two changes
 less than 48 hours apart is `Unsupported`, because `Zone` requires that
 distance. When the definition is used: never by default; for unknown names;
-or always. The two limits of [Reading files](#reading-files). Acceptance:
-as O1.
+or always. The limits of a definition: its properties, its observances
+and its onsets by count, and the weighted periods of its rules by a formula
+that needs no evaluation. Acceptance: as O1.
 
 **Z2, Z3. Model VTIMEZONE, and derive cases by hand.**
 Acceptance: as O2 and O3. Z3 includes definitions as Outlook writes them
 and one with a change of rules.
 
 **Z4. Build a zone from a VTIMEZONE.**
-Acceptance: the cases of Z3 are tests that fail before the change; an RRULE
-in an observance spends from a budget; each limit has a test at it and one
-past it.
+Acceptance: the cases of Z3 are tests that fail before the change; the
+weighted periods are checked by their formula before a rule is expanded,
+and a rule gives no onset before the start of its observance; each limit
+has a test at it and one past it.
 
 **Z5. Compare zones built from definitions.**
 Scope: model against evaluator, and the results of Z7. Acceptance: as D5; for each vendored definition of an
@@ -1155,6 +1165,8 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 19 | The reassessment of issue 40 moves from after overrides to after the reader, and the owner decides on phase 4 from a report | The owner asked for the reader | Stop after overrides | The lead stops opening packages |
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
+| 22 | The relevance rule is exclusive at its cutoff in every query, the overlap query and a series included: a rejected label whose earliest projection is at or beyond the cutoff cannot change the answer. The cutoff of `matches` is t where t is a start. Issue 124 | The evaluator and two Lean theorems already say so, and `docs/engine.md` contradicted itself. An inclusive cutoff would make a real start unreachable | An inclusive rule for all queries | Five sentences of `docs/engine.md`, one hand-derived case and two models. An inclusive rule would also change the evaluator and the proofs |
+| 23 | Decided, not yet implemented: the answer of a set does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
 
 Not decided here, because they are the owner's alone: publishing any crate
 or package, the release of a second WebAssembly artifact, and any addition
