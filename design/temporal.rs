@@ -2367,6 +2367,35 @@ mod props {
         }
     }
 
+    /// A run that a time limit stops must name the case that takes long.
+    #[test]
+    fn a_slow_case_is_named_while_it_runs() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant as Clock};
+        let config = Config {
+            failure_persistence: None,
+            ..config(40)
+        };
+        let slow = Duration::from_millis(100);
+        let (named, first) = (Mutex::new(Vec::new()), Mutex::new(None));
+        let check = |n: u32| {
+            if first.lock().unwrap().is_some() {
+                return;
+            }
+            *first.lock().unwrap() = Some(n);
+            // Until it is named, for ten seconds at most.
+            let start = Clock::now();
+            while named.lock().unwrap().is_empty() && start.elapsed() < 100 * slow {
+                std::thread::sleep(slow / 10);
+            }
+        };
+        let report = |text: &str| named.lock().unwrap().push(text.to_string());
+        kit::on_threads_watched(1, config, file!(), any::<u32>, check, slow, report);
+        let n = first.into_inner().unwrap().unwrap();
+        let text = format!("{}: still checking after 100ms: case 0: {n}", file!());
+        assert_eq!(named.into_inner().unwrap(), [text]);
+    }
+
     /// A failure must stop the test and shrink as far as on one thread.
     #[test]
     fn a_failure_on_any_core_is_shrunk() {
