@@ -10,6 +10,7 @@
 //! `\n` between its lines. A calendar of `-` means that the input cannot be
 //! written as one.
 
+mod files;
 mod generate;
 mod json;
 
@@ -62,7 +63,7 @@ pub fn instant(time: NaiveDateTime) -> String {
     time.format("%Y%m%dT%H%M%SZ").to_string()
 }
 
-fn seconds(time: NaiveDateTime) -> i64 {
+pub fn seconds(time: NaiveDateTime) -> i64 {
     DateTime::<Utc>::from_naive_utc_and_offset(time, Utc).timestamp()
 }
 
@@ -262,4 +263,5 @@ fn main() {
         std::fs::write(format!("{directory}/{set}.tsv"), rows).unwrap();
         println!("{set}: {} inputs", inputs.len());
     }
+    files::write(&directory);
 }

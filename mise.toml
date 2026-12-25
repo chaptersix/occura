@@ -401,16 +401,17 @@ description = "Write the inputs of the iCalendar recorders to design/target/ical
 run = "cargo run -q --locked --release --manifest-path design/comparisons/ical/inputs/Cargo.toml --target-dir design/target/ical/build/inputs -- design/target/ical/inputs"
 
 [tasks.record-ical-rs]
-description = "Regenerate the recorded ical-rs results for a series"
+description = "Regenerate the recorded ical-rs results"
 env = { TZ = "UTC" }
 run = [
   { task = "record-ical-inputs" },
   "cargo build -q --locked --release --manifest-path design/comparisons/ical/ical-rs/Cargo.toml --target-dir design/target/ical/build/ical-rs",
   "for set in cases generated irregular; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical-rs-0.7.3-$set.jsonl || exit 1; done",
+  "for set in written generated irregular; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-ical-rs-0.7.3-$set.jsonl || exit 1; done",
 ]
 
 [tasks.record-ical4j]
-description = "Regenerate the recorded ical4j results for a series"
+description = "Regenerate the recorded ical4j results"
 env = { TZ = "UTC" }
 tools = { java = "temurin-21.0.13+9.0.LTS", maven = "3.10.3" }
 run = [
@@ -419,10 +420,11 @@ run = [
   # The five jars that the lines were recorded with, and no other.
   "cd design/target/ical/ical4j && sha256sum -c --strict --quiet ../../../comparisons/ical/ical4j/jars.sha256 && [ $(ls *.jar | wc -l) = 5 ]",
   "for set in cases generated irregular; do java -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical4j-4.5.2-$set.jsonl || exit 1; done",
+  "for set in written generated irregular; do java -Xmx1g -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-ical4j-4.5.2-$set.jsonl || exit 1; done",
 ]
 
 [tasks.record-icaljs]
-description = "Regenerate the recorded ical.js results for a series"
+description = "Regenerate the recorded ical.js results"
 env = { TZ = "UTC" }
 tools = { node = "24.22.3" }
 run = [
@@ -430,6 +432,7 @@ run = [
   "mkdir -p design/target/ical/js && cp design/comparisons/ical/icaljs/package.json design/comparisons/ical/icaljs/package-lock.json design/target/ical/js/",
   "npm ci --prefix design/target/ical/js --ignore-scripts --no-audit --no-fund",
   "for set in cases generated irregular; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js < design/target/ical/inputs/$set.tsv > design/results/ical-series-icaljs-2.2.1-$set.jsonl || exit 1; done",
+  "for set in written generated irregular; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-icaljs-2.2.1-$set.jsonl || exit 1; done",
 ]
 
 [tasks.compare-js]
