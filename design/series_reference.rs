@@ -405,10 +405,20 @@ fn without_length(fragment: &str) -> String {
     lines.join("\n")
 }
 
-/// Whether a line has periods.
+/// Whether a line has periods, or a TZID or VALUE in lowercase, which the checks here
+/// do not see.
 fn has_periods(fragment: &str) -> bool {
     let mut heads = fragment.lines().filter_map(|line| line.split_once(':'));
-    heads.any(|(head, _)| head.split(';').any(|part| part == "VALUE=PERIOD"))
+    heads.any(|(head, _)| {
+        head.split(';').skip(1).any(|part| {
+            let (name, value) = part.split_once('=').unwrap_or((part, ""));
+            let upper = name.to_ascii_uppercase();
+            let kind = value.to_ascii_uppercase();
+            let known = upper == "TZID" || upper == "VALUE";
+            let lower = known && name != upper || upper == "VALUE" && value != kind;
+            lower || upper == "VALUE" && kind == "PERIOD"
+        })
+    })
 }
 
 /// Whether the start is zoned and an RDATE or EXDATE is in UTC. The profile accepts

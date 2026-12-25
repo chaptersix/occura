@@ -372,35 +372,38 @@ struct Parameters {
 fn parameters(property: &str, list: &[&str]) -> Result<Parameters, Fault> {
     let (mut zone, mut value) = (None, None);
     for parameter in list {
-        let (name, text) = parameter.split_once('=').ok_or(Fault::NotModelled)?;
-        let slot = match name {
+        // "One without = is Invalid(Parameter), a parameter with an empty value, quoted
+        // or not, is Invalid(EmptyParameter) before its name is looked at".
+        let (name, text) = parameter.split_once('=').ok_or(Fault::Invalid)?;
+        if ["", "\"\""].contains(&text) {
+            return Err(Fault::Invalid);
+        }
+        // "The name of a parameter and the value of VALUE compare without regard to case".
+        let slot = match &*name.to_ascii_uppercase() {
             "TZID" => &mut zone,
             "VALUE" => &mut value,
-            // This model does not read other spellings of the two.
-            _ if ["TZID", "VALUE"].contains(&&*name.to_ascii_uppercase()) => {
-                return Err(Fault::NotModelled)
-            }
             _ => return Err(Fault::Parameter),
         };
         if slot.replace(text).is_some() {
             return Err(Fault::Invalid);
         }
-        if name == "VALUE" {
-            match text {
-                "DATE" | "DATE-TIME" => {}
-                "PERIOD" if property == "RDATE" => {}
-                "PERIOD" => return Err(Fault::ValueType),
-                _ if ["DATE", "DATE-TIME", "PERIOD"].contains(&&*text.to_ascii_uppercase()) => {
-                    return Err(Fault::NotModelled)
-                }
-                _ => return Err(Fault::ValueType),
-            }
+        if !name.eq_ignore_ascii_case("VALUE") {
+            continue;
+        }
+        match &*text.to_ascii_uppercase() {
+            "DATE" | "DATE-TIME" => {}
+            "PERIOD" if property == "RDATE" => {}
+            // This model does not take the quotes off a value.
+            quoted if quoted.contains('"') => return Err(Fault::NotModelled),
+            _ => return Err(Fault::ValueType),
         }
     }
-    let (date, period) = (value == Some("DATE"), value == Some("PERIOD"));
-    // The fragment profile does not mention the two together.
+    let is = |own: &str| value.is_some_and(|value: &str| value.eq_ignore_ascii_case(own));
+    let (date, period) = (is("DATE"), is("PERIOD"));
+    // "TZID together with VALUE=DATE is Invalid(DateParameters)", "after every parameter
+    // has been read with its own fault, and before the value".
     if date && zone.is_some() {
-        return Err(Fault::NotModelled);
+        return Err(Fault::Invalid);
     }
     Ok(Parameters {
         zone: zone.map(String::from),
