@@ -58,6 +58,10 @@ pub enum Fault {
     MixedTimeBases,
     /// `Unsupported(Reason::Parameter)`.
     Parameter,
+    /// `Unsupported(Reason::ValueType)`.
+    ValueType,
+    /// `Unsupported(Reason::LeapSecond)`.
+    LeapSecond,
     Unsynchronized,
     MissingTime,
     RepeatedTime,
@@ -606,6 +610,12 @@ pub struct Plan {
 }
 
 impl Fragment {
+    /// Whether the RDATE and the EXDATE values of two fragments are equal as
+    /// parsed values, "as sets".
+    pub fn same_dates(&self, _other: &Fragment) -> bool {
+        unimplemented!("equality of parsed dates")
+    }
+
     /// Compiles in `zone`, which is UTC for a UTC fragment and the projection
     /// zone for a floating or DATE one.
     pub fn compile(self, zone: &Zone, policy: Policy) -> Result<Plan, Fault> {
