@@ -248,29 +248,20 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-A query in one of three classes is counted under its name and never as agreement. Each
-class has its smallest case as a test:
-
-* The set member order. One member fails and another member of the same kind has the
-  start. [The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and
-  the evaluator's depends on the order of the members
-  ([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
-  the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
-  answers `Answer::Open` for `matches` whenever a member fails. Where the text settles
-  the outcome, `outcomes` derives it from the model's answer for each member, and the
-  comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
-* A rejected label that projects first to a start in the last second of the window. A
-  plan fails, and a set of it does not, since after that start nothing is left to ask
-  its member. The model fails the set too:
-  `a_label_at_a_start_in_the_last_second`.
-* An UNTIL before the start is
-  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model reads
-  it: `an_until_before_the_start`.
+A query in one class, the set member order, is counted under its name and never as
+agreement. One member fails and another member of the same kind has the start.
+[The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and the
+evaluator's depends on the order of the members
+([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
+the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
+answers `Answer::Open` for `matches` whenever a member fails. Where the text settles the
+outcome, `outcomes` derives it from the model's answer for each member, and the
+comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
 No generated input has one.
 
-Three earlier differences are settled by the documents, and each has a regression:
+Five earlier differences are settled by the documents, and each has a regression:
 
 * A start that is also the first projection of a rejected label
   ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
@@ -278,6 +269,13 @@ Three earlier differences are settled by the documents, and each has a regressio
   pins what the queries that `end_of` rests on do there.
 * BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
 * The empty string is the empty schedule: `the_empty_string_has_no_ends`.
+* A rejected label that projects first to a start in the last second of the window. A
+  plan fails, and a set of it does not, since after that start nothing is left to ask
+  its member. The model failed the set too: `a_label_at_a_start_in_the_last_second`.
+  `windows_that_end_beside_a_label` compares 2,900 pages of sets there.
+* An UNTIL before the start is
+  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model read
+  it: `an_until_before_the_start`.
 
 A failure prints the shrunk input and both answers. It also saves a seed in
 `design/duration_evaluator.proptest-regressions`, which the next run replays

@@ -698,7 +698,13 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
             within_limit(length)?;
         }
     }
-    if let Some((rule, _)) = &rule {
+    if let Some((rule, bound)) = &rule {
+        // "For a start in UTC, floating or a DATE, UNTIL and the start are compared as
+        // written." `compile` compares the one of a start with a TZID.
+        let zoned = matches!(basis, Basis::Zoned(_));
+        if !zoned && matches!(*bound, Bound::Until(until) if until < start) {
+            return Err(Fault::Invalid);
+        }
         let first = rule.enumerate(civil(start), civil(start), 1);
         if first != Ok(vec![civil(start)]) {
             return Err(Fault::Unsynchronized);
@@ -820,7 +826,15 @@ impl Fragment {
         // DTSTART, then the rule. DTEND is resolved after them."
         let exclusions = all(&self.exclusions)?;
         let additions = all(&self.additions)?;
-        written(first)?;
+        let selected = written(first)?;
+        // "UNTIL is compared with the first instant that the policy selects for the
+        // start", "after the labels of EXDATE, RDATE and DTSTART and before that of
+        // DTEND". "Where the policy selects none, there is no comparison."
+        if let (Basis::Zoned(_), Some((_, Bound::Until(until)))) = (&self.basis, &self.rule) {
+            if selected.iter().min().is_some_and(|first| until < first) {
+                return Err(Fault::Invalid);
+            }
+        }
         let date = self.basis == Basis::Date;
         let length = match self.end {
             None if date => Length::new(1, 0),
@@ -1251,7 +1265,10 @@ impl Source {
     }
 
     /// The faults of a member that is read through its own first hit at or
-    /// after `cutoff`, or to the end of the window.
+    /// after `cutoff`, or to the end of the window. "A set asks each member again
+    /// from the instant after each start it finds", which after a hit in the last
+    /// second is the end of the window, and such a query "searches nothing and fails
+    /// on nothing". So the member is then read through that hit too.
     fn read_through(
         &self,
         window: Window,
@@ -1259,7 +1276,8 @@ impl Source {
         cutoff: Option<i64>,
     ) -> Vec<Option<Fault>> {
         let mut hits = self.hits(window, after).into_iter().map(|hit| hit.0);
-        let own = cutoff.and_then(|cutoff| hits.find(|&s| s >= cutoff));
+        let cutoff = cutoff.unwrap_or(window.to.ceil() - 1);
+        let own = hits.find(|&s| s >= cutoff);
         match self {
             Source::Plan(plan) => {
                 let end = window.to.ceil();
