@@ -211,13 +211,13 @@ and so no `KnownEmpty`, and it counts no work.
 #### The evaluator against the cases and the model
 
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
-It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
+It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
+`resume_overlapping`, and the last two and `matches` also on a `RecurrenceSet`:
 
-* Every hand-derived case. 161 of 255 are compared whole, with every start and its
-  end, one end, or the fault. For 29 pages the ends of the items are compared, but
-  not which items the page has. The other 65 are counted with the reason: 42 need
-  the overlap query, 22 the ends of a set, and one has a start in year 1, where an
-  interval has none.
+* Every hand-derived case. 254 of 255 are compared whole: every start with its end,
+  one end, a page with its cursor, or the fault. The other has a start in year 1,
+  where an interval has none. A case that lists all occurrences of a set is read one
+  start at a time, since a page fails as a whole if one end is `OutOfRange`.
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
@@ -227,6 +227,12 @@ It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
 * 4,000 starts of a plan in which every second is a start, so also in the second
   pass of a repeated hour. An interval has starts from 1970 through 2100 only. The
   others are counted.
+* Windows near the same changes: 6,000 events, 800 sets of up to three neighbours and
+  1,500 plans of an interval or a cron expression, with eight or six windows each. Some
+  windows begin within a second of an end, or end just after a start. Up to six pages
+  of each are read, then one page of everything and one after an unrelated cursor. In
+  a set each member is included or excluded, or two are a set of their own. Some rules
+  get an UNTIL. That is about 220,000 page queries.
 * 4,000 fragments of valid and faulty lines in any order, for the fault that is
   reported.
 
@@ -234,8 +240,28 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-No difference is known. The comparison found three, all settled by the documents
-against the model of ends, and each has a regression:
+A query in one of three classes is counted under its name and never as agreement. Each
+class has its smallest case as a test:
+
+* The set member order. A label is rejected in one member and another member of the
+  same kind has the start. [The outcome](engine.md#when-a-dst-error-affects-a-query)
+  is unspecified, and the evaluator's depends on the order of the members
+  ([issue 156](https://github.com/chaptersix/occura/issues/156)). For `matches` on a
+  set the model answers `Answer::Open` whenever a member fails. Only a fault of a
+  label or the right answer is accepted:
+  `members_that_fail_and_have_the_start`.
+* A rejected label that projects first to a start in the last second of the window. A
+  plan fails, and a set of it does not, since after that start nothing is left to ask
+  its member. The model fails the set too:
+  `a_label_at_a_start_in_the_last_second`.
+* An UNTIL before the start is
+  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model reads
+  it: `an_until_before_the_start`.
+
+The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
+No generated input has one.
+
+Three earlier differences are settled by the documents, and each has a regression:
 
 * A start that is also the first projection of a rejected label
   ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
@@ -253,14 +279,6 @@ To repeat a run with another seed or more cases, which skips the counts:
 ```sh
 PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
 ```
-
-When the engine has the overlap query, compare the window cases, the set cases and
-the output of `neighbours` with `Source::query` and `Source::end_of`. Where the
-profile leaves the outcome open the model answers `Answer::Open`. Skip those and
-count them. Two are left, both about a set with a member that an error policy fails:
-asking it for the end of one start, and excluding it from another set. For
-`Answer::FailsWithOneOf` accept any of the faults. `Search` holds what the bound on
-work needs.
 
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,

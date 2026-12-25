@@ -1,26 +1,30 @@
 //! The evaluator's event ends against the hand-derived cases and against the
 //! independent model.
 //!
-//! Neither side is adjusted to the other here. A case agrees, or it is counted as
-//! not comparable with the reason. Every count is asserted. See "Event ends and overlap" in
-//! docs/testing.md, also for how to replay a failure.
+//! Neither side is adjusted to the other here. A case agrees, or it is in a class with
+//! a name, or it is counted as not comparable with the reason. Every count is
+//! asserted. See "Event ends and overlap" in docs/testing.md, also for how to replay
+//! a failure.
 #[allow(dead_code)]
 #[path = "kit.rs"]
 mod kit;
 
 use super::duration_cases::{self, Ask, Case, Expect, Input, Member};
-use super::duration_reference::{self as model, Fault, Fold, Plan as ModelPlan, Source, DAY, LAST};
-use super::{generated, instant, offsets, shown, zone, Generated, NEAR};
+use super::duration_reference::{
+    self as model, Answer, Fault, Fold, Plan as ModelPlan, Side, Source, DAY, LAST,
+};
+use super::{bound, generated, instant, neighbours, offsets, shown, zone, Generated, NEAR};
 use kit::instant as at;
-use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::cron::{Cron, CronPlan, Dialect};
 use occura::recurrence::temporal::{Interval, Spec, SpecPlan};
 use occura::recurrence::{
-    Error, Gap, IanaZone, Length, Limits, Next, Overlap, Page, Plan, Policy, Reason, Schedule,
-    Transition, Zone, PRE_TRANSITION,
+    Error, Gap, IanaZone, Instant, Length, Limits, Next, Occurrences, Overlap, Page, Plan, Policy,
+    QueryTime, Reason, RecurrenceSet, Schedule, Spans, Transition, Zone, PRE_TRANSITION,
 };
 use proptest::prelude::*;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Mutex;
 
 const WORK: usize = 10_000_000;
@@ -96,7 +100,7 @@ fn compile(text: &str, zone: &str, of: model::Policy) -> Result<Plan, Error> {
 }
 
 /// 1970 through 2100, the years in which a Temporal spec has starts.
-const INTERVALS: std::ops::Range<i64> = 0..4_133_980_800;
+const INTERVALS: Range<i64> = 0..4_133_980_800;
 
 /// A plan of another format in which every second is a start. An interval
 /// ignores the zone for its starts, and the days of a length use it. Starts lie in
@@ -109,12 +113,93 @@ fn every_second(zone: &str, of: model::Policy) -> SpecPlan {
 
 type Ended = Result<Option<i64>, Fault>;
 
-fn ended(end: Result<Option<occura::recurrence::Instant>, Error>) -> Ended {
+fn ended(end: Result<Option<Instant>, Error>) -> Ended {
     end.map(|end| end.map(|t| t.unix_seconds())).map_err(fault)
 }
 
 fn end_of(plan: &Plan, t: i64) -> Ended {
     ended(plan.end_of(at(t), WORK))
+}
+
+// ---------------------------------------------------------------- the overlap query
+
+/// The bounds of a window, as whole seconds and nanoseconds, for both sides.
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    from: (i64, u32),
+    to: (i64, u32),
+}
+
+impl Bounds {
+    fn model(self) -> model::Window {
+        let [from, to] = [self.from, self.to].map(|(s, nanos)| model::Bounded::at(s, nanos));
+        model::Window { from, to }
+    }
+    fn engine(self) -> Range<QueryTime> {
+        let [from, to] = [self.from, self.to].map(|(s, n)| QueryTime::from_unix(s, n).unwrap());
+        from..to
+    }
+    /// The last second that can hold a start.
+    fn last(self) -> i64 {
+        self.model().to.ceil() - 1
+    }
+}
+
+/// Start and end of each item and the cursor, or the fault.
+type Found = Result<model::Page, Fault>;
+
+/// The query of each type that has one.
+trait Overlapping {
+    fn first(&self, window: Range<QueryTime>, limits: Limits) -> Result<Spans, Error>;
+    fn rest(&self, w: Range<QueryTime>, last: Instant, limits: Limits) -> Result<Spans, Error>;
+
+    fn page(&self, window: Bounds, after: Option<i64>, items: usize) -> Found {
+        let limits = Limits { work: WORK, items };
+        let found = match after {
+            None => self.first(window.engine(), limits),
+            Some(last) => self.rest(window.engine(), at(last), limits),
+        };
+        let found = found.map_err(fault)?;
+        let more = found.more().map(|(start, key)| {
+            assert_eq!(start, key);
+            start.unix_seconds()
+        });
+        let items = found.items().iter().map(|item| {
+            assert_eq!(item.key(), item.start());
+            (item.start().unix_seconds(), item.end().unix_seconds())
+        });
+        let items = items.collect();
+        Ok(model::Page { items, more })
+    }
+}
+
+macro_rules! overlapping {
+    ($($plan:ty),+) => {$(impl Overlapping for $plan {
+        fn first(&self, window: Range<QueryTime>, limits: Limits) -> Result<Spans, Error> {
+            self.overlapping(window, limits)
+        }
+        fn rest(&self, w: Range<QueryTime>, last: Instant, limits: Limits) -> Result<Spans, Error> {
+            self.resume_overlapping(w, (last, last), limits)
+        }
+    })+};
+}
+overlapping!(Plan, CronPlan, SpecPlan, RecurrenceSet);
+
+/// Given starts as a member of a set. "A member of a set that does not override
+/// `Occurrences::spans` has only occurrences of length zero."
+struct Listed(BTreeSet<Instant>);
+
+impl Occurrences for Listed {
+    fn next(&self, after: Instant, _: usize) -> Result<Next, Error> {
+        let next = self.0.iter().find(|&&t| t > after);
+        Ok(next.map_or(Next::Exhausted, |&t| Next::At(t)))
+    }
+    fn matches(&self, t: Instant, _: usize) -> Result<bool, Error> {
+        Ok(self.0.contains(&t))
+    }
+    fn first_in(&self, window: Range<Instant>, _: usize) -> Result<Option<Instant>, Error> {
+        Ok(self.0.range(window).next().copied())
+    }
 }
 
 // ---------------------------------------------------------------- hand-derived cases
@@ -124,12 +209,6 @@ fn end_of(plan: &Plan, t: i64) -> Ended {
 enum Scope {
     /// The whole answer.
     Whole,
-    /// The ends of the items of a page, but not which items it has.
-    EndsOfAPage,
-    /// A page without items, or a fault of the query.
-    NoOverlapQuery,
-    /// Ends of a `RecurrenceSet`.
-    NoEndsOfSets,
     /// Given starts before 1970, where an interval has none.
     BeforeIntervals,
 }
@@ -144,6 +223,95 @@ fn occurrences(plan: &Plan) -> Vec<(i64, Ended)> {
         next = plan.next(t, WORK);
     }
     out
+}
+
+/// Every occurrence of a set with its end. A set has no query for one end, so each
+/// is asked for as the page of one second. A page of all fails if one end is
+/// `OutOfRange`, and this tells which.
+fn occurrences_of_a_set(set: &RecurrenceSet) -> Vec<(i64, Ended)> {
+    let mut out = Vec::new();
+    // No case has a start at the first second.
+    let mut next = set.next(at(model::FIRST), WORK);
+    while let Next::At(t) = next.unwrap() {
+        let s = t.unix_seconds();
+        let second = Bounds {
+            from: (s, 0),
+            to: (s, 1),
+        };
+        let page = set.page(second, Some(s - 1), 1);
+        out.push((
+            s,
+            page.map(|page| {
+                assert_eq!((page.items.len(), page.items[0].0, page.more), (1, s, None));
+                Some(page.items[0].1)
+            }),
+        ));
+        assert!(out.len() < 100, "a case that lists all has few");
+        next = set.next(t, WORK);
+    }
+    out
+}
+
+fn compile_input(input: Input, zone: &str, of: model::Policy) -> Result<Plan, Error> {
+    match input {
+        Input::Text(text) => compile(text, zone, of),
+        Input::Attached(text, days, seconds) => {
+            compile(text, zone, of).and_then(|plan| plan.lasting(length((days, seconds))))
+        }
+        Input::Starts(..) => unreachable!("not a fragment"),
+    }
+}
+
+fn compile_set(members: &[Member]) -> RecurrenceSet {
+    members.iter().fold(RecurrenceSet::new(), |set, m| {
+        let member: Box<dyn Occurrences + Send + Sync> = match m.input {
+            Input::Starts(starts, days, seconds) => {
+                assert_eq!((days, seconds), (0, 0));
+                Box::new(Listed(starts.iter().map(|t| at(instant(t))).collect()))
+            }
+            input => Box::new(compile_input(input, m.zone, m.policy).unwrap()),
+        };
+        match m.included {
+            true => set.include(member),
+            false => set.exclude(member),
+        }
+    })
+}
+
+/// A page by hand and by the evaluator.
+fn compare_page(plan: &dyn Overlapping, case: &Case) -> Result<Scope, String> {
+    let Ask::Window(from, to, items, after) = case.ask else {
+        unreachable!()
+    };
+    let part = |text: &str| {
+        let fraction = text.trim_end_matches('Z').split_once('.');
+        let nanos = fraction.map_or(0, |(_, digits)| format!("{digits:0<9}").parse().unwrap());
+        assert_eq!(bound(text), model::Bounded::at(instant(text), nanos));
+        (instant(text), nanos)
+    };
+    let window = Bounds {
+        from: part(from),
+        to: part(to),
+    };
+    let got = plan.page(window, after.map(instant), items);
+    let right = match case.expect {
+        Expect::Page(items, more) => {
+            let item = |&(s, e): &(&str, &str)| (instant(s), instant(e));
+            let items = items.iter().map(item).collect();
+            let more = more.map(instant);
+            got == Ok(model::Page { items, more })
+        }
+        Expect::Fails(fault) => got == Err(fault),
+        Expect::FailsWithOneOf(faults) => got.as_ref().is_err_and(|got| faults.contains(got)),
+        _ => panic!("{}", case.name),
+    };
+    let (name, why, want) = (case.name, case.why, case.expect);
+    match right {
+        true => Ok(Scope::Whole),
+        false => Err(format!(
+            "{name}: {why}\n  by hand   {want:?}\n  evaluator {got:?}"
+        )),
+    }
 }
 
 fn by_hand(items: &[(&str, &str)]) -> Vec<(i64, Ended)> {
@@ -163,7 +331,7 @@ fn compare(case: &Case) -> Result<Scope, String> {
         ..
     }] = case.members
     else {
-        return Ok(Scope::NoEndsOfSets);
+        return compare_set(case);
     };
     let same = |got: String, want: String| match got == want {
         true => Ok(Scope::Whole),
@@ -173,10 +341,6 @@ fn compare(case: &Case) -> Result<Scope, String> {
         )),
     };
     let plan = match input {
-        Input::Text(text) => compile(text, zone, of),
-        Input::Attached(text, days, seconds) => {
-            compile(text, zone, of).and_then(|plan| plan.lasting(length((days, seconds))))
-        }
         Input::Starts(starts, days, seconds) => {
             let Expect::Ends(items) = case.expect else {
                 panic!("{}", case.name)
@@ -192,6 +356,7 @@ fn compare(case: &Case) -> Result<Scope, String> {
             let got: Vec<_> = starts.iter().map(end).collect();
             return same(format!("{got:?}"), format!("{:?}", by_hand(items)));
         }
+        input => compile_input(input, zone, of),
     };
     let plan = match (plan, case.ask, case.expect) {
         // A query can fail with the same fault, and then the plan compiles.
@@ -218,12 +383,25 @@ fn compare(case: &Case) -> Result<Scope, String> {
             let got = end_of(&plan, instant(start));
             same(format!("{got:?}"), format!("{want:?}"))
         }
-        (Ask::Window(..), Expect::Page(items @ [_, ..], _)) => {
-            let want = by_hand(items);
-            let got: Vec<_> = want.iter().map(|&(s, _)| (s, end_of(&plan, s))).collect();
-            same(format!("{got:?}"), format!("{want:?}")).map(|_| Scope::EndsOfAPage)
+        (Ask::Window(..), _) => compare_page(&plan, case),
+    }
+}
+
+fn compare_set(case: &Case) -> Result<Scope, String> {
+    let set = compile_set(case.members);
+    match (case.ask, case.expect) {
+        (Ask::Window(..), _) => compare_page(&set, case),
+        (Ask::All, Expect::Ends(items)) => {
+            let (got, want) = (occurrences_of_a_set(&set), by_hand(items));
+            match got == want {
+                true => Ok(Scope::Whole),
+                false => Err(format!(
+                    "{}: {}\n  by hand   {want:?}\n  evaluator {got:?}",
+                    case.name, case.why
+                )),
+            }
         }
-        (Ask::Window(..), _) => Ok(Scope::NoOverlapQuery),
+        _ => panic!("{}", case.name),
     }
 }
 
@@ -250,17 +428,9 @@ fn hand_derived_cases_in_the_evaluator() {
     let want = [
         ("ends", Scope::Whole, 86),
         ("ends", Scope::BeforeIntervals, 1),
-        ("outside", Scope::Whole, 7),
-        ("outside", Scope::EndsOfAPage, 2),
-        ("outside", Scope::NoOverlapQuery, 1),
-        ("profile", Scope::Whole, 48),
-        ("profile", Scope::EndsOfAPage, 6),
-        ("profile", Scope::NoOverlapQuery, 3),
-        ("profile", Scope::NoEndsOfSets, 1),
-        ("queries", Scope::Whole, 20),
-        ("queries", Scope::EndsOfAPage, 21),
-        ("queries", Scope::NoOverlapQuery, 38),
-        ("queries", Scope::NoEndsOfSets, 21),
+        ("outside", Scope::Whole, 10),
+        ("profile", Scope::Whole, 58),
+        ("queries", Scope::Whole, 100),
     ];
     assert_eq!(counts, want);
 }
@@ -630,6 +800,681 @@ fn generated_ends_equal_the_model() {
         ("instants with a fault", 2_719),
         ("instants with an end", 23_366),
         ("lengths refused by both", 809),
+    ]);
+}
+
+/// Raw numbers for one window, a page size and a cursor.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    from: (i64, u32),
+    to: (i64, u32),
+    /// Move a bound beside an end or a start of an occurrence.
+    beside: Option<(prop::sample::Index, i64)>,
+    until: Option<prop::sample::Index>,
+    items: usize,
+    after: Option<(i64, u32)>,
+}
+
+fn shape() -> impl Strategy<Value = Shape> {
+    let index = any::<prop::sample::Index>;
+    (
+        offsets(),
+        offsets(),
+        prop::option::weighted(0.4, (index(), -1..=1i64)),
+        prop::option::weighted(0.3, index()),
+        1..=6usize,
+        prop::option::weighted(0.4, offsets()),
+    )
+        .prop_map(|(from, to, beside, until, items, after)| Shape {
+            from,
+            to,
+            beside,
+            until,
+            items,
+            after,
+        })
+}
+
+impl Shape {
+    /// The window near a change. Some begin within a second of an end, and some
+    /// end just after a start, so that it is the last second of the window.
+    fn window(self, near: i64, all: &BTreeMap<i64, i64>) -> Bounds {
+        let clamp = |(s, nanos): (i64, u32)| ((near + s).clamp(model::FIRST, LAST), nanos);
+        let (mut from, mut to) = (clamp(self.from), clamp(self.to));
+        let close = |t: &i64| (t - near).abs() <= 6 * DAY && (model::FIRST + 1..LAST).contains(t);
+        let ends: Vec<i64> = all.values().copied().filter(close).collect();
+        let starts: Vec<i64> = all.keys().copied().filter(close).collect();
+        if let (Some((index, beside)), false) = (self.beside, ends.is_empty()) {
+            from.0 = index.get(&ends) + beside;
+        }
+        if let (Some(index), false) = (self.until, starts.is_empty()) {
+            to = (index.get(&starts) + 1, 0);
+        }
+        Bounds {
+            from: from.min(to),
+            to: from.max(to),
+        }
+    }
+}
+
+/// How the answers to one query compare.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compared {
+    Equal,
+    /// A known class, by name.
+    Class(&'static str),
+}
+
+/// "`matches` at t on a set": which of two members of one kind is asked first
+/// decides where one fails and the other has the start. The model answers `Open`
+/// for more than that. When a rule replaces this, delete the constant with its
+/// uses and [`order_of_excluded_members`].
+const SET_MEMBER_ORDER: &str = "set member order, unspecified";
+/// "A set asks each member again from the instant after each start it finds", and
+/// after a start in the last second of the window nothing is left to ask about. So
+/// a label that projects first to that second fails a plan and not a set of it. The
+/// model reads a member as the plan alone.
+const LAST_SECOND: &str = "label at a start in the last second, plan and set";
+
+fn label_fault(answer: &Answer) -> bool {
+    match answer {
+        Answer::Fails(fault) => matches!(fault, Fault::MissingTime | Fault::RepeatedTime),
+        Answer::FailsWithOneOf(_) | Answer::Open(_) => true,
+        Answer::Page(_) => false,
+    }
+}
+
+fn of_side(source: &Source, side: Side) -> Vec<&Source> {
+    match source {
+        Source::Plan(_) => vec![],
+        Source::Set(members) => {
+            let of = members.iter().filter(|m| m.0 == side);
+            of.map(|m| &m.1).collect()
+        }
+    }
+}
+
+/// Whether the set tests a start that one excluded member has and at which another
+/// one fails.
+fn order_of_excluded_members(
+    source: &Source,
+    window: model::Window,
+    after: Option<i64>,
+    items: usize,
+) -> bool {
+    let excluded = of_side(source, Side::Exclude);
+    if excluded.len() < 2 {
+        return false;
+    }
+    let end = window.to.ceil();
+    let hits = |source: &Source| {
+        let hits = source.occurrences(end).into_iter();
+        let hits = hits.filter(|&(s, e)| after.is_none_or(|t| s > t) && window.meets(s, e));
+        hits.collect::<Vec<_>>()
+    };
+    let own = hits(source);
+    let stop = own.iter().enumerate();
+    let mut stop = stop.filter(|&(place, hit)| place == items || hit.1 > LAST);
+    let stop = stop.next().map_or(end, |(_, hit)| hit.0);
+    let tested = of_side(source, Side::Include).into_iter().flat_map(hits);
+    let mut tested = tested.map(|hit| hit.0).filter(|&s| s <= stop);
+    tested.any(|s| {
+        let fails = |m: &&Source| m.end_of(s).is_err_and(|answer| label_fault(&answer));
+        let has = |m: &&Source| m.occurrences(s + 1).contains_key(&s);
+        excluded.iter().any(fails) && excluded.iter().any(has)
+    })
+}
+
+/// Whether only labels of the class [`LAST_SECOND`] fail the query: a plan in the
+/// set has a start and a rejected label's first projection in the last second, and
+/// up to there nothing fails.
+fn only_the_last_second(source: &Source, window: Bounds, after: Option<i64>, items: usize) -> bool {
+    fn plans<'a>(source: &'a Source, out: &mut Vec<&'a Source>) {
+        match source {
+            Source::Plan(_) => out.push(source),
+            Source::Set(_) => {
+                for member in of_side(source, Side::Include) {
+                    plans(member, out);
+                }
+            }
+        }
+    }
+    let last = window.last();
+    let mut included = Vec::new();
+    plans(source, &mut included);
+    let second = model::Window::whole(last, last + 1);
+    let fails = |answer| label_fault(&answer);
+    // The cutoff of `end_of` at a start is the start, and that of the window its end.
+    let class = |plan: &&Source| {
+        plan.end_of(last).is_ok_and(|end| end.is_some())
+            && fails(plan.query(second, Some(last - 1), 1))
+    };
+    let begins = window.model().from < model::Bounded::at(last, 0);
+    let before = Bounds {
+        to: (last, 0),
+        ..window
+    };
+    let before_fails = begins
+        && after.is_none_or(|t| t < last)
+        && fails(source.query(before.model(), after, items));
+    // The other plans do not fail in the last second.
+    let others = included.iter().filter(|plan| !class(plan));
+    let mut others = others.map(|plan| plan.query(second, Some(last - 1), 1));
+    let excluded = of_side(source, Side::Exclude);
+    included.iter().any(class)
+        && !before_fails
+        && !others.any(fails)
+        && !excluded.iter().any(|m| m.end_of(last).is_err())
+}
+
+/// Fails unless the evaluator gives the model's page, or the difference is in a
+/// class. Returns the model's page to go on with.
+fn check_page(
+    plan: &dyn Overlapping,
+    source: &Source,
+    window: Bounds,
+    after: Option<i64>,
+    items: usize,
+) -> (Compared, Found) {
+    let got = plan.page(window, after, items);
+    let want = source.query(window.model(), after, items);
+    let set = matches!(source, Source::Set(_));
+    // Without its error policies the set has this page.
+    let definition = || source.filtered(window.model(), after, items);
+    let class = if !set || !label_fault(&want) {
+        None
+    } else if matches!(want, Answer::Open(_))
+        || order_of_excluded_members(source, window.model(), after, items)
+    {
+        // Any order gives a fault of a label or the page.
+        let fault = matches!(got, Err(Fault::MissingTime | Fault::RepeatedTime));
+        assert!(fault || answer(&got) == definition(), "{got:?}");
+        Some(SET_MEMBER_ORDER)
+    } else if got.is_ok() && only_the_last_second(source, window, after, items) {
+        assert_eq!(answer(&got), definition(), "evaluator, then the page");
+        Some(LAST_SECOND)
+    } else {
+        None
+    };
+    if let Some(class) = class {
+        return (Compared::Class(class), got);
+    }
+    match (&got, &want) {
+        (Err(got), Answer::FailsWithOneOf(faults)) if faults.contains(got) => {}
+        _ => assert_eq!(
+            answer(&got),
+            want,
+            "evaluator, then model: {items} items of {window:?} after {after:?}"
+        ),
+    }
+    (Compared::Equal, got)
+}
+
+/// Whether a set has a start, which is what the model's `end_of` begins with. A set
+/// has no `end_of`, and its pages give the ends.
+fn check_match(set: &RecurrenceSet, source: &Source, t: i64) -> Compared {
+    let got = set.matches(at(t), WORK).map_err(fault);
+    let want = match source.end_of(t) {
+        Err(Answer::Open(_)) => {
+            // Any order gives a fault of a label or an answer.
+            let label = [Fault::MissingTime, Fault::RepeatedTime].map(Err);
+            assert!(got.is_ok() || label.contains(&got), "{got:?}");
+            return Compared::Class(SET_MEMBER_ORDER);
+        }
+        // It is a start.
+        Err(Answer::Fails(Fault::OutOfRange)) => true,
+        Ok(end) => end.is_some(),
+        Err(other) => panic!("{other:?}"),
+    };
+    assert_eq!(got, Ok(want), "at {}", shown(t));
+    Compared::Equal
+}
+
+fn answer(found: &Found) -> Answer {
+    match found {
+        Ok(page) => Answer::Page(page.clone()),
+        Err(fault) => Answer::Fails(*fault),
+    }
+}
+
+/// The first pages of a window, one page of all, and one after a cursor that need not
+/// come from a page. Counts each query.
+fn check_window(plan: &dyn Overlapping, source: &Source, shape: Shape, near: i64, tally: &Tally) {
+    let all = source.occurrences((near + 6 * DAY).min(LAST + 1));
+    let window = shape.window(near, &all);
+    let count = |(compared, found): (Compared, Found)| {
+        let more = found.as_ref().ok().and_then(|page| page.more);
+        tally.add("page queries", 1);
+        match (compared, found) {
+            (Compared::Class(class), _) => tally.add(class, 1),
+            (_, Ok(page)) if page.items.is_empty() => tally.add("empty pages that agree", 1),
+            (_, Ok(_)) => tally.add("pages with items that agree", 1),
+            (_, Err(Fault::OutOfRange)) => tally.add("ends out of range that agree", 1),
+            (_, Err(Fault::Cursor)) => tally.add("refused cursors that agree", 1),
+            (_, Err(Fault::MissingTime | Fault::RepeatedTime)) => {
+                tally.add("rejected labels that agree", 1)
+            }
+            (_, Err(other)) => panic!("{other:?}"),
+        }
+        more
+    };
+    let mut after = None;
+    for _ in 0..PAGES {
+        after = count(check_page(plan, source, window, after, shape.items));
+        if after.is_none() {
+            break;
+        }
+    }
+    count(check_page(plan, source, window, None, MANY));
+    if let Some((offset, _)) = shape.after {
+        let after = Some((near + offset).clamp(model::FIRST, LAST));
+        count(check_page(plan, source, window, after, shape.items));
+    }
+}
+
+/// Pages read of one window, and the size of a page that holds all.
+const PAGES: usize = 6;
+const MANY: usize = 65_536;
+
+/// The rule of an event with an UNTIL in place of its COUNT, near the change. The
+/// generator of the events has none.
+fn with_until(g: &mut Generated, (offset, _): (i64, u32)) {
+    let start = g.text.lines().next().unwrap();
+    let until = shown((g.near + offset).clamp(model::FIRST, LAST));
+    let until = if start.contains("VALUE=DATE") {
+        &until[..8]
+    } else if start.contains("TZID") || start.ends_with('Z') {
+        &until[..]
+    } else {
+        &until[..15]
+    };
+    let line = |line: &str| match line.strip_prefix("RRULE:") {
+        None => line.to_string(),
+        Some(rule) => {
+            let rule = rule.split(";COUNT=").next().unwrap();
+            format!("RRULE:{rule};UNTIL={until}")
+        }
+    };
+    g.text = g.text.lines().map(line).collect::<Vec<_>>().join("\n");
+}
+
+/// The model reads an UNTIL before the start, which docs/rfc5545.md refuses under
+/// "The faults of a rule": `Invalid(UntilBeforeStart)`. The evaluator is right. When the
+/// model refuses it, delete the constant with its uses and [`until_before_start`].
+const EARLY_UNTIL: &str = "UNTIL before the start, not refused by the model";
+
+/// "For a start in UTC, floating or a DATE, UNTIL and the start are compared as
+/// written. For a start with a TZID, UNTIL is compared with the first instant that
+/// the policy selects for the start [...] Where the policy selects none, there is no
+/// comparison."
+fn until_before_start(g: &Generated) -> bool {
+    let Some((_, until)) = g.text.split_once(";UNTIL=") else {
+        return false;
+    };
+    let until = until.lines().next().unwrap();
+    let line = g.text.lines().next().unwrap();
+    let (name, start) = line.rsplit_once(':').unwrap();
+    if !name.contains("TZID") {
+        return until < start;
+    }
+    let first = zone(g.zone).resolve(instant(start), g.policy);
+    let first = first.ok().and_then(|instants| instants.into_iter().min());
+    first.is_some_and(|first| instant(until) < first)
+}
+
+/// Both sides of an event, if it compiles. A length is attached where both take it.
+fn both(g: &Generated, more: Option<(i64, i64)>, tally: &Tally) -> Option<(ModelPlan, Plan)> {
+    let one = || {
+        let ours = modelled(&g.text, g.zone, g.policy);
+        let theirs = compile(&g.text, g.zone, g.policy);
+        let early = Error::Invalid(Reason::UntilBeforeStart);
+        if until_before_start(g) {
+            // Otherwise a fault that comes before this one, which both report.
+            let error = theirs
+                .as_ref()
+                .map(|_| ())
+                .expect_err("an UNTIL before the start");
+            if *error == early {
+                tally.add(EARLY_UNTIL, 1);
+                return None;
+            }
+        }
+        let refused = (
+            ours.as_ref().map(|_| ()).map_err(|f| *f),
+            theirs.as_ref().map(|_| ()).map_err(|e| fault(e.clone())),
+        );
+        assert_eq!(refused.0, refused.1, "model, then evaluator");
+        Some((ours.ok()?, theirs.ok()?))
+    };
+    let (ours, theirs) = one()?;
+    let Some((days, seconds)) = more else {
+        return Some((ours, theirs));
+    };
+    let longer = ours.attach(model::Length::new(days, seconds));
+    let attached = theirs.lasting(length((days, seconds)));
+    match (longer, attached) {
+        (Ok(ours), Ok(theirs)) => Some((ours, theirs)),
+        (Err(ours), Err(theirs)) => {
+            assert_eq!(ours, fault(theirs), "attaching");
+            one()
+        }
+        (ours, theirs) => panic!("attaching: {ours:?}, {:?}", theirs.map(|_| ())),
+    }
+}
+
+fn strict_new_york(text: &str) -> (Source, Plan) {
+    let text = format!("DTSTART;TZID=America/New_York:{text}");
+    let ours = modelled(&text, NEW_YORK, MISSING).unwrap();
+    (ours.into(), compile(&text, NEW_YORK, MISSING).unwrap())
+}
+
+/// The smallest case of [`EARLY_UNTIL`]: one second before the start. At the start it
+/// is no fault.
+#[test]
+fn an_until_before_the_start() {
+    let of = "DTSTART:20240310T070000Z\nRRULE:FREQ=DAILY;UNTIL=20240310T";
+    let read = |until: &str| {
+        let text = format!("{of}{until}Z");
+        let ours = modelled(&text, "UTC", MISSING).map(|_| ());
+        (ours, compile(&text, "UTC", MISSING).map(|_| ()))
+    };
+    let early = Error::Invalid(Reason::UntilBeforeStart);
+    assert_eq!(read("065959"), (Ok(()), Err(early)));
+    assert_eq!(read("070000"), (Ok(()), Ok(())));
+}
+
+/// The smallest case of [`LAST_SECOND`]. 01:15 EST is 06:15Z, and the missing 02:15
+/// projects first to it.
+#[test]
+fn a_label_at_a_start_in_the_last_second() {
+    let text = "20240310T011500\nRRULE:FREQ=HOURLY";
+    let window = |to| Bounds {
+        from: (instant("20240310T060000Z"), 0),
+        to: (instant(to), 0),
+    };
+    let (alone, plan) = strict_new_york(text);
+    let (member, theirs) = strict_new_york(text);
+    let source = Source::Set(vec![(Side::Include, member)]);
+    let set = RecurrenceSet::new().include(theirs);
+    let start = instant("20240310T061500Z");
+    let missing = Err(Fault::MissingTime);
+
+    // The cutoff of the plan is the end of the window, after the label.
+    let last = window("20240310T061501Z");
+    let (compared, found) = check_page(&plan, &alone, last, None, 9);
+    assert!(compared == Compared::Equal && found == missing);
+    // The set finds the start, with that as the cutoff, and has nothing left to ask.
+    let (compared, found) = check_page(&set, &source, last, None, 9);
+    assert!(compared == Compared::Class(LAST_SECOND));
+    let items = vec![(start, start)];
+    assert_eq!(found, Ok(model::Page { items, more: None }));
+    // With one second more it asks again from 06:15:01Z.
+    let (compared, found) = check_page(&set, &source, window("20240310T061502Z"), None, 9);
+    assert!(compared == Compared::Equal && found == missing);
+}
+
+/// The smallest cases of [`SET_MEMBER_ORDER`]. 07:00Z is inside the span of the
+/// missing 02:30, and the other member has a start there. The evaluator's answers
+/// depend on the order, and neither is pinned.
+#[test]
+fn members_that_fail_and_have_the_start() {
+    let t = instant("20240310T070000Z");
+    let window = Bounds {
+        from: (t, 0),
+        to: (t + 60, 0),
+    };
+    let fails = || strict_new_york("20240308T023000\nRRULE:FREQ=DAILY");
+    let has = || {
+        let text = "DTSTART:20240310T070000Z";
+        let ours = modelled(text, "UTC", MISSING).unwrap();
+        (Source::from(ours), compile(text, "UTC", MISSING).unwrap())
+    };
+    for swapped in [false, true] {
+        let pair = || match swapped {
+            false => [fails(), has()],
+            true => [has(), fails()],
+        };
+        let [a, b] = pair();
+        let (ours, theirs) = has();
+        let of = Side::Exclude;
+        let source = Source::Set(vec![(Side::Include, ours), (of, a.0), (of, b.0)]);
+        let set = RecurrenceSet::new().include(theirs);
+        let set = set.exclude(a.1).exclude(b.1);
+        let (compared, _) = check_page(&set, &source, window, None, 9);
+        assert!(compared == Compared::Class(SET_MEMBER_ORDER));
+
+        let [a, b] = pair();
+        let source = Source::Set(vec![(Side::Include, a.0), (Side::Include, b.0)]);
+        let set = RecurrenceSet::new().include(a.1).include(b.1);
+        assert!(check_match(&set, &source, t) == Compared::Class(SET_MEMBER_ORDER));
+    }
+}
+
+/// Pages of windows near the changes, for generated events with every kind of end.
+#[test]
+fn generated_pages_equal_the_model() {
+    let tally = Tally::default();
+    kit::on_every_core(
+        kit::config(6_000, SEED),
+        file!(),
+        || {
+            let until = prop::option::weighted(0.2, offsets());
+            let shapes = prop::collection::vec(shape(), 8);
+            (generated(), attached(), until, shapes)
+        },
+        |(mut g, more, until, shapes)| {
+            if let Some(until) = until {
+                with_until(&mut g, until);
+            }
+            let Some((ours, theirs)) = both(&g, more, &tally) else {
+                return tally.add("events not compiled", 1);
+            };
+            let source = Source::from(ours);
+            for shape in shapes {
+                check_window(&theirs, &source, shape, g.near, &tally);
+            }
+            tally.add("events", 1);
+        },
+    );
+    tally.check(&[
+        (EARLY_UNTIL, 272),
+        ("empty pages that agree", 14_847),
+        ("ends out of range that agree", 2_571),
+        ("events", 5_351),
+        ("events not compiled", 649),
+        ("page queries", 163_367),
+        ("pages with items that agree", 138_543),
+        ("refused cursors that agree", 5_342),
+        ("rejected labels that agree", 2_064),
+    ]);
+}
+
+/// Three neighbours in a set. The first is included, and each other one is included
+/// or excluded, or the last two are a set of their own.
+#[test]
+fn generated_sets_equal_the_model() {
+    let tally = Tally::default();
+    kit::on_every_core(
+        kit::config(800, SEED),
+        file!(),
+        || {
+            let untils = prop::collection::vec(prop::option::weighted(0.1, offsets()), 3);
+            let shapes = prop::collection::vec(shape(), 6);
+            let sides = (any::<[bool; 2]>(), prop::bool::weighted(0.2), any::<bool>());
+            (neighbours(), untils, sides, shapes)
+        },
+        |(mut three, untils, (included, nested, first), shapes)| {
+            for (g, until) in three.iter_mut().zip(untils) {
+                if let Some(until) = until {
+                    with_until(g, until);
+                }
+            }
+            let [Some(p), Some(q), Some(r)] = three.each_ref().map(|g| both(g, None, &tally))
+            else {
+                return tally.add("sets with a member not compiled", 1);
+            };
+            let side = |included| match included {
+                true => Side::Include,
+                false => Side::Exclude,
+            };
+            let put = |set: RecurrenceSet, plan: Plan, included| match included {
+                true => set.include(plan),
+                false => set.exclude(plan),
+            };
+            let (source, set) = if nested {
+                let inner = put(RecurrenceSet::new().include(q.1), r.1, included[1]);
+                let members = vec![(Side::Include, q.0.into()), (side(included[1]), r.0.into())];
+                let members = vec![
+                    (Side::Include, p.0.into()),
+                    (side(included[0]), Source::Set(members)),
+                ];
+                let set = RecurrenceSet::new().include(p.1);
+                let set = match included[0] {
+                    true => set.include(inner),
+                    false => set.exclude(inner),
+                };
+                (Source::Set(members), set)
+            } else {
+                // A set of one plan now and then.
+                let mut set = RecurrenceSet::new().include(p.1);
+                let mut members = vec![(Side::Include, Source::from(p.0))];
+                let keep = if first && included == [true, true] {
+                    0
+                } else {
+                    2
+                };
+                for ((ours, theirs), included) in [q, r].into_iter().zip(included).take(keep) {
+                    set = put(set, theirs, included);
+                    members.push((side(included), ours.into()));
+                }
+                (Source::Set(members), set)
+            };
+            let near = three[0].near;
+            let g = &three[0];
+            for shape in shapes {
+                check_window(&set, &source, shape, near, &tally);
+            }
+            for t in probes(g, &source) {
+                tally.add("instants", 1);
+                if let Compared::Class(_) = check_match(&set, &source, t) {
+                    tally.add("instants, set member order, unspecified", 1);
+                }
+            }
+            tally.add(if nested { "sets in a set" } else { "sets" }, 1);
+        },
+    );
+    tally.check(&[
+        (EARLY_UNTIL, 44),
+        ("empty pages that agree", 1_104),
+        ("ends out of range that agree", 103),
+        ("instants", 17_073),
+        ("instants, set member order, unspecified", 846),
+        (LAST_SECOND, 3),
+        ("page queries", 16_672),
+        ("pages with items that agree", 14_481),
+        ("refused cursors that agree", 474),
+        ("rejected labels that agree", 431),
+        (SET_MEMBER_ORDER, 76),
+        ("sets", 496),
+        ("sets in a set", 136),
+        ("sets with a member not compiled", 168),
+    ]);
+}
+
+/// The query of the other two formats: an interval, whose starts are arithmetic,
+/// and a cron expression, which has the starts of a rule from long before.
+#[test]
+fn pages_of_other_formats_equal_the_model() {
+    let tally = Tally::default();
+    kit::on_every_core(
+        kit::config(1_500, SEED),
+        file!(),
+        || {
+            let zones = prop::sample::select(NEAR.to_vec());
+            let step = prop::sample::select(vec![3_600i64, 5_400, 7_200, 86_400, 100_000]);
+            let days = prop::sample::select(vec![0i64, 0, 1, 1, 2]);
+            let seconds = prop::sample::select(vec![0i64, 1, 3_600, 5_400, 86_399, 108_000]);
+            let given = (days, seconds);
+            let cron = prop::option::of((prop::option::of(0..24i64), 0..60i64));
+            let of = (super::gaps(), super::folds());
+            let shapes = prop::collection::vec(shape(), 6);
+            (zones, of, (step, 0..100_000i64), given, cron, shapes)
+        },
+        |((name, near), (gap, fold), (step, phase), (days, seconds), cron, shapes)| {
+            let near = instant(near);
+            let of = model::Policy { gap, fold };
+            let from = near - 10 * DAY;
+            let ours_and_theirs: (ModelPlan, Box<dyn Overlapping>, &'static str) = match cron {
+                None => {
+                    let starts = near - 10 * DAY..near + 6 * DAY;
+                    if !INTERVALS.contains(&starts.start) || !INTERVALS.contains(&starts.end) {
+                        return tally.add("starts outside 1970 to 2100", 1);
+                    }
+                    let phase = phase % step;
+                    let starts = starts.filter(|t| t.rem_euclid(step) == phase);
+                    let ours = ModelPlan::from_starts(starts, &zone(name), of);
+                    let interval = Interval::new(step as u64, phase as u64).unwrap();
+                    let spec = Spec::new().interval(interval).unwrap();
+                    let plan = spec
+                        .compile_in(engine_zone(name), Some(policy(of)))
+                        .unwrap();
+                    let plan = match (days, seconds) {
+                        (0, 0) => plan,
+                        given => plan.lasting(length(given)).unwrap(),
+                    };
+                    (ours, Box::new(plan), "intervals")
+                }
+                Some((hour, minute)) => {
+                    if from < model::FIRST + 2 * DAY {
+                        return tally.add("starts before year 1", 1);
+                    }
+                    let day = shown(from);
+                    let (hours, start, freq) = match hour {
+                        None => ("*".into(), 0, "HOURLY"),
+                        Some(hour) => (hour.to_string(), hour, "DAILY"),
+                    };
+                    let text = format!(
+                        "DTSTART:{}T{start:02}{minute:02}00\nRRULE:FREQ={freq}",
+                        &day[..8]
+                    );
+                    let ours = match modelled(&text, name, of) {
+                        Ok(ours) => ours,
+                        Err(other) => panic!("{other:?}: {text}"),
+                    };
+                    let cron = format!("{minute} {hours} * * *");
+                    let cron = Cron::parse(Dialect::Posix2017, &cron).unwrap();
+                    let plan = cron
+                        .compile_in(engine_zone(name), Some(policy(of)))
+                        .unwrap();
+                    let plan = match (days, seconds) {
+                        (0, 0) => plan,
+                        given => plan.lasting(length(given)).unwrap(),
+                    };
+                    (ours, Box::new(plan), "cron expressions")
+                }
+            };
+            let (mut ours, theirs, kind) = ours_and_theirs;
+            if (days, seconds) != (0, 0) {
+                ours = ours.attach(model::Length::new(days, seconds)).unwrap();
+            }
+            let source = Source::from(ours);
+            for shape in shapes {
+                check_window(&*theirs, &source, shape, near, &tally);
+            }
+            tally.add(kind, 1);
+        },
+    );
+    tally.check(&[
+        ("cron expressions", 713),
+        ("empty pages that agree", 258),
+        ("ends out of range that agree", 213),
+        ("intervals", 552),
+        ("page queries", 41_508),
+        ("pages with items that agree", 39_509),
+        ("refused cursors that agree", 1_030),
+        ("rejected labels that agree", 498),
+        ("starts before year 1", 45),
+        ("starts outside 1970 to 2100", 190),
     ]);
 }
 

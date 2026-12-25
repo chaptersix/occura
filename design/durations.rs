@@ -1,7 +1,6 @@
 //! Event ends and the overlap query: hand-derived cases and properties of the
 //! independent model. Only `duration_evaluator` uses Occura. It compares the
-//! evaluator with the cases and the model in what the engine has today, and not in
-//! the overlap query and the ends of sets. See "Event ends and overlap" in
+//! evaluator with the cases and the model. See "Event ends and overlap" in
 //! docs/testing.md.
 mod duration_cases;
 mod duration_evaluator;
