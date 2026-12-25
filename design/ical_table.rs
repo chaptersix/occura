@@ -67,6 +67,144 @@ const WITHOUT_CASE: [(&str, &str); 11] = [
     ),
 ];
 
+/// Words of each rule that waits for its case, with the package that writes the
+/// case and removes the entry.
+const WAITING_RULES: &[(&str, &str)] = &[
+    ("**Specified, not implemented.** A", "Z3"),
+    ("The caller selects one", "Z3"),
+    ("| *resolver only*, the", "Z3"),
+    ("| *unknown names* | That", "Z3"),
+    ("| *always* | That of the", "Z3"),
+    ("* Any other error of the", "Z3"),
+    ("* A definition with a fault", "Z3"),
+    ("* A definition that no", "Z3"),
+    ("* Definitions serve only", "Z3"),
+    ("* A floating or DATE value", "Z3"),
+    ("* The mode changes nothing", "Z3"),
+    ("**The name of a definition**", "Z3"),
+    ("The value is TEXT, decoded", "Z3"),
+    ("A definition is read when", "Z3"),
+    ("| TZID | VTIMEZONE | TEXT", "Z3"),
+    ("| DTSTART | Observance", "Z3"),
+    ("| TZOFFSETFROM, TZOFFSETTO", "Z3"),
+    ("| RRULE | Observance |", "Z3"),
+    ("| RDATE | Observance |", "Z3"),
+    ("| EXDATE, EXRULE | Observance", "Z3"),
+    ("| TZNAME, COMMENT, LAST-MODIFIED,", "Z3"),
+    ("**An offset** is `+` or", "Z3"),
+    ("**DTSTART and RDATE** hold", "Z3"),
+    ("1. it ends in `Z` or `z`:", "Z3"),
+    ("2. it is not eight digits,", "Z3"),
+    ("3. its seconds are 60:", "Z3"),
+    ("4. there is no such date", "Z3"),
+    ("**The RRULE** has [the", "Z3"),
+    ("**The faults of a definition**", "Z3"),
+    ("1. it comes after the 4,096th", "Z3"),
+    ("2. it is malformed, or", "Z3"),
+    ("3. it is an EXDATE or EXRULE", "Z3"),
+    ("4. it is a second DTSTART,", "Z3"),
+    ("5. it has a fault in [its", "Z3"),
+    ("6. it has a fault in its", "Z3"),
+    ("Four faults come from a", "Z3"),
+    ("| BEGIN of an observance", "Z3"),
+    ("| END of an observance |", "Z3"),
+    ("| END of an observance,", "Z3"),
+    ("| END of the VTIMEZONE", "Z3"),
+    ("A malformed line fails", "Z3"),
+    ("**Several definitions of", "Z3"),
+    ("Two definitions are equal", "Z3"),
+    ("* DTSTART, as a clock reading,", "Z3"),
+    ("* TZOFFSETFROM and TZOFFSETTO,", "Z3"),
+    ("* RDATE, as the set of", "Z3"),
+    ("* RRULE: both have none,", "Z3"),
+    ("**The line of a fault**", "Z3"),
+    ("For an observance o let", "Z3"),
+    ("labels(o) = {start(o)}", "Z3"),
+    ("* *dates(o)* are the values", "Z3"),
+    ("* *rule(o)* are the labels", "Z3"),
+    ("* A start that its rule", "Z3"),
+    ("* No gap or overlap policy", "Z3"),
+    ("An onset x of o has the", "Z3"),
+    ("offset(t) = to(o) for the", "Z3"),
+    ("* The offset changes at", "Z3"),
+    ("* Before the first onset", "Z3"),
+    ("* After the last onset", "Z3"),
+    ("* TZOFFSETFROM has no other", "Z3"),
+    ("* Observances overlap freely.", "Z3"),
+    ("* STANDARD, DAYLIGHT and", "Z3"),
+    ("The zone is a table: the", "Z3"),
+    ("The name of the zone is", "Z3"),
+    ("**The faults of the zone**", "Z3"),
+    ("1. [the weighted periods](#periods-of-a-definition)", "Z3"),
+    ("2. the sum over all o of", "Z3"),
+    ("3. there is no onset at", "Z3"),
+    ("4. two observances have", "Z3"),
+    ("5. two neighbouring changes", "Z3"),
+    ("**Gaps and overlaps** of", "Z3"),
+    ("Two limits bound the work", "Z3"),
+    ("The number is found by", "Z3"),
+    ("end(o) = 9999-12-31T23:59:59", "Z3"),
+    ("Both ends are clock readings", "Z3"),
+    ("| YEARLY | y |", "Z3"),
+    ("| MONTHLY | 12 y + m |", "Z3"),
+    ("| WEEKLY | ⌊(d − w) / 7⌋,", "Z3"),
+    ("| DAILY | d |", "Z3"),
+    ("| HOURLY | ⌊(86,400 d +", "Z3"),
+    ("| MINUTELY | ⌊(86,400 d", "Z3"),
+    ("| SECONDLY | 86,400 d +", "Z3"),
+    ("For each FREQ, *days(o)*", "Z3"),
+    ("The **weighted periods**", "Z3"),
+    ("* A yearly rule for the", "Z3"),
+    ("* A daily rule from January", "Z3"),
+    (
+        "* `FREQ=YEARLY;BYDAY=SU,MO,TU,WE,TH,FR,SA;BYSETPOS=-1`",
+        "Z3",
+    ),
+    ("These are inclusive, like", "Z3"),
+    ("| Observances of a definition", "Z3"),
+    ("| Weighted periods of a", "Z3"),
+    ("| Onsets of a definition", "Z3"),
+    ("In the third row the rule", "Z3"),
+    ("These are the instants", "Z3"),
+    ("* **The depot series.**", "Z3"),
+    ("* **The other onset.**", "Z3"),
+    ("* **A TZOFFSETFROM that", "Z3"),
+    ("* **An overlapping observance.**", "Z3"),
+    ("* **A start in 1601.**", "Z3"),
+    ("* **The count.** From 1601", "Z3"),
+    ("* **A version.** A definition", "Z3"),
+    ("| `IcalOffset` | TZOFFSETFROM", "Z3"),
+    ("| `IcalOnset` | DTSTART", "Z3"),
+    ("| `IcalObservance` | A", "Z3"),
+    ("| `IcalConflict` | Two", "Z3"),
+    ("| Weighted periods of the", "Z3"),
+];
+
+/// The same for a Choice, by its number.
+const WAITING_CHOICES: &[(u8, &str)] = &[
+    (44, "Z3"),
+    (45, "Z3"),
+    (46, "Z3"),
+    (47, "Z3"),
+    (48, "Z3"),
+    (49, "Z3"),
+    (50, "Z3"),
+    (51, "Z3"),
+    (52, "Z3"),
+    (53, "Z3"),
+    (54, "Z3"),
+    (55, "Z3"),
+    (56, "Z3"),
+    (57, "Z3"),
+    (58, "Z3"),
+    (59, "Z3"),
+    (60, "Z3"),
+    (61, "Z3"),
+    (62, "Z3"),
+    (63, "Z3"),
+    (64, "Z3"),
+];
+
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
@@ -400,6 +538,13 @@ fn every_rule_has_a_case() {
             "{words:?} has a case"
         );
     }
+    for (words, package) in WAITING_RULES {
+        let at = unit(&units, words).unwrap();
+        assert!(
+            !package.is_empty() && open.remove(&at),
+            "{words:?} waits for nothing"
+        );
+    }
     let open: Vec<_> = open
         .iter()
         .map(|&at| format!("{}: {}", units[at].section, units[at].text))
@@ -411,8 +556,16 @@ fn every_rule_has_a_case() {
 #[test]
 fn every_choice_has_a_case() {
     let numbers = choices();
-    assert_eq!(numbers, (1..=43).collect());
-    for number in numbers {
+    assert_eq!(numbers, (1..=64).collect());
+    for (number, package) in WAITING_CHOICES {
+        let waits = !cases().any(|case| case.choices.contains(number));
+        assert!(
+            !package.is_empty() && waits && numbers.contains(number),
+            "Choice {number} waits for nothing"
+        );
+    }
+    let waiting = |number| WAITING_CHOICES.iter().any(|entry| entry.0 == number);
+    for number in numbers.into_iter().filter(|number| !waiting(*number)) {
         let mut found = cases().filter(|case| case.choices.contains(&number));
         // The profile says that a limit of 65,536 dates could never be reached.
         let differs = found.any(|case| !case.otherwise.starts_with("The same") || number == 40);
@@ -641,9 +794,9 @@ fn the_check_finds_faults() {
             },
         ),
         (
-            "no Choice 44",
+            "no Choice 65",
             Case {
-                choices: &[44],
+                choices: &[65],
                 otherwise: "Other.",
                 ..good
             },
