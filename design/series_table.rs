@@ -294,6 +294,10 @@ fn answer(ask: &Ask, expect: &Expect) -> Result<(), String> {
             cursor.map(position).transpose()?;
             instant(from).and(instant(to)).map(|_| ())
         }
+        (Ask::Starts(from, to, _, cursor), Expect::Fails(_)) => {
+            cursor.map(instant).transpose()?;
+            instant(from).and(instant(to)).map(|_| ())
+        }
         (Ask::Next(at) | Ask::Matches(at), Expect::Fails(_)) => instant(at).map(|_| ()),
         (Ask::Unmatched, Expect::Fails(_)) => Ok(()),
         _ => Err("the answer does not fit the question".into()),

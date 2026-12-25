@@ -331,8 +331,8 @@ fn the_model_answers_every_case_as_derived_by_hand() {
         ("unmatched-needs-work", NO_WORK),
     ];
     assert_eq!(not_comparable, without_work);
-    assert_eq!(agree, 288);
-    assert_eq!(cases().count(), 292);
+    assert_eq!(agree, 338);
+    assert_eq!(cases().count(), 342);
     // Compared without their reason.
     let reason = Expect::BuildFails(Fault::InvalidParameter);
     let same = |case: &&Case| format!("{:?}", case.expect) == format!("{reason:?}");
