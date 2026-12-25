@@ -320,7 +320,7 @@ earliest projection is at or beyond that cutoff cannot change the page. For
 label whose first projection is t does not fail it. A
 rejected label whose first projection is before the cutoff and whose last projection
 is at or after the lower bound still fails the query. That holds for a search that
-is not empty: a query from a lower bound at or after b searches nothing and fails on
+is not empty: a query from a lower bound at or after the end of its window searches nothing and fails on
 nothing. A set asks each member again from the instant after each start it finds,
 with the cutoff of that member query, so a set fails only where one of those member
 queries fails. A counted rule fails every
@@ -464,7 +464,7 @@ supported years, or at b. Each included member is searched as a plan, from its o
 lower bound or just after the cursor, whichever is later, up to its own first
 occurrence at or after that point that meets the window, excluded or not, or
 up to b. An excluded member fails when `matches` fails at a start that the merge
-tests. If several members fail, the fault that is reported is unspecified, and a
+tests, unless another excluded member has that start, where it is unspecified. If several members fail, the fault that is reported is unspecified, and a
 comparison accepts any of them. Example: a daily event at 02:30 in New York from
 March 8, 2024, with the start on March 9 excluded and an error policy. A page of
 one item from March 8 fails with `MissingTime`, because the lookahead is March 11,
