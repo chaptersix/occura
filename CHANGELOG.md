@@ -80,6 +80,10 @@ which a query returns `BudgetExceeded`.
   DTSTART has a TZID. They were `Unsupported(ValueType)` and
   `Unsupported(MixedTimeBases)`. A value in UTC before a DTSTART with another basis
   can move the fault to a later line (#153).
+- Cron and Temporal queries in a zone can need less work. A search no longer
+  goes through every label between the offsets on the two sides of a change, or
+  through a day of labels after an answer that is days away. No answer or error
+  changes, apart from `BudgetExceeded` under a budget that is now enough.
 
 ### API changes to the unreleased recurrence module
 
