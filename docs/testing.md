@@ -47,6 +47,7 @@ included.
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
+| `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](#recorded-icalendar-series). Not part of `verify` |
 
 [CI](#ci) runs the parts of these tasks side by side.
 
@@ -930,6 +931,22 @@ into the checkout only after the review. A test fails for a file without a notic
 row or with other octets than the list has, for an `@` or a URL outside
 `example.com`, and for a selected path under `problemics`. It cannot tell a real
 name or event from an invented one.
+
+## Recorded iCalendar series
+
+[comparisons/ical](../design/comparisons/ical/README.md) gives series with
+overrides to ical-rs, ical4j and ical.js and writes what each returns to
+`design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
+ordinary series from a fixed seed and series aimed at what the plan excludes.
+
+```sh
+mise run record-ical-rs
+mise run record-ical4j
+mise run record-icaljs
+```
+
+The lines hold no expected value, and no check reads them yet. CI compiles and
+runs none of the recorders.
 
 ## Zone data
 
