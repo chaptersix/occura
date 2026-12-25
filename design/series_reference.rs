@@ -428,31 +428,58 @@ struct Beyond {
     /// Its two projections.
     early: i64,
     late: i64,
-    /// What the policy selects.
+    /// What the policy selects, through a UTC UNTIL.
     instants: Vec<i64>,
 }
 
-/// The rule without its bound, and no other date.
-fn without_bound(fragment: &str) -> String {
-    let bound = |part: &&str| !part.starts_with("COUNT=") && !part.starts_with("UNTIL=");
-    let kept = fragment
-        .lines()
-        .filter_map(|line| match line.split_once(':') {
-            Some(("RRULE", rule)) => {
-                let parts: Vec<&str> = rule.split(';').filter(bound).collect();
-                Some(format!("RRULE:{}", parts.join(";")))
+/// Where a rule ends.
+enum Bound {
+    Count(usize),
+    /// A UTC UNTIL is compared with instants.
+    Instant(i64),
+    /// A local or DATE UNTIL is compared with labels.
+    Label(i64),
+    None,
+}
+
+/// DTSTART and the rule without its bound, and the bound.
+fn split_bound(fragment: &str) -> Result<(String, Bound), Fault> {
+    let mut bound = Bound::None;
+    let mut kept = Vec::new();
+    for line in fragment.lines() {
+        if line.starts_with("DTSTART") {
+            kept.push(line.to_string());
+        }
+        let Some(rule) = line.strip_prefix("RRULE:") else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for part in rule.split(';') {
+            if let Some(count) = part.strip_prefix("COUNT=") {
+                bound = Bound::Count(count.parse().map_err(|_| Fault::Invalid)?);
+            } else if let Some(until) = part.strip_prefix("UNTIL=") {
+                let date = !until.contains(['T', 't']);
+                let until = Written {
+                    parameters: date.then(|| "VALUE=DATE".into()).into_iter().collect(),
+                    value: until.into(),
+                };
+                bound = match until.date()? {
+                    (Basis::Utc, instant) => Bound::Instant(instant),
+                    (_, label) => Bound::Label(label),
+                };
+            } else {
+                parts.push(part);
             }
-            _ if line.starts_with("DTSTART") => Some(line.to_string()),
-            _ => None,
-        });
-    kept.collect::<Vec<_>>().join("\n")
+        }
+        kept.push(format!("RRULE:{}", parts.join(";")));
+    }
+    Ok((kept.join("\n"), bound))
 }
 
 /// `fragment` has no length. Written dates are checked when it is compiled, so
 /// every label here is one of the rule.
 fn beyond(
     fragment: &str,
-    bare: &Source,
     basis: &Basis,
     zone: &Zone,
     policy: Policy,
@@ -468,23 +495,32 @@ fn beyond(
         if supported(at - apart) && supported(at + apart - 1) {
             continue;
         }
+        let (unbounded, bound) = split_bound(fragment)?;
         // A clock without an offset shows the labels themselves.
         let clock = Zone::table(&zone.name, 0, &[]);
-        let labels = duration_reference::read(&without_bound(fragment))?.compile(&clock, policy)?;
-        let near = at + 3 * DAY;
-        let starts = bare.occurrences(near);
+        let labels = duration_reference::read(&unbounded)?.compile(&clock, policy)?;
         let twice = at + before.min(after)..at + before.max(after);
-        for label in Source::from(labels).occurrences(near).into_keys() {
-            if !twice.contains(&label) {
-                continue;
-            }
-            let instants = zone.resolve(label, policy).unwrap_or_default();
+        let mut used = 0;
+        for label in Source::from(labels).occurrences(twice.end).into_keys() {
+            let early = label - before.max(after);
+            let (reached, last) = match bound {
+                Bound::Count(count) => (used < count, i64::MAX),
+                // "Its first projection is not after UNTIL, and its span then ends
+                // at UNTIL."
+                Bound::Instant(until) => (early <= until, until),
+                Bound::Label(until) => (label <= until, i64::MAX),
+                Bound::None => (true, i64::MAX),
+            };
+            let resolved = zone.resolve(label, policy);
+            // "A skipped time consumes zero." A rejected one uses the count.
+            used += usize::from(resolved != Ok(vec![]));
+            let mut instants = resolved.unwrap_or_default();
             let outside = instants.iter().any(|&t| !supported(t));
-            // Whether COUNT or UNTIL ends the rule before the label.
-            if outside && instants.iter().any(|t| starts.contains_key(t)) {
+            if reached && outside && twice.contains(&label) {
+                instants.retain(|&t| t <= last);
                 out.push(Beyond {
-                    early: label - before.max(after),
-                    late: label - before.min(after),
+                    early,
+                    late: (label - before.min(after)).min(last),
                     instants,
                 });
             }
@@ -514,7 +550,7 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         value: value.into(),
     };
     let basis = start.date()?.0;
-    let beyond = beyond(&timed, &bare, &basis, zone, policy)?;
+    let beyond = beyond(&timed, &basis, zone, policy)?;
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
     let compiled = Compiled {
         plan: plan.into(),

@@ -2253,6 +2253,84 @@ fn a_query_that_reads_a_missing_label_moved_past_the_years_is_out_of_range() {
     assert_eq!(all.unwrap(), want);
 }
 
+/// "A label of a rule with a UTC UNTIL is rejected only if its first projection is not
+/// after UNTIL, and its span then ends at UNTIL." The two projections of December 31
+/// 23:00 are 23:00Z and 01:00Z of year 10000.
+#[test]
+fn until_reaches_a_label_at_the_end_of_the_years_by_its_first_projection() {
+    let build = |until: &str, fold: Fold| {
+        let text = format!("DTSTART+99991230T230000 RRULE:FREQ=DAILY;UNTIL=99991231T{until}Z");
+        at_the_edge(&text, &[], fold).unwrap()
+    };
+    let out = || vec![Fault::OutOfRange];
+    let (first, last) = ("99991230T2300", "99991231T235959");
+    for fold in [Fold::Later, Fold::Both] {
+        let series = build("233000", fold);
+        assert_eq!(next(&series, first), Err(out()), "{fold:?}");
+        assert_eq!(starts(&series, "99991230T0000", last), Err(out()));
+        for t in ["99991231T2300", "99991231T2330"] {
+            assert_eq!(series.matches(at(t)), Err(out()), "{fold:?} {t}");
+        }
+        assert_eq!(series.matches(at("99991231T233001")), Ok(false));
+        assert_eq!(next(&series, "99991231T2330").unwrap(), "Exhausted");
+        assert_eq!(next(&build("230000", fold), first), Err(out()));
+        let before = build("225959", fold);
+        assert_eq!(next(&before, first).unwrap(), "Exhausted");
+        assert_eq!(starts(&before, "99991230T0000", last).unwrap(), [first]);
+    }
+    let earlier = build("233000", Fold::Earlier);
+    assert_eq!(next(&earlier, first).unwrap(), "99991231T2300");
+}
+
+/// "A counted rule fails every query whose cutoff is after the first projection of a
+/// rejected label that its count reaches." "Each nominal candidate surviving resolution
+/// consumes one count", and "a skipped time consumes zero".
+#[test]
+fn a_count_that_reaches_a_label_outside_the_years_fails_every_later_query() {
+    let out = || vec![Fault::OutOfRange];
+    // Backward, 01:15 is 23:15Z of year 0, and its last projection is 01:15Z.
+    let zone = Zone::table("Test/Edge", 0, &[(at("00010101T0030"), 7_200)]);
+    let build = |bound: &str| {
+        let text = format!("DTSTART;TZID=Test/Edge:00010101T001500 RRULE:FREQ=HOURLY{bound}");
+        Series::build(Some(master(&text)), &[], &zone, gap(Gap::Backward)).unwrap()
+    };
+    for t in ["00010101T0116", "00010101T0215", "00020101T0000"] {
+        for count in [2, 5] {
+            let series = build(&format!(";COUNT={count}"));
+            assert_eq!(series.matches(at(t)), Err(out()), "{count} {t}");
+        }
+        assert_eq!(build(";COUNT=1").matches(at(t)), Ok(false), "{t}");
+    }
+    assert_eq!(build("").matches(at("00010101T0215")), Ok(true));
+    assert_eq!(build(";COUNT=1").matches(at("00010101T0015")), Ok(true));
+    // Forward, December 31 22:30 is 00:30Z of year 10000. The count ends there.
+    let zone = Zone::table("Test/Edge", -7_200, &[(at("99991231T2330"), 0)]);
+    let ask = |count: u32| {
+        let text = format!("DTSTART;TZID=Test/Edge:99991230T223000 RRULE:FREQ=DAILY;COUNT={count}");
+        let series = Series::build(Some(master(&text)), &[], &zone, gap(Gap::Forward)).unwrap();
+        next(&series, "99991231T0030")
+    };
+    assert_eq!(ask(1).unwrap(), "Exhausted");
+    assert_eq!(ask(2), Err(out()));
+    // Under fold Later and gap Skip, December 30 01:30 is missing and uses no count.
+    let changes = [(at("99991230T0100"), 3_600), (at("99991231T2330"), -3_600)];
+    let zone = Zone::table("Test/Edge", 0, &changes);
+    let policy = Policy {
+        gap: Gap::Skip,
+        fold: Fold::Later,
+    };
+    let ask = |count: u32| {
+        // The readings from 22:30 to 00:30 occur twice. The second 23:30 is 00:30Z.
+        let rule = "RRULE:FREQ=DAILY;BYHOUR=1,23;BYMINUTE=30";
+        let text = format!("DTSTART;TZID=Test/Edge:99991229T233000 {rule};COUNT={count}");
+        let series = Series::build(Some(master(&text)), &[], &zone, policy).unwrap();
+        next(&series, "99991231T0030")
+    };
+    // December 29 23:30, December 30 23:30, December 31 01:30 and 23:30.
+    assert_eq!(ask(3).unwrap(), "Exhausted");
+    assert_eq!(ask(4), Err(out()));
+}
+
 #[test]
 fn a_written_pair_of_the_master_across_the_last_year_is_out_of_range() {
     let ask = |text: &str| at_the_edge(text, &[], Fold::Both).err();
