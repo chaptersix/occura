@@ -348,11 +348,38 @@ membership, and pages over half-open UTC windows with `resume`. It
 implements `Occurrences`, so it can be a member of a `RecurrenceSet`.
 
 Work follows `RecurrenceSet`. The plan charges one unit for each query it
-makes of a calendar, interval, cron string or exclusion, and passes its
-remaining budget to that query. A cron string costs what the calendar or
-interval with the same values costs. A spec whose exclusions remove a long run of
+makes of a calendar, interval, cron string or exclusion. A cron string costs
+what the calendar or interval with the same values costs. A spec whose exclusions remove a long run of
 candidates pays for each candidate and ends with `BudgetExceeded`, where
 the server would keep searching up to its configured iteration limit.
+
+Under an error policy one member can fail where another has a start. The rules are
+[those of a set](engine.md#when-a-member-of-a-set-fails), with the calendars, intervals
+and cron strings as the included members and the exclusion calendars as the excluded
+ones. An error wins among the first and an answer among the second. The order in which a
+spec lists its members does not change the answer, the fault or the budget that a query
+needs. How the budget is divided among the members is not specified beyond that. This is
+decided and not yet implemented
+([issue 156](https://github.com/chaptersix/occura/issues/156)).
+
+A spec is still one plan with one length, not a set. In `matches` and the overlap query
+an included calendar fails only for a label that counts by the starts of the whole spec,
+as [the rule for a plan](engine.md#when-a-dst-error-affects-a-query) says:
+
+* `matches` at a start of one calendar does not fail for a rejected label of another
+  included calendar whose first projection is that start. In a set of two plans it does.
+* A page of the overlap query does not fail for a label after its lookahead, although the
+  calendar of that label has no earlier start. If the page meets several rejected labels,
+  the one with the earliest first projection gives the fault, [as for every
+  plan](engine.md#result), whatever its kind.
+
+An exclusion calendar is asked alone, so it fails at a start of the spec that is the first
+projection of its rejected label. The label could resolve to that start and remove it. If
+another exclusion calendar has the start, it is excluded all the same.
+
+`next`, `between` and `resume` can read a calendar beyond the start that they return or
+their lookahead, and fail for a label there. In every query `BudgetExceeded` comes before
+the other faults, and the order of a set decides between faults at one instant.
 
 The heap that a page query uses is proportional to the page size, plus a
 few words for each interval. It does not grow with the page size times the
