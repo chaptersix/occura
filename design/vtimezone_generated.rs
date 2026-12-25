@@ -847,6 +847,40 @@ fn definitions_at_the_limits() {
             )
         });
     }
+    // The days of the periods. A yearly rule from 1601 without an end has 9,999 − 1,601 + 1
+    // = 8,399 periods of 366 days, and five have 15,370,170 days. So 629,830 are left. The
+    // weighted periods stay below their limit: 5 × 8,399 + 629,830 = 671,825 at most.
+    let days = |last: &[String]| {
+        let yearly = "DTSTART:16010101T000000|TZOFFSETFROM:+0000|TZOFFSETTO:+0100|RDATE:16010101T000000|RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
+        let mut all = vec![yearly.to_string(); 5];
+        all.extend_from_slice(last);
+        depot(&all, &[])
+    };
+    let first = "16010101T000000";
+    for (freq, length) in [
+        ("DAILY", DAY),
+        ("HOURLY", 3_600),
+        ("MINUTELY", 60),
+        ("SECONDLY", 1),
+    ] {
+        add(&format!("days of a {freq} rule"), &|more| {
+            days(&[periods(first, freq, length, 629_830 + more)])
+        });
+    }
+    // 20,317 months of 31 days, through January 3294, have 629,827 days, and 3 days are left.
+    add("days of a MONTHLY rule", &|more| {
+        let rule = "FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30";
+        let monthly = from(label(first), rule, label("32940101T000000"));
+        days(&[monthly, periods(first, "DAILY", DAY, 3 + more)])
+    });
+    // 89,975 weeks from a Monday have 629,825 days, and 5 days are left. No week has a
+    // second Monday.
+    add("days of a WEEKLY rule", &|more| {
+        let rule = "FREQ=WEEKLY;BYDAY=MO;BYSETPOS=2";
+        let start = label(first);
+        let weekly = from(start, rule, start + 89_974 * 7 * DAY);
+        days(&[weekly, periods(first, "DAILY", DAY, 5 + more)])
+    });
     add("observances", &|more| {
         depot(&vec![plain.clone(); 1_024 + more as usize], &[])
     });
@@ -864,7 +898,7 @@ fn definitions_at_the_limits() {
         let kinds = texts.each_ref().map(|text| check(text, "Depot"));
         (name.clone(), kinds)
     });
-    assert_eq!(found.len(), 27);
+    assert_eq!(found.len(), 33);
     for (name, [at, past]) in found {
         assert!(at.starts_with("zone"), "{name}: {at}");
         assert_eq!(past, "InputLimit", "{name}");

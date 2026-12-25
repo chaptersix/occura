@@ -1541,9 +1541,6 @@ product.
   of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
-* The limit on [the days of the periods](#periods-of-a-definition). It is specified, and the reader
-  does not apply it yet (#194). Until then a definition within the limit on weighted periods can take
-  long: one took about 23 seconds on one machine.
 * The time that a definition takes. The limit on the days bounds the days that are searched and not
   the time of one. At the limit that is about one second on the machine where a day took 50 to 80
   nanoseconds. This is a measurement and no promise.

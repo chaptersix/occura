@@ -719,6 +719,86 @@ fn periods_are_counted_before_a_rule_is_expanded() {
     }
 }
 
+/// An observance without a change of offset, from `start` with `rule`.
+fn unchanged(start: &str, rule: &str) -> [String; 6] {
+    [
+        "BEGIN:STANDARD".into(),
+        format!("DTSTART:{start}"),
+        format!("RRULE:{rule}"),
+        "TZOFFSETFROM:+0000".into(),
+        "TZOFFSETTO:+0000".into(),
+        "END:STANDARD".into(),
+    ]
+}
+/// File C with these observances in place of its own.
+fn observances(all: &[[String; 6]]) -> File {
+    c().cut(6..=17).after(5, all.iter().flatten())
+}
+/// Yearly rules from 1601. Each has one onset and 9,999 − 1,601 + 1 = 8,399
+/// periods of 366 days, 3,074,034 days, whatever COUNT says.
+fn yearly(rules: usize) -> Vec<[String; 6]> {
+    vec![unchanged("16010101T000000", "FREQ=YEARLY;COUNT=1"); rules]
+}
+/// Five yearly rules, 15,370,170 days, and rules without a label for the 629,830
+/// days that are left.
+fn many_days(rest: &[(&str, &str)]) -> File {
+    let mut all = yearly(5);
+    all.extend(rest.iter().map(|&(start, rule)| unchanged(start, rule)));
+    observances(&all)
+}
+/// 629,830 seconds are 7 days, 6 hours, 57 minutes and 10 seconds. A period of a
+/// second is one day here, also the eighth day has 25,030 of them.
+fn days_of_seconds(until: &str) -> File {
+    let rule = format!("FREQ=SECONDLY;BYMONTH=2;UNTIL={until}Z");
+    many_days(&[("20250101T000000", &rule)])
+}
+/// 89,975 weeks are 629,825 days and leave five. From Monday, January 6, 2025
+/// are four cycles of 20,871 weeks to January 6, 3625, and 6,490 weeks more to
+/// Monday, May 26, 3749: 89,974 weeks after the first.
+fn days_of_weeks(days: &str) -> File {
+    let days = format!("FREQ=DAILY;BYMONTH=2;UNTIL={days}T000000Z");
+    let weeks = "FREQ=WEEKLY;BYDAY=MO;BYSETPOS=2;UNTIL=37490526T000000Z";
+    many_days(&[("20250106T000000", weeks), ("20250101T000000", &days)])
+}
+/// 20,317 months are 629,827 days and leave three. From January 2025 to January
+/// 3718 are 1,693 years, 20,316 months after the first.
+fn days_of_months(days: &str) -> File {
+    let days = format!("FREQ=DAILY;BYMONTH=2;UNTIL={days}T000000Z");
+    let months = "FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30;UNTIL=37180101T000000Z";
+    many_days(&[("20250101T000000", months), ("20250101T000000", &days)])
+}
+#[test]
+fn period_days_at() {
+    gives(days_of_seconds("20250108T065709"), &NOON);
+    gives(days_of_weeks("20250105"), &NOON);
+    gives(days_of_months("20250103"), &NOON);
+}
+#[test]
+fn period_days_past() {
+    faulty(days_of_seconds("20250108T065710"), InputLimit, 4);
+    faulty(days_of_weeks("20250106"), InputLimit, 4);
+    faulty(days_of_months("20250104"), InputLimit, 4);
+    // 6 × 3,074,034 = 18,444,204 days.
+    faulty(observances(&yearly(6)), InputLimit, 4);
+}
+
+/// The rules would search 366 million days, which takes many seconds, and their
+/// 999,900 periods are within the other limit. The days are found by the formula,
+/// so the refusal is immediate. An expansion that came first would not answer in
+/// the time that this test waits.
+#[test]
+fn days_are_counted_before_a_rule_is_expanded() {
+    let never = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
+    let file = observances(&vec![unchanged("00010101T000000", never); 100]);
+    let (answer, found) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let found = defined(&file.octets(), "Depot").map(|zone| zone.is_some());
+        answer.send(found)
+    });
+    let found = found.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(found, Ok(Err((InputLimit, 4))));
+}
+
 /// A year of seconds in front of the start is no work either.
 #[test]
 fn labels_before_the_start_are_skipped() {

@@ -237,17 +237,6 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
     ("SIZES", [18, 0, 18, 8, 20, 10, 10, 20, 0]),
 ];
 
-/// The cases that are refused by the limit on the days of the periods alone, in
-/// order. They wait for the model of #194, which removes them here.
-const MODEL_WAITS: &[&str] = &[
-    "count-does-not-bound-the-days",
-    "days-before-a-conflict",
-    "days-of-a-weekly-rule-one-more",
-    "days-of-an-hourly-rule-one-more",
-    "days-of-monthly-rules-one-more",
-    "days-of-yearly-rules-one-more",
-];
-
 /// The answer of the model to a case.
 fn model(case: &Case) -> Answer {
     sides::model(&octets(case), case.mode, &case.case.setting)
@@ -275,24 +264,17 @@ fn the_model_gives_every_case() {
     let answered: Vec<_> = cases.iter().zip(answers()).collect();
     let done = on_every_core(&answered, |((_, case), answer)| compare(case, answer));
     let mut differences = Vec::new();
-    let mut waited = Vec::new();
     assert_eq!(ALL.len(), COUNTS.len());
     let mut counts = COUNTS.map(|(name, _)| (name, [0; 9]));
     for ((group, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
-        if MODEL_WAITS.contains(&name) && !found.differences.is_empty() {
-            waited.push(name);
-        } else {
-            let texts = found.differences.iter();
-            differences.extend(texts.map(|text| format!("{name}: {text}")));
-        }
+        let texts = found.differences.iter();
+        differences.extend(texts.map(|text| format!("{name}: {text}")));
         let sums = counts[*group].1.iter_mut();
         sums.zip(found.counts.columns())
             .for_each(|(sum, n)| *sum += n);
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
-    waited.sort_unstable();
-    assert_eq!(waited, MODEL_WAITS, "a case waits for nothing");
     assert_eq!(counts, COUNTS);
 }
 
@@ -322,18 +304,6 @@ const WAITING: [(&str, usize, &str); 5] = [
         17,
         "has an override",
     ),
-];
-
-/// The cases that need the limit on the days of the periods. The two sides get it in
-/// packages of their own (#194). Until both have it they may differ on these, and the
-/// numbers leave them out. The second of the packages empties this list.
-const DAYS_WAIT: &[&str] = &[
-    "count-does-not-bound-the-days",
-    "days-before-a-conflict",
-    "days-of-a-weekly-rule-one-more",
-    "days-of-an-hourly-rule-one-more",
-    "days-of-monthly-rules-one-more",
-    "days-of-yearly-rules-one-more",
 ];
 
 /// What both sides were compared on in a case.
@@ -449,10 +419,6 @@ fn both_sides_agree_on_every_case() {
     let mut waiting = Vec::new();
     for ((_, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
-        if DAYS_WAIT.contains(&name) {
-            println!("{name}: {:?}", found.differences);
-            continue;
-        }
         let rows = found.waiting.iter();
         waiting.extend(rows.map(|&(line, reason)| (name, line, reason)));
         let texts = found.differences.iter();
@@ -471,10 +437,10 @@ fn both_sides_agree_on_every_case() {
     assert_eq!(waiting, WAITING);
     let expected = Both {
         stream_faults: 2,
-        rows: [138, 176, 5],
+        rows: [138, 182, 5],
         items: 258,
         taken: 130,
-        names: [229, 1_459, 80],
+        names: [229, 1_465, 80],
         waiting: vec![],
         differences: vec![],
     };

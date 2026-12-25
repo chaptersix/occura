@@ -3234,6 +3234,12 @@ which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, 
 79 minutes together, and five gave no verdict. The file is a record of that run
 and does not follow later changes: the list above says what is not proved now.
 
+A pull request runs no harness. `mise run kani-types`, a part of `verify`, only
+compiles the harnesses in `src/`, without a flag and with each of the four
+flags. It uses [stand-in types](../design/kani_types/kani.rs) for Kani and
+proves nothing: no assertion, bound, stub or witness is checked. It does not
+compile the standalone harnesses in `design/`, such as `collector.rs`.
+
 ### What a verification build changes
 
 The functions that Kani and Verus check are the ones that ship. A

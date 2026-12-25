@@ -205,7 +205,9 @@ impl<'a> Event<'a> {
     /// Each call reads the definition and expands its rules through the year
     /// 9999, so keep the zone. One definition has at most 1,024 observances and
     /// 65,536 onsets, and its rules at most 1,000,000 periods. With BYSETPOS a
-    /// period counts once for each label that it can have.
+    /// period counts once for each label that it can have. The periods also hold
+    /// at most 16,000,000 days: a period of a yearly rule counts 366, of a
+    /// monthly one 31, of a weekly one 7 and of any other one.
     ///
     /// ```
     /// use occura::recurrence::ical::Stream;
