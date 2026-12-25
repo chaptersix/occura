@@ -331,9 +331,9 @@ fn every_case() {
     let (mut failed, compared) = total.into_inner().unwrap();
     failed.sort_unstable();
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
-    assert_eq!(all.len(), 194);
+    assert_eq!(all.len(), 205);
     // Rows with items, rows with a fault, and zones.
-    assert_eq!(compared, [134, 175, 118]);
+    assert_eq!(compared, [138, 182, 122]);
 }
 
 /// Each waiting row is in the table, and needs what its reason says.

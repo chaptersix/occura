@@ -955,17 +955,79 @@ fn a_label_after_the_lookahead() {
         model.between(w.clone(), None, 1),
         Ok((vec![first], Some(first)))
     );
-    // In the last second before the end nothing is left to search for `between`, "the
-    // rules of a set". The overlap query is that of a plan, which fails.
+    // A label that projects first to a start in the last second fails both queries, since a
+    // spec is a plan and not a set.
     let last = w.start..second + 1;
     assert_eq!(
         model.between(last.clone(), None, 9),
-        Ok((vec![first, second], None))
+        Err(RefFault::MissingTime)
     );
     assert_eq!(
         model.overlapping(last, 0, None, 9),
         Err(RefFault::MissingTime)
     );
+}
+
+/// "A spec is still one plan with one length, not a set." "After a start in the last second
+/// before b nothing is searched. A rejected label whose first projection is that start then
+/// fails a plan, and does not fail a set in which the same member has the start." A label
+/// fails an overlap query "exactly when it would fail a `between` query for starts, with no
+/// item limit", so the two agree at length 0.
+#[test]
+fn a_label_that_projects_first_to_a_start_in_the_last_second() {
+    let ask = |spec: &RefSpec, zone, w: Range<i64>, after, items| {
+        r::validate(spec).unwrap();
+        let model = r::Queries::new(spec, zone, ERRORS, w.start - 86_400..w.end);
+        let page = model.between(w.clone(), after, items);
+        let spans = model.overlapping(w.clone(), 0, after, items);
+        assert_eq!(page, spans, "{w:?} after {after:?}, {items} items");
+        page
+    };
+    let missing = Err(RefFault::MissingTime);
+
+    // Apia went from -10:00 to +14:00 at 2011-12-30T10:00Z, the midnight that began
+    // December 30, so that day has no labels. Its 23:00 is 09:00Z on December 30 by the
+    // offset after the change, and 09:00Z on December 31 by the one before. 23:00 on
+    // December 29, at -10:00, is 09:00Z on December 30 too: the only start there.
+    let nine = at("2011-12-30T09:00:00Z");
+    let apia = cal(daily_at(23, 0));
+    assert_eq!(ask(&apia, APIA, nine..nine + 1, None, 9), missing);
+    assert_eq!(ask(&apia, APIA, nine..nine + 1, None, 1), missing);
+    assert_eq!(ask(&apia, APIA, nine..nine + 2, None, 9), missing);
+    // The window before that start holds neither the start nor a projection.
+    assert_eq!(
+        ask(&apia, APIA, nine - 1..nine, None, 9),
+        Ok((vec![], None))
+    );
+    // After the start as a cursor nothing is left of the window.
+    let resumed = ask(&apia, APIA, nine..nine + 1, Some(nine), 9);
+    assert_eq!(resumed, Ok((vec![], None)));
+    // The same start in the last second of the bounds of the spec.
+    let mut bounded = apia;
+    bounded.end = Some(nine);
+    assert_eq!(ask(&bounded, APIA, nine..nine + 3_600, None, 9), missing);
+
+    // New York repeats 01:30 on November 2, 2025, at 05:30Z and at 06:30Z. No other label
+    // is 05:30Z, so the start there is that of an interval.
+    let first = at("2025-11-02T05:30:00Z");
+    let mut repeated = every(3_600, 1_800);
+    repeated.calendars.push(daily_at(1, 30));
+    let fails = Err(RefFault::RepeatedTime);
+    assert_eq!(ask(&repeated, NY, first..first + 1, None, 9), fails);
+    repeated.end = Some(first);
+    assert_eq!(ask(&repeated, NY, first..first + 3_600, None, 9), fails);
+
+    // 01:30 on March 9, 2025 is 06:30Z, and the missing 02:30 is 06:30Z or 07:30Z. As the
+    // lookahead 06:30Z ends the page before the label. As an item it does not, also on the
+    // page after 05:30Z.
+    let mut early = daily_at(1, 30);
+    early.hour = vec![rg(0, 2, 1)];
+    let [five, six] = ["2025-03-09T05:30:00Z", "2025-03-09T06:30:00Z"].map(at);
+    let w = five..six + 1;
+    let page = ask(&cal(early.clone()), NY, w.clone(), None, 1);
+    assert_eq!(page, Ok((vec![five], Some(five))));
+    assert_eq!(ask(&cal(early.clone()), NY, w.clone(), None, 2), missing);
+    assert_eq!(ask(&cal(early), NY, w, Some(five), 1), missing);
 }
 
 /// "If the page meets several rejected labels, the one with the earliest first projection
@@ -1379,6 +1441,8 @@ fn mixed_faults_differ_in_precedence() {
 
 // ------------------------------------------------------------------ production comparison goes below
 
+// `faults` is a file beside this one.
+#[path = "."]
 mod props {
     use super::*;
     use chrono::{Datelike, Timelike};
@@ -2432,6 +2496,9 @@ mod props {
             }
         }
     }
+
+    #[path = "temporal_faults.rs"]
+    mod faults;
 
     /// Heavy sweep: more cases and wider windows.
     mod heavy {

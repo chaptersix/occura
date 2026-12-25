@@ -2,8 +2,8 @@
 //!
 //! Lines to observances, observances to onsets, and onsets to a table for
 //! [`Zone::new`]. A definition is read only when its name is asked for. The
-//! number of periods is found by arithmetic, so no rule is expanded before
-//! that limit was checked. Seconds are those of the Unix epoch, also for a
+//! numbers of periods and of their days are found by arithmetic, so no rule is
+//! expanded before those limits were checked. Seconds are those of the Unix epoch, also for a
 //! clock reading, which counts as if it were UTC.
 use super::super::{Frequency, Instant, LocalDateTime, RRule, Transition, Until, Zone};
 use super::component::{Cut, CONTENT, PROPERTIES, REPEATED, WORDS};
@@ -15,6 +15,7 @@ use core::{fmt, mem};
 const OBSERVANCES: usize = 1_024;
 const ONSETS: usize = 65_536;
 const PERIODS: i64 = 1_000_000;
+const PERIOD_DAYS: i64 = 16_000_000;
 
 /// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
 const FIRST: i64 = -62_135_596_800;
@@ -325,15 +326,15 @@ impl Observance {
             _ => LAST,
         }
     }
-    /// The number of periods of the rule times the weight of each.
-    fn weighted_periods(&self) -> Result<i64, Error> {
+    /// The rule and the number of its periods, if it has any.
+    fn periods(&self) -> Result<Option<(&RRule, i64)>, Error> {
         let end = self.end();
         let Some(rule) = self.rule.as_ref().filter(|_| end >= self.start) else {
-            return Ok(0);
+            return Ok(None);
         };
         let between = place(rule, end)?.saturating_sub(place(rule, self.start)?);
         let steps = between.checked_div(rule.interval().into()).unwrap_or(0);
-        Ok(steps.saturating_add(1).saturating_mul(weight(rule)))
+        Ok(Some((rule, steps.saturating_add(1))))
     }
     /// Its onsets, sorted, if they are not too many.
     fn onsets(&self) -> Result<Vec<i64>, Error> {
@@ -383,6 +384,15 @@ fn place(rule: &RRule, reading: i64) -> Result<i64, Error> {
         Frequency::Secondly => time,
     })
 }
+/// The days that are searched in one period, with or without a label.
+fn length(rule: &RRule) -> i64 {
+    match rule.frequency() {
+        Frequency::Yearly => 366,
+        Frequency::Monthly => 31,
+        Frequency::Weekly => 7,
+        _ => 1,
+    }
+}
 /// A bound on the labels in one period, if BYSETPOS needs all of them.
 fn weight(rule: &RRule) -> i64 {
     if rule.by_set_pos().is_empty() {
@@ -405,11 +415,17 @@ fn weight(rule: &RRule) -> i64 {
 // ---- the table ----
 
 fn table(name: &str, observances: &[Observance]) -> Result<Zone, Error> {
-    let mut periods = 0i64;
+    // A sum that saturates is over its limit. Within the first limit there are
+    // at most 1,000,000 periods, so at most 366,000,000 days.
+    let (mut weighted, mut days) = (0i64, 0i64);
     for observance in observances {
-        periods = periods.saturating_add(observance.weighted_periods()?);
+        if let Some((rule, periods)) = observance.periods()? {
+            weighted = weighted.saturating_add(periods.saturating_mul(weight(rule)));
+            days = days.saturating_add(periods.saturating_mul(length(rule)));
+        }
     }
-    if periods > PERIODS {
+    // The two have one error and one line, so their order does not show.
+    if weighted > PERIODS || days > PERIOD_DAYS {
         return Err(Error::InputLimit);
     }
     // Each with the place of its observance.

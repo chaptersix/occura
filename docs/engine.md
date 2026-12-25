@@ -343,11 +343,6 @@ Which of these member queries a set makes, and what it does with one that fails,
 
 ### When a member of a set fails
 
-**Decided, not yet implemented**
-([issue 156](https://github.com/chaptersix/occura/issues/156)). Until it is, the
-outcome can depend on the order where a member fails and another of the same kind,
-included or excluded, has the start or fails too.
-
 No query on a `RecurrenceSet` depends on the order in which its members were added:
 not its answer, not its fault, and not the budget it needs. A query is a sequence of
 steps. One step asks several members the same question.
@@ -373,7 +368,9 @@ These rules hold for each step:
    reported is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime`,
    `OutOfRange`. Any other fault comes after these, by
    [its status code](host.md#status-codes), and two with one status by
-   [the reason code](host.md#reason-codes). The instants of the faults do not matter.
+   [the reason code](host.md#reason-codes). A reason without a code, as those of the
+   feature `ical`, follows every coded one, in the order in which
+   [`Reason`](../src/recurrence/reason.rs) declares them. The instants of the faults do not matter.
 5. **The earliest failing step gives the fault.** The query ends there, whatever a
    later step would report.
 

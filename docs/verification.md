@@ -3234,6 +3234,12 @@ which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, 
 79 minutes together, and five gave no verdict. The file is a record of that run
 and does not follow later changes: the list above says what is not proved now.
 
+A pull request runs no harness. `mise run kani-types`, a part of `verify`, only
+compiles the harnesses in `src/`, without a flag and with each of the four
+flags. It uses [stand-in types](../design/kani_types/kani.rs) for Kani and
+proves nothing: no assertion, bound, stub or witness is checked. It does not
+compile the standalone harnesses in `design/`, such as `collector.rs`.
+
 ### What a verification build changes
 
 The functions that Kani and Verus check are the ones that ship. A
@@ -3263,9 +3269,22 @@ the test does not see:
 * The evaluator, `query::Plan`, is generic over its set of instants. Shipped
   code runs it with `BTreeSet`, and the harnesses that need a small state run
   it with the [two-entry set](../src/recurrence/query_set.rs). The function
-  bodies are the same. That both sets behave alike is trusted, and the native
-  tests use `BTreeSet`. The public `Plan` only passes calls on to the evaluator.
+  bodies are the same. The public `Plan` only passes calls on to the evaluator.
   The harnesses call the evaluator, so that step is not checked by Kani.
+
+  The two-entry set holds two integers and a length. It assumes that a harness
+  never needs a third entry, and an insertion of one fails an assertion. The
+  integers past the length keep old values, which no method reads and `==`
+  ignores. That it behaves as `BTreeSet` is trusted for all `i64`. The native
+  test `the_set_model_behaves_as_the_real_set` in the
+  [runner](../design/kani.rs) compares every method and the failed assertion
+  for each sequence of five changes with the values 0 to 3. The test
+  `the_set_model_lends_no_value_to_an_enum` checks that the set has no spare
+  value, in which the compiler could store the variant of `Retained`. An earlier
+  set of two options had some. That fitted while `Retained` had two variants.
+  With a third one, for a search for spans, the formula of the page harnesses
+  contained that search, which they cannot reach, and ran out of memory. With a
+  separate word for the variant it does not contain it.
 * `kani::stub` replaces a called function. Each harness names its stubs.
 * [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
   `resolution.rs` and `reason.rs` unchanged with models of the modules around

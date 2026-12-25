@@ -1415,3 +1415,16 @@ constant = [
 points = ["Event::defined_zone"]
 at = "tests/ical_zones.rs::periods_at"
 past = "tests/ical_zones.rs::periods_past"
+
+[[limit]]
+id = "ical-period-days"
+doc = "docs/icalendar.md"
+phrase = "Days of the periods of a definition | 16,000,000"
+constant = [
+    "src/recurrence/ical/vtimezone.rs::PERIOD_DAYS: i64 = 16_000_000",
+]
+
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::period_days_at"
+past = "tests/ical_zones.rs::period_days_past"

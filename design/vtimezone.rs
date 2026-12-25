@@ -1897,6 +1897,16 @@ fn faults_of_the_zone_in_their_order() {
     assert_eq!(refused(&empty("47071129")), "InputLimit at 3");
     assert_eq!(refused(&empty("47071128")), "Invalid(IcalObservance) at 3");
 
+    // Days of the periods, before no onset and before a conflict. Six of these yearly
+    // rules have 18,444,204 days and five 15,370,170.
+    let never = |n: usize| vec![never_from_1601(); n].join("|");
+    assert_eq!(refused(&never(6)), "InputLimit at 3");
+    assert_eq!(refused(&never(5)), "Invalid(IcalObservance) at 3");
+    let at = |to: &str| observance("20240101T000000", "+0000", to, "");
+    let conflict = |n: usize| format!("{}|{}|{}", never(n), at("+0100"), at("+0200"));
+    assert_eq!(refused(&conflict(6)), "InputLimit at 3");
+    assert_eq!(refused(&conflict(5)), "Invalid(IcalConflict) at 3");
+
     // Too many onsets, with a conflict: one observance has 65,536 days, and the other
     // has the first of them with another offset.
     let days = |until: &str, to: &str| {
@@ -1924,6 +1934,13 @@ fn faults_of_the_zone_in_their_order() {
     let early = |to: &str| observance("00010101T000000", "+0100", to, "");
     let two = format!("{}|{}", early("+0100"), early("+0200"));
     assert_eq!(refused(&two), "Invalid(IcalConflict) at 3");
+}
+
+/// An observance from 1601 with a yearly rule that gives no onset: 8,399 periods of 366
+/// days, 3,074,034.
+fn never_from_1601() -> String {
+    let rule = "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
+    observance("16010101T000000", "+0000", "+0000", rule)
 }
 
 /// "The sum over all o of the size of onsets(o)": the same onset of two observances counts
@@ -2202,6 +2219,71 @@ fn weighted_periods_are_summed() {
     assert_eq!(seconds("20231231T181215Z"), Ok(()));
     assert_eq!(seconds("20231231T181216Z"), refused);
     assert_eq!(seconds("99990101T000000Z"), refused);
+}
+
+/// "searched(o)".
+#[test]
+fn days_of_the_periods_of_each_frequency() {
+    for (start, rule, days) in [
+        // 7,977 × 366, and no other part nor COUNT has an effect.
+        ("20230312T020000", "FREQ=YEARLY", 2_919_582),
+        (
+            "20230312T020000",
+            "FREQ=YEARLY;COUNT=1;BYMONTH=3;BYDAY=2SU;BYHOUR=1,2;BYSETPOS=1",
+            2_919_582,
+        ),
+        // 14 months, and 7 with INTERVAL=2.
+        (
+            "20231231T000000",
+            "FREQ=MONTHLY;UNTIL=20250101T000000Z",
+            434,
+        ),
+        (
+            "20231231T000000",
+            "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=1;UNTIL=20250101T000000Z",
+            217,
+        ),
+        // Two weeks.
+        ("20240309T000000", "FREQ=WEEKLY;UNTIL=20240311T000000Z", 14),
+        ("20240309T235959", "FREQ=DAILY;UNTIL=20240310T000000Z", 2),
+        ("20240309T235959", "FREQ=HOURLY;UNTIL=20240310T010000Z", 3),
+        ("20240309T235959", "FREQ=MINUTELY;UNTIL=20240310T000100Z", 3),
+        ("20240309T235959", "FREQ=SECONDLY;UNTIL=20240310T000001Z", 3),
+        ("20240309T000000", "FREQ=YEARLY;UNTIL=20240308T235959Z", 0),
+    ] {
+        assert_eq!(ruled(start, 0, rule).searched(), days, "{start} {rule}");
+    }
+    // "Each period counts whole", so File C and Outlook have 2 × 7,977 × 366 and
+    // 2 × 8,399 × 366 days.
+    let yearly = |start: &str| ruled(start, 0, "FREQ=YEARLY;BYMONTH=3;BYDAY=2SU").searched();
+    assert_eq!(2 * yearly("20230312T020000"), 5_839_164);
+    assert_eq!(2 * yearly("16010311T020000"), 6_148_068);
+}
+
+/// "The sum is at most 16,000,000", over all observances with an RRULE.
+#[test]
+fn days_of_the_periods_are_summed() {
+    // Five yearly rules leave 629,830 days. May 31, 3694 is 629,829 days after January
+    // 1, 1970: four cycles of 146,097 days to 3570, 124 years with 31 leap days, and 150
+    // days.
+    let with = |until: &str| {
+        let rule = format!("RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30;UNTIL={until}T000000Z");
+        let daily = observance("19700101T000000", "+0000", "+0000", &rule);
+        let yearly = vec![never_from_1601(); 5].join("|");
+        refused(&format!("{yearly}|{daily}"))
+    };
+    // Nothing has an onset, so at the limit that is the fault.
+    assert_eq!(with("36940531"), "Invalid(IcalObservance) at 3");
+    assert_eq!(with("36940601"), "InputLimit at 3");
+    // An observance without an RRULE has no days.
+    let unruled = observance("20240101T000000", "+0000", "+0000", "");
+    let limit = "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30;UNTIL=36940531T000000Z";
+    let daily = observance("19700101T000000", "+0000", "+0000", limit);
+    let yearly = vec![never_from_1601(); 5].join("|");
+    assert_eq!(
+        zone(&format!("{yearly}|{daily}|{unruled}")).map(drop),
+        Ok(())
+    );
 }
 
 // ---------------------------------------------------------------- second ways

@@ -3,9 +3,8 @@
 //!
 //! An event comes from the generator of `durations.rs`, near a change of its zone and
 //! under any of the 25 policies. It gets up to five more dates, which often share an
-//! instant with a start or with each other. Every answer agrees, or it is in the
-//! class [`SET_MEMBER_ORDER`]. See "Periods and UTC values, compared" in
-//! docs/testing.md.
+//! instant with a start or with each other. Every answer agrees. See "Periods and UTC
+//! values, compared" in docs/testing.md.
 use super::*;
 use prop::sample::Index;
 
@@ -450,9 +449,8 @@ impl Starts {
 
 // ---------------------------------------------------------------- joined pages
 
-/// All pages of a window against one call. The evaluator can still report the fault of
-/// another member of a set (issue 156).
-fn check_joined(plan: &dyn Overlapping, window: Bounds, items: usize, set: bool, tally: &Tally) {
+/// All pages of a window against one call.
+fn check_joined(plan: &dyn Overlapping, window: Bounds, items: usize, tally: &Tally) {
     let whole = plan.page(window, None, MANY);
     // At most about ten pages.
     let items = whole
@@ -474,10 +472,7 @@ fn check_joined(plan: &dyn Overlapping, window: Bounds, items: usize, set: bool,
             Err(fault) => break Err(fault),
         }
     };
-    let label = |found: &Found| matches!(found, Err(Fault::MissingTime | Fault::RepeatedTime));
-    if !(set && label(&joined) && label(&whole)) {
-        assert_eq!(joined, whole, "pages of {items}, then one of {window:?}");
-    }
+    assert_eq!(joined, whole, "pages of {items}, then one of {window:?}");
     tally.add("joined pages that equal one call", 1);
 }
 
@@ -521,7 +516,7 @@ fn events_with_periods_equal_the_model() {
             let windows = shapes.iter().map(|shape| shape.window(g.near, &all));
             let windows: Vec<_> = windows.collect();
             for (window, shape) in windows.iter().zip(&shapes) {
-                check_joined(&theirs, *window, shape.items, false, &tally);
+                check_joined(&theirs, *window, shape.items, &tally);
             }
 
             let mut asked = probes(g, &source);
@@ -593,6 +588,50 @@ fn events_with_periods_equal_the_model() {
     ]);
 }
 
+/// Gives a rule without an end an UNTIL after every window here. A set whose
+/// exclusions remove every start would search to the year 9999.
+fn ending(g: &mut Generated) {
+    let endless = |line: &str| line.starts_with("RRULE:") && !line.contains("COUNT=");
+    if g.text.lines().any(endless) {
+        with_until(g, (30 * DAY, 0));
+    }
+}
+
+/// A set that excludes what it includes has no start. Without an end in the rule the
+/// search for one goes on to the year 9999, or until the budget is spent.
+#[test]
+fn an_exclusion_that_removes_every_start() {
+    let policy = model::PRE_TRANSITION;
+    let zone = "America/New_York";
+    let set = |start: &str| {
+        let text = format!("DTSTART;TZID={zone}:{start}\nRRULE:FREQ=DAILY");
+        let ours = || Source::from(modelled(&text, zone, policy).unwrap());
+        let theirs = || compile(&text, zone, policy).unwrap();
+        let members = vec![(Side::Include, ours()), (Side::Exclude, ours())];
+        let set = RecurrenceSet::new().include(theirs()).exclude(theirs());
+        (Source::Set(members), set)
+    };
+    let check = |start: &str, near: &str| {
+        let (source, set) = set(start);
+        let near = instant(near);
+        let window = Bounds {
+            from: (near - 5 * DAY, 0),
+            to: (near + 5 * DAY, 0),
+        };
+        let page = check_page(&set, &source, window, None, MANY).unwrap();
+        assert_eq!((page.items.len(), page.more), (0, None));
+        assert_eq!(check_match(&set, &source, near), Ok(false));
+        (source, set, near)
+    };
+    // The year 9999 is near enough to reach.
+    let (source, set, near) = check("99991201T120000", "99991210T170000Z");
+    assert_eq!(source.next(near), Ok(None));
+    assert_eq!(set.next(at(near), WORK), Ok(Next::Exhausted));
+    // From 2024 the budget ends the search. No model counts work.
+    let (_, set, near) = check("20240301T120000", "20240310T160000Z");
+    assert_eq!(set.next(at(near), 10_000), Err(Error::BudgetExceeded));
+}
+
 /// Three such events around one change in a set, or two of them in a set of their own.
 /// One is included, and each other one is included or excluded.
 #[test]
@@ -607,7 +646,8 @@ fn sets_with_periods_equal_the_model() {
             let three = (neighbours(), [dates(), dates(), dates()]);
             let three = three.prop_map(|(three, dates)| {
                 let mut dates = dates.into_iter();
-                three.map(|base| {
+                three.map(|mut base| {
+                    ending(&mut base);
                     let dates = dates.next().unwrap();
                     // A DATE event refuses them, and has its place in a set without.
                     let date = start_of(&base.text).1.contains("DATE");
@@ -657,7 +697,7 @@ fn sets_with_periods_equal_the_model() {
             for shape in shapes {
                 check_window(&set, &source, shape, near, &tally);
                 let window = shape.window(near, &all);
-                check_joined(&set, window, shape.items, true, &tally);
+                check_joined(&set, window, shape.items, &tally);
             }
             let dates = |event: &Event| -> Vec<i64> {
                 let dates = event.dates.iter().flat_map(|date| date.instants(&event.g));
@@ -667,8 +707,8 @@ fn sets_with_periods_equal_the_model() {
             asked.extend(probes(&three[0].g, &source).into_iter().step_by(2));
             asked.sort_unstable();
             asked.dedup();
-            // Which member query of a set fails is in its own class, so `next` and
-            // `between` are compared where no policy rejects a label.
+            // Where no policy rejects a label, the starts are known without a query of
+            // the model.
             let rejects = |event: &Event| {
                 let of = event.g.policy;
                 matches!(of.gap, model::Gap::Reject) || matches!(of.fold, Fold::Reject)
@@ -677,31 +717,47 @@ fn sets_with_periods_equal_the_model() {
             for t in asked {
                 tally.add("instants", 1);
                 match check_match(&set, &source, t) {
-                    (Compared::Class(_), _) => {
-                        tally.add("instants, set member order, the evaluator differs", 1)
-                    }
-                    (_, Err(_)) => tally.add("instants, rejected labels that agree", 1),
-                    (_, Ok(true)) => tally.add("instants, starts that agree", 1),
-                    (_, Ok(false)) => {}
+                    Err(_) => tally.add("instants, rejected labels that agree", 1),
+                    Ok(true) => tally.add("instants, starts that agree", 1),
+                    Ok(false) => {}
                 }
-                // A start after this one is known.
-                let next = all.range(t + 1..).next();
-                if let (Some((&s, _)), false) = (next, strict) {
+                if strict {
+                    let got = set.next(at(t), WORK).map_err(fault);
+                    let want = match source.next(t) {
+                        Ok(Some(s)) => Ok(Next::At(at(s))),
+                        Ok(None) => Ok(set.next(at(LAST), WORK).unwrap()),
+                        Err(Answer::Fails(fault)) => Err(fault),
+                        Err(answer) => panic!("{answer:?}"),
+                    };
+                    assert_eq!(got, want, "next: evaluator, then model, {}", shown(t));
+                    tally.add("next, under a policy that rejects labels", 1);
+                } else if let Some((&s, _)) = all.range(t + 1..).next() {
                     assert_eq!(set.next(at(t), WORK), Ok(Next::At(at(s))), "{}", shown(t));
                     tally.add("next, starts that agree", 1);
                 }
             }
-            if !strict {
-                let to = (near + 6 * DAY).min(LAST);
-                let from = near - 6 * DAY;
-                let from = from.max(model::FIRST);
-                let limits = Limits {
-                    work: WORK,
-                    items: MANY,
-                };
-                let page = set.between(at(from)..at(to), limits).unwrap();
+            let to = (near + 6 * DAY).min(LAST);
+            let from = (near - 6 * DAY).max(model::FIRST);
+            let limits = Limits {
+                work: WORK,
+                items: MANY,
+            };
+            let page = set.between(at(from)..at(to), limits).map_err(fault);
+            if strict {
+                let window = model::Window::whole(from, to);
+                let got = page.map(|page| {
+                    let starts = page.items.iter().map(|t| t.unix_seconds());
+                    model::Page {
+                        items: starts.map(|s| (s, s)).collect(),
+                        more: page.more.map(|t| t.unix_seconds()),
+                    }
+                });
+                let want = source.between(window, None, MANY);
+                assert_eq!(answer(&got), want, "starts: evaluator, then model");
+                tally.add("pages of starts, under a policy that rejects labels", 1);
+            } else {
                 let starts = all.range(from..to).map(|(&s, _)| at(s));
-                assert_eq!(page.items, starts.collect::<Vec<_>>());
+                assert_eq!(page.unwrap().items, starts.collect::<Vec<_>>());
                 tally.add("pages of starts that agree", 1);
             }
             tally.add(if nested { "sets in a set" } else { "sets" }, 1);
@@ -711,13 +767,14 @@ fn sets_with_periods_equal_the_model() {
         ("empty pages that agree", 1_095),
         ("ends out of range that agree", 294),
         ("instants", 27_348),
-        ("instants, rejected labels that agree", 954),
-        ("instants, set member order, the evaluator differs", 86),
+        ("instants, rejected labels that agree", 1_038),
         ("instants, starts that agree", 8_090),
         ("joined pages that equal one call", 4_833),
         ("next, starts that agree", 7_269),
+        ("next, under a policy that rejects labels", 19_733),
         ("page queries", 22_150),
         ("pages of starts that agree", 438),
+        ("pages of starts, under a policy that rejects labels", 1_173),
         ("pages with items that agree", 19_556),
         ("refused cursors that agree", 580),
         ("rejected labels that agree", 625),

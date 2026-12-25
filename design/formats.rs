@@ -1104,6 +1104,7 @@ fn each_requirement_is_enforced() {
             "ci.yml does not run `mise run no-std`",
             "ci.yml does not run `mise run proofs`",
             "ci.yml does not run `mise run verus`",
+            "ci.yml does not run `mise run kani-types`",
             "ci.yml does not run `mise run fuzz`",
             &decides("if: failure()", TASK),
         ],
@@ -1530,6 +1531,64 @@ fn flags(repo: &Repo) -> Vec<String> {
     names
         .filter_map(|rest| Some(rest.split_once(")'")?.0.to_string()))
         .collect()
+}
+
+/// How the task `kani-types` differs from what Kani compiles: in the flags,
+/// which it tries one by one after a build without any, or in the nightly.
+fn mistyped(repo: &Repo) -> Vec<String> {
+    let body = task(repo, "kani-types");
+    let tried: BTreeSet<&str> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("for flag in ")?.strip_suffix("; do"))
+        .flat_map(str::split_whitespace)
+        .collect();
+    let flags = flags(repo);
+    let expected: BTreeSet<&str> = flags
+        .iter()
+        .map(String::as_str)
+        .filter(|flag| flag.starts_with("occura_"))
+        .chain(["''"])
+        .collect();
+    let rust = |name: &str| {
+        let tools = task(repo, name);
+        let line = tools.lines().find(|line| line.starts_with("rust = "));
+        line.map(str::to_string)
+    };
+    let mut out: Vec<String> = expected
+        .symmetric_difference(&tried)
+        .map(|flag| format!("kani-types and Cargo.toml differ in the flag {flag}"))
+        .collect();
+    let nightly = rust("kani.tools");
+    if nightly.is_none() || nightly != rust("kani-types.tools") {
+        out.push("kani-types and kani use different versions of Rust".to_string());
+    }
+    out
+}
+
+#[test]
+fn the_type_check_covers_every_flag_with_the_nightly_of_kani() {
+    let mut repo = Repo::new();
+    assert_eq!(mistyped(&repo), [""; 0]);
+    let differs = |flag: &str| format!("kani-types and Cargo.toml differ in the flag {flag}");
+    edit(
+        &mut repo,
+        "Cargo.toml",
+        "'cfg(occura_rank)'",
+        "'cfg(occura_rank)', 'cfg(occura_new)'",
+    );
+    assert_eq!(mistyped(&repo), [differs("occura_new")]);
+
+    let mut repo = Repo::new();
+    edit(&mut repo, "mise.toml", "in '' occura_loop ", "in ");
+    assert_eq!(mistyped(&repo), [differs("''"), differs("occura_loop")]);
+
+    let mut repo = Repo::new();
+    let types = "[tasks.kani-types.tools]\nrust = { version = \"nightly-";
+    edit(&mut repo, "mise.toml", types, &format!("{types}1"));
+    assert_eq!(
+        mistyped(&repo),
+        ["kani-types and kani use different versions of Rust"]
+    );
 }
 
 /// Whether a `cfg` condition can hold only if one of the names is set.
