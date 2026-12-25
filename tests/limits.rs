@@ -188,6 +188,34 @@ fn overrides_of_a_series_past() {
     assert_eq!(refused, Err(Error::InputLimit));
 }
 
+/// A summary of so many bytes in all, which a series does not use.
+fn override_of(bytes: usize) -> String {
+    let mut text = String::from("RECURRENCE-ID:20250102T000000Z\nSTATUS:CANCELLED\nSUMMARY:");
+    text.extend(std::iter::repeat_n('x', bytes - text.len()));
+    text
+}
+#[test]
+fn override_bytes_at() {
+    let series = one_override(&override_of(65_536)).unwrap();
+    let next = Ok(Next::At(t("20250103T000000Z")));
+    assert_eq!(series.next(t("20250101T000000Z"), 100), next);
+}
+#[test]
+fn override_bytes_past() {
+    let long = override_of(65_537);
+    assert_eq!(one_override(&long).map(|_| ()), Err(Error::InputLimit));
+    // Before a fault of another override, in either order.
+    for texts in [["", &long], [&long, ""]] {
+        let builder = Series::without_master(None, PRE_TRANSITION);
+        let builder = texts.iter().fold(builder, |b, text| b.with_override(text));
+        assert_eq!(builder.build().map(|_| ()), Err(Error::InputLimit));
+    }
+    // The line breaks of folds count, as in a fragment.
+    let folded = format!("{}\n x", override_of(65_534));
+    assert_eq!(folded.len(), 65_537);
+    assert_eq!(one_override(&folded).map(|_| ()), Err(Error::InputLimit));
+}
+
 fn one_override(text: &str) -> Result<Series, Error> {
     let master = schedule(JANUARY).compile().unwrap();
     Series::builder(master).with_override(text).build()

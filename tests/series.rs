@@ -419,6 +419,150 @@ fn next_in_a_bundled_zone_skips_and_merges_overrides() {
     chain(&[fifth, sixth], &["0603T1600", "0604T1600", "0607T1600"]);
 }
 
+/// Starts report no end, so an end after the year 9999 fails only a page of
+/// items: "Result" in docs/engine.md.
+#[test]
+fn an_end_past_the_range_fails_no_query_for_starts() {
+    let start: Instant = "99991231T120000Z".parse().unwrap();
+    let window = plus(start, -12 * HOUR)..plus(start, 12 * HOUR - 1);
+    let day = "RECURRENCE-ID:99991231T120000Z\nDURATION:P1D";
+    let series = build(Series::without_master(None, PRE_TRANSITION), &[day]).unwrap();
+    for size in [1, 2] {
+        let page = series.between(window.clone(), limits(size)).unwrap();
+        assert_eq!((page.items, page.more), (vec![start], None));
+        let page = series.resume(window.clone(), window.start, limits(size));
+        assert_eq!(page.unwrap().items, [start]);
+    }
+    assert_eq!(series.next(window.start, 9), Ok(Next::At(start)));
+    assert_eq!(series.matches(start, 9), Ok(true));
+    let page = series.overlapping(window.clone(), limits(1));
+    assert_eq!(page, Err(Error::OutOfRange));
+
+    // As a lookahead it fails neither: its end is not reported.
+    let first = "RECURRENCE-ID:99991231T110000Z";
+    let series = Series::without_master(None, PRE_TRANSITION);
+    let series = build(series, &[first, day]).unwrap();
+    let page = series.overlapping(window.clone(), limits(1)).unwrap();
+    let eleven = plus(start, -HOUR);
+    assert_eq!(read(&page).0, [(eleven, eleven, eleven)]);
+    assert_eq!(page.more(), Some((eleven, eleven)));
+    let page = series.between(window, limits(1)).unwrap();
+    assert_eq!((page.items, page.more), (vec![eleven], Some(eleven)));
+}
+
+/// "Building a series": the faults of each line come before a second line.
+#[test]
+fn a_fault_of_a_line_comes_before_its_repetition() {
+    let fault = |lines: &str| {
+        let text = format!("RECURRENCE-ID{{NY}}:20240604T120000\n{lines}");
+        let builder = Series::builder(plan_by(JUNE, PRE_TRANSITION));
+        build(builder, &[&text]).map(|_| ()).unwrap_err()
+    };
+    let parameter = Error::Unsupported(Reason::Parameter);
+    let property = Error::Invalid(Reason::Property);
+    assert_eq!(fault("SEQUENCE;X=1:1\nSEQUENCE:1"), parameter);
+    assert_eq!(fault("SEQUENCE:1\nSEQUENCE;X=1:1"), parameter);
+    assert_eq!(fault("SEQUENCE:1\nSEQUENCE:1"), property);
+    assert_eq!(fault("STATUS:CONFIRMED\nSTATUS:CONFIRMED"), property);
+    let good = "20240604T120000Z";
+    assert_eq!(
+        fault(&format!("DTSTAMP:{good}\nDTSTAMP;X=1:{good}")),
+        parameter
+    );
+    assert_eq!(fault(&format!("DTSTAMP:{good}\nDTSTAMP:{good}")), property);
+    for (name, reason) in [
+        ("DTSTART", Reason::DuplicateStart),
+        ("DTEND", Reason::DuplicateEnd),
+    ] {
+        let twice = |second: &str| fault(&format!("{name}:{good}\n{name}{second}"));
+        assert_eq!(twice(&format!(";X=1:{good}")), parameter);
+        assert_eq!(twice(&format!(":{good}")), Error::Invalid(reason));
+        // The error that this value has alone.
+        assert_eq!(twice(":2024"), fault(&format!("{name}:2024")));
+        assert_ne!(twice(":2024"), Error::Invalid(reason));
+    }
+    let syntax = Error::Invalid(Reason::DurationSyntax);
+    assert_eq!(fault("DURATION:PT1H\nDURATION:1H"), syntax);
+    let twice = Error::Invalid(Reason::DuplicateDuration);
+    assert_eq!(fault("DURATION:PT1H\nDURATION:PT1H"), twice);
+
+    let single = "RECURRENCE-ID;RANGE=THISANDFUTURE;RANGE=THISANDFUTURE:20240604T160000Z";
+    let builder = Series::builder(plan_by(JUNE, PRE_TRANSITION));
+    let twice = build(builder, &[single]).map(|_| ());
+    assert_eq!(twice, Err(Error::Invalid(Reason::DuplicateParameter)));
+}
+
+/// "Work on a series": one unit for each override examined. All four are in reach.
+/// An instance with an override has no end to compute.
+#[test]
+fn each_override_in_reach_costs_one_unit() {
+    let plan = plan_by(
+        "DTSTART:20240101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY",
+        PRE_TRANSITION,
+    );
+    let overrides = [
+        "RECURRENCE-ID:20240102T090000Z\nDTSTART:20240102T100000Z",
+        "RECURRENCE-ID:20240104T090000Z\nDTSTART:20240104T100000Z",
+        "RECURRENCE-ID:20240106T090000Z\nSTATUS:CANCELLED",
+        "RECURRENCE-ID:20240120T090000Z\nDTSTART:20240103T120000Z",
+    ];
+    let series = build(Series::builder(plan.clone()), &overrides).unwrap();
+    let ten = window("0101T0000", "0111T0000");
+    let with = |work| Limits { items: 99, work };
+    let least = |answers: &dyn Fn(usize) -> bool| (0..99).find(|&w| answers(w)).unwrap();
+    let starts = least(&|w| plan.between(ten.clone(), with(w)).is_ok());
+    assert_eq!(
+        least(&|w| series.between(ten.clone(), with(w)).is_ok()),
+        starts + 4
+    );
+    let spans = least(&|w| plan.overlapping(ten.clone(), with(w)).is_ok());
+    assert_eq!(
+        least(&|w| series.overlapping(ten.clone(), with(w)).is_ok()),
+        spans - 3 + 4
+    );
+}
+
+/// `resume` refuses a cursor outside its window, on both sides, as on a plan.
+#[test]
+fn resume_refuses_a_cursor_outside_the_window() {
+    let series = june(&["RECURRENCE-ID{NY}:20240604T120000\nSTATUS:CANCELLED"]);
+    let page = window("0604T0000", "0606T0000");
+    let after = |last| {
+        series
+            .resume(page.clone(), last, limits(9))
+            .map(|page| page.items)
+    };
+    let refused = Err(Error::Invalid(Reason::Cursor));
+    assert_eq!(after(plus(page.start, -1)), refused);
+    assert_eq!(after(page.start), Ok(vec![at("0605T1600")]));
+    assert_eq!(after(plus(page.end, -1)), Ok(vec![]));
+    assert_eq!(after(page.end), refused);
+}
+
+/// "Search and work": after a start in the last second before the end of the window
+/// a set searches nothing. A quarter past each hour in New York, 02:15 is missing on
+/// March 10, and its first projection is 06:15Z.
+#[test]
+fn a_series_in_a_set_and_the_last_second_of_a_window() {
+    let hourly = "DTSTART;TZID=America/New_York:20240309T201500\nRRULE:FREQ=HOURLY";
+    let cancelled = "RECURRENCE-ID:20240310T021500Z\nSTATUS:CANCELLED";
+    let series = series_by(hourly, REJECT, &[cancelled]);
+    let from = at("0310T0600");
+    let start = at("0310T0615");
+    let set = RecurrenceSet::new().include(series.clone());
+    let missing = Err(Error::MissingTime);
+    for (end, in_a_set) in [(1, Ok(vec![start])), (2, missing.clone())] {
+        let window = from..plus(start, end);
+        let page = set
+            .between(window.clone(), limits(9))
+            .map(|page| page.items);
+        assert_eq!(page, in_a_set, "{end}");
+        // The series itself is searched up to the end of the window.
+        let page = series.between(window, limits(9)).map(|page| page.items);
+        assert_eq!(page, missing, "{end}");
+    }
+}
+
 /// A set asks an excluded member whether it has a start, and a set in a set for
 /// the first start of a window.
 #[test]
