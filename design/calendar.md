@@ -560,7 +560,7 @@ today.
 
 The module was 215,193 bytes after gzip when this plan was written, against
 a limit of 220,000. Roughly 130,000 of them were code and 84,000 zone data.
-It was 218,068 before the overlap query, 220,787 after it and 221,539 after
+It was 218,068 before the overlap query, 220,787 after it and 221,538 after
 the host calls for lengths.
 
 * **Lengths, spans and series go into the present module.** They are core
@@ -1064,9 +1064,9 @@ needs is a hash of the offsets it gives, so definitions with the same
 offsets at all times are one zone. A definition with two changes
 less than 48 hours apart is `Unsupported`, because `Zone` requires that
 distance. When the definition is used: never by default; for unknown names;
-or always. The limits of a definition: its properties, its observances,
-its onsets and the weighted periods of its rules, each by a formula that
-needs no evaluation. Acceptance: as O1.
+or always. The limits of a definition: its properties, its observances
+and its onsets by count, and the weighted periods of its rules by a formula
+that needs no evaluation. Acceptance: as O1.
 
 **Z2, Z3. Model VTIMEZONE, and derive cases by hand.**
 Acceptance: as O2 and O3. Z3 includes definitions as Outlook writes them
@@ -1074,9 +1074,9 @@ and one with a change of rules.
 
 **Z4. Build a zone from a VTIMEZONE.**
 Acceptance: the cases of Z3 are tests that fail before the change; the
-limits of the profile are checked by their formulas before a rule is
-expanded, and the labels of a rule's first period before its start are
-neither counted nor visited; each limit has a test at it and one past it.
+weighted periods are checked by their formula before a rule is expanded,
+and no onset before the start of its observance is produced; each limit has
+a test at it and one past it.
 
 **Z5. Compare zones built from definitions.**
 Scope: model against evaluator, and the results of Z7. Acceptance: as D5; for each vendored definition of an
@@ -1166,7 +1166,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
 | 22 | The relevance rule is exclusive at its cutoff in every query, the overlap query and a series included: a rejected label whose earliest projection is at or beyond the cutoff cannot change the answer. The cutoff of `matches` is t where t is a start. Issue 124 | The evaluator and two Lean theorems already say so, and `docs/engine.md` contradicted itself. An inclusive cutoff would make a real start unreachable | An inclusive rule for all queries | Five sentences of `docs/engine.md`, one hand-derived case and two models. An inclusive rule would also change the evaluator and the proofs |
-| 23 | The answer of a set does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
+| 23 | Decided, not yet implemented: the answer of a set does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
 
 Not decided here, because they are the owner's alone: publishing any crate
 or package, the release of a second WebAssembly artifact, and any addition
