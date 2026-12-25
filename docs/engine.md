@@ -317,11 +317,22 @@ If a DST error affects that lookahead, the page fails even when next can
 already return the first hit. Once the lookahead is known, a candidate whose
 earliest projection is at or beyond that cutoff cannot change the page. For
 `matches` at t on a plan the cutoff is t if t is a start of that plan: a rejected
-label whose first projection is t does not fail it. A set asks each member. A
+label whose first projection is t does not fail it. A
 rejected label whose first projection is before the cutoff and whose last projection
-is at or after the lower bound still fails the query. A counted rule fails every
+is at or after the lower bound still fails the query. That holds for a search that
+is not empty: a query from a lower bound at or after b searches nothing and fails on
+nothing. A set asks each member again from the instant after each start it finds,
+with the cutoff of that member query, so a set fails only where one of those member
+queries fails. A counted rule fails every
 query whose cutoff is after the first projection of a rejected label that its count
 reaches.
+
+`matches` at t on a set fails only with the fault of a member that fails at t. It
+fails if an included member fails and no included member has a start at t. It fails
+if an included member has a start at t, an excluded member fails and no excluded
+member has a start at t. An excluded member does not fail it when no included member
+has a start at t. Otherwise, where one member fails and another of the same kind has
+a start at t, whether it fails is unspecified.
 
 ### Civil range errors at a transition
 
