@@ -4,7 +4,8 @@
 reads content lines, parameters and components, groups the components of a series
 and reports the faults that show in them. It does not build a series yet: steps 3
 and 4 of [the faults of a row](#faults-of-a-row) are missing, except for the size
-of the fragment. [Zones from a VTIMEZONE](#zones-from-a-vtimezone) are not implemented. No
+of the fragment. `Event::defined_zone` gives [the zone of a definition](#zones-from-a-vtimezone), but
+the modes that choose between a definition and a resolver are missing. No
 released version reads a calendar file.
 
 This is the profile of the format `ical`: which text is
@@ -832,7 +833,7 @@ A zone that the resolver returns stands for the given zone there, so an override
 
 ## Zones from a VTIMEZONE
 
-**Specified, not implemented.** A definition is a VTIMEZONE directly in a calendar object. This
+**Specified, implemented [in part](#not-covered).** A definition is a VTIMEZONE directly in a calendar object. This
 section says when one is used, which faults it has and which zone it gives. The examples are [file
 C](#notation-of-the-examples) in the mode *unknown names*, unless they name another mode.
 
@@ -1505,15 +1506,17 @@ product.
 
 ## Not covered
 
-* The use of a VTIMEZONE is [specified](#zones-from-a-vtimezone) and has
-  [a model](testing.md#calendar-files) and [hand-derived cases](../design/vtimezone_cases.rs), but no
-  evaluator yet. Packages Z4 and Z5 of [the plan](../design/calendar.md#phase-3-the-reader) add it.
-  Until then an event whose zone is defined only in its file is `MissingZone`. No outside result was
-  compared with that section, and its examples were derived by hand.
+* The three modes for [zones from a VTIMEZONE](#zones-from-a-vtimezone). `Event::defined_zone` gives
+  the zone of a definition, which was compared with
+  [the hand-derived cases](testing.md#calendar-files) and not yet with the model. Part 2 of package Z4
+  of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes, and package Z5 the
+  comparison. No outside result was compared with that section.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The fixed work of an evaluator for a period without an onset. The limit on periods counts such
-  periods and says nothing about the time that one takes. It is not measured.
+  periods and says nothing about the time that one takes. A yearly period looks at each day of its
+  year and takes the longest: a definition with 1,000,000 of them took about 17 seconds on one
+  machine, and one yearly rule from 1601 without an end 0.13 seconds.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a missing UID, a DATE
   as UNTIL on a zoned start, a DTEND in another zone, or a DTEND equal to DTSTART. The last one

@@ -403,3 +403,5 @@ pub mod ical;
 pub use zone::IanaZones;
 #[cfg(feature = "ical")]
 pub use zone::Zones;
+#[cfg(feature = "ical")]
+mod readings;

@@ -147,6 +147,7 @@ types = [    "Schedule",
 "RRule::frequency" = "accessor of a value that was already checked"
 "RRule::interval" = "accessor of a value that was already checked"
 "RRule::until" = "accessor of a value that was already checked"
+"RRule::readings" = "has no limit of its own: the rule was checked and readings are computed as they are taken"
 "RRule::week_start" = "accessor of a value that was already checked"
 "Schedule::additions" = "accessor of a value that was already checked"
 "Schedule::exceptions" = "accessor of a value that was already checked"
@@ -217,6 +218,11 @@ past = "tests/periods.rs::count_and_interval_numeric_domain"
 points = ["RRuleBuilder::build"]
 at = "tests/limits.rs::rule_bytes_builder"
 past = "tests/limits.rs::rule_bytes_builder"
+
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::rule_text_at"
+past = "tests/ical_zones.rs::rule_text_past"
 
 [[limit.entry]]
 points = ["ScheduleBuilder::build"]
@@ -1186,8 +1192,7 @@ at = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 past = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 
 # The overrides of one series, 65,536, are counted when the series is built,
-# which the reader does not do yet. The three limits of a VTIMEZONE, on its
-# observances, onsets and periods, wait for package Z4.
+# which the reader does not do yet.
 
 [[limit]]
 id = "ical-text"
@@ -1241,6 +1246,11 @@ points = ["Stream::read"]
 at = "tests/ical_lines.rs::properties_at"
 past = "tests/ical_lines.rs::properties_past"
 
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::properties_at"
+past = "tests/ical_zones.rs::properties_past"
+
 [[limit]]
 id = "ical-calendar-properties"
 doc = "docs/icalendar.md"
@@ -1267,6 +1277,11 @@ points = ["Stream::read"]
 at = "tests/ical_lines.rs::parameters_at"
 past = "tests/ical_lines.rs::parameters_past"
 
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::parameters_at"
+past = "tests/ical_zones.rs::parameters_past"
+
 [[limit]]
 id = "ical-fragment"
 doc = "docs/icalendar.md"
@@ -1279,3 +1294,42 @@ constant = [
 points = ["Stream::read"]
 at = "tests/ical_lines.rs::fragment_at"
 past = "tests/ical_lines.rs::fragment_past"
+
+[[limit]]
+id = "ical-observances"
+doc = "docs/icalendar.md"
+phrase = "Observances in one VTIMEZONE | 1,024"
+constant = [
+    "src/recurrence/ical/vtimezone.rs::OBSERVANCES: usize = 1_024",
+]
+
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::observances_at"
+past = "tests/ical_zones.rs::observances_past"
+
+[[limit]]
+id = "ical-onsets"
+doc = "docs/icalendar.md"
+phrase = "Onsets of one VTIMEZONE | 65,536"
+constant = [
+    "src/recurrence/ical/vtimezone.rs::ONSETS: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::onsets_at"
+past = "tests/ical_zones.rs::onsets_past"
+
+[[limit]]
+id = "ical-periods"
+doc = "docs/icalendar.md"
+phrase = "Weighted periods of the rules of one VTIMEZONE | 1,000,000"
+constant = [
+    "src/recurrence/ical/vtimezone.rs::PERIODS: i64 = 1_000_000",
+]
+
+[[limit.entry]]
+points = ["Event::defined_zone"]
+at = "tests/ical_zones.rs::periods_at"
+past = "tests/ical_zones.rs::periods_past"

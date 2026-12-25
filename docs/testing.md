@@ -1160,6 +1160,29 @@ of the case.
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
 comparison fails if one is added. The reader is not compared yet.
 
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 194 cases through
+`Event::defined_zone`, without the model. It compares every stated zone, 118 in all, and 309 of
+the 314 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
+the mode, compiles the lines of the one component and queries them. The other 5 rows have an override
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
+case differs, report it as above. Two properties are over generated definitions:
+
+* Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
+  the offset of the last onset on both sides of each change, at the ends of the supported years and at
+  random instants. Its version is the hash of its offsets, whatever the spelling, and differs if an
+  offset differs. The faults for two offsets at one instant, close changes and no onset are those
+  of the profile. The labels of the rules come from the engine here too, so this does not test them.
+* Any lines in an observance, with bad values and rules without an end. There is no panic, and a zone has
+  one offset at an instant.
+
+`tests/ical_zones.rs` has the examples of the document and the limits, derived by hand. One test
+there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has
+the tests of the labels of a rule from any start, also derived by hand, and compares them with
+schedules in UTC. They come from `RRule::readings`, which is no documented API, see
+[ical_outside.rs](../design/ical_outside.rs).
+The cases and the properties of the evaluator take about 11 seconds of the design tests on four
+cores.
+
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
 cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
@@ -1173,6 +1196,7 @@ modelled.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_evaluator
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new

@@ -33,7 +33,7 @@
 )]
 // Everything outside this directory is named through `super`, and only what is
 // public there: design/ical_outside.rs compiles these files as another crate.
-use super::{Error, Reason};
+use super::{Error, Reason, Zone};
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -42,6 +42,7 @@ mod lines;
 #[cfg(test)]
 mod tests;
 mod uids;
+mod vtimezone;
 
 /// An error and the content line where it was found.
 ///
@@ -92,6 +93,8 @@ pub struct Stream<'a> {
     /// The METHOD of each calendar object.
     methods: Vec<Option<String>>,
     rows: Vec<Row<'a>>,
+    /// Every VTIMEZONE directly in an object, in order.
+    definitions: Vec<vtimezone::Definition<'a>>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,9 +130,14 @@ impl<'a> Stream<'a> {
     /// The events, to-dos and journal entries, in the order in which the first
     /// component of each begins.
     pub fn events(&self) -> impl ExactSizeIterator<Item = Event<'_>> {
-        self.rows.iter().map(|row| Event {
-            row,
-            method: self.methods.get(row.object).and_then(Option::as_deref),
+        self.rows.iter().map(|row| {
+            let from = self.definitions.partition_point(|d| d.object < row.object);
+            let to = self.definitions.partition_point(|d| d.object <= row.object);
+            Event {
+                row,
+                method: self.methods.get(row.object).and_then(Option::as_deref),
+                definitions: self.definitions.get(from..to).unwrap_or_default(),
+            }
         })
     }
 }
@@ -147,6 +155,8 @@ pub(super) fn read_counted(input: &[u8]) -> (Result<Stream<'_>, Fault>, usize) {
 pub struct Event<'a> {
     row: &'a Row<'a>,
     method: Option<&'a str>,
+    /// Those of its calendar object.
+    definitions: &'a [vtimezone::Definition<'a>],
 }
 
 impl<'a> Event<'a> {
@@ -176,6 +186,52 @@ impl<'a> Event<'a> {
     /// profile reports it after the faults of the event that it changes.
     pub fn fault(&self) -> Option<&'a Fault> {
         self.row.fault.as_ref()
+    }
+    /// The zone that the calendar object of this event defines for a TZID, by
+    /// its VTIMEZONE components. `None` if none of them has that name, which is
+    /// compared exactly and decoded.
+    ///
+    /// The name of the zone is the TZID. Its [version](Zone::version) is a hash
+    /// of its offsets, so definitions with the same offsets at all times have
+    /// one version. A bundled zone with the same name has no part in it.
+    ///
+    /// Several definitions of the name are read in the order of the file. Each
+    /// after the first is compared with the first, as read: they are equal if
+    /// their observances are, one by one in order, by DTSTART, both offsets, the
+    /// set of the RDATE values and the parts of the RRULE. Names of observances
+    /// and the order of their lines do not count. If all are equal, the first is
+    /// used. Definitions that differ are a fault, also if they give one zone.
+    ///
+    /// Each call reads the definition and expands its rules through the year
+    /// 9999, so keep the zone. One definition has at most 1,024 observances and
+    /// 65,536 onsets, and its rules at most 1,000,000 periods. With BYSETPOS a
+    /// period counts once for each label that it can have.
+    ///
+    /// ```
+    /// use occura::recurrence::ical::Stream;
+    ///
+    /// let file = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+    ///     BEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\n\
+    ///     DTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n\
+    ///     END:STANDARD\r\nEND:VTIMEZONE\r\n\
+    ///     BEGIN:VEVENT\r\nUID:a@example.com\r\n\
+    ///     DTSTART;TZID=Depot:20240603T160000\r\nEND:VEVENT\r\n\
+    ///     END:VCALENDAR\r\n";
+    /// let stream = Stream::read(file)?;
+    /// let event = stream.events().next().unwrap();
+    /// let zone = event.defined_zone("Depot")?.unwrap();
+    /// assert_eq!(zone.version(), "vtimezone-738d78024b6d673c");
+    /// assert!(event.defined_zone("Annex")?.is_none());
+    /// # Ok::<(), occura::recurrence::ical::Fault>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first fault of the definitions of the name, in one of their lines.
+    /// `Invalid(IcalConflict)` in the BEGIN line of a definition that differs from
+    /// the first.
+    pub fn defined_zone(&self, tzid: &str) -> Result<Option<Zone>, Fault> {
+        vtimezone::zone(self.definitions, tzid)
     }
     /// The components in the order of the stream.
     pub fn components(&self) -> impl ExactSizeIterator<Item = &'a Component<'a>> {
