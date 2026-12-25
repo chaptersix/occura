@@ -48,6 +48,7 @@ enum Basis {
     Utc,
     Floating,
     Zoned(String),
+    Date,
 }
 mod resolution;
 mod zone;
@@ -185,6 +186,59 @@ mod period {
         unreachable!()
     }
     include!("grid.rs");
+}
+// No harness makes a search for spans. It has no value here, so the case of
+// `Retained` that holds one is unreachable. Spans are tested, not modeled.
+mod length {
+    use super::{Policy, Zone};
+    pub struct Ends<'a> {
+        pub zone: Option<&'a Zone>,
+        pub policy: Policy,
+        pub date: bool,
+    }
+}
+mod spans {
+    use super::{length::Ends, resolution::Mapping, Error};
+    #[derive(PartialEq)]
+    enum Never {}
+    #[derive(PartialEq)]
+    pub struct Items(Never);
+    impl Items {
+        pub fn missing(&self) -> usize {
+            match self.0 {}
+        }
+    }
+    #[derive(PartialEq)]
+    pub struct Search {
+        pub least: i64,
+        pub items: Items,
+    }
+    impl Search {
+        pub fn stop(&self) -> i64 {
+            match self.items.0 {}
+        }
+        pub fn insert(&mut self, _: i64) {
+            match self.items.0 {}
+        }
+        pub fn reject(&mut self, _: Mapping, _: Error) {
+            match self.items.0 {}
+        }
+        pub fn cutoff(&self) -> i64 {
+            match self.items.0 {}
+        }
+        pub fn next(&mut self, _: i64) -> Result<Option<i64>, Error> {
+            match self.items.0 {}
+        }
+        pub fn take(&mut self, _: i64, _: Ends<'_>, _: &mut usize) -> Result<bool, Error> {
+            match self.items.0 {}
+        }
+        pub fn unread(&self) -> Option<i64> {
+            match self.items.0 {}
+        }
+        pub fn read(&mut self, _: Option<i64>) {
+            match self.items.0 {}
+        }
+    }
 }
 // These models use local labels only. Elapsed steps are tested, not modeled.
 mod elapsed {
