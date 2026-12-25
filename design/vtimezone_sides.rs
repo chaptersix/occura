@@ -74,7 +74,7 @@ pub struct Zone {
     pub changes: Vec<(i64, i64)>,
     pub version: String,
     /// What the zone answers for an instant, beside its table.
-    pub offset: Box<dyn Fn(i64) -> i64>,
+    pub offset: Box<dyn Fn(i64) -> i64 + Send + Sync>,
 }
 
 // ---------------------------------------------------------------- the model

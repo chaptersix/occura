@@ -45,7 +45,8 @@ pub enum Habit {
     /// Onsets are in the order of their labels and not of their instants. ical-rs
     /// `IcalTz::transitions`.
     ReadingOrder,
-    /// An RDATE before the DTSTART is no onset. ical4j `buildWallOffsetTransitions`.
+    /// An RDATE before the DTSTART of an observance without an RRULE is no onset. ical4j
+    /// `buildWallOffsetTransitions`.
     EarlyDatesDropped,
     /// Nothing written after the recording date is an onset, unless its observance starts
     /// later. From the last onset on, the yearly rules in force on that date go on
@@ -372,7 +373,10 @@ impl Observance {
             let dates = line.iter().zip(small).take(count);
             let dates = dates.filter(|(_, small)| !(has(LowercaseUnread) && **small));
             let dates = dates.map(|(date, _)| *date);
-            labels.extend(dates.filter(|&date| !has(EarlyDatesDropped) || date >= self.start));
+            // The lines show this without an RRULE alone. The start is an onset then, so it
+            // doesn't matter whether an equal date is dropped.
+            let dropped = has(EarlyDatesDropped) && self.rule.is_none();
+            labels.extend(dates.filter(|&date| !dropped || date >= self.start));
         }
         if has(YearlyFromNow) {
             let now = instant(RECORDED);
@@ -381,7 +385,7 @@ impl Observance {
             } else {
                 now
             };
-            labels.retain(|&label| label <= end || label == self.start);
+            labels.retain(|&label| label <= end);
         }
         labels.sort_unstable();
         labels.dedup();
@@ -468,6 +472,12 @@ fn wrapped(mut offset: i64) -> i64 {
     while offset < -43_200 {
         offset += 97_200;
     }
+    // The library has the bound +14:00. No line has an offset between it and +18:12, so an
+    // offset there would be a guess.
+    assert!(
+        !(50_401..65_520).contains(&offset),
+        "{offset}: no recorded line shows it"
+    );
     while offset > 50_400 {
         offset -= 97_200;
     }
@@ -478,7 +488,6 @@ fn wrapped(mut offset: i64) -> i64 {
 fn windows(name: &str) -> &str {
     match name {
         "Eastern Standard Time" => "America/New_York",
-        "Tokyo Standard Time" => "Asia/Tokyo",
         "W. Europe Standard Time" => "Europe/Berlin",
         name => name,
     }
@@ -712,17 +721,11 @@ impl Definition {
 
     /// `buildTransitionRules`.
     fn rules(&self, latest: &[&Observance]) -> Vec<Yearly> {
-        let now = instant(RECORDED);
         let gives = |observance: &Observance| {
             let rule = observance.rule.as_ref();
             rule.is_some_and(|(rule, _)| !rule.months.is_empty())
                 && observance.from != observance.to
         };
-        let until = |observance: &Observance| observance.rule.as_ref().and_then(|r| r.0.until);
-        let expired = |observance: &Observance| until(observance).is_some_and(|until| now > until);
-        if latest.iter().filter(|o| gives(o)).all(|o| expired(o)) {
-            return vec![];
-        }
         let gave = latest.iter().filter(|o| gives(o));
         let mut rules: Vec<Yearly> = gave.filter_map(|o| Yearly::new(o)).collect();
         rules.sort_by_key(|rule| rule.month);
@@ -733,14 +736,7 @@ impl Definition {
                 .zip(previous)
                 .all(|(rule, previous)| rule.from == previous.to)
         };
-        let counterpart = rules.len() == 1
-            && self.observances.iter().any(|observance| {
-                observance.rule.is_some()
-                    && !gives(observance)
-                    && !expired(observance)
-                    && observance.to == rules[0].from
-            });
-        if turns || counterpart {
+        if turns {
             rules
         } else {
             vec![]
@@ -799,13 +795,12 @@ impl Yearly {
     }
 }
 
-/// The reading five years later.
+/// The reading five years later, by `ZoneRulesBuilder`. The recorded lines need 48 to 60
+/// months: `Asia-Gaza.ics` of libical has no explanation with 47 or with 61.
 fn five_years_after(label: i64) -> i64 {
-    use chrono::{DateTime, Months};
-    let time = DateTime::from_timestamp(label, 0).expect("a time");
-    time.checked_add_months(Months::new(60))
-        .expect("a time")
-        .timestamp()
+    let time = chrono::DateTime::from_timestamp(label, 0).expect("a time");
+    let later = time.checked_add_months(chrono::Months::new(60));
+    later.expect("a time").timestamp()
 }
 
 /// What ical.js would write for a zone that the others give as `answer`: each range by

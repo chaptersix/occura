@@ -13,6 +13,7 @@ use super::sides::{names, Definitions, Same};
 use super::{kit, sides};
 use proptest::prelude::*;
 use proptest::sample::{select, Index};
+use proptest::test_runner::Config;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Mutex;
@@ -752,7 +753,12 @@ const FOUND: &[(&str, usize)] = &[
 #[test]
 fn generated_definitions() {
     let found: Mutex<BTreeMap<String, usize>> = Mutex::default();
-    let config = kit::config(CASES, SEED);
+    // A saved failure would be replayed on top of the cases and counted. The failure prints
+    // the shrunk file: add it to the written files or to a test here.
+    let config = Config {
+        failure_persistence: None,
+        ..kit::config(CASES, SEED)
+    };
     kit::on_every_core(config, file!(), file, |file| {
         let kind = check(&write(&file), file.name.1);
         *found.lock().unwrap().entry(kind).or_default() += 1;

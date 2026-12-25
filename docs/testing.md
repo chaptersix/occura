@@ -1219,8 +1219,9 @@ PROPTEST_CASES=20000 cargo test --profile sweep --locked --manifest-path design/
 PROPTEST_RNG_SEED=7 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated
 ```
 
-A difference prints the shrunk file and both answers. `mise run fresh-properties` runs the
-generated files from a new seed.
+A difference prints the shrunk file and both answers. It is not saved, because the pinned counts
+are those of the fixed seed alone: keep the printed file as a test. `mise run fresh-properties`
+runs the generated files from a new seed.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1324,8 +1325,9 @@ and the sentence of the profile. Two more lists are pinned:
 ical4j continues the last rules of a zone from the day of the recording, 2026-12-25. If the
 results are recorded again, the date in `vtimezone_libraries.rs` changes with them.
 
-By default the evaluator reads each distinct vendored definition and a part of the other files.
-An ignored test has the rest, and `mise run fresh-properties` runs it.
+By default the evaluator reads 12 generated files, 16 vendored ones with different definitions and
+the written files that `vtimezone_compared.rs` does not have. The model reads all of them. An
+ignored test gives the evaluator the rest, and `mise run fresh-properties` runs it.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_recorded

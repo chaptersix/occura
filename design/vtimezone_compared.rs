@@ -25,6 +25,7 @@ use sides::cases::{self, Expect, Gives, Kind, Part, Source};
 use sides::vtimezone_cases::{Case, Defined, Mode, Rest, ALL};
 use sides::{evaluator, instant, names, on_every_core, Definitions, Place, Row, Same, Zone, FIRST};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 type Answer = sides::Answer<Zone>;
 
@@ -252,6 +253,12 @@ fn model(case: &Case) -> Answer {
     sides::model(&octets(case), case.mode, &case.case.setting)
 }
 
+/// The answers of the model to all cases, computed once for the tests that need them.
+fn answers() -> &'static [Answer] {
+    static ANSWERS: OnceLock<Vec<Answer>> = OnceLock::new();
+    ANSWERS.get_or_init(|| on_every_core(&cases(), |(_, case)| model(case)))
+}
+
 /// Every case with the place of its group, in the order of `ALL`.
 fn cases() -> Vec<(usize, &'static Case)> {
     let groups = ALL.iter().enumerate();
@@ -265,7 +272,8 @@ fn cases() -> Vec<(usize, &'static Case)> {
 #[test]
 fn the_model_gives_every_case() {
     let cases = cases();
-    let done = on_every_core(&cases, |(_, case)| compare(case, &model(case)));
+    let answered: Vec<_> = cases.iter().zip(answers()).collect();
+    let done = on_every_core(&answered, |((_, case), answer)| compare(case, answer));
     let mut differences = Vec::new();
     let mut waited = Vec::new();
     assert_eq!(ALL.len(), COUNTS.len());
@@ -344,16 +352,15 @@ struct Both {
 }
 
 /// The model and the evaluator on one case, without its expected values.
-fn both(case: &Case) -> Both {
+fn both(case: &Case, model: &Answer) -> Both {
     let mut out = Both::default();
     let octets = octets(case);
-    let model = model(case);
     let evaluator = evaluator(&octets, case.mode, &case.case.setting);
     let (model, evaluator) = match (model, evaluator) {
         (Ok(model), Ok(evaluator)) => (model, evaluator),
         (model, evaluator) => {
             out.stream_faults = 1;
-            let (model, evaluator) = (model.err(), evaluator.err());
+            let (model, evaluator) = (model.as_ref().err(), evaluator.as_ref().err());
             if model != evaluator {
                 let text = format!("stream: model {model:?}, evaluator {evaluator:?}");
                 out.differences.push(text);
@@ -409,11 +416,17 @@ fn both(case: &Case) -> Both {
             out.differences.push(text);
         }
     }
-    // Every name in the file, in every row, whether the row asks for it or not.
+    // Every name in the file, in every row, whether the row asks for it or not. The zone
+    // that a row took has been compared above, by its version.
     let definitions = Definitions::read(&octets).expect("the same rows");
     let definitions = definitions.expect("no fault of the stream");
     for row in 0..definitions.rows().len() {
         for name in names(&octets) {
+            let taken = model[row].zone.as_ref();
+            if evaluator[row].waits.is_none() && taken.is_some_and(|zone| zone.name == name) {
+                out.names[0] += 1;
+                continue;
+            }
             match definitions.zone(row, &name) {
                 Ok(Same::Zone(_)) => out.names[0] += 1,
                 Ok(Same::Fault(_)) => out.names[1] += 1,
@@ -430,7 +443,8 @@ fn both(case: &Case) -> Both {
 #[test]
 fn both_sides_agree_on_every_case() {
     let cases = cases();
-    let done = on_every_core(&cases, |(_, case)| both(case));
+    let answered: Vec<_> = cases.iter().zip(answers()).collect();
+    let done = on_every_core(&answered, |((_, case), answer)| both(case, answer));
     let mut sum = Both::default();
     let mut waiting = Vec::new();
     for ((_, case), found) in cases.iter().zip(done) {

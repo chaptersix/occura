@@ -95,8 +95,8 @@ struct File {
 /// The lines of a set, and whether the evaluator is asked for the zones of the file by
 /// default. A zone without an end takes it about 0.3 seconds. The files of `written/zones/`
 /// are those that `vtimezone_compared.rs` gives both sides, name by name. Of the 12
-/// generated files of a kind it reads two, and of vendored files with the same
-/// definitions the first. `every_recorded_file` has the others.
+/// generated files of a kind it reads one. Of the vendored files it reads each fourth that
+/// has definitions which no earlier one has. `every_recorded_file` has the others.
 fn asked(set: &str) -> Vec<(Value, bool)> {
     let mut read = BTreeSet::new();
     let ask = |line: Value| {
@@ -104,8 +104,10 @@ fn asked(set: &str) -> Vec<(Value, bool)> {
             .as_str()
             .and_then(|case| case.rsplit('-').next());
         let ask = match number {
-            Some(number) => number.parse::<usize>().expect("a number") % 6 == 0,
-            None if set == "vendored" => read.insert(definitions(&octets(&line))),
+            Some(number) => number.parse::<usize>().expect("a number") % 12 == 0,
+            None if set == "vendored" => {
+                read.insert(definitions(&octets(&line))) && read.len() % 4 == 1
+            }
             None => !id(&line).starts_with("zones/"),
         };
         (line, ask)
@@ -371,7 +373,7 @@ fn vendored_zones() {
 fn every_recorded_file() {
     let mut all: Vec<_> = SETS.iter().flat_map(|set| asked(set)).collect();
     all.retain(|(_, ask)| !ask);
-    assert_eq!(all.len(), 323);
+    assert_eq!(all.len(), 381);
     on_every_core(&all, |(line, _)| file(line, true));
 }
 
@@ -424,8 +426,11 @@ fn recorded(library: Library, id: &str, name: &str) -> (&'static File, usize, Of
     (file, object, theirs)
 }
 
-/// Each habit changes the offset at the instant of its example from that of the profile to
-/// that of the library.
+/// Each habit is needed for the offset of the library at the instant of its example: without
+/// it the prediction there is another one. The offset differs from that of the profile, but
+/// for `FirstOfATie`. That one hides another habit: DTSTART counts as an onset, of the same
+/// instant as the onset of another observance, and libical takes the first of the two. So
+/// its offset there is that of the profile.
 #[test]
 fn an_example_of_each_habit() {
     let text = std::fs::read_to_string(format!("{ROOT}/../docs/icalendar.md")).unwrap();
