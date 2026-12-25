@@ -1084,7 +1084,8 @@ impl Source {
         match self {
             Source::Plan(plan) => {
                 let (starts, labels) = plan.walk(s + 1);
-                // "For `matches` at t the cutoff is t if t is a start."
+                // "For `matches` at t on a plan the cutoff is t if t is a start of
+                // that plan."
                 let stop = if starts.contains(&s) { s } else { s + 1 };
                 match plan.rejects(&labels, s..s + 1, stop) {
                     Some(fault) => Err(Some(fault)),

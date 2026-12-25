@@ -307,8 +307,8 @@ fn strict(text: &str, zone: &Zone) -> Source {
 }
 
 /// "The instants from where step 1 begins up to but not including the last
-/// start that step 2 tests, the lookahead counted", and for `matches` "the
-/// cutoff is t if t is a start". New York is at -05:00 until 07:00Z on March 10
+/// start that step 2 tests, the lookahead counted", and for `matches`
+/// "the cutoff is t if t is a start of that plan". New York is at -05:00 until 07:00Z on March 10
 /// and then at -04:00. The missing 02:15 is 06:15Z at the later offset and 07:15Z
 /// at the earlier one, and 01:15 is a start at 06:15Z.
 #[test]
@@ -362,6 +362,12 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
         (Side::Exclude, strict(text, &zone)),
     ]);
     assert_eq!(set.query(window, None, 9), page(&[], None));
+    // "A set asks each member": without its own start there the excluded one
+    // fails, although the other member starts at 06:15Z.
+    let one = Plan::from_starts([six], &Zone::utc(), PRE_TRANSITION).into();
+    let excluded = strict(&without, &zone);
+    let set = Source::Set(vec![(Side::Include, one), (Side::Exclude, excluded)]);
+    assert_eq!(set.query(window, None, 9), missing);
 }
 
 /// "The page fails with the DST error if the rule below gives one before that
