@@ -152,8 +152,12 @@ The engine has [event ends](rfc5545.md#event-ends-and-durations) for single
 occurrences. It does not have
 [the overlap query](engine.md#occurrences-that-overlap-a-window) or the ends of a
 set yet. The independent model of all three came first.
-[duration_reference.rs](../design/duration_reference.rs) was written from those
-two sections alone. It reads a fragment, computes each end and answers a window
+[duration_reference.rs](../design/duration_reference.rs) was written from the
+documents alone: those two sections, and for DATE clock selectors, the empty
+schedule and rejected labels [Supported input](engine.md#supported-input),
+[When a DST error affects a query](engine.md#when-a-dst-error-affects-a-query), the
+[fragment parser](rfc5545.md#what-does-the-fragment-parser-accept) and the
+[RECUR reader audit](rfc5545.md#recur-reader-audit). It reads a fragment, computes each end and answers a window
 query in two ways: by a filter over every occurrence since DTSTART, and by the
 search that the profile describes. Offsets come from
 [the TZif decoder](#zone-data).
@@ -185,9 +189,9 @@ what is not compared.
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
 It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
 
-* Every hand-derived case. 152 of 246 are compared whole, with every start and its
-  end, one end, or the fault. For 28 pages the ends of the items are compared, but
-  not which items the page has. The other 66 are counted with the reason: 43 need
+* Every hand-derived case. 161 of 255 are compared whole, with every start and its
+  end, one end, or the fault. For 29 pages the ends of the items are compared, but
+  not which items the page has. The other 65 are counted with the reason: 42 need
   the overlap query, 22 the ends of a set, and one has a start in year 1, where an
   interval has none.
 * All 61 rows of the reading table, and the four fragments kept for the other
@@ -206,29 +210,21 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-Two differences are known. Each has a test of its smallest case, and a function that
-says from the model's answers alone which cases belong to it. There the evaluator
-must give exactly the known answer. So the test fails if the difference grows,
-changes or disappears.
+No difference is known. The comparison found three, all settled by the documents
+against the model of ends, and each has a regression:
 
-| Class | Model of ends | Evaluator | Smallest case |
-|---|---|---|---|
-| Gap policy Error, at a start that is also the first projection of a missing label ([issue 124](https://github.com/chaptersix/occura/issues/124)) | `MissingTime` | the end | `smallest_known_difference` |
-| BYHOUR on a DATE start, which [the engine ignores](engine.md#supported-input) | `Unsynchronized` | reads it | `smallest_date_with_a_clock_selector` |
+* A start that is also the first projection of a rejected label
+  ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
+  `a_label_that_projects_first_to_a_start`. `the_same_label_in_queries_for_starts`
+  pins what the queries that `end_of` rests on do there.
+* BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
+* The empty string is the empty schedule: `the_empty_string_has_no_ends`.
 
-`the_class_in_queries_for_starts` pins what `next`, `next_at_or_after`, `matches`,
-`between`, `resume` and `CronPlan::previous` do in the first class. When one side
-changes, the first class is gone: delete `known_difference` with its use in
-`check_end`, turn its smallest case into a plain regression with the settled
-answer, and update the counts. For the second, do the same with
-`clock_on_a_date`.
-
-A failure prints the shrunk input, and both answers or what both should have been.
-It also saves a seed in `design/duration_evaluator.proptest-regressions`, which the
-next run replays first. All generated tests replay every saved seed, so the counts
-are off until the file is deleted. Keep the counterexample as a named test instead
-of the seed. To repeat a run with another seed or more cases, which skips the
-counts:
+A failure prints the shrunk input and both answers. It also saves a seed in
+`design/duration_evaluator.proptest-regressions`, which the next run replays
+first. All generated tests replay every saved seed, so the counts are off until
+the file is deleted. Keep the counterexample as a named test instead of the seed.
+To repeat a run with another seed or more cases, which skips the counts:
 
 ```sh
 PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
@@ -860,14 +856,27 @@ exists yet. The tests are of these kinds:
   to six characters of a small alphabet, nesting by recursion for every sequence of
   up to six lines of a small set, folds at every octet of a file, and plans that
   `duration_reference.rs` reads from their text.
+* A comparison with [the model of a series](../design/series_reference.rs), by another
+  author, around the March change in New York: up to two overrides in each time basis,
+  with and without a master, under four policies. That model has no periods and no UTC
+  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
 * A file with one octet replaced, at every place. Only the absence of a panic and
   the order of the rows are checked.
 
-The model answers `Open` where the document can be read in two ways, and `Elsewhere`
-where a fault of RRULE has no class in the sections above. A comparison must count
-these cases and compare nothing in them. The test `open_points` lists the first kind.
-It does not cover the definitions in a VTIMEZONE, which the document skips, the
-queries of a series, or the work of the reader.
+Where the document gives only the class of an error, the model has no reason for it,
+and a comparison compares the class alone. The model does not cover the definitions in
+a VTIMEZONE, which the document skips, the queries of a series, or the work of the
+reader.
+
+`Series::items(through)` lists every override, and the master from DTSTART to that
+second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
+cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
+at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
+its first projection is at `through` or before. A query has a lower bound too, and an
+uncounted rule does not fail it for a label whose last projection is before that bound.
+This list has none, so a comparison of such faults needs a window that begins at DTSTART
+or earlier. The cutoff of each source of a series and of each member of a set is not
+modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
