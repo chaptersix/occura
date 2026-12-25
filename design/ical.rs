@@ -293,23 +293,20 @@ fn example(input: &str, outcome: &str, want: Want) {
         rest => panic!("{rest}"),
     }
     let found = rows_in(&stream, context);
-    let one = |answer: Built| {
-        let found = found.as_ref().unwrap_or_else(|e| panic!("{input}: {e}"));
-        let found: Vec<&Built> = found.iter().map(|row| &row.1).collect();
-        assert_eq!(found, [&answer], "{input}");
-    };
-    match want {
+    // The line of a single row is not stated.
+    let line = found.iter().flatten().next().map_or(0, |row| row.0);
+    let one = |answer: Built| Ok(vec![(line, answer)]);
+    let want = match want {
         Items(want) => one(items(want)),
         Rows(want) => {
             let answer = |a: &Answer| (a.0, a.1.map_or_else(fault, items));
-            let want: Vec<_> = want.iter().map(answer).collect();
-            assert_eq!(found, Ok(want), "{input}");
+            Ok(want.iter().map(answer).collect())
         }
         Stated => match outcome {
             "The June series" => one(items(JUNE)),
             "The moved series" => one(items(MOVED)),
             "One row without occurrences" => one(items(&[])),
-            "No rows" => assert_eq!(found, Ok(vec![]), "{input}"),
+            "No rows" => Ok(vec![]),
             outcome if outcome.starts_with("The moved series, since") => one(items(MOVED)),
             outcome => {
                 let (place, rest) = outcome.split_once(" `").expect("Row or Stream");
@@ -319,12 +316,13 @@ fn example(input: &str, outcome: &str, want: Want) {
                 let error = format!("{error} at {line}");
                 match place {
                     "Row" => one(Err(error)),
-                    "Stream" => assert_eq!(found, Err(error), "{input}"),
+                    "Stream" => Err(error),
                     _ => panic!("{outcome}"),
                 }
             }
         },
-    }
+    };
+    assert_eq!(found, want, "{input}");
 }
 
 // ---------------------------------------------------------------- the examples
@@ -429,7 +427,7 @@ examples! {
         );
         choice_20_no_version(
             r#"A: 2 −"#,
-            r#"Stream `Invalid(IcalVersion)`, line 1"#,
+            r#"The June series"#,
             Stated
         );
         choice_21_version_that_is_a_range(
@@ -840,6 +838,16 @@ examples! {
         );
         version_after_the_components(
             r#"A: 2 − and 10 + `VERSION:2.0`"#,
+            r#"The June series"#,
+            Stated
+        );
+        no_version_and_another_scale(
+            r#"A: 2 − and 3 + `CALSCALE:JULIAN`"#,
+            r#"Stream `Unsupported(IcalScale)`, line 3"#,
+            Stated
+        );
+        no_version_in_the_second_object(
+            r#"A: 11 + `BEGIN:VCALENDAR`, `END:VCALENDAR`"#,
             r#"The June series"#,
             Stated
         );
@@ -1381,11 +1389,11 @@ fn the_examples_are_those_of_the_profile() {
     stated.retain(|example| !example.0.starts_with('C'));
     listed.sort();
     stated.sort();
-    assert_eq!(listed.len(), 198);
+    assert_eq!(listed.len(), 200);
     for (listed, stated) in listed.iter().zip(&stated) {
         assert_eq!(listed, stated);
     }
-    assert_eq!(stated.len(), 198);
+    assert_eq!(stated.len(), 200);
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -2037,8 +2045,8 @@ fn both_ways_to_nest_agree() {
 #[test]
 fn faults_of_the_stream_come_in_the_order_of_their_places() {
     for (input, want) in [
-        // No VERSION is found at the END line of its object, not at the end.
-        ("A: 2 − and 11 + `X-A:1`", "Invalid(IcalVersion) at 1"),
+        // An object without a VERSION has no fault. The line after it is outside.
+        ("A: 2 − and 11 + `X-A:1`", "Invalid(IcalStructure) at 11"),
         ("A: 2 − and 9 + `END:VALARM`", "Invalid(IcalStructure) at 9"),
         ("A: 2 − and 10 + `X_A:1`", "Invalid(ContentLine) at 10"),
         ("A: 2 − and 11 −", "Invalid(IcalStructure) at 1"),
@@ -2061,6 +2069,21 @@ fn faults_of_the_stream_come_in_the_order_of_their_places() {
     ] {
         assert_eq!(rows(&change(input)), Err(want.into()), "{input}");
     }
+}
+
+#[test]
+fn an_object_without_a_version_is_read() {
+    // Neither VERSION nor PRODID. The event begins on line 2.
+    let found = rows(&change("A: 2 − and 3 −"));
+    assert_eq!(found, Ok(vec![(2, items(JUNE))]));
+    // The first object has no VERSION and 10 lines. The VERSION of the second is on
+    // line 12.
+    let input = "A: 2 − and 11 + `BEGIN:VCALENDAR`, `VERSION:1.0`, `END:VCALENDAR`";
+    let found = rows(&change(input));
+    assert_eq!(found, Err("Unsupported(IcalVersion) at 12".into()));
+    // The END of another component, on line 9, inside the VEVENT.
+    let found = rows(&change("A: 2 − and 9 + `END:VTODO`"));
+    assert_eq!(found, Err("Invalid(IcalStructure) at 9".into()));
 }
 
 // ---------------------------------------------------------------- objects

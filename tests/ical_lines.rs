@@ -471,7 +471,6 @@ fn version_and_scale() {
     clean(a().set(2, "VERSION;X-A=1:2.0"));
     let parameter = Invalid(Reason::Parameter);
     refused(a().set(2, "VERSION;X-A:2.0"), parameter, 2);
-    refused(a().cut([2]), Invalid(Reason::IcalVersion), 1);
     clean_at(a().cut([2]).after(10, ["VERSION:2.0"]), 3);
     clean_at(a().cut([3]), 3);
     clean_at(
@@ -484,8 +483,28 @@ fn version_and_scale() {
     // Each object has its own, and a fault in one fails the stream.
     let second = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
     refused(a().after(11, second), version, 13);
+}
+
+#[test]
+fn an_object_without_a_version() {
+    let no_version = a().cut([2]);
+    clean_at(no_version.clone(), 3);
+    // Nor is PRODID needed.
+    clean_at(a().cut([2, 3]), 2);
+    // The second object has no components and so no rows.
     let second = ["BEGIN:VCALENDAR", "END:VCALENDAR"];
-    refused(a().after(11, second), Invalid(Reason::IcalVersion), 12);
+    clean(a().after(11, second));
+    // The rest of the object is checked as always.
+    let scale = no_version.clone().after(3, ["CALSCALE:JULIAN"]);
+    refused(scale, Unsupported(Reason::IcalScale), 3);
+    // The object ends on line 10.
+    refused(no_version.clone().after(11, ["X-A:1"]), STRUCTURE, 11);
+    // END:VTODO on line 9 meets the open VEVENT.
+    refused(no_version.clone().set(10, "END:VTODO"), STRUCTURE, 9);
+    // The first object has 10 lines, so the VERSION is on line 12.
+    let other = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
+    let version = Unsupported(Reason::IcalVersion);
+    refused(no_version.after(11, other), version, 12);
 }
 
 #[test]
