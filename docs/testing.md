@@ -859,56 +859,7 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
-## Calendar files
-
-[ical_reference.rs](../design/ical_reference.rs) is an independent model of
-[the reader of calendar files](icalendar.md). It was written from that document and
-the sections of [docs/rfc5545.md](rfc5545.md) that it names, before the reader. It
-goes from octets to rows, and from a row to its master, overrides and lengths or to
-the error with its class, reason and line. It is simple rather than fast: it finds
-every fault of a stream and takes the first, and it applies the overrides to an
-enumerated master. Zones, the resolution of labels and the grammar of DURATION come
-from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
-`enumeration.rs`.
-
-[ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
-exists yet. The tests are of these kinds:
-
-* Every example of the document, one test for each. Another test compares the inputs
-  and the outcomes with the tables of the document, so a changed table fails.
-* Vectors for the rules without an example and for pairs of faults, derived by hand
-  from the two documents.
-* Second ways to compute: parameters cut character by character for every text of up
-  to six characters of a small alphabet, nesting by recursion for every sequence of
-  up to six lines of a small set, folds at every octet of a file, and plans that
-  `duration_reference.rs` reads from their text.
-* A comparison with [the model of a series](../design/series_reference.rs), by another
-  author, around the March change in New York: up to two overrides in each time basis,
-  with and without a master, under four policies. That model has no periods and no UTC
-  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
-* A file with one octet replaced, at every place. Only the absence of a panic and
-  the order of the rows are checked.
-
-Where the document gives only the class of an error, the model has no reason for it,
-and a comparison compares the class alone. The model does not cover the definitions in
-a VTIMEZONE, which the document skips, the queries of a series, or the work of the
-reader.
-
-`Series::items(through)` lists every override, and the master from DTSTART to that
-second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
-cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
-at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
-its first projection is at `through` or before. A query has a lower bound too, and an
-uncounted rule does not fail it for a label whose last projection is before that bound.
-This list has none, so a comparison of such faults needs a window that begins at DTSTART
-or earlier. The cutoff of each source of a series and of each member of a set is not
-modelled.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test ical
-```
-
-### Vendored files
+## Vendored calendar files
 
 [corpus/vendored](../design/corpus/vendored/) holds calendar files from five public
 test suites, as inputs for the reader, its comparisons and its fuzz targets. They
@@ -936,6 +887,81 @@ into the checkout only after the review. A test fails for a file without a notic
 row or with other octets than the list has, for an `@` or a URL outside
 `example.com`, and for a selected path under `problemics`. It cannot tell a real
 name or event from an invented one.
+
+## Calendar files
+
+[ical_reference.rs](../design/ical_reference.rs) is an independent model of
+[the reader of calendar files](icalendar.md). It was written from that document and
+the sections of [docs/rfc5545.md](rfc5545.md) that it names, before the reader. It
+goes from octets to rows, and from a row to its master, overrides and lengths or to
+the error with its class, reason and line. It is simple rather than fast: it finds
+every fault of a stream and takes the first, and it applies the overrides to an
+enumerated master. Zones, the resolution of labels and the grammar of DURATION come
+from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
+`enumeration.rs`.
+
+[ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
+exists yet. The tests are of these kinds:
+
+* Every example of the document but those of file C, one test for each. Another test
+  compares the inputs and the outcomes with the tables of the document, so a changed
+  table fails.
+* Vectors for the rules without an example and for pairs of faults, derived by hand
+  from the two documents.
+* Second ways to compute: parameters cut character by character for every text of up
+  to six characters of a small alphabet, nesting by recursion for every sequence of
+  up to six lines of a small set, folds at every octet of a file, and plans that
+  `duration_reference.rs` reads from their text.
+* A comparison with [the model of a series](../design/series_reference.rs), by another
+  author, around the March change in New York: up to two overrides in each time basis,
+  with and without a master, under four policies. That model has no periods and no UTC
+  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
+* A file with one octet replaced, at every place. Only the absence of a panic and
+  the order of the rows are checked.
+
+Where the document gives only the class of an error, the model has no reason for it,
+and a comparison compares the class alone. The model does not cover the queries of a
+series or the work of the reader. It checks the lines and the nesting of a VTIMEZONE and
+does not use its definitions.
+
+[vtimezone_reference.rs](../design/vtimezone_reference.rs) models
+[the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone) on top of it, by the same
+rules: the three modes, the reading of the definitions of a name with the place of the
+first fault, their equality as read, the onsets, the table with its version, and the
+limits. It enumerates the labels of a rule itself, period by period, and finds the number
+of periods by the formula of the document. It does not call `enumeration.rs`, so that the
+two can be compared.
+
+[vtimezone.rs](../design/vtimezone.rs) also runs the model alone. Its tests are of these
+kinds:
+
+* Every example of file C, with the sentence of the document that decides it. Another test
+  compares the inputs, the outcomes and the sentences with the document.
+* Vectors for each fault, for the order of the faults and for what makes two definitions
+  equal, derived by hand.
+* Second ways to compute: the labels of random rules by `enumeration.rs`, the number of
+  periods by counting them, and the table by the formula for the offset at an instant.
+* The rules that RFC 5545 gives for New York against the bundled zone, through year 9999.
+* A definition with one octet replaced, at every place. Only the absence of a panic is
+  checked.
+
+`Series::items(through)` lists every override, and the master from DTSTART to that
+second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
+cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
+at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
+its first projection is at `through` or before. A query has a lower bound too, and an
+uncounted rule does not fail it for a label whose last projection is before that bound.
+This list has none, so a comparison of such faults needs a window that begins at DTSTART
+or earlier. The cutoff of each source of a series and of each member of a set is not
+modelled.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test ical
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone
+```
+
+`mise run fresh-properties` also runs the properties of `vtimezone` [from a new
+seed](#fresh-seeds).
 
 ## Recorded iCalendar series
 
