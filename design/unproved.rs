@@ -7,6 +7,7 @@
 
 /// Why a harness has no verdict.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // formats.rs builds a cause only for the entries of the list
 pub enum Cause {
     Memory,
     Time,
@@ -44,18 +45,4 @@ impl Unproved {
     }
 }
 
-const fn entry(
-    harness: &'static str,
-    issue: u32,
-    cause: Cause,
-    defect: Option<&'static str>,
-) -> Unproved {
-    Unproved {
-        harness,
-        issue,
-        cause,
-        defect,
-    }
-}
-
-pub const UNPROVED: &[Unproved] = &[entry("secondly_product", 78, Cause::Time, None)];
+pub const UNPROVED: &[Unproved] = &[];

@@ -8,8 +8,7 @@ permissions:
 jobs:
   kani:
     runs-on: ubuntu-latest
-    # The longest shard took 62 minutes. No shard has two harnesses of
-    # design/unproved.rs, whose one-hour limits would add up.
+    # The longest shard took 62 minutes, when a harness ran into its one-hour limit.
     timeout-minutes: 120
     strategy:
       fail-fast: false
