@@ -555,10 +555,12 @@ keep it.
 
 cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
 harness, so every mutant inside one survives. The `exclude_re` list in the
-settings names the harness functions of `period.rs` and `zone.rs`. Add a new
-harness there. A few mutants still get through: constants outside a function
-and deleted struct fields. A miss inside `cfg(kani)` code, or in code that
-all features compile out, needs no test.
+settings names every function in `period.rs` and `zone.rs` that only Kani
+compiles, and a design test fails if a name is missing or belongs to shipped
+code. The list does not reach a deleted struct field: a harness that has one
+carries `#[cfg_attr(test, mutants::skip)]`. A negated constant outside a
+function of `period.rs` is excluded as well, since only harnesses have one. A
+miss in code that all features compile out needs no test.
 
 A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
 `-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two

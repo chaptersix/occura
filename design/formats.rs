@@ -1794,6 +1794,96 @@ fn no_kani_harness_name_is_part_of_another() {
     );
 }
 
+/// Functions that only Kani compiles, and the others, in one file of `src/`.
+fn compiled_by_kani<'a>(repo: &Repo, text: &'a str) -> [BTreeSet<&'a str>; 2] {
+    let flags = flags(repo);
+    let kani: Vec<&str> = flags
+        .iter()
+        .map(String::as_str)
+        .filter(|flag| *flag != "verus_keep_ghost")
+        .collect();
+    let [mut harness, mut shipped] = [BTreeSet::new(), BTreeSet::new()];
+    // Whether the item at the left margin is one, and whether its code began.
+    let (mut inside, mut begun) = (false, false);
+    for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+        let condition = line
+            .strip_prefix("#[cfg(")
+            .and_then(|rest| rest.strip_suffix(")]"));
+        inside |= condition.is_some_and(|c| requires(c, &kani));
+        if let Some(name) = declared(line).filter(|name| !name.starts_with('$')) {
+            if inside {
+                harness.insert(name);
+            } else {
+                shipped.insert(name);
+            }
+        }
+        let margin = !line.starts_with([' ', '#']) && !line.is_empty();
+        begun |= margin;
+        if margin && begun && line.ends_with(['}', ';']) {
+            (inside, begun) = (false, false);
+        }
+    }
+    [harness, shipped]
+}
+
+/// Differences between the functions that only Kani compiles in the files of
+/// `mise run mutants`, and the names that .cargo/mutants.toml excludes there.
+/// `cargo test` cannot catch a mutant in such a function.
+fn mutated_harnesses(repo: &Repo) -> Vec<String> {
+    let settings = repo.text(".cargo/mutants.toml");
+    let (_, examined) = settings.split_once("examine_globs = [").unwrap();
+    let (examined, _) = examined.split_once(']').unwrap();
+    let mut out = Vec::new();
+    for file in examined.split('"').skip(1).step_by(2) {
+        let name = file.rsplit('/').next().unwrap().replace('.', "\\.");
+        let excluded: BTreeSet<&str> = settings
+            .split_once(&format!("'{name}:.*\\b("))
+            .and_then(|(_, rest)| rest.split_once(")\\b'"))
+            .map(|(names, _)| names.split('|').collect())
+            .unwrap_or_default();
+        let text = repo.text(file);
+        let [harness, shipped] = compiled_by_kani(repo, &text);
+        let missing = harness.difference(&excluded);
+        out.extend(missing.map(|f| format!("{file}: {f} is not excluded")));
+        let other = excluded.difference(&harness);
+        out.extend(other.map(|f| format!("{file}: {f} is excluded, but only Kani code may be")));
+        let both = harness.intersection(&shipped);
+        out.extend(both.map(|f| format!("{file}: {f} is also the name of a shipped function")));
+    }
+    out
+}
+
+#[test]
+fn mutation_testing_skips_exactly_the_kani_functions() {
+    let mut repo = Repo::new();
+    let found = mutated_harnesses(&repo);
+    assert!(found.is_empty(), ".cargo/mutants.toml: {found:#?}");
+    let settings = repo.text(".cargo/mutants.toml");
+    let file = "src/recurrence/period.rs";
+    for (from, to, expected) in [
+        ("|valid_day)", ")", "valid_day is not excluded"),
+        (
+            "|valid_day)",
+            "|valid_day|product)",
+            "product is excluded, but only Kani code may be",
+        ),
+    ] {
+        assert_eq!(settings.matches(from).count(), 1);
+        let edited = Some(settings.replace(from, to));
+        repo.edits.insert(".cargo/mutants.toml".to_string(), edited);
+        assert_eq!(mutated_harnesses(&repo), [format!("{file}: {expected}")]);
+    }
+    repo.edits.clear();
+    let text = repo.text(file) + "\nfn valid_day() {}\n";
+    repo.edits.insert(file.to_string(), Some(text));
+    assert_eq!(
+        mutated_harnesses(&repo),
+        [format!(
+            "{file}: valid_day is also the name of a shipped function"
+        )]
+    );
+}
+
 /// Combinations of query, COUNT, EXDATE and RDATE that no `page_part!` in
 /// query.rs has, and parts whose name does not say their values.
 fn missing_page_parts(repo: &Repo) -> Vec<String> {
