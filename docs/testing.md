@@ -816,12 +816,15 @@ and a comparison compares the class alone. The model does not cover the definiti
 a VTIMEZONE, which the document skips, the queries of a series, or the work of the
 reader.
 
-`Series::items(through)` lists every override, and the master through that second. The
-[queries](engine.md#when-a-dst-error-affects-a-query) end before a cutoff. Without
-ranges a window that ends at b is thus `items(b − 1)`, and `matches` at a start t is
-`items(t − 1)`. A label that a policy rejects fails the call if its first projection is
-at `through` or before. The cutoff of each source of a series and of each member of a
-set is not modelled.
+`Series::items(through)` lists every override, and the master from DTSTART to that
+second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
+cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
+at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
+its first projection is at `through` or before. A query has a lower bound too, and an
+uncounted rule does not fail it for a label whose last projection is before that bound.
+This list has none, so a comparison of such faults needs a window that begins at DTSTART
+or earlier. The cutoff of each source of a series and of each member of a set is not
+modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical

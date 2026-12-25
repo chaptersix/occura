@@ -1478,11 +1478,14 @@ impl Series {
     /// through an instant. An item can start after it, or an earlier key after a
     /// later one, since a range moves both ways.
     ///
-    /// `through` is the last second that is searched. The queries of `docs/engine.md`
-    /// end before a cutoff, so without ranges a window that ends at b is `items(b - 1)`,
-    /// and `matches` at a start t is `items(t - 1)`. A label that a policy rejects fails
-    /// the call if its first projection is at `through` or before. The cutoffs of the
-    /// single sources of a series, or members of a set, are not modelled.
+    /// The search runs from DTSTART to the second `through`, included. The queries of
+    /// `docs/engine.md` end before a cutoff, so without ranges a cutoff c is
+    /// `through` = c - 1: c is b for a window that ends at b, and t for `matches` at a
+    /// start t. A label that a policy rejects fails the call if its first projection is
+    /// at `through` or before. A query has a lower bound too, and an uncounted rule does
+    /// not fail it for a label whose last projection is before that bound. This call has
+    /// none. The cutoffs of the single sources of a series, or of the members of a set,
+    /// are not modelled.
     pub fn items(&self, through: i64) -> Result<Vec<Item>, Fault> {
         if self.cancelled {
             return Ok(vec![]);
