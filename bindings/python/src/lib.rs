@@ -64,12 +64,14 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Versions>()?;
     module.add_class::<schedule::Schedule>()?;
     module.add_class::<schedule::Page>()?;
+    module.add_class::<schedule::Spans>()?;
     module.add_class::<batch::Rows>()?;
     module.add_class::<batch::Batch>()?;
     module.add_class::<batch::Answers>()?;
     module.add_class::<batch::Reduced>()?;
     module.add_class::<batch::Best>()?;
     module.add_class::<batch::Due>()?;
+    module.add_class::<batch::Entries>()?;
     let names = PyDict::new(module.py());
     for status in Status::ALL {
         names.set_item(status.code(), status.name())?;
