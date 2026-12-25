@@ -138,6 +138,10 @@ name = "ical_outside"
 path = "ical_outside.rs"
 
 [[test]]
+name = "series_compared"
+path = "series_compared.rs"
+
+[[test]]
 name = "ical"
 path = "ical.rs"
 
