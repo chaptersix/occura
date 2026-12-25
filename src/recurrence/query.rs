@@ -10,7 +10,7 @@ use super::{
 use super::{rule::Until, Basis};
 #[cfg(feature = "iana")]
 use super::{transition::Reply, zone::Neighborhood};
-use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
+use alloc::{collections::BTreeSet, vec::Vec};
 #[cfg(all(kani, occura_small_set))]
 #[path = "query_set.rs"]
 mod query_set;
@@ -147,15 +147,16 @@ instants!(query_set::BTreeSet<i64>);
 /// ordered prefix, plus one instant to tell whether more follow. Its cap is
 /// at least two. The collector reaches the set only through these methods.
 #[derive(PartialEq)]
-pub(super) enum Retained<S = BTreeSet<i64>> {
+pub(super) enum Retained<'a, S = BTreeSet<i64>> {
     Point(Option<i64>),
     Page(S),
     /// All starts found, in a search for spans, which decides how many of them
-    /// it needs. No cap applies.
-    Spans(Box<Search>),
+    /// it needs. No cap applies. It is borrowed, so that nothing else pays to
+    /// drop it.
+    Spans(&'a mut Search),
 }
 
-impl<S: Instants> Retained<S> {
+impl<S: Instants> Retained<'_, S> {
     /// Nothing found yet, in the form that `cap` calls for.
     fn new(cap: usize) -> Self {
         if cap == 1 {
@@ -400,7 +401,7 @@ impl<S: Instants> Plan<S> {
         let (items, more) = self.collect(lo, hi, l.items + 1, l.work)?.page(l.items);
         Ok(Page { items, more })
     }
-    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained<S>, Error> {
+    fn collect(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained<'_, S>, Error> {
         self.collect_from((0, 0), &mut (), lo..hi, cap, work)
     }
     /// Start at a period index with the COUNT used before it, or (0, 0) to
@@ -414,7 +415,7 @@ impl<S: Instants> Plan<S> {
         Range { start: lo, end: hi }: Range<i64>,
         cap: usize,
         work: usize,
-    ) -> Result<Retained<S>, Error> {
+    ) -> Result<Retained<'_, S>, Error> {
         let mut out = Retained::new(cap);
         if lo >= hi {
             return Ok(out);
@@ -466,16 +467,13 @@ impl<S: Instants> Plan<S> {
     }
     /// The occurrences that overlap the window of a search. The scan settles
     /// them as it goes, and here once it has found every start.
-    pub(super) fn overlaps(&self, search: Search, work: usize) -> Result<Items, Error> {
+    pub(super) fn overlaps(&self, mut search: Search, work: usize) -> Result<Items, Error> {
         let window = search.least..search.stop();
         let mut budget = Budget(work);
-        let mut out = Retained::Spans(Box::new(search));
+        let mut out = Retained::Spans(&mut search);
         self.settle(i64::MIN, &mut budget, &mut out)?;
         self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
         self.settle(window.end, &mut budget, &mut out)?;
-        let Retained::Spans(search) = out else {
-            unreachable!()
-        };
         Ok(search.items)
     }
     /// Take the starts of a search for spans up to its cutoff `known`. Read an
@@ -1204,7 +1202,13 @@ mod contracts {
     }
 
     impl<S: Instants> Plan<S> {
-        fn record(&self, lo: i64, hi: i64, cap: usize, work: usize) -> Result<Retained<S>, Error> {
+        fn record(
+            &self,
+            lo: i64,
+            hi: i64,
+            cap: usize,
+            work: usize,
+        ) -> Result<Retained<'_, S>, Error> {
             let previous = LO.load(Relaxed);
             assert!(previous == -1);
             LO.store(lo, Relaxed);
@@ -1433,12 +1437,14 @@ fn same(a: &Schedule, b: &Schedule) -> bool {
         source: _,
         basis,
         start,
+        end,
         rule,
         additions,
         exceptions,
     } = a;
     *basis == b.basis
         && *start == b.start
+        && *end == b.end
         && *rule == b.rule
         && *additions == b.additions
         && *exceptions == b.exceptions
@@ -1971,7 +1977,7 @@ mod page_conversion {
             hi: i64,
             cap: usize,
             _: usize,
-        ) -> Result<Retained<S>, Error> {
+        ) -> Result<Retained<'_, S>, Error> {
             assert!(cap >= 2 && self.extra.len() <= cap);
             if let Some(first) = self.extra.iter().next() {
                 assert!(lo <= *first && *self.extra.last().unwrap() < hi);
@@ -2051,7 +2057,7 @@ mod point_conversion {
             hi: i64,
             cap: usize,
             work: usize,
-        ) -> Result<Retained<S>, Error> {
+        ) -> Result<Retained<'_, S>, Error> {
             let previous = LOWER.swap(lo, Relaxed);
             assert!(previous == -1 && cap == 1);
             UPPER.store(hi, Relaxed);
