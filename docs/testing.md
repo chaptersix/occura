@@ -185,9 +185,9 @@ what is not compared.
 [duration_evaluator.rs](../design/duration_evaluator.rs) runs in the same target.
 It asks `Schedule::parse`, `compile_in`, `lasting` and `end_of`:
 
-* Every hand-derived case. 152 of 246 are compared whole, with every start and its
-  end, one end, or the fault. For 28 pages the ends of the items are compared, but
-  not which items the page has. The other 66 are counted with the reason: 43 need
+* Every hand-derived case. 158 of 252 are compared whole, with every start and its
+  end, one end, or the fault. For 29 pages the ends of the items are compared, but
+  not which items the page has. The other 65 are counted with the reason: 42 need
   the overlap query, 22 the ends of a set, and one has a start in year 1, where an
   interval has none.
 * All 61 rows of the reading table, and the four fragments kept for the other
@@ -206,29 +206,21 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-Two differences are known. Each has a test of its smallest case, and a function that
-says from the model's answers alone which cases belong to it. There the evaluator
-must give exactly the known answer. So the test fails if the difference grows,
-changes or disappears.
+No difference is known. The comparison found three, all settled by the documents
+against the model of ends, and each has a regression:
 
-| Class | Model of ends | Evaluator | Smallest case |
-|---|---|---|---|
-| Gap policy Error, at a start that is also the first projection of a missing label ([issue 124](https://github.com/chaptersix/occura/issues/124)) | `MissingTime` | the end | `smallest_known_difference` |
-| BYHOUR on a DATE start, which [the engine ignores](engine.md#supported-input) | `Unsynchronized` | reads it | `smallest_date_with_a_clock_selector` |
+* A start that is also the first projection of a rejected label
+  ([issue 124](https://github.com/chaptersix/occura/issues/124)) has an end:
+  `a_label_that_projects_first_to_a_start`. `the_same_label_in_queries_for_starts`
+  pins what the queries that `end_of` rests on do there.
+* BYHOUR on a DATE start is ignored: `a_clock_selector_on_a_date_is_ignored`.
+* The empty string is the empty schedule: `the_empty_string_has_no_ends`.
 
-`the_class_in_queries_for_starts` pins what `next`, `next_at_or_after`, `matches`,
-`between`, `resume` and `CronPlan::previous` do in the first class. When one side
-changes, the first class is gone: delete `known_difference` with its use in
-`check_end`, turn its smallest case into a plain regression with the settled
-answer, and update the counts. For the second, do the same with
-`clock_on_a_date`.
-
-A failure prints the shrunk input, and both answers or what both should have been.
-It also saves a seed in `design/duration_evaluator.proptest-regressions`, which the
-next run replays first. All generated tests replay every saved seed, so the counts
-are off until the file is deleted. Keep the counterexample as a named test instead
-of the seed. To repeat a run with another seed or more cases, which skips the
-counts:
+A failure prints the shrunk input and both answers. It also saves a seed in
+`design/duration_evaluator.proptest-regressions`, which the next run replays
+first. All generated tests replay every saved seed, so the counts are off until
+the file is deleted. Keep the counterexample as a named test instead of the seed.
+To repeat a run with another seed or more cases, which skips the counts:
 
 ```sh
 PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test durations duration_evaluator
