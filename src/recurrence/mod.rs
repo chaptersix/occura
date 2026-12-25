@@ -22,7 +22,7 @@ mod rule_api;
 pub use rule_api::{ByDay, Frequency, RRuleBuilder, Until};
 mod schedule_api;
 pub use calendar::Instant;
-pub use schedule_api::{ScheduleBuilder, Weekday};
+pub use schedule_api::{Period, PeriodEnd, ScheduleBuilder, Weekday};
 mod reason;
 pub use reason::Reason;
 pub use rule::RRule;
@@ -78,12 +78,27 @@ pub struct Schedule {
     basis: Basis,
     start: Option<i64>,
     rule: Option<RRule>,
+    /// Every RDATE value in the order written, a period by its start. A value
+    /// in UTC on a zoned start is [`query::utc`] of its instant.
     additions: Vec<i64>,
+    /// Every EXDATE value, like `additions`.
     exceptions: Vec<i64>,
+    /// The ends of the periods in `additions`. In a box, as `end` is.
+    periods: Option<Box<length::Periods>>,
     /// DTEND or DURATION. The copy in a [`Plan`] holds the length of the
     /// plan: a DTEND after it is resolved, or the length that was attached.
     /// In a box, because few schedules have one and it needs three words.
     end: Option<Box<length::End>>,
+}
+/// Read one date of a line, as its parameters and its form say.
+fn date(item: &str, is_date: bool, tz: Option<&str>) -> Result<(Basis, i64), Error> {
+    Ok(match (is_date, tz, item.ends_with(['Z', 'z'])) {
+        (true, None, false) => (Basis::Date, calendar::parse_date(item)?),
+        (false, Some(id), false) => (Basis::Zoned(id.into()), calendar::parse_local(item)?),
+        (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
+        (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
+        _ => return Err(Error::Invalid(Reason::DateParameters)),
+    })
 }
 /// Remove each line break that is followed by a space or tab, and that blank.
 /// A single pass, so removing one fold cannot create another.
@@ -148,7 +163,11 @@ impl Schedule {
     /// text without a DTSTART is an error.
     ///
     /// DTEND and DURATION give every occurrence a length, which
-    /// [`Plan::end_of`] reads. They change no start.
+    /// [`Plan::end_of`] reads. They change no start. An RDATE with
+    /// `VALUE=PERIOD` adds a start with a length of its own.
+    ///
+    /// All dates have the time basis of DTSTART, except that RDATE and EXDATE
+    /// can be in UTC when DTSTART has a TZID. Such a value is an instant.
     ///
     /// For data from a calendar file, the caller must first:
     ///
@@ -157,8 +176,7 @@ impl Schedule {
     /// * remove parameters other than TZID and VALUE
     /// * supply UNTIL in UTC when DTSTART is in UTC or has a TZID, and
     ///   otherwise with the same value type as DTSTART
-    /// * decide what to do with a second RRULE, an EXRULE or a PERIOD-valued
-    ///   RDATE
+    /// * decide what to do with a second RRULE or an EXRULE
     /// * write a DTEND in another time zone than DTSTART in that of DTSTART,
     ///   and drop a DTEND that equals DTSTART
     ///
@@ -178,7 +196,13 @@ impl Schedule {
             source: text.into(),
             ..Self::default()
         };
+        // That of the dates before this one, without an RDATE or EXDATE in
+        // UTC, which agrees with a TZID. `instants` tells whether one came.
         let mut basis = None;
+        let mut instants = false;
+        let mut periods = length::Periods::default();
+        // The first period that is too long is a fault of no line.
+        let mut limit = Ok(());
         let mut rule_text = None;
         let mut end = None;
         let mut duration = None;
@@ -213,6 +237,7 @@ impl Schedule {
             }
             let mut tz = None;
             let mut is_date = None;
+            let mut is_period = false;
             while let Some(rest) = parameters {
                 let field = match split_unquoted(rest, ';') {
                     Some((field, rest)) => {
@@ -235,6 +260,10 @@ impl Schedule {
                         is_date = Some(match id.to_ascii_uppercase().as_str() {
                             "DATE" => true,
                             "DATE-TIME" => false,
+                            "PERIOD" if kind == "RDATE" => {
+                                is_period = true;
+                                false
+                            }
                             _ => return Err(Error::Unsupported(Reason::ValueType)),
                         })
                     }
@@ -254,19 +283,53 @@ impl Schedule {
                 }
             }
             for item in value.split(',') {
-                let (ty, t) = match (is_date.unwrap_or(false), tz, item.ends_with(['Z', 'z'])) {
-                    (true, None, false) => (Basis::Date, calendar::parse_date(item)?),
-                    (false, Some(id), false) => {
-                        (Basis::Zoned(id.into()), calendar::parse_local(item)?)
-                    }
-                    (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
-                    (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
-                    _ => return Err(Error::Invalid(Reason::DateParameters)),
+                let is_date = is_date.unwrap_or(false);
+                let (first, last) = match is_period.then(|| item.split_once('/')) {
+                    Some(Some((first, last))) => (first, Some(last)),
+                    Some(None) => return Err(Error::Invalid(Reason::ValueType)),
+                    None => (item, None),
                 };
-                if basis.as_ref().is_some_and(|old| *old != ty) {
+                let (ty, mut t) = date(first, is_date, tz)?;
+                let mut same = true;
+                let last = match last {
+                    // Only a duration begins with one of these.
+                    Some(last)
+                        if matches!(last.bytes().next(), Some(b'P' | b'p' | b'+' | b'-')) =>
+                    {
+                        let span = length::parse(last)?.0.span();
+                        Some(length::End::After(span.unwrap_or_else(|e| {
+                            limit = Err(e);
+                            length::Span::default()
+                        })))
+                    }
+                    Some(last) => {
+                        let (other, last) = date(last, is_date, tz)?;
+                        same = other == ty;
+                        Some(length::End::At(last))
+                    }
+                    None => None,
+                };
+                let instant = ty == Basis::Utc && matches!(kind.as_str(), "RDATE" | "EXDATE");
+                let agrees = match &basis {
+                    Some(Basis::Zoned(_)) if instant => true,
+                    Some(old) => *old == ty,
+                    None => true,
+                };
+                if !(same && agrees) || instants && matches!(ty, Basis::Floating | Basis::Date) {
                     return Err(Error::Unsupported(Reason::MixedTimeBases));
                 }
-                basis = Some(ty);
+                if instant {
+                    instants = true;
+                    if matches!(last, Some(length::End::At(last)) if last <= t) {
+                        return Err(Error::Invalid(Reason::EndNotLater));
+                    }
+                    t = query::utc(t);
+                } else {
+                    basis = Some(ty);
+                }
+                if let Some(last) = last {
+                    periods.written.push((s.additions.len(), last));
+                }
                 match kind.as_str() {
                     "DTSTART" => {
                         if s.start.replace(t).is_some() {
@@ -284,12 +347,19 @@ impl Schedule {
             }
         }
         s.basis = basis.unwrap_or_default();
+        if s.basis == Basis::Utc {
+            // They are like the other dates here.
+            let dates = s.additions.iter_mut().chain(&mut s.exceptions);
+            dates.for_each(|t| *t = query::utc(*t));
+        }
         // The DATE reader rule applies even if RRULE precedes DTSTART.
         if let Some(value) = rule_text {
             s.rule = Some(RRule::parse_for(value, s.basis == Basis::Date)?);
         }
         let start = s.start.ok_or(Error::Invalid(Reason::MissingStart))?;
         s.end = length::End::new(&s.basis, start, end, duration)?.map(Box::new);
+        limit?;
+        s.periods = (!periods.written.is_empty()).then(|| Box::new(periods));
         s.validate()?;
         Ok(s)
     }

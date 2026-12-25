@@ -726,8 +726,12 @@ fn fragment_reasons_name_the_problem() {
         ),
         ("RRULE:FREQ=DAILY;BYDAY=TU", Error::Unsynchronized),
         (
-            "RDATE;VALUE=PERIOD:20240105T090000Z/PT1H",
+            "EXDATE;VALUE=PERIOD:20240105T090000Z/PT1H",
             Error::Unsupported(Reason::ValueType),
+        ),
+        (
+            "RDATE;VALUE=PERIOD:20240105T090000Z",
+            Error::Invalid(Reason::ValueType),
         ),
         (
             "RRULE:FREQ=DAILY\nRRULE:FREQ=DAILY",
