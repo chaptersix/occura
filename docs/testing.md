@@ -1153,13 +1153,10 @@ through the model in the mode that the case names, and compares all that it stat
   on both sides of each change. For a zone with more changes than the case lists, the
   listed ones and the offsets that the case gives for later instants.
 
-All 205 cases are compared whole, and all but six agree. They have 2 faults of a stream, and 325
+All 205 cases are compared whole and agree. They have 2 faults of a stream, and 325
 rows with 184 faults and 263 items. They state 122 zones with 210 changes, 117 of them with every
-change and the version. The six are refused only by the limit on [the days of the
-periods](icalendar.md#periods-of-a-definition), which the model does not have yet. They are listed
-by name and wait for #194. The test fails if one of them agrees, so that the entry is removed.
-The counts are pinned for each group of the table. Ten files are
-built from their description, and the number of their octets is checked. If another case differs,
+change and the version. The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If a case differs,
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
 count. Two more tests change the mode or one stated value of a case and require a difference.
 

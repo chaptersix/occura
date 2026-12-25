@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// "Limits of a definition".
 pub const MOST_OBSERVANCES: usize = 1_024;
 pub const MOST_PERIODS: i128 = 1_000_000;
+pub const MOST_PERIOD_DAYS: i128 = 16_000_000;
 pub const MOST_ONSETS: usize = 65_536;
 /// "172,800 seconds, 48 hours".
 pub const LEAST_SPACING: i64 = 172_800;
@@ -656,6 +657,17 @@ impl Observance {
         i128::from(self.periods()) * i128::from(self.rule.as_ref().map_or(0, Pattern::weight))
     }
 
+    /// *searched(o)*, its part of the days of the periods of a definition.
+    pub fn searched(&self) -> i128 {
+        let days = self.rule.as_ref().map_or(0, |rule| match rule.freq {
+            Yearly => 366,
+            Monthly => 31,
+            Weekly => 7,
+            _ => 1,
+        });
+        i128::from(self.periods()) * days
+    }
+
     /// *onsets(o)*, or more than `MOST_ONSETS` of them if there are more.
     pub fn onsets(&self) -> BTreeSet<i64> {
         let labels = match &self.rule {
@@ -688,6 +700,9 @@ pub struct Defined {
 /// "The faults of the zone", in their order, and the zone.
 fn define(name: &str, observances: &[Observance]) -> Result<Defined, Fault> {
     if observances.iter().map(Observance::weighted).sum::<i128>() > MOST_PERIODS {
+        return Err(Fault::InputLimit);
+    }
+    if observances.iter().map(Observance::searched).sum::<i128>() > MOST_PERIOD_DAYS {
         return Err(Fault::InputLimit);
     }
     let onsets: Vec<BTreeSet<i64>> = observances.iter().map(Observance::onsets).collect();
