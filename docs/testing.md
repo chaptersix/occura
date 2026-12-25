@@ -1006,16 +1006,12 @@ the calendars and the exclusions in both orders. They ask the model alone.
 [temporal_faults.rs](../design/temporal_faults.rs) compares the evaluator with those
 answers, for 20,000 generated specs in six zones that change their offset. Calendars,
 exclusions, bounds and questions lie on quarters of an hour near a change, so that a
-rejected label often meets a start. `matches`, `next` and the overlap query agree everywhere. `between` and `resume`
-agree except where the evaluator fails and the model does not, because the evaluator
-[can read a calendar beyond its lookahead](temporal.md#queries-and-work). Each such page
-has to fail in the model too when it is longer or ends a second later. That is 110 of
-80,000 pages, in two counted situations:
-
-| Situation | Pages |
-|---|---|
-| A rejected label after the lookahead | 83 |
-| A rejected label that projects first to a start in the last second of the window or of the bounds | 27 |
+rejected label often meets a start. `matches`, `next` and the overlap query agree
+everywhere. `between` and `resume` agree except in 88 of 80,000 pages with a rejected
+label after the lookahead. There the evaluator fails and the model gives the page, because
+the evaluator [can read a calendar beyond its lookahead](temporal.md#queries-and-work).
+Each such page has to fail in the model too when it is longer:
+`a_page_with_a_label_after_the_lookahead` is the smallest.
 
 A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
 projects first to a start in the last second of the window, or of the bounds of the spec,

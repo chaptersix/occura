@@ -131,13 +131,7 @@ fn check(c: &Faulty, tally: &Tally) {
         length => plan.clone().lasting(Length::exact(length as u64)).unwrap(),
     };
     let range = c.near - 3 * DAY..c.near + 3 * DAY;
-    let queries =
-        |spec: &RefSpec| r::Queries::new(spec, Some(c.zone), Some(c.policy), range.clone());
-    let included = RefSpec {
-        excludes: vec![],
-        ..c.spec.clone()
-    };
-    let (model, candidates) = (queries(&c.spec), queries(&included));
+    let model = r::Queries::new(&c.spec, Some(c.zone), Some(c.policy), range);
     for t in c.instants.iter().map(|t| c.near + t) {
         let got = plan.matches(inst(t), WORK).map_err(fault);
         assert_eq!(
@@ -171,29 +165,13 @@ fn check(c: &Faulty, tally: &Tally) {
             (starts.collect(), page.more.map(|t| t.unix_seconds()))
         });
         let want = model.between(w.clone(), after, items);
-        let until = |end| {
-            let end = Some(end);
-            queries(&RefSpec {
-                end,
-                ..c.spec.clone()
-            })
-        };
         // "`next`, `between` and `resume` can read a calendar beyond the start that they
         // return or their lookahead, and fail for a label there." The evaluator gives the
         // fault of that label, and the model the page.
         let beyond = |model: &r::Queries, to| model.between(w.start..to, after, 65_536).err();
         let only_occura = want.is_ok() && got.is_err();
-        // The last second that is in the window and in the bounds of the spec.
-        let last = c.spec.end.map_or(w.end - 1, |end| end.min(w.end - 1));
         if only_occura && got.clone().err() == beyond(&model, w.end) {
             count("between, beyond the lookahead,", true);
-        } else if only_occura
-            && candidates.matches(last) == Ok(true)
-            && got.clone().err() == beyond(&until(last + 1), last + 2)
-        {
-            // The label projects first to a start, perhaps an excluded one, in the last
-            // second. A search after it would fail, and the rules of a set ask for none.
-            count("between, at a start in the last second,", true);
         } else {
             let what = format!("{items} starts of {w:?} after {after:?}");
             assert_eq!(got, want, "{what}: occura, then the model");
@@ -231,9 +209,8 @@ fn rejected_labels_agree() {
     }
     let pinned = [
         ("between answers", 62_955),
-        ("between fails", 16_935),
-        ("between, at a start in the last second, fails", 27),
-        ("between, beyond the lookahead, fails", 83),
+        ("between fails", 16_957),
+        ("between, beyond the lookahead, fails", 88),
         ("matches answers", 146_293),
         ("matches fails", 13_707),
         ("next answers", 130_003),
