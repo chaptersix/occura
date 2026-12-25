@@ -331,6 +331,16 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
     assert_eq!(plan.end_of(six), Ok(Some(six + half)));
     // Inside the span and no start.
     assert_eq!(plan.end_of(six + 1), Err(missing.clone()));
+    // 03:15 EDT is a start at 07:15Z. The label is first projected before it, and
+    // its closed span reaches it.
+    assert_eq!(plan.end_of(six + 3_600), Err(missing.clone()));
+    // The span is over at 08:15Z, but "the count is undefined after a rejected
+    // label".
+    let later = six + 2 * 3_600;
+    assert_eq!(plan.end_of(later), Ok(Some(later + half)));
+    let counted = strict(&format!("{text};COUNT=100"), &zone);
+    assert_eq!(counted.end_of(later), Err(missing.clone()));
+    assert_eq!(counted.end_of(six), Ok(Some(six + half)));
     // An excluded start is none, so the window of `matches` is one second long.
     let without = format!("{text}\nEXDATE;TZID=America/New_York:20240310T011500");
     assert_eq!(strict(&without, &zone).end_of(six), Err(missing.clone()));
