@@ -546,6 +546,19 @@ impl Labels<'_> {
         None
     }
 
+    /// The least projection of a label in the gap of a change that the
+    /// neighborhood does not know. It knows every offset up to a day past
+    /// `covered`.
+    #[cfg(feature = "iana")]
+    fn first_gap_after(&self, covered: i64) -> i64 {
+        self.zone
+            .map_or(i64::MAX, |z| z.first_gap_after(covered + DAY))
+    }
+    #[cfg(not(feature = "iana"))]
+    fn first_gap_after(&self, _: i64) -> i64 {
+        i64::MAX
+    }
+
     /// The instants of a label, or none if its projections miss `needed`.
     fn resolve(
         &self,
@@ -655,12 +668,21 @@ impl Labels<'_> {
         // `lo`, or at or above the bound, so it can neither answer nor fail.
         let (local_min, local_max, covered) = local_bounds(&near, (min, max));
         let mut from = lo.saturating_add(local_min).max(0);
+        // The least projection of a label in the gap of a later change. That
+        // is after `covered - DAY`, since a gap is less than two days wide, so
+        // most searches end without asking for it.
+        let mut later_gap = None;
         // Whether `from` is a label that a search has found and paid for.
         let mut paid = false;
         loop {
             let upper = out.upper(hi);
             let near_limit = upper.saturating_add(local_max);
-            let limit = if near_limit < covered {
+            // Labels in that gap follow every label below `covered`, but the
+            // new offset can take them to instants before `upper`.
+            let limit = if near_limit < covered
+                && (upper <= covered - DAY
+                    || upper <= *later_gap.get_or_insert_with(|| self.first_gap_after(covered)))
+            {
                 near_limit
             } else {
                 upper.saturating_add(max)

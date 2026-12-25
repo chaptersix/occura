@@ -3382,6 +3382,296 @@ mod props {
         r::RefZone::load(name, lo, hi)
     }
 
+    // ------------------------------------------------ changes of a day
+
+    /// `(zone, instant, offset before, offset after)`
+    type Wide = (&'static str, i64, i64, i64);
+
+    /// Every bundled change of 23 hours or more, each once.
+    fn wide_changes() -> Vec<Wide> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for name in jiff_tzdb::available() {
+            let years = secs((1800, 1, 1, 0, 0, 0))..secs((2100, 1, 1, 0, 0, 0));
+            for change in kit::changes(name, years.start, years.end) {
+                let (at, before, after) = change;
+                if (after - before).abs() >= 23 * 3600 && seen.insert(change) {
+                    out.push((name, at, before, after));
+                }
+            }
+        }
+        assert!(out.len() > 10, "{out:?}");
+        out
+    }
+
+    /// A bundled change, or one that only a caller's table can hold: any two
+    /// offsets on either side of UTC that are a day or more apart.
+    fn wide_change() -> impl Strategy<Value = Wide> {
+        let table = (-86_399i64..=0, 86_400i64..=172_798, any::<bool>());
+        let table = table.prop_map(|(west, width, gap)| {
+            let east = (west + width).min(86_399);
+            let west = west.min(east - 86_400);
+            let (before, after) = if gap { (west, east) } else { (east, west) };
+            ("", secs((2025, 6, 10, 7, 0, 0)), before, after)
+        });
+        prop_oneof![3 => prop::sample::select(wide_changes()), 1 => table]
+    }
+
+    /// Labels at some hours, on every day or on a few days around the change.
+    #[derive(Clone, Debug)]
+    struct Sparse {
+        minute: i64,
+        hours: Vec<i64>,
+        /// Days from the one that holds the change in UTC.
+        days: Option<Vec<i64>>,
+    }
+
+    fn sparse() -> impl Strategy<Value = Sparse> {
+        let hours = prop_oneof![
+            4 => prop::collection::btree_set(0i64..24, 1..4),
+            1 => Just((0..24).collect()),
+        ];
+        let days = prop::option::of(prop::collection::btree_set(-5i64..=5, 1..5));
+        // The first second of a day left out decides the bound of a search.
+        let minute = prop_oneof![Just(0), 0i64..60];
+        (minute, hours, days).prop_map(|(minute, hours, days)| Sparse {
+            minute,
+            hours: hours.into_iter().collect(),
+            days: days.map(|d| d.into_iter().collect()),
+        })
+    }
+
+    impl Sparse {
+        /// The expression, and its labels for three weeks either side.
+        fn read(&self, at: i64) -> (String, Vec<i64>) {
+            let list = |v: Vec<u32>| {
+                let v: Vec<_> = v.iter().map(u32::to_string).collect();
+                v.join(",")
+            };
+            let today = at.div_euclid(86_400);
+            // `secs` counts civil time, so this is the day of the month.
+            let date = |day: i64| {
+                let day = chrono::DateTime::from_timestamp(day * 86_400, 0).unwrap();
+                chrono::Datelike::day(&day)
+            };
+            let dates = self
+                .days
+                .as_ref()
+                .map(|d| d.iter().map(|d| date(today + d)).collect::<Vec<_>>());
+            let mut labels = Vec::new();
+            for day in today - 21..=today + 21 {
+                if dates.as_ref().is_none_or(|d| d.contains(&date(day))) {
+                    let clock = |h: &i64| day * 86_400 + h * 3600 + self.minute * 60;
+                    labels.extend(self.hours.iter().map(clock));
+                }
+            }
+            let hours = list(self.hours.iter().map(|&h| h as u32).collect());
+            let dates = dates.map_or("*".into(), |mut dates| {
+                dates.sort_unstable();
+                list(dates)
+            });
+            (format!("{} {hours} {dates} * *", self.minute), labels)
+        }
+    }
+
+    /// The labels resolved by "Labels that a window needs" in docs/cron.md:
+    /// each instant, and the two projections of each rejected label.
+    struct Resolved {
+        hits: std::collections::BTreeSet<i64>,
+        rejected: Vec<(i64, i64, Error)>,
+    }
+
+    impl Resolved {
+        fn new(
+            labels: &[i64],
+            (_, at, before, after): Wide,
+            (gap, overlap): (Gap, Overlap),
+        ) -> Self {
+            let mut out = Self {
+                hits: Default::default(),
+                rejected: Vec::new(),
+            };
+            for label in labels {
+                let (old, new) = (label - before, label - after);
+                match (old < at, new >= at) {
+                    (true, false) => out.hits.extend([old]),
+                    (false, true) => out.hits.extend([new]),
+                    // Neither offset shows the label, so new < at <= old.
+                    (false, false) => match gap {
+                        Gap::Skip => {}
+                        Gap::ShiftForward => out.hits.extend([old]),
+                        Gap::ShiftBackward => out.hits.extend([new]),
+                        Gap::Transition => out.hits.extend([at]),
+                        Gap::Error => out.rejected.push((new, old, Error::MissingTime)),
+                    },
+                    (true, true) => match overlap {
+                        Overlap::Earlier => out.hits.extend([old]),
+                        Overlap::Later => out.hits.extend([new]),
+                        Overlap::Both => out.hits.extend([old, new]),
+                        Overlap::Skip => {}
+                        Overlap::Error => out.rejected.push((old, new, Error::RepeatedTime)),
+                    },
+                }
+            }
+            out
+        }
+        /// The first `items` in the window and whether there are more.
+        fn page(&self, lo: i64, hi: i64, items: usize) -> Result<(Vec<i64>, bool), Error> {
+            let mut hits: Vec<_> = self.hits.range(lo..hi).copied().collect();
+            let cutoff = hits.get(items).copied().unwrap_or(hi);
+            for (first, last, error) in &self.rejected {
+                if *first < cutoff && *last >= lo {
+                    return Err(error.clone());
+                }
+            }
+            let more = hits.len() > items;
+            hits.truncate(items);
+            Ok((hits, more))
+        }
+        /// The greatest hit before `t`. See "Previous occurrence".
+        fn last(&self, t: i64) -> Result<Option<i64>, Error> {
+            let hit = self.hits.range(..t).next_back().copied();
+            for (first, last, error) in &self.rejected {
+                if *first < t && hit.is_none_or(|hit| *last > hit) {
+                    return Err(error.clone());
+                }
+            }
+            Ok(hit)
+        }
+    }
+
+    /// How to place a window, by the instants that decide which labels it
+    /// needs. `pick` chooses a label of the gap or overlap, `edge` the distance
+    /// from its projection and `room` the rest.
+    #[derive(Clone, Copy, Debug)]
+    struct Aim {
+        /// Whether the end or the start of the window is at a projection.
+        end: bool,
+        pick: usize,
+        edge: i64,
+        room: i64,
+    }
+
+    fn aim() -> impl Strategy<Value = Aim> {
+        let edge = prop_oneof![3 => 0i64..=2, 1 => -90_000i64..90_000];
+        (
+            prop::bool::weighted(0.75),
+            any::<usize>(),
+            edge,
+            0i64..260_000,
+        )
+            .prop_map(|(end, pick, edge, room)| Aim {
+                end,
+                pick,
+                edge,
+                room,
+            })
+    }
+
+    impl Aim {
+        /// The needed labels end at the first projections of a change and start
+        /// at the last ones. An engine that knows the offsets near `lo` knows
+        /// them for four days, so most windows start before that.
+        fn window(self, labels: &[i64], (_, at, before, after): Wide) -> (i64, i64) {
+            let (min, max) = (before.min(after), before.max(after));
+            let inside: Vec<_> = labels
+                .iter()
+                .filter(|l| (at + min..at + max).contains(l))
+                .collect();
+            let label = match inside.len() {
+                0 => at + min + (max - min) / 2,
+                n => *inside[self.pick % n],
+            };
+            if self.end {
+                let hi = label - max + self.edge;
+                ((at - 3 * 86_400 - self.room).min(hi - 1), hi)
+            } else {
+                let lo = label - min + self.edge - 1;
+                (lo, lo + 1 + self.room)
+            }
+        }
+    }
+
+    fn check_wide(change: Wide, sparse: &Sparse, pol: (Gap, Overlap), aim: Aim, items: usize) {
+        use occura::recurrence::temporal::{CronString, Spec};
+        use occura::recurrence::{Length, Occurrences};
+        let (name, at, before, after) = change;
+        let (text, labels) = sparse.read(at);
+        let want = Resolved::new(&labels, change, pol);
+        let (lo, hi) = aim.window(&labels, change);
+        let window = inst(lo)..inst(hi);
+        let shift = Transition {
+            at: inst(at),
+            offset: after as i32,
+        };
+        let label = if name.is_empty() { "Test" } else { name };
+        let mut zones = vec![Zone::new(label, "1", before as i32, &[shift]).unwrap()];
+        if !name.is_empty() {
+            zones.push(IanaZone::load(name).unwrap().as_zone());
+        }
+        for (i, zone) in zones.into_iter().enumerate() {
+            let what = format!("{text:?} {change:?} zone {i} {pol:?} [{lo},{hi}) by {items}");
+            let limits = |items| Limits { items, work: WORK };
+            let cron = Cron::parse(OD::Posix2017, &text).unwrap();
+            let plan = cron.compile_in(zone.clone(), policy(Some(pol))).unwrap();
+            let unix = |t: occura::recurrence::Instant| t.unix_seconds();
+            for items in [items, 1000] {
+                let page = plan.between(window.clone(), limits(items));
+                let page =
+                    page.map(|p| (p.items.into_iter().map(unix).collect(), p.more.is_some()));
+                assert_eq!(page, want.page(lo, hi, items), "between {what}");
+                // All starts of the window are in progress at its last second,
+                // and the cursor is the second before it.
+                let long = plan.clone().lasting(Length::nominal(9, 0)).unwrap();
+                let cursor = (inst(lo - 1), inst(lo - 1));
+                let page = long.resume_overlapping(inst(hi - 1)..inst(hi), cursor, limits(items));
+                let page = page.map(|p| {
+                    let starts = p.items().iter().map(|item| unix(item.start()));
+                    (starts.collect(), p.more().is_some())
+                });
+                assert_eq!(page, want.page(lo, hi, items), "overlapping {what}");
+            }
+            let first = |hi| {
+                want.page(lo, hi, 0)
+                    .map(|_| want.hits.range(lo..hi).next().copied())
+            };
+            let got = Occurrences::first_in(&plan, window.clone(), WORK);
+            assert_eq!(got.map(|t| t.map(unix)), first(hi), "first_in {what}");
+            // Without an end the search can leave the three weeks of `want`.
+            let ahead = first(at + 14 * 86_400);
+            if ahead != Ok(None) {
+                let got = plan.next(inst(lo - 1), WORK);
+                let ahead = ahead.map(|t| Next::At(inst(t.unwrap())));
+                assert_eq!(got, ahead, "next {what}");
+            }
+            let back = want.last(hi);
+            if back
+                .as_ref()
+                .is_ok_and(|t| t.is_none_or(|t| t < at - 14 * 86_400))
+            {
+                // The same behind.
+            } else {
+                let got = plan.previous(inst(hi), WORK);
+                let back = back.map(|t| Next::At(inst(t.unwrap())));
+                assert_eq!(got, back, "previous {what}");
+            }
+            // A spec starts in 1970 at the earliest.
+            if lo > 0 {
+                let string = CronString::parse(&text).unwrap();
+                let spec = Spec::new().cron_string(string).unwrap();
+                let compile =
+                    |spec: Spec| spec.compile_in(zone.clone(), policy(Some(pol))).unwrap();
+                let page = compile(spec.clone()).between(window.clone(), limits(1000));
+                let page =
+                    page.map(|p| (p.items.into_iter().map(unix).collect(), p.more.is_some()));
+                assert_eq!(page, want.page(lo, hi, 1000), "spec {what}");
+                let got = compile(spec.ending(inst(hi - 1))).next(inst(lo - 1), WORK);
+                let next = first(hi).map(|t| t.map_or(Next::Exhausted, |t| Next::At(inst(t))));
+                assert_eq!(got, next, "ending spec {what}");
+            }
+        }
+    }
+
     // ------------------------------------------------------- properties
 
     proptest! {
@@ -3447,6 +3737,40 @@ mod props {
         ) {
             check_previous_table(dt.0, &dt.1, zone, pol, at);
         }
+    }
+
+    /// The cases are quick, and few of them have a window that ends within a
+    /// second of the bound of a search.
+    fn many(default_cases: u32) -> ProptestConfig {
+        let config = config(default_cases);
+        ProptestConfig {
+            cases: config.cases.saturating_mul(20),
+            ..config
+        }
+    }
+
+    /// Windows that end or start at a projection of a label that a change of a
+    /// day or more leaves out or repeats, under every policy. `proptest!` would
+    /// put `PROPTEST_CASES` in the place of the number from `many`.
+    #[test]
+    fn wide_changes_by_definition() {
+        let cases = || {
+            (
+                wide_change(),
+                sparse(),
+                policy_with_errors(),
+                aim(),
+                1usize..5,
+            )
+        };
+        kit::on_every_core(
+            many(1000),
+            file!(),
+            cases,
+            |(change, sparse, pol, aim, items)| {
+                check_wide(change, &sparse, pol, aim, items);
+            },
+        );
     }
 
     proptest! {
