@@ -164,6 +164,13 @@ run = "cargo test --manifest-path design/Cargo.toml --locked --test limits"
 description = "Build the crate as it would be published"
 run = "cargo package --locked"
 
+# The candidates of design/corpus/vendored, from clones of the pinned sources in
+# OCCURA_VENDOR_SOURCES, one folder for each source of vendored.json. They are
+# written to OCCURA_VENDOR_OUT, which is outside the checkout.
+[tasks.vendor]
+description = "Build the vendored calendar files outside the checkout"
+run = "cargo test --locked --manifest-path design/Cargo.toml --test vendor build_vendored_corpus -- --ignored --nocapture"
+
 [tasks.sweeps]
 description = "Ignored long tests, optimized with overflow checks and debug assertions"
 run = [{ task = "sweep-fixed" }, { task = "sweep-temporal" }, { task = "sweep-temporal-heavy" }]
