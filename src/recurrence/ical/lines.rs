@@ -351,3 +351,20 @@ fn decode(text: &str) -> (Cow<'_, str>, bool) {
     }
     (Cow::Owned(out), special)
 }
+
+/// The characters of a TEXT value, decoded.
+pub(super) fn decoded(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut rest = text.chars().peekable();
+    core::iter::from_fn(move || {
+        let c = rest.next()?;
+        let decoded = match rest.peek() {
+            Some('n' | 'N') if c == '\\' => Some('\n'),
+            Some(&c2 @ ('\\' | ';' | ',')) if c == '\\' => Some(c2),
+            _ => None,
+        };
+        if decoded.is_some() {
+            rest.next();
+        }
+        Some(decoded.unwrap_or(c))
+    })
+}

@@ -187,4 +187,12 @@ reasons! {
     IcalUid = "UID",
     #[cfg(feature = "ical")]
     IcalMaster = "two components without RECURRENCE-ID",
+    #[cfg(feature = "ical")]
+    IcalOffset = "UTC offset of a time zone definition",
+    #[cfg(feature = "ical")]
+    IcalOnset = "local time of a time zone definition",
+    #[cfg(feature = "ical")]
+    IcalObservance = "time zone definition without an observance or an onset",
+    #[cfg(feature = "ical")]
+    IcalConflict = "time zone definitions that contradict each other",
 }

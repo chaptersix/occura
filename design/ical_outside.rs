@@ -41,3 +41,17 @@ fn the_copy_reads_files() {
     assert_eq!(fault.line(), 10);
     assert_eq!(fault.error(), &Error::Invalid(Reason::Property));
 }
+
+#[test]
+fn the_copy_gives_zones() {
+    let definition = "BEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\n\
+        DTSTART:20240101T000000\r\nRRULE:FREQ=YEARLY;COUNT=2\r\n\
+        TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+    let file = std::str::from_utf8(FILE).unwrap();
+    let file = file.replacen("BEGIN:VEVENT", &format!("{definition}BEGIN:VEVENT"), 1);
+    let stream = ical::Stream::read(file.as_bytes()).unwrap();
+    let event = stream.events().next().unwrap();
+    let zone = event.defined_zone("Depot").unwrap().unwrap();
+    // The hash of `3600`, from the profile.
+    assert_eq!(zone.version(), "vtimezone-738d78024b6d673c");
+}
