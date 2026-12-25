@@ -228,7 +228,7 @@ fn query(series: Series, ask: &Ask) -> Asked<Outcome> {
                 false => Side::Exclude,
             };
             let others = others.iter().map(|m| (side(m.included), member(m.text)));
-            let set = model::Set(
+            let set = model::Set::of(
                 [(side(included), series)]
                     .into_iter()
                     .chain(others)
