@@ -1,6 +1,8 @@
 // What ical4j returns for the inputs of ../inputs, one JSON object for each line
 // of standard input. The arguments are the version of ical4j and, for calendar
-// files in place of series, "files".
+// files in place of series, "files", or "vendored" for files of which a line may
+// hold no text: an error is then its classes, and a row has "first", the place of
+// its first component, in place of its UID.
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
@@ -63,6 +65,13 @@ class Record {
         // What an exhausted heap says depends on where it ran out.
         String message = thrown instanceof OutOfMemoryError ? thrown.getClass().getName()
                 : thrown.getClass().getName() + ": " + thrown.getMessage();
+        if (vendored) {
+            // The class and that of its cause, and no message.
+            message = thrown.getClass().getName();
+            if (thrown.getCause() != null) {
+                message += " < " + thrown.getCause().getClass().getName();
+            }
+        }
         return "\"status\":\"" + status + "\",\"error\":" + quoted(message);
     }
 
@@ -90,6 +99,9 @@ class Record {
         return "\"occurrences\":[" + String.join(",", found) + "],\"more\":" + more;
     }
 
+    // Set for the vendored files, of which a line holds no text.
+    static boolean vendored;
+
     static String uid(Component component) {
         return component.<Property>getProperty(Property.UID).map(Property::getValue).orElse(null);
     }
@@ -99,14 +111,16 @@ class Record {
     }
 
     // One row: the answer for a series, or what went wrong.
-    static String row(String uid, Expansion expansion) {
+    static String row(String uid, int first, Expansion expansion) {
         String result;
         try {
             result = "\"status\":\"answered\"," + occurrences(expansion.run());
         } catch (Exception | OutOfMemoryError | StackOverflowError thrown) {
             result = error("failed", thrown);
         }
-        return "{\"object\":0,\"uid\":" + (uid == null ? "null" : quoted(uid)) + "," + result + "}";
+        String name = vendored ? "\"first\":" + first
+                : "\"uid\":" + (uid == null ? "null" : quoted(uid));
+        return "{\"object\":0," + name + "," + result + "}";
     }
 
     // The members of the answer for a calendar file: the series of every UID,
@@ -135,12 +149,17 @@ class Record {
             }
             List<String> rows = new ArrayList<>();
             for (String uid : uids) {
-                rows.add(row(uid, () -> new ComponentGroup<>(components, new Uid(uid))
+                int first = 0;
+                while (!uid.equals(uid(components.get(first)))) {
+                    first++;
+                }
+                rows.add(row(uid, first, () -> new ComponentGroup<>(components, new Uid(uid))
                         .<Temporal>calculateRecurrenceSet(window)));
             }
-            for (CalendarComponent component : components) {
+            for (int first = 0; first < components.size(); first++) {
+                CalendarComponent component = components.get(first);
                 if (uid(component) == null) {
-                    rows.add(row(null, () -> component.<Temporal>calculateRecurrenceSet(window)));
+                    rows.add(row(null, first, () -> component.<Temporal>calculateRecurrenceSet(window)));
                 }
             }
             return "\"status\":\"read\",\"rows\":[" + String.join(",", rows) + "]";
@@ -171,7 +190,8 @@ class Record {
 
     public static void main(String[] arguments) throws Exception {
         String version = arguments[0];
-        boolean files = arguments.length > 1 && arguments[1].equals("files");
+        vendored = arguments.length > 1 && arguments[1].equals("vendored");
+        boolean files = vendored || arguments.length > 1 && arguments[1].equals("files");
         BufferedReader input =
                 new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);

@@ -1,16 +1,20 @@
 // What ical.js returns for the inputs of ../inputs, one JSON object for each
 // line of standard input and for each way of giving it zones. The arguments are
 // the directory that holds node_modules and, for calendar files in place of
-// series, "files".
+// series, "files", or "vendored" for files of which a line may hold no text: an
+// error is then its name, and a row has "first", the place of its first
+// component, in place of its UID.
 import { isUtf8 } from "node:buffer";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createContext, runInContext } from "node:vm";
 
 const root = process.argv[2];
-const files = process.argv[3] === "files";
+const vendored = process.argv[3] === "vendored";
+const files = vendored || process.argv[3] === "files";
 const require = createRequire(join(root, "package.json"));
 const version = (name) =>
   JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")).version;
@@ -21,6 +25,8 @@ const zones = require("timezones-ical-library");
 const MOST = 100;
 const STEPS = 5_000_000;
 const DAY = 86_400;
+// The longest that a series of a vendored file may take, in milliseconds.
+const PATIENCE = 20_000;
 
 const ZONES = `timezones-ical-library ${version("timezones-ical-library")}`;
 
@@ -29,7 +35,7 @@ function shown(time) {
   if (!time) return null;
   // A value of another type, such as the string of a DTEND;VALUE=TIME, is
   // written as the library returned it.
-  if (!(time instanceof ICAL.Time)) return String(time);
+  if (!(time instanceof ICAL.Time)) return vendored ? "other" : String(time);
   const floating = time.zone === ICAL.Timezone.localTimezone;
   const utc = time.isDate || floating ? time : time.convertToZone(ICAL.Timezone.utcTimezone);
   const two = (n) => String(n).padStart(2, "0");
@@ -60,7 +66,10 @@ function register(text) {
   }
 }
 
-const failure = (status, error) => ({ status, error: `${error?.name}: ${error?.message}` });
+const failure = (status, error) => ({
+  status,
+  error: vendored ? String(error?.name) : `${error?.name}: ${error?.message}`,
+});
 
 function answer(from, to, text) {
   let events;
@@ -125,15 +134,28 @@ function walk(from, to, master, exceptions) {
   }
 }
 
+/** walk, ended after a time: a call of the library may never return. */
+function limited(from, to, master, exceptions) {
+  if (!vendored) return walk(from, to, master, exceptions);
+  const context = createContext({ run: () => walk(from, to, master, exceptions) });
+  try {
+    return runInContext("run()", context, { timeout: PATIENCE });
+  } catch (error) {
+    if (error.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw error;
+    const reason = `the recorder stopped after ${PATIENCE / 1000} seconds`;
+    return { status: "stopped", error: reason, occurrences: [] };
+  }
+}
+
 /** One row of a file, for the events of one UID. */
-function rows(from, to, object, uid, events) {
+function rows(from, to, object, name, events) {
   try {
     const masters = events.filter((event) => !event.hasProperty("recurrence-id"));
     const exceptions = events.filter((event) => event.hasProperty("recurrence-id"));
-    if (!masters.length) return [{ object, uid, ...noMaster() }];
-    return masters.map((master) => ({ object, uid, ...walk(from, to, master, exceptions) }));
+    if (!masters.length) return [{ object, ...name, ...noMaster() }];
+    return masters.map((master) => ({ object, ...name, ...limited(from, to, master, exceptions) }));
   } catch (error) {
-    return [{ object, uid, ...failure("failed", error), occurrences: [] }];
+    return [{ object, ...name, ...failure("failed", error), occurrences: [] }];
   }
 }
 
@@ -151,12 +173,15 @@ function file(from, to, text) {
     objects.forEach((jcal, object) => {
       const components = new ICAL.Component(jcal).getAllSubcomponents();
       const events = new Map();
-      for (const component of components) {
-        if (!["vevent", "vtodo", "vjournal"].includes(component.name)) continue;
+      const series = components.filter((c) => ["vevent", "vtodo", "vjournal"].includes(c.name));
+      const name = (uid, component) =>
+        vendored ? { first: series.indexOf(component) } : { uid };
+      for (const component of series) {
         const uid = component.getFirstPropertyValue("uid");
         if (component.name !== "vevent") {
           const error = "ICAL.Event is the class for a VEVENT";
-          found.push({ object, uid, type: component.name, status: "inexpressible", error });
+          const row = { object, ...name(uid, component), type: component.name };
+          found.push({ ...row, status: "inexpressible", error });
           continue;
         }
         // A component without a UID is a series of its own.
@@ -166,7 +191,7 @@ function file(from, to, text) {
       }
       for (const [key, all] of events) {
         const uid = typeof key === "string" ? key : null;
-        found.push(...rows(from, to, object, uid, all));
+        found.push(...rows(from, to, object, name(uid, all[0]), all));
       }
     });
     return { status: "read", rows: found };
