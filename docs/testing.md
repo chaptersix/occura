@@ -690,7 +690,9 @@ that WebAssembly would wrap.
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. For each target,
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor and
+batch targets take the longest and run side by side, the first two in two
+halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
