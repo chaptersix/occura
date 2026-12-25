@@ -911,3 +911,65 @@ fn the_budget_of_a_set() {
     let asks = [Ask::Matches(0), Ask::Next(-1), Ask::Between(0..1, None, 1)];
     check_set(SPRING, &vec![own(8), own(0)], &asks).unwrap();
 }
+
+/// "A reason without a code, as those of the feature `ical`, follows every coded one, in the
+/// order in which `Reason` declares them."
+#[test]
+fn a_reason_without_a_code_comes_last() {
+    struct Fails(Error);
+    impl Occurrences for Fails {
+        fn next(&self, _: Instant, _: usize) -> Result<Next, Error> {
+            Err(self.0.clone())
+        }
+        fn matches(&self, _: Instant, _: usize) -> Result<bool, Error> {
+            Err(self.0.clone())
+        }
+        fn first_in(&self, _: Range<Instant>, _: usize) -> Result<Option<Instant>, Error> {
+            Err(self.0.clone())
+        }
+    }
+    // Every variant in the order of its declaration, and its code if it has one.
+    let declared = include_str!("../src/recurrence/reason.rs");
+    let (_, declared) = declared.split_once("\nreasons! {\n").unwrap();
+    let names = declared.lines().filter(|line| !line.contains("#["));
+    let names = names.filter_map(|line| line.split_once(" = \""));
+    let names: Vec<_> = names.map(|(name, _)| name.trim()).collect();
+    let host = include_str!("../docs/host.md");
+    let code = |name: &&str| -> Option<u32> {
+        let cell = format!("| `{name}` |");
+        let row = host.lines().find(|line| line.contains(&cell))?;
+        row.split('|').nth(1)?.trim().parse().ok()
+    };
+    let codes: Vec<_> = names.iter().map(code).collect();
+    let coded = codes.iter().take_while(|code| code.is_some()).count();
+    assert!(codes[..coded].is_sorted());
+    assert!(codes[coded..].iter().all(Option::is_none));
+    assert!(names[coded..].iter().all(|name| name.starts_with("Ical")));
+
+    // The last coded reason, and three without a code.
+    let order = [
+        Reason::ExistingLength,
+        Reason::IcalStructure,
+        Reason::IcalVersion,
+        Reason::IcalMaster,
+    ];
+    let place = |reason: &Reason| {
+        let name = format!("{reason:?}");
+        names.iter().position(|one| *one == name).unwrap()
+    };
+    assert_eq!(place(&order[0]) + 1, coded);
+    assert!(order.iter().map(place).is_sorted());
+    for (i, first) in order.iter().enumerate() {
+        for second in &order[i + 1..] {
+            for of in [Error::Invalid, Error::Unsupported] {
+                let pair = [of(*first), of(*second)];
+                for [a, b] in [[0, 1], [1, 0]] {
+                    let set = RecurrenceSet::new();
+                    let set = set.include(Fails(pair[a].clone()));
+                    let set = set.include(Fails(pair[b].clone()));
+                    assert_eq!(set.matches(inst(0), 9), Err(pair[0].clone()));
+                }
+            }
+        }
+    }
+}

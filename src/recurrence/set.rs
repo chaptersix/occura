@@ -162,15 +162,15 @@ impl Fault {
 }
 
 /// Four faults come first. The others follow by the status code in docs/host.md, and two
-/// of one status by the reason code.
-fn rank(error: &Error) -> (u8, u8) {
+/// of one status by the reason code, where a reason without one comes last.
+fn rank(error: &Error) -> (u8, u16) {
     match error {
         Error::BudgetExceeded => (0, 0),
         Error::MissingTime => (1, 0),
         Error::RepeatedTime => (2, 0),
         Error::OutOfRange => (3, 0),
-        Error::Invalid(reason) => (4, *reason as u8),
-        Error::Unsupported(reason) => (5, *reason as u8),
+        Error::Invalid(reason) => (4, *reason as u16),
+        Error::Unsupported(reason) => (5, *reason as u16),
         Error::MissingZone => (6, 0),
         Error::InputLimit => (7, 0),
         Error::Unsynchronized => (8, 0),

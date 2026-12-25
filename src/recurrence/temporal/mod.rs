@@ -629,10 +629,10 @@ fn position(fields: &Fields) -> impl Ord {
 /// query. It returns `BudgetExceeded` when the budget runs out.
 #[derive(Debug, Clone)]
 pub struct SpecPlan {
-    /// The fields of each calendar, or `None` for one that never matches,
-    /// then those of each cron string.
+    /// The fields of each calendar and cron string, or `None` for one that never
+    /// matches. Every order of the lists of the spec gives the same order here.
     calendars: Box<[Option<Fields>]>,
-    /// The intervals, then those of each `@every` string.
+    /// The intervals and those of the `@every` strings, by period and phase.
     intervals: Box<[Interval]>,
     /// As `calendars`.
     exclusions: Box<[Option<Fields>]>,

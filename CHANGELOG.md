@@ -91,6 +91,9 @@ which a query returns `BudgetExceeded`.
   | Any query where an excluded member fails beside one that excludes the start | `MissingTime` or excluded | Excluded |
   | `matches` where the first included member asked has the start | The others were not asked | Every included member is asked and charged for |
 
+  A `true` from `matches` now costs what a `false` did: on a set of 8 daily rules about
+  2.3 µs, against 0.3 µs before where the first member had the start.
+
   A step of a set charges a unit for each member it asks before it asks the first, and
   each member then has the same budget. If several members fail in one step, the
   fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.

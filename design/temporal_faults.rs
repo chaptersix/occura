@@ -179,7 +179,8 @@ fn check(c: &Faulty, tally: &Tally) {
             })
         };
         // "`next`, `between` and `resume` can read a calendar beyond the start that they
-        // return or their lookahead, and fail for a label there."
+        // return or their lookahead, and fail for a label there." The evaluator gives the
+        // fault of that label, and the model the page.
         let beyond = |model: &r::Queries, to| model.between(w.start..to, after, 65_536).err();
         let only_occura = want.is_ok() && got.is_err();
         // The last second that is in the window and in the bounds of the spec.
@@ -242,6 +243,38 @@ fn rejected_labels_agree() {
     ];
     let pinned = pinned.map(|(what, count)| (what.to_string(), count));
     assert_eq!(tally, BTreeMap::from(pinned));
+}
+
+/// The smallest page with a label after the lookahead. In New York a calendar has 00:45,
+/// 01:45 and the missing 02:45 of April 1, 2001, which projects first to 06:45Z. A page of
+/// one has 05:45Z and the lookahead 06:45Z. The model gives that page. The evaluator asks
+/// the calendar for two starts and fails with the label after the second.
+#[test]
+fn a_page_with_a_label_after_the_lookahead() {
+    let mut calendar = daily_at(0, 45);
+    calendar.hour = vec![rg(0, 2, 1)];
+    let spec = cal(calendar);
+    let errors = Some((RefGap::Error, RefOverlap::Error));
+    let [first, end] = ["2001-04-01T05:45:00Z", "2001-04-01T07:00:01Z"].map(at);
+    let model = r::Queries::new(&spec, NY, errors, first - DAY..end + DAY);
+    assert_eq!(
+        model.between(first..end, None, 1),
+        Ok((vec![first], Some(first)))
+    );
+    assert_eq!(
+        model.between(first..end, None, 9),
+        Err(RefFault::MissingTime)
+    );
+    if !model_only() {
+        with_plan(&spec, NY, errors, |plan| {
+            let limits = Limits {
+                work: WORK,
+                items: 1,
+            };
+            let page = plan.between(inst(first)..inst(end), limits);
+            assert_eq!(page.map_err(fault), Err(RefFault::MissingTime));
+        });
+    }
 }
 
 /// "A rejected label counts if its span meets the bounds." The missing 02:30 of March 9,

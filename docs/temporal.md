@@ -318,7 +318,9 @@ a fractional `start_time` and `end_time` down. A spec whose end precedes
 its start is empty.
 
 A rejected label counts if its span, from its first to its last projection, meets the
-bounds. If the whole span lies before `lower` or after `upper`, the label fails no query.
+bounds. Both ends count: a bound equal to the first or the last projection meets the span,
+and so do bounds that both lie strictly between the two. If the whole span lies before
+`lower` or after `upper`, the label fails no query.
 
 ### Exclusions
 
