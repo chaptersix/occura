@@ -57,7 +57,7 @@ impl<'a> Rows<'a> {
         let (text, format, start, zone, policy, length) = self.key(i);
         let format = Format::from_name(format)?;
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
-        let load = |name: &'a str| -> Result<IanaZone, Error> {
+        let mut load = |name: &'a str| -> Result<IanaZone, Error> {
             if let Some(zone) = zones.get(name) {
                 return Ok(zone.clone());
             }
@@ -65,7 +65,7 @@ impl<'a> Rows<'a> {
             zones.insert(name, loaded.clone());
             Ok(loaded)
         };
-        open_in(format, text, start, zone, policy, length, load)
+        open_in(format, text, start, zone, policy, length, &mut load)
     }
 }
 

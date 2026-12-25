@@ -214,8 +214,13 @@ interface Exports {
 const RECORD_BYTES = 24;
 /** The most items that a page can have. */
 const PAGE_ITEMS = 65_536;
-/** The most pairs or entries that `due` and `spans` make room for on their own. */
-const BATCH_ROOM = 1_048_576;
+/** The most pairs that `due` makes room for on its own. */
+const BATCH_PAIRS = 1_048_576;
+/** The bytes of a pair of `due` and of an entry of `spans` in their columns. */
+const PAIR_BYTES = 12;
+const ENTRY_BYTES = 28;
+/** The most entries of `spans`, which are no more bytes than those pairs. */
+const BATCH_ENTRIES = Math.floor((BATCH_PAIRS * PAIR_BYTES) / ENTRY_BYTES);
 
 // WebAssembly wraps a number that does not fit, which would silently ask
 // something else.
@@ -750,8 +755,8 @@ export class Batch extends Resource {
     const { core } = this;
     const at = this.#span(span);
     const n = at.end - at.start;
-    const [items, most] = rooms(n, maxItems, room);
-    const block = new Block(core, n * 9 + most * 12 + 40);
+    const [items, most] = rooms(n, maxItems, room, BATCH_PAIRS);
+    const block = new Block(core, n * 9 + most * PAIR_BYTES + 40);
     try {
       const [status, reason] = [block.column(n * 4), block.column(n * 4)];
       const more = block.column(n);
@@ -778,14 +783,15 @@ export class Batch extends Resource {
 
   /**
    * `overlapping` of each row with at most `maxItems` occurrences, as entries
-   * by row and then start. `room` and `resume` are as for `due`.
+   * by row and then start. `room` and `resume` are as for `due`, but by default
+   * at most 449,389 entries or `maxItems`: no more bytes than the pairs of `due`.
    */
   spans(start: bigint, end: bigint, maxItems: number, span: Span = {}, room?: number): Spans {
     const { core } = this;
     const at = this.#span(span);
     const n = at.end - at.start;
-    const [items, most] = rooms(n, maxItems, room);
-    const block = new Block(core, n * 9 + most * 28 + 56);
+    const [items, most] = rooms(n, maxItems, room, BATCH_ENTRIES);
+    const block = new Block(core, n * 9 + most * ENTRY_BYTES + 56);
     try {
       const [status, reason] = [block.column(n * 4), block.column(n * 4)];
       const more = block.column(n);
@@ -867,10 +873,12 @@ export class Batch extends Resource {
 }
 
 /** The items per row and the room of a call of `due` or `spans` over `n` rows. */
-function rooms(n: number, maxItems: number, room: number | undefined): [number, number] {
+function rooms(
+  n: number, maxItems: number, room: number | undefined, limit: number,
+): [number, number] {
   // Every number over the limit has the same status and needs no more room.
   const items = Math.min(u32(maxItems, "maxItems"), PAGE_ITEMS + 1);
-  const most = u32(room ?? Math.max(items, Math.min(n * items, BATCH_ROOM)), "room");
+  const most = u32(room ?? Math.max(items, Math.min(n * items, limit)), "room");
   return [items, most];
 }
 
