@@ -9,6 +9,7 @@ components-in-a-definition.ics 615 921b37bb677a305b
 conflict-before-the-faults-of-the-zone.ics 636 ae59a35636d5f4de
 conflict-before-the-first-year.ics 549 e8eecb6f1fd28bc0
 conflict-in-a-later-year.ics 539 ab91f28a0524bd71
+count-does-not-bound-periods-by-position.ics 411 d61b3fec0aabd5f7
 count-does-not-bound-the-periods.ics 482 bb8b3c4dad712f26
 count-of-424-from-1601.ics 506 1b8b849a7ef8b434
 count-of-425-from-1601.ics 506 d2c558e407aae587
@@ -141,7 +142,7 @@ periods-of-weeks-from-the-first-day-one-more.ics 780 8d51fa919447e99d
 periods-of-weeks-from-the-first-day.ics 780 1fe8323e0af4b848
 periods-up-to-the-reading-of-until-one-more.ics 617 173f29706eb7eaa0
 periods-up-to-the-reading-of-until.ics 617 a63bab1a018fa990
-position-counted-before-the-start.ics 411 d61b3fec0aabd5f7
+position-counted-before-the-start.ics 426 175a9d816b7c75c9
 position-in-the-first-week.ics 425 4fc86e8f63d91099
 position-in-the-last-week.ics 518 c95fe81d013b23a9
 position-that-the-last-week-lacks.ics 394 2cb35c0b2f530ec9

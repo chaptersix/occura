@@ -1082,7 +1082,7 @@ the BEGIN line of the VTIMEZONE:
    before *first* counts, and so does one that does not change the offset,
 3. there is no onset at all: `Invalid(IcalObservance)`, (Choice 62)
 4. two observances have an onset at one instant, with different TZOFFSETTO:
-   `Invalid(IcalConflict)`, (Choice 54)
+   `Invalid(IcalConflict)`. An onset at or before *first* counts here too, (Choice 54)
 5. two neighbouring changes of the table are less than 172,800 seconds, 48 hours, apart:
    `Unsupported(TransitionSpacing)`. (Choice 56)
 
@@ -1502,10 +1502,11 @@ product.
 
 ## Not covered
 
-* The use of a VTIMEZONE is [specified](#zones-from-a-vtimezone) and has no case, model or evaluator
-  yet. Packages Z2 to Z5 of [the plan](../design/calendar.md#phase-3-the-reader) add them. Until then
-  an event whose zone is defined only in its file is `MissingZone`. No outside result was compared
-  with that section, and its examples were derived by hand.
+* The use of a VTIMEZONE is [specified](#zones-from-a-vtimezone) and has
+  [a model](testing.md#calendar-files) and [hand-derived cases](../design/vtimezone_cases.rs), but no
+  evaluator yet. Packages Z4 and Z5 of [the plan](../design/calendar.md#phase-3-the-reader) add it.
+  Until then an event whose zone is defined only in its file is `MissingZone`. No outside result was
+  compared with that section, and its examples were derived by hand.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The fixed work of an evaluator for a period without an onset. The limit on periods counts such

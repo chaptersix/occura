@@ -662,7 +662,7 @@ const ONSETS: &[Case] = cases! {
         "The label of 2025 is one second after UNTIL, so +01:00 stays from October 2024 on.", "";
     "position-counted-before-the-start", UnknownNames, IANA, [], ["* *rule(o)* are the labels that", "Two limits bound the work of finding onsets"]
         => Rows(&[event(13, "w1@example.com", Items(&[span("20250412T110000Z", "20250412T120000Z"), span("20250413T100000Z", "20250413T110000Z")]))]), &[whole(3600, &[("20250413T010000Z", 7200)], "vtimezone-edc82005f9730a57")],
-        "The second Sunday of March 2025 is the 9th, before the start. The Sundays from the start on are not counted anew, so March gives nothing. The second Sunday of April is the 13th.", "";
+        "The second Sunday of March 2025 is the 9th, before the start. The Sundays from the start on are not counted anew, so March gives nothing. The second Sunday of April is the 13th. Its onset is 02:00 − 01:00 = 01:00Z, which is UNTIL and included. March and April are 2 periods of the weight 31.", "";
     "position-in-the-last-week", UnknownNames, IANA, [], ["* *rule(o)* are the labels that"]
         => Rows(&[event(13, "w1@example.com", Items(&[span("99991230T120000Z", "99991230T130000Z")])), event(19, "w2@example.com", Items(&[span("99991231T110000Z", "99991231T120000Z")]))]), &[whole(0, &[("99991231T000000Z", 3600)], "vtimezone-4f5432cb4861545e")],
         "December 31, 9999 is a Friday. Its week begins on Monday the 27th and has five days in the supported years. Only those take a position, so the last is the Friday and not a Sunday of the year 10000.", "";
@@ -924,6 +924,9 @@ const PERIODS: &[Case] = cases! {
     "count-does-not-bound-the-periods", UnknownNames, IANA, [], ["The number is found by arithmetic", "* A daily rule from January 1, 1970"]
         => Rows(&[event(18, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The rule has one onset. COUNT has no effect on the number of its periods, which are the days from January 1, 1970 to December 31, 9999: 2,932,897.", "";
+    "count-does-not-bound-periods-by-position", UnknownNames, IANA, [], ["The number is found by arithmetic", "| MONTHLY | 12 y + m |", "For each FREQ, *days(o)* is 366"]
+        => Rows(&[event(13, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "The rule has one onset, April 13, 2025. COUNT has no effect on the number of its periods. From March 2025 to December 9999 are 12 × 7,974 + 9 = 95,697 months, so 95,698 periods. The weight is 31 for a month, and the product is 2,966,638.", "";
     "rule-that-never-gives-a-label", UnknownNames, IANA, [60], ["Two limits bound the work of finding onsets", "1. [the weighted periods](#periods-of-a-definition) are more than"]
         => Rows(&[event(23, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "From 2025 to 9999 are more than 7,900 years of 8,760 hours or more, over 69 million periods. None has a label.", "`BudgetExceeded`, or with enough work March 29 from 11:00Z and March 30 from 10:00Z.";
