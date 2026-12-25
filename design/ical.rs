@@ -1275,6 +1275,11 @@ examples! {
             r#"Row `Unsupported(LeapSecond)`, line 4. The start of a period is read before its end"#,
             Stated
         );
+        period_without_a_slash(
+            r#"A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z`"#,
+            r#"Row `Invalid`, line 4. Without a `/` it is no period, whatever its second"#,
+            Stated
+        );
 }
 
 macro_rules! by_hand {
@@ -1374,11 +1379,11 @@ fn the_examples_are_those_of_the_profile() {
     let mut stated = stated();
     listed.sort();
     stated.sort();
-    assert_eq!(listed.len(), 197);
+    assert_eq!(listed.len(), 198);
     for (listed, stated) in listed.iter().zip(&stated) {
         assert_eq!(listed, stated);
     }
-    assert_eq!(stated.len(), 197);
+    assert_eq!(stated.len(), 198);
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -3999,6 +4004,8 @@ fn an_until_is_inclusive() {
 #[test]
 fn the_start_of_a_period_is_read_before_its_end() {
     for (period, want) in [
+        // Without a `/` nothing is read.
+        ("20240604T160060Z", "Invalid"),
         ("20240604T160060Z/PT0S", "Unsupported(LeapSecond)"),
         ("20240604T160060Z/20240604", "Unsupported(LeapSecond)"),
         ("20240604T1600Z/20240604T160060Z", "Invalid"),
