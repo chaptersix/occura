@@ -9,7 +9,7 @@
 
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,7 +28,11 @@ const WORDS: &str = "a add added after again alarm all an and another at attende
     reminder repeated repeating restricted rrule second simple single some start \
     task tasks test testing text the third this time timezone to todo too two tz \
     tzid unbounded until update updated value week weekly with without year yearly \
-    zone rd nd st th";
+    zone rd nd st th \
+    another bar caldav foo from here home message my prop summer tests winter x";
+
+/// The words of a test user that is nobody: `User 01`, `Off Server`.
+const TEST_USERS: &str = "attendee external off organizer remote resource server to user";
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -44,6 +48,8 @@ struct Source {
     license_file: String,
     /// The files are CalDAVTester templates, with `$name:` in them.
     templates: bool,
+    /// The copyright line that the source's files carry.
+    copyright: Option<String>,
     files: Vec<Entry>,
 }
 
@@ -55,6 +61,8 @@ struct Entry {
     block: Option<usize>,
     /// The function that holds the block, for a reader.
     function: Option<String>,
+    /// What differs from the source, as the build found it.
+    changes: Option<String>,
 }
 
 impl Entry {
@@ -230,17 +238,78 @@ fn expand(text: &str) -> String {
     out + rest
 }
 
+/// The number of a test account: `User 01`, `username1`, `cuaddr1` or
+/// `user01@example.org`.
+fn test_number(value: &str) -> Option<usize> {
+    let value = value.to_ascii_lowercase();
+    let value = value.strip_prefix("mailto:").unwrap_or(&value);
+    let value = value.strip_prefix("urn:uuid:").unwrap_or(value);
+    let local = match value.split_once('@') {
+        Some((local, host)) if host.starts_with("example.") => local,
+        Some(_) => return None,
+        None => value,
+    };
+    let word = local.trim_end_matches(|c: char| c.is_ascii_digit());
+    let kinds = ["user", "user ", "username", "email", "cuaddr", "cuaddrurn"];
+    kinds
+        .contains(&word)
+        .then(|| local[word.len()..].parse().ok())?
+}
+
+/// An address that is already a placeholder of a test account.
+fn is_test_address(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let bare = value.strip_prefix("mailto:").unwrap_or(&value);
+    let urn = bare.strip_prefix("urn:uuid:");
+    let local = match urn.unwrap_or(bare).split_once('@') {
+        Some((local, host)) if host.starts_with("example.") => local,
+        Some(_) => return false,
+        None => match urn {
+            Some(local) => local,
+            None => return false,
+        },
+    };
+    local
+        .strip_prefix("user")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_test_user(name: &str) -> bool {
+    let known: Vec<&str> = TEST_USERS.split_whitespace().collect();
+    name.split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .all(|word| known.contains(&word.to_ascii_lowercase().as_str()))
+        && name.contains(|c: char| c.is_ascii_alphabetic())
+}
+
 /// One number for each distinct address of a file, so that two properties that
-/// named the same person still do.
+/// named the same person still do. A test account keeps its own number.
 #[derive(Default)]
-struct People(BTreeMap<String, usize>);
+struct People {
+    numbers: BTreeMap<String, usize>,
+    taken: BTreeSet<usize>,
+}
 
 impl People {
+    fn key(address: &str) -> String {
+        let key = address.trim_matches('"').to_ascii_lowercase();
+        key.strip_prefix("mailto:").unwrap_or(&key).to_string()
+    }
+
+    fn reserve(&mut self, address: &str, number: usize) {
+        self.numbers.entry(Self::key(address)).or_insert(number);
+        self.taken.insert(number);
+    }
+
     fn number(&mut self, address: &str) -> usize {
-        let key = address.to_ascii_lowercase();
-        let key = key.strip_prefix("mailto:").unwrap_or(&key).to_string();
-        let next = self.0.len() + 1;
-        *self.0.entry(key).or_insert(next)
+        let key = Self::key(address);
+        if let Some(&number) = self.numbers.get(&key) {
+            return number;
+        }
+        let number =
+            test_number(&key).unwrap_or_else(|| (1..).find(|n| !self.taken.contains(n)).unwrap());
+        self.reserve(&key, number);
+        number
     }
 }
 
@@ -274,12 +343,43 @@ fn cut(line: &str) -> Option<Line<'_>> {
     None
 }
 
+impl Line<'_> {
+    fn upper(&self) -> String {
+        let name = self.name.trim_start_matches(['\u{ef}', '\u{bb}', '\u{bf}']);
+        name.to_ascii_uppercase()
+    }
+
+    fn parameter(&self, wanted: &str) -> Option<&str> {
+        self.parameters.iter().find_map(|text| {
+            let (name, value) = text.split_once('=')?;
+            let value = value.trim_matches('"');
+            (name.eq_ignore_ascii_case(wanted) && !value.is_empty()).then_some(value)
+        })
+    }
+
+    /// The address of the person that the line is about. It is the value of an
+    /// address property, and of an `X-` property that names somebody.
+    fn person(&self) -> Option<&str> {
+        let upper = self.upper();
+        let named = self.parameter("CN").or(self.parameter("EMAIL")).is_some();
+        let is_person = matches!(upper.as_str(), "ORGANIZER" | "ATTENDEE" | "VOTER")
+            || upper.starts_with("X-") && (named || is_uri_of_a_person(self.value));
+        (is_person && !self.value.is_empty()).then_some(self.value)
+    }
+}
+
+fn is_uri_of_a_person(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    value.starts_with("mailto:") || value.starts_with("urn:uuid:")
+}
+
 /// A value that a rule may keep in an `X-` parameter or property: a number, a
-/// date, an upper-case token or the name or abbreviation of a time zone.
+/// date, a colour, an upper-case token, a UUID or the name or abbreviation of a
+/// time zone.
 fn is_token(value: &str) -> bool {
     let code = value
         .chars()
-        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || "-+.:;".contains(c));
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || "-+.:;#".contains(c));
     let zone = value.contains('/')
         && value.split('/').all(|part| {
             part.starts_with(|c: char| c.is_ascii_uppercase())
@@ -287,7 +387,10 @@ fn is_token(value: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || "_-+".contains(c))
         });
-    (code && value.len() <= 32) || zone
+    let groups: Vec<usize> = value.split('-').map(str::len).collect();
+    let uuid =
+        groups == [8, 4, 4, 4, 12] && value.chars().all(|c| c == '-' || c.is_ascii_hexdigit());
+    (code && value.len() <= 32) || zone || uuid
 }
 
 fn is_test_wording(value: &str) -> bool {
@@ -333,44 +436,66 @@ fn quote_as(original: &str, value: String) -> String {
     }
 }
 
-fn parameter(text: &str, person: Option<usize>, people: &mut People) -> String {
+/// The kinds of things that were replaced in a file.
+type Changes = BTreeSet<&'static str>;
+
+fn parameter(
+    text: &str,
+    person: Option<usize>,
+    people: &mut People,
+    changes: &mut Changes,
+) -> String {
     let Some((name, value)) = text.split_once('=') else {
         return text.to_string();
     };
     let upper = name.to_ascii_uppercase();
     let bare = value.trim_matches('"');
-    let new = match upper.as_str() {
+    let (kind, new) = match upper.as_str() {
         _ if value.is_empty() => return text.to_string(),
+        "CN" if is_test_user(bare) => return text.to_string(),
         "CN" => {
             let number = person.unwrap_or_else(|| people.number(bare));
-            quote_as(value, format!("User {number}"))
+            ("names", quote_as(value, format!("User {number}")))
         }
+        "EMAIL" if is_test_address(bare) => return text.to_string(),
         "EMAIL" => {
             let number = person.unwrap_or_else(|| people.number(bare));
-            quote_as(value, format!("user{number}@{PLACEHOLDER_HOST}"))
+            let new = format!("user{number}@{PLACEHOLDER_HOST}");
+            ("addresses", quote_as(value, new))
         }
         "SENT-BY" | "DELEGATED-TO" | "DELEGATED-FROM" | "MEMBER" => {
             let each: Vec<String> = value
                 .split(',')
                 .map(|one| {
-                    let number = people.number(one.trim_matches('"'));
+                    if is_test_address(one.trim_matches('"')) {
+                        return one.to_string();
+                    }
+                    let number = people.number(one);
                     format!("\"mailto:user{number}@{PLACEHOLDER_HOST}\"")
                 })
                 .collect();
-            each.join(",")
+            ("addresses", each.join(","))
         }
-        "DIR" | "ALTREP" => format!("\"https://{PLACEHOLDER_HOST}/\""),
+        "DIR" | "ALTREP" => ("URLs", format!("\"https://{PLACEHOLDER_HOST}/\"")),
+        _ if upper.starts_with("X-")
+            && (is_uri_of_a_person(bare) || test_number(bare).is_some()) =>
+        {
+            ("addresses", quote_as(value, address(bare, people)))
+        }
         _ if upper.starts_with("X-") && !is_token(bare) && !is_test_wording(bare) => {
-            quote_as(value, "x".to_string())
+            ("X- values", quote_as(value, "x".to_string()))
         }
         _ => return text.to_string(),
     };
+    if new != value {
+        changes.insert(kind);
+    }
     format!("{name}={new}")
 }
 
 fn address(value: &str, people: &mut People) -> String {
-    if value.is_empty() {
-        return String::new();
+    if value.is_empty() || is_test_address(value) {
+        return value.to_string();
     }
     let number = people.number(value);
     let scheme = value.split_once(':').map(|(scheme, _)| scheme);
@@ -385,31 +510,37 @@ fn address(value: &str, people: &mut People) -> String {
 }
 
 /// The rules for one unfolded line, by the property that it is.
-fn property(line: &str, people: &mut People) -> String {
-    let Some(Line {
+fn property(line: &str, people: &mut People, changes: &mut Changes) -> String {
+    let Some(cut) = cut(line) else {
+        return line.to_string();
+    };
+    let upper = cut.upper();
+    let person = cut.person().map(|value| people.number(value));
+    let is_person = person.is_some();
+    let Line {
         name,
         parameters,
         value,
-    }) = cut(line)
-    else {
-        return line.to_string();
-    };
-    let upper = name.trim_start_matches(['\u{ef}', '\u{bb}', '\u{bf}']);
-    let upper = upper.to_ascii_uppercase();
-    let is_address = matches!(upper.as_str(), "ORGANIZER" | "ATTENDEE" | "VOTER");
-    let person = (is_address && !value.is_empty()).then(|| people.number(value));
+    } = cut;
     let binary = parameters.iter().any(|p| {
         let p = p.to_ascii_uppercase();
         p == "ENCODING=BASE64" || p == "VALUE=BINARY"
     });
-    let value = match upper.as_str() {
-        _ if value.is_empty() => String::new(),
-        _ if is_address => address(value, people),
-        "ATTACH" | "IMAGE" if binary => "QUJD".to_string(),
-        "ATTACH" | "IMAGE" | "URL" | "TZURL" | "SOURCE" | "CONFERENCE" => {
-            format!("https://{PLACEHOLDER_HOST}/")
+    let text = || {
+        if is_test_wording(value) {
+            value.to_string()
+        } else {
+            placeholder(value)
         }
-        "GEO" => "0;0".to_string(),
+    };
+    let (kind, new) = match upper.as_str() {
+        _ if value.is_empty() => ("", String::new()),
+        _ if is_person => ("addresses", address(value, people)),
+        "ATTACH" | "IMAGE" if binary => ("attachments", "QUJD".to_string()),
+        "ATTACH" | "IMAGE" | "URL" | "TZURL" | "SOURCE" | "CONFERENCE" => {
+            ("URLs", format!("https://{PLACEHOLDER_HOST}/"))
+        }
+        "GEO" => ("positions", "0;0".to_string()),
         "SUMMARY"
         | "DESCRIPTION"
         | "LOCATION"
@@ -418,44 +549,44 @@ fn property(line: &str, people: &mut People) -> String {
         | "RESOURCES"
         | "CATEGORIES"
         | "NAME"
-        | "STRUCTURED-LOCATION" => {
-            if is_test_wording(value) {
-                value.to_string()
-            } else {
-                placeholder(value)
-            }
+        | "STRUCTURED-LOCATION" => ("texts", text()),
+        // An `X-…-UID` is an identifier. The sweep replaces its host.
+        _ if upper.starts_with("X-") && !upper.ends_with("-UID") && !is_token(value) => {
+            ("X- values", text())
         }
-        _ if upper.starts_with("X-") => {
-            if is_token(value) || is_test_wording(value) {
-                value.to_string()
-            } else {
-                placeholder(value)
-            }
-        }
-        _ => value.to_string(),
+        _ => ("", value.to_string()),
     };
+    if new != value {
+        changes.insert(kind);
+    }
     let mut out = name.to_string();
     for text in parameters {
         out.push(';');
-        out.push_str(&parameter(text, person, people));
+        out.push_str(&parameter(text, person, people, changes));
     }
     out.push(':');
-    out + &value
+    out + &new
 }
 
 /// The rules for every line, whatever it is: each `@` is followed by the
 /// placeholder host, and each URL and telephone URI is a placeholder.
-fn sweep(line: &str) -> String {
+fn sweep(line: &str, changes: &mut Changes) -> String {
     let mut out = line.to_string();
     let mut from = 0;
     while let Some(at) = out[from..].find('@').map(|at| from + at + 1) {
         let length = out[at..]
             .find(|c: char| !(c.is_ascii_alphanumeric() || ".-_[]".contains(c)))
             .unwrap_or(out.len() - at);
-        out.replace_range(at..at + length, PLACEHOLDER_HOST);
+        if &out[at..at + length] != PLACEHOLDER_HOST {
+            out.replace_range(at..at + length, PLACEHOLDER_HOST);
+            changes.insert("host names");
+        }
         from = at + PLACEHOLDER_HOST.len();
     }
-    for (mark, new) in [("://", "example.com/"), ("tel:", "+15550100")] {
+    for (mark, new, kind) in [
+        ("://", "example.com/", "URLs"),
+        ("tel:", "+15550100", "telephone numbers"),
+    ] {
         let mut from = 0;
         while let Some(at) = out[from..]
             .to_ascii_lowercase()
@@ -467,6 +598,7 @@ fn sweep(line: &str) -> String {
                 .unwrap_or(out.len() - at);
             if length > 0 && !out[at..].starts_with(new) {
                 out.replace_range(at..at + length, new);
+                changes.insert(kind);
             }
             from = at;
         }
@@ -474,7 +606,7 @@ fn sweep(line: &str) -> String {
     out
 }
 
-/// Each content line with its physical lines and the line end of the last one.
+/// Each content line, unfolded, with its physical lines and its line end.
 fn content_lines(text: &str) -> Vec<(String, String, &str)> {
     let mut lines: Vec<(String, String, &str)> = Vec::new();
     for physical in text.split_inclusive('\n') {
@@ -492,20 +624,66 @@ fn content_lines(text: &str) -> Vec<(String, String, &str)> {
     lines
 }
 
-/// Applies the rules. A line that no rule changes keeps its octets.
-fn edit(text: &str) -> String {
-    let mut people = People::default();
+/// Folds `line` at the widths of the physical lines that it came from, so that
+/// an edited line is folded as it was.
+fn fold(line: &str, physical: &str) -> String {
+    let parts: Vec<&str> = physical.split_inclusive('\n').collect();
+    let body = |part: &str| part.trim_end_matches(['\n', '\r']).len();
+    let end = |part: &str| part[body(part)..].to_string();
+    let last = parts.len() - 1;
+    if last == 0 {
+        return line.to_string() + &end(parts[0]);
+    }
+    // The octets of the line that each part but the last holds.
+    let widths: Vec<usize> = (0..last)
+        .map(|i| body(parts[i]) - usize::from(i > 0))
+        .collect();
+    // A line that got longer goes on at the widest of them.
+    let full = *widths.iter().max().unwrap();
+    // One character stands for one octet.
+    let mut rest = line.chars().peekable();
     let mut out = String::new();
-    for (line, physical, end) in content_lines(text) {
-        let new = sweep(&property(&line, &mut people));
+    for number in 0.. {
+        if number > 0 {
+            out.push_str(&end(parts[0]));
+            out.push_str(&parts[number.min(last)][..1]);
+        }
+        let width = widths.get(number).copied().unwrap_or(full).max(1);
+        out.extend(rest.by_ref().take(width));
+        if rest.peek().is_none() {
+            break;
+        }
+    }
+    out + &end(parts[last])
+}
+
+/// Applies the rules. A line that no rule changes keeps its octets.
+fn edit(text: &str) -> (String, Changes) {
+    let lines = content_lines(text);
+    let mut people = People::default();
+    // The test accounts take their numbers before anybody else gets one.
+    for (line, _, _) in &lines {
+        let Some(line) = cut(line) else { continue };
+        let Some(address) = line.person() else {
+            continue;
+        };
+        let name = line.parameter("CN").and_then(test_number);
+        if let Some(number) = name.or_else(|| test_number(address)) {
+            people.reserve(address, number);
+        }
+    }
+    let mut changes = Changes::new();
+    let mut out = String::new();
+    for (line, physical, _) in lines {
+        let new = property(&line, &mut people, &mut changes);
+        let new = sweep(&new, &mut changes);
         if new == line {
             out.push_str(&physical);
         } else {
-            out.push_str(&new);
-            out.push_str(end);
+            out.push_str(&fold(&new, &physical));
         }
     }
-    out
+    (out, changes)
 }
 
 fn sha256(octets: &[u8]) -> String {
@@ -584,9 +762,11 @@ fn notice_head() -> String {
      The files under `vendored/` come from the sources below, at the commit named.\n\
      `vendored.json` selects them and `mise run vendor` writes them.\n\
      In the column Change, *extracted* means that the calendar was taken out of a\n\
-     file of code and written with CRLF line ends, and *edited* means that the\n\
-     rules of `design/vendor.rs` replaced names, addresses, texts or template\n\
-     variables. An empty cell means that the file is as in its source.\n"
+     file of code and written with CRLF line ends. *Template filled* means that\n\
+     the `$name:` variables of a CalDAVTester template were filled, its dates\n\
+     relative to 2026-06-15. *Replaced* names the kinds of things that the\n\
+     rules of `design/vendor.rs` replaced. An empty cell means that the file is\n\
+     as in its source.\n"
         .to_string()
 }
 
@@ -619,13 +799,18 @@ fn build_vendored_corpus() {
         let clone = clones.join(&source.name);
         notice.push_str(&format!(
             "\n## {name}\n\nSource: <{url}>, commit `{commit}`. Licence: {license}, \
-             stated in `{file}`.\n\n| File under `vendored/` | In the source | Change |\n\
+             stated in `{file}`.{copyright}\n\n| File under `vendored/` | In the source | Change |\n\
              |---|---|---|\n",
             name = source.name,
             url = source.url,
             commit = source.commit,
             license = source.license,
             file = source.license_file,
+            copyright = source
+                .copyright
+                .as_ref()
+                .map(|line| format!("\n\n{line}"))
+                .unwrap_or_default(),
         ));
         std::fs::create_dir(out.join(&source.name)).unwrap();
         for entry in &source.files {
@@ -644,15 +829,19 @@ fn build_vendored_corpus() {
             } else {
                 text.clone()
             };
-            let new = edit(&filled);
+            let (new, replaced) = edit(&filled);
             let mut change = Vec::new();
             if entry.block.is_some() {
-                change.push("extracted");
+                change.push("extracted".to_string());
             }
-            if new != text {
-                change.push("edited");
+            if filled != text {
+                change.push("template filled".to_string());
             }
-            let change = change.join(", ");
+            if !replaced.is_empty() {
+                let kinds: Vec<&str> = replaced.into_iter().collect();
+                change.push(format!("replaced {}", kinds.join(", ")));
+            }
+            let change = change.join("; ");
             let name = entry.output(&source.name);
             let new = octets_of(&new);
             let path = out.join(&name);
@@ -759,10 +948,16 @@ fn notice_and_hashes_follow_the_manifest() {
         for word in [&source.url, &source.commit, &source.license] {
             assert!(notice.contains(word.as_str()), "{word}");
         }
+        if let Some(line) = &source.copyright {
+            assert!(notice.contains(line.as_str()), "{line}");
+        }
         for entry in &source.files {
+            // The files of this group are left out by origin.
+            assert!(!entry.path.contains("problemics"), "{}", entry.path);
             let name = entry.output(&source.name);
-            let row = format!("| `{name}` | {} |", entry.locator());
-            assert!(notice.lines().any(|line| line.starts_with(&row)), "{name}");
+            let changes = entry.changes.as_deref().unwrap_or("");
+            let row = format!("| `{name}` | {} | {changes} |", entry.locator());
+            assert!(notice.lines().any(|line| line == row), "{name}");
             names.push(name);
         }
     }
@@ -792,7 +987,7 @@ fn the_check_finds_faults() {
 /// Every input here is invented for this test.
 #[test]
 fn rules_replace_by_place() {
-    let new = |line: &str| edit(line);
+    let new = |line: &str| edit(line).0;
     assert_eq!(
         new("ATTENDEE;CN=\"Qq Zz\":mailto:qq@host.invalid\r\nORGANIZER:MAILTO:qq@host.invalid\r\n"),
         "ATTENDEE;CN=\"User 1\":mailto:user1@example.com\r\n\
@@ -808,6 +1003,29 @@ fn rules_replace_by_place() {
         new("PRODID:-//q//http://host.invalid/q//EN\n"),
         "PRODID:-//q//http://example.com/\n"
     );
+    // A test account keeps its name and number, and nobody else gets the number.
+    let kept = "ATTENDEE;CN=User 01:mailto:user01@example.com\r\n";
+    assert_eq!(new(kept), kept);
+    assert_eq!(
+        new("ATTENDEE;CN=Qq:qq@host.invalid\nX-QQ;CN=username1;EMAIL=email1:cuaddr1\n"),
+        "ATTENDEE;CN=User 2:mailto:user2@example.com\n\
+         X-QQ;CN=User 1;EMAIL=user1@example.com:mailto:user1@example.com\n"
+    );
+    let oracles = "X-TZNAME:winter\nX-FOO:bar\nX-QQ-MASK-UID:uid1\n";
+    assert_eq!(new(oracles), oracles);
+    // A reference to an attendee follows the address of the attendee.
+    let linked = new("ATTENDEE:cuaddr2\nX-QQ;X-REF=\"cuaddr2\":1\n");
+    assert_eq!(
+        linked,
+        "ATTENDEE:mailto:user2@example.com\nX-QQ;X-REF=\"mailto:user2@example.com\":1\n"
+    );
+    // An edited line is folded at the widths that it had.
+    assert_eq!(
+        new("SUMMARY:Qq\r\n zzzzzz\r\n z\r\n"),
+        "SUMMARY:Te\r\n xt\r\n"
+    );
+    // Text that got longer goes on in more lines of the same width.
+    assert_eq!(new("UID:1@q\n q\n"), "UID:1@e\n xample.\n com\n");
     // A line that no rule changes keeps its folding.
     let folded = "RRULE:FREQ=DAI\r\n LY\r\n";
     assert_eq!(new(folded), folded);

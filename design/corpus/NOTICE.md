@@ -3,112 +3,103 @@
 The files under `vendored/` come from the sources below, at the commit named.
 `vendored.json` selects them and `mise run vendor` writes them.
 In the column Change, *extracted* means that the calendar was taken out of a
-file of code and written with CRLF line ends, and *edited* means that the
-rules of `design/vendor.rs` replaced names, addresses, texts or template
-variables. An empty cell means that the file is as in its source.
+file of code and written with CRLF line ends. *Template filled* means that
+the `$name:` variables of a CalDAVTester template were filled, its dates
+relative to 2026-06-15. *Replaced* names the kinds of things that the
+rules of `design/vendor.rs` replaced. An empty cell means that the file is
+as in its source.
 
 ## caldavtester
 
 Source: <https://github.com/apple/ccs-caldavtester>, commit `bed21e5924275552c1561febc8203a9f194cf737`. Licence: Apache-2.0, stated in `LICENSE.txt`.
 
+Copyright (c) 2006-2016 Apple Inc. All rights reserved.
+
 | File under `vendored/` | In the source | Change |
 |---|---|---|
-| `caldavtester/alarm-dismissal-5.ics` | `Resource/CalDAV/alarm-dismissal/5.ics` | edited |
-| `caldavtester/availability-2.ics` | `Resource/CalDAV/availability/2.ics` | edited |
-| `caldavtester/availability-4.ics` | `Resource/CalDAV/availability/4.ics` | edited |
-| `caldavtester/bulk-simple-4.ics` | `Resource/CalDAV/bulk/simple/4.ics` | edited |
-| `caldavtester/default-alarms-put-5.ics` | `Resource/CalDAV/default-alarms/put/5.ics` | edited |
-| `caldavtester/dropbox-2.ics` | `Resource/CalDAV/dropbox/2.ics` | edited |
-| `caldavtester/errors-2.ics` | `Resource/CalDAV/errors/2.ics` | edited |
-| `caldavtester/errors-3.ics` | `Resource/CalDAV/errors/3.ics` | edited |
-| `caldavtester/errors-33.ics` | `Resource/CalDAV/errors/33.ics` | edited |
-| `caldavtester/errors-35.ics` | `Resource/CalDAV/errors/35.ics` | edited |
-| `caldavtester/errors-40.ics` | `Resource/CalDAV/errors/40.ics` | edited |
-| `caldavtester/errors-44.ics` | `Resource/CalDAV/errors/44.ics` | edited |
-| `caldavtester/errors-45.ics` | `Resource/CalDAV/errors/45.ics` | edited |
-| `caldavtester/errors-47.ics` | `Resource/CalDAV/errors/47.ics` | edited |
-| `caldavtester/errors-48.ics` | `Resource/CalDAV/errors/48.ics` | edited |
-| `caldavtester/errors-49.ics` | `Resource/CalDAV/errors/49.ics` | edited |
-| `caldavtester/errors-7.ics` | `Resource/CalDAV/errors/7.ics` | edited |
-| `caldavtester/errors-8.ics` | `Resource/CalDAV/errors/8.ics` | edited |
-| `caldavtester/extended-freebusy-14.ics` | `Resource/CalDAV/extended-freebusy/14.ics` | edited |
-| `caldavtester/floating-7.ics` | `Resource/CalDAV/floating/7.ics` | edited |
-| `caldavtester/floating-put-7.ics` | `Resource/CalDAV/floating/put/7.txt` | edited |
-| `caldavtester/implicit-auto1-suite7-1.ics` | `Resource/CalDAV/implicit/auto1/suite7/1.ics` | edited |
-| `caldavtester/implicit-auto3-suite3-1.ics` | `Resource/CalDAV/implicit/auto3/suite3/1.ics` | edited |
-| `caldavtester/implicit-automodes-data-1.ics` | `Resource/CalDAV/implicit/automodes/data/1.ics` | edited |
-| `caldavtester/implicit-groups-splitemptyadd-5.ics` | `Resource/CalDAV/implicit/groups/splitemptyadd/5.ics` | edited |
-| `caldavtester/implicit-recur1-rrule-1.ics` | `Resource/CalDAV/implicit/recur1/rrule/1.ics` | edited |
-| `caldavtester/implicit-scenario1-no-x-properties-6.ics` | `Resource/CalDAV/implicit/scenario1/no-x-properties/6.ics` | edited |
-| `caldavtester/implicit-scenario1-no-x-properties-8.ics` | `Resource/CalDAV/implicit/scenario1/no-x-properties/8.ics` | edited |
-| `caldavtester/implicit-todo-missing-4.ics` | `Resource/CalDAV/implicit/todo/missing/4.ics` | edited |
-| `caldavtester/implicit-xdash-atttoorg-4.ics` | `Resource/CalDAV/implicit/xdash/atttoorg/4.ics` | edited |
-| `caldavtester/implicit-xdash-orgtoatt-4.ics` | `Resource/CalDAV/implicit/xdash/orgtoatt/4.ics` | edited |
-| `caldavtester/polls-simple-1.ics` | `Resource/CalDAV/polls/simple/1.ics` | edited |
-| `caldavtester/privatecomments-33.ics` | `Resource/CalDAV/privatecomments/33.ics` | edited |
-| `caldavtester/privatecomments-38.ics` | `Resource/CalDAV/privatecomments/38.ics` | edited |
-| `caldavtester/privateevents-48.ics` | `Resource/CalDAV/privateevents/48.ics` | edited |
-| `caldavtester/problemics-1.ics` | `Resource/CalDAV/problemics/1.ics` | edited |
-| `caldavtester/problemics-11.ics` | `Resource/CalDAV/problemics/11.ics` | edited |
-| `caldavtester/problemics-15.ics` | `Resource/CalDAV/problemics/15.ics` | edited |
-| `caldavtester/problemics-17.ics` | `Resource/CalDAV/problemics/17.ics` | edited |
-| `caldavtester/problemics-19.ics` | `Resource/CalDAV/problemics/19.ics` | edited |
-| `caldavtester/problemics-2.ics` | `Resource/CalDAV/problemics/2.ics` | edited |
-| `caldavtester/problemics-20.ics` | `Resource/CalDAV/problemics/20.ics` | edited |
-| `caldavtester/problemics-22.ics` | `Resource/CalDAV/problemics/22.ics` | edited |
-| `caldavtester/problemics-23.ics` | `Resource/CalDAV/problemics/23.ics` | edited |
-| `caldavtester/problemics-4.ics` | `Resource/CalDAV/problemics/4.ics` | edited |
-| `caldavtester/problemics-6.ics` | `Resource/CalDAV/problemics/6.ics` | edited |
-| `caldavtester/problemics-7.ics` | `Resource/CalDAV/problemics/7.ics` | edited |
-| `caldavtester/put-12.ics` | `Resource/CalDAV/put/12.ics` | edited |
-| `caldavtester/put-4.ics` | `Resource/CalDAV/put/4.ics` | edited |
-| `caldavtester/recurrence-splitting-attachments-1.ics` | `Resource/CalDAV/recurrence-splitting/attachments/1.ics` | edited |
-| `caldavtester/recurrence-splitting-implicit-7.ics` | `Resource/CalDAV/recurrence-splitting/implicit/7.ics` | edited |
-| `caldavtester/recurrence-splitting-simple-5.ics` | `Resource/CalDAV/recurrence-splitting/simple/5.ics` | edited |
-| `caldavtester/recurrence-splitting-unscheduled-scheduled-1.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/1.ics` | edited |
-| `caldavtester/recurrence-splitting-unscheduled-scheduled-2.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/2.ics` | edited |
-| `caldavtester/recurrence-splitting-unscheduled-scheduled-6.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/6.ics` | edited |
-| `caldavtester/recurrenceput-1.ics` | `Resource/CalDAV/recurrenceput/1.txt` | edited |
-| `caldavtester/recurrenceput-17.ics` | `Resource/CalDAV/recurrenceput/17.ics` | edited |
-| `caldavtester/recurrenceput-2.ics` | `Resource/CalDAV/recurrenceput/2.txt` | edited |
-| `caldavtester/recurrenceput-22.ics` | `Resource/CalDAV/recurrenceput/22.ics` | edited |
-| `caldavtester/recurrenceput-6.ics` | `Resource/CalDAV/recurrenceput/6.txt` | edited |
-| `caldavtester/recurrenceput-8.ics` | `Resource/CalDAV/recurrenceput/8.txt` | edited |
-| `caldavtester/reports-put-101.ics` | `Resource/CalDAV/reports/put/101.txt` | edited |
-| `caldavtester/reports-put-102.ics` | `Resource/CalDAV/reports/put/102.txt` | edited |
-| `caldavtester/reports-put-105.ics` | `Resource/CalDAV/reports/put/105.txt` | edited |
-| `caldavtester/reports-put-26.ics` | `Resource/CalDAV/reports/put/26.ics` | edited |
-| `caldavtester/reports-put-27.ics` | `Resource/CalDAV/reports/put/27.ics` | edited |
-| `caldavtester/rscale-bad-1.ics` | `Resource/CalDAV/rscale/bad/1.ics` | edited |
-| `caldavtester/rscale-bad-2.ics` | `Resource/CalDAV/rscale/bad/2.ics` | edited |
-| `caldavtester/rscale-chinese-monthday-2.ics` | `Resource/CalDAV/rscale/chinese/monthday/2.ics` | edited |
-| `caldavtester/rscale-chinese-monthday-3.ics` | `Resource/CalDAV/rscale/chinese/monthday/3.ics` | edited |
-| `caldavtester/rscale-chinese-monthday-4.ics` | `Resource/CalDAV/rscale/chinese/monthday/4.ics` | edited |
-| `caldavtester/rscale-chinese-monthday-5.ics` | `Resource/CalDAV/rscale/chinese/monthday/5.ics` | edited |
-| `caldavtester/rscale-chinese-monthly-2.ics` | `Resource/CalDAV/rscale/chinese/monthly/2.ics` | edited |
-| `caldavtester/rscale-chinese-monthly-3.ics` | `Resource/CalDAV/rscale/chinese/monthly/3.ics` | edited |
-| `caldavtester/rscale-chinese-monthly-4.ics` | `Resource/CalDAV/rscale/chinese/monthly/4.ics` | edited |
-| `caldavtester/rscale-chinese-monthly-5.ics` | `Resource/CalDAV/rscale/chinese/monthly/5.ics` | edited |
-| `caldavtester/rscale-ethiopic-2.ics` | `Resource/CalDAV/rscale/ethiopic/2.ics` | edited |
-| `caldavtester/rscale-gregorian-monthly-2.ics` | `Resource/CalDAV/rscale/gregorian/monthly/2.ics` | edited |
-| `caldavtester/rscale-gregorian-monthly-3.ics` | `Resource/CalDAV/rscale/gregorian/monthly/3.ics` | edited |
-| `caldavtester/rscale-gregorian-monthly-4.ics` | `Resource/CalDAV/rscale/gregorian/monthly/4.ics` | edited |
-| `caldavtester/rscale-gregorian-monthly-5.ics` | `Resource/CalDAV/rscale/gregorian/monthly/5.ics` | edited |
-| `caldavtester/rscale-gregorian-yearly-2.ics` | `Resource/CalDAV/rscale/gregorian/yearly/2.ics` | edited |
-| `caldavtester/rscale-gregorian-yearly-3.ics` | `Resource/CalDAV/rscale/gregorian/yearly/3.ics` | edited |
-| `caldavtester/rscale-gregorian-yearly-4.ics` | `Resource/CalDAV/rscale/gregorian/yearly/4.ics` | edited |
-| `caldavtester/rscale-gregorian-yearly-5.ics` | `Resource/CalDAV/rscale/gregorian/yearly/5.ics` | edited |
-| `caldavtester/schedulemaskuid-10.ics` | `Resource/CalDAV/schedulemaskuid/10.ics` | edited |
-| `caldavtester/sharing-peruser-data-inject-1.ics` | `Resource/CalDAV/sharing/peruser-data/inject/1.ics` | edited |
+| `caldavtester/alarm-dismissal-5.ics` | `Resource/CalDAV/alarm-dismissal/5.ics` | template filled |
+| `caldavtester/availability-2.ics` | `Resource/CalDAV/availability/2.ics` | template filled; replaced addresses, texts |
+| `caldavtester/availability-4.ics` | `Resource/CalDAV/availability/4.ics` | template filled; replaced texts |
+| `caldavtester/bulk-simple-4.ics` | `Resource/CalDAV/bulk/simple/4.ics` | template filled |
+| `caldavtester/default-alarms-put-5.ics` | `Resource/CalDAV/default-alarms/put/5.ics` | template filled |
+| `caldavtester/dropbox-2.ics` | `Resource/CalDAV/dropbox/2.ics` | template filled; replaced URLs, X- values, addresses, names |
+| `caldavtester/errors-2.ics` | `Resource/CalDAV/errors/2.ics` | template filled |
+| `caldavtester/errors-3.ics` | `Resource/CalDAV/errors/3.ics` | template filled |
+| `caldavtester/errors-33.ics` | `Resource/CalDAV/errors/33.ics` | template filled; replaced texts |
+| `caldavtester/errors-35.ics` | `Resource/CalDAV/errors/35.ics` | template filled; replaced addresses, names |
+| `caldavtester/errors-40.ics` | `Resource/CalDAV/errors/40.ics` | template filled; replaced texts |
+| `caldavtester/errors-44.ics` | `Resource/CalDAV/errors/44.ics` | template filled |
+| `caldavtester/errors-45.ics` | `Resource/CalDAV/errors/45.ics` | template filled |
+| `caldavtester/errors-47.ics` | `Resource/CalDAV/errors/47.ics` | template filled |
+| `caldavtester/errors-48.ics` | `Resource/CalDAV/errors/48.ics` | template filled |
+| `caldavtester/errors-49.ics` | `Resource/CalDAV/errors/49.ics` | template filled |
+| `caldavtester/errors-7.ics` | `Resource/CalDAV/errors/7.ics` | template filled |
+| `caldavtester/errors-8.ics` | `Resource/CalDAV/errors/8.ics` | template filled |
+| `caldavtester/extended-freebusy-14.ics` | `Resource/CalDAV/extended-freebusy/14.ics` | template filled; replaced addresses |
+| `caldavtester/floating-7.ics` | `Resource/CalDAV/floating/7.ics` | template filled |
+| `caldavtester/floating-put-7.ics` | `Resource/CalDAV/floating/put/7.txt` | template filled; replaced host names |
+| `caldavtester/implicit-auto1-suite7-1.ics` | `Resource/CalDAV/implicit/auto1/suite7/1.ics` | template filled; replaced addresses, names, texts |
+| `caldavtester/implicit-auto3-suite3-1.ics` | `Resource/CalDAV/implicit/auto3/suite3/1.ics` | template filled; replaced addresses, names |
+| `caldavtester/implicit-automodes-data-1.ics` | `Resource/CalDAV/implicit/automodes/data/1.ics` | template filled; replaced texts |
+| `caldavtester/implicit-groups-splitemptyadd-5.ics` | `Resource/CalDAV/implicit/groups/splitemptyadd/5.ics` | template filled; replaced addresses, names |
+| `caldavtester/implicit-recur1-rrule-1.ics` | `Resource/CalDAV/implicit/recur1/rrule/1.ics` | template filled; replaced addresses, names |
+| `caldavtester/implicit-scenario1-no-x-properties-6.ics` | `Resource/CalDAV/implicit/scenario1/no-x-properties/6.ics` | template filled; replaced addresses, names |
+| `caldavtester/implicit-scenario1-no-x-properties-8.ics` | `Resource/CalDAV/implicit/scenario1/no-x-properties/8.ics` | template filled; replaced addresses, names |
+| `caldavtester/implicit-todo-missing-4.ics` | `Resource/CalDAV/implicit/todo/missing/4.ics` | template filled |
+| `caldavtester/implicit-xdash-atttoorg-4.ics` | `Resource/CalDAV/implicit/xdash/atttoorg/4.ics` | template filled; replaced X- values, addresses, host names, names |
+| `caldavtester/implicit-xdash-orgtoatt-4.ics` | `Resource/CalDAV/implicit/xdash/orgtoatt/4.ics` | template filled; replaced X- values, addresses, host names, names |
+| `caldavtester/polls-simple-1.ics` | `Resource/CalDAV/polls/simple/1.ics` | template filled; replaced addresses, texts |
+| `caldavtester/privatecomments-33.ics` | `Resource/CalDAV/privatecomments/33.ics` | template filled; replaced addresses, names |
+| `caldavtester/privatecomments-38.ics` | `Resource/CalDAV/privatecomments/38.ics` | template filled; replaced X- values, addresses, names |
+| `caldavtester/privateevents-48.ics` | `Resource/CalDAV/privateevents/48.ics` | template filled; replaced host names, texts |
+| `caldavtester/put-12.ics` | `Resource/CalDAV/put/12.ics` | template filled; replaced addresses, names |
+| `caldavtester/recurrence-splitting-attachments-1.ics` | `Resource/CalDAV/recurrence-splitting/attachments/1.ics` | template filled |
+| `caldavtester/recurrence-splitting-implicit-7.ics` | `Resource/CalDAV/recurrence-splitting/implicit/7.ics` | template filled; replaced addresses, names |
+| `caldavtester/recurrence-splitting-simple-5.ics` | `Resource/CalDAV/recurrence-splitting/simple/5.ics` | template filled |
+| `caldavtester/recurrence-splitting-unscheduled-scheduled-1.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/1.ics` | template filled |
+| `caldavtester/recurrence-splitting-unscheduled-scheduled-2.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/2.ics` | template filled |
+| `caldavtester/recurrence-splitting-unscheduled-scheduled-6.ics` | `Resource/CalDAV/recurrence-splitting/unscheduled-scheduled/6.ics` | template filled; replaced addresses, names |
+| `caldavtester/recurrenceput-1.ics` | `Resource/CalDAV/recurrenceput/1.txt` | template filled; replaced host names |
+| `caldavtester/recurrenceput-17.ics` | `Resource/CalDAV/recurrenceput/17.ics` | template filled; replaced host names |
+| `caldavtester/recurrenceput-2.ics` | `Resource/CalDAV/recurrenceput/2.txt` | template filled; replaced host names |
+| `caldavtester/recurrenceput-22.ics` | `Resource/CalDAV/recurrenceput/22.ics` | template filled; replaced host names |
+| `caldavtester/recurrenceput-6.ics` | `Resource/CalDAV/recurrenceput/6.txt` | template filled; replaced host names |
+| `caldavtester/recurrenceput-8.ics` | `Resource/CalDAV/recurrenceput/8.txt` | template filled; replaced host names |
+| `caldavtester/reports-put-101.ics` | `Resource/CalDAV/reports/put/101.txt` | replaced host names |
+| `caldavtester/reports-put-102.ics` | `Resource/CalDAV/reports/put/102.txt` | template filled; replaced host names |
+| `caldavtester/reports-put-105.ics` | `Resource/CalDAV/reports/put/105.txt` | template filled; replaced host names |
+| `caldavtester/reports-put-26.ics` | `Resource/CalDAV/reports/put/26.ics` | template filled; replaced host names, texts |
+| `caldavtester/reports-put-27.ics` | `Resource/CalDAV/reports/put/27.ics` | template filled; replaced host names |
+| `caldavtester/rscale-bad-1.ics` | `Resource/CalDAV/rscale/bad/1.ics` | template filled |
+| `caldavtester/rscale-bad-2.ics` | `Resource/CalDAV/rscale/bad/2.ics` | template filled |
+| `caldavtester/rscale-chinese-monthday-2.ics` | `Resource/CalDAV/rscale/chinese/monthday/2.ics` | template filled |
+| `caldavtester/rscale-chinese-monthday-3.ics` | `Resource/CalDAV/rscale/chinese/monthday/3.ics` | template filled |
+| `caldavtester/rscale-chinese-monthday-4.ics` | `Resource/CalDAV/rscale/chinese/monthday/4.ics` | template filled |
+| `caldavtester/rscale-chinese-monthday-5.ics` | `Resource/CalDAV/rscale/chinese/monthday/5.ics` | template filled |
+| `caldavtester/rscale-chinese-monthly-2.ics` | `Resource/CalDAV/rscale/chinese/monthly/2.ics` | template filled |
+| `caldavtester/rscale-chinese-monthly-3.ics` | `Resource/CalDAV/rscale/chinese/monthly/3.ics` | template filled |
+| `caldavtester/rscale-chinese-monthly-4.ics` | `Resource/CalDAV/rscale/chinese/monthly/4.ics` | template filled |
+| `caldavtester/rscale-chinese-monthly-5.ics` | `Resource/CalDAV/rscale/chinese/monthly/5.ics` | template filled |
+| `caldavtester/rscale-ethiopic-2.ics` | `Resource/CalDAV/rscale/ethiopic/2.ics` | template filled |
+| `caldavtester/rscale-gregorian-monthly-2.ics` | `Resource/CalDAV/rscale/gregorian/monthly/2.ics` | template filled |
+| `caldavtester/rscale-gregorian-monthly-3.ics` | `Resource/CalDAV/rscale/gregorian/monthly/3.ics` | template filled |
+| `caldavtester/rscale-gregorian-monthly-4.ics` | `Resource/CalDAV/rscale/gregorian/monthly/4.ics` | template filled |
+| `caldavtester/rscale-gregorian-monthly-5.ics` | `Resource/CalDAV/rscale/gregorian/monthly/5.ics` | template filled |
+| `caldavtester/rscale-gregorian-yearly-2.ics` | `Resource/CalDAV/rscale/gregorian/yearly/2.ics` | template filled |
+| `caldavtester/rscale-gregorian-yearly-3.ics` | `Resource/CalDAV/rscale/gregorian/yearly/3.ics` | template filled |
+| `caldavtester/rscale-gregorian-yearly-4.ics` | `Resource/CalDAV/rscale/gregorian/yearly/4.ics` | template filled |
+| `caldavtester/rscale-gregorian-yearly-5.ics` | `Resource/CalDAV/rscale/gregorian/yearly/5.ics` | template filled |
+| `caldavtester/schedulemaskuid-10.ics` | `Resource/CalDAV/schedulemaskuid/10.ics` | template filled; replaced addresses, names |
+| `caldavtester/sharing-peruser-data-inject-1.ics` | `Resource/CalDAV/sharing/peruser-data/inject/1.ics` | template filled; replaced texts |
 | `caldavtester/sharing-webcal-rolled-1.ics` | `Resource/CalDAV/sharing/webcal/rolled/1.ics` |  |
-| `caldavtester/timezones-1.ics` | `Resource/CalDAV/timezones/1.ics` | edited |
-| `caldavtester/timezones-4.ics` | `Resource/CalDAV/timezones/4.ics` | edited |
+| `caldavtester/timezones-1.ics` | `Resource/CalDAV/timezones/1.ics` | template filled; replaced texts |
+| `caldavtester/timezones-4.ics` | `Resource/CalDAV/timezones/4.ics` | template filled; replaced texts |
 | `caldavtester/timezoneservice-GB.ics` | `Resource/CalDAV/timezoneservice/GB.ics` |  |
 | `caldavtester/timezoneservice-London.ics` | `Resource/CalDAV/timezoneservice/London.ics` |  |
 | `caldavtester/timezoneservice-New_York.ics` | `Resource/CalDAV/timezoneservice/New_York.ics` |  |
-| `caldavtester/vtodos-1.ics` | `Resource/CalDAV/vtodos/1.ics` | edited |
-| `caldavtester/vtodos-4.ics` | `Resource/CalDAV/vtodos/4.ics` | edited |
-| `caldavtester/vtodos-5.ics` | `Resource/CalDAV/vtodos/5.ics` | edited |
+| `caldavtester/vtodos-1.ics` | `Resource/CalDAV/vtodos/1.ics` | template filled; replaced texts |
+| `caldavtester/vtodos-4.ics` | `Resource/CalDAV/vtodos/4.ics` | template filled |
+| `caldavtester/vtodos-5.ics` | `Resource/CalDAV/vtodos/5.ics` | template filled; replaced URLs |
 
 ## libical
 
@@ -157,19 +148,13 @@ Source: <https://github.com/sabre-io/vobject>, commit `07b55f458a4a2b4490766e666
 
 | File under `vendored/` | In the source | Change |
 |---|---|---|
-| `vobject/Recur-EventIterator-ByMonthInDailyTest-1.ics` | `tests/VObject/Recur/EventIterator/ByMonthInDailyTest.php`, calendar 1, in `testExpand` | extracted, edited |
 | `vobject/Recur-EventIterator-BySetPosHangTest-1.ics` | `tests/VObject/Recur/EventIterator/BySetPosHangTest.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-ExpandFloatingTimesTest-1.ics` | `tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-ExpandFloatingTimesTest-2.ics` | `tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php`, calendar 2, in `testExpand` | extracted |
-| `vobject/Recur-EventIterator-FifthTuesdayProblemTest-1.ics` | `tests/VObject/Recur/EventIterator/FifthTuesdayProblemTest.php`, calendar 1, in `testGetDTEnd` | extracted, edited |
-| `vobject/Recur-EventIterator-HandleRDateExpandTest-1.ics` | `tests/VObject/Recur/EventIterator/HandleRDateExpandTest.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-IncorrectExpandTest-1.ics` | `tests/VObject/Recur/EventIterator/IncorrectExpandTest.php`, calendar 1, in `testExpand` | extracted |
-| `vobject/Recur-EventIterator-Issue26Test-1.ics` | `tests/VObject/Recur/EventIterator/Issue26Test.php`, calendar 1, in `testExpand` | extracted |
-| `vobject/Recur-EventIterator-Issue48Test-1.ics` | `tests/VObject/Recur/EventIterator/Issue48Test.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-MaxInstancesTest-1.ics` | `tests/VObject/Recur/EventIterator/MaxInstancesTest.php`, calendar 1, in `testExceedMaxRecurrences` | extracted |
-| `vobject/Recur-EventIterator-MissingOverriddenTest-1.ics` | `tests/VObject/Recur/EventIterator/MissingOverriddenTest.php`, calendar 1, in `testExpand` | extracted, edited |
-| `vobject/Recur-EventIterator-NoInstancesTest-1.ics` | `tests/VObject/Recur/EventIterator/NoInstancesTest.php`, calendar 1, in `testRecurrence` | extracted, edited |
-| `vobject/Recur-EventIterator-OverrideDurationTest-1.ics` | `tests/VObject/Recur/EventIterator/OverrideDurationTest.php`, calendar 1, in `testOverrideDuration` | extracted, edited |
+| `vobject/Recur-EventIterator-MissingOverriddenTest-1.ics` | `tests/VObject/Recur/EventIterator/MissingOverriddenTest.php`, calendar 1, in `testExpand` | extracted; replaced texts |
+| `vobject/Recur-EventIterator-OverrideDurationTest-1.ics` | `tests/VObject/Recur/EventIterator/OverrideDurationTest.php`, calendar 1, in `testOverrideDuration` | extracted; replaced texts |
 | `vobject/Recur-EventIterator-OverrideFirstEventTest-1.ics` | `tests/VObject/Recur/EventIterator/OverrideFirstEventTest.php`, calendar 1, in `testOverrideFirstEvent` | extracted |
 | `vobject/Recur-EventIterator-OverrideFirstEventTest-2.ics` | `tests/VObject/Recur/EventIterator/OverrideFirstEventTest.php`, calendar 2, in `testOverrideFirstEvent` | extracted |
 | `vobject/Recur-EventIterator-OverrideFirstEventTest-3.ics` | `tests/VObject/Recur/EventIterator/OverrideFirstEventTest.php`, calendar 3, in `testRemoveFirstEvent` | extracted |
@@ -187,19 +172,20 @@ Source: <https://github.com/sabre-io/vobject>, commit `07b55f458a4a2b4490766e666
 | `vobject/FreeBusyGeneratorTest-21.ics` | `tests/VObject/FreeBusyGeneratorTest.php`, calendar 21, in `testNoValidInstances` | extracted |
 | `vobject/FreeBusyGeneratorTest-27.ics` | `tests/VObject/FreeBusyGeneratorTest.php`, calendar 27, in `testVAvailabilityOfficeHours` | extracted |
 | `vobject/FreeBusyGeneratorTest-29.ics` | `tests/VObject/FreeBusyGeneratorTest.php`, calendar 29, in `testVAvailabilityOfficeHoursVacation` | extracted |
-| `vobject/ITip-BrokerProcessReplyTest-6.ics` | `tests/VObject/ITip/BrokerProcessReplyTest.php`, calendar 6, in `testReplyWithTz` | extracted, edited |
-| `vobject/ITip-BrokerProcessReplyTest-25.ics` | `tests/VObject/ITip/BrokerProcessReplyTest.php`, calendar 25, in `testReplyNewExceptionRecurrenceIdInDifferentTz` | extracted, edited |
-| `vobject/ITip-BrokerAttendeeReplyTest-27.ics` | `tests/VObject/ITip/BrokerAttendeeReplyTest.php`, calendar 27, in `testCreateReplyByExceptionAllDay` | extracted, edited |
+| `vobject/ITip-BrokerProcessReplyTest-6.ics` | `tests/VObject/ITip/BrokerProcessReplyTest.php`, calendar 6, in `testReplyWithTz` | extracted; replaced addresses |
+| `vobject/ITip-BrokerProcessReplyTest-25.ics` | `tests/VObject/ITip/BrokerProcessReplyTest.php`, calendar 25, in `testReplyNewExceptionRecurrenceIdInDifferentTz` | extracted; replaced addresses |
+| `vobject/ITip-BrokerAttendeeReplyTest-27.ics` | `tests/VObject/ITip/BrokerAttendeeReplyTest.php`, calendar 27, in `testCreateReplyByExceptionAllDay` | extracted; replaced addresses |
 | `vobject/TimeZoneUtilTest-2.ics` | `tests/VObject/TimeZoneUtilTest.php`, calendar 2, in `testWhetherMicrosoftIsStillInsane` | extracted |
-| `vobject/TimeZoneUtilTest-6.ics` | `tests/VObject/TimeZoneUtilTest.php`, calendar 6, in `testLjubljanaBug` | extracted |
 
 ## calendarserver
 
 Source: <https://github.com/apple/ccs-calendarserver>, commit `13c706b985fb728b9aab42dc0fef85aae21921c3`. Licence: Apache-2.0, stated in `LICENSE.txt`.
 
+Copyright (c) 2005-2017 Apple Inc. All rights reserved.
+
 | File under `vendored/` | In the source | Change |
 |---|---|---|
-| `calendarserver/test_icalendar-1.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 1, in `test_component_equality` | extracted, edited |
+| `calendarserver/test_icalendar-1.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 1, in `test_component_equality` | extracted |
 | `calendarserver/test_icalendar-8.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 8, in `test_component_validate_and_fix` | extracted |
 | `calendarserver/test_icalendar-11.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 11, in `test_component_timezone_validate` | extracted |
 | `calendarserver/test_icalendar-18.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 18, in `test_organizers_by_instance` | extracted |
@@ -224,13 +210,13 @@ Source: <https://github.com/apple/ccs-calendarserver>, commit `13c706b985fb728b9
 | `calendarserver/test_icalendar-233.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 233, in `test_mismatched_until` | extracted |
 | `calendarserver/test_icalendar-238.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 238, in `test_remove_exdate` | extracted |
 | `calendarserver/test_icalendar-241.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 241, in `test_remove_exdate` | extracted |
-| `calendarserver/test_icalendar-251.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 251, in `test_perUserData` | extracted, edited |
+| `calendarserver/test_icalendar-251.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 251, in `test_perUserData` | extracted |
 | `calendarserver/test_icalendar-309.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 309, in `test_hasInstancesAfter` | extracted |
-| `calendarserver/test_icalendar-313.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 313, in `test_hasInstancesAfter` | extracted, edited |
-| `calendarserver/test_icalendar-317.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 317, in `test_hasInstancesAfter` | extracted, edited |
+| `calendarserver/test_icalendar-313.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 313, in `test_hasInstancesAfter` | extracted; replaced texts |
+| `calendarserver/test_icalendar-317.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 317, in `test_hasInstancesAfter` | extracted; replaced texts |
 | `calendarserver/test_icalendar-397.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 397, in `test_onlyFuturePastInstances` | extracted |
-| `calendarserver/test_icalendar-433.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 433, in `test_adjustedTransp` | extracted, edited |
-| `calendarserver/test_icalendar-464.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 464, in `test_missingCommentDatestamp` | extracted, edited |
+| `calendarserver/test_icalendar-433.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 433, in `test_adjustedTransp` | extracted |
+| `calendarserver/test_icalendar-464.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 464, in `test_missingCommentDatestamp` | extracted |
 | `calendarserver/test_icalendar-465.ics` | `twistedcaldav/test/test_icalendar.py`, calendar 465, in `test_maxAttachmentsPerInstance` | extracted |
 
 ## icalendar
@@ -240,7 +226,7 @@ Source: <https://github.com/collective/icalendar>, commit `6764f519c2f5b49057d86
 | File under `vendored/` | In the source | Change |
 |---|---|---|
 | `icalendar/calendars-broken_dtstart.ics` | `src/icalendar/tests/calendars/broken_dtstart.ics` |  |
-| `icalendar/calendars-broken_ical.ics` | `src/icalendar/tests/calendars/broken_ical.ics` | edited |
+| `icalendar/calendars-broken_ical.ics` | `src/icalendar/tests/calendars/broken_ical.ics` | replaced texts |
 | `icalendar/calendars-bom_calendar.ics` | `src/icalendar/tests/calendars/bom_calendar.ics` |  |
 | `icalendar/calendars-empty_RDATE.ics` | `src/icalendar/tests/calendars/empty_RDATE.ics` |  |
 | `icalendar/calendars-issue_1081_empty_rdate.ics` | `src/icalendar/tests/calendars/issue_1081_empty_rdate.ics` |  |
@@ -252,27 +238,20 @@ Source: <https://github.com/collective/icalendar>, commit `6764f519c2f5b49057d86
 | `icalendar/calendars-issue_1633_freebusy_with_dates.ics` | `src/icalendar/tests/calendars/issue_1633_freebusy_with_dates.ics` |  |
 | `icalendar/calendars-issue_1633_rdate_with_dates.ics` | `src/icalendar/tests/calendars/issue_1633_rdate_with_dates.ics` |  |
 | `icalendar/calendars-issue_1633_rdate_with_dates_and_tzid.ics` | `src/icalendar/tests/calendars/issue_1633_rdate_with_dates_and_tzid.ics` |  |
-| `icalendar/calendars-issue_313_globally_unique_tzid.ics` | `src/icalendar/tests/calendars/issue_313_globally_unique_tzid.ics` | edited |
+| `icalendar/calendars-issue_313_globally_unique_tzid.ics` | `src/icalendar/tests/calendars/issue_313_globally_unique_tzid.ics` | replaced host names, texts |
 | `icalendar/calendars-issue_722_missing_VTIMEZONE_custom.ics` | `src/icalendar/tests/calendars/issue_722_missing_VTIMEZONE_custom.ics` |  |
-| `icalendar/calendars-issue_722_timezone_transition_ambiguity.ics` | `src/icalendar/tests/calendars/issue_722_timezone_transition_ambiguity.ics` | edited |
-| `icalendar/calendars-issue_836_do_not_quote_tzid.ics` | `src/icalendar/tests/calendars/issue_836_do_not_quote_tzid.ics` | edited |
-| `icalendar/calendars-issue_1795_duplicate_single_properties.ics` | `src/icalendar/tests/calendars/issue_1795_duplicate_single_properties.ics` | edited |
-| `icalendar/calendars-invalid_duration.ics` | `src/icalendar/tests/calendars/invalid_duration.ics` | edited |
-| `icalendar/calendars-parsing_error.ics` | `src/icalendar/tests/calendars/parsing_error.ics` | edited |
+| `icalendar/calendars-issue_722_timezone_transition_ambiguity.ics` | `src/icalendar/tests/calendars/issue_722_timezone_transition_ambiguity.ics` | replaced texts |
+| `icalendar/calendars-invalid_duration.ics` | `src/icalendar/tests/calendars/invalid_duration.ics` | replaced texts |
 | `icalendar/calendars-parsing_error_in_UTC_offset.ics` | `src/icalendar/tests/calendars/parsing_error_in_UTC_offset.ics` |  |
-| `icalendar/calendars-period_with_timezone.ics` | `src/icalendar/tests/calendars/period_with_timezone.ics` |  |
 | `icalendar/calendars-timezone_rdate.ics` | `src/icalendar/tests/calendars/timezone_rdate.ics` |  |
-| `icalendar/calendars-timezone_same_start_and_offset.ics` | `src/icalendar/tests/calendars/timezone_same_start_and_offset.ics` |  |
-| `icalendar/calendars-america_new_york.ics` | `src/icalendar/tests/calendars/america_new_york.ics` | edited |
-| `icalendar/calendars-pacific_fiji.ics` | `src/icalendar/tests/calendars/pacific_fiji.ics` | edited |
+| `icalendar/calendars-america_new_york.ics` | `src/icalendar/tests/calendars/america_new_york.ics` | replaced texts |
+| `icalendar/calendars-pacific_fiji.ics` | `src/icalendar/tests/calendars/pacific_fiji.ics` | replaced URLs, texts |
 | `icalendar/calendars-small_bad_calendar.ics` | `src/icalendar/tests/calendars/small_bad_calendar.ics` |  |
-| `icalendar/calendars-issue_526_calendar_with_events.ics` | `src/icalendar/tests/calendars/issue_526_calendar_with_events.ics` |  |
-| `icalendar/calendars-issue_1050_forward_timezone_reference.ics` | `src/icalendar/tests/calendars/issue_1050_forward_timezone_reference.ics` | edited |
+| `icalendar/calendars-issue_1050_forward_timezone_reference.ics` | `src/icalendar/tests/calendars/issue_1050_forward_timezone_reference.ics` | replaced texts |
 | `icalendar/calendars-fuzz_testcase_0_char_in_component_name.ics` | `src/icalendar/tests/calendars/fuzz_testcase_0_char_in_component_name.ics` |  |
 | `icalendar/calendars-fuzz_testcase_invalid_month.ics` | `src/icalendar/tests/calendars/fuzz_testcase_invalid_month.ics` |  |
 | `icalendar/calendars-fuzz_testcase_vtimezone_lone_cr.ics` | `src/icalendar/tests/calendars/fuzz_testcase_vtimezone_lone_cr.ics` |  |
-| `icalendar/events-event_with_recurrence.ics` | `src/icalendar/tests/events/event_with_recurrence.ics` | edited |
-| `icalendar/events-event_with_recurrence_exdates_on_different_lines.ics` | `src/icalendar/tests/events/event_with_recurrence_exdates_on_different_lines.ics` | edited |
+| `icalendar/events-event_with_recurrence.ics` | `src/icalendar/tests/events/event_with_recurrence.ics` | replaced texts |
 | `icalendar/events-issue_156_RDATE_with_PERIOD_list.ics` | `src/icalendar/tests/events/issue_156_RDATE_with_PERIOD_list.ics` |  |
 | `icalendar/events-issue_184_broken_representation_of_period.ics` | `src/icalendar/tests/events/issue_184_broken_representation_of_period.ics` |  |
 | `icalendar/events-issue_464_invalid_rdate.ics` | `src/icalendar/tests/events/issue_464_invalid_rdate.ics` |  |
