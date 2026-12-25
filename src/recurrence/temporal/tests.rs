@@ -1,6 +1,6 @@
 use super::*;
 use crate::recurrence::cron::{Cron, Dialect};
-use crate::recurrence::{Occurrences, RecurrenceSet, Schedule, Transition, PRE_TRANSITION};
+use crate::recurrence::{Gap, Occurrences, RecurrenceSet, Schedule, Transition, PRE_TRANSITION};
 use alloc::string::ToString;
 use alloc::vec;
 
@@ -1409,4 +1409,69 @@ fn reported_cron_strings() {
         items(&plan, "20250405T120000Z", "20250406T120000Z"),
         ["20250405T154500Z", "20250405T161500Z"]
     );
+}
+
+/// A query passes its budget on to each test of an exclusion, so a small one
+/// shows that a test does not go through all the labels between the offsets on
+/// the two sides of a change. Apia left out December 30 of 2011.
+#[test]
+fn excluding_every_second_near_a_change_is_cheap() {
+    let changes = [Transition {
+        at: at("20111230T100000Z"),
+        offset: 50_400,
+    }];
+    let table = Zone::new("Pacific/Apia", "1", -36_000, &changes).unwrap();
+    let seconds = hourly()
+        .with(Field::Minute, &[Range::span(0, 59)])
+        .and_then(|c| c.with(Field::Second, &[Range::span(0, 59)]))
+        .unwrap();
+    let december = seconds.clone().with(Field::Month, &one(12)).unwrap();
+    let spec = only(seconds).exclude(december).unwrap();
+    let zones = [
+        table,
+        #[cfg(feature = "iana")]
+        crate::recurrence::IanaZone::load("Pacific/Apia")
+            .unwrap()
+            .as_zone(),
+    ];
+    for zone in zones {
+        let plan = spec.compile_in(zone, None).unwrap();
+        for hours in (-120..48).step_by(5) {
+            let t = Instant(changes[0].at.0 + hours * 3_600 + 7);
+            // Local December ends at 10:00Z of the 31st.
+            let excluded = t < at("20111231T100000Z");
+            assert_eq!(plan.matches(t, 12), Ok(!excluded), "{t}");
+            // Each of the 100 seconds costs its own unit.
+            let window = t..Instant(t.0 + 100);
+            let page = plan.between(
+                window,
+                Limits {
+                    items: 16,
+                    work: 320,
+                },
+            );
+            let count = if excluded { 0 } else { 16 };
+            assert_eq!(page.unwrap().items.len(), count, "{t}");
+            let limits = Limits {
+                items: 16,
+                work: 400,
+            };
+            for gap in [Gap::Skip, Gap::ShiftForward, Gap::ShiftBackward] {
+                let policy = Some(Policy {
+                    gap,
+                    ..LITERAL_CLOCK
+                });
+                let plan = spec.compile_in(plan.zone.clone().unwrap(), policy).unwrap();
+                let page = plan.overlapping(t..Instant(t.0 + 100), limits);
+                let ample = plan.overlapping(
+                    t..Instant(t.0 + 100),
+                    Limits {
+                        items: 16,
+                        work: 1_000_000,
+                    },
+                );
+                assert_eq!(page, ample, "{t} {gap:?}");
+            }
+        }
+    }
 }

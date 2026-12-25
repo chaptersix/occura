@@ -14,9 +14,12 @@ use proptest::test_runner::{Config, FileFailurePersistence, RngSeed, TestRunner}
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::io::Write;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Mutex;
+use std::time::{Duration, Instant as Clock};
 
 pub fn instant(t: i64) -> Instant {
     Instant::from_unix(t).unwrap()
@@ -46,6 +49,9 @@ pub fn config(cases: u32, seed: u64) -> Config {
 /// draw the same cases in the same order, and each case is checked by the
 /// first thread to reach it. The thread whose case fails shrinks, saves and
 /// reports it as usual, and the others stop. `check` fails by panicking.
+///
+/// A case that takes longer than [`SLOW`] is written to stderr while it is still
+/// being checked, so a run that is stopped by a time limit names it.
 pub fn on_every_core<S: Strategy>(
     config: Config,
     file: &'static str,
@@ -56,12 +62,33 @@ pub fn on_every_core<S: Strategy>(
     on_threads(threads, config, file, strategy, check);
 }
 
+/// When to name a case that is still being checked.
+const SLOW: Duration = Duration::from_secs(30);
+
 pub fn on_threads<S: Strategy>(
+    threads: usize,
+    config: Config,
+    file: &'static str,
+    strategy: impl Fn() -> S + Sync,
+    check: impl Fn(S::Value) + Sync,
+) {
+    // Not `eprintln!`: the test harness would hold its text back until the end
+    // of the test.
+    let report = |text: &str| {
+        let _ = writeln!(std::io::stderr(), "{text}");
+    };
+    on_threads_watched(threads, config, file, strategy, check, SLOW, report);
+}
+
+/// `report` gets one text for each case that takes longer than `slow`.
+pub fn on_threads_watched<S: Strategy>(
     threads: usize,
     mut config: Config,
     file: &'static str,
     strategy: impl Fn() -> S + Sync,
     check: impl Fn(S::Value) + Sync,
+    slow: Duration,
+    report: impl Fn(&str) + Sync,
 ) {
     assert!(
         matches!(config.rng_seed, RngSeed::Fixed(_)),
@@ -71,7 +98,11 @@ pub fn on_threads<S: Strategy>(
     let cases = config.cases as usize;
     let taken = Mutex::new(BTreeSet::new());
     let failed = AtomicBool::new(false);
-    let run = || {
+    // The case that each thread checks, and since when.
+    let checked_now: Vec<Mutex<Option<(Clock, String)>>> =
+        (0..threads).map(|_| Mutex::new(None)).collect();
+    let run = |thread: usize| {
+        let note = |now| *checked_now[thread].lock().unwrap() = now;
         // Calls so far. Until a case fails, that is its place in the order.
         let calls = Cell::new(0);
         // Set while `check` runs, so it stays set if that panics. Every later
@@ -81,6 +112,8 @@ pub fn on_threads<S: Strategy>(
         let mut runner = TestRunner::new(config.clone());
         let result = runner.run(&strategy(), |case| {
             let place = calls.replace(calls.get() + 1);
+            // Also after a check that panicked.
+            note(None);
             if checking.get() {
                 shrinking.set(true);
                 failed.store(true, Ordering::Relaxed);
@@ -88,11 +121,14 @@ pub fn on_threads<S: Strategy>(
             let skip = failed.load(Ordering::Relaxed) || !taken.lock().unwrap().insert(place);
             if shrinking.get() || !skip {
                 checking.set(true);
+                note(Some((Clock::now(), format!("case {place}: {case:?}"))));
                 check(case);
+                note(None);
                 checking.set(false);
             }
             Ok(())
         });
+        note(None);
         if let Err(e) = result {
             failed.store(true, Ordering::Relaxed);
             panic!("{e}\n{runner}");
@@ -100,8 +136,23 @@ pub fn on_threads<S: Strategy>(
         calls.get()
     };
     let calls: Vec<usize> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(run)).collect();
+        let run = &run;
+        let threads: Vec<_> = (0..threads).map(|n| scope.spawn(move || run(n))).collect();
+        let (done, end) = channel::<()>();
+        let (checked_now, report) = (&checked_now, &report);
+        scope.spawn(move || {
+            while end.recv_timeout(slow / 10) == Err(RecvTimeoutError::Timeout) {
+                for now in checked_now {
+                    // Each case once.
+                    let long = now.lock().unwrap().take_if(|(t, _)| t.elapsed() >= slow);
+                    if let Some((_, case)) = long {
+                        report(&format!("{file}: still checking after {slow:?}: {case}"));
+                    }
+                }
+            }
+        });
         let ended: Vec<_> = threads.into_iter().map(|t| t.join()).collect();
+        drop(done);
         ended
             .into_iter()
             .map(|end| end.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))

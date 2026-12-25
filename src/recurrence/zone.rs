@@ -268,30 +268,34 @@ impl Zone {
     /// is up to two days wide. Tables have no [`Neighborhood`] and need none
     /// of this.
     #[cfg(feature = "iana")]
-    pub(super) fn first_gap_after(&self, t: i64) -> i64 {
-        let Source::Iana(IanaZone { zone, .. }) = &self.source else {
-            return i64::MAX;
-        };
-        let cycle = cycle(t);
-        let Ok(start) = stamp(t - cycle) else {
-            return i64::MAX;
-        };
-        let end = Instant(t + 2 * DAY - cycle).unix_seconds();
-        let mut before = zone.to_offset(start).seconds();
+    pub(super) fn first_gap_after(&self, mut t: i64) -> i64 {
+        let end = t + 2 * DAY;
         let mut least = i64::MAX;
-        for change in zone.following(start) {
-            let at = change.timestamp().as_second();
-            if at > end {
-                break;
-            }
-            let after = change.offset().seconds();
+        while let Some((at, before, after)) = self.change_after(t).filter(|c| c.0 <= end) {
             if after > before {
-                let first = at - i64::from(after - before);
-                least = least.min(first - Instant(0).unix_seconds() + cycle);
+                least = least.min(at - (after - before));
             }
-            before = after;
+            t = at;
         }
         least
+    }
+    /// The first transition strictly after `t`, with the offsets on its two
+    /// sides, which can be equal. `None` without one, or if `t` is outside the
+    /// supported instants.
+    pub(super) fn change_after(&self, t: i64) -> Option<(i64, i64, i64)> {
+        let before = self.reading(t).ok()? - t;
+        match &self.source {
+            Source::Table(table) => {
+                let i = table.changes.partition_point(|c| c.at.0 <= t);
+                let change = table.changes.get(i)?;
+                Some((change.at.0, before, change.offset.into()))
+            }
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => {
+                let at = zone.change_after(t).ok()?;
+                Some((at, before, self.reading(at).ok()? - at))
+            }
+        }
     }
     /// The greatest offset less the least one, over the supported instants.
     pub(super) fn offset_width(&self) -> i64 {
