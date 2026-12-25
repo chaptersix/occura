@@ -155,7 +155,7 @@ impl<'a> Reader<'a> {
                 scan,
             };
             let number = cut.head.number;
-            let result = self.line(&mut cut, valid.is_some(), lexer.after());
+            let result = self.line(&mut cut, valid.is_some(), lexer.rest());
             self.count(cut.scan.examined());
             result.map_err(|(error, line)| Fault::new(error, line.unwrap_or(number)))?;
         }
@@ -169,13 +169,16 @@ impl<'a> Reader<'a> {
         self.examined = self.examined.saturating_add(octets);
     }
     /// One content line. An error is a fault of the stream, in this line unless
-    /// it names another.
+    /// it names another. `rest` is the input after it.
     fn line(
         &mut self,
         cut: &mut Cut<'_, 'a>,
         valid: bool,
-        after: (&'a [u8], usize),
+        rest: &'a [u8],
     ) -> Result<(), (Error, Option<usize>)> {
+        if let Some(draft) = &mut self.draft {
+            draft.component.text &= valid;
+        }
         let structure = cut.text.is_some() && matches!(cut.name.key, BEGIN | END);
         if structure {
             if cut.stop != Some(b':') {
@@ -183,8 +186,8 @@ impl<'a> Reader<'a> {
             }
             let value = cut.scan.rest();
             return match cut.name.key {
-                BEGIN => self.begin(value, cut.head.number, after).map_err(here),
-                _ => self.end(value, cut.head.from),
+                BEGIN => self.begin(value, &cut.head).map_err(here),
+                _ => self.end(value, rest),
             };
         }
         let Some(object) = &mut self.object else {
@@ -212,12 +215,8 @@ impl<'a> Reader<'a> {
             }
         }
     }
-    fn begin(
-        &mut self,
-        value: &[u8],
-        line: usize,
-        (body, first): (&'a [u8], usize),
-    ) -> Result<(), Error> {
+    fn begin(&mut self, value: &[u8], head: &Head<'a>) -> Result<(), Error> {
+        let line = head.number;
         self.count(value.len());
         let mut short = Name::default();
         let mut name = Vec::new();
@@ -260,8 +259,8 @@ impl<'a> Reader<'a> {
         } else if let Some(kind) = kind.filter(|_| self.skipped == 0) {
             let component = Component {
                 line,
-                body,
-                first,
+                octets: head.from,
+                text: true,
                 overriding: false,
                 dated: false,
                 fragment: 0,
@@ -282,8 +281,8 @@ impl<'a> Reader<'a> {
         self.open.push(Open { name, line });
         Ok(())
     }
-    /// `from` is the input from this END line on.
-    fn end(&mut self, value: &[u8], from: &[u8]) -> Result<(), (Error, Option<usize>)> {
+    /// `rest` is the input after this END line.
+    fn end(&mut self, value: &[u8], rest: &[u8]) -> Result<(), (Error, Option<usize>)> {
         let open = self.open.pop().ok_or((STRUCTURE, None))?;
         if open.name.len() == value.len() {
             self.count(value.len().saturating_mul(2));
@@ -294,7 +293,7 @@ impl<'a> Reader<'a> {
         if self.skipped > 0 {
             self.skipped = self.skipped.saturating_sub(1);
         } else if let Some(draft) = self.draft.take() {
-            self.component(draft, from)
+            self.component(draft, rest)
                 .map_err(|(error, line)| (error, Some(line)))?;
         } else if let Some(object) = self.object.take() {
             if !object.version {
@@ -309,7 +308,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
     /// Put a complete component into its row.
-    fn component(&mut self, draft: Draft<'a>, from: &[u8]) -> Result<(), (Error, usize)> {
+    fn component(&mut self, draft: Draft<'a>, rest: &[u8]) -> Result<(), (Error, usize)> {
         let Draft {
             kind,
             mut component,
@@ -319,8 +318,8 @@ impl<'a> Reader<'a> {
             ..
         } = draft;
         let line = component.line;
-        let len = component.body.len().saturating_sub(from.len());
-        component.body = component.body.get(..len).unwrap_or_default();
+        let len = component.octets.len().saturating_sub(rest.len());
+        component.octets = component.octets.get(..len).unwrap_or_default();
         // A line has one fault, so the two are never in the same line.
         let master = master.filter(|_| !component.overriding);
         let faults = component.fault.take().into_iter().chain(master);

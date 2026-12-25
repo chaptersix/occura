@@ -6,7 +6,7 @@
 //! Reading does not evaluate dates, rules or zones yet. An example whose fault
 //! or occurrences come from those is here only to show that its lines have no
 //! fault, and says so with `clean`.
-use occura::recurrence::ical::{Event, Fault, Kind, Stream};
+use occura::recurrence::ical::{Event, Fault, Kind, Lines, Stream};
 use occura::recurrence::{Error, Reason, Zone, Zones};
 use Error::{InputLimit, Invalid, Unsupported};
 use Kind::{Journal, Todo};
@@ -198,8 +198,9 @@ fn a_fold_inside_a_character() {
     let stream = Stream::read(&file).unwrap();
     let event = stream.events().next().unwrap();
     assert!(event.fault().is_none());
-    let lines = event.components().next().unwrap().lines();
-    assert_eq!(lines.last().unwrap().unwrap().text(), "SUMMARY:Caf\u{E9}");
+    let lines = event.components().next().unwrap().lines().unwrap();
+    let texts: Vec<_> = lines.map(|line| line.text().to_string()).collect();
+    assert_eq!(texts[6], "SUMMARY:Caf\u{E9}");
 }
 
 #[test]
@@ -224,7 +225,13 @@ fn malformed_lines() {
     faulty(a().after(9, [b"SUMMARY:Caf\xE9"]), CONTENT, 10);
     // BEGIN and END without `:` or `;` are no structure.
     faulty(a().after(9, ["BEGIN", "END"]), CONTENT, 10);
+    faulty(a().after(9, ["END"]), CONTENT, 10);
+    refused(a().after(3, ["END"]), CONTENT, 4);
+    refused(a().set(4, "BEGIN VEVENT"), CONTENT, 4);
+    clean(a().after(9, ["BEGIN:VALARM", "END", "END:VALARM"]));
+    // Nor are they if the line is not UTF-8. Line 10 closes nothing.
     faulty(a().after(9, [b"END:VEVENT\xFF"]), CONTENT, 10);
+    refused(a().set(10, b"END:VEVENT\xE9"), STRUCTURE, 11);
     // The first of two faults.
     faulty(a().after(5, ["Room 4"]).after(9, ["Room 5"]), CONTENT, 6);
 }
@@ -439,6 +446,8 @@ fn components_that_open_only_in_their_place() {
     refused(a().after(9, ["BEGIN:VCALENDAR"]), STRUCTURE, 10);
     let inside = ["BEGIN:X-A", "BEGIN:VCALENDAR", "END:VCALENDAR", "END:X-A"];
     refused(a().after(3, inside), STRUCTURE, 5);
+    let parameter = ["BEGIN:X-A", "BEGIN;X-B=1:VEVENT", "END:VEVENT", "END:X-A"];
+    refused(a().after(3, parameter), STRUCTURE, 5);
     for name in ["VEVENT", "VTODO", "VJOURNAL", "VFREEBUSY", "vtimezone"] {
         let nested = [format!("BEGIN:{name}"), format!("END:{name}")];
         refused(a().after(9, nested.clone()), STRUCTURE, 10);
@@ -454,6 +463,15 @@ fn components_that_open_only_in_their_place() {
 #[test]
 fn skipped_components() {
     clean(a().after(9, ["BEGIN:VALARM", "Room 4", "END", "END:VALARM"]));
+    let nested = [
+        "BEGIN:X-A",
+        "BEGIN:VEVENT",
+        "BEGIN:VEVENT",
+        "END:VEVENT",
+        "END:VEVENT",
+        "END:X-A",
+    ];
+    clean_at(a().after(3, nested), 10);
     clean_at(
         a().after(3, ["BEGIN:X-A", "BEGIN:VEVENT", "END:VEVENT", "END:X-A"]),
         8,
@@ -724,8 +742,36 @@ fn faults_of_an_override_that_wait() {
 
 // ---- lines ----
 
+/// The number and text of each line of each component of the only event.
+fn lines(file: &File) -> Vec<Option<Vec<(usize, String)>>> {
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let mut events = stream.events();
+    let event = events.next().unwrap();
+    assert!(events.next().is_none());
+    let numbered = |lines: Lines<'_>| lines.map(|l| (l.number(), l.text().into())).collect();
+    let components = event.components();
+    components.map(|c| c.lines().map(numbered)).collect()
+}
+fn numbered<'a>(lines: impl IntoIterator<Item = (usize, &'a str)>) -> Option<Vec<(usize, String)>> {
+    let owned = |(n, text): (usize, &str)| (n, text.to_string());
+    Some(lines.into_iter().map(owned).collect())
+}
+
 #[test]
 fn the_lines_of_a_component() {
+    // From BEGIN to END, without empty lines.
+    assert_eq!(
+        lines(&a()),
+        [numbered((4..=10).zip(A[3..10].iter().copied()))]
+    );
+    let numbers = [4, 5, 6, 7, 8, 9, 11];
+    let spaced = numbered(numbers.into_iter().zip(A[3..10].iter().copied()));
+    assert_eq!(lines(&a().after(9, [""])), [spaced]);
+}
+
+#[test]
+fn the_lines_of_each_component() {
     let alarm = [
         "BEGIN:VALARM",
         "TRIGGER:x",
@@ -736,51 +782,52 @@ fn the_lines_of_a_component() {
     let file = b()
         .after(5, ["SUMMARY:one", "\t two"])
         .after(9, alarm)
-        .octets();
-    let stream = Stream::read(&file).unwrap();
-    let event = stream.events().next().unwrap();
-    let lines: Vec<Vec<(usize, String)>> = event
-        .components()
-        .map(|component| {
-            let lines = component.lines().map(Result::unwrap);
-            lines.map(|l| (l.number(), l.text().into())).collect()
-        })
-        .collect();
-    let numbered = |lines: &[(usize, &str)]| -> Vec<(usize, String)> {
-        lines
-            .iter()
-            .map(|(n, text)| (*n, text.to_string()))
-            .collect()
-    };
-    let first = numbered(&[
+        .set(16, "end:v\r\n EVENT");
+    let first = numbered([
+        (4, A[3]),
         (5, A[4]),
         (6, "SUMMARY:one two"),
         (8, A[5]),
         (9, A[6]),
         (10, A[7]),
         (11, A[8]),
+        (12, "BEGIN:VALARM"),
+        (13, "TRIGGER:x"),
+        (14, "END:VALARM"),
         (16, "X-B;A=^n:\\n"),
+        (17, A[9]),
     ]);
-    let second = [
+    let second = numbered([
+        (18, OVERRIDE[0]),
         (19, OVERRIDE[1]),
         (20, OVERRIDE[2]),
         (21, OVERRIDE[3]),
         (22, OVERRIDE[4]),
-    ];
-    assert_eq!(lines, [first, numbered(&second)]);
+        (23, "end:vEVENT"),
+    ]);
+    assert_eq!(lines(&file), [first, second]);
 }
 
 #[test]
-fn a_line_that_is_no_text() {
-    let file = a().after(6, [b"X-A:\xFF"]).octets();
-    let stream = Stream::read(&file).unwrap();
-    let event = stream.events().next().unwrap();
-    let lines: Vec<_> = event.components().next().unwrap().lines().collect();
-    assert_eq!(lines.len(), 6);
-    let bad = lines[2].as_ref().unwrap_err();
-    assert_eq!(pair(bad), (CONTENT, 7));
-    assert_eq!(bad.to_string(), "line 7: invalid: content line");
-    assert_eq!(lines[3].as_ref().unwrap().number(), 8);
+fn a_component_with_a_line_that_is_no_text_gives_none() {
+    let file = a().after(9, [b"SUMMARY:Caf\xE9"]);
+    assert_eq!(lines(&file), [None]);
+    faulty(file, CONTENT, 10);
+    // Also in a component skipped inside it.
+    let alarm: [&[u8]; 3] = [b"BEGIN:VALARM", b"X-A:\xE9", b"END:VALARM"];
+    let file = a().after(9, alarm);
+    assert_eq!(lines(&file), [None]);
+    faulty(file, CONTENT, 11);
+    // Whatever the first fault is.
+    assert_eq!(lines(&a().after(5, ["Room 4"]).after(9, [b"\xE9"])), [None]);
+    // The other component of the row gives its own.
+    let file = b().after(9, [b"X-A:\xE9"]);
+    let second = numbered((12..=17).zip(OVERRIDE[..6].iter().copied()));
+    assert_eq!(lines(&file), [None, second]);
+    // One past the limit of properties.
+    let file = comments(4_091).after(9, [b"X-A:\xE9"]);
+    assert_eq!(lines(&file), [None]);
+    faulty(file, InputLimit, 4_101);
 }
 
 // ---- limits ----

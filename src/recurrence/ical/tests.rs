@@ -262,7 +262,7 @@ fn altered_files_are_bounded_and_read_twice_alike() {
         state ^= state << 17;
         (state % n as u64) as usize
     };
-    let mut read = 0;
+    let (mut read, mut unread) = (0, 0);
     for _ in 0..60_000 {
         let mut text = String::from("BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n");
         for _ in 0..draw(24) {
@@ -284,14 +284,21 @@ fn altered_files_are_bounded_and_read_twice_alike() {
             let fault = event.fault();
             assert!(fault.is_some() || event.uid().is_some());
             for component in event.components() {
-                let lines = component.lines();
-                let numbers: Vec<usize> = lines
-                    .map(|line| line.map_or_else(|f| f.line(), |l| l.number()))
-                    .collect();
-                assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]));
-                assert!(numbers.iter().all(|&n| n > component.line()));
+                let Some(lines) = component.lines() else {
+                    assert!(fault.is_some());
+                    unread += 1;
+                    continue;
+                };
+                let lines: Vec<_> = lines.collect();
+                assert!(lines
+                    .windows(2)
+                    .all(|pair| pair[0].number() < pair[1].number()));
+                assert_eq!(lines[0].number(), component.line());
+                let last = lines.last().unwrap().text();
+                assert!(last.to_ascii_uppercase().starts_with("END:V"));
             }
         }
     }
     assert!(read > 5_000, "{read} events");
+    assert!(unread > 50, "{unread} components are not UTF-8");
 }

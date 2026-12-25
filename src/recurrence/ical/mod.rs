@@ -187,9 +187,10 @@ impl<'a> Event<'a> {
 #[derive(Debug, Clone)]
 pub struct Component<'a> {
     line: usize,
-    /// The octets between BEGIN and END, and the number of their first line.
-    body: &'a [u8],
-    first: usize,
+    /// From its BEGIN line to its END line, both included.
+    octets: &'a [u8],
+    /// Every line there is UTF-8.
+    text: bool,
     /// It has a line named RECURRENCE-ID.
     overriding: bool,
     /// It has a line named DTSTART, RRULE, RDATE, EXDATE or EXRULE.
@@ -204,16 +205,16 @@ impl<'a> Component<'a> {
     pub fn line(&self) -> usize {
         self.line
     }
-    /// The content lines directly in the component, without those of the
-    /// components inside it and without empty ones. They are unfolded and
-    /// otherwise as written.
+    /// The content lines from its BEGIN to its END, both included, with those
+    /// of the components inside it and without empty ones. They are unfolded
+    /// and otherwise as written.
     ///
-    /// A line that is not UTF-8 is a [`Fault`] in its place.
-    pub fn lines(&self) -> Lines<'a> {
-        Lines {
-            lexer: lines::Lexer::new(self.body, self.first),
-            open: 0,
-        }
+    /// `None` if one of them is not UTF-8. The event then has a
+    /// [fault](Event::fault). Its other components give their lines.
+    pub fn lines(&self) -> Option<Lines<'a>> {
+        self.text.then(|| Lines {
+            lexer: lines::Lexer::new(self.octets, self.line),
+        })
     }
 }
 
@@ -221,8 +222,6 @@ impl<'a> Component<'a> {
 #[derive(Debug, Clone)]
 pub struct Lines<'a> {
     lexer: lines::Lexer<'a>,
-    /// Components open inside this one.
-    open: usize,
 }
 
 /// One content line.

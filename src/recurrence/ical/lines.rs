@@ -1,6 +1,6 @@
 //! Octets to content lines, and a content line to its name, parameters and
 //! value.
-use super::{Error, Fault, Line, Lines, Reason};
+use super::{Error, Line, Lines, Reason};
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::mem;
 
@@ -97,9 +97,9 @@ impl<'a> Lexer<'a> {
     pub(super) fn line(&self) -> &[u8] {
         &self.line
     }
-    /// The input after that line and the number of its first line.
-    pub(super) fn after(&self) -> (&'a [u8], usize) {
-        (self.rest, self.number)
+    /// The input after that line.
+    pub(super) fn rest(&self) -> &'a [u8] {
+        self.rest
     }
     pub(super) fn examined(&self) -> usize {
         self.examined
@@ -107,30 +107,12 @@ impl<'a> Lexer<'a> {
 }
 
 impl Iterator for Lines<'_> {
-    type Item = Result<Line, Fault>;
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(head) = self.lexer.advance() {
-            let text = String::from_utf8(mem::take(&mut self.lexer.line));
-            if let Ok(text) = &text {
-                let (name, stop) = Scanner::new(text.as_bytes()).name();
-                if matches!(stop, Some(b':')) && matches!(name.key, BEGIN | END) {
-                    // Reading found that these nest.
-                    self.open = match name.key {
-                        BEGIN => self.open.saturating_add(1),
-                        _ => self.open.saturating_sub(1),
-                    };
-                    continue;
-                }
-            }
-            if self.open == 0 {
-                let number = head.number;
-                return Some(match text {
-                    Ok(text) => Ok(Line { number, text }),
-                    Err(_) => Err(Fault::new(Error::Invalid(Reason::ContentLine), number)),
-                });
-            }
-        }
-        None
+    type Item = Line;
+    fn next(&mut self) -> Option<Line> {
+        let number = self.lexer.advance()?.number;
+        // Reading found that every line is UTF-8.
+        let text = String::from_utf8(mem::take(&mut self.lexer.line)).ok()?;
+        Some(Line { number, text })
     }
 }
 
