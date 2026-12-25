@@ -1124,6 +1124,10 @@ impl Queries {
     /// The starts of `from..to` in pages, as `between` and, after the start `after`,
     /// `resume` give them. Each search "asks every included member for its first start",
     /// and so "can read a calendar beyond the start that they return or their lookahead".
+    /// "A spec is still one plan with one length, not a set", so without a lookahead the
+    /// labels count up to the end of the window, as in `overlapping`: after a start in the
+    /// last second, "a rejected label whose first projection is that start then fails a
+    /// plan".
     pub fn between(
         &self,
         window: Range<i64>,
@@ -1133,11 +1137,14 @@ impl Queries {
         let to = window.end.min(self.hi);
         let mut from = after.map_or(window.start, |after| after + 1).max(self.lo);
         let mut found = Vec::new();
-        // "A search that would begin at the end of the window asks nobody."
-        while from < to {
-            let Some(start) = self.search(from, to)? else {
-                break;
-            };
+        // "A query from a lower bound at or after the end of its window searches nothing and
+        // fails on nothing."
+        if from >= to {
+            return Ok((found, None));
+        }
+        // After a start in the last second this is `search(to, to)`. It finds no start, and
+        // fails for a label that projects first before `to` and last at or after it.
+        while let Some(start) = self.search(from, to)? {
             if !self.excludes(start)? {
                 if found.len() == items {
                     let more = found.last().copied();
