@@ -227,12 +227,14 @@ It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
 * 4,000 starts of a plan in which every second is a start, so also in the second
   pass of a repeated hour. An interval has starts from 1970 through 2100 only. The
   others are counted.
-* Windows near the same changes: 6,000 events, 800 sets of up to three neighbours and
-  1,500 plans of an interval or a cron expression, with eight or six windows each. Some
-  windows begin within a second of an end, or end just after a start. Up to six pages
-  of each are read, then one page of everything and one after an unrelated cursor. In
-  a set each member is included or excluded, or two are a set of their own. Some rules
-  get an UNTIL. That is about 220,000 page queries.
+* Windows near the same changes: eight for each of 6,000 events, three for each of
+  2,000 sets of up to three neighbours, and six for each of 1,500 plans of an interval
+  or a cron expression. Some windows begin within a second of an end, or end just after
+  a start. Up to six pages of each are read, then one page of everything and one after
+  an unrelated cursor. In a set each member is included or excluded, or two are a set of
+  their own. Some rules get an UNTIL, and some events and members an attached length,
+  up to the longest one. That is about 225,000 page queries.
+* `matches` on each of those sets at the starts, the changes and the seconds beside them.
 * 4,000 fragments of valid and faulty lines in any order, for the fault that is
   reported.
 
@@ -243,13 +245,14 @@ because the model has only one.
 A query in one of three classes is counted under its name and never as agreement. Each
 class has its smallest case as a test:
 
-* The set member order. A label is rejected in one member and another member of the
-  same kind has the start. [The outcome](engine.md#when-a-dst-error-affects-a-query)
-  is unspecified, and the evaluator's depends on the order of the members
-  ([issue 156](https://github.com/chaptersix/occura/issues/156)). For `matches` on a
-  set the model answers `Answer::Open` whenever a member fails. Only a fault of a
-  label or the right answer is accepted:
-  `members_that_fail_and_have_the_start`.
+* The set member order. One member fails and another member of the same kind has the
+  start. [The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and
+  the evaluator's depends on the order of the members
+  ([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
+  the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
+  answers `Answer::Open` for `matches` whenever a member fails. Where the text settles
+  the outcome, `outcomes` derives it from the model's answer for each member, and the
+  comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
 * A rejected label that projects first to a start in the last second of the window. A
   plan fails, and a set of it does not, since after that start nothing is left to ask
   its member. The model fails the set too:
