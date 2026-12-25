@@ -963,7 +963,31 @@ kinds:
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
 section has a case, the files are the octets that were written, and each version is the
-hash of its table. No test runs a model or the reader on them yet.
+hash of its table.
+
+[vtimezone_compared.rs](../design/vtimezone_compared.rs), by a third author, runs each case
+through the model in the mode that the case names, and compares all that it states:
+
+* the rows with their object, kind, UID, METHOD and line,
+* the items in the window of the case, or the fault with its class, reason and line,
+* the zones that the rows take from the file, none missing and none more. For each its
+  offset at the first supported instant, its changes and its version, and what it answers
+  on both sides of each change. For a zone with more changes than the case lists, the
+  listed ones and the offsets that the case gives for later instants.
+
+All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
+with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
+change and the version. The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If a case differs,
+the profile decides which side is wrong. Report it, and do not change a case, the model or a
+count. Two more tests change the mode or one stated value of a case and require a difference.
+
+A second implementation needs one function there, from the octets and the case to an
+`Answer`, and a test that gives it to `every_case`. It must use only the mode and the setting
+of the case.
+
+No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
+comparison fails if one is added. The reader is not compared yet.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -977,7 +1001,7 @@ modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
-cargo test --locked --manifest-path design/Cargo.toml --test vtimezone
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
