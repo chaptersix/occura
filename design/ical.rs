@@ -3755,7 +3755,7 @@ fn examples_of_the_faults_of_a_rule() {
         .expect("the table");
     let rows = table.lines().take_while(|line| line.starts_with('|'));
     let rows: Vec<Vec<&str>> = rows.map(|line| line.split('`').collect()).collect();
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 23);
     for row in rows {
         // `| `, the rule, ` | `, the error and the rest.
         rule_faults(UTC, &[(row[1], row[3])]);
@@ -3815,7 +3815,18 @@ fn faults_of_the_parts_of_a_rule() {
             ("BYMINUTE=,1", "Invalid(ClockRange)"),
             ("BYSECOND=1,", "Invalid(ClockRange)"),
             ("BYDAY=,MO", "Invalid(Weekday)"),
+            // No sign, with a digit or without.
             ("BYHOUR=+", "Invalid(ClockSyntax)"),
+            ("BYHOUR=-1", "Invalid(ClockSyntax)"),
+            ("BYMINUTE=-", "Invalid(ClockSyntax)"),
+            ("BYMINUTE=+0", "Invalid(ClockSyntax)"),
+            ("BYSECOND=+", "Invalid(ClockSyntax)"),
+            ("BYSECOND=+60", "Invalid(ClockSyntax)"),
+            ("BYMONTH=-", "Invalid(SelectorSyntax)"),
+            ("COUNT=+2", "Invalid(PositiveInteger)"),
+            ("COUNT=-1", "Invalid(PositiveInteger)"),
+            ("INTERVAL=+2", "Invalid(PositiveInteger)"),
+            ("INTERVAL=1.0", "Invalid(PositiveInteger)"),
             // The items from the left, and the day of one before its number.
             ("BYMONTHDAY=32,x", "Invalid(SelectorRange)"),
             ("BYMONTHDAY=x,32", "Invalid(SelectorSyntax)"),
@@ -3963,12 +3974,95 @@ fn faults_of_a_rule_with_its_start_in_their_order() {
     // Without a DTSTART there is no DATE start.
     let got = row(&event(&["RRULE:FREQ=DAILY;BYSECOND=60"]));
     assert_eq!(got, fault("Unsupported(LeapSecond) at 3"));
-    // A zoned start is compared as an instant, when the row is compiled.
-    let zoned = "DTSTART;NY:20240603T120000";
-    let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T155959Z");
-    assert_eq!(got, fault("Invalid at 3"));
-    let got = rule_of(zoned, "FREQ=DAILY;UNTIL=20240603T160000Z");
-    assert_eq!(got, items(&["0603 1600-1600"]));
+}
+
+/// "UNTIL is compared with the first instant that the policy selects for the start".
+#[test]
+fn an_until_before_a_zoned_start() {
+    const BEFORE: &str = "Invalid(UntilBeforeStart) at 3";
+    let built = |start: &str, until: &str, policy: Policy, more: &[&str]| {
+        let start = format!("DTSTART;NY:{start}");
+        let rule = format!("RRULE:FREQ=DAILY;UNTIL={until}");
+        let lines = [&[start.as_str(), rule.as_str()], more].concat();
+        let place = place("America/New_York", policy);
+        row_in(&event(&lines), place.context())
+    };
+    let with = |gap, fold| Policy { gap, fold };
+    let earlier = with(Gap::Forward, Fold::Earlier);
+    let later = with(Gap::Forward, Fold::Later);
+
+    // The start exists once, at 16:00Z.
+    let noon = "20240603T120000";
+    assert_eq!(built(noon, "20240603T155959Z", earlier, &[]), fault(BEFORE));
+    let one = items(&["0603 1600-1600"]);
+    assert_eq!(built(noon, "20240603T160000Z", earlier, &[]), one);
+    let added = ["RDATE;NY:20240605T120000"];
+    let got = built(noon, "20240603T155959Z", earlier, &added);
+    assert_eq!(got, fault(BEFORE));
+
+    // The start is repeated, at 05:30Z and 06:30Z.
+    let night = "20241103T013000";
+    let first = items(&["1103 0530-0530"]);
+    let second = items(&["1103 0630-0630"]);
+    let two = items(&["1103 0530-0530", "1103 0630-0630"]);
+    for (until, policy, want) in [
+        ("20241103T052959Z", earlier, fault(BEFORE)),
+        ("20241103T053000Z", earlier, first.clone()),
+        ("20241103T052959Z", BOTH, fault(BEFORE)),
+        ("20241103T053000Z", BOTH, first),
+        ("20241103T063000Z", BOTH, two),
+        ("20241103T062959Z", later, fault(BEFORE)),
+        ("20241103T063000Z", later, second),
+        // No instant is selected, so nothing is compared.
+        ("20241103T052959Z", SKIP, items(&[])),
+        ("20241104T063000Z", SKIP, items(&["1104 0630-0630"])),
+    ] {
+        let got = built(night, until, policy, &[]);
+        assert_eq!(got, want, "{until} {policy:?}");
+    }
+
+    // The start is missing. The offset before the gap gives 07:30Z.
+    let gap = "20240310T023000";
+    for (until, policy, want) in [
+        ("20240310T060000Z", SKIP, items(&[])),
+        ("20240310T072959Z", earlier, fault(BEFORE)),
+        ("20240310T073000Z", earlier, items(&["0310 0730-0730"])),
+        ("20240310T060000Z", REJECT, fault("MissingTime at 3")),
+    ] {
+        assert_eq!(built(gap, until, policy, &[]), want, "{until} {policy:?}");
+    }
+
+    // After the labels of EXDATE and RDATE, and before that of DTEND.
+    let (evening, until) = ("20240309T220000", "20240308T000000Z");
+    for (line, want) in [
+        ("EXDATE;NY:20240310T023000", "MissingTime at 3"),
+        ("RDATE;NY:20240310T023000", "MissingTime at 3"),
+        ("DTEND;NY:20240310T023000", BEFORE),
+    ] {
+        let got = built(evening, until, REJECT, &[line]);
+        assert_eq!(got, fault(want), "{line}");
+    }
+
+    // A start that the rule does not generate comes before the zone, and the zone
+    // before the comparison. June 3 is a Monday.
+    for (zone, rule, want) in [
+        (
+            "America/New_York",
+            "FREQ=WEEKLY;BYDAY=TU",
+            "Unsynchronized at 3",
+        ),
+        (
+            "Nowhere/Town",
+            "FREQ=WEEKLY;BYDAY=TU",
+            "Unsynchronized at 3",
+        ),
+        ("Nowhere/Town", "FREQ=WEEKLY;BYDAY=MO", "MissingZone at 3"),
+        ("America/New_York", "FREQ=WEEKLY;BYDAY=MO", BEFORE),
+    ] {
+        let start = format!("DTSTART;TZID={zone}:20240603T120000");
+        let got = rule_of(&start, &format!("{rule};UNTIL=20240602T160000Z"));
+        assert_eq!(got, fault(want), "{zone} {rule}");
+    }
 }
 
 #[test]
