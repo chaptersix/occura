@@ -856,14 +856,27 @@ exists yet. The tests are of these kinds:
   to six characters of a small alphabet, nesting by recursion for every sequence of
   up to six lines of a small set, folds at every octet of a file, and plans that
   `duration_reference.rs` reads from their text.
+* A comparison with [the model of a series](../design/series_reference.rs), by another
+  author, around the March change in New York: up to two overrides in each time basis,
+  with and without a master, under four policies. That model has no periods and no UTC
+  dates on a zoned start. Both expand a master with the same `enumeration.rs`.
 * A file with one octet replaced, at every place. Only the absence of a panic and
   the order of the rows are checked.
 
-The model answers `Open` where the document can be read in two ways, and `Elsewhere`
-where a fault of RRULE has no class in the sections above. A comparison must count
-these cases and compare nothing in them. The test `open_points` lists the first kind.
-It does not cover the definitions in a VTIMEZONE, which the document skips, the
-queries of a series, or the work of the reader.
+Where the document gives only the class of an error, the model has no reason for it,
+and a comparison compares the class alone. The model does not cover the definitions in
+a VTIMEZONE, which the document skips, the queries of a series, or the work of the
+reader.
+
+`Series::items(through)` lists every override, and the master from DTSTART to that
+second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
+cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
+at b, and t for `matches` at a start t. A label that a policy rejects fails the call if
+its first projection is at `through` or before. A query has a lower bound too, and an
+uncounted rule does not fail it for a label whose last projection is before that bound.
+This list has none, so a comparison of such faults needs a window that begins at DTSTART
+or earlier. The cutoff of each source of a series and of each member of a set is not
+modelled.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
