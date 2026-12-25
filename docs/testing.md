@@ -1129,7 +1129,7 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
-[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 194 cases for
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 205 cases for
 [the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
@@ -1146,10 +1146,13 @@ through the model in the mode that the case names, and compares all that it stat
   on both sides of each change. For a zone with more changes than the case lists, the
   listed ones and the offsets that the case gives for later instants.
 
-All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
-with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
-change and the version. The counts are pinned for each group of the table. Ten files are
-built from their description, and the number of their octets is checked. If a case differs,
+All 205 cases are compared whole, and all but six agree. They have 2 faults of a stream, and 325
+rows with 184 faults and 263 items. They state 122 zones with 210 changes, 117 of them with every
+change and the version. The six are refused only by the limit on [the days of the
+periods](icalendar.md#periods-of-a-definition), which the model does not have yet. They are listed
+by name and wait for #194. The test fails if one of them agrees, so that the entry is removed.
+The counts are pinned for each group of the table. Ten files are
+built from their description, and the number of their octets is checked. If another case differs,
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
 count. Two more tests change the mode or one stated value of a case and require a difference.
 
@@ -1160,11 +1163,12 @@ of the case.
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
 comparison fails if one is added.
 
-[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 194 cases through
-`Event::defined_zone`, without the model. It compares every stated zone, 118 in all, and 309 of
-the 314 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
-the mode, compiles the lines of the one component and queries them. The other 5 rows have an override
-or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
+`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 314 of
+the 325 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
+the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. The last 6 rows
+are those of the six cases that wait for #194, as above. If a
 case differs, report it as above. Two properties are over generated definitions:
 
 * Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
@@ -1196,7 +1200,8 @@ of one name, by an author who wrote neither. Both give the same answer if
 [vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
 first is every hand-derived case, with every name in its file and not only the names that its rows
 use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
-part 2 of package Z4 are listed by file and line, and one added or missing fails the test.
+part 2 of package Z4 are listed by file and line, and one added or missing fails the test. The six cases that wait for the
+limit of #194 are listed by name: the two sides may differ on them until both have the limit.
 
 [vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files by
 default: one to four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside
