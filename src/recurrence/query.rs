@@ -470,25 +470,17 @@ impl<S: Instants> Plan<S> {
     pub(super) fn overlaps(&self, mut search: Search, work: usize) -> Result<Items, Error> {
         let window = search.least..search.stop();
         let mut budget = Budget(work);
+        self.settle(i64::MIN, &mut budget, &mut search)?;
         let mut out = Retained::Spans(&mut search);
-        self.settle(i64::MIN, &mut budget, &mut out)?;
         self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
-        self.settle(window.end, &mut budget, &mut out)?;
+        self.settle(window.end, &mut budget, &mut search)?;
         Ok(search.items)
     }
     /// Take the starts of a search for spans up to its cutoff `known`. Read an
     /// explicit date for each item that is wanted and one more for each start
     /// that is not an item, as a query for as many starts does. Returns whether
-    /// to continue, which no other query does.
-    fn settle(
-        &self,
-        known: i64,
-        budget: &mut Budget,
-        out: &mut Retained<S>,
-    ) -> Result<bool, Error> {
-        let Retained::Spans(search) = out else {
-            return Ok(false);
-        };
+    /// to continue.
+    fn settle(&self, known: i64, budget: &mut Budget, search: &mut Search) -> Result<bool, Error> {
         while search.items.missing() > 0 {
             while let Some(from) = search.unread() {
                 let next = self.extra.range(from..search.stop()).next().copied();
@@ -545,8 +537,10 @@ impl<S: Instants> Plan<S> {
         loop {
             let upper = out.cutoff(cap, stop);
             if used >= limit || steps.at(index) >= upper {
-                if self.settle(upper, budget, out)? && upper < stop {
-                    continue;
+                if let Retained::Spans(search) = out {
+                    if self.settle(upper, budget, search)? && upper < stop {
+                        continue;
+                    }
                 }
                 break;
             }
@@ -989,8 +983,8 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         budget: &mut Budget,
         out: &mut Retained<S>,
     ) -> Result<Option<i64>, Error> {
-        if let Retained::Spans(_) = out {
-            return self.open_spans(label, used, budget, out);
+        if let Retained::Spans(search) = out {
+            return self.open_spans(label, used, budget, search);
         }
         let upper = out.cutoff(self.cap, self.stop);
         Ok((!self.ended(label, used, upper)).then_some(upper))
@@ -1003,14 +997,14 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         label: i64,
         used: i64,
         budget: &mut Budget,
-        out: &mut Retained<S>,
+        search: &mut Search,
     ) -> Result<Option<i64>, Error> {
         loop {
-            let upper = out.cutoff(self.cap, self.stop);
+            let upper = self.stop.min(search.cutoff());
             if !self.ended(label, used, upper) && label < self.past(upper) {
                 return Ok(Some(self.stop));
             }
-            if !self.plan.settle(upper, budget, out)? || upper >= self.stop {
+            if !self.plan.settle(upper, budget, search)? || upper >= self.stop {
                 return Ok(None);
             }
         }
@@ -1050,14 +1044,16 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
         let zone = self.plan.zone.as_ref();
         effort::label();
         let found = super::zone::relevant_hits(zone, self.plan.policy, label, from..upper);
-        let candidate = match (found, &mut *out, zone) {
-            (Ok(candidate), ..) => candidate,
-            // It counts only if the search needs a start that is no earlier.
-            (Err(error), Retained::Spans(search), Some(zone)) => {
-                search.reject(zone.mapping(label)?, error);
-                return Ok(false);
+        let candidate = match found {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                if let (Retained::Spans(search), Some(zone)) = (out, zone) {
+                    // It counts only if the search needs a later start.
+                    search.reject(zone.mapping(label)?, error);
+                    return Ok(false);
+                }
+                return Err(error);
             }
-            (Err(error), ..) => return Err(error),
         };
         let [first, second] = candidate.hits;
         self.offer(first, out);

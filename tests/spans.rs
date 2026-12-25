@@ -319,6 +319,25 @@ fn an_end_after_the_last_year() {
     }
 }
 
+/// Fixed at +14:00, a day from December 31, 9999 at 05:00 ends at a label in the
+/// year 10000 and at the instant December 31 15:00Z, which can be reported.
+#[test]
+fn an_end_label_after_the_last_year() {
+    let text = "DTSTART;TZID=Test:99991231T050000\nDURATION:P1D";
+    let plan = schedule(text)
+        .compile_in(table("Test", 14 * HOUR, &[]), PRE_TRANSITION)
+        .unwrap();
+    let item = ("99991230T150000Z", "99991231T150000Z");
+    let plans: [Box<dyn Query>; 2] = [Box::new(plan.clone()), Box::new(only(plan))];
+    for plan in plans {
+        let page = |a, b| plan.page(at(a)..at(b), limits(9));
+        let evening = page("99991231T200000Z", "99991231T210000Z");
+        assert_eq!(evening, found(&[], None));
+        let before = page("99991231T145959Z", "99991231T210000Z");
+        assert_eq!(before, found(&[item], None));
+    }
+}
+
 /// The lookahead of the first page is March 11, beyond the missing March 10.
 #[test]
 fn a_set_fails_at_a_missing_time_before_its_lookahead() {
