@@ -354,6 +354,22 @@ interval with the same values costs. A spec whose exclusions remove a long run o
 candidates pays for each candidate and ends with `BudgetExceeded`, where
 the server would keep searching up to its configured iteration limit.
 
+Under an error policy one member can fail where another has a start. The rules are
+[those of a set](engine.md#when-a-member-of-a-set-fails), with the calendars, intervals
+and cron strings as the included members and the exclusion calendars as the excluded
+ones. An error wins among the first and an answer among the second, and the members that
+are asked in one step have [the same budget](engine.md#the-budget-of-a-step). So the order
+in which a spec lists its members does not matter. This is decided and not yet
+implemented ([issue 156](https://github.com/chaptersix/occura/issues/156)).
+
+A spec is still one plan, not a set. [Which rejected labels
+count](engine.md#when-a-dst-error-affects-a-query) goes by the starts of the whole spec,
+so a page does not fail for a label after its lookahead, although the calendar of that
+label has no earlier start. And if a page meets several rejected labels, the one with the
+earliest first projection gives the fault, [as for every
+plan](engine.md#result), whatever its kind. `BudgetExceeded` comes first, and the order of
+a set decides between faults at one instant.
+
 The heap that a page query uses is proportional to the page size, plus a
 few words for each interval. It does not grow with the page size times the
 number of members. A spec with both calendars and exclusions can also hold
