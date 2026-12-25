@@ -3,7 +3,7 @@
 //! calendar files in place of series, `files`, `zones` for files whose own
 //! zones are recorded too, or `vendored` for files of which a line may hold no
 //! text: an error is then its class, and a row has `first`, the place of its
-//! first component, in place of its UID.
+//! first component, in place of its UID. `zones-vendored` is both.
 
 use ical::{
     component::{IcalComponent, IcalComponentKind, IcalComponentName},
@@ -134,6 +134,17 @@ fn expanded(
     format!("{{\"object\":{object},{name},{result}}}")
 }
 
+/// The members of a file that the parser rejected.
+fn refused<E: std::fmt::Display + std::fmt::Debug>(error: &E) -> String {
+    let message = if vendored() {
+        // The name of the variant, without the line that it holds.
+        format!("{error:?}").split('(').next().unwrap().to_string()
+    } else {
+        error.to_string()
+    };
+    format!("\"status\":\"refused\",\"error\":{}", quoted(&message))
+}
+
 /// The members of the answer for a calendar file: every object, and in each the
 /// series of every UID, then every component without one.
 fn file(from: i64, to: i64, octets: &[u8]) -> String {
@@ -142,15 +153,7 @@ fn file(from: i64, to: i64, octets: &[u8]) -> String {
         let calendar = match calendar {
             Ok(calendar) => calendar,
             Err(error) => {
-                return format!(
-                    "\"status\":\"refused\",\"error\":{}",
-                    if vendored() {
-                        // The name of the variant, without the line that it holds.
-                        quoted(format!("{error:?}").split('(').next().unwrap())
-                    } else {
-                        quoted(&error.to_string())
-                    }
-                );
+                return refused(&error);
             }
         };
         let calendar = calendar.decode();
@@ -254,10 +257,7 @@ fn zoned_file(from: i64, to: i64, ranges: &[(i64, i64)], octets: &[u8]) -> Strin
         let calendar = match calendar {
             Ok(calendar) => calendar,
             Err(error) => {
-                return format!(
-                    "\"status\":\"refused\",\"error\":{}",
-                    quoted(&error.to_string())
-                );
+                return refused(&error);
             }
         };
         let calendar = calendar.decode();
@@ -283,7 +283,8 @@ fn zoned_file(from: i64, to: i64, ranges: &[(i64, i64)], octets: &[u8]) -> Strin
                 uids.push(found);
             }
         }
-        let row = |uid: Option<&str>, series: &dyn Fn() -> IcalRecurTimeline| {
+        let series: Vec<_> = components.iter().filter(|c| has_occurrences(c)).collect();
+        let row = |uid: Option<&str>, first: usize, series: &dyn Fn() -> IcalRecurTimeline| {
             let result = catch_unwind(AssertUnwindSafe(|| {
                 occurrences_without_offsets(&series(), from, to)
             }))
@@ -291,19 +292,24 @@ fn zoned_file(from: i64, to: i64, ranges: &[(i64, i64)], octets: &[u8]) -> Strin
                 |panic| format!("\"status\":\"failed\",{}", panicked(&*panic)),
                 |found| format!("\"status\":\"answered\",{found}"),
             );
-            let uid = uid.map_or_else(|| "null".into(), quoted);
-            format!("{{\"object\":{object},\"uid\":{uid},{result}}}")
+            let name = if vendored() {
+                format!("\"first\":{first}")
+            } else {
+                format!("\"uid\":{}", uid.map_or_else(|| "null".into(), quoted))
+            };
+            format!("{{\"object\":{object},{name},{result}}}")
         };
         for found in &uids {
-            rows.push(row(Some(found), &|| {
+            let first = series
+                .iter()
+                .position(|c| uid(c).as_deref() == Some(found))
+                .unwrap();
+            rows.push(row(Some(found), first, &|| {
                 IcalRecurTimeline::of_uid(components, found, &zones)
             }));
         }
-        for component in components
-            .iter()
-            .filter(|c| has_occurrences(c) && uid(c).is_none())
-        {
-            rows.push(row(None, &|| {
+        for (first, component) in series.iter().enumerate().filter(|(_, c)| uid(c).is_none()) {
+            rows.push(row(None, first, &|| {
                 IcalRecurTimeline::of_component(component, &zones)
             }));
         }
@@ -342,7 +348,10 @@ fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
 fn main() {
     let version = std::env::args().nth(1).expect("the version of ical-rs");
     let mode = std::env::args().nth(2).unwrap_or_default();
-    VENDORED.store(mode == "vendored", Ordering::Relaxed);
+    VENDORED.store(
+        mode == "vendored" || mode == "zones-vendored",
+        Ordering::Relaxed,
+    );
     let files = mode == "files" || vendored();
     let zones = tzdb::version().expect("bundled zone data");
     eprintln!("ical-rs {version}, tzdb {zones} bundled");
@@ -356,7 +365,7 @@ fn main() {
         let calendar = columns.next().unwrap();
         let (from, to) = window.split_once(' ').unwrap();
         let (from, to) = (from.parse().unwrap(), to.parse().unwrap());
-        let result = if mode == "zones" {
+        let result = if mode.starts_with("zones") {
             let octets = std::fs::read(calendar).expect("the calendar file");
             let ranges = ranges(columns.next().unwrap());
             catch_unwind(AssertUnwindSafe(|| zoned_file(from, to, &ranges, &octets)))
