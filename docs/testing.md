@@ -261,10 +261,10 @@ join to one larger page, and `next` walks the starts of `between`.
 derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
 [series_compared.rs](../design/series_compared.rs), by a third author, runs each case
 through the model and compares the whole outcome: every item, `more`, and whether the
-building or the query fails, with which fault. It pins the counts: 292 cases, of which
-288 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+building or the query fails, with which fault. It pins the counts: 342 cases, of which
+338 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
 counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
-`Invalid`, so four of the 288 are compared without that reason. If a case differs, the
+`Invalid`, so four of the 338 are compared without that reason. If a case differs, the
 profile decides which side is wrong. Report it, and do not change a count.
 
 The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
