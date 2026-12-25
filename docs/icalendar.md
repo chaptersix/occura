@@ -637,6 +637,7 @@ An override is cancelled if its STATUS is `CANCELLED` in any case, and so is a m
 
 The value of RECURRENCE-ID, DTSTART, DTEND, DUE and DTSTAMP is one date or time, as in DTSTART of
 a fragment. `T` and `Z` can be lowercase. Its faults have the errors that they have in a fragment,
+except a list: a fragment reads a list value by value, and here a comma is a fault of the form,
 so a leap second is `Unsupported` in each of the five. They are, in this order:
 
 | Fault | Error |

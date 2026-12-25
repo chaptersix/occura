@@ -834,6 +834,89 @@ fn the_first_fault_of_the_parameters() {
     );
 }
 
+/// "One without = is Invalid(Parameter), a parameter with an empty value, quoted or not,
+/// is Invalid(EmptyParameter) before its name is looked at".
+#[test]
+fn a_parameter_without_a_value() {
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for (list, want) in [
+            ("VALUE=DATE;VALUE=", Fault::Invalid),
+            ("X-A=", Fault::Invalid),
+            ("X-A=\"\"", Fault::Invalid),
+            ("TZID=;X-A=1", Fault::Invalid),
+            ("TZID=\"\";X-A=1", Fault::Invalid),
+            ("VALUE=;X-A=1", Fault::Invalid),
+            ("X-A;X-B=1", Fault::Invalid),
+            ("TZID;X-B=1", Fault::Invalid),
+            // The first of two parameters has its fault first.
+            ("X-A=1;TZID=", Fault::Parameter),
+            ("X-B=1;X-A", Fault::Parameter),
+            // "A name other than TZID and VALUE, also an empty one".
+            ("=1", Fault::Parameter),
+            ("=", Fault::Invalid),
+            ("VALUE=TEXT;TZID=", Fault::ValueType),
+        ] {
+            fails(&format!("{START} {name};{list}:x"), want);
+        }
+    }
+    fails("DTSTART;TZID=;X-A=1:20240603T120000", Fault::Invalid);
+    // DURATION and RRULE take no parameter, so any is Unsupported(Reason::Parameter).
+    for line in [
+        "DURATION;X-A=:PT1H",
+        "RRULE;X-A=:FREQ=DAILY",
+        "RRULE;X-A:FREQ=DAILY",
+    ] {
+        fails(&format!("{START} {line}"), Fault::Parameter);
+    }
+}
+
+/// "TZID together with VALUE=DATE is Invalid(DateParameters). [...] It is found after
+/// every parameter has been read with its own fault, and before the value and its basis."
+#[test]
+fn a_zone_on_a_date() {
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for both in [
+            "TZID=America/New_York;VALUE=DATE",
+            "VALUE=DATE;TZID=America/New_York",
+        ] {
+            let line = |rest: &str| format!("{START} {name};{both}{rest}");
+            // A DATE would be another basis than that of the start.
+            fails(&line(":20240604"), Fault::Invalid);
+            fails(&line(":x"), Fault::Invalid);
+            fails(&line(";X-A=1:20240604"), Fault::Parameter);
+            fails(&line(";VALUE=DATE:20240604"), Fault::Invalid);
+            fails(&line(";X-A=:20240604"), Fault::Invalid);
+        }
+    }
+    let line = "DTSTART;TZID=America/New_York;VALUE=DATE:20240604";
+    fails(line, Fault::Invalid);
+}
+
+/// "The name of a parameter and the value of VALUE compare without regard to case".
+#[test]
+fn the_case_of_a_parameter_does_not_matter() {
+    let evening = "0603T1600 0604T2200-0604T2300";
+    for line in [
+        "RDATE;tzid=America/New_York;Value=Period:20240604T180000/PT1H",
+        "RDATE;value=period:20240604T220000Z/PT1H",
+    ] {
+        same(&format!("{START} {line}"), DEFAULT, evening);
+    }
+    let text = "DTSTART;Value=Date:20240309 RDATE;VALUE=date:20240311";
+    same(text, DEFAULT, "0309T0500-0310T0500 0311T0400-0312T0400");
+    for (line, want) in [
+        (
+            "EXDATE;tzid=America/New_York;TZID=America/New_York:x",
+            Fault::Invalid,
+        ),
+        ("EXDATE;value=DATE;VALUE=PERIOD:x", Fault::Invalid),
+        ("EXDATE;value=Period;X-A=1:x", Fault::ValueType),
+        ("EXDATE;x-a=1;value=period:x", Fault::Parameter),
+    ] {
+        fails(&format!("{START} {line}"), want);
+    }
+}
+
 /// "The values of all RDATE lines, the starts of periods included, are resolved in the
 /// order written, and the first that fails is reported." November 3 01:30 is repeated
 /// and March 10 02:30 is missing.
