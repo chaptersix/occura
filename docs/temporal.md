@@ -376,14 +376,15 @@ as [the rule for a plan](engine.md#when-a-dst-error-affects-a-query) says:
   the one with the earliest first projection gives the fault, [as for every
   plan](engine.md#result), whatever its kind.
 
-`between` and `resume` fail, as the overlap query does, for a rejected label that projects
-first to a start in the last second that they search. That is the second before the end of
-the window, which is exclusive, or the second `upper` itself, which is inclusive, if that is
-earlier. A spec is one plan, whose cutoff there is the end of that second, and a set would
-search nothing after that start. In Pacific/Apia, which left out December 30, 2011, daily
-23:00 has a start at 2011-12-30T09:00:00Z, and the missing 23:00 projects first to it. With
-both errors the window from there to 09:00:01Z fails with `MissingTime`, and so does the
-window to 12:00Z if `end_time` is 09:00:00Z.
+`between` and `resume` fail, as the overlap query does, for a rejected label that
+projects first to a start in the last second that they search and that the page returns.
+That second is the one before the end of the window, which is exclusive, or the second
+`upper` itself, which is inclusive, if that is earlier. A spec is one plan, whose cutoff
+there is the end of that second, and a set would search nothing after that start. In
+Pacific/Apia, which left out December 30, 2011, daily 23:00 has a start at
+2011-12-30T09:00:00Z, and the missing 23:00 projects first to it. With both errors the
+window from there to 09:00:01Z fails with `MissingTime`, and so does the window to
+12:00Z if `end_time` is 09:00:00Z.
 
 An exclusion calendar is asked alone, so it fails at a start of the spec that is the first
 projection of its rejected label. The label could resolve to that start and remove it. If

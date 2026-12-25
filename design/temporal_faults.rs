@@ -255,9 +255,10 @@ fn a_page_with_a_label_after_the_lookahead() {
 }
 
 /// "`between` and `resume` fail, as the overlap query does, for a rejected label that
-/// projects first to a start in the last second that they search", at the end of the window
-/// or at the inclusive `upper`. The examples of docs/temporal.md, through the evaluator. A
-/// set of the spec searches no further where the window ends.
+/// projects first to a start in the last second that they search and that the page
+/// returns", at the end of the window or at the inclusive `upper`. The examples of
+/// docs/temporal.md, through the evaluator. A set of the spec searches no further where
+/// the window ends.
 #[test]
 fn a_label_at_a_start_in_the_last_second() {
     if model_only() {
