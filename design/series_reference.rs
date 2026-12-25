@@ -28,9 +28,8 @@
 //! query reaches it.
 //!
 //! A master with an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned
-//! start, is valid by the profile and `Fault::NotModelled` here, because
-//! `duration_reference.rs` does not read one. "Periods in a series" is thus not
-//! modelled.
+//! start, is valid by the profile and `Fault::NotModelled` here, although
+//! `duration_reference.rs` reads one. "Periods in a series" is thus not modelled.
 
 #[allow(dead_code)]
 #[path = "duration_reference.rs"]
@@ -406,8 +405,14 @@ fn without_length(fragment: &str) -> String {
     lines.join("\n")
 }
 
+/// Whether a line has periods.
+fn has_periods(fragment: &str) -> bool {
+    let mut heads = fragment.lines().filter_map(|line| line.split_once(':'));
+    heads.any(|(head, _)| head.split(';').any(|part| part == "VALUE=PERIOD"))
+}
+
 /// Whether the start is zoned and an RDATE or EXDATE is in UTC. The profile accepts
-/// that, and `duration_reference.rs` does not read it.
+/// that.
 fn has_utc_dates_on_a_zoned_start(fragment: &str) -> bool {
     let lines = || fragment.lines().filter_map(|line| line.split_once(':'));
     let zoned = |head: &str| head.contains(";TZID=");
@@ -530,7 +535,7 @@ fn beyond(
 }
 
 fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Basis), Fault> {
-    if has_utc_dates_on_a_zoned_start(&master.fragment) {
+    if has_periods(&master.fragment) || has_utc_dates_on_a_zoned_start(&master.fragment) {
         return Err(Fault::NotModelled);
     }
     let plan = duration_reference::read(&master.fragment)?.compile(zone, policy)?;

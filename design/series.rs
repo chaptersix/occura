@@ -2075,7 +2075,7 @@ fn an_end_in_utc_can_follow_a_zoned_key() {
 
 // ---------------------------------------------------------------- masters
 
-/// The profile accepts both, and `duration_reference.rs` reads neither. An answer
+/// The profile accepts both, and the model of a series reads neither. An answer
 /// here must not look like a refusal of the profile.
 #[test]
 fn a_master_with_utc_dates_or_periods_is_not_modelled() {
