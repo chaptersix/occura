@@ -1255,6 +1255,19 @@ at = "tests/limits.rs::overrides_of_a_series_at"
 past = "tests/limits.rs::overrides_of_a_series_past"
 
 [[limit]]
+id = "series-override-bytes"
+doc = "docs/rfc5545.md"
+phrase = "An override over 65,536 bytes is `InputLimit`"
+constant = [
+    "src/recurrence/series.rs::MOST_BYTES: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["SeriesBuilder::with_override", "SeriesBuilder::build"]
+at = "tests/limits.rs::override_bytes_at"
+past = "tests/limits.rs::override_bytes_past"
+
+[[limit]]
 id = "series-sequence"
 doc = "docs/rfc5545.md"
 phrase = "A SEQUENCE above 2,147,483,647 is `Invalid`"

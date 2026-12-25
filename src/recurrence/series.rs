@@ -17,6 +17,8 @@ use super::transition::Reply;
 
 /// The most overrides of one series.
 const MOST: usize = 65_536;
+/// The most bytes of one override, as of a fragment.
+const MOST_BYTES: usize = 65_536;
 
 /// A [`Plan`] with single instances replaced or cancelled: an event of a
 /// calendar with its overrides, the components that have a RECURRENCE-ID.
@@ -94,6 +96,8 @@ pub struct SeriesBuilder {
     /// Not more than [`MOST`] of those that were given.
     overrides: Vec<String>,
     given: usize,
+    /// Whether one was over [`MOST_BYTES`].
+    long: bool,
 }
 
 impl SeriesBuilder {
@@ -117,8 +121,9 @@ impl SeriesBuilder {
     /// SUMMARY, is ignored.
     pub fn with_override(mut self, properties: &str) -> Self {
         self.given = self.given.saturating_add(1);
-        // One more would only be counted.
-        if self.given <= MOST {
+        self.long |= properties.len() > MOST_BYTES;
+        // A series that is refused needs no more of them.
+        if self.given <= MOST && !self.long {
             self.overrides.push(properties.into());
         }
         self
@@ -134,7 +139,8 @@ impl SeriesBuilder {
     ///
     /// # Errors
     ///
-    /// `InputLimit` for more than 65,536 overrides. Otherwise the first fault in
+    /// `InputLimit` for more than 65,536 overrides, or one of more than 65,536
+    /// bytes. Otherwise the first fault in
     /// the order of "Building a series" in `docs/rfc5545.md`, such as:
     ///
     /// * [`Error::Unsupported`] with
@@ -147,7 +153,7 @@ impl SeriesBuilder {
     ///   policy rejects. Any other date has one instant, also if the policy
     ///   skips it or gives it two in a rule.
     pub fn build(self) -> Result<Series, Error> {
-        if self.given > MOST {
+        if self.given > MOST || self.long {
             return Err(Error::InputLimit);
         }
         let texts: Vec<_> = self.overrides.iter().map(|text| unfold(text)).collect();
@@ -403,7 +409,7 @@ impl<'a> Reader<'a> {
         };
         let key = self.instant(written)?;
         let status = lines.one(Name::Status)?;
-        let sequence = lines.one(Name::Sequence)?.map(sequence).transpose()?;
+        let sequence = sequence(lines)?;
         let stamps = dates(lines.of(Name::Stamp))?;
         if stamps.iter().any(|stamp| stamp.0 != Basis::Utc) {
             return Err(Error::Unsupported(Reason::ExpectedUtc));
@@ -412,7 +418,7 @@ impl<'a> Reader<'a> {
         Ok(Known {
             key,
             date: written.1,
-            revision: (sequence.unwrap_or(0), stamps.first().map(|stamp| stamp.1)),
+            revision: (sequence, stamps.first().map(|stamp| stamp.1)),
             cancelled: status.is_some_and(|(_, value)| value.eq_ignore_ascii_case("CANCELLED")),
         })
     }
@@ -491,11 +497,18 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn sequence((parameters, value): (Option<&str>, &str)) -> Result<u32, Error> {
-    if parameters.is_some() {
+/// SEQUENCE, or 0 without one.
+fn sequence(lines: &Lines<'_>) -> Result<u32, Error> {
+    if lines.of(Name::Sequence).any(|line| line.0.is_some()) {
         return Err(Error::Unsupported(Reason::Parameter));
     }
-    // An integer of RFC 5545 section 3.3.8 that is not negative.
+    let values = lines.of(Name::Sequence).map(|(_, value)| number(value));
+    let first = values.collect::<Result<Vec<_>, _>>()?.first().copied();
+    lines.one(Name::Sequence)?;
+    Ok(first.unwrap_or(0))
+}
+/// An integer of RFC 5545 section 3.3.8 that is not negative.
+fn number(value: &str) -> Result<u32, Error> {
     let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
     let number = digits.bytes().try_fold(0u32, |number, b| {
         let digit = b.is_ascii_digit().then(|| u32::from(b - b'0'))?;
@@ -649,7 +662,12 @@ impl<'a> Merged<'a> {
             else {
                 break;
             };
-            if !self.push(item.key, item.start, item.end)? {
+            // A query for starts reports no end, so none can fail it.
+            let end = match self.form {
+                Form::Starts => item.start,
+                Form::Latest | Form::Items => item.end,
+            };
+            if !self.push(item.key, item.start, end)? {
                 break;
             }
             self.next = self.next.map(|next| next + 1);
@@ -741,6 +759,7 @@ impl Series {
             policy: super::PRE_TRANSITION,
             overrides: Vec::new(),
             given: 0,
+            long: false,
         }
     }
     /// Overrides alone, such as one meeting of many that a person was invited to.
@@ -757,6 +776,7 @@ impl Series {
             policy,
             overrides: Vec::new(),
             given: 0,
+            long: false,
         }
     }
     /// The version of the zone snapshot, as [`Plan::snapshot`].

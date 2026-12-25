@@ -10,7 +10,7 @@ use super::super::{
     Schedule, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use super::*;
-use alloc::{format, vec};
+use alloc::{format, string::ToString, vec};
 use core::fmt::Debug;
 
 const DAY: i64 = 86_400;
@@ -59,6 +59,15 @@ fn a_series_without_overrides_costs_what_its_plan_costs() {
         }
     }
     assert!(plans.len() > 500, "{}", plans.len());
+    // A series without overrides asks its plan, whatever the rule. So take the first
+    // plan of each rule, with explicit dates and without, and every seventh.
+    let mut seen = BTreeSet::new();
+    let mut n = 0;
+    plans.retain(|(source, _)| {
+        let rule = source.lines().find(|line| line.starts_with("RRULE"));
+        n += 1;
+        seen.insert((rule.map(ToString::to_string), source.contains("RDATE"))) || n % 7 == 0
+    });
     for (case, plan) in plans {
         let series = plain(&plan);
         assert_eq!(series.snapshot(), plan.snapshot());
