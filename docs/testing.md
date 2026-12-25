@@ -568,7 +568,8 @@ either runs out or gives the full answer, and for a rule the bound on work
 against a query for starts. A set is compared with the model only while the
 window ends within 100 of its starts. One class is not compared, the order of a
 set's members, as [the model of event ends](#event-ends-and-overlap) defines it.
-`fuzz/seeds/spans/until-before-start` holds an UNTIL before the start, and
+`fuzz/seeds/spans/member-order` holds that class,
+`fuzz/seeds/spans/until-before-start` an UNTIL before the start, and
 `fuzz/seeds/spans/last-second` a set with a rejected label that projects first
 to the last second of the window. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
