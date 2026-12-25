@@ -117,6 +117,8 @@ struct Borrowed<'a> {
     start: Vec<Option<&'a str>>,
     zone: Vec<Option<&'a str>>,
     policy: Vec<Option<&'a str>>,
+    /// The package takes no lengths yet, so every row has none.
+    length: Vec<Option<&'a str>>,
 }
 
 impl Borrowed<'_> {
@@ -127,8 +129,10 @@ impl Borrowed<'_> {
             start,
             zone,
             policy,
+            length,
         } = self;
-        occura_host::Rows::new(format, text, start, zone, policy).expect("columns of one length")
+        occura_host::Rows::new(format, text, start, zone, policy, length)
+            .expect("columns of one length")
     }
 }
 
@@ -698,7 +702,10 @@ impl Rows {
         let mut format = room(rows.len(), "format")?;
         // Column::read refuses None for this one.
         format.extend(formats.into_iter().flatten());
+        let mut length = room(rows.len(), "length")?;
+        length.resize(rows.len(), None);
         Ok(Borrowed {
+            length,
             text,
             format,
             start: self.start.view(py, rows.clone())?,

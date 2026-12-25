@@ -145,7 +145,7 @@ fn main() {
     let text: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
     let zone: Vec<Option<&str>> = rows.iter().map(|r| r.zone).collect();
     let none = vec![None; count];
-    let input = Rows::new(&format, &text, &none, &zone, &none).unwrap();
+    let input = Rows::new(&format, &text, &none, &zone, &none, &none).unwrap();
     let group: Vec<u32> = (0..count).map(|i| (i / 10) as u32).collect();
 
     // Touch every output first, so that memory growth is the crate's own.
@@ -259,14 +259,16 @@ fn main() {
             .map(|i| {
                 let policy: Option<NamedPolicy> = None;
                 let handle =
-                    occura_host::open(rows[i].format, &rows[i].text, None, zone[i], policy);
+                    occura_host::open(rows[i].format, &rows[i].text, None, zone[i], policy, None);
                 handle.unwrap().next(after, EFFORT.row).unwrap_or(0)
             })
             .sum();
         report(some, "open and next singly", 1, start.elapsed(), sum);
         // The same handles without a batch around them.
         let handles: Vec<Handle> = (0..some)
-            .map(|i| occura_host::open(rows[i].format, &rows[i].text, None, zone[i], None).unwrap())
+            .map(|i| {
+                occura_host::open(rows[i].format, &rows[i].text, None, zone[i], None, None).unwrap()
+            })
             .collect();
         let start = Clock::now();
         let sum = handles

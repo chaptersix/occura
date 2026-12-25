@@ -163,3 +163,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)'
 inherits = "release"
 overflow-checks = true
 debug-assertions = true
+
+[[test]]
+name = "vendor"
+path = "vendor.rs"
