@@ -95,7 +95,7 @@ any components". Skipping VFREEBUSY and VALARM departs from that. (Choice 18)
 
 | Property | Status |
 |---|---|
-| VERSION | Read. Must be `2.0`. §3.7.4 |
+| VERSION | Read. Must be `2.0` if present. §3.7.4 |
 | CALSCALE | Read. Must be `GREGORIAN` if present. §3.7.1 |
 | METHOD | Read, given to the caller, and [not acted on](#method). §3.7.2 |
 | PRODID | Skipped, also when it is missing. §3.7.3 |
@@ -130,7 +130,8 @@ part of [the fragment](#the-fragment-of-a-master) or of an override.
 
 ### Not read
 
-* **vCalendar 1.0** is `Unsupported`, by its VERSION. It is another format.
+* **vCalendar 1.0** is `Unsupported`, by its VERSION. It is another format. A file of it without that
+  line cannot be told apart, and is read like any other.
 * **Writing a file, scheduling messages, alarms, free-busy, availability, jCal and
   xCal** are out of scope. [The plan](../design/calendar.md#3-scope) gives the
   reasons.
@@ -254,7 +255,7 @@ under the alternative.
 | 17 | A fault in the nesting | The stream fails | The components that were complete are kept |
 | 18 | VFREEBUSY and VALARM | Skipped without a notice | A list of what was skipped |
 | 19 | An object without components | No rows | `Invalid`, as §3.6 requires one |
-| 20 | No VERSION | `Invalid` | Read as 2.0 |
+| 20 | No VERSION | Read as 2.0 | `Invalid`, as §3.6 requires one. Or read as 2.0 only with a PRODID. Or read as 2.0 with a notice to the caller |
 | 21 | A VERSION that is a range | `Unsupported` | Read if 2.0 is in it |
 | 22 | No PRODID | Accepted | `Invalid` |
 | 23 | A fault in a calendar property | The stream fails | The rows of that object fail |
@@ -321,7 +322,7 @@ under the alternative.
 | 17 | A: 11 − | Stream `Invalid(IcalStructure)`, line 1 | The June series |
 | 18 | A: 10 + `BEGIN:VFREEBUSY`, `UID:b`, `END:VFREEBUSY` | The June series | The same, with a notice of line 11 |
 | 19 | A: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − | No rows | A stream fault |
-| 20 | A: 2 − | Stream `Invalid(IcalVersion)`, line 1 | The June series |
+| 20 | A: 2 − | The June series | Stream `Invalid(IcalVersion)`, line 1. By the second alternative only with 3 − as well. By the third the June series and a notice |
 | 21 | A: 2 = `VERSION:2.0;2.0` | Stream `Unsupported(IcalVersion)`, line 2 | The June series |
 | 22 | A: 3 − | The June series | A stream fault |
 | 23 | A: 11 + `BEGIN:VCALENDAR`, `VERSION:1.0`, `END:VCALENDAR` | Stream `Unsupported(IcalVersion)`, line 13 | The June series |
@@ -390,7 +391,14 @@ Close calls are 7, 25, 27, 29, 50, 51, 52, 54, 56 and 60.
   3740](https://www.rfc-editor.org/errata/eid3740) replaced an example of the RFC for that reason:
   its event of March 12, 1998 comes before both onsets, of October 25, 1998 and April 4, 1999. For
   the old example this Choice gives −04:00, the TZOFFSETFROM of the first onset, although New York
-  had −05:00. With the definition as it is now the offset is −05:00.
+  had −05:00. With the definition as it is now the offset is −05:00. Before the first change that
+  the rules give, the offset is a guess, and for a zone with summer time it is wrong for about half
+  of each year. The vendored files have a definition of `US/Eastern` whose summer rule, for the
+  first Sunday of April, has the start April 4, 2000, a Tuesday, and whose winter rule, for the last
+  Sunday of October, has the start October 26, 2000, a Thursday. By Choice 52 the first onset is that
+  of October 29, 2000, so −04:00 holds before it. New York had that in July 1999, and −05:00 in
+  January 2000. With the starts as onsets −05:00 holds before April 4, 2000, which is right in
+  January 2000 and wrong in July 1999.
 * **52.** In public files, definitions from Exchange Server have `DTSTART:16010101T020000` with a
   rule for a Sunday of another month. If that start is an onset, it is one in each observance of
   the file, less than 48 hours apart, or it gives a wrong offset until the first onset of a rule.
@@ -590,9 +598,10 @@ A stream holds one or more objects. (RFC §3.4) Each has its own properties, zon
 series. The properties of a calendar may stand anywhere directly in the object. §3.7
 only recommends the front.
 
-* VERSION must occur once and its value must be the three characters `2.0`. Another value
-  is `Unsupported(IcalVersion)`. (Choice 21) None is `Invalid(IcalVersion)`. (RFC §3.6 for
-  the requirement, Choice 20 for the error)
+* VERSION may be missing. The object is then read as version 2.0. (Choice 20) If it is there, it
+  must occur once and its value must be `2.0`. These are three characters, and any other value is
+  `Unsupported(IcalVersion)`. (Choice 21) §3.6 requires the line, as it requires PRODID, which may be
+  missing too. (Choice 22) No answer depends on either.
 * CALSCALE may occur once. Its value must be `GREGORIAN` in any case. Another one is
   `Unsupported(IcalScale)`. (RFC §3.7.1, the only `calvalue`)
 * METHOD may occur once. Its value is not checked.
@@ -616,6 +625,8 @@ alternative would have to lose it.
 | A: 3 + `METHOD:REQUEST`, `METHOD:REQUEST` | Stream `Invalid(IcalRepeated)`, line 5 |
 | A: 3 + `X_A:1` | Stream `Invalid(ContentLine)`, line 4 |
 | A: 2 − and 10 + `VERSION:2.0` | The June series |
+| A: 2 − and 3 + `CALSCALE:JULIAN` | Stream `Unsupported(IcalScale)`, line 3 |
+| A: 11 + `BEGIN:VCALENDAR`, `END:VCALENDAR` | The June series |
 
 ### METHOD
 
@@ -1252,7 +1263,7 @@ packages that add the reader add them, and may change the names but not the erro
 | Reason | Meaning |
 |---|---|
 | `IcalStructure` | BEGIN and END do not nest, or a line is outside every object |
-| `IcalVersion` | VERSION is missing or is not 2.0 |
+| `IcalVersion` | VERSION is not 2.0 |
 | `IcalScale` | CALSCALE is not GREGORIAN |
 | `IcalRepeated` | A property occurs twice that may occur once |
 | `IcalUid` | UID is missing or empty |
@@ -1304,7 +1315,6 @@ line by line.
 | A fault of one line directly in an object | As above | The line | There |
 | A line that is not UTF-8 in a skipped component outside a VEVENT, VTODO or VJOURNAL that is read | `Invalid(ContentLine)` | The line | There |
 | VERSION or CALSCALE with another value | `Unsupported` | The line | There |
-| No VERSION | `Invalid(IcalVersion)` | The BEGIN line of the object | At its END line |
 | Too many rows | `InputLimit` | The BEGIN line of the component that starts the row | At its END line |
 
 Of two faults on one BEGIN line the nesting comes before the depth.
@@ -1505,7 +1515,9 @@ Nothing here is a rule. There is no reference implementation to deviate from: RF
 specification. The library results are from [the trial](../design/comparisons/ical/trial/README.md)
 of 2026-12-24, with the versions in [the research
 record](../design/calendar-research.md#implementations-tried). Only the libraries that read whole
-files are named. Overrides are in [their own table](rfc5545.md#observed-product-behaviour).
+files are named. The last row is from [the recorded
+zones](../design/comparisons/ical/README.md#files-with-their-own-zones) of the vendored files, for
+four libraries. Overrides are in [their own table](rfc5545.md#observed-product-behaviour).
 
 | Case | As in this profile | Otherwise |
 |---|---|---|
@@ -1516,6 +1528,7 @@ files are named. Overrides are in [their own table](rfc5545.md#observed-product-
 | `TZID=Eastern Standard Time` without a definition | An error in ical, @sdxc/icalendar, @procedures/ics, caldata, ical_rust, icalkit, the Rust `icalendar` crate, occur, go-ical and golang-ical | Mapped to New York by recurring-ical-events, khal, icalevents, ical-expander, node-ical, calcard, calcard-next, ical-rs, kernoid-pim, laravel-rust-vobject-core, davbay, ical4j, sabre/vobject, Ical.Net and the Ruby icalendar library. UTC or floating in ics, ical.js, @gjsify/recurrence, gocal, ice_cube and libical. icalendar-events returns nothing |
 | DTEND before DTSTART | An error in khal, ics, Ical.Net, icalkit and golang-ical | Most return an item that ends before it starts. recurring-ical-events and ical-rs swap the two, kernoid-pim and davbay give zero length, and ice_cube returns nothing |
 | DTEND in another zone than DTSTART | None of those tried refuses it | ical4j, sabre/vobject, Ical.Net, ice_cube and libical take the length between the two instants. gocal keeps the written clock time for each instance |
+| A start of an observance that its rule does not generate: `US/Eastern` with the starts 2000-04-04 and 2000-10-26, as in [Choice 51](#choices) | No onset in ical.js, whose first change is that of October 29, 2000. Before it ical.js gives the offset 0, and not −04:00 as here | An onset in ical-rs, ical4j and libical, beside those of the rule. All three change to −05:00 on October 26, 2000. ical4j and libical change to −04:00 on April 4, 2000 and give −05:00 before that. ical-rs has the offsets of its own zone data before the definition begins, and so −04:00 since April 2, 2000 |
 
 | Product | Document | Behaviour |
 |---|---|---|
@@ -1539,6 +1552,8 @@ product.
   [the hand-derived cases, the model](testing.md#the-zones-of-the-model-and-the-evaluator) and
   [the recorded offsets of four libraries](testing.md#recorded-zones). Part 2 of package Z4
   of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes.
+* The reading of an object without a [VERSION](#calendar-objects). It is specified, and the reader and
+  the model still refuse the stream with `IcalVersion` (#220).
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The time that a definition takes. The limit on the days bounds the days that are searched and not

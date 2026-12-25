@@ -471,7 +471,6 @@ fn version_and_scale() {
     clean(a().set(2, "VERSION;X-A=1:2.0"));
     let parameter = Invalid(Reason::Parameter);
     refused(a().set(2, "VERSION;X-A:2.0"), parameter, 2);
-    refused(a().cut([2]), Invalid(Reason::IcalVersion), 1);
     clean_at(a().cut([2]).after(10, ["VERSION:2.0"]), 3);
     clean_at(a().cut([3]), 3);
     clean_at(
@@ -484,8 +483,42 @@ fn version_and_scale() {
     // Each object has its own, and a fault in one fails the stream.
     let second = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
     refused(a().after(11, second), version, 13);
+}
+
+/// The files that the reader refuses by the old rule for a missing VERSION, in order.
+/// They wait for the reader of #220, which removes them here. The test after it
+/// requires that each still differs.
+const WAITING_FOR_VERSION: [&str; 3] = ["one object", "the second object", "a line after"];
+
+#[test]
+fn an_object_without_a_version() {
+    let sound = |line| Ok(vec![event(UID, line, None)]);
+    let scale = Unsupported(Reason::IcalScale);
     let second = ["BEGIN:VCALENDAR", "END:VCALENDAR"];
-    refused(a().after(11, second), Invalid(Reason::IcalVersion), 12);
+    let no_version = a().cut([2]);
+    let files = [
+        ("one object", no_version.clone(), sound(3)),
+        // The second object has no components and so no rows.
+        ("the second object", a().after(11, second), sound(4)),
+        (
+            "another scale",
+            no_version.clone().after(3, ["CALSCALE:JULIAN"]),
+            Err((scale, 3)),
+        ),
+        // The object ends on line 10.
+        (
+            "a line after",
+            no_version.after(11, ["X-A:1"]),
+            Err((STRUCTURE, 11)),
+        ),
+    ];
+    let mut differ = Vec::new();
+    for (name, file, want) in files {
+        if read(&file.octets()) != want {
+            differ.push(name);
+        }
+    }
+    assert_eq!(differ, WAITING_FOR_VERSION, "the files that differ");
 }
 
 #[test]
