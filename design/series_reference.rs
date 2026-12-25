@@ -19,11 +19,13 @@
 //! leaves the choice open when several intervals fail.
 //!
 //! Work is not counted: there is no budget, and no `BudgetExceeded`. The other
-//! limits are those of `duration_reference.rs`. In a zone, a label of the master
-//! whose instant falls outside the supported years is dropped here and not
-//! reported as `OutOfRange` ("Civil range errors at a transition"): no query reaches it.
-//! If only the second of two instants falls outside them, a query that reads the
-//! label is `OutOfRange`. `items` and `occurrences` cannot fail and leave it out.
+//! limits are those of `duration_reference.rs`.
+//!
+//! A query that reads a label of the master for which the policy selects an instant
+//! outside the supported years is `OutOfRange` ("Civil range errors at a
+//! transition"). `items` and `occurrences` cannot fail and leave such a label out. A
+//! label away from a change whose only instant is outside the years is dropped: no
+//! query reaches it.
 //!
 //! A master with an RDATE of periods, or with an RDATE or EXDATE in UTC on a zoned
 //! start, is valid by the profile and `Fault::NotModelled` here, because
@@ -302,9 +304,10 @@ struct Compiled {
     plan: Source,
     /// The same starts without a length, for queries about starts alone.
     bare: Source,
-    /// `pairs_across_the_end`. A query that reads one is `OutOfRange`, so they
-    /// count as no start, like a rejected label.
-    pairs: BTreeSet<i64>,
+    /// A query that reads one of these is `OutOfRange`, so they count as no start,
+    /// like a rejected label.
+    beyond: Vec<Beyond>,
+    counted: bool,
     length: Length,
     cancelled: bool,
     /// No RRULE and no date left.
@@ -312,10 +315,15 @@ struct Compiled {
 }
 
 impl Compiled {
+    /// Whether the start `m` is one of a label with an instant outside the years.
+    fn hides(&self, m: i64) -> bool {
+        self.beyond.iter().any(|label| label.instants.contains(&m))
+    }
+
     /// The starts before `until`.
     fn instances(&self, until: i64) -> BTreeSet<i64> {
         let starts = self.bare.occurrences(until).into_keys();
-        starts.filter(|m| !self.pairs.contains(m)).collect()
+        starts.filter(|m| !self.hides(*m)).collect()
     }
 }
 
@@ -412,31 +420,77 @@ fn has_utc_dates_on_a_zoned_start(fragment: &str) -> bool {
     start && utc
 }
 
-/// The first instants of the labels of the master to which the policy Both gives a
-/// second one after the supported years. No such label is before them: DTSTART would
-/// then be `OutOfRange`.
-fn pairs_across_the_end(
-    starts: &Source,
+/// A label of the master for which the policy selects an instant outside the
+/// supported years, at a change of the offset near their ends. "The engine checks
+/// every instant selected by the policy against years 1 through 9999."
+#[derive(Clone, Debug)]
+struct Beyond {
+    /// Its two projections.
+    early: i64,
+    late: i64,
+    /// What the policy selects.
+    instants: Vec<i64>,
+}
+
+/// The rule without its bound, and no other date.
+fn without_bound(fragment: &str) -> String {
+    let bound = |part: &&str| !part.starts_with("COUNT=") && !part.starts_with("UNTIL=");
+    let kept = fragment
+        .lines()
+        .filter_map(|line| match line.split_once(':') {
+            Some(("RRULE", rule)) => {
+                let parts: Vec<&str> = rule.split(';').filter(bound).collect();
+                Some(format!("RRULE:{}", parts.join(";")))
+            }
+            _ if line.starts_with("DTSTART") => Some(line.to_string()),
+            _ => None,
+        });
+    kept.collect::<Vec<_>>().join("\n")
+}
+
+/// `fragment` has no length. Written dates are checked when it is compiled, so
+/// every label here is one of the rule.
+fn beyond(
+    fragment: &str,
+    bare: &Source,
     basis: &Basis,
     zone: &Zone,
     policy: Policy,
-) -> BTreeSet<i64> {
-    if !matches!(policy.fold, Fold::Both) || *basis == Basis::Utc {
-        return BTreeSet::new();
+) -> Result<Vec<Beyond>, Fault> {
+    let mut out = Vec::new();
+    if *basis == Basis::Utc || !fragment.contains("RRULE:") {
+        return Ok(out);
     }
-    let changes = zone.changes().into_iter();
-    // The first pass of a label comes `before - after` before the second.
-    let first_passes: Vec<(i64, i64)> = changes
-        .map(|(at, before, after)| (LAST + 1 - (before - after), at))
-        .filter(|(from, at)| from < at)
-        .collect();
-    // Reading every start is slow, and few zones need it.
-    if first_passes.is_empty() {
-        return BTreeSet::new();
+    for (at, before, after) in zone.changes() {
+        // The projections of a label at a change are this far apart, and the change
+        // is between them.
+        let apart = (before - after).abs();
+        if supported(at - apart) && supported(at + apart - 1) {
+            continue;
+        }
+        // A clock without an offset shows the labels themselves.
+        let clock = Zone::table(&zone.name, 0, &[]);
+        let labels = duration_reference::read(&without_bound(fragment))?.compile(&clock, policy)?;
+        let near = at + 3 * DAY;
+        let starts = bare.occurrences(near);
+        let twice = at + before.min(after)..at + before.max(after);
+        for label in Source::from(labels).occurrences(near).into_keys() {
+            if !twice.contains(&label) {
+                continue;
+            }
+            let instants = zone.resolve(label, policy).unwrap_or_default();
+            let outside = instants.iter().any(|&t| !supported(t));
+            // Whether COUNT or UNTIL ends the rule before the label.
+            if outside && instants.iter().any(|t| starts.contains_key(t)) {
+                out.push(Beyond {
+                    early: label - before.max(after),
+                    late: label - before.min(after),
+                    instants,
+                });
+            }
+        }
     }
-    let starts = starts.occurrences(LAST + 1).into_keys();
-    let within = |start: &i64| first_passes.iter().any(|p| p.0 <= *start && *start < p.1);
-    starts.filter(within).collect()
+    Ok(out)
 }
 
 fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Basis), Fault> {
@@ -449,7 +503,8 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         None => plan,
     };
     let length = plan.length();
-    let bare = duration_reference::read(&without_length(&master.fragment))?;
+    let timed = without_length(&master.fragment);
+    let bare = duration_reference::read(&timed)?;
     let bare = Source::from(bare.compile(zone, policy)?);
     // The empty schedule has none, and no section gives such a master a basis.
     let start = master.fragment.lines().find(|l| l.starts_with("DTSTART"));
@@ -459,13 +514,14 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         value: value.into(),
     };
     let basis = start.date()?.0;
-    let pairs = pairs_across_the_end(&bare, &basis, zone, policy);
+    let beyond = beyond(&timed, &bare, &basis, zone, policy)?;
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
     let compiled = Compiled {
         plan: plan.into(),
         known_empty: !ruled && bare.occurrences(LAST + 1).is_empty(),
         bare,
-        pairs,
+        beyond,
+        counted: timed.contains("COUNT="),
         length,
         cancelled: master.cancelled,
     };
@@ -796,7 +852,7 @@ impl Series {
             };
             let enough = stretches.iter().map(enough).max().unwrap();
             for (m, end_of_m) in master.plan.occurrences(enough.min(LAST + 1)) {
-                if self.overrides.contains_key(&m) || master.pairs.contains(&m) {
+                if self.overrides.contains_key(&m) || master.hides(m) {
                     continue;
                 }
                 let holds = |s: &&Stretch| s.after < m && m < s.before;
@@ -920,11 +976,12 @@ impl Series {
     fn between_fails(&self, from: i64, to: i64) -> Option<Fault> {
         let (from, to) = (from.max(FIRST), to.min(LAST + 1));
         let master = self.master.as_ref().filter(|_| from < to)?;
-        // The span of a pair reaches past every interval, so only its first instant
-        // decides. A rejected label is at an earlier change.
-        let pair = master.pairs.first().is_some_and(|&first| first < to);
-        self.rejected(master, from, to)
-            .or(pair.then_some(Fault::OutOfRange))
+        let from = if master.counted { FIRST } else { from };
+        let read = |label: &Beyond| label.early < to && label.late >= from;
+        // At the last change a rejected label comes earlier. If a zone changes in the
+        // first hours of year 1, one that comes later would still be reported here.
+        let beyond = master.beyond.iter().any(read).then_some(Fault::OutOfRange);
+        self.rejected(master, from, to).or(beyond)
     }
 
     /// The fault of a label that an Error policy rejects.

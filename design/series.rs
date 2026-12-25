@@ -2171,6 +2171,88 @@ fn a_query_that_reads_a_pair_across_the_last_year_is_out_of_range() {
     );
 }
 
+/// "The engine checks every instant selected by the policy against years 1 through 9999,
+/// before filtering by query bounds." Under Later that is the second instant of 23:00,
+/// 01:00Z of year 10000. The span of the label still begins at 23:00Z.
+#[test]
+fn a_query_that_reads_a_label_whose_later_instant_is_too_late_is_out_of_range() {
+    let daily = "DTSTART+99991230T230000 RRULE:FREQ=DAILY;COUNT=2";
+    let series = at_the_edge(daily, &[], Fold::Later).unwrap();
+    let out = || vec![Fault::OutOfRange];
+    let first = "99991230T2300";
+    let through = |to: &str| starts(&series, "99991230T0000", to);
+    assert_eq!(through("99991231T2300").unwrap(), [first]);
+    assert_eq!(through("99991231T230001"), Err(out()));
+    assert_eq!(through("99991231T235959"), Err(out()));
+    assert_eq!(series.matches(at(first)), Ok(true));
+    for t in ["99991231T2300", "99991231T2345"] {
+        assert_eq!(series.matches(at(t)), Err(out()), "{t}");
+    }
+    assert_eq!(next(&series, first), Err(out()));
+    // Written dates, of the master and of an override.
+    let ask = |text: &str, with: &[&str]| at_the_edge(text, with, Fold::Later).err();
+    let pair = "99991231T230000";
+    let start = "DTSTART+99991230T230000";
+    assert_eq!(
+        ask(&format!("DTSTART+{pair}"), &[]),
+        Some(Fault::OutOfRange)
+    );
+    assert_eq!(
+        ask(&format!("{start} RDATE+{pair}"), &[]),
+        Some(Fault::OutOfRange)
+    );
+    let moved = format!("RECURRENCE-ID+99991230T230000 DTSTART+{pair}");
+    assert_eq!(ask(start, &[&moved]), Some(Fault::OutOfRange));
+    // The second instant of 21:45 is 23:45Z.
+    let quarter = "DTSTART+99991230T214500 RRULE:FREQ=DAILY";
+    let quarter = at_the_edge(quarter, &[], Fold::Later).unwrap();
+    let want = ["99991230T2145", "99991231T2345"];
+    assert_eq!(
+        starts(&quarter, "99991230T0000", "99991231T235959").unwrap(),
+        want
+    );
+}
+
+/// The same sentence for a gap. The clock goes from -02:00 to UTC at 23:30Z on the last
+/// day, so the readings from 21:30 to 23:30 are missing. Forward, 22:30 is 00:30Z of
+/// year 10000, and backward it is 22:30Z.
+#[test]
+fn a_query_that_reads_a_missing_label_moved_past_the_years_is_out_of_range() {
+    let zone = Zone::table("Test/Edge", -7_200, &[(at("99991231T2330"), 0)]);
+    let ask = |policy: Gap, to: &str| {
+        let text = "DTSTART;TZID=Test/Edge:99991230T223000 RRULE:FREQ=DAILY";
+        let series = Series::build(Some(master(text)), &[], &zone, gap(policy)).unwrap();
+        starts(&series, "99991230T0000", to)
+    };
+    let (first, second) = ("99991231T0030", "99991231T2230");
+    let last = "99991231T235959";
+    assert_eq!(ask(Gap::Forward, "99991231T2230").unwrap(), [first]);
+    assert_eq!(
+        ask(Gap::Forward, "99991231T223001"),
+        Err(vec![Fault::OutOfRange])
+    );
+    assert_eq!(ask(Gap::Forward, last), Err(vec![Fault::OutOfRange]));
+    assert_eq!(ask(Gap::Backward, last).unwrap(), [first, second]);
+    assert_eq!(ask(Gap::Skip, last).unwrap(), [first]);
+    // The other end of the years. The clock goes from UTC to +02:00 at 00:30Z on the
+    // first day. Backward, 01:15 is 23:15Z of year 0 and 02:15 is 00:15Z. Forward they
+    // are 01:15Z and 02:15Z, and 03:15 is 01:15Z as well.
+    let zone = Zone::table("Test/Edge", 0, &[(at("00010101T0030"), 7_200)]);
+    let build = |policy: Gap| {
+        let text = "DTSTART;TZID=Test/Edge:00010101T001500 RRULE:FREQ=HOURLY";
+        Series::build(Some(master(text)), &[], &zone, gap(policy)).unwrap()
+    };
+    let series = build(Gap::Backward);
+    for t in ["00010101T0015", "00010101T0100", "00010101T0115"] {
+        assert_eq!(series.matches(at(t)), Err(vec![Fault::OutOfRange]), "{t}");
+    }
+    assert_eq!(series.matches(at("00010101T0116")), Ok(false));
+    assert_eq!(series.matches(at("00010101T0215")), Ok(true));
+    let want = ["00010101T0015", "00010101T0115", "00010101T0215"];
+    let all = starts(&build(Gap::Forward), "00010101T0000", "00010101T0300");
+    assert_eq!(all.unwrap(), want);
+}
+
 #[test]
 fn a_written_pair_of_the_master_across_the_last_year_is_out_of_range() {
     let ask = |text: &str| at_the_edge(text, &[], Fold::Both).err();
