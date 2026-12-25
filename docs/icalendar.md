@@ -676,8 +676,9 @@ DURATION, RRULE                       name : value
 EXRULE                                EXRULE:
 ```
 
-*name* is in capitals, and DTEND in the place of DUE. *v* and *z* are decoded. Each
-parameter is there if the line has it. The value is unchanged.
+*name* is in capitals, and DTEND in the place of DUE. *v* and *z* are decoded, so a
+quoted VALUE reaches the fragment without its quotes (Choice 12), although the fragment
+profile refuses one. Each parameter is there if the line has it. The value is unchanged.
 
 The faults of a master are those of this text, in the order that the fragment profile
 and [its rules for ends](rfc5545.md#reading-dtend-and-duration) give. That includes the
