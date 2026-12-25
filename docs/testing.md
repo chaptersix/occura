@@ -958,6 +958,13 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 194 cases for
+[the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
+who did not see the model, with their files in `design/corpus/written/zones`.
+[ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
+section has a case, the files are the octets that were written, and each version is the
+hash of its table. No test runs a model or the reader on them yet.
+
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
 cutoff c. Without ranges that is `through` = c − 1, where c is b for a window that ends
