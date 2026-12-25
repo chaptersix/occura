@@ -349,6 +349,98 @@ fn overrides_without_a_master() {
         missing("RECURRENCE-ID;VALUE=DATE:20240604"),
         Err(Error::MissingZone)
     );
+    // A floating value needs a zone and not one of a certain name. After one in
+    // UTC the basis is at fault, with a zone or without.
+    let floating = "RECURRENCE-ID:20240604T120000";
+    let series = build(alone(), &[floating]).unwrap();
+    has(&series, "0101T0000", "1231T0000", &[bare]);
+    for builder in [alone(), none] {
+        let mixed = build(builder, &[day, floating]).map(|_| ());
+        assert_eq!(mixed, Err(Error::Unsupported(Reason::MixedTimeBases)));
+    }
+}
+
+/// "Periods in a series". June 4 has a second instance, 22:00Z to June 5 00:00Z.
+#[test]
+fn an_override_and_the_periods_of_its_plan() {
+    let text = format!("{JUNE}\nRDATE{TZID};VALUE=PERIOD:20240604T180000/PT2H");
+    let period = ("0604T2200", "0604T2200", "0605T0000");
+    let between = |overrides: &[&str], items: &[(&str, &str, &str)]| {
+        let series = series_by(&text, PRE_TRANSITION, overrides);
+        has(&series, "0604T0000", "0605T0000", items);
+    };
+    between(&[], &[JUNE_4, period]);
+    // Without a word about time it keeps the two hours.
+    let key = "RECURRENCE-ID{NY}:20240604T180000";
+    between(&[key], &[JUNE_4, period]);
+    // A length of its own replaces them.
+    let half = format!("{key}\nDURATION:PT30M");
+    between(&[&half], &[JUNE_4, ("0604T2200", "0604T2200", "0604T2230")]);
+    // So does that of another override which starts with the period.
+    let fifth = "RECURRENCE-ID{NY}:20240605T120000\nDTSTART{NY}:20240604T180000\nDURATION:PT30M";
+    let moved = ("0605T1600", "0604T2200", "0604T2230");
+    between(&[fifth], &[JUNE_4, period, moved]);
+}
+
+/// In a bundled zone `next` computes an instance instead of searching for it.
+#[cfg(feature = "iana")]
+#[test]
+fn next_in_a_bundled_zone_skips_and_merges_overrides() {
+    let schedule = Schedule::parse(JUNE).unwrap();
+    let zone = IanaZone::load(NEW_YORK).unwrap();
+    let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+    let cancelled = "RECURRENCE-ID{NY}:20240604T120000\nSTATUS:CANCELLED";
+    let earlier = "RECURRENCE-ID{NY}:20240605T120000\nDTSTART:20240603T200000Z";
+    let later = "RECURRENCE-ID{NY}:20240610T120000\nDTSTART:20240620T160000Z";
+    let chain = |overrides: &[&str], starts: &[&str]| {
+        let series = build(Series::builder(plan.clone()), overrides).unwrap();
+        let mut t = at("0101T0000");
+        for start in starts {
+            assert_eq!(series.next(t, 100), Ok(Next::At(at(start))), "{start}");
+            assert_eq!(
+                series.next_at_or_after(at(start), 100),
+                Ok(Next::At(at(start)))
+            );
+            t = at(start);
+        }
+        assert_eq!(series.next(t, 100), Ok(Next::Exhausted));
+    };
+    chain(
+        &[cancelled, earlier],
+        &["0603T1600", "0603T2000", "0606T1600", "0607T1600"],
+    );
+    // The computation begins a day after DTSTART, so it meets these two keys.
+    let fifth = "RECURRENCE-ID{NY}:20240605T120000\nSTATUS:CANCELLED";
+    let sixth = "RECURRENCE-ID{NY}:20240606T120000\nSTATUS:CANCELLED";
+    chain(
+        &[fifth, sixth, later],
+        &["0603T1600", "0604T1600", "0607T1600", "0620T1600"],
+    );
+    chain(&[fifth, sixth], &["0603T1600", "0604T1600", "0607T1600"]);
+}
+
+/// A set asks an excluded member whether it has a start, and a set in a set for
+/// the first start of a window.
+#[test]
+fn a_series_in_a_set() {
+    let fourth = "RECURRENCE-ID{NY}:20240604T120000\nDTSTART{NY}:20240604T150000";
+    let series = june(&[fourth]);
+    let all = window("0601T0000", "0701T0000");
+    let starts = |set: RecurrenceSet| set.between(all.clone(), limits(99)).unwrap().items;
+    // The plan has June 4 at 16:00Z and the series has not.
+    let plan = plan_by(JUNE, PRE_TRANSITION);
+    let set = RecurrenceSet::new().include(plan).exclude(series.clone());
+    assert_eq!(starts(set), [at("0604T1600")]);
+    let inner = RecurrenceSet::new().include(series);
+    let nested = starts(RecurrenceSet::new().include(inner));
+    let expected = [
+        "0603T1600",
+        "0604T1900",
+        "0605T1600",
+        "0606T1600",
+        "0607T1600",
+    ];
+    assert_eq!(nested, expected.map(at));
 }
 fn item_start(item: (&str, &str, &str)) -> Instant {
     at(item.1)
