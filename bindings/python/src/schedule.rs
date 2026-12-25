@@ -17,9 +17,20 @@ pub struct Page {
     more: Option<Py<PyAny>>,
 }
 
-/// Read a schedule and check that it can be evaluated.
+/// The first occurrences that overlap a window, in the order of their starts.
+/// `items` has a tuple of key, start and exclusive end for each. `more` is the
+/// pair of start and key for `resume_overlapping`, or None if there are no
+/// others.
+#[pyclass(frozen, get_all, module = "occura")]
+pub struct Spans {
+    items: Py<PyTuple>,
+    more: Option<Py<PyTuple>>,
+}
+
+/// Read a schedule and check that it can be evaluated. `length`, the value of
+/// a DURATION such as `P1DT2H`, gives every occurrence that length.
 #[pyfunction]
-#[pyo3(signature = (format, text, start=None, zone=None, policy=None))]
+#[pyo3(signature = (format, text, start=None, zone=None, policy=None, length=None))]
 pub fn open(
     py: Python<'_>,
     format: &str,
@@ -27,10 +38,11 @@ pub fn open(
     start: Option<&str>,
     zone: Option<&str>,
     policy: Option<&str>,
+    length: Option<&str>,
 ) -> PyResult<Schedule> {
     let handle = Format::from_name(format).and_then(|format| {
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
-        occura_host::open(format, text, start, zone, policy, None)
+        occura_host::open(format, text, start, zone, policy, length)
     });
     handle.map(Schedule).map_err(|stop| raise(py, stop))
 }
@@ -61,6 +73,50 @@ impl Page {
     }
 }
 
+impl Spans {
+    fn new(py: Python<'_>, page: occura_host::Spans, form: Form) -> PyResult<Self> {
+        let item = |values: &[i64]| {
+            let values = values.iter().map(|&t| form.write(py, t));
+            PyTuple::new(py, values.collect::<PyResult<Vec<_>>>()?)
+        };
+        let items = page.items.iter().map(|o| item(&[o.key, o.start, o.end]));
+        let items = items.collect::<PyResult<Vec<_>>>()?;
+        let more = page.more.map(|(start, key)| item(&[start, key]));
+        Ok(Self {
+            items: PyTuple::new(py, items)?.unbind(),
+            more: more.transpose()?.map(Bound::unbind),
+        })
+    }
+}
+
+#[pymethods]
+impl Spans {
+    /// `Spans[int]` and `Spans[datetime]`, for annotations.
+    #[classmethod]
+    fn __class_getitem__<'py>(
+        class: &Bound<'py, PyType>,
+        item: Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        generic(class, item)
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let items = self.items.bind(py).repr()?;
+        let more = self.more.as_ref().map(|more| more.bind(py).repr());
+        let more = more.transpose()?.map_or("None".into(), |r| r.to_string());
+        Ok(format!("Spans(items={items}, more={more})"))
+    }
+}
+
+/// `class[item]`.
+fn generic<'py>(
+    class: &Bound<'py, PyType>,
+    item: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let types = class.py().import("types")?;
+    types.call_method1("GenericAlias", (class, item))
+}
+
 #[pymethods]
 impl Page {
     /// `Page[int]` and `Page[datetime]`, for annotations.
@@ -69,8 +125,7 @@ impl Page {
         class: &Bound<'py, PyType>,
         item: Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let types = class.py().import("types")?;
-        types.call_method1("GenericAlias", (class, item))
+        generic(class, item)
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -144,5 +199,60 @@ impl Schedule {
             self.0.resume(from, to, last, max_items, effort)
         })?;
         Page::new(py, page, form)
+    }
+
+    /// The end of the occurrence that starts at `start`, in the form of
+    /// `start`, or None if none does.
+    #[pyo3(signature = (start, *, effort=100_000))]
+    fn end_of(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        effort: u32,
+    ) -> PyResult<Option<Py<PyAny>>> {
+        let (start, form) = read(start)?;
+        let end = query(py, effort, || self.0.end_of(start, effort))?;
+        end.map(|end| form.write(py, end)).transpose()
+    }
+
+    /// The first `max_items` occurrences that overlap `[start, end)`: every
+    /// one that starts in it and every one in progress at `start`.
+    #[pyo3(signature = (start, end, max_items, *, effort=100_000))]
+    fn overlapping(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        max_items: u32,
+        effort: u32,
+    ) -> PyResult<Spans> {
+        let (start, end, form) = read_window(start, end)?;
+        let page = query(py, effort, || {
+            self.0.overlapping(start, end, max_items, effort)
+        })?;
+        Spans::new(py, page, form)
+    }
+
+    /// The page after the cursor `(last_start, last_key)` of the same window.
+    #[pyo3(signature = (start, end, last_start, last_key, max_items, *, effort=100_000))]
+    #[allow(clippy::too_many_arguments)]
+    fn resume_overlapping(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        last_start: &Bound<'_, PyAny>,
+        last_key: &Bound<'_, PyAny>,
+        max_items: u32,
+        effort: u32,
+    ) -> PyResult<Spans> {
+        let (from, to, form) = read_window(start, end)?;
+        let (last_start, _, _) = read_window(last_start, start)?;
+        let (last_key, _, _) = read_window(last_key, start)?;
+        let page = query(py, effort, || {
+            self.0
+                .resume_overlapping(from, to, last_start, last_key, max_items, effort)
+        })?;
+        Spans::new(py, page, form)
     }
 }
