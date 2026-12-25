@@ -1168,3 +1168,51 @@ impl Zone {
                 .all(|(a, b)| a.at == b.at && a.offset == b.offset)
     }
 }
+
+/// From the name of a zone, as a TZID writes it, to the zone.
+///
+/// A closure from `&str` implements it, for example to map the names of
+/// Windows zones. A zone is used whatever its own name is. A name that is not
+/// known is [`Error::MissingZone`], never UTC or another default.
+///
+/// ```
+/// use occura::recurrence::{Error, Zone, Zones};
+///
+/// let zones = |name: &str| match name {
+///     "Office" => Zone::new("Office", "1", 3600, &[]),
+///     _ => Err(Error::MissingZone),
+/// };
+/// assert_eq!(zones.zone("Office")?.name(), "Office");
+/// assert_eq!(zones.zone("Home").err(), Some(Error::MissingZone));
+/// # Ok::<(), Error>(())
+/// ```
+#[cfg(feature = "ical")]
+pub trait Zones {
+    /// The zone of that name.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MissingZone`] for an unknown name. Any other error is one of
+    /// building the zone.
+    fn zone(&self, name: &str) -> Result<Zone, Error>;
+}
+
+#[cfg(feature = "ical")]
+impl<F: Fn(&str) -> Result<Zone, Error>> Zones for F {
+    fn zone(&self, name: &str) -> Result<Zone, Error> {
+        self(name)
+    }
+}
+
+/// The names of the bundled IANA data, spelled exactly as there. Each call
+/// loads the zone.
+#[cfg(all(feature = "ical", feature = "iana"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct IanaZones;
+
+#[cfg(all(feature = "ical", feature = "iana"))]
+impl Zones for IanaZones {
+    fn zone(&self, name: &str) -> Result<Zone, Error> {
+        IanaZone::load(name).map(|zone| zone.as_zone())
+    }
+}

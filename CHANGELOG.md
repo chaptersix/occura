@@ -148,6 +148,13 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
+- Optional feature `ical`, the first part of a reader of calendar files.
+  `ical::Stream::read` takes the octets of a file and returns its events,
+  to-dos and journal entries with their overrides, the lines of each, and the
+  first fault that shows in those lines. It does not evaluate their dates and
+  rules yet. `Zones` resolves a TZID to a zone, with an implementation for
+  closures and, with `iana`, for `IanaZones`. See
+  [the profile](docs/icalendar.md).
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).
 - `Plan::first_page` and `Plan::next_page` page with a `Cursor` that keeps the

@@ -115,7 +115,7 @@ not_covered = "Not covered"
 # Specified and not implemented. Each waiver names the package of
 # design/calendar.md that removes it.
 [ical]
-source = { missing = "package R3 writes the first part of the evaluator" }
+source = "src/recurrence/ical"
 profile = "docs/icalendar.md"
 model = "design/ical_reference.rs"
 tests = "ical"

@@ -303,6 +303,10 @@ const fn berlin_by(
 const fn new_york(master: &'static str, overrides: &'static [&'static str]) -> Series {
     series(plan(master), overrides, N, DEFAULT)
 }
+/// A series in New York with the policy gap Error.
+const fn gap_error(master: &'static str, overrides: &'static [&'static str]) -> Series {
+    series(plan(master), overrides, N, GAP_ERROR)
+}
 /// Overrides without a master.
 const fn alone(overrides: &'static [&'static str], zone: &'static str) -> Series {
     series(None, overrides, zone, DEFAULT)
@@ -343,6 +347,32 @@ const HALF_PAST_TWO: &str =
     "DTSTART;TZID=Europe/Berlin:20240328T023000\nDURATION:PT20M\nRRULE:FREQ=DAILY";
 /// From March 29 on at 15:00 for 20 minutes.
 const TO_THREE_PM: &str = "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240329T023000\nDTSTART;TZID=Europe/Berlin:20240329T150000\nDURATION:PT20M";
+/// New York at a quarter past each hour, for no time, from March 9, 2024 20:15 EST:
+/// 01:15Z, 02:15Z and so on to 06:15Z on March 10, which is 01:15 EST. 02:15 is
+/// missing. Read with −04:00 it is 06:15Z, its first projection, and with −05:00
+/// it is 07:15Z, its last. 07:15Z is 03:15 EDT and an instance, as is each
+/// quarter past after it.
+const QUARTER_PAST: &str = "DTSTART;TZID=America/New_York:20240309T201500\nRRULE:FREQ=HOURLY";
+/// QUARTER_PAST with a second instance one second after each.
+const QUARTER_PAST_TWICE: &str =
+    "DTSTART;TZID=America/New_York:20240309T201500\nRRULE:FREQ=HOURLY;BYSECOND=0,1";
+/// QUARTER_PAST from 23:15 EST = 04:15Z. Its instances are 04:15Z, 05:15Z and
+/// 06:15Z, and the fourth label is the missing one.
+const COUNT_3: &str = "DTSTART;TZID=America/New_York:20240309T231500\nRRULE:FREQ=HOURLY;COUNT=3";
+const COUNT_4: &str = "DTSTART;TZID=America/New_York:20240309T231500\nRRULE:FREQ=HOURLY;COUNT=4";
+const COUNT_9: &str = "DTSTART;TZID=America/New_York:20240309T231500\nRRULE:FREQ=HOURLY;COUNT=9";
+/// New York 02:15 each day: March 8 and 9 07:15Z, March 10 missing, March 11
+/// 06:15Z.
+const QUARTER_PAST_TWO: &str = "DTSTART;TZID=America/New_York:20240308T021500\nRRULE:FREQ=DAILY";
+/// Removes the instance of 02:15Z, far from the missing label.
+const LESS_ONE: &str = "RECURRENCE-ID:20240310T021500Z\nSTATUS:CANCELLED";
+/// From 02:15Z on half an hour later, so D is 30 minutes. W is one hour in New
+/// York. A search for the start s ends before s + 30 min.
+const TO_QUARTER_TO: &str =
+    "RECURRENCE-ID;RANGE=THISANDFUTURE:20240310T021500Z\nDTSTART:20240310T024500Z";
+/// The same from 04:15Z on, the first instance of COUNT_3 and COUNT_9.
+const TO_QUARTER_TO_FIVE: &str =
+    "RECURRENCE-ID;RANGE=THISANDFUTURE:20240310T041500Z\nDTSTART:20240310T044500Z";
 /// December 28, 29 and 30, 9999 from 22:00Z to 23:00Z.
 const LAST_DAYS: &str = "DTSTART:99991228T220000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=3";
 
@@ -1444,7 +1474,7 @@ pub const QUERIES: &[Case] = cases![
     "page-before-the-missing-label", Engine("Errors on a series"), [],
         berlin_by(GAP_ERROR, HALF_PAST_TWO, &[TO_THREE_PM]), Overlap("20240329T000000Z", "20240402T000000Z", 1, None)
         => Page(&[("20240329T013000Z", "20240329T140000Z", "20240329T142000Z")], Some(("20240329T140000Z", "20240329T013000Z"))),
-        "15:00 CET is 14:00Z. The lookahead is March 30 14:00Z, so the instances are needed through 14:00Z − 12:30 + W = March 30 03:36:32Z. The master before the range ends at the key of March 29.", "";
+        "15:00 CET is 14:00Z. The lookahead is March 30 14:00Z, so the instances are needed up to but not including 14:00Z − 12:30 + W = March 30 03:36:32Z. The master before the range ends at the key of March 29.", "";
     "master-ends-at-the-first-range", Engine("Errors on a series"), [],
         berlin_by(GAP_ERROR, HALF_PAST_TWO, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240330T023000\nSTATUS:CANCELLED"]), Overlap("20240329T000000Z", "20240403T000000Z", 10, None)
         => Page(&[("20240329T013000Z", "20240329T013000Z", "20240329T015000Z")], None),
@@ -1499,6 +1529,152 @@ pub const QUERIES: &[Case] = cases![
         => Fails(Fault::OutOfRange),
         "The same series. The window and its search begin after March 28, so only the end is at fault.", "";
 
+    // Where the search for a rejected label ends: before the cutoff.
+    "next-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Next("20240310T051500Z")
+        => Found("20240310T061500Z"), "s is 06:15Z, the first projection of the missing 02:15. The search ends before it.", "With the start included in the search, `MissingTime`.";
+    "next-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Next("20240310T061500Z")
+        => Fails(Fault::MissingTime), "The next instance is 07:15Z. The missing label begins before it and ends after 06:15:01Z.", "07:15Z, as under Skip.";
+    "next-just-before-the-last-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Next("20240310T071459Z")
+        => Fails(Fault::MissingTime), "The search begins at 07:15:00Z, where the instance of 03:15 EDT is. The missing label begins at 06:15Z and reaches it.", "07:15Z, as under Skip.";
+    "next-from-the-last-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Next("20240310T071500Z")
+        => Found("20240310T081500Z"), "The search begins at 07:15:01Z, one second after the last projection.", "";
+    "lookahead-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Starts("20240310T050000Z", "20240310T080000Z", 1, None)
+        => StartsAre(&["20240310T051500Z"], Some("20240310T051500Z")), "The page is 05:15Z and the lookahead 06:15Z. The search ends before it.", "With the start included in the search, `MissingTime`.";
+    "lookahead-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Starts("20240310T050000Z", "20240310T080000Z", 2, None)
+        => Fails(Fault::MissingTime), "The page would be 05:15Z and 06:15Z. The lookahead is 07:15Z, after the first projection.", "05:15Z and 06:15Z with `more`.";
+    "overlap-lookahead-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error("DTSTART;TZID=America/New_York:20240309T201500\nDURATION:PT20M\nRRULE:FREQ=HOURLY", &[LESS_ONE]), Overlap("20240310T052000Z", "20240310T080000Z", 1, None)
+        => Page(&[("20240310T051500Z", "20240310T051500Z", "20240310T053500Z")], Some(("20240310T051500Z", "20240310T051500Z"))), "05:15Z to 05:35Z is in progress at 05:20Z. The lookahead is 06:15Z, where the search ends.", "With the start included in the search, `MissingTime`.";
+    "window-ends-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Starts("20240310T050000Z", "20240310T061500Z", 10, None)
+        => StartsAre(&["20240310T051500Z"], None), "There is no lookahead, so the search ends before the end of the window.", "With the start included in the search, `MissingTime`.";
+    "window-ends-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Starts("20240310T050000Z", "20240310T061501Z", 10, None)
+        => Fails(Fault::MissingTime), "The last start is 06:15Z, but the page is not full and the search goes on to 06:15:01Z.", "05:15Z and 06:15Z.";
+    "matches-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Matches("20240310T061500Z")
+        => Is(true), "06:15Z is an instance of the master, so T and s are 06:15Z. The missing label of the same source begins there and not before.", "With the start included in the search, `MissingTime`.";
+    "matches-before-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Matches("20240310T061459Z")
+        => Is(false), "The window ends at 06:15:00Z, before which the missing label does not begin.", "With the end of the window included in the search, `MissingTime`.";
+    "matches-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Matches("20240310T061501Z")
+        => Fails(Fault::MissingTime), "No item starts there, so the search ends at 06:15:02Z, after the first projection.", "False, as under Skip.";
+    "matches-at-the-last-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Matches("20240310T071500Z")
+        => Fails(Fault::MissingTime), "03:15 EDT is an instance. An interval cut at it still fails for a label that begins before it, at 06:15Z, and reaches it.", "True, if an interval that begins at s is empty.";
+    "matches-behind-the-missing-label", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), Matches("20240310T081500Z")
+        => Is(true), "The missing label ends at 07:15Z, before the search begins.", "";
+    "next-one-second-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWICE, &[LESS_ONE]), Next("20240310T061500Z")
+        => Fails(Fault::MissingTime), "s is 06:15:01Z, one second after the first projection of the missing 02:15:00.", "06:15:01Z, as under Skip.";
+    "matches-one-second-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWICE, &[LESS_ONE]), Matches("20240310T061501Z")
+        => Fails(Fault::MissingTime), "06:15:01Z is an instance, but 02:15:00 begins one second before it and reaches it. Only 02:15:01 begins at it.", "True, if a start excuses every rejected label.";
+    "range-next-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Next("20240310T044500Z")
+        => Found("20240310T054500Z"), "05:15Z moves to 05:45Z. The instances are needed up to but not including 05:45Z − 30 min + W = 06:15Z, the first projection of the missing 02:15.", "With the start included in the search, `MissingTime`.";
+    "range-next-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Next("20240310T054500Z")
+        => Fails(Fault::MissingTime), "06:15Z moves to 06:45Z. The search for it ends before 07:15Z and meets the missing label.", "06:45Z, as under Skip.";
+    "range-lookahead-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Starts("20240310T040000Z", "20240310T080000Z", 1, None)
+        => StartsAre(&["20240310T044500Z"], Some("20240310T044500Z")), "The lookahead is 05:45Z, so the search ends before 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "range-window-ends-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Starts("20240310T040000Z", "20240310T054500Z", 10, None)
+        => StartsAre(&["20240310T044500Z"], None), "The window ends at 05:45Z, and the search before 05:45Z − 30 min + W = 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "range-window-ends-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Starts("20240310T040000Z", "20240310T054501Z", 10, None)
+        => Fails(Fault::MissingTime), "There is no lookahead, so the search ends one second later, at 06:15:01Z.", "04:45Z and 05:45Z.";
+    "range-matches-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Matches("20240310T054500Z")
+        => Is(true), "T and s are 05:45Z. The search ends before 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "range-matches-before-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Matches("20240310T054459Z")
+        => Is(false), "The window ends at 05:45:00Z and the search before 06:15:00Z.", "With the end of the window included in the search, `MissingTime`.";
+    "range-matches-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Matches("20240310T054501Z")
+        => Fails(Fault::MissingTime), "No item starts there. The window ends at 05:45:02Z and the search at 06:15:02Z.", "False, as under Skip.";
+    "range-matches-one-second-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWICE, &[TO_QUARTER_TO]), Matches("20240310T054501Z")
+        => Fails(Fault::MissingTime), "05:15:01Z moves to 05:45:01Z, so s is that. The search ends at 06:15:01Z, one second after the first projection of 02:15:00.", "True, if a start excuses every rejected label.";
+    "range-matches-at-the-last-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Matches("20240310T084500Z")
+        => Fails(Fault::MissingTime), "08:15Z moves to 08:45Z. The search begins at 08:45Z − 30 min − W = 07:15Z, the last projection of the missing 02:15.", "True, as under Skip.";
+    "range-next-from-the-last-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[TO_QUARTER_TO]), Next("20240310T084500Z")
+        => Found("20240310T094500Z"), "The search begins at 07:15:01Z, one second after the last projection. 09:15Z moves to 09:45Z.", "";
+    "cancelled-range-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID;RANGE=THISANDFUTURE:20240310T061500Z\nSTATUS:CANCELLED"]), Next("20240310T051500Z")
+        => Exhausted, "The master is searched before the key of the range, 06:15Z. Nothing is searched under a cancelled range.", "With the key included, `MissingTime`.";
+    "override-does-not-excuse-the-master", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWO, &["RECURRENCE-ID:20240309T071500Z\nDTSTART:20240310T061500Z"]), Matches("20240310T061500Z")
+        => Fails(Fault::MissingTime), "The item at 06:15Z belongs to the overrides. The master has no item there, so its search goes on to 06:15:01Z and meets the missing label of March 10.", "True, if any item at the instant excuses the label.";
+    "override-just-before-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWO, &["RECURRENCE-ID:20240309T071500Z\nDTSTART:20240310T061459Z"]), Matches("20240310T061459Z")
+        => Is(true), "The search of the master ends with the window, before 06:15:00Z.", "With the end of the window included in the search, `MissingTime`.";
+    "next-is-an-override-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST_TWO, &["RECURRENCE-ID:20240309T071500Z\nDTSTART:20240310T061500Z"]), Next("20240310T050000Z")
+        => Fails(Fault::MissingTime), "The answer would be 06:15Z. The next instance of the master is March 11 06:15Z, and the search up to it meets March 10.", "06:15Z, if any item ends every search.";
+    "override-on-a-start-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T081500Z\nDTSTART:20240310T061500Z"]), Matches("20240310T061500Z")
+        => Is(true), "The master has its own item at 06:15Z beside that of the override, so its search ends before 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "page-ends-between-two-items-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T081500Z\nDTSTART:20240310T061500Z"]), Overlap("20240310T060000Z", "20240310T080000Z", 1, None)
+        => Page(&[("20240310T061500Z", "20240310T061500Z", "20240310T061500Z")], Some(("20240310T061500Z", "20240310T061500Z"))), "The item of the master has the lower key. The lookahead is the override, also at 06:15Z, so the search of the master ends before 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "override-in-place-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T061500Z\nDURATION:PT20M"]), Matches("20240310T061500Z")
+        => Fails(Fault::MissingTime), "The override keeps its start, but the item is no longer one of the master. The master has none at 06:15Z, and its search meets the missing label.", "True, if any item at the instant excuses the label.";
+    "removed-start-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T061500Z\nSTATUS:CANCELLED"]), Matches("20240310T061500Z")
+        => Fails(Fault::MissingTime), "An instance that a key removes is no item, so the search ends at 06:15:01Z.", "False, if a removed instance ends the search.";
+    "next-behind-a-removed-start", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T061500Z\nSTATUS:CANCELLED"]), Next("20240310T051500Z")
+        => Fails(Fault::MissingTime), "The removed 06:15Z does not end the search. The next item is 07:15Z, behind the missing label.", "07:15Z, if a removed instance ends the search.";
+    "count-reaches-the-label-at-the-start", Engine("Errors on a series"), [],
+        gap_error(COUNT_4, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Matches("20240310T061500Z")
+        => Is(true), "The missing 02:15 is the fourth label counted. The search begins at DTSTART and ends before 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "count-reaches-the-label-after-the-start", Engine("Errors on a series"), [],
+        gap_error(COUNT_4, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Next("20240310T061500Z")
+        => Fails(Fault::MissingTime), "The third label is 06:15Z. The search for a later one reaches the fourth, which is missing.", "`Exhausted`, as under Skip.";
+    "count-reaches-the-label-long-before", Engine("Errors on a series"), [],
+        gap_error(COUNT_4, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Matches("20240320T000000Z")
+        => Fails(Fault::MissingTime), "The search begins at DTSTART and ends after the first projection of the fourth label.", "False, if the search begins at the instant asked about.";
+    "count-reaches-the-label-before-a-start", Engine("Errors on a series"), [],
+        gap_error(COUNT_9, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Matches("20240310T081500Z")
+        => Fails(Fault::MissingTime), "04:15 EDT is an instance. A counted rule is searched from DTSTART also when the interval is cut at the start asked about.", "True, as without COUNT.";
+    "count-window-ends-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(COUNT_9, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Starts("20240310T040000Z", "20240310T061500Z", 10, None)
+        => StartsAre(&["20240310T051500Z"], None), "04:15Z is removed. The search ends before 06:15Z.", "With the end of the window included in the search, `MissingTime`.";
+    "count-ends-before-the-label", Engine("Errors on a series"), [],
+        gap_error(COUNT_3, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Next("20240310T061500Z")
+        => Exhausted, "06:15Z is the third and last label. The count does not reach 02:15.", "`MissingTime`, if the label is tested without the count.";
+    "count-ends-long-before", Engine("Errors on a series"), [],
+        gap_error(COUNT_3, &["RECURRENCE-ID:20240310T041500Z\nSTATUS:CANCELLED"]), Matches("20240310T081500Z")
+        => Is(false), "The count does not reach the missing 02:15.", "`MissingTime`, if the label is tested without the count.";
+    "range-count-at-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(COUNT_9, &[TO_QUARTER_TO_FIVE]), Matches("20240310T054500Z")
+        => Is(true), "The instances are searched from DTSTART up to but not including 05:45Z − 30 min + W = 06:15Z.", "With the start included in the search, `MissingTime`.";
+    "range-count-reaches-the-label", Engine("Errors on a series"), [],
+        gap_error(COUNT_9, &[TO_QUARTER_TO_FIVE]), Matches("20240310T094500Z")
+        => Fails(Fault::MissingTime), "09:15Z moves to 09:45Z. Without COUNT the search would begin at 08:15Z, behind the missing label. With it, it begins at DTSTART.", "True, as without COUNT.";
+    "range-count-ends-before-the-label", Engine("Errors on a series"), [],
+        gap_error(COUNT_3, &[TO_QUARTER_TO_FIVE]), Next("20240310T054500Z")
+        => Found("20240310T064500Z"), "06:15Z, the third and last instance, moves to 06:45Z. The search for it goes on to 07:15Z, but the count does not reach 02:15.", "`MissingTime`, if the label is tested without the count.";
+    "set-lookahead-before-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), InSet { included: true, others: &[Member { included: true, text: "DTSTART:20240310T053000Z" }], from: "20240310T050000Z", to: "20240310T080000Z", page: 1, cursor: None }
+        => Page(&[("20240310T051500Z", "20240310T051500Z", "20240310T051500Z")], Some(("20240310T051500Z", "20240310T051500Z"))), "The set stops at its lookahead, 05:30Z. The first item of the series from there on is 06:15Z, and its search ends before it.", "With the start included in the search, `MissingTime`.";
+    "set-lookahead-after-the-first-projection", Engine("Errors on a series"), [],
+        gap_error(QUARTER_PAST, &[LESS_ONE]), InSet { included: true, others: &[Member { included: true, text: "DTSTART:20240310T061501Z" }], from: "20240310T060000Z", to: "20240310T080000Z", page: 1, cursor: None }
+        => Fails(Fault::MissingTime), "The page would be 06:15Z. The set stops at 06:15:01Z, and the first item of the series from there on is 07:15Z, behind the missing label.", "06:15Z with `more`.";
+
     // Keys that name no instance.
     "unmatched-in-order", Engine("Keys that name no instance"), [5, 6, 8],
         berlin(AUGUST_LESS_13, &["RECURRENCE-ID;TZID=Europe/Berlin:20240820T090000", "RECURRENCE-ID;TZID=Europe/Berlin:20240810T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000"]), Unmatched
@@ -1526,6 +1702,12 @@ pub const QUERIES: &[Case] = cases![
     "unmatched-at-a-missing-label", Engine("Keys that name no instance"), [6],
         berlin_by(GAP_ERROR, HALF_PAST_TWO, &["RECURRENCE-ID:20240331T010000Z\nSTATUS:CANCELLED"]), Unmatched
         => Fails(Fault::MissingTime), "`matches` on the master at 01:00Z fails, because the missing 02:30 spans 00:30Z to 01:30Z.", "A check when the series is built fails there, and no series is left to ask.";
+    "unmatched-at-the-first-projection", Engine("Keys that name no instance"), [6],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T061500Z\nSTATUS:CANCELLED"]), Unmatched
+        => Keys(&[]), "`matches` on the master at 06:15Z is true. The missing 02:15 begins there and not before.", "With the start included in the search, `MissingTime`.";
+    "unmatched-at-the-last-projection", Engine("Keys that name no instance"), [6],
+        gap_error(QUARTER_PAST, &["RECURRENCE-ID:20240310T071500Z\nSTATUS:CANCELLED"]), Unmatched
+        => Fails(Fault::MissingTime), "07:15Z is an instance, but the missing 02:15 begins before it and reaches it, so `matches` on the master fails.", "No key, if a start excuses every rejected label.";
     "unmatched-two-faults", Engine("Keys that name no instance"), [6],
         berlin_by(STRICT, "DTSTART;TZID=Europe/Berlin:20240330T021500\nRRULE:FREQ=DAILY", &["RECURRENCE-ID:20241027T003000Z\nSTATUS:CANCELLED", "RECURRENCE-ID:20240331T010000Z\nSTATUS:CANCELLED"]), Unmatched
         => Fails(Fault::MissingTime),

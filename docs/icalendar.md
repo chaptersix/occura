@@ -1,7 +1,12 @@
 # Reading calendar files
 
-**Specified, not implemented.** No released or development version of Occura
-reads a calendar file. This is the profile of the format `ical`: which text is
+**Specified, implemented in part.** The feature `ical` of the development version
+reads content lines, parameters and components, groups the components of a series
+and reports the faults that show in them. It does not build a series yet: steps 3
+and 4 of [the faults of a row](#faults-of-a-row) are missing, except for the size
+of the fragment. No released version reads a calendar file.
+
+This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
 written from RFC 5545 and its errata, RFC 4791, 5546, 6868, 7986, 9073, 9074,
 9253 and 10051, as read on 2026-12-24.
@@ -129,8 +134,13 @@ part of [the fragment](#the-fragment-of-a-master) or of an override.
   reasons.
 * **A file, a socket or a URL.** The caller supplies the octets.
 
-A caller can read the content lines of a component that is read, unfolded, in
-their order, as text. Nothing in them is decoded.
+A caller can read all content lines of a component that is read, as text, unfolded and in
+their order, each with its number. They run from its BEGIN line to its END line, both
+included, with the lines of the components skipped inside it. Empty lines are not among
+them. Nothing in them is decoded. A component with a line that is not UTF-8, also in a
+component skipped inside it, gives no lines. (Choice 43) Its row has a fault in any case. The
+other components of that row give theirs. File A below gives the lines 4 to 10. With an empty
+line after line 9 it gives 4 to 9 and 11.
 
 ## Notation of the examples
 
@@ -230,6 +240,7 @@ under the alternative.
 | 40 | The number of RDATE and EXDATE values | Bounded by the size of the fragment alone | A limit of its own, 65,536 |
 | 41 | Octets that are not UTF-8 in a skipped component | A fault, as everywhere | Ignored with the component |
 | 42 | A component without DTSTAMP | Accepted | `Invalid`, as §3.6.1 to §3.6.3 require one |
+| 43 | The lines given to the caller for a component with a line that is not UTF-8 | None | All lines but that one |
 
 | # | File and change | Outcome | With the alternative |
 |---|---|---|---|
@@ -275,6 +286,7 @@ under the alternative.
 | 40 | [Below](#limits) | | |
 | 41 | A: 9 + `BEGIN:VALARM`, `X-A:<E9>`, `END:VALARM` | Row `Invalid(ContentLine)`, line 11 | The June series |
 | 42 | A: 6 − | The June series | `Invalid` |
+| 43 | A: 9 + `SUMMARY:Caf<E9>` | Row `Invalid(ContentLine)`, line 10. The component gives no lines | The same row, and the lines 4 to 9 and 11 |
 
 Close calls are 7, 25, 27 and 29.
 
@@ -322,7 +334,9 @@ It is **well formed** if
 * the name has at least one character, and
 * the character after the name is `;` or `:`.
 
-Any other line is malformed, `Invalid(ContentLine)`. Names are compared without
+Any other line is malformed, `Invalid(ContentLine)`. A line is **structure** if it is well formed
+and its name is BEGIN or END. A line `END` or `BEGIN VEVENT` is so malformed, and opens and closes
+nothing. Names are compared without
 regard to ASCII case. (RFC §3.5) Nothing is trimmed anywhere. (Choice 7)
 
 What else is examined depends on the place of the line.
@@ -330,8 +344,8 @@ What else is examined depends on the place of the line.
 | Place | What is examined |
 |---|---|
 | Outside every object | It must be `BEGIN:VCALENDAR`, in any case. Anything else is `Invalid(IcalStructure)` |
-| Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL | It must be well formed. If its name is BEGIN or END it is [structure](#components-and-nesting). If it is a property that is read, its parameters and value are examined. Otherwise nothing more |
-| In a skipped component, at any depth | It must be UTF-8. If its name is BEGIN or END and is followed by `;` or `:`, it is structure. Otherwise the line is ignored, malformed or not |
+| Directly in a VCALENDAR, VEVENT, VTODO or VJOURNAL | It must be well formed. It can be [structure](#components-and-nesting). If it is a property that is read, its parameters and value are examined. Otherwise nothing more |
+| In a skipped component, at any depth | It must be UTF-8. It can be structure. Otherwise the line is ignored, malformed or not |
 
 Every line inside an object is checked as UTF-8, so whether a file is refused for its encoding
 does not depend on what the reader skips. (Choice 41) A line that is not UTF-8 is never
@@ -352,6 +366,11 @@ On a property that is read, a control character anywhere in the line is
 | A: 9 + `SUMMARY:one`, `<20><20>two`, `X_A:1` | Row `Invalid(ContentLine)`, line 12 |
 | A: 9 + `:x` | Row `Invalid(ContentLine)`, line 10 |
 | A: 9 + `SUMMARY` | Row `Invalid(ContentLine)`, line 10 |
+| A: 9 + `END` | Row `Invalid(ContentLine)`, line 10 |
+| A: 3 + `END` | Stream `Invalid(ContentLine)`, line 4 |
+| A: 4 = `BEGIN VEVENT` | Stream `Invalid(ContentLine)`, line 4 |
+| A: 9 + `BEGIN:VALARM`, `END`, `END:VALARM` | The June series |
+| A: 10 = `END:VEVENT<E9>` | Stream `Invalid(IcalStructure)`, line 11. Line 10 closes nothing |
 | A: 9 + `SUMMARY:a<0B>b` | The June series |
 | A: 5 = `UID:a<0D>b` | Row `Invalid(ContentLine)`, line 5 |
 | A: 5 = `UID:a<09>b` | The June series |
@@ -421,8 +440,7 @@ can contain a colon. (Choice 12)
 
 ## Components and nesting
 
-A line whose name is BEGIN or END is structure. It must have no parameter, and its
-value must be a name of one or more letters, digits or `-`. Otherwise it is
+A line that is [structure](#content-lines) must have no parameter, and its value must be a name of one or more letters, digits or `-`. Otherwise it is
 `Invalid(IcalStructure)`. (RFC §3.6)
 
 * `BEGIN:X` opens the component X inside the innermost open one. `END:X` closes the
@@ -430,13 +448,13 @@ value must be a name of one or more letters, digits or `-`. Otherwise it is
 * VCALENDAR opens only outside every other component. (RFC §3.4) `BEGIN:VCALENDAR` inside a
   skipped component is a fault too.
 * VEVENT, VTODO, VJOURNAL, VFREEBUSY and VTIMEZONE do not open directly in a VEVENT,
-  VTODO or VJOURNAL. §3.6.1 to §3.6.4 say of each that it "cannot be nested within
+  VTODO or VJOURNAL that is read. §3.6.1 to §3.6.4 say of each that it "cannot be nested within
   another calendar component", and §3.6.5 says the same in other words. (RFC. That the
   stream fails is Choice 16)
 * Any other component there, and any component other than VEVENT, VTODO and VJOURNAL in
-  a VCALENDAR, is skipped with all that it contains. Inside it the encoding, the nesting, its
-  depth and `BEGIN:VCALENDAR` are checked and nothing else, so a VEVENT in an `X-` component is
-  skipped too.
+  a VCALENDAR, is skipped with all that it contains. Inside it these are checked and nothing else:
+  the encoding, the form of BEGIN and END lines, that END matches, the depth, and
+  `BEGIN:VCALENDAR`. A VEVENT in an `X-` component is so skipped too, and can hold another VEVENT.
 * At the end of the stream no component is open.
 
 A fault here fails the stream, because the lines after it cannot be assigned to
@@ -459,6 +477,8 @@ an event with certainty. (Choice 17) The components of a stream over
 | A: 3 + `BEGIN:X-A`, `BEGIN:VCALENDAR`, `END:VCALENDAR`, `END:X-A` | Stream `Invalid(IcalStructure)`, line 5 |
 | A: 11 = `END:VCALENDAR<20>` | Stream `Invalid(IcalStructure)`, line 11 |
 | A: 3 + `BEGIN:X-A`, `BEGIN:VEVENT`, `END:VEVENT`, `END:X-A` | The June series |
+| A: 3 + `BEGIN:X-A`, `BEGIN:VEVENT`, `BEGIN:VEVENT`, `END:VEVENT`, `END:VEVENT`, `END:X-A` | The June series |
+| A: 3 + `BEGIN:X-A`, `BEGIN;X-B=1:VEVENT`, `END:VEVENT`, `END:X-A` | Stream `Invalid(IcalStructure)`, line 5 |
 | A: 9 + `BEGIN:PARTICIPANT`, `UID:p`, `DTSTART:x`, `BEGIN:VLOCATION`, `END:VLOCATION`, `END:PARTICIPANT` | The June series |
 
 ## Calendar objects
@@ -568,6 +588,7 @@ that the fragment profile leaves to a caller are answered like this:
 | Remove other parameters | Does it. §3.2 says to ignore them |
 | Correct an UNTIL whose type does not match | Does not. The row is `Invalid(UntilType)`. RFC §3.3.10: the types MUST match |
 | Drop a DTEND that equals DTSTART, or `DURATION:PT0S` | Does not. The row is `Invalid`. RFC §3.8.2.2 and §3.8.2.5 |
+| Write a DTEND in another zone than DTSTART in the zone of DTSTART | Does not. The row is `Unsupported(MixedTimeBases)` |
 | Decide on a second RRULE or EXRULE | Hands them on, and they are refused |
 | Decide on an RDATE with periods | Hands it on. [Periods](rfc5545.md#rdate-with-periods) and [UTC dates on a zoned start](rfc5545.md#utc-values-on-a-zoned-start) are accepted as that profile specifies |
 | Handle `Unsynchronized` | Does not. The row has that error. RFC §3.8.5.3 calls the set undefined |
@@ -621,10 +642,13 @@ so a leap second is `Unsupported` in each of the five. They are, in this order:
 | Fault | Error |
 |---|---|
 | A DTSTAMP that does not end in `Z` or `z`, empty and with the wrong form included | `Unsupported(ExpectedUtc)` |
-| Two of these three together: a TZID, `VALUE=DATE`, a value that ends in `Z` or `z` | `Invalid(DateParameters)`. Not for DTSTAMP, which has neither parameter |
+| Two of these three together: a TZID, `VALUE=DATE`, a value that ends in `Z` or `z` | `Invalid(DateParameters)`. Not for DTSTAMP, whose TZID is [skipped](#parameters-by-name) and which cannot have `VALUE=DATE` |
 | Another form than eight digits for a DATE, or eight digits, `T`, six digits and an optional `Z` or `z` for a DATE-TIME. A list with a comma is such a form | `Invalid(DateSyntax)` for a DATE, else `Invalid(DateTimeSyntax)` |
 | The seconds are 60 | `Unsupported(LeapSecond)` |
 | No such date or time, or the year 0000 | `Invalid(DateOrTime)` |
+
+A TZID on DTSTAMP is not handed on. So it is no fault here, although [the profile of
+overrides](rfc5545.md#building-a-series) refuses it from a caller who does hand it on.
 
 SEQUENCE is an optional sign and one or more digits (RFC §3.3.8) with a value from 0 to
 2,147,483,647. Anything else is `Invalid(IcalSequence)`. `+1` is 1 and `-0` is 0. A negative one is
@@ -721,7 +745,8 @@ packages that add the reader add them, and may change the names but not the erro
 A property that is read can have these faults, reported in this order:
 
 1. it is not among the first 4,096 properties directly in its component: `InputLimit`. Every
-   content line other than BEGIN and END counts, whether read, skipped or malformed,
+   content line that is not structure counts, whether read, skipped or malformed, also one that
+   is not UTF-8,
 2. the line is malformed, or has a control character: `Invalid(ContentLine)`,
 3. its component cannot have it: `Invalid(Property)`. (Choice 14) That is DTEND in a VTODO,
    DUE in a VEVENT, and DTEND, DUE and DURATION in a VJOURNAL,
@@ -792,14 +817,16 @@ from lines, they are:
   2. a bad RANGE value,
   3. an RRULE, RDATE, EXDATE or EXRULE, `Unsupported(Property)`,
   4. the value of the key, its basis, and its zone if this value names it,
-  5. a second RECURRENCE-ID, `Invalid(IcalRepeated)`,
+  5. a second RECURRENCE-ID, with its faults of one line in their order: a control character in
+     it is `Invalid(ContentLine)`, and otherwise it is `Invalid(IcalRepeated)`. Its parameters and
+     value are not read,
   6. the label of the key,
   7. SEQUENCE, then DTSTAMP. For each, the lines in their order, with their faults of one line and
      of the value.
 * **Step 5 there**, for every override that is kept and not cancelled:
   1. the lines of DTSTART, then those of DTEND and DUE together, then those of DURATION. For each
      line, in their order: its faults of one line, its value, its basis, and its zone if this value
-     names it,
+     names it. That DTSTART and DTEND are both in UTC or both in the zone is part of the basis,
   2. the comparisons and labels that are listed there after the faults of the three properties.
 
 A fault of one line, a repeated property included, and a fault of a value name the line of the
@@ -820,10 +847,14 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | A: 5 + `UID:b` | Row `Invalid(IcalRepeated)`, line 6 |
 | B: 13 + `RECURRENCE-ID:20240604T160000Z` | Row `Invalid(IcalRepeated)`, line 14 |
 | A: 9 + `DTSTART:20240603T160000Z` | Row `Unsupported(MixedTimeBases)`, line 4 |
+| A: 9 + `DTSTART;TZID=America/New_York:20240604T120000` | Row `Invalid(DuplicateStart)`, line 4. The basis is compared first |
 | A: 9 + `RRULE:FREQ=WEEKLY` | Row `Unsupported(MultipleRules)`, line 4 |
 | A: 9 = `RRULE:FREQ=DAILY;UNTIL=20240607` | Row `Invalid(UntilType)`, line 4 |
 | A: 9 = `RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5` | Row `Unsynchronized`, line 4 |
+| A: 9 = `RRULE:FREQ=DAILY;X-A=1` | Row `Unsupported(RulePart)`, line 4, by [the faults of a rule](rfc5545.md#the-faults-of-a-rule) |
 | A: 9 + `RDATE;VALUE=PERIOD:20240610T160000Z/PT2H` | June 3 to 7 from 16:00Z to 17:00Z, and June 10 from 16:00Z to 18:00Z |
+| A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z/PT0S` | Row `Unsupported(LeapSecond)`, line 4. The start of a period is read before its end |
+| A: 9 + `RDATE;VALUE=PERIOD:20240604T160060Z` | Row `Invalid`, line 4. Without a `/` it is no period, whatever its second |
 | A: 9 + `EXDATE;VALUE=PERIOD:20240604T160000Z/PT2H` | Row `Unsupported(ValueType)`, line 10 |
 | A: 9 + `EXDATE:20240604T160000Z` | June 3, 5, 6 and 7 from 16:00Z to 17:00Z |
 | B: 13 + `DTSTAMP:20240601T000000` | Row `Unsupported(ExpectedUtc)`, line 14 |
@@ -832,6 +863,7 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | B: 13 + `DTSTAMP:20240630T235960Z` | Row `Unsupported(LeapSecond)`, line 14 |
 | B: 13 + `DTSTAMP:20240230T000000Z` | Row `Invalid(DateOrTime)`, line 14 |
 | B: 13 + `DTSTAMP:20240601t000000z` | The moved series |
+| B: 13 + `DTSTAMP;TZID=America/New_York:20240601T000000Z` | The moved series |
 | B: 13 + `SEQUENCE:-1` | Row `Invalid(IcalSequence)`, line 14 |
 | B: 13 + `SEQUENCE:-0` | The moved series |
 | B: 13 + `SEQUENCE:2147483647` | The moved series |
@@ -840,6 +872,8 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | B: 13 = `RECURRENCE-ID:20240604T160000Z,20240605T160000Z` | Row `Invalid(DateTimeSyntax)`, line 13 |
 | B: 13 = `RECURRENCE-ID;TZID=America/New_York:2024` and 15 + `RRULE:FREQ=DAILY` | Row `Unsupported(Property)`, line 11 |
 | B: 13 + `RECURRENCE-ID:20240604T160000Z`, `SEQUENCE:one` | Row `Invalid(IcalRepeated)`, line 14 |
+| B: 13 + `RECURRENCE-ID:2024<01>` | Row `Invalid(ContentLine)`, line 14 |
+| B: 13 + `RECURRENCE-ID;TZID=:2024` | Row `Invalid(IcalRepeated)`, line 14 |
 | B: 13 = `RECURRENCE-ID;RANGE=THISANDPRIOR;TZID=America/New_York:20240604T120000` | Row `Unsupported(Parameter)`, line 11 |
 | B: 13 = `RECURRENCE-ID;RANGE=ALL;TZID=America/New_York:20240604T120000` | Row `Invalid(Parameter)`, line 11 |
 | B: 13 = `RECURRENCE-ID;VALUE=DATE:20240604` | Row `Unsupported(MixedTimeBases)`, line 11 |
@@ -851,6 +885,8 @@ Step 1 lets a reader refuse a component that it cannot read before it compiles a
 | B: 14 − and 15 = `DTEND:20240604T180000Z` | June 3 to 7 from 16:00Z to 17:00Z, but June 4 to 18:00Z |
 | B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T120000` and 14 − and 15 − and 16 + `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID;TZID=Nowhere/Town:20240605T120000`, `END:VEVENT`, projected to New York | Row `Unsupported(MixedTimeBases)`, line 8, and not `MissingZone` |
 | B: 13 = `RECURRENCE-ID;VALUE=DATE:20240604Z` | Row `Invalid(DateParameters)`, line 13 |
+| B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z` | Row `Unsupported(MixedTimeBases)`, line 4 |
+| B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z` and 15 = `DTEND;TZID=Nowhere/Town:20240604T163000` | Row `Unsupported(MixedTimeBases)`, line 4, and not `MissingZone` |
 | B: 14 = `DTSTART;TZID=America/New_York:20240604T150060` | Row `Unsupported(LeapSecond)`, line 14 |
 | B: 15 + `EXRULE:FREQ=DAILY`, `STATUS:CANCELLED` | Row `Unsupported(Property)`, line 11 |
 | B: 14 = `DTSTART;TZID=America/New_York:2024` | Row `Invalid(DateTimeSyntax)`, line 14 |
@@ -886,6 +922,9 @@ none.
 
 A limit on one component fails its row and not the stream, so one odd event does not hide the
 rest. In no case is a part of a series given. (Choice 39)
+
+A line that is not UTF-8 counts like any other. A: 9 + 4,091 lines `COMMENT:x` and then
+`X-A:<E9>` is Row `InputLimit`, line 4,101, and not `Invalid(ContentLine)`.
 
 **RDATE and EXDATE** have no limit of their own. (Choice 40) They are part of the fragment,
 whose limit they reach first: a DATE takes 9 octets with its comma and a UTC time 17. One event
@@ -981,5 +1020,5 @@ product.
 * Text that is not UTF-8. The caller converts it.
 * A caller that holds text and not octets, such as the host API. A file with a fold inside a UTF-8
   sequence cannot be given to it as text, and its document has to say so.
-* No model, test, fuzz target or proof exists for this page yet. `design/formats.toml` names the
-  package that brings each.
+* No fuzz target or proof exists for this page yet. `design/formats.toml` names the package that
+  brings each.
