@@ -714,7 +714,7 @@ const COMPONENTS: &[Case] = cases! {
         "PRODID may be missing. The event moves up one line.", "A stream fault.";
     "calendar-properties-after-the-event", IANA, [], ["The properties of a calendar may stand anywhere", "| `icalbody`, `calprops` |"]
         => Rows(&[event(3, W1, ONE).method("PUBLISH")]),
-        "VERSION, CALSCALE and METHOD follow the event. VERSION is looked for at the END line, and the row has the METHOD of its object.", "";
+        "VERSION, CALSCALE and METHOD follow the event. They may stand anywhere directly in the object, and the row has the METHOD of its object.", "";
 
     // Properties of a component.
     "properties-that-are-skipped", IANA, [], ["| ATTACH, ATTENDEE, CATEGORIES", "| GEO, LOCATION, PRIORITY, RESOURCES |", "| TRANSP |", "| COMPLETED, PERCENT-COMPLETE |", "| COLOR, CONFERENCE, IMAGE (RFC 7986)", "| Any other name, X- names included |", "| Binary content |", "| VEVENT, VTODO, VJOURNAL directly in a VCALENDAR |"]
@@ -1730,7 +1730,7 @@ const LIMITS: &[Case] = cases! {
     "calendar-properties-over-the-limit", IANA, [], ["| Properties directly in one component | 4,096 |", "| A fault of one line directly in an object |"],
         Described(&[Once("BEGIN:VCALENDAR\r\n"), Times(4_096, "X-A:1\r\n"), Once("VERSION:2.0\r\n"), Once(EVENT), Once(END_EVENT), Once(END)], 28_831)
         => Stream((InputLimit, 4_098, "VERSION:2.0")),
-        "VERSION is property 4,097 of the object, on line 4,098. A fault of a line there fails the stream, and it comes before the missing VERSION, which is found at the END line.", "";
+        "VERSION is property 4,097 of the object, on line 4,098. A fault of a line there fails the stream.", "";
 
     // Overrides.
     "overrides-at-the-limit", IANA, [], ["| Overrides of one series | 65,536 |"],
