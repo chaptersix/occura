@@ -30,6 +30,11 @@ types = [    "Schedule",
     "Handle",
     "Batch",
     "Rows",
+    "Stream",
+    "Event",
+    "Component",
+    "Line",
+    "Fault",
 ]
 
 [exempt]
@@ -153,6 +158,19 @@ types = [    "Schedule",
 "ScheduleBuilder::rule" = "stores a part for build to check"
 "ScheduleBuilder::additions" = "stores a part for build to check"
 "ScheduleBuilder::exceptions" = "stores a part for build to check"
+"Stream::events" = "accessor of a value that was already checked"
+"Event::kind" = "accessor of a value that was already checked"
+"Event::uid" = "accessor of a value that was already checked"
+"Event::method" = "accessor of a value that was already checked"
+"Event::line" = "accessor of a value that was already checked"
+"Event::fault" = "accessor of a value that was already checked"
+"Event::components" = "accessor of a value that was already checked"
+"Component::line" = "accessor of a value that was already checked"
+"Component::lines" = "accessor of a value that was already checked"
+"Line::number" = "accessor of a value that was already checked"
+"Line::text" = "accessor of a value that was already checked"
+"Fault::error" = "accessor of a value that was already checked"
+"Fault::line" = "accessor of a value that was already checked"
 
 [[limit]]
 id = "fragment-bytes"
@@ -1076,3 +1094,97 @@ constant = [
 points = ["Rows::next", "Rows::due", "Rows::earliest", "Rows::least"]
 at = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 past = "host/src/batch/tests.rs::chunks_end_at_their_limits"
+
+# The overrides of one series, 65,536, are counted when the series is built,
+# which the reader does not do yet. The two limits of a VTIMEZONE are the same.
+
+[[limit]]
+id = "ical-text"
+doc = "docs/icalendar.md"
+phrase = "Text of one stream | 16,777,216 octets"
+constant = [
+    "src/recurrence/ical/component.rs::TEXT: usize = 16_777_216",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::text_at"
+past = "tests/ical_lines.rs::text_past"
+
+[[limit]]
+id = "ical-nesting"
+doc = "docs/icalendar.md"
+phrase = "Nesting | 8 open components"
+constant = [
+    "src/recurrence/ical/component.rs::NESTING: usize = 8",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::nesting_at"
+past = "tests/ical_lines.rs::nesting_past"
+
+[[limit]]
+id = "ical-rows"
+doc = "docs/icalendar.md"
+phrase = "Rows of one stream | 65,536"
+constant = [
+    "src/recurrence/ical/component.rs::ROWS: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::rows_at"
+past = "tests/ical_lines.rs::rows_past"
+
+[[limit]]
+id = "ical-properties"
+doc = "docs/icalendar.md"
+phrase = "Properties directly in one component | 4,096"
+constant = [
+    "src/recurrence/ical/component.rs::PROPERTIES: usize = 4_096",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::properties_at"
+past = "tests/ical_lines.rs::properties_past"
+
+[[limit]]
+id = "ical-calendar-properties"
+doc = "docs/icalendar.md"
+phrase = "The row, or the stream for a VCALENDAR"
+constant = [
+    "src/recurrence/ical/component.rs::PROPERTIES: usize = 4_096",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::calendar_properties_at"
+past = "tests/ical_lines.rs::calendar_properties_past"
+
+[[limit]]
+id = "ical-parameters"
+doc = "docs/icalendar.md"
+phrase = "Parameters of one property | 64"
+constant = [
+    "src/recurrence/ical/lines.rs::PARAMETERS: usize = 64",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::parameters_at"
+past = "tests/ical_lines.rs::parameters_past"
+
+[[limit]]
+id = "ical-fragment"
+doc = "docs/icalendar.md"
+phrase = "Fragment of a master | 65,536 octets"
+constant = [
+    "src/recurrence/ical/component.rs::FRAGMENT: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["Stream::read"]
+at = "tests/ical_lines.rs::fragment_at"
+past = "tests/ical_lines.rs::fragment_past"

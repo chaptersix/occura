@@ -2,22 +2,23 @@
 use core::fmt;
 
 macro_rules! reasons {
-    ($($name:ident = $text:literal,)*) => {
+    ($($(#[$when:meta])* $name:ident = $text:literal,)*) => {
         /// The cause carried by `Error::Invalid` and `Error::Unsupported`.
         /// Match on the variant. The displayed text can change. Variants
         /// that start with `Cron` come only from cron text, in `cron` or
         /// in a `temporal::CronString`, and those that start with
-        /// `Temporal` only from `temporal`.
+        /// `Temporal` only from `temporal`. Those that start with `Ical`
+        /// come only from `ical` and exist only with that feature.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
         pub enum Reason {
-            $(#[doc = $text] $name,)*
+            $($(#[$when])* #[doc = $text] $name,)*
         }
         impl fmt::Display for Reason {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str(match self {
-                    $(Self::$name => $text,)*
+                    $($(#[$when])* Self::$name => $text,)*
                 })
             }
         }
@@ -174,4 +175,16 @@ reasons! {
     TemporalZeroInterval = "zero interval",
     TemporalIntervalPhase = "interval phase at or beyond the period",
     TemporalZoneConflict = "conflicting time zone names",
+    #[cfg(feature = "ical")]
+    IcalStructure = "BEGIN and END do not nest, or a line outside every calendar",
+    #[cfg(feature = "ical")]
+    IcalVersion = "VERSION",
+    #[cfg(feature = "ical")]
+    IcalScale = "CALSCALE",
+    #[cfg(feature = "ical")]
+    IcalRepeated = "repeated property",
+    #[cfg(feature = "ical")]
+    IcalUid = "UID",
+    #[cfg(feature = "ical")]
+    IcalMaster = "two components without RECURRENCE-ID",
 }
