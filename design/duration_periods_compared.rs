@@ -324,8 +324,8 @@ fn event(base: impl Strategy<Value = Generated>) -> impl Strategy<Value = Event>
 
 // ---------------------------------------------------------------- queries for starts
 
-/// The starts of an event by the model, for `next`, `between` and `resume`. The model
-/// has only the overlap query. Without lengths that is a query for starts: "a
+/// The starts of an event by the model, for `next`, `between` and `resume`. This
+/// uses only its overlap query. Without lengths that is a query for starts: "a
 /// missing or repeated start label fails the query exactly when it would fail a
 /// `between` query for starts".
 struct Starts {

@@ -350,9 +350,9 @@ Generated, in [duration_periods_compared.rs](../design/duration_periods_compared
   Where the first fault is one for which the profile names the reason of `Invalid`, the
   reason is compared too. That is a bad parameter or a `Z` on a line with TZID.
 
-The model has no query for starts. Its overlap query on the event without lengths answers
-`between`, and that query up to the next start tells whether a rejected label fails
-`next`.
+This comparison does not use the model's queries for starts. The overlap query on the
+event without lengths answers `between`, and that query up to the next start tells whether
+a rejected label fails `next`.
 
 Every answer agrees or is in the class of the set member order, as above. In these sets it
 holds 86 answers of `matches` and no page. It held 173 while the model left the outcome

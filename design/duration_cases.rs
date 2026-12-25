@@ -78,8 +78,6 @@ pub enum Expect {
     ),
     End(Option<&'static str>),
     Fails(Fault),
-    /// Several members of a set fail, and any of their faults is right.
-    FailsWithOneOf(&'static [Fault]),
 }
 use Expect::*;
 

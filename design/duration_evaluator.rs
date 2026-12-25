@@ -304,7 +304,6 @@ fn compare_page(plan: &dyn Overlapping, case: &Case) -> Result<Scope, String> {
             got == Ok(model::Page { items, more })
         }
         Expect::Fails(fault) => got == Err(fault),
-        Expect::FailsWithOneOf(faults) => got.as_ref().is_err_and(|got| faults.contains(got)),
         _ => panic!("{}", case.name),
     };
     let (name, why, want) = (case.name, case.why, case.expect);

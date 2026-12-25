@@ -2,8 +2,6 @@
 //! independent model. Only `duration_evaluator` uses Occura. It compares the
 //! evaluator with the cases and the model. See "Event ends and overlap" in
 //! docs/testing.md.
-// The table has a form for a case with several right faults. No case uses it now.
-#[allow(dead_code)]
 mod duration_cases;
 mod duration_evaluator;
 mod duration_periods;
@@ -146,7 +144,6 @@ fn expected(case: &Case) -> String {
         Expect::Page(items, more) => format!("{:?}", (rows(items), more)),
         Expect::End(end) => format!("{end:?}"),
         Expect::Fails(fault) => format!("{fault:?}"),
-        Expect::FailsWithOneOf(faults) => format!("{faults:?}"),
     }
 }
 
