@@ -294,7 +294,7 @@ under the alternative.
 | 57 | EXDATE or EXRULE in an observance | `Invalid` | Skipped, like an unknown property |
 | 58 | TZNAME, and whether an observance is STANDARD or DAYLIGHT | No effect | Given to the caller with each time |
 | 59 | A second RRULE in an observance | `Unsupported` | The onsets of both |
-| 60 | The work of finding onsets | At most 1,000,000 [weighted periods](#periods-of-a-definition), a number that the file alone decides | A budget as an argument of compiling, and `BudgetExceeded` |
+| 60 | The work of finding onsets | At most 1,000,000 [weighted periods](#periods-of-a-definition), and at most 16,000,000 days of the periods. The file alone decides both numbers | A budget as an argument of compiling, and `BudgetExceeded` |
 | 61 | An onset outside the supported years | One before them counts for the offset at their start. One after them is dropped | `OutOfRange` |
 | 62 | Observances without any onset | `Invalid` | The TZOFFSETFROM of the first one holds at all times |
 | 63 | The version of the zone | A hash of its offsets | A hash of the text of the definition |
@@ -1080,12 +1080,13 @@ zeros in front. Two definitions with the same offsets at all times so have one v
 the BEGIN line of the VTIMEZONE:
 
 1. [the weighted periods](#periods-of-a-definition) are more than 1,000,000: `InputLimit`,
-2. the sum over all o of the size of *onsets(o)* is more than 65,536: `InputLimit`. An onset at or
+2. [the days of its periods](#periods-of-a-definition) are more than 16,000,000: `InputLimit`,
+3. the sum over all o of the size of *onsets(o)* is more than 65,536: `InputLimit`. An onset at or
    before *first* counts, and so does one that does not change the offset,
-3. there is no onset at all: `Invalid(IcalObservance)`, (Choice 62)
-4. two observances have an onset at one instant, with different TZOFFSETTO:
+4. there is no onset at all: `Invalid(IcalObservance)`, (Choice 62)
+5. two observances have an onset at one instant, with different TZOFFSETTO:
    `Invalid(IcalConflict)`. An onset at or before *first* counts here too, (Choice 54)
-5. two neighbouring changes of the table are less than 172,800 seconds, 48 hours, apart:
+6. two neighbouring changes of the table are less than 172,800 seconds, 48 hours, apart:
    `Unsupported(TransitionSpacing)`. (Choice 56)
 
 **Gaps and overlaps** of such a zone are those of its table. At a change from a to b seconds at
@@ -1165,6 +1166,31 @@ observances with an RRULE. The sum is at most 1,000,000. In file C each rule has
   BYMINUTE from 0 to 59 and BYSECOND from 0 to 59, has 7,977 periods of the weight 366 × 86,400 =
   31,622,400 and is refused.
 
+A further limit bounds the time. A period is searched day by day, with or without a label, so
+each period counts with its days, whatever the other parts of the rule. (Choice 60)
+
+```
+searched(o) = periods(o) × 366     for YEARLY
+              periods(o) × 31      for MONTHLY
+              periods(o) × 7       for WEEKLY
+              periods(o)           for the others
+```
+
+*periods(o)* is the number defined above, before any weight, so INTERVAL, UNTIL and WKST count as
+they do there. No other part has an effect: COUNT has none, and neither has BYSETPOS or a list. Each
+period counts whole, also a year of 365 days, a shorter month, and one that the rule or the supported
+years begin or end in.
+
+The **days of the periods** of a definition are this second sum, that of *searched(o)* over its
+observances with an RRULE. The sum is at most 16,000,000. Like the first sum, it is that of one
+definition: a definition of another name does not count, and of several equal ones of one name only
+the first does. On one machine a day took 50 to 80 nanoseconds.
+
+* A definition as Outlook writes it, with one yearly rule for each of its two observances, both from
+  1601 without an end, has 2 × 8,399 × 366 = 6,148,068 days. File C has 2 × 7,977 × 366 = 5,839,164.
+* Five yearly rules from 1601 without an end have 15,370,170 days. Six have 18,444,204 and are
+  refused.
+
 ### Limits of a definition
 
 These are inclusive, like [the others](#limits), and one past each is `InputLimit` of the row. A
@@ -1173,8 +1199,9 @@ limit on properties or parameters holds here as in an event.
 | Limit | Number | What counts |
 |---|---|---|
 | Observances of a definition | 1,024 | STANDARD and DAYLIGHT together |
-| Weighted periods of a definition | 1,000,000 | [The sum above](#periods-of-a-definition) |
-| Onsets of a definition | 65,536 | The sum of step 2 of [the faults of the zone](#the-zone-of-a-definition) |
+| Weighted periods of a definition | 1,000,000 | [The first sum](#periods-of-a-definition) |
+| Days of the periods of a definition | 16,000,000 | [The second sum](#periods-of-a-definition) |
+| Onsets of a definition | 65,536 | The sum of step 3 of [the faults of the zone](#the-zone-of-a-definition) |
 
 | Input | At the limit | One past it |
 |---|---|---|
@@ -1416,6 +1443,7 @@ none.
 | Observances in one VTIMEZONE | 1,024 | See [the limits of a definition](#limits-of-a-definition). In the default mode a VTIMEZONE is skipped, so nothing reaches it | The row |
 | Onsets of one VTIMEZONE | 65,536, that of a zone | The same | The row |
 | Weighted periods of the rules of one VTIMEZONE | 1,000,000 | The same | The row |
+| Days of the periods of the rules of one VTIMEZONE | 16,000,000 | The same | The row |
 
 A limit on one component fails its row and not the stream, so one odd event does not hide the
 rest. In no case is a part of a series given. (Choice 39)
@@ -1454,7 +1482,7 @@ lines and for a stream one over a limit. It keeps its own stack and does not rec
 
 Compiling a row does what [building a series](rfc5545.md#building-a-series) does. It does not
 enumerate the master. With a definition it also expands the rules of the observances, which the
-limits on [weighted periods and onsets](#limits-of-a-definition) bound. Whether rows share that
+limits on [weighted periods, their days and onsets](#limits-of-a-definition) bound. Whether rows share that
 work is not specified, and no answer depends on it. The queries, their budget and their errors are
 those of [a series](engine.md#a-series-and-its-overrides).
 
@@ -1513,10 +1541,12 @@ product.
   comparison. No outside result was compared with that section.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
-* The fixed work of an evaluator for a period without an onset. The limit on periods counts such
-  periods and says nothing about the time that one takes. A yearly period looks at each day of its
-  year and takes the longest: a definition with 1,000,000 of them took about 17 seconds on one
-  machine, and one yearly rule from 1601 without an end 0.13 seconds.
+* The limit on [the days of the periods](#periods-of-a-definition). It is specified, and the reader
+  does not apply it yet (#194). Until then a definition within the limit on weighted periods can take
+  long: one took about 23 seconds on one machine.
+* The time that a definition takes. The limit on the days bounds the days that are searched and not
+  the time of one. At the limit that is about one second on the machine where a day took 50 to 80
+  nanoseconds. This is a measurement and no promise.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a missing UID, a DATE
   as UNTIL on a zoned start, a DTEND in another zone, or a DTEND equal to DTSTART. The last one

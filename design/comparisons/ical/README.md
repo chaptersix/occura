@@ -331,7 +331,10 @@ are [zones.rs](inputs/src/zones.rs) and
 | `vendored` | The 81 [vendored files](#vendored-files) that have a VTIMEZONE. Their lines hold what a line of a vendored file may hold, the ranges and the offsets |
 
 Nothing under `design/corpus/` changes, and no expected answer is read. The
-cases that `cases.rs` describes by parts have no file and are not recorded.
+cases that `cases.rs` describes by parts have no file and are not recorded. The
+eleven files of the limit on the days of a definition (#194), `days-*.ics` and
+`count-does-not-bound-the-days.ics`, are newer than the results and not
+recorded.
 
 ### The window and the ranges
 

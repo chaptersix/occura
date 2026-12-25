@@ -59,6 +59,18 @@ const WAITING: [(&str, usize, &str); 5] = [
     ),
 ];
 
+/// The cases that are refused by the limit on the days of the periods alone, in
+/// order. They wait for the evaluator package of #194, which removes them here.
+/// [`every_case`] requires that each still differs.
+const WAITING_FOR_DAYS: [&str; 6] = [
+    "count-does-not-bound-the-days",
+    "days-before-a-conflict",
+    "days-of-a-weekly-rule-one-more",
+    "days-of-an-hourly-rule-one-more",
+    "days-of-monthly-rules-one-more",
+    "days-of-yearly-rules-one-more",
+];
+
 // ---------------------------------------------------------------- the cases
 
 fn octets(case: &cases::Case) -> Vec<u8> {
@@ -330,10 +342,10 @@ fn every_case() {
     });
     let (mut failed, compared) = total.into_inner().unwrap();
     failed.sort_unstable();
-    assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
-    assert_eq!(all.len(), 194);
-    // Rows with items, rows with a fault, and zones.
-    assert_eq!(compared, [134, 175, 118]);
+    assert_eq!(failed, WAITING_FOR_DAYS, "the cases that differ");
+    assert_eq!(all.len(), 205);
+    // Rows with items, rows with a fault, and zones, without the cases that wait.
+    assert_eq!(compared, [138, 176, 122]);
 }
 
 /// Each waiting row is in the table, and needs what its reason says.
