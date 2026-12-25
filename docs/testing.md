@@ -30,6 +30,7 @@ included.
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
+| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` against stand-in types, in seconds. It proves nothing |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
@@ -981,6 +982,12 @@ lengths in seconds. Its tests in temporal.rs follow the sentences of that sectio
 the calendars and the exclusions in both orders. They ask the model alone: the comparison
 with Occura has no error policies.
 
+A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
+projects first to a start in the last second of the window, or of the bounds of the spec,
+fails `between` and `resume` if that start is not the lookahead. The model let them answer
+there, against its own overlap query of length 0:
+`a_label_that_projects_first_to_a_start_in_the_last_second`.
+
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.
 [temporal_cron.rs](../design/temporal_cron.rs) holds 43 tests with 1,037
@@ -1161,12 +1168,10 @@ No case has a query that fails, a row that is `KnownEmpty` or rows without a UID
 comparison fails if one is added. The reader is not compared yet.
 
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
-`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 314 of
+`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
 the 325 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
 the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
-or a DUE. They are listed there by file and line and wait for part 2 of package Z4. The last 6 rows
-are those of six cases that only the limit on [the days of the
-periods](icalendar.md#periods-of-a-definition) refuses, and wait for #194. If a
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
 case differs, report it as above. Two properties are over generated definitions:
 
 * Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
