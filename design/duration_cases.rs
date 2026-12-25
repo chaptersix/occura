@@ -651,8 +651,8 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240309T000000Z", "20241104T000000Z", 65_536, None) => Fails(MissingTime);
     "earliest-label-repeated", "November 3, 2024 01:30 comes before March 9, 2025 02:30",
         [ny!("20241102T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20241102T000000Z", "20250310T000000Z", 65_536, None) => Fails(RepeatedTime);
-    "label-at-the-lookahead", "00:30 EST, 05:30Z, is the item and 01:30, 06:30Z, the lookahead. The missing 02:30 projects first to 06:30Z too",
-        [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240310T050000Z", "20240310T120000Z", 1, None) => Fails(MissingTime);
+    "label-at-the-lookahead", "00:30 EST, 05:30Z, is the item and 01:30, 06:30Z, the lookahead. The search ends before it, and the missing 02:30 projects first to 06:30Z, so it is not met",
+        [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240310T050000Z", "20240310T120000Z", 1, None) => Page(&[("20240310T053000Z", "20240310T053000Z")], Some("20240310T053000Z"));
     "label-after-the-lookahead", "23:30 is the item and 00:30, 05:30Z, the lookahead, before 06:30Z",
         [ny!("20240309T003000", "RRULE:FREQ=HOURLY", STRICT)], Window("20240310T040000Z", "20240310T120000Z", 1, None) => Page(&[("20240310T043000Z", "20240310T043000Z")], Some("20240310T043000Z"));
     "counted-error-before-the-window", "COUNT passes the missing March 10",
@@ -705,6 +705,24 @@ pub const QUERIES: &[Case] = cases![
         [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY", STRICT)], EndOf("20240312T063000Z") => End(Some("20240312T073000Z"));
     "end-of-counted", "the count passes March 10",
         [ny!("20240309T023000", "DURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=5", STRICT)], EndOf("20240312T063000Z") => Fails(MissingTime);
+    "end-of-a-start-at-the-first-projection", "01:15 EST is 06:15Z, a start, so 06:15Z is the cutoff. The missing 02:15 projects first to 06:15Z, which is not before it. One hour follows",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY", STRICT)], EndOf("20240310T061500Z") => End(Some("20240310T071500Z"));
+    "end-of-an-excluded-start-at-the-first-projection", "without 01:15 nothing starts at 06:15Z, so the whole second counts, and the span of 02:15 begins in it",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY\nEXDATE;TZID=America/New_York:20240310T011500", STRICT)], EndOf("20240310T061500Z") => Fails(MissingTime);
+    "end-of-a-start-at-the-later-projection", "03:15 EDT is 07:15Z, a start. The missing 02:15 projects first to 06:15Z, before that cutoff, and its closed span reaches 07:15Z",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY", STRICT)], EndOf("20240310T071500Z") => Fails(MissingTime);
+    "end-of-a-start-a-second-after-the-first-projection", "the RDATE 01:15 EST is 06:15Z, a start and the cutoff. The missing 02:14:59 of the rule projects first to 06:14:59Z, one second before it, and its span reaches 07:14:59Z",
+        [ny!("20240309T021459", "DURATION:PT1H\nRRULE:FREQ=DAILY\nRDATE;TZID=America/New_York:20240310T011500", STRICT)], EndOf("20240310T061500Z") => Fails(MissingTime);
+    "end-of-uncounted-after-the-span", "08:15 EDT is 12:15Z, five hours after the span of 02:15",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY", STRICT)], EndOf("20240310T121500Z") => End(Some("20240310T131500Z"));
+    "end-of-counted-at-the-first-projection", "06:15Z is a start and the cutoff, which is not after the first projection of the missing 02:15. The count has reached 01:15",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T061500Z") => End(Some("20240310T071500Z"));
+    "end-of-counted-after-the-span", "with COUNT the span begins at DTSTART, and after the rejected 02:15 the count is undefined",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=100", STRICT)], EndOf("20240310T121500Z") => Fails(MissingTime);
+    "end-of-a-count-that-stops-before-the-label", "00:15 and 01:15 use up the count, so it does not reach the missing 02:15, and nothing starts at 07:15Z",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=2", STRICT)], EndOf("20240310T071500Z") => End(None);
+    "end-of-a-count-that-reaches-the-label", "the missing 02:15 is the third label, and 08:15Z is after its first projection",
+        [ny!("20240310T001500", "DURATION:PT1H\nRRULE:FREQ=HOURLY;COUNT=3", STRICT)], EndOf("20240310T081500Z") => Fails(MissingTime);
     "end-of-at-the-last-second", "59 seconds after 23:59:00 is the last supported second",
         [utc("DTSTART:99991231T235900Z\nDURATION:PT59S")], EndOf("99991231T235900Z") => End(Some("99991231T235959Z"));
     "set-error-in-a-member", "the other member has no missing label",
@@ -730,7 +748,7 @@ pub const QUERIES: &[Case] = cases![
         => Page(&[("20240308T120000Z", "20240308T120000Z")], Some("20240308T120000Z"));
     "set-excluded-counted-member-fails", "its count passes March 10 before it can answer for March 12",
         [utc("DTSTART:20240312T000000Z"), excluded(ny!("20240308T023000", "RRULE:FREQ=DAILY;COUNT=9", STRICT))], Window("20240312T000000Z", "20240313T000000Z", 9, None) => Fails(MissingTime);
-    "set-label-before-an-unreportable-end", "the first member stops at November 6 06:00Z, whose end is in January. To know that this start is next, the second is read through November 8, past the repeated November 7",
+    "set-label-before-an-unreportable-end", "the first member stops at November 6 06:00Z, whose end is in January. To know that this start is next, the second is read up to November 8, past the repeated November 7",
         [utc("DTSTART:99991106T060000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(RepeatedTime);
     "set-unreportable-end-before-a-label", "the second member ends with November 6 05:30Z",
         [utc("DTSTART:99991106T060000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY;COUNT=1", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(OutOfRange);

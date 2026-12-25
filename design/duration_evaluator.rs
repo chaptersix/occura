@@ -1,9 +1,8 @@
 //! The evaluator's event ends against the hand-derived cases and against the
 //! independent model.
 //!
-//! Neither side is adjusted to the other here. A case agrees, or it belongs to
-//! the two known differences below, or it is counted as not comparable with the
-//! reason. Every count is asserted. See "Event ends and overlap" in
+//! Neither side is adjusted to the other here. A case agrees, or it is counted as
+//! not comparable with the reason. Every count is asserted. See "Event ends and overlap" in
 //! docs/testing.md, also for how to replay a failure.
 #[allow(dead_code)]
 #[path = "kit.rs"]
@@ -258,9 +257,9 @@ fn hand_derived_cases_in_the_evaluator() {
         ("profile", Scope::EndsOfAPage, 6),
         ("profile", Scope::NoOverlapQuery, 3),
         ("profile", Scope::NoEndsOfSets, 1),
-        ("queries", Scope::Whole, 11),
-        ("queries", Scope::EndsOfAPage, 20),
-        ("queries", Scope::NoOverlapQuery, 39),
+        ("queries", Scope::Whole, 20),
+        ("queries", Scope::EndsOfAPage, 21),
+        ("queries", Scope::NoOverlapQuery, 38),
         ("queries", Scope::NoEndsOfSets, 21),
     ];
     assert_eq!(counts, want);
@@ -358,33 +357,7 @@ fn compared_cases_in_the_evaluator() {
     assert_eq!((duration_cases::COMPARED.len(), refused), (4, 2));
 }
 
-// ---------------------------------------------------------------- known differences
-
-/// The end that the evaluator reports at `t` although the model fails there, if
-/// `t` belongs to the class of issue 124. Otherwise None. The model has already
-/// failed at `t` with `MissingTime`.
-///
-/// The class: the gap policy is Error, `t` is a start, and the earliest rejected
-/// label that concerns `t` projects first to `t` itself. The model answers
-/// `MissingTime`. The evaluator has found the start by then, and a label whose
-/// first projection is not before what is found cannot fail the query.
-///
-/// It is written with answers of the model alone. If `t` fails and `t - 1` does
-/// not, then no span of a rejected label began before `t`.
-fn known_difference(source: &Source, of: model::Policy, t: i64) -> Option<Ended> {
-    if !matches!(of.gap, model::Gap::Reject) {
-        return None;
-    }
-    if let Err(Fault::MissingTime | Fault::RepeatedTime) = model_end(source, t - 1) {
-        return None;
-    }
-    let end = *source.occurrences(t + 1).get(&t)?;
-    Some(if end > LAST {
-        Err(Fault::OutOfRange)
-    } else {
-        Ok(Some(end))
-    })
-}
+// ---------------------------------------------------------------- the model
 
 /// The model's reading of a fragment.
 fn modelled(text: &str, name: &str, of: model::Policy) -> Result<ModelPlan, Fault> {
@@ -398,50 +371,51 @@ fn model_end(source: &Source, t: i64) -> Ended {
     })
 }
 
-/// Fails unless the two agree or `t` is in the class, where they must differ in
-/// exactly the known way. Returns the model's answer and whether `t` is in it.
-fn check_end(plan: &Plan, source: &Source, of: model::Policy, t: i64) -> (Ended, bool) {
+/// Fails unless the two agree. Returns their answer.
+fn check_end(plan: &Plan, source: &Source, t: i64) -> Ended {
     let want = model_end(source, t);
-    let known = match want {
-        Err(Fault::MissingTime) => known_difference(source, of, t),
-        _ => None,
-    };
-    let kind = match known {
-        Some(_) => "the known difference is gone or changed",
-        None => "ends differ",
-    };
-    let (got, expected) = (end_of(plan, t), known.unwrap_or(want));
     assert_eq!(
-        got,
-        expected,
-        "{kind} at {}: evaluator, then expected",
+        end_of(plan, t),
+        want,
+        "evaluator, then model, at {}",
         shown(t)
     );
-    (want, known.is_some())
+    want
 }
 
-/// "For DATE, validate clock selectors and ignore them", says docs/engine.md under
-/// "Supported input", and the evaluator does. The model applies BYHOUR to the
-/// midnight of the date and finds that the rule does not select it. Returns the
-/// fragment without the selector if that is the case.
-fn clock_on_a_date(text: &str, model: Result<(), Fault>) -> Option<String> {
-    let dated = text.contains("DTSTART;VALUE=DATE:") && text.contains(HOUR_9);
-    (dated && model == Err(Fault::Unsynchronized)).then(|| text.replace(HOUR_9, ""))
-}
-const HOUR_9: &str = ";BYHOUR=9";
+// ---------------------------------------------------------------- settled differences
 
+/// "For DATE, validate clock selectors and ignore them": docs/engine.md,
+/// "Supported input". The model once applied BYHOUR to the midnight of the date.
 #[test]
-fn smallest_date_with_a_clock_selector() {
+fn a_clock_selector_on_a_date_is_ignored() {
     let text = "DTSTART;VALUE=DATE:20240309\nRRULE:FREQ=DAILY;BYHOUR=9";
-    let refused = modelled(text, "UTC", MISSING).map(|_| ());
-    assert_eq!(refused, Err(Fault::Unsynchronized));
-    assert!(clock_on_a_date(text, refused).is_some());
     let plan = compile(text, "UTC", MISSING).unwrap();
+    let source = Source::from(modelled(text, "UTC", MISSING).unwrap());
     let start = instant("20240309T000000Z");
-    assert_eq!(end_of(&plan, start), Ok(Some(start + DAY)));
+    assert_eq!(check_end(&plan, &source, start), Ok(Some(start + DAY)));
 }
 
-/// The smallest member of the class. New York skips from 02:00 to 03:00 on March
+/// "Only the empty string is the empty schedule." The model once missed DTSTART.
+#[test]
+fn the_empty_string_has_no_ends() {
+    let plan = compile("", NEW_YORK, MISSING).unwrap();
+    let source = Source::from(modelled("", NEW_YORK, MISSING).unwrap());
+    for t in [model::FIRST, instant("20240310T060000Z"), LAST] {
+        assert_eq!(check_end(&plan, &source, t), Ok(None));
+    }
+    for (name, of) in [("a line break", "\n"), ("two", "\n\n")] {
+        assert_eq!(
+            compile(of, NEW_YORK, MISSING).map(|_| ()).map_err(fault),
+            Err(Fault::Invalid),
+            "{name}"
+        );
+    }
+}
+
+/// Issue 124, the smallest case. "For `matches` at t on a plan the cutoff is t if t
+/// is a start of that plan: a rejected label whose first projection is t does not
+/// fail it." The model once failed there. New York skips from 02:00 to 03:00 on March
 /// 10, 2024, at 07:00Z. The labels are 01:00, which is 06:00Z, and the missing
 /// 02:00, which projects to 06:00Z by −04:00 and to 07:00Z by −05:00.
 const SMALLEST: &str = "DTSTART;TZID=America/New_York:20240310T010000\nRRULE:FREQ=HOURLY;COUNT=2";
@@ -452,25 +426,21 @@ const MISSING: model::Policy = model::Policy {
 };
 
 #[test]
-fn smallest_known_difference() {
+fn a_label_that_projects_first_to_a_start() {
     let plan = compile(SMALLEST, NEW_YORK, MISSING).unwrap();
     let source = Source::from(modelled(SMALLEST, NEW_YORK, MISSING).unwrap());
     let t = instant("20240310T060000Z");
-    assert_eq!(model_end(&source, t), Err(Fault::MissingTime));
-    assert_eq!(end_of(&plan, t), Ok(Some(t)));
-    let found = check_end(&plan, &source, MISSING, t);
-    assert_eq!(found, (Err(Fault::MissingTime), true));
-    // Around it both agree: the span is closed, and it begins at `t`.
+    assert_eq!(check_end(&plan, &source, t), Ok(Some(t)));
+    // Around it: the span is closed, and it begins at `t`.
     let missing = Err(Fault::MissingTime);
     for (text, want) in [
         ("20240310T055959Z", Ok(None)),
         ("20240310T060001Z", missing),
         ("20240310T070000Z", missing),
     ] {
-        let got = check_end(&plan, &source, MISSING, instant(text));
-        assert_eq!(got, (want, false), "{text}");
+        assert_eq!(check_end(&plan, &source, instant(text)), want, "{text}");
     }
-    // Alone the missing label has no start to hide behind.
+    // Alone the missing label fails there.
     let alone = SMALLEST
         .replace("0310T010000", "0309T020000")
         .replace("HOURLY", "DAILY");
@@ -482,13 +452,13 @@ fn fails<T>() -> Result<T, Error> {
     Err(Error::MissingTime)
 }
 
-/// The class in the queries for starts, which `end_of` rests on. Expected values
+/// The same label in the queries for starts, which `end_of` rests on. Expected values
 /// are from "When a DST error affects a query" in docs/engine.md and, for
 /// `previous`, from its rule in docs/cron.md. Hourly at a quarter past from 00:15
 /// EST: 05:15Z, 06:15Z, the missing 02:15 with 06:15Z and 07:15Z, then 03:15 EDT,
 /// which is 07:15Z.
 #[test]
-fn the_class_in_queries_for_starts() {
+fn the_same_label_in_queries_for_starts() {
     let text = "DTSTART;TZID=America/New_York:20240310T001500\nRRULE:FREQ=HOURLY";
     let plan = compile(text, NEW_YORK, MISSING).unwrap();
     let cron = Cron::parse(Dialect::Posix2017, "15 * * * *").unwrap();
@@ -511,7 +481,7 @@ fn the_class_in_queries_for_starts() {
     assert_eq!(plan.next_at_or_after(time("061501"), WORK), fails());
     for (second, want) in [
         ("061459", Ok(false)),
-        // Not settled for `matches` by a sentence of its own. See issue 124.
+        // The cutoff of `matches` is the start itself.
         ("061500", Ok(true)),
         ("061501", fails()),
         ("071500", fails()),
@@ -639,35 +609,26 @@ fn generated_ends_equal_the_model() {
             let mut asked = probes(&g, &source);
             let other = |&(offset, _): &(i64, u32)| (g.near + offset).clamp(model::FIRST + 1, LAST);
             asked.extend(others.iter().map(other));
-            let (mut known, mut ends, mut failed) = (0, 0, 0);
+            let (mut ends, mut failed) = (0, 0);
             for &t in &asked {
-                let (want, differs) = check_end(&theirs, &source, g.policy, t);
-                known += usize::from(differs);
-                match want {
+                match check_end(&theirs, &source, t) {
                     Ok(Some(_)) => ends += 1,
                     Err(_) => failed += 1,
                     Ok(None) => {}
                 }
             }
-            let kind = match known {
-                0 => "events that agree",
-                _ => "events with the known difference",
-            };
-            tally.add(kind, 1);
+            tally.add("events that agree", 1);
             tally.add("instants", asked.len());
             tally.add("instants with an end", ends);
             tally.add("instants with a fault", failed);
-            tally.add("instants with the known difference", known);
         },
     );
     tally.check(&[
         ("events refused by both", 265),
-        ("events that agree", 3_704),
-        ("events with the known difference", 31),
+        ("events that agree", 3_735),
         ("instants", 98_363),
-        ("instants with a fault", 2_749),
-        ("instants with an end", 23_336),
-        ("instants with the known difference", 31),
+        ("instants with a fault", 2_719),
+        ("instants with an end", 23_366),
         ("lengths refused by both", 809),
     ]);
 }
@@ -807,12 +768,6 @@ fn generated_faults_equal_the_model() {
                 .prop_map(|lines| lines.join("\n"))
         },
         |text| {
-            if text.is_empty() {
-                // "Only the empty string is the empty schedule." The model does
-                // not read that exception to a missing DTSTART.
-                assert!(compile(&text, NEW_YORK, MISSING).is_ok());
-                return tally.add("the empty schedule", 1);
-            }
             let of = MISSING;
             // The model takes one zone, which is UTC for a fragment in UTC.
             let read = |text: &str| {
@@ -827,15 +782,6 @@ fn generated_faults_equal_the_model() {
                 return tally.add("not modelled", 1);
             }
             let theirs = compile(&text, NEW_YORK, of).map(|_| ()).map_err(fault);
-            if let Some(without) = clock_on_a_date(&text, ours) {
-                assert_eq!(
-                    theirs,
-                    read(&without),
-                    "the known difference changed: {text:?}"
-                );
-                assert_ne!(theirs, ours, "the known difference is gone: {text:?}");
-                return tally.add("DATE with BYHOUR, the known difference", 1);
-            }
             assert_eq!(theirs, ours, "evaluator, then model: {text:?}");
             let kind = match ours {
                 Ok(()) => "read by both",
@@ -851,14 +797,12 @@ fn generated_faults_equal_the_model() {
         },
     );
     tally.check(&[
-        ("DATE with BYHOUR, the known difference", 42),
         ("Invalid", 2_230),
         ("MissingTime", 55),
         ("MixedTimeBases", 141),
         ("OutOfRange", 83),
         ("Parameter", 130),
         ("Unsynchronized", 152),
-        ("read by both", 1_114),
-        ("the empty schedule", 53),
+        ("read by both", 1_209),
     ]);
 }
