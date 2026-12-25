@@ -103,8 +103,8 @@ const WAITING_RULES: &[(&str, &str)] = &[
     ("2. it is malformed, or", "Z3"),
     ("3. it is an EXDATE or EXRULE", "Z3"),
     ("4. it is a second DTSTART,", "Z3"),
-    ("5. it has a fault in [its parameters]", "Z3"),
-    ("6. it has a fault in its value.", "Z3"),
+    ("5. it has a fault in [its", "Z3"),
+    ("6. it has a fault in its", "Z3"),
     ("Four faults come from a", "Z3"),
     ("| BEGIN of an observance", "Z3"),
     ("| END of an observance |", "Z3"),
@@ -112,6 +112,11 @@ const WAITING_RULES: &[(&str, &str)] = &[
     ("| END of the VTIMEZONE", "Z3"),
     ("A malformed line fails", "Z3"),
     ("**Several definitions of", "Z3"),
+    ("Two definitions are equal", "Z3"),
+    ("* DTSTART, as a clock reading,", "Z3"),
+    ("* TZOFFSETFROM and TZOFFSETTO,", "Z3"),
+    ("* RDATE, as the set of", "Z3"),
+    ("* RRULE: both have none,", "Z3"),
     ("**The line of a fault**", "Z3"),
     ("For an observance o let", "Z3"),
     ("labels(o) = {start(o)}", "Z3"),
@@ -130,13 +135,14 @@ const WAITING_RULES: &[(&str, &str)] = &[
     ("The zone is a table: the", "Z3"),
     ("The name of the zone is", "Z3"),
     ("**The faults of the zone**", "Z3"),
-    ("1. [the periods of its", "Z3"),
+    ("1. [the weighted periods](#periods-of-a-definition)", "Z3"),
     ("2. the sum over all o of", "Z3"),
     ("3. there is no onset at", "Z3"),
     ("4. two observances have", "Z3"),
     ("5. two neighbouring changes", "Z3"),
     ("**Gaps and overlaps** of", "Z3"),
-    ("The periods of a rule bound", "Z3"),
+    ("Two limits bound the work", "Z3"),
+    ("The number is found by", "Z3"),
     ("end(o) = 9999-12-31T23:59:59", "Z3"),
     ("Both ends are clock readings", "Z3"),
     ("| YEARLY | y |", "Z3"),
@@ -146,10 +152,17 @@ const WAITING_RULES: &[(&str, &str)] = &[
     ("| HOURLY | ⌊(86,400 d +", "Z3"),
     ("| MINUTELY | ⌊(86,400 d", "Z3"),
     ("| SECONDLY | 86,400 d +", "Z3"),
-    ("The periods of a definition", "Z3"),
+    ("For each FREQ, *days(o)*", "Z3"),
+    ("The **weighted periods**", "Z3"),
+    ("* A yearly rule for the", "Z3"),
+    ("* A daily rule from January", "Z3"),
+    (
+        "* `FREQ=YEARLY;BYDAY=SU,MO,TU,WE,TH,FR,SA;BYSETPOS=-1`",
+        "Z3",
+    ),
     ("These are inclusive, like", "Z3"),
     ("| Observances of a definition", "Z3"),
-    ("| Periods of a definition", "Z3"),
+    ("| Weighted periods of a", "Z3"),
     ("| Onsets of a definition", "Z3"),
     ("In the third row the rule", "Z3"),
     ("These are the instants", "Z3"),
@@ -164,7 +177,7 @@ const WAITING_RULES: &[(&str, &str)] = &[
     ("| `IcalOnset` | DTSTART", "Z3"),
     ("| `IcalObservance` | A", "Z3"),
     ("| `IcalConflict` | Two", "Z3"),
-    ("| Periods of the rules", "Z3"),
+    ("| Weighted periods of the", "Z3"),
 ];
 
 /// The same for a Choice, by its number.
@@ -189,6 +202,7 @@ const WAITING_CHOICES: &[(u8, &str)] = &[
     (61, "Z3"),
     (62, "Z3"),
     (63, "Z3"),
+    (64, "Z3"),
 ];
 
 fn cases() -> impl Iterator<Item = &'static Case> {
@@ -542,7 +556,7 @@ fn every_rule_has_a_case() {
 #[test]
 fn every_choice_has_a_case() {
     let numbers = choices();
-    assert_eq!(numbers, (1..=63).collect());
+    assert_eq!(numbers, (1..=64).collect());
     for (number, package) in WAITING_CHOICES {
         let waits = !cases().any(|case| case.choices.contains(number));
         assert!(
@@ -780,9 +794,9 @@ fn the_check_finds_faults() {
             },
         ),
         (
-            "no Choice 64",
+            "no Choice 65",
             Case {
-                choices: &[64],
+                choices: &[65],
                 otherwise: "Other.",
                 ..good
             },

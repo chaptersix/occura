@@ -145,8 +145,8 @@ line after line 9 it gives 4 to 9 and 11.
 
 ## Notation of the examples
 
-Every example is a complete input: one of three files with a stated change. Lines end
-with CRLF. **File A** has one event:
+Every example is a complete input: one of three files with a stated change. Lines end with CRLF.
+**File A** has one event:
 
 ```text
  1  BEGIN:VCALENDAR
@@ -283,9 +283,9 @@ under the alternative.
 | 47 | The line of a fault in a definition | That of the definition | The BEGIN of the component that asks |
 | 48 | A VTIMEZONE without exactly one TZID that can be read | It defines nothing | A fault of the stream |
 | 49 | How the TZID of a definition is compared | Decoded as TEXT, with the decoded parameter | As written |
-| 50 | Two definitions of one TZID in an object | One, if they are equal as written, else `Invalid` | The first one counts |
+| 50 | Two definitions of one TZID in an object | One, if they are [equal as read](#reading-a-definition), else `Invalid` | The first one counts |
 | 51 | A time before the first onset | The TZOFFSETFROM of the first onset | A fault, since the definition does not cover it |
-| 52 | A DTSTART that the RRULE of its observance does not generate | It is no onset | `Unsynchronized`, as for an event. Or it is an onset |
+| 52 | A DTSTART that the RRULE of its observance does not generate | It is no onset | It is an onset beside those of the rule. Or `Unsynchronized`, as for an event |
 | 53 | A TZOFFSETFROM that is not the offset in force | It dates the onset and does nothing else | `Invalid` |
 | 54 | Two onsets at one instant with different offsets | `Invalid` | The last one in the file counts |
 | 55 | An onset that repeats the offset in force | No change of the zone | A change like any other |
@@ -293,10 +293,11 @@ under the alternative.
 | 57 | EXDATE or EXRULE in an observance | `Invalid` | Skipped, like an unknown property |
 | 58 | TZNAME, and whether an observance is STANDARD or DAYLIGHT | No effect | Given to the caller with each time |
 | 59 | A second RRULE in an observance | `Unsupported` | The onsets of both |
-| 60 | The work of finding onsets. **For the owner to decide**, with the number, which is provisional | At most 1,000,000 [periods](#periods-of-a-definition), a number that the file alone decides | A budget as an argument of compiling, and `BudgetExceeded` |
+| 60 | The work of finding onsets | At most 1,000,000 [weighted periods](#periods-of-a-definition), a number that the file alone decides | A budget as an argument of compiling, and `BudgetExceeded` |
 | 61 | An onset outside the supported years | One before them counts for the offset at their start. One after them is dropped | `OutOfRange` |
 | 62 | Observances without any onset | `Invalid` | The TZOFFSETFROM of the first one holds at all times |
 | 63 | The version of the zone | A hash of its offsets | A hash of the text of the definition |
+| 64 | The offset at the instant of an onset | The new one | The old one, by the words "the last onset date and time before the time in question" |
 
 | # | File and change | Outcome | With the alternative |
 |---|---|---|---|
@@ -351,7 +352,7 @@ under the alternative.
 | 49 | C: 5 = `TZID:Depot\, North` and 21 = `DTSTART;TZID="Depot, North":20240309T120000` | The depot series | Row `MissingZone`, line 19 |
 | 50 | C: 18 + `BEGIN:VTIMEZONE`, `TZID:Depot`, `BEGIN:STANDARD`, `DTSTART:19700101T000000`, `TZOFFSETFROM:+0900`, `TZOFFSETTO:+0900`, `END:STANDARD`, `END:VTIMEZONE` | Row `Invalid(IcalConflict)`, line 19 | The depot series |
 | 51 | C: 21 = `DTSTART;TZID=Depot:20230102T120000` | January 2, 3 and 4, 2023, from 17:00Z to 18:00Z | A fault of the row |
-| 52 | C: 7 = `DTSTART:16010101T020000` and 13 = `DTSTART:16010101T020000` | The depot series | Row `Unsynchronized`. Or `Unsupported(TransitionSpacing)`, line 4 |
+| 52 | C: 7 = `DTSTART:16010101T020000` and 13 = `DTSTART:16010101T020000` | The depot series | Row `Unsupported(TransitionSpacing)`, line 4. Or `Unsynchronized` |
 | 53 | C: 15 = `TZOFFSETFROM:-0500` | The depot series | A fault of the row |
 | 54 | C: 17 + `BEGIN:STANDARD`, `DTSTART:20231105T020000`, `TZOFFSETFROM:-0400`, `TZOFFSETTO:-0600`, `END:STANDARD` | Row `Invalid(IcalConflict)`, line 4 | March 9 from 18:00Z to 19:00Z, and March 10 and 11 from 16:00Z to 17:00Z |
 | 55 | C: 17 + `BEGIN:STANDARD`, `DTSTART:20231106T000000`, `TZOFFSETFROM:-0500`, `TZOFFSETTO:-0500`, `END:STANDARD` | The depot series | Row `Unsupported(TransitionSpacing)`, line 4 |
@@ -363,8 +364,9 @@ under the alternative.
 | 61 | C: 7 = `DTSTART:00010101T000000` and 8 = `TZNAME:X` and 9 = `TZOFFSETFROM:+0100` and 10 = `TZOFFSETTO:+0100` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | March 9, 10 and 11 from 11:00Z to 12:00Z | Row `OutOfRange` |
 | 62 | C: 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;UNTIL=20230101T000000Z` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | Row `Invalid(IcalObservance)`, line 4 | March 9, 10 and 11 from 17:00Z to 18:00Z |
 | 63 | C: 10 + `TZNAME:EDT` | The depot series, and the zone has the version of file C | The same, with another version |
+| 64 | C: 21 = `DTSTART;TZID=Depot:20240310T030000` and 23 − | One item, March 10 from 07:00Z to 08:00Z | One item, March 10 from 08:00Z to 09:00Z |
 
-Close calls are 7, 25, 27, 29, 50, 52, 54 and 60.
+Close calls are 7, 25, 27, 29, 50, 51, 52, 54, 56 and 60.
 
 * **7.** A blank after `END:VCALENDAR` makes that line a fault of the nesting, so one invisible
   character fails the whole stream. The alternative for this case alone is to ignore blanks
@@ -381,12 +383,26 @@ Close calls are 7, 25, 27, 29, 50, 52, 54 and 60.
   of its events without an error. The file does not say which case it is.
 * **50.** Files joined from several calendars repeat a definition, mostly without a change. Two
   that differ give one name two meanings, and §3.6.5 says that each "MUST represent a unique time
-  zone definition". The comparison is of the text, so that no definition but the first is expanded.
-  Two that differ only in form are refused too.
-* **52.** Files from Outlook commonly have a DTSTART of January 1, 1601 with a rule for a Sunday in
-  March. (Not tested against a product.) By the rule for events every such file is refused. If the start is an onset, most of them have two changes
-  within hours. The RFC calls DTSTART "the effective onset date", which speaks for the second reading.
-* **54.** No sentence of the RFC orders two onsets at one instant. The order of the file is a guess.
+  zone definition". The values are compared as they are read, before any rule is expanded.
+* **51.** §3.6.5 says that a definition "MUST provide valid time zone information for all
+  recurrence instances", and not what a reader does if it does not. [Verified erratum
+  3740](https://www.rfc-editor.org/errata/eid3740) replaced an example of the RFC for that reason:
+  its event of March 12, 1998 comes before both onsets, of October 25, 1998 and April 4, 1999. For
+  the old example this Choice gives −04:00, the TZOFFSETFROM of the first onset, although New York
+  had −05:00. With the definition as it is now the offset is −05:00.
+* **52.** In public files, definitions from Exchange Server have `DTSTART:16010101T020000` with a
+  rule for a Sunday of another month. If that start is an onset, it is one in each observance of
+  the file, less than 48 hours apart, or it gives a wrong offset until the first onset of a rule.
+  By the rule for events every such file is refused. Outlook since 2007 uses the year 1601 too
+  (MS-OXCICAL 2.1.3.1.1.19.2.1, note 57), with a start that its rule generates, so this Choice
+  does not concern it. The RFC calls DTSTART "the effective onset date", which speaks for the
+  alternative.
+* **54.** No sentence of the RFC orders two onsets at one instant. The order of the file is a
+  guess.
+* **56.** The RFC sets no distance. [The contract of a zone](engine.md#resolution-and-sets) in the
+  engine asks for at least 48 hours between two changes, and [its
+  proofs](verification.md#zone-provider-contract) use it. The closest two in the bundled IANA data
+  are [5 days and 2 hours](verification.md#zone-provider-contract) apart.
 * **60.** A budget would let a caller allow more work. But it has no unit that this page could
   define for all readers, and reading and compiling have none so far.
 
@@ -887,12 +903,15 @@ in it, in any case. Any other component in it, and any component in an observanc
 
 **An offset** is `+` or `-`, two digits of hours from 00 to 23, two of minutes from 00 to 59, and
 optionally two of seconds from 00 to 59. `-0000` and `-000000` are not allowed. Anything else is
-`Invalid(IcalOffset)`. (RFC §3.3.14)
+`Invalid(IcalOffset)`. (RFC §3.3.14) Seconds of 60 fit the grammar, which borrows `time-second`
+from §3.3.12, but the text of §3.3.14 says that they "MUST NOT be 60".
 
 **DTSTART and RDATE** hold clock readings without a zone. §3.8.2.4 asks for "a date with local
 time without the "TZID" property parameter", and §3.6.5 for an RDATE "with local time value".
 DTSTART holds one value. RDATE holds one or more, separated by commas. A line with a TZID is
-`Invalid(IcalOnset)`. Then each value is read from left to right, with the first of these faults:
+`Invalid(IcalOnset)`. That is the first fault of the value, so a fault of any parameter comes
+before it, that of VALUE included. Then each value is read from left to right, with the first of
+these faults:
 
 1. it ends in `Z` or `z`: `Invalid(IcalOnset)`,
 2. it is not eight digits, `T` or `t` and six digits: `Invalid(DateTimeSyntax)`,
@@ -930,13 +949,22 @@ Four faults come from a BEGIN or END line, at its place among the other lines:
 A malformed line fails the definition for the reason of Choice 8: it may be a broken RRULE.
 
 **Several definitions of one name** in an object are read in the order of the file, each to its
-end. Two are **equal as written** if they have the same number of observances and these agree in
-pairs, in their order: the values of DTSTART, TZOFFSETFROM and TZOFFSETTO are equal, both have no
-RRULE or the texts of the two values are equal without regard to ASCII case, and the values of all
-RDATE lines, in their order, are the same list. Each definition after the first is compared with
-the first as soon as it is read. If the two are not equal as written, the fault is
-`Invalid(IcalConflict)` and names the BEGIN line of the later one. Otherwise the first is used.
-(Choice 50)
+end. Each after the first is compared with the first as soon as it is read. If the two are not
+**equal as read**, the fault is `Invalid(IcalConflict)` and names the BEGIN line of the later one.
+If all are equal, the first is used. (Choice 50)
+
+Two definitions are equal as read if they have the same number of observances, and the first of
+one equals the first of the other, the second the second and so on. Two observances are equal if
+these are, whatever their names and the order of their lines:
+
+* DTSTART, as a clock reading,
+* TZOFFSETFROM and TZOFFSETTO, each as a number of seconds,
+* RDATE, as the set of the clock readings of all its lines,
+* RRULE: both have none, or both have the same parts with equal values. Case and the order of the
+  parts do not count. INTERVAL is 1 and WKST is MO if it is missing. No other missing part is
+  filled in, so a part that repeats what DTSTART implies makes a difference. A number is compared
+  by its value, UNTIL as an instant, and a list as a set. In BYDAY an item is a number or none,
+  and a day.
 
 **The line of a fault** of a definition is a line of the definition, so it can come before the
 line of the row. (Choice 47) Every row that asks for the name has the fault. It has the place of a
@@ -968,6 +996,7 @@ zone](#the-zone-of-a-definition) come after all of these.
 | C: 7 = `DTSTART:20230312T070000Z` | Row `Invalid(IcalOnset)`, line 7 |
 | C: 7 = `DTSTART:20230312` | Row `Invalid(DateTimeSyntax)`, line 7 |
 | C: 7 = `DTSTART;VALUE=DATE:20230312` | Row `Unsupported(ValueType)`, line 7 |
+| C: 7 = `DTSTART;TZID=Depot;VALUE=DATE:20230312` | Row `Unsupported(ValueType)`, line 7. The parameters come before the value |
 | C: 7 = `DTSTART:20230312T020060` | Row `Unsupported(LeapSecond)`, line 7 |
 | C: 7 = `DTSTART:00000312T020000` | Row `Invalid(DateOrTime)`, line 7 |
 | C: 8 = `RDATE:20240310T020000,20240310T070000Z` | Row `Invalid(IcalOnset)`, line 8 |
@@ -980,7 +1009,9 @@ zone](#the-zone-of-a-definition) come after all of these.
 | C: 9 = `TZOFFSETFROM:x` and 23 = `RRULE:FREQ=FORTNIGHTLY` | Row `Invalid(Frequency)`, line 19. The fragment comes before its zone |
 | C: 9 = `TZOFFSETFROM:x` and 24 + `BEGIN:VEVENT`, `UID:b`, `DTSTART:20240603T160000Z`, `END:VEVENT` | Two rows. `Invalid(IcalOffset)`, line 9, and one item, June 3 at 16:00Z with zero length, line 25 |
 | C: 18 + a copy of lines 4 to 18 | The depot series |
-| C: 18 + a copy of the unchanged lines 4 to 18 and 8 = `RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3` | Row `Invalid(IcalConflict)`, line 19. The two rules mean the same and are not equal as written |
+| C: 18 + a copy of the unchanged lines 4 to 18 and 8 = `RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3` | The depot series. The order of the parts does not count |
+| C: 18 + a copy of the unchanged lines 4 to 18 and 7 = `DTSTART:20230312t020000` and 8 = `rrule:wkst=mo;byday=+2su;bymonth=03;interval=1;freq=yearly` and 9 = `TZOFFSETFROM:-050000` | The depot series |
+| C: 18 + a copy of the unchanged lines 4 to 18 and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;BYHOUR=2` | Row `Invalid(IcalConflict)`, line 19. The two rules mean the same, and only one has BYHOUR |
 | C: 18 + `BEGIN:VTIMEZONE`, `TZID:Depot`, `END:VTIMEZONE` | Row `Invalid(IcalObservance)`, line 19. The second is read to its end before it is compared |
 
 ### The zone of a definition
@@ -1015,10 +1046,10 @@ offset(t) = to(o)      for the last onset x ≤ t, where x is an onset of o
             from(o)    if no onset is ≤ t, where o has the earliest onset
 ```
 
-* The offset changes at the onset itself. (RFC §3.6.5: TZOFFSETFROM is "in use when the onset of
-  this time zone observance begins", and the example speaks of "April 30, 1967 at 03:00:00 EDT",
-  the onset at 02:00 EST) The words "last onset date and time before the time in question" would,
-  read strictly, leave the onset one second later.
+* The offset changes at the onset itself. (Choice 64) §3.6.5 takes the last onset "before the time
+  in question", which by the letter keeps the old offset for the instant of the onset. But its
+  example gives rules "since April 30, 1967 at 03:00:00 EDT", which is the onset at 02:00 EST with
+  the new offset.
 * Before the first onset the TZOFFSETFROM of that onset holds. (Choice 51) If several observances
   have the earliest onset, the first of them in the file gives it.
 * After the last onset its TZOFFSETTO holds without end. (RFC §3.6.5)
@@ -1044,7 +1075,7 @@ zeros in front. Two definitions with the same offsets at all times so have one v
 **The faults of the zone** are looked for in this order, after the faults of reading. Each names
 the BEGIN line of the VTIMEZONE:
 
-1. [the periods of its rules](#periods-of-a-definition) are more than 1,000,000: `InputLimit`,
+1. [the weighted periods](#periods-of-a-definition) are more than 1,000,000: `InputLimit`,
 2. the sum over all o of the size of *onsets(o)* is more than 65,536: `InputLimit`. An onset at or
    before *first* counts, and so does one that does not change the offset,
 3. there is no onset at all: `Invalid(IcalObservance)`, (Choice 62)
@@ -1063,7 +1094,6 @@ policies](engine.md#resolution-and-sets) treat them as in any other zone.
 | C: 21 = `DTSTART;TZID=Depot:20240309T023000` | March 9 and 10 from 07:30Z to 08:30Z, and March 11 from 06:30Z to 07:30Z. The reading of March 10 is in the gap |
 | C: 21 = `DTSTART;TZID=Depot:20240309T023000`, with the policy LITERAL_CLOCK | March 9 from 07:30Z to 08:30Z, and March 11 and 12 from 06:30Z to 07:30Z. The skipped reading spends no COUNT |
 | C: 21 = `DTSTART;TZID=Depot:20241102T013000` | November 2 and 3 from 05:30Z to 06:30Z, and November 4 from 06:30Z to 07:30Z. The first of the two readings of November 3 counts |
-| C: 21 = `DTSTART;TZID=Depot:20240310T030000` and 23 − | One item, March 10 from 07:00Z to 08:00Z. It starts at the onset |
 | C: 21 = `DTSTART;TZID=Depot:20241103T023000` and 23 − | One item, November 3 from 07:30Z to 08:30Z |
 | C: 15 = `TZOFFSETFROM:-0500` and 21 = `DTSTART;TZID=Depot:20241103T023000` and 23 − | One item, November 3 from 06:30Z to 07:30Z. The onset is at 07:00Z, and 02:30 occurs twice |
 | C: 8 − and 14 − | March 9, 10 and 11 from 17:00Z to 18:00Z. The last onset is that of November 5, 2023 |
@@ -1071,6 +1101,8 @@ policies](engine.md#resolution-and-sets) treat them as in any other zone.
 | C: 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;UNTIL=20240310T065959Z` | March 9, 10 and 11 from 17:00Z to 18:00Z |
 | C: 7 = `DTSTART:16010101T020000` and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;COUNT=424` | The depot series. The 424th instance is that of 2024 |
 | C: 7 = `DTSTART:16010101T020000` and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;COUNT=423` | March 9, 10 and 11 from 17:00Z to 18:00Z |
+| C: 7 = `DTSTART:16010311T020000` and 8 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=3;BYSETPOS=2` and 13 = `DTSTART:16011104T020000` and 14 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=11;BYSETPOS=1` | The depot series. The two rules have 520,738 weighted periods |
+| C: 8 = `RRULE:FREQ=YEARLY;BYHOUR=0,6,12,18;BYSETPOS=-1` | Row `InputLimit`, line 4. Its 7,977 periods have the weight 1,464 |
 | C: 8 = `RDATE:20240310T020000,20250309T020000` | The depot series |
 | C: 7 = `DTSTART:20240310T020000` and 8 = `RDATE:20230312T020000` | The depot series |
 | C: 16 = `TZOFFSETTO:-045602` | March 9 from 16:56:02Z to 17:56:02Z, and March 10 and 11 from 16:00Z to 17:00Z |
@@ -1079,15 +1111,22 @@ policies](engine.md#resolution-and-sets) treat them as in any other zone.
 
 ### Periods of a definition
 
-The periods of a rule bound the work of finding its onsets. They are counted by arithmetic, from
-*start(o)*, FREQ, INTERVAL, WKST and UNTIL alone. (Choice 60) COUNT and the BY parts have no
-effect on the number, so a rule that never gives an onset has periods too.
+Two limits bound the work of finding onsets. Without BYSETPOS every label of a rule from its start
+on is an onset, so [the limit on onsets](#limits-of-a-definition) ends the search. What is left
+are periods without a label, which this limit counts. With BYSETPOS the whole set of a period has
+to be known for a single onset, so each period counts as often as its set can have labels. (Choice
+60)
+
+The number is found by arithmetic, from *start(o)* and the parts of the rule. COUNT has no effect
+on it, and no rule is expanded for it.
 
 ```
 end(o)     = 9999-12-31T23:59:59                              without UNTIL
              min(UNTIL + from(o), 9999-12-31T23:59:59)        with UNTIL
 periods(o) = 0                                                if end(o) < start(o)
              ⌊(p(end(o)) − p(start(o))) / INTERVAL⌋ + 1       otherwise
+weight(o)  = 1                                                without BYSETPOS
+             days(o) × n(BYHOUR) × n(BYMINUTE) × n(BYSECOND)  with BYSETPOS
 ```
 
 Both ends are clock readings and both are inclusive. For a reading in the year y, the month m, on
@@ -1103,10 +1142,22 @@ the day d counted from 0001-01-01 as day 0, a Monday, and s seconds after that d
 | MINUTELY | ⌊(86,400 d + s) / 60⌋ |
 | SECONDLY | 86,400 d + s |
 
-The periods of a definition are the sum over its observances with an RRULE. The sum is at most
-1,000,000, a provisional number. It allows 125 yearly rules without an end from the year 2000, and
-refuses a daily rule from 1970 without an end, which has 2,932,897 periods. In file C each rule
-has 9,999 − 2,023 + 1 = 7,977 periods.
+For each FREQ, *days(o)* is 366 for YEARLY without BYMONTH, 31 × n(BYMONTH) for YEARLY with it, 31
+for MONTHLY, 7 for WEEKLY and 1 for the others. n(X) is the number of different values of the part
+X, and 1 if the rule has no such part. Other parts have no effect. The weight is never less than
+the largest set of a period, and can be more.
+
+The **weighted periods** of a definition are the sum of *periods(o)* × *weight(o)* over its
+observances with an RRULE. The sum is at most 1,000,000. In file C each rule has 9,999 − 2,023 + 1
+= 7,977 periods of the weight 1.
+
+* A yearly rule for the last Sunday of October in the form
+  `FREQ=YEARLY;BYDAY=SU;BYMONTH=10;BYSETPOS=-1`, from 1601, has 8,399 periods of the weight 31,
+  260,369 in all. A definition with two such rules has 520,738.
+* A daily rule from January 1, 1970 without an end has 2,932,897 periods and is refused.
+* `FREQ=YEARLY;BYDAY=SU,MO,TU,WE,TH,FR,SA;BYSETPOS=-1` from 2023, with BYHOUR from 0 to 23,
+  BYMINUTE from 0 to 59 and BYSECOND from 0 to 59, has 7,977 periods of the weight 366 × 86,400 =
+  31,622,400 and is refused.
 
 ### Limits of a definition
 
@@ -1116,7 +1167,7 @@ limit on properties or parameters holds here as in an event.
 | Limit | Number | What counts |
 |---|---|---|
 | Observances of a definition | 1,024 | STANDARD and DAYLIGHT together |
-| Periods of a definition | 1,000,000 | [The sum above](#periods-of-a-definition) |
+| Weighted periods of a definition | 1,000,000 | [The sum above](#periods-of-a-definition) |
 | Onsets of a definition | 65,536 | The sum of step 2 of [the faults of the zone](#the-zone-of-a-definition) |
 
 | Input | At the limit | One past it |
@@ -1124,14 +1175,18 @@ limit on properties or parameters holds here as in an event.
 | C: 17 + *n* times `BEGIN:STANDARD`, `DTSTART:20231105T020000`, `TZOFFSETFROM:-0400`, `TZOFFSETTO:-0500`, `END:STANDARD` | 1,022: the depot series | 1,023: Row `InputLimit`, line 5,128 |
 | C: 10 + *n* lines `COMMENT:x` | 4,092: the depot series | 4,093: Row `InputLimit`, line 4,103 |
 | C: 7 = `DTSTART:19700101T000000` and 8 = `RRULE:FREQ=DAILY;BYMONTH=1;BYMONTHDAY=1;UNTIL=`*d*`T000000Z` and 9 = `TZOFFSETFROM:+0000` and 10 = `TZOFFSETTO:+0000` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | *d* = 47071128: March 9, 10 and 11 from 12:00Z to 13:00Z | *d* = 47071129: Row `InputLimit`, line 4 |
+| C: 7 = `DTSTART:19700101T000000` and 8 = `RRULE:FREQ=DAILY;BYMONTH=1;BYMONTHDAY=1;BYHOUR=0,12;BYSETPOS=1;UNTIL=`*d*`T000000Z` and 9 = `TZOFFSETFROM:+0000` and 10 = `TZOFFSETTO:+0000` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | *d* = 33381214: March 9, 10 and 11 from 12:00Z to 13:00Z | *d* = 33381215: Row `InputLimit`, line 4 |
 | C: 7 = `DTSTART:19700101T000000` and 8 = `RRULE:FREQ=DAILY;UNTIL=`*d*`T000000Z` and 9 = `TZOFFSETFROM:+0000` and 10 = `TZOFFSETTO:+0000` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | *d* = 21490606: March 9, 10 and 11 from 12:00Z to 13:00Z | *d* = 21490607: Row `InputLimit`, line 4 |
 
 In the third row the rule has a period for each day. From January 1, 1970 to January 1, 4370 are
 six cycles of 146,097 days, 876,582 days. From there to January 1, 4707 are 337 years with 81 leap
 days, 123,086 days. November 28 is 331 days later. That makes 999,999 days and 1,000,000 periods.
-In the last row, from January 1, 1970 to January 1, 2149 are 179 years with 44 leap days, 65,379
-days, and June 6 is 156 days later. That makes 65,535 days and 65,536 onsets, one a day. Neither
-has a change of offset.
+In the fourth each day has the weight 2, for two hours. From January 1, 1970 to January 1, 3170
+are three cycles, 438,291 days. From there to January 1, 3338 are 168 years with 41 leap days,
+61,361 days. December 14 is 347 days later. That makes 499,999 days, 500,000 periods and the sum
+1,000,000. One day more makes 1,000,002. In the last row, from January 1, 1970 to January 1, 2149
+are 179 years with 44 leap days, 65,379 days, and June 6 is 156 days later. That makes 65,535 days
+and 65,536 onsets, one a day. None of the three has a change of offset.
 
 ### Derivations
 
@@ -1147,10 +1202,9 @@ These are the instants of file C and of the examples that are harder to follow.
   twice, and 02:30 is first 06:30Z.
 * **An overlapping observance.** The onset of February 1, 2024 is 00:00 with −05:00, 05:00Z. Its
   −03:00 holds until March 10 at 07:00Z, so noon on March 9 is 15:00Z.
-* **A start in 1601.** Files from Outlook commonly have `DTSTART:16010101T020000` with a yearly
-  rule. January 1, 1601 was a Monday and no Sunday in March, so it is no onset. If it were, the
-  two observances of such a file would have onsets at 06:00Z and 07:00Z on that day, less than 48
-  hours apart.
+* **A start in 1601.** January 1, 1601 was a Monday and no Sunday in March or November, so
+  `DTSTART:16010101T020000` with either rule of file C is no onset. If it were, the two
+  observances would have onsets at 06:00Z and 07:00Z on that day, less than 48 hours apart.
 * **The count.** From 1601 to 2024 are 424 years, and the rule gives one onset in each.
 * **A version.** A definition with a single observance from +0100 to +0100 has the text `3600` and
   the version `vtimezone-738d78024b6d673c`. One with −05:00, a change to −04:00 at
@@ -1355,7 +1409,7 @@ none.
 | Fragment of a master | 65,536 octets | [The text above](#the-fragment-of-a-master) | The row |
 | Observances in one VTIMEZONE | 1,024 | See [the limits of a definition](#limits-of-a-definition). In the default mode a VTIMEZONE is skipped, so nothing reaches it | The row |
 | Onsets of one VTIMEZONE | 65,536, that of a zone | The same | The row |
-| Periods of the rules of one VTIMEZONE | 1,000,000 | The same | The row |
+| Weighted periods of the rules of one VTIMEZONE | 1,000,000 | The same | The row |
 
 A limit on one component fails its row and not the stream, so one odd event does not hide the
 rest. In no case is a part of a series given. (Choice 39)
@@ -1394,9 +1448,9 @@ lines and for a stream one over a limit. It keeps its own stack and does not rec
 
 Compiling a row does what [building a series](rfc5545.md#building-a-series) does. It does not
 enumerate the master. With a definition it also expands the rules of the observances, which the
-limits on [periods and onsets](#limits-of-a-definition) bound. Whether rows share that work is not
-specified, and no answer depends on it. The queries, their budget and their errors are those of
-[a series](engine.md#a-series-and-its-overrides).
+limits on [weighted periods and onsets](#limits-of-a-definition) bound. Whether rows share that
+work is not specified, and no answer depends on it. The queries, their budget and their errors are
+those of [a series](engine.md#a-series-and-its-overrides).
 
 * A row without occurrences because it is undated or cancelled is `KnownEmpty`, as
   [there](engine.md#queries-for-starts). An undated master with overrides that stand is a
@@ -1452,6 +1506,8 @@ product.
   with that section, and its examples were derived by hand.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
+* The fixed work of an evaluator for a period without an onset. The limit on periods counts such
+  periods and says nothing about the time that one takes. It is not measured.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a missing UID, a DATE
   as UNTIL on a zoned start, a DTEND in another zone, or a DTEND equal to DTSTART. The last one

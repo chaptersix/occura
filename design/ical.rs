@@ -1423,6 +1423,10 @@ const WAITING: &[(&str, &str)] = &[
         "Z2",
     ),
     (r#"C: 10 + `TZNAME:EDT`"#, "Z2"),
+    (
+        r#"C: 21 = `DTSTART;TZID=Depot:20240310T030000` and 23 −"#,
+        "Z2",
+    ),
     (r#"C, unchanged"#, "Z2"),
     (r#"C, in the mode *resolver only*"#, "Z2"),
     (r#"C, in the mode *always*"#, "Z2"),
@@ -1471,6 +1475,7 @@ const WAITING: &[(&str, &str)] = &[
     (r#"C: 7 = `DTSTART:20230312T070000Z`"#, "Z2"),
     (r#"C: 7 = `DTSTART:20230312`"#, "Z2"),
     (r#"C: 7 = `DTSTART;VALUE=DATE:20230312`"#, "Z2"),
+    (r#"C: 7 = `DTSTART;TZID=Depot;VALUE=DATE:20230312`"#, "Z2"),
     (r#"C: 7 = `DTSTART:20230312T020060`"#, "Z2"),
     (r#"C: 7 = `DTSTART:00000312T020000`"#, "Z2"),
     (r#"C: 8 = `RDATE:20240310T020000,20240310T070000Z`"#, "Z2"),
@@ -1503,6 +1508,14 @@ const WAITING: &[(&str, &str)] = &[
         "Z2",
     ),
     (
+        r#"C: 18 + a copy of the unchanged lines 4 to 18 and 7 = `DTSTART:20230312t020000` and 8 = `rrule:wkst=mo;byday=+2su;bymonth=03;interval=1;freq=yearly` and 9 = `TZOFFSETFROM:-050000`"#,
+        "Z2",
+    ),
+    (
+        r#"C: 18 + a copy of the unchanged lines 4 to 18 and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;BYHOUR=2`"#,
+        "Z2",
+    ),
+    (
         r#"C: 18 + `BEGIN:VTIMEZONE`, `TZID:Depot`, `END:VTIMEZONE`"#,
         "Z2",
     ),
@@ -1512,10 +1525,6 @@ const WAITING: &[(&str, &str)] = &[
         "Z2",
     ),
     (r#"C: 21 = `DTSTART;TZID=Depot:20241102T013000`"#, "Z2"),
-    (
-        r#"C: 21 = `DTSTART;TZID=Depot:20240310T030000` and 23 −"#,
-        "Z2",
-    ),
     (
         r#"C: 21 = `DTSTART;TZID=Depot:20241103T023000` and 23 −"#,
         "Z2",
@@ -1541,6 +1550,14 @@ const WAITING: &[(&str, &str)] = &[
         r#"C: 7 = `DTSTART:16010101T020000` and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;COUNT=423`"#,
         "Z2",
     ),
+    (
+        r#"C: 7 = `DTSTART:16010311T020000` and 8 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=3;BYSETPOS=2` and 13 = `DTSTART:16011104T020000` and 14 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=11;BYSETPOS=1`"#,
+        "Z2",
+    ),
+    (
+        r#"C: 8 = `RRULE:FREQ=YEARLY;BYHOUR=0,6,12,18;BYSETPOS=-1`"#,
+        "Z2",
+    ),
     (r#"C: 8 = `RDATE:20240310T020000,20250309T020000`"#, "Z2"),
     (
         r#"C: 7 = `DTSTART:20240310T020000` and 8 = `RDATE:20230312T020000`"#,
@@ -1562,6 +1579,10 @@ const WAITING: &[(&str, &str)] = &[
     (r#"C: 10 + *n* lines `COMMENT:x`"#, "Z2"),
     (
         r#"C: 7 = `DTSTART:19700101T000000` and 8 = `RRULE:FREQ=DAILY;BYMONTH=1;BYMONTHDAY=1;UNTIL=`*d*`T000000Z` and 9 = `TZOFFSETFROM:+0000` and 10 = `TZOFFSETTO:+0000` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 −"#,
+        "Z2",
+    ),
+    (
+        r#"C: 7 = `DTSTART:19700101T000000` and 8 = `RRULE:FREQ=DAILY;BYMONTH=1;BYMONTHDAY=1;BYHOUR=0,12;BYSETPOS=1;UNTIL=`*d*`T000000Z` and 9 = `TZOFFSETFROM:+0000` and 10 = `TZOFFSETTO:+0000` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 −"#,
         "Z2",
     ),
     (
