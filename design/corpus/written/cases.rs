@@ -301,7 +301,6 @@ const BASES: Fault = Unsupported("MixedTimeBases");
 const NO_START: Fault = Invalid("MissingStart");
 const NO_UID: Fault = Invalid("IcalUid");
 const MASTERS: Fault = Invalid("IcalMaster");
-const VERSION: Fault = Invalid("IcalVersion");
 const OTHER_VERSION: Fault = Unsupported("IcalVersion");
 /// The profile names the class and no reason.
 const INVALID: Fault = Invalid("");
@@ -715,7 +714,7 @@ const COMPONENTS: &[Case] = cases! {
         "PRODID may be missing. The event moves up one line.", "A stream fault.";
     "calendar-properties-after-the-event", IANA, [], ["The properties of a calendar may stand anywhere", "| `icalbody`, `calprops` |"]
         => Rows(&[event(3, W1, ONE).method("PUBLISH")]),
-        "VERSION, CALSCALE and METHOD follow the event. VERSION is looked for at the END line, and the row has the METHOD of its object.", "";
+        "VERSION, CALSCALE and METHOD follow the event. They may stand anywhere directly in the object, and the row has the METHOD of its object.", "";
 
     // Properties of a component.
     "properties-that-are-skipped", IANA, [], ["| ATTACH, ATTENDEE, CATEGORIES", "| GEO, LOCATION, PRIORITY, RESOURCES |", "| TRANSP |", "| COMPLETED, PERCENT-COMPLETE |", "| COLOR, CONFERENCE, IMAGE (RFC 7986)", "| Any other name, X- names included |", "| Binary content |", "| VEVENT, VTODO, VJOURNAL directly in a VCALENDAR |"]
@@ -832,25 +831,34 @@ const OBJECTS: &[Case] = cases! {
     "two-objects", IANA, [], ["A stream holds one or more objects", "| `icalstream`, `icalobject` |", "METHOD says that an object is a message", "METHOD may occur once. Its value is not checked"]
         => Rows(&[event(5, W1, ONE).method("x-Own;a\\,b"), event(15, W2, WEEKS).of(2)]),
         "The first object has 11 lines. Its METHOD is given as written, with the backslash. The second has none.", "";
-    "vcalendar-1", IANA, [], ["**vCalendar 1.0** is `Unsupported`", "| VERSION or CALSCALE with another value |"]
+    "vcalendar-1", IANA, [], ["**vCalendar 1.0** is `Unsupported`", "| `IcalVersion` |", "| VERSION or CALSCALE with another value |"]
         => Stream((OTHER_VERSION, 2, "VERSION:1.0")),
         "Another value than 2.0.", "";
-    "version-missing", IANA, [20], ["| No VERSION |", "| `IcalVersion` |", "VERSION must occur once"]
-        => Stream((VERSION, 1, "BEGIN:VCALENDAR")),
-        "The object ends without a VERSION. The fault names its BEGIN line.", "The event, read as 2.0.";
-    "version-missing-in-the-second-object", IANA, [], ["| No VERSION |", "VERSION must occur once"]
-        => Stream((VERSION, 11, "BEGIN:VCALENDAR")),
-        "Each object needs its own VERSION. The second begins on line 11.", "";
-    "version-missing-and-a-line-after", IANA, [], ["the order is that of the place where a fault is *found*", "| No VERSION |"]
-        => Stream((VERSION, 1, "BEGIN:VCALENDAR")),
-        "The missing VERSION is found on line 9, the END line, and X-NOTE outside the object on line 10.", "";
-    "version-missing-and-a-nesting-fault", IANA, [], ["the order is that of the place where a fault is *found*"]
+    "version-missing", IANA, [20], ["VERSION may be missing"]
+        => Rows(&[event(3, W1, ONE)]),
+        "The object is read as version 2.0. The event begins one line earlier than in a file with the line.", "`Invalid(IcalVersion)` on line 1. The file has a PRODID, so with that condition it is read.";
+    "version-and-prodid-missing", IANA, [20, 22], ["VERSION may be missing", "| PRODID | Skipped, also when it is missing"]
+        => Rows(&[event(2, W1, ONE)]),
+        "Neither line is needed, and the one does not depend on the other. The event begins on line 2.", "`Invalid(IcalVersion)` on line 1, also if VERSION may be missing only beside a PRODID.";
+    "version-missing-in-the-second-object", IANA, [], ["VERSION may be missing", "A stream holds one or more objects"]
+        => Rows(&[event(4, W1, ONE), event(13, W1, ONE).of(2)]),
+        "Each object is read by itself, the second as version 2.0. The object is part of the key, so the one UID gives two rows.", "";
+    "version-missing-before-another-version", IANA, [], ["VERSION may be missing", "| VERSION or CALSCALE with another value |"]
+        => Stream((OTHER_VERSION, 11, "VERSION:1.0")),
+        "The first object has 9 lines and no VERSION, which is no fault. The second begins on line 10, and its VERSION is another one.", "";
+    "version-missing-and-another-scale", IANA, [], ["VERSION may be missing", "CALSCALE may occur once"]
+        => Stream((Unsupported("IcalScale"), 3, "CALSCALE:CHINESE")),
+        "Without a VERSION the other properties of the object are checked as always. CALSCALE is on line 3.", "";
+    "version-missing-and-a-line-after", IANA, [], ["VERSION may be missing", "| A line outside every object |"]
+        => Stream((STRUCTURE, 10, "X-NOTE:1")),
+        "The object ends on line 9 without a fault. X-NOTE is outside every object.", "";
+    "version-missing-and-a-nesting-fault", IANA, [], ["VERSION may be missing", "| [A fault in the nesting]"]
         => Stream((STRUCTURE, 8, "END:VTODO")),
-        "END:VTODO meets an open VEVENT on line 8. The missing VERSION would be found on line 9, although it would name line 1.", "";
-    "version-range", IANA, [21], ["VERSION must occur once", "| VERSION | Read. Must be `2.0`"]
+        "END:VTODO meets an open VEVENT on line 8, and that ends the reading. The missing VERSION is no fault before or after it.", "";
+    "version-range", IANA, [21], ["VERSION may be missing", "| VERSION | Read. Must be `2.0`"]
         => Stream((OTHER_VERSION, 2, "VERSION:2.0;2.1")),
         "The value is not the three characters 2.0.", "The event, since the range has 2.0 in it.";
-    "version-with-a-blank", IANA, [7], ["VERSION must occur once", "Nothing is trimmed anywhere"]
+    "version-with-a-blank", IANA, [7], ["VERSION may be missing", "Nothing is trimmed anywhere"]
         => Stream((OTHER_VERSION, 2, "VERSION: 2.0")),
         "The value begins with a blank.", "Trimmed, it is 2.0, and the event is given.";
     "version-twice", IANA, [15], ["A second VERSION, CALSCALE or METHOD", "| `IcalRepeated` |", "it occurs a second time"]
@@ -1722,7 +1730,7 @@ const LIMITS: &[Case] = cases! {
     "calendar-properties-over-the-limit", IANA, [], ["| Properties directly in one component | 4,096 |", "| A fault of one line directly in an object |"],
         Described(&[Once("BEGIN:VCALENDAR\r\n"), Times(4_096, "X-A:1\r\n"), Once("VERSION:2.0\r\n"), Once(EVENT), Once(END_EVENT), Once(END)], 28_831)
         => Stream((InputLimit, 4_098, "VERSION:2.0")),
-        "VERSION is property 4,097 of the object, on line 4,098. A fault of a line there fails the stream, and it comes before the missing VERSION, which is found at the END line.", "";
+        "VERSION is property 4,097 of the object, on line 4,098. A fault of a line there fails the stream.", "";
 
     // Overrides.
     "overrides-at-the-limit", IANA, [], ["| Overrides of one series | 65,536 |"],

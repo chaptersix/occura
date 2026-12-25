@@ -363,9 +363,12 @@ value-twice.ics 223 358f0307dc3e4343
 value-type-of-calscale.ics 225 2ef79c52565f2cf1
 value-types-written-out.ics 642 905c9d201151d363
 vcalendar-1.ics 191 fd41fd01a1d0df28
+version-and-prodid-missing.ics 146 666682fcda481924
 version-missing.ics 178 2b6322c66b53492e
 version-missing-and-a-line-after.ics 188 4ca044df0bed7373
 version-missing-and-a-nesting-fault.ics 177 41dd91ad0628bf0c
+version-missing-and-another-scale.ics 196 1dcda14cd86a28ae
+version-missing-before-another-version.ics 369 082894a85b468359
 version-missing-in-the-second-object.ics 369 4b72b143ae33ac80
 version-range.ics 195 d9ae5e7ad228e307
 version-twice.ics 204 80461c4d30d14667

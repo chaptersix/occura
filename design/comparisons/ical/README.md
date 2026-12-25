@@ -177,7 +177,11 @@ are not read. A result file is named
 recorded for them. The [vendored files](#vendored-files) have their own result
 files.
 The files of `written/zones/` are for the use of a VTIMEZONE and are not
-recorded here: a later package takes them.
+recorded here: a later package takes them. Three files on a missing VERSION
+(#220), `version-and-prodid-missing.ics`,
+`version-missing-and-another-scale.ics` and
+`version-missing-before-another-version.ics`, are newer than the results and not
+recorded.
 
 | Set | Inputs |
 |---|---|
