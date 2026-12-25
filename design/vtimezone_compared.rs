@@ -387,7 +387,8 @@ fn both(case: &Case, model: &Answer) -> Both {
         }
     }
     // Every name in the file, in every row, whether the row asks for it or not. The zone
-    // that a row took has been compared above, by its version.
+    // that a row took has been compared above, by its version. `every_zone_that_a_row_takes`
+    // asks for its offsets.
     let definitions = Definitions::read(&octets).expect("the same rows");
     let definitions = definitions.expect("no fault of the stream");
     for row in 0..definitions.rows().len() {
@@ -406,6 +407,33 @@ fn both(case: &Case, model: &Answer) -> Both {
         }
     }
     out
+}
+
+/// The zones that the rows of the cases take from the file, with the offsets around each
+/// change. `both` compares them by the version alone.
+#[test]
+#[ignore = "the zones are computed again, run by mise run fresh-properties"]
+fn every_zone_that_a_row_takes() {
+    let cases = cases();
+    let answered: Vec<_> = cases.iter().zip(answers()).collect();
+    let taken = on_every_core(&answered, |((_, case), answer)| {
+        let Ok(rows) = answer else {
+            return 0;
+        };
+        let octets = octets(case);
+        let definitions = Definitions::read(&octets).expect("the same rows");
+        let definitions = definitions.expect("no fault of the stream");
+        let zones = rows.iter().enumerate();
+        let zones = zones.filter_map(|(row, answer)| Some((row, answer.zone.as_ref()?)));
+        let compared = zones.map(|(row, zone)| {
+            let same = definitions.zone(row, &zone.name);
+            let same = same.unwrap_or_else(|text| panic!("{}: {text}", case.case.name));
+            assert!(matches!(same, Same::Zone(_)), "{}", case.case.name);
+        });
+        compared.count()
+    });
+    // The 130 of the test below, and three of the five rows that wait: the others have a fault.
+    assert_eq!(taken.iter().sum::<usize>(), 133);
 }
 
 /// Every case through both sides, with each name of a definition or a date. A case that is

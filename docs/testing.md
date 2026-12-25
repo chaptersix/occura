@@ -1230,7 +1230,8 @@ of one name, by an author who wrote neither. Both give the same answer if
 [vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
 first is every hand-derived case, with every name in its file and not only the names that its rows
 use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
-part 2 of package Z4 are listed by file and line, and one added or missing fails the test.
+part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
+that a row takes is compared by its version there. An ignored test asks for its offsets.
 
 [vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files by
 default: one to four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside
