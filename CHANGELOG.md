@@ -187,7 +187,8 @@ which a query returns `BudgetExceeded`.
   to-dos and journal entries with their overrides, the lines of each, and the
   first fault that shows in those lines. It does not evaluate their dates and
   rules yet. `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
-  file defines for a name. `Zones` resolves a TZID to a zone, with an
+  file defines for a name, and refuses a definition whose periods have more than
+  16,000,000 days. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. See
   [the profile](docs/icalendar.md).
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
