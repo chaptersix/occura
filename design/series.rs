@@ -480,19 +480,19 @@ fn decision_10_and_rule_1_items_with_one_start_are_ordered_by_key() {
 
 #[test]
 fn rule_2_in_a_set_a_series_has_the_latest_end_for_each_start() {
-    let set = Set(vec![(Side::Include, two_at_one_start())]);
+    let set = Set::of(vec![(Side::Include, two_at_one_start())]);
     let day = window("0605T0000", "0606T0000");
     let page = set.overlapping(day, None, 9).unwrap();
     assert_eq!(page.items, [(at("0605T1600"), at("0605T1800"))]);
     // With another member that ends later, and one that excludes the start.
     let longer = || ny("DTSTART@20240605T120000 DURATION:PT3H", &[]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, longer()),
         (Side::Include, two_at_one_start()),
     ]);
     let page = set.overlapping(day, None, 9).unwrap();
     assert_eq!(page.items, [(at("0605T1600"), at("0605T1900"))]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, longer()),
         (Side::Exclude, two_at_one_start()),
     ]);
@@ -1275,7 +1275,7 @@ fn a_series_of_nothing_can_be_built() {
     assert_eq!(starts(&series, "0601T0000", "0701T0000").unwrap(), none);
     assert_eq!(overlap(&series, "0601T0000", "0701T0000").unwrap(), none);
     assert_eq!(listed(&series).unwrap(), none);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, empty()),
         (Side::Include, ny(JUNE, &[])),
     ]);
@@ -1411,7 +1411,7 @@ fn between_and_resume_keep_an_instant_as_cursor() {
 #[test]
 fn series_example_unmatched_and_set() {
     assert_eq!(listed(&march()).unwrap(), ["0320T1600"]);
-    let set = Set(vec![(Side::Include, march())]);
+    let set = Set::of(vec![(Side::Include, march())]);
     let page = set.overlapping(window("0312T1715", "0312T1720"), None, 9);
     let want = [("0312T1600", "0312T1800"), ("0312T1700", "0312T1730")];
     assert_eq!(page.unwrap().items, want.map(|(s, e)| (at(s), at(e))));
@@ -1473,7 +1473,7 @@ fn a_plan_in_a_set_refuses_a_cursor_whose_values_differ() {
         "DTSTART@20240308T120000 DTEND@20240308T130000 RRULE:FREQ=DAILY;COUNT=6",
         &[],
     );
-    let set = Set(vec![(Side::Include, plan)]);
+    let set = Set::of(vec![(Side::Include, plan)]);
     let after = Some((at("0312T1700"), at("0312T1600")));
     let page = set.overlapping(window("0312T0000", "0313T0000"), after, 9);
     assert_eq!(page, Err(vec![Fault::Cursor]));
@@ -1610,7 +1610,7 @@ fn an_interval_ends_before_the_key_of_the_next_range() {
 #[test]
 fn a_series_in_a_set_is_searched_past_the_point_where_the_set_stops() {
     let one = utc("DTSTART:20240309T200000Z", &[]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, strict_range("FREQ=DAILY")),
         (Side::Include, one),
     ]);
@@ -1670,7 +1670,7 @@ fn a_set_fails_through_the_first_occurrence_of_each_member() {
     // The example of the overlap contract, with series as members.
     let daily = "DTSTART@20240308T023000 RRULE:FREQ=DAILY";
     let one = |text: &str| build(text, &[], "America/New_York", STRICT).unwrap();
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, one(daily)),
         (Side::Exclude, one("DTSTART@20240309T023000")),
     ]);
@@ -1714,9 +1714,256 @@ fn after_a_cursor_of_one_instant_a_range_is_searched_from_the_next_second() {
     // The same as a member of a set. For a pair the bound is the start itself.
     let pair = (at("0310T0900"), at("0310T0900"));
     assert_eq!(series.overlapping(days, Some(pair), 9).err(), missing.err());
-    let set = Set(vec![(Side::Include, series)]);
+    let set = Set::of(vec![(Side::Include, series)]);
     let page = set.overlapping(days, Some(pair), 9).unwrap();
     assert_eq!(page.items, [(at("0311T0700"), at("0311T0700"))]);
+}
+
+// ---------------------------------------------------------------- a member that fails
+
+/// Daily at 02:30 in New York from March 8 with both errors. The label of March 10 is
+/// missing, from 06:30Z to 07:30Z.
+fn half_past_two(with: &[&str]) -> Series {
+    let rule = "DTSTART@20240308T023000 RRULE:FREQ=DAILY";
+    build(rule, with, "America/New_York", STRICT).unwrap()
+}
+
+/// Weekly at 01:30 on Sundays from October 13, 2024. The label of November 3 is repeated,
+/// at 05:30Z and 06:30Z.
+fn half_past_one() -> Series {
+    let rule = "DTSTART@20241013T013000 RRULE:FREQ=WEEKLY";
+    build(rule, &[], "America/New_York", STRICT).unwrap()
+}
+
+const BUDGET: PlanFault = PlanFault::BudgetExceeded;
+
+/// A type of the caller, with starts and the instants at which it fails.
+fn given(starts: &[i64], fails: &[(i64, PlanFault)]) -> Source {
+    Source::Own(Box::new(Given {
+        starts: starts.iter().copied().collect(),
+        fails: fails.iter().copied().collect(),
+    }))
+}
+
+const MARCH_10: (&str, &str) = ("0310T0000", "0310T0800");
+
+/// "Among included members an error wins. Among excluded members an answer wins."
+#[test]
+fn a_series_that_fails_in_a_set() {
+    let g = || (half_past_two(&[]), "0310T0700");
+    // "Rule 3 holds for the items of its overrides as well": the instance of March 8 is
+    // moved to 07:00Z, and the series fails there all the same.
+    let moved = "RECURRENCE-ID@20240308T023000 DTSTART@20240310T030000";
+    let o = || (half_past_two(&[moved]), "0310T0700");
+    let s = || utc("DTSTART:20240310T070000Z", &[]);
+    let missing = Err(vec![Fault::MissingTime]);
+    for fails in [&g as &dyn Fn() -> (Series, &'static str), &o] {
+        let (fails, at_seven) = (|| fails().0, fails().1);
+        assert_eq!(fails().matches(at(at_seven)), Err(vec![Fault::MissingTime]));
+        let (yes, no) = (Side::Include, Side::Exclude);
+        for (members, want) in [
+            (vec![(yes, fails()), (yes, s())], &missing),
+            (vec![(yes, s()), (yes, fails())], &missing),
+            (vec![(yes, s()), (no, fails())], &missing),
+            (vec![(yes, s()), (no, fails()), (no, s())], &Ok(vec![])),
+            (vec![(yes, s()), (no, s()), (no, fails())], &Ok(vec![])),
+            (vec![(yes, fails()), (yes, s()), (no, s())], &missing),
+        ] {
+            let page = Set::of(members).overlapping(window(MARCH_10.0, MARCH_10.1), None, 9);
+            assert_eq!(&page.map(|page| page.items), want);
+        }
+    }
+}
+
+/// "The earliest failing step gives the fault", and in one step `MissingTime` comes
+/// before `RepeatedTime`.
+#[test]
+fn a_set_of_series_reports_one_fault() {
+    let (yes, no) = (Side::Include, Side::Exclude);
+    let ask = |members, from, to| {
+        let page = Set::of(members).overlapping(window(from, to), None, 9);
+        page.map(|page| page.items.len())
+    };
+    let [missing, repeated] = [Fault::MissingTime, Fault::RepeatedTime].map(|f| Err(vec![f]));
+    // Weekly on Sundays from February 2, 2025. The label of March 9 is missing.
+    let rule = "DTSTART@20250202T023000 RRULE:FREQ=WEEKLY";
+    let later = || build(rule, &[], "America/New_York", STRICT).unwrap();
+    // 06:00Z is inside the repeated label. The start is tested before February.
+    let start = || utc("DTSTART:20241103T060000Z", &[]);
+    let (from, to) = ("1101T0000", "20250501T0000");
+    let mut members = [(yes, start()), (yes, later()), (no, half_past_one())];
+    assert_eq!(ask(members.into(), from, to), repeated);
+    members = [(no, half_past_one()), (yes, later()), (yes, start())];
+    assert_eq!(ask(members.into(), from, to), repeated);
+    // From March 1 the first search of one meets the missing label. The other one begins
+    // in March too, and its first label is the repeated one of November 2.
+    let yearly = "DTSTART@20250202T013000 RRULE:FREQ=YEARLY;BYMONTH=2,11;BYMONTHDAY=2";
+    let yearly = || build(yearly, &[], "America/New_York", STRICT).unwrap();
+    let (from, to) = ("20250309T0000", "20251201T0000");
+    assert_eq!(ask(vec![(yes, yearly())], from, to), repeated);
+    // The later one has its next start on March 16, so it is asked from March 9 on.
+    assert_eq!(
+        ask(vec![(yes, yearly()), (yes, later())], from, to),
+        missing
+    );
+    assert_eq!(
+        ask(vec![(yes, later()), (yes, yearly())], from, to),
+        missing
+    );
+}
+
+/// "`matches` at t: A test of the included members", "`next` after t: A search from the
+/// instant after t, then a test of the excluded members", and `between` with a lookahead.
+#[test]
+fn queries_for_starts_on_a_set_of_series() {
+    let start = |text: &str| utc(&format!("DTSTART:{text}"), &[]);
+    let missing = vec![Fault::MissingTime];
+    // March 9 07:30Z is excluded. March 10 07:00Z is a start of the other member only.
+    let set = Set::of(vec![
+        (Side::Include, start("20240309T080000Z")),
+        (Side::Include, start("20240310T070000Z")),
+        (Side::Exclude, half_past_two(&[])),
+    ]);
+    assert_eq!(set.matches(at("0309T0800")), Ok(true));
+    assert_eq!(set.matches(at("0310T0700")), Err(missing.clone()));
+    // "If none of them has a start at t the answer is false, and no excluded member is
+    // asked."
+    assert_eq!(set.matches(at("0310T0701")), Ok(false));
+    assert_eq!(set.next(at("0308T0000")), Ok(Some(at("0309T0800"))));
+    assert_eq!(set.next(at("0309T0800")), Err(missing.clone()));
+    assert_eq!(set.next(at("0310T0700")), Ok(None));
+    let days = window("0309T0000", "0310T0700");
+    let page = set.between(days, None, 1).unwrap();
+    assert_eq!((page.items, page.more), (vec![at("0309T0800")], None));
+    // The lookahead is one second further.
+    assert_eq!(
+        set.between(window("0309T0000", "0310T070001"), None, 1)
+            .err(),
+        Some(missing)
+    );
+}
+
+/// "A set in a set is one member", "has one budget" aside, and "reports one fault, which
+/// the outer set ranks". A type of the caller can give any fault.
+#[test]
+fn a_series_beside_a_set_and_a_type_of_the_caller() {
+    let seven = at("0310T0700");
+    let start = || utc("DTSTART:20240310T070000Z", &[]);
+    let inner = || {
+        let members = vec![
+            (Side::Include, start()),
+            (Side::Include, half_past_two(&[])),
+        ];
+        Set::of(members).member()
+    };
+    // To exclude the set is not to exclude its members.
+    let set = Set::of::<Source>(vec![
+        (Side::Include, start().into()),
+        (Side::Exclude, inner()),
+    ]);
+    assert_eq!(set.matches(seven), Err(vec![Fault::MissingTime]));
+    let set = Set::of(vec![
+        (Side::Include, start()),
+        (Side::Exclude, half_past_two(&[])),
+        (Side::Exclude, start()),
+    ]);
+    assert_eq!(set.matches(seven), Ok(false));
+    // The budget comes before the missing time, in both orders and whatever the instant.
+    let budget = || given(&[], &[(at("0311T0000"), BUDGET), (seven, BUDGET)]);
+    let days = window("0310T0000", "0312T0000");
+    for swapped in [false, true] {
+        let mut members: Vec<(Side, Source)> = vec![
+            (Side::Include, half_past_two(&[]).into()),
+            (Side::Include, budget()),
+        ];
+        if swapped {
+            members.reverse();
+        }
+        let set = Set::of(members);
+        assert_eq!(set.matches(seven), Err(vec![Fault::Master(BUDGET)]));
+        let page = set.overlapping(days, None, 9);
+        assert_eq!(page.err(), Some(vec![Fault::Master(BUDGET)]));
+    }
+}
+
+/// "A search that would begin at the end of the window asks nobody and fails on nothing."
+/// "A series that is a member of a set [...] after a start in the last second before b it
+/// does not ask." The first projection of the missing 02:15 is the start of 01:15.
+#[test]
+fn a_series_in_a_set_is_not_asked_after_the_last_second() {
+    let rule = "DTSTART@20240308T001500 RRULE:FREQ=HOURLY";
+    let hourly = || build(rule, &[], "America/New_York", STRICT).unwrap();
+    let last = window("0310T0600", "0310T061501");
+    let missing = Some(vec![Fault::MissingTime]);
+    assert_eq!(hourly().overlapping(last, None, 9).err(), missing);
+    let set = Set::of(vec![(Side::Include, hourly())]);
+    let page = set.overlapping(last, None, 9).unwrap();
+    assert_eq!(page.items, [(at("0310T0615"), at("0310T0615"))]);
+    let more = window("0310T0600", "0310T061502");
+    assert_eq!(set.overlapping(more, None, 9).err(), missing);
+}
+
+/// "If the end of an occurrence cannot be reported, a set that is a member still finds its
+/// start", and so does a series: "the outer set can exclude the start or have it as its
+/// lookahead".
+#[test]
+fn a_series_with_an_end_that_cannot_be_reported() {
+    let long = || utc("DTSTART:99991231T220000Z DURATION:PT3H", &[]);
+    let start = |text: &str| utc(&format!("DTSTART:{text}"), &[]);
+    let day = window("99991231T0000", "99991231T2300");
+    let beyond = Some(vec![Fault::OutOfRange]);
+    let set = Set::of(vec![(Side::Include, long())]);
+    assert_eq!(set.overlapping(day, None, 9).err(), beyond);
+    let set = Set::of(vec![
+        (Side::Include, long()),
+        (Side::Exclude, start("99991231T220000Z")),
+    ]);
+    assert_eq!(set.overlapping(day, None, 9).unwrap().items, []);
+    let set = Set::of(vec![
+        (Side::Include, long()),
+        (Side::Include, start("99991231T010000Z")),
+    ]);
+    let page = set.overlapping(day, None, 1).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(set.overlapping(day, None, 2).err(), beyond);
+}
+
+/// "If more than one interval fails, the fault that is reported is unspecified", and in a
+/// set "that is the same in every order of the members". So a set reports one of the
+/// faults that are the first for some choice of the series.
+#[test]
+fn a_series_that_may_choose_its_fault_in_a_set() {
+    // Every day at 01:30 and 02:30 from March 1. From October 1 on each instance is moved
+    // 238 days back, that of November 3 to March 10. After March 10 06:30Z the master
+    // meets the missing 02:30, over at 07:30Z. The range is read from 06:31Z + 238 days -
+    // 1:00 = November 3 05:31Z on, and meets the repeated 01:30, over at 06:30Z.
+    let rule = "DTSTART@20240301T013000 RRULE:FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30";
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20241001T013000 DTSTART@20240206T013000";
+    let choice = || build(rule, &[range], "America/New_York", STRICT).unwrap();
+    let days = window("0310T0631", "0312T0000");
+    let [missing, repeated] = [Fault::MissingTime, Fault::RepeatedTime];
+    let both = vec![missing, repeated];
+    let alone = choice().overlapping(days, None, 9).err();
+    assert_eq!(alone.as_ref(), Some(&both));
+    let of = |fault| given(&[], &[(at("0311T0000"), fault)]);
+    for (other, want) in [
+        (PlanFault::BudgetExceeded, vec![Fault::Master(BUDGET)]),
+        (PlanFault::MissingTime, vec![missing]),
+        (PlanFault::RepeatedTime, both.clone()),
+        (PlanFault::OutOfRange, both.clone()),
+    ] {
+        let set = Set::of(vec![
+            (Side::Include, choice().into()),
+            (Side::Include, of(other)),
+        ]);
+        let other_way = Set::of(vec![
+            (Side::Include, of(other)),
+            (Side::Include, choice().into()),
+        ]);
+        for set in [set, other_way] {
+            assert_eq!(set.overlapping(days, None, 9).err(), Some(want.clone()));
+        }
+    }
 }
 
 // ---------------------------------------------------------------- properties
@@ -1945,7 +2192,7 @@ proptest! {
 fn a_series_without_overrides_is_its_plan() {
     let text = "DTSTART@20240308T023000 DURATION:P1D RRULE:FREQ=DAILY";
     let own = || build(text, &[], "America/New_York", STRICT).unwrap();
-    let (series, set) = (own(), Set(vec![(Side::Include, own())]));
+    let (series, set) = (own(), Set::of(vec![(Side::Include, own())]));
     let mut failed = 0;
     for hours in 0..120 {
         let from = at("0308T0000") + hours * 3_600;

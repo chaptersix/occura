@@ -16,10 +16,14 @@
 //! reads them.
 //!
 //! A failed query lists every fault that may be reported, because the profile
-//! leaves the choice open when several intervals fail.
+//! leaves the choice open when several intervals of one series fail (issue 152).
 //!
-//! Work is not counted: there is no budget, and no `BudgetExceeded`. The other
-//! limits are those of `duration_reference.rs`.
+//! A set is that of `duration_reference.rs`, and a series answers there for itself:
+//! one step after the other, as "When a member of a set fails" says, so the fault of a
+//! set never depends on the order of its members.
+//!
+//! Work is not counted: there is no budget, and "The budget of a step" is not modelled.
+//! The other limits are those of `duration_reference.rs`.
 //!
 //! A query that reads a label of the master for which the policy selects an instant
 //! outside the supported years is `OutOfRange` ("Civil range errors at a
@@ -35,10 +39,11 @@
 #[path = "duration_reference.rs"]
 mod duration_reference;
 
-use duration_reference::{Answer, Source};
+use duration_reference::{Answer, Faults};
+#[allow(unused_imports)]
 pub use duration_reference::{
-    Bounded, Fold, Gap, Length, Policy, Side, Window, Zone, DAY, FIRST, LAST, LONGEST, MOST_ITEMS,
-    PRE_TRANSITION,
+    Bounded, Fault as PlanFault, Fold, Gap, Given, Length, Policy, Side, Source, Window, Zone, DAY,
+    FIRST, LAST, LONGEST, MOST_ITEMS, PRE_TRANSITION,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -303,9 +308,6 @@ struct Compiled {
     plan: Source,
     /// The same starts without a length, for queries about starts alone.
     bare: Source,
-    /// A query that reads one of these is `OutOfRange`, so they count as no start,
-    /// like a rejected label.
-    beyond: Vec<Beyond>,
     counted: bool,
     length: Length,
     cancelled: bool,
@@ -314,15 +316,9 @@ struct Compiled {
 }
 
 impl Compiled {
-    /// Whether the start `m` is one of a label with an instant outside the years.
-    fn hides(&self, m: i64) -> bool {
-        self.beyond.iter().any(|label| label.instants.contains(&m))
-    }
-
     /// The starts before `until`.
     fn instances(&self, until: i64) -> BTreeSet<i64> {
-        let starts = self.bare.occurrences(until).into_keys();
-        starts.filter(|m| !self.hides(*m)).collect()
+        self.bare.occurrences(until).into_keys().collect()
     }
 }
 
@@ -435,115 +431,6 @@ fn has_utc_dates_on_a_zoned_start(fragment: &str) -> bool {
     start && utc
 }
 
-/// A label of the master for which the policy selects an instant outside the
-/// supported years, at a change of the offset near their ends. "The engine checks
-/// every instant selected by the policy against years 1 through 9999."
-#[derive(Clone, Debug)]
-struct Beyond {
-    /// Its two projections.
-    early: i64,
-    late: i64,
-    /// What the policy selects, through a UTC UNTIL.
-    instants: Vec<i64>,
-}
-
-/// Where a rule ends.
-enum Bound {
-    Count(usize),
-    /// A UTC UNTIL is compared with instants.
-    Instant(i64),
-    /// A local or DATE UNTIL is compared with labels.
-    Label(i64),
-    None,
-}
-
-/// DTSTART and the rule without its bound, and the bound.
-fn split_bound(fragment: &str) -> Result<(String, Bound), Fault> {
-    let mut bound = Bound::None;
-    let mut kept = Vec::new();
-    for line in fragment.lines() {
-        if line.starts_with("DTSTART") {
-            kept.push(line.to_string());
-        }
-        let Some(rule) = line.strip_prefix("RRULE:") else {
-            continue;
-        };
-        let mut parts = Vec::new();
-        for part in rule.split(';') {
-            if let Some(count) = part.strip_prefix("COUNT=") {
-                bound = Bound::Count(count.parse().map_err(|_| Fault::Invalid)?);
-            } else if let Some(until) = part.strip_prefix("UNTIL=") {
-                let date = !until.contains(['T', 't']);
-                let until = Written {
-                    parameters: date.then(|| "VALUE=DATE".into()).into_iter().collect(),
-                    value: until.into(),
-                };
-                bound = match until.date()? {
-                    (Basis::Utc, instant) => Bound::Instant(instant),
-                    (_, label) => Bound::Label(label),
-                };
-            } else {
-                parts.push(part);
-            }
-        }
-        kept.push(format!("RRULE:{}", parts.join(";")));
-    }
-    Ok((kept.join("\n"), bound))
-}
-
-/// `fragment` has no length. Written dates are checked when it is compiled, so
-/// every label here is one of the rule.
-fn beyond(
-    fragment: &str,
-    basis: &Basis,
-    zone: &Zone,
-    policy: Policy,
-) -> Result<Vec<Beyond>, Fault> {
-    let mut out = Vec::new();
-    if *basis == Basis::Utc || !fragment.contains("RRULE:") {
-        return Ok(out);
-    }
-    for (at, before, after) in zone.changes() {
-        // The projections of a label at a change are this far apart, and the change
-        // is between them.
-        let apart = (before - after).abs();
-        if supported(at - apart) && supported(at + apart - 1) {
-            continue;
-        }
-        let (unbounded, bound) = split_bound(fragment)?;
-        // A clock without an offset shows the labels themselves.
-        let clock = Zone::table(&zone.name, 0, &[]);
-        let labels = duration_reference::read(&unbounded)?.compile(&clock, policy)?;
-        let twice = at + before.min(after)..at + before.max(after);
-        let mut used = 0;
-        for label in Source::from(labels).occurrences(twice.end).into_keys() {
-            let early = label - before.max(after);
-            let (reached, last) = match bound {
-                Bound::Count(count) => (used < count, i64::MAX),
-                // "Its first projection is not after UNTIL, and its span then ends
-                // at UNTIL."
-                Bound::Instant(until) => (early <= until, until),
-                Bound::Label(until) => (label <= until, i64::MAX),
-                Bound::None => (true, i64::MAX),
-            };
-            let resolved = zone.resolve(label, policy);
-            // "A skipped time consumes zero." A rejected one uses the count.
-            used += usize::from(resolved != Ok(vec![]));
-            let mut instants = resolved.unwrap_or_default();
-            let outside = instants.iter().any(|&t| !supported(t));
-            if reached && outside && twice.contains(&label) {
-                instants.retain(|&t| t <= last);
-                out.push(Beyond {
-                    early,
-                    late: (label - before.min(after)).min(last),
-                    instants,
-                });
-            }
-        }
-    }
-    Ok(out)
-}
-
 fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Basis), Fault> {
     if has_periods(&master.fragment) || has_utc_dates_on_a_zoned_start(&master.fragment) {
         return Err(Fault::NotModelled);
@@ -565,13 +452,11 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
         value: value.into(),
     };
     let basis = start.date()?.0;
-    let beyond = beyond(&timed, &basis, zone, policy)?;
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
     let compiled = Compiled {
         plan: plan.into(),
         known_empty: !ruled && bare.occurrences(LAST + 1).is_empty(),
         bare,
-        beyond,
         counted: timed.contains("COUNT="),
         length,
         cancelled: master.cancelled,
@@ -903,7 +788,7 @@ impl Series {
             };
             let enough = stretches.iter().map(enough).max().unwrap();
             for (m, end_of_m) in master.plan.occurrences(enough.min(LAST + 1)) {
-                if self.overrides.contains_key(&m) || master.hides(m) {
+                if self.overrides.contains_key(&m) {
                     continue;
                 }
                 let holds = |s: &&Stretch| s.after < m && m < s.before;
@@ -1028,18 +913,6 @@ impl Series {
         let (from, to) = (from.max(FIRST), to.min(LAST + 1));
         let master = self.master.as_ref().filter(|_| from < to)?;
         let from = if master.counted { FIRST } else { from };
-        let read = |label: &Beyond| label.early < to && label.late >= from;
-        // At the last change a rejected label comes earlier. If a zone changes in the
-        // first hours of year 1, one that comes later would still be reported here.
-        let beyond = master.beyond.iter().any(read).then_some(Fault::OutOfRange);
-        self.rejected(master, from, to).or(beyond)
-    }
-
-    /// The fault of a label that an Error policy rejects.
-    fn rejected(&self, master: &Compiled, from: i64, to: i64) -> Option<Fault> {
-        if !matches!(self.policy.gap, Gap::Reject) && !matches!(self.policy.fold, Fold::Reject) {
-            return None;
-        }
         let mut after = None;
         loop {
             match master
@@ -1263,27 +1136,41 @@ impl Series {
         if self.cancelled() || (!stands && empty) {
             return Ok(Next::KnownEmpty);
         }
-        let ask = Ask {
+        let first = self.first(&Ask {
             window: Window::whole(t + 1, LAST + 1),
             after: After::Nothing,
             lengths: false,
+        })?;
+        Ok(first.map_or(Next::Exhausted, |(start, _)| Next::At(start)))
+    }
+
+    /// The first start of an item that `ask` wants, with the latest end of the items
+    /// that have it. T is that start, or the end of the window.
+    fn first(&self, ask: &Ask) -> Asked<Option<(i64, i64)>> {
+        let end = ask.window.to.ceil();
+        let from = match ask.after {
+            After::Nothing => FIRST,
+            After::Pair(c, _) | After::Start(c) => c,
         };
+        let from = from.max(ask.window.from.ceil());
         // Reads further until the answer is known, and the first item from it on
         // of every source that has one.
         let mut span = 64 * DAY;
         loop {
-            let until = (t + 1).saturating_add(span).min(LAST + 1);
+            let until = from.saturating_add(span).min(end);
             let found = self.found(until);
-            let first = found.iter().find(|(item, _)| item.start > t);
-            let first = first.map(|(item, _)| item.start);
-            let from = first.unwrap_or(LAST + 1);
+            let wanted = || found.iter().filter(|(item, _)| ask.wants(item));
+            let start = wanted().map(|(item, _)| item.start).next();
+            let cutoff = start.unwrap_or(end);
             let settled = |s: &Stretch| {
-                let has = |(item, source): &(Item, Origin)| *source == s.from && item.start >= from;
-                s.before + s.shift + SLACK <= until || found.iter().any(has)
+                let mut later = wanted().filter(|(item, _)| item.start >= cutoff);
+                s.before + s.shift + SLACK <= until || later.any(|(_, source)| *source == s.from)
             };
-            if until > LAST || (first.is_some() && self.stretches().iter().all(settled)) {
-                self.fails(&ask, from, &found)?;
-                return Ok(first.map_or(Next::Exhausted, Next::At));
+            if until == end || (start.is_some() && self.stretches().iter().all(settled)) {
+                self.fails(ask, cutoff, &found)?;
+                let ends = wanted().filter(|(item, _)| Some(item.start) == start);
+                let latest = ends.map(|(item, _)| item.end).max();
+                return Ok(start.zip(latest));
             }
             span *= 4;
         }
@@ -1313,30 +1200,73 @@ impl Series {
 
 // ---------------------------------------------------------------- sets
 
-/// A `RecurrenceSet` of series. A plan is a series without overrides.
-#[derive(Debug)]
-pub struct Set(pub Vec<(Side, Series)>);
+/// The faults of a query, for a set to rank.
+fn ranked<T>(asked: Asked<T>) -> Result<T, Faults> {
+    use duration_reference::Fault as Of;
+    asked.map_err(|faults| {
+        let one = |fault| match fault {
+            Fault::MissingTime => Of::MissingTime,
+            Fault::RepeatedTime => Of::RepeatedTime,
+            Fault::OutOfRange => Of::OutOfRange,
+            Fault::Master(fault) => fault,
+            other => unreachable!("a member of a set is never asked for {other:?}"),
+        };
+        faults.into_iter().map(one).collect()
+    })
+}
 
-impl Set {
-    fn side(&self, side: Side) -> impl Iterator<Item = &Series> {
-        self.0.iter().filter(move |m| m.0 == side).map(|m| &m.1)
+fn unranked(answer: Answer) -> Asked<duration_reference::Page> {
+    match answer {
+        Answer::Page(page) => Ok(page),
+        Answer::Fails(fault) => Err(vec![fault.into()]),
+        Answer::FailsWithOneOf(faults) => {
+            let faults: BTreeSet<Fault> = faults.into_iter().map(Fault::from).collect();
+            Err(faults.into_iter().collect())
+        }
+    }
+}
+
+/// "A series is one member too": one occurrence for each start, with the latest end.
+impl duration_reference::Member for Series {
+    fn matches(&self, t: i64) -> Result<bool, Faults> {
+        ranked(Series::matches(self, t))
     }
 
-    /// Each start before `until` with the latest end of the members that have it.
-    pub fn occurrences(&self, until: i64) -> BTreeMap<i64, i64> {
-        let mut merged = BTreeMap::new();
-        for member in self.side(Side::Include) {
-            for (start, end) in member.occurrences(until) {
-                let latest = merged.entry(start).or_insert(end);
-                *latest = end.max(*latest);
-            }
-        }
-        for member in self.side(Side::Exclude) {
-            for start in member.occurrences(until).keys() {
-                merged.remove(start);
-            }
-        }
-        merged
+    fn first(&self, ask: duration_reference::Ask) -> Result<Option<(i64, i64)>, Faults> {
+        ranked(Series::first(
+            self,
+            &Ask {
+                window: ask.window,
+                after: ask.after.map_or(After::Nothing, After::Start),
+                lengths: ask.lengths,
+            },
+        ))
+    }
+
+    fn occurrences(&self, until: i64) -> BTreeMap<i64, i64> {
+        Series::occurrences(self, until)
+    }
+}
+
+impl From<Series> for Source {
+    fn from(series: Series) -> Source {
+        Source::Own(Box::new(series))
+    }
+}
+
+/// A `RecurrenceSet` of series and other members. A plan is a series without overrides.
+#[derive(Debug)]
+pub struct Set(Source);
+
+impl Set {
+    pub fn of<Member: Into<Source>>(members: Vec<(Side, Member)>) -> Set {
+        let members = members.into_iter().map(|(side, m)| (side, m.into()));
+        Set(Source::Set(members.collect()))
+    }
+
+    /// The set as a member of another one.
+    pub fn member(self) -> Source {
+        self.0
     }
 
     /// The overlap query on the set. An item is a start and an end, and its key
@@ -1347,49 +1277,37 @@ impl Set {
         after: Option<(i64, i64)>,
         items: usize,
     ) -> Asked<Page<(i64, i64), (i64, i64)>> {
-        let fits = after.is_none_or(|(c, k)| c == k && Bounded::at(c, 0) < window.to);
-        check(window, fits, items)?;
-        let ask = Ask {
-            window,
-            after: after.map_or(After::Nothing, |(c, _)| After::Start(c)),
-            lengths: true,
-        };
-        let meets = |&(start, end): &(i64, i64)| {
-            let key = start;
-            ask.wants(&Item { key, start, end })
-        };
-        let until = window.to.ceil();
-        let hits = self.occurrences(until).into_iter();
-        let mut hits: Vec<(i64, i64)> = hits.filter(meets).collect();
-        let cutoff = cutoff(&hits, items, window);
-        let mut faults = BTreeSet::new();
-        let mut tested = BTreeSet::new();
-        for member in self.side(Side::Include) {
-            let found = member.found(until);
-            faults.extend(member.fails(&ask, cutoff, &found).err().unwrap_or_default());
-            let own = found.iter().filter(|(item, _)| ask.wants(item));
-            tested.extend(own.map(|(item, _)| item.start).filter(|&s| s <= cutoff));
+        if after.is_some_and(|(c, k)| c != k) {
+            return Err(vec![Fault::Cursor]);
         }
-        // "An excluded member fails when `matches` fails at a start that the
-        // merge tests."
-        for member in self.side(Side::Exclude) {
-            let asked = tested
-                .iter()
-                .filter_map(|&start| member.matches(start).err());
-            faults.extend(asked.flatten());
-        }
-        if !faults.is_empty() {
-            return Err(faults.into_iter().collect());
-        }
-        let further = hits.len() > items;
-        hits.truncate(items);
-        if hits.iter().any(|&(_, end)| end > LAST) {
-            return Err(vec![Fault::OutOfRange]);
-        }
-        let last = hits.last().filter(|_| further);
+        let page = unranked(self.0.query(window, after.map(|(c, _)| c), items))?;
         Ok(Page {
-            more: last.map(|&(start, _)| (start, start)),
-            items: hits,
+            items: page.items,
+            more: page.more.map(|start| (start, start)),
         })
+    }
+
+    pub fn between(
+        &self,
+        window: Window,
+        after: Option<i64>,
+        items: usize,
+    ) -> Asked<Page<i64, i64>> {
+        let page = unranked(self.0.between(window, after, items))?;
+        Ok(Page {
+            items: page.items.into_iter().map(|(start, _)| start).collect(),
+            more: page.more,
+        })
+    }
+
+    pub fn matches(&self, t: i64) -> Asked<bool> {
+        let asked = self.0.matches(t).map_err(Answer::from);
+        asked.map_err(|faults| unranked(faults).unwrap_err())
+    }
+
+    /// The first start after `t`. None stands for `Exhausted` and `KnownEmpty`.
+    pub fn next(&self, t: i64) -> Asked<Option<i64>> {
+        let asked = self.0.next(t);
+        asked.map_err(|faults| unranked(faults).unwrap_err())
     }
 }

@@ -185,6 +185,20 @@ answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
+#### Sets in the model
+
+A set is asked as [the contract](engine.md#when-a-member-of-a-set-fails) says: a search
+or a test asks each member of one kind, the first fault of a step in the fixed order is
+reported, and the first failing step ends the query. A member is a plan, another set, or
+anything that answers the two questions of a step: a series, or `Given`, which stands for a
+type of the caller with chosen starts and faults.
+[duration_sets.rs](../design/duration_sets.rs) has a test for each sentence, in every
+order of the members. It also covers
+[a civil range error](engine.md#civil-range-errors-at-a-transition), which makes a member
+fail with `OutOfRange`. The model counts no work, so [the budget of a
+step](engine.md#the-budget-of-a-step) is not modelled, and `BudgetExceeded` comes only
+from a `Given`.
+
 #### Periods and UTC values in the model
 
 The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
@@ -210,7 +224,7 @@ target `durations`:
 The order of two faults in one line, or of two starts that fail, follows the sentences
 that the profile has for it. Two of its answers cannot be compared before the evaluator
 reads periods: a repeated `VALUE=PERIOD` on an RDATE, and a `Z` in a period with a TZID.
-The model has no query for starts and so no `KnownEmpty`, and it counts no work.
+The model does not tell `KnownEmpty` from `Exhausted`, and it counts no work.
 
 #### The evaluator against the cases and the model
 
@@ -250,14 +264,20 @@ look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
 A query in one class, the set member order, is counted under its name and never as
-agreement. One member fails and another member of the same kind has the start.
-[The contract](engine.md#when-a-member-of-a-set-fails) now settles the outcome, but the
-evaluator's still depends on the order of the members and the model does not know the
-rule ([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
-the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
-answers `Answer::Open` for `matches` whenever a member fails. Where the outcome was
-settled before that rule, `outcomes` derives it from the model's answer for each member, and the
-comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
+agreement. The model follows [the contract](engine.md#when-a-member-of-a-set-fails), so it
+gives one answer. The evaluator's still depends on the order of the members
+([issue 156](https://github.com/chaptersix/occura/issues/156)). A query is in the class only if
+the evaluator differs from the model, and its answer is what the same members give in
+some order when each step stops at the first that settles it. `outcomes` and `pages`
+derive those answers from the model's answer for each plan, and the model's own answer has
+to be among them. More than one is possible only where at one instant a member fails and
+another of the same kind has the start or fails too:
+`members_that_fail_and_have_the_start`, `matches_on_a_set_with_a_member_that_fails`.
+
+| Generated sets in the class | `matches` | Pages |
+|---|---|---|
+| Before, where the model or the text left the outcome open | 89 of 21,092 | 4 of 20,373 |
+| Now, where the evaluator differs from the model | 28 | 0 |
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
 No generated input has one.
@@ -348,7 +368,10 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 `mise run fresh-properties` also runs the properties of `series` [from a new
 seed](#fresh-seeds).
 
-A failed query returns every fault that it may report. Accept any of them.
+A failed query on a series returns every fault that it may report, since the profile leaves
+the choice between its intervals open. Accept any of them. A set is
+[that of the model of event ends](#sets-in-the-model), with the series as members, so it
+returns several only if a series in it may choose.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
 a set that are cron or Temporal plans, the empty schedule as a master, and a master with
@@ -855,6 +878,12 @@ exclusions and bounds, and compare pages with `resume`, `next` chains,
 `matches`, `matches_local` and `KnownEmpty`. They use eight zones in
 windows around real offset changes, 1970 and the end of 2100, with the
 default and with random explicit policies.
+
+Under an error policy `Queries` in the model answers `matches`, `next`, `between` and the
+overlap query with the fault that [the profile](temporal.md#queries-and-work) gives, for
+lengths in seconds. Its tests in temporal.rs follow the sentences of that section, with
+the calendars and the exclusions in both orders. They ask the model alone: the comparison
+with Occura has no error policies.
 
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.
