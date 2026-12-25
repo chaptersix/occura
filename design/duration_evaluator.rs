@@ -8,6 +8,10 @@
 #[allow(dead_code)]
 #[path = "kit.rs"]
 mod kit;
+#[path = "duration_periods_evaluator.rs"]
+mod periods_by_hand;
+#[path = "duration_periods_compared.rs"]
+mod periods_compared;
 
 use super::duration_cases::{self, Ask, Case, Expect, Input, Member};
 use super::duration_reference::{
@@ -77,6 +81,8 @@ fn fault(error: Error) -> Fault {
         Error::Invalid(_) => Fault::Invalid,
         Error::Unsupported(Reason::MixedTimeBases) => Fault::MixedTimeBases,
         Error::Unsupported(Reason::Parameter) => Fault::Parameter,
+        Error::Unsupported(Reason::ValueType) => Fault::ValueType,
+        Error::Unsupported(Reason::LeapSecond) => Fault::LeapSecond,
         Error::Unsynchronized => Fault::Unsynchronized,
         Error::MissingTime => Fault::MissingTime,
         Error::RepeatedTime => Fault::RepeatedTime,
@@ -408,6 +414,7 @@ fn hand_derived_cases_in_the_evaluator() {
         ("ends", duration_cases::ENDS),
         ("queries", duration_cases::QUERIES),
         ("outside", duration_cases::OUTSIDE),
+        ("periods", duration_cases::PERIODS),
     ];
     let mut counts: BTreeMap<(&str, Scope), usize> = BTreeMap::new();
     let mut wrong = Vec::new();
@@ -425,6 +432,7 @@ fn hand_derived_cases_in_the_evaluator() {
         ("ends", Scope::Whole, 86),
         ("ends", Scope::BeforeIntervals, 1),
         ("outside", Scope::Whole, 10),
+        ("periods", Scope::Whole, 75),
         ("profile", Scope::Whole, 58),
         ("queries", Scope::Whole, 100),
     ];

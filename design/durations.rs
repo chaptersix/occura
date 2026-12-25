@@ -182,6 +182,11 @@ fn queries_by_hand() {
 }
 
 #[test]
+fn periods_and_utc_values_by_hand() {
+    check(duration_cases::PERIODS);
+}
+
+#[test]
 fn outside_cases_by_hand() {
     check(duration_cases::OUTSIDE);
 }
@@ -347,6 +352,7 @@ fn case_names_are_unique() {
         duration_cases::PROFILE,
         duration_cases::ENDS,
         duration_cases::QUERIES,
+        duration_cases::PERIODS,
         duration_cases::OUTSIDE,
     ];
     let mut names: Vec<&str> = groups.concat().iter().map(|case| case.name).collect();
