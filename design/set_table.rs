@@ -204,7 +204,11 @@ fn cases_are_well_formed() {
 fn each_sentence_is_in_its_document_and_has_a_case() {
     let (engine, temporal) = (flat(ENGINE), flat(TEMPORAL_PLANS));
     for rule in RULES {
-        let text = if rule == SPEC { &temporal } else { &engine };
+        let text = if [SPEC, SPEC_LABEL].contains(&rule) {
+            &temporal
+        } else {
+            &engine
+        };
         assert_eq!(text.matches(rule).count(), 1, "{rule}");
         assert!(cases().any(|case| case.rule == rule), "no case for {rule}");
     }

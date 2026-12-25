@@ -308,9 +308,10 @@ unit, so a page of n instants needs a budget of at least n.
 
 Cron plans keep the second promise and define [their own unit](cron.md). A
 `RecurrenceSet` and a Temporal plan keep the second promise. Their unit is one
-member query, and each member query has [the budget of its
-step](#the-budget-of-a-step) for itself, so the first promise holds for each
-member query and not for their sum. See [the bound](architecture.md) for the total.
+member query. In a set each member query has [the budget of its
+step](#the-budget-of-a-step) for itself, and [a Temporal plan](temporal.md#queries-and-work)
+divides its budget in its own way. So the first promise holds for each member query
+and not for their sum. See [the bound](architecture.md) for the total.
 
 ### When a DST error affects a query
 
@@ -383,7 +384,9 @@ member returns one other fault from a query, `Unsupported` from a
 [Vixie plan](cron.md#dialectvixie) at a change of three hours backward. A type
 of the caller that implements `Occurrences` can return any error, which is ranked by
 its value like that of any member. It must give the same answer whenever it is asked
-the same question.
+the same question, and it must keep [the second promise](#what-work-promises): an
+outcome other than `BudgetExceeded` under one budget is its outcome under every larger
+one. Otherwise the set cannot keep these rules.
 
 | Query on a set | Steps |
 |---|---|
@@ -407,13 +410,17 @@ reports one fault, which the outer set ranks. To exclude a set is therefore not 
 as to exclude its members: where one of two members fails and the other has the
 start, the set that includes both fails.
 
+If the end of an occurrence cannot be reported, a set that is a member still finds its
+start. Only the set that reports the item fails with `OutOfRange`. So the outer set can
+exclude the start or have it as its lookahead, and does not fail for that end.
+
 **A series** is one member too. [Its own rules](#errors-on-a-series) say when it
 fails, and rule 3 holds for the items of its overrides as well. Where they leave open
 which of several faults it reports, that is the same in every order of the members of
 the set.
 
-**A Temporal plan** combines members of its own. The first two rules and the budget of
-a step hold [for them too](temporal.md#queries-and-work).
+**A Temporal plan** combines members of its own. The first two rules hold
+[for them too](temporal.md#queries-and-work), and their order does not matter either.
 
 #### The budget of a step
 
@@ -538,9 +545,11 @@ An item whose end is outside the supported years fails the page with
 does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
 item, the lookahead excepted, whose end is outside the supported years. The page
 fails with the DST error if the rule below gives one before that
-start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
-earliest first projection is reported. So the first fault in the search is the
-same for every page that reaches it.
+start, and with `OutOfRange` otherwise. If a query on a plan meets
+several rejected labels, the one with the earliest first projection is reported. So
+the first fault in the search is the same for every page of a plan that reaches it.
+For a set [the earliest failing step and the kind of the
+fault](#when-a-member-of-a-set-fails) decide between its members.
 
 A second, smaller query gives the end of one occurrence from its start. An
 instant that is not a start has no end. Under an error policy it fails exactly
@@ -828,8 +837,9 @@ the master can fail a query. (Choice, from
 Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
 that is returned, or the end of the domain. For a series that is a member of a set, T
-is the point where the set stops. For `matches` at t the window is t to t + 1 second,
-or to the end of the domain at the last supported second. If t is the start of an item, T is
+is the point where the set stops: its lookahead, the first item whose end cannot be
+reported, a start in the last second before b, or else b. For `matches` at
+t the window is t to t + 1 second, or to the end of the domain at the last supported second. If t is the start of an item, T is
 t: a rejected label of that item's source whose first projection is t does not fail
 `matches` at t. A rejected label counts as
 no start when T is determined. The query fails when `between` on the master, without
@@ -870,8 +880,10 @@ interval fails on nothing. An interval that is cut at s is not empty, also when 
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
 at DTSTART. If more than one interval fails, the fault
-that is reported is unspecified, and a comparison accepts any of them. A DST error
-comes before the `OutOfRange` of an end.
+that is reported is unspecified, and a comparison accepts any of them. Whether it gets
+[the order of a set](#when-a-member-of-a-set-fails) is left to
+[the package that adds the series](https://github.com/chaptersix/occura/issues/152). A
+DST error comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,
 with the range March 9 → 14:00–14:30. The shift is 11 hours 30 minutes. The window

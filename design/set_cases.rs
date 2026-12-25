@@ -244,11 +244,14 @@ pub const SAME_BUDGET: &str =
     "Each of the n members then has all that is left after the charge, whatever the others spend.";
 pub const FULL_CHARGE: &str =
     "The charge is the same if an excluded member settles the step before the others are asked.";
-pub const SPEC: &str = "An error wins among the first and an answer among the second";
+pub const INNER_END: &str = "If the end of an occurrence cannot be reported, a set that is a member still finds its start. Only the set that reports the item fails with `OutOfRange`.";
+pub const SPEC: &str = "An error wins among the first and an answer among the second.";
+pub const SPEC_LABEL: &str =
+    "a calendar fails only for a label that counts by the starts of the whole spec";
 
-/// The sentences of `docs/engine.md` and, for the last, of `docs/temporal.md`. Line
+/// The sentences of `docs/engine.md` and, for the last two, of `docs/temporal.md`. Line
 /// breaks do not count.
-pub const RULES: [&str; 25] = [
+pub const RULES: [&str; 27] = [
     INCLUDED,
     EXCLUDED,
     NONE_HAS_IT,
@@ -273,7 +276,9 @@ pub const RULES: [&str; 25] = [
     TOO_FEW,
     SAME_BUDGET,
     FULL_CHARGE,
+    INNER_END,
     SPEC,
+    SPEC_LABEL,
 ];
 
 // ---------------------------------------------------------------- members
@@ -735,6 +740,15 @@ pub const NESTED: &[Case] = cases![
     "latest-end-of-an-inner-set", LATEST_END,
         [with(Set(&[with(utc("DTSTART:20240310T071500Z\nDURATION:PT1H")), with(utc("DTSTART:20240310T071500Z\nDURATION:PT3H"))])), with(utc("DTSTART:20240310T071500Z\nDURATION:PT2H"))], Overlapping("20240310T070000Z", "20240310T073000Z", 9, None)
         => Items(&[("20240310T071500Z", "20240310T101500Z")], None), "The inner set reports 10:15Z and the other member 09:15Z.";
+    "unreportable-end-of-an-inner-set", INNER_END,
+        [with(Set(&[with(utc("DTSTART:99991231T230000Z\nDURATION:PT2H")), with(utc("DTSTART:99991231T223000Z"))])), with(utc("DTSTART:99991231T230000Z\nDURATION:PT30M"))], Overlapping("99991231T220000Z", "99991231T234500Z", 9, None)
+        => Fails(OutOfRange), "Both have 23:00Z. The inner set would end it in the year 10000 and the other member at 23:30Z, and the latest end counts.";
+    "excluded-start-with-an-unreportable-end-of-an-inner-set", INNER_END,
+        [with(Set(&[with(utc("DTSTART:99991231T230000Z\nDURATION:PT2H")), with(utc("DTSTART:99991231T223000Z"))])), less(utc("DTSTART:99991231T230000Z"))], Overlapping("99991231T220000Z", "99991231T234500Z", 9, None)
+        => Items(&[("99991231T223000Z", "99991231T223000Z")], None), "The inner set answers 22:30Z and then 23:00Z. The outer set excludes the second, so nobody reports its end.";
+    "lookahead-with-an-unreportable-end-of-an-inner-set", INNER_END,
+        [with(Set(&[with(utc("DTSTART:99991231T230000Z\nDURATION:PT2H")), with(utc("DTSTART:99991231T223000Z"))])), less(utc("DTSTART:99991231T221500Z"))], Overlapping("99991231T220000Z", "99991231T234500Z", 1, None)
+        => Items(&[("99991231T223000Z", "99991231T223000Z")], Some("99991231T223000Z")), "23:00Z is the lookahead, which needs no reportable end.";
     "last-second-in-an-inner-set", WINDOW_ENDS,
         [with(Set(&[with(HOURLY), with(SIX_TEN)])), with(utc("DTSTART:20240310T061200Z"))], Between("20240310T060000Z", "20240310T061501Z", 9, None)
         => Starts(&["20240310T061000Z", "20240310T061200Z", "20240310T061500Z"], None), "Each search of the hourly plan ends at 06:15Z, and neither set searches after it.";
@@ -822,7 +836,10 @@ pub const BUDGET: &[Case] = cases![
 pub const TEMPORAL: &[Case] = cases![
     "spec-calendar-fails-beside-a-start", SPEC,
         [with(Spec(NY, Policy::Strict, &[(2, 30), (3, 0)], &[]))], Matches("20240310T070000Z")
-        => Fails(MissingTime), "03:00 EDT is 07:00Z, a start of one calendar. The missing 02:30 of the other spans it, and among the calendars an error wins.";
+        => Fails(MissingTime), "03:00 EDT is 07:00Z, a start of one calendar. The missing 02:30 of the other counts: its first projection, 06:30Z, is before that cutoff, and its last, 07:30Z, is after it. Among the calendars an error wins.";
+    "spec-label-at-the-start-of-another-calendar", SPEC_LABEL,
+        [with(Spec(NY, Policy::Strict, &[(1, 15), (2, 15)], &[]))], Matches("20240310T061500Z")
+        => Is(true), "01:15 EST is 06:15Z, a start of the spec and thus the cutoff. The missing 02:15 projects first to 06:15Z, which is not before it.";
     "spec-exclusion-beside-a-failure", SPEC,
         [with(Spec(NY, Policy::Strict, &[(3, 0)], &[(2, 30), (3, 0)]))], Matches("20240310T070000Z")
         => Is(false), "One exclusion calendar has 07:00Z, which settles it. The other fails there.";
