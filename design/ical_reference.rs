@@ -1312,12 +1312,14 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
     for (when, _) in &fragment.additions {
         starts.push(clock.resolve(when)?);
     }
-    clock.resolve(&fragment.start)?;
-    if let Some((_, Bound::Until(until))) = fragment.rule {
-        let first = clock.zone.one(fragment.start.label, clock.policy);
-        if matches!(fragment.start.basis, Basis::Zoned(_)) && until < first {
-            // `docs/engine.md`: "An UNTIL before the DTSTART instant is Invalid".
-            return Err(Invalid(None));
+    // "UNTIL is compared with the first instant that the policy selects for the start
+    // [...] Where the policy selects none, there is no comparison."
+    let selected = clock.resolve(&fragment.start)?;
+    if let (Basis::Zoned(_), Some((_, Bound::Until(until)))) =
+        (&fragment.start.basis, &fragment.rule)
+    {
+        if selected.iter().min().is_some_and(|first| until < first) {
+            return Err(Invalid(Some("UntilBeforeStart")));
         }
     }
     let length = match &fragment.end {

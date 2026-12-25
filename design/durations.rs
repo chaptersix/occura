@@ -5,6 +5,7 @@
 //! docs/testing.md.
 mod duration_cases;
 mod duration_evaluator;
+mod duration_periods;
 mod duration_reference;
 
 use duration_cases::{Ask, Case, Expect, Input, Member};
