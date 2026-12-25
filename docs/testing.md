@@ -1164,11 +1164,10 @@ No case has a query that fails, a row that is `KnownEmpty` or rows without a UID
 comparison fails if one is added. The reader is not compared yet.
 
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
-`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 314 of
+`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
 the 325 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
 the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
-or a DUE. They are listed there by file and line and wait for part 2 of package Z4. The last 6 rows
-are those of the six cases that wait for #194, as above. If a
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
 case differs, report it as above. Two properties are over generated definitions:
 
 * Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
