@@ -1,7 +1,12 @@
 # Reading calendar files
 
-**Specified, not implemented.** No released or development version of Occura
-reads a calendar file. This is the profile of the format `ical`: which text is
+**Specified, implemented in part.** The feature `ical` of the development version
+reads content lines, parameters and components, groups the components of a series
+and reports the faults that show in them. It does not build a series yet: steps 3
+and 4 of [the faults of a row](#faults-of-a-row) are missing, except for the size
+of the fragment. No released version reads a calendar file.
+
+This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
 written from RFC 5545 and its errata, RFC 4791, 5546, 6868, 7986, 9073, 9074,
 9253 and 10051, as read on 2026-12-24.
@@ -1015,5 +1020,5 @@ product.
 * Text that is not UTF-8. The caller converts it.
 * A caller that holds text and not octets, such as the host API. A file with a fold inside a UTF-8
   sequence cannot be given to it as text, and its document has to say so.
-* No model, test, fuzz target or proof exists for this page yet. `design/formats.toml` names the
-  package that brings each.
+* No fuzz target or proof exists for this page yet. `design/formats.toml` names the package that
+  brings each.
