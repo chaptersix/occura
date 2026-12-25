@@ -16,12 +16,14 @@ jobs:
           - target: parse
             max_len: 1024
           - target: model
-            max_len: 12
+            max_len: 16
           - target: cron
             max_len: 256
           - target: temporal
             max_len: 256
           - target: cursor
+            max_len: 256
+          - target: spans
             max_len: 256
           # Slow inputs, so do not begin with short ones.
           - target: batch

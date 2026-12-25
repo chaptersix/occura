@@ -562,6 +562,39 @@ The other rows are within 3%, except `resume_8`, `direct_one` and `abi_one`. For
 these the binary before had a single faster run, at 228, 63 and 64 ns. The
 middle of its 15 medians is 276, 75 and 75 ns, against 247, 76 and 77 ns after.
 
+## Overlap query
+
+[Timings](../design/results/spans-time.csv) and
+[allocations](../design/results/spans-mem.csv) of [the overlap
+query](engine.md#occurrences-that-overlap-a-window) and `end_of` on Linux
+x86-64, Intel Xeon at 2.10 GHz, four CPUs, rustc 1.100.1, optimized bench
+profile, from `mise run bench-time` and `mise run bench`. The VM is shared and
+was noisy: the timing file is the fastest of five runs, and in the others some
+`spans_` medians are up to three times as high. Record again on an idle host
+before using these as a baseline.
+
+| Query | Median | p99 | Allocations |
+|---|---:|---:|---:|
+| `end_of` of a UTC daily event of an hour | 73 ns | 117 ns | 0 |
+| `end_of` of a New York daily event of a day | 366 ns | 583 ns | 0 |
+| Hourly event of 3 h 30 min, an hour's window, 4 items | 190 ns | 425 ns | 2 |
+| The second page of two of the same | 130 ns | 286 ns | 2 |
+| New York overnight event of ten hours, daily, 1 item | 254 ns | 477 ns | 2 |
+| New York every minute, lasting a day, a page of 2 | 11.8 µs | 23.6 µs | 2 |
+| Daily event that lasts sixty years, a page of 2 | 154 ns | 348 ns | 2 |
+| `30 9 * * *` in New York, lasting a day, 2 items | 610 ns | 924 ns | 2 |
+| Temporal calendar at 09:00 in New York, lasting a day, 2 items | 617 ns | 936 ns | 2 |
+| Daily event of an hour minus a cron exclusion, as a set, 2 items | 521 ns | 934 ns | 7 |
+
+The benchmark asserts every answer, and that `end_of` allocates nothing. A
+page allocates its items and the starts that wait for their end. The seek is
+not proportional to the length: the event of sixty years finds its first item
+as quickly as a short one. A length with days on a frequent rule is different.
+The search begins V before the least start in progress, which in New York is an
+hour, so the row of every minute computes 60 ends that it rejects before its
+two items and the lookahead. That is the r of [the bound on
+work](engine.md#search-and-work).
+
 ## Batches
 
 [Timings](../design/results/batch-time.csv) and

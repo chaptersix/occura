@@ -515,7 +515,22 @@ installs the pinned nightly toolchain and cargo-fuzz. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
-the low acceptance rate of randomly generated RRULE strings. The cron
+the low acceptance rate of randomly generated RRULE strings. Bytes after the
+oracle's twelve give its plan a length of up to 40 days, and the pages of the
+[overlap query](engine.md#occurrences-that-overlap-a-window) then equal the
+oracle's list filtered by the rule of that section. The spans target is for the
+same query. It builds rules with a length, in UTC, floating, DATE or a made-up
+zone, under every gap and overlap policy, near a change and at both ends of the
+supported years, alone or in a set. Each page, fault and `end_of` equals that of
+[the model of lengths](#event-ends-and-overlap). Cron plans, Temporal plans and
+sets of them, also with a member that has no `spans`, are compared with a test
+of each start by `end_of`, from well before the bound that the search uses. It
+also checks the order of the argument faults, that pages join, that a budget
+either runs out or gives the full answer, and for a rule the bound on work
+against a query for starts. The model has no
+[`UntilBeforeStart`](rfc5545.md#the-faults-of-a-rule), so that fragment is not
+compared, and `fuzz/seeds/spans/until-before-start` holds one. A set is compared
+with the model only while the window ends within 300 of its starts. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,

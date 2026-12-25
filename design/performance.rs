@@ -4,7 +4,8 @@ mod native;
 use occura::recurrence::cron::{Cron, Dialect};
 use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::{
-    Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, PRE_TRANSITION,
+    Error, IanaZone, Instant, Length, Limits, Next, Occurrences, RecurrenceSet, Schedule, Spans,
+    PRE_TRANSITION,
 };
 use std::hint::black_box;
 #[cfg(not(feature = "allocation-counts"))]
@@ -106,6 +107,8 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_cron_next_every"
                 | "temporal_cron_next_mixed"
                 | "temporal_cron_matches_ny"
+                | "spans_end_of_daily"
+                | "spans_end_of_ny"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -457,6 +460,162 @@ fn main() {
     bench("set_next_excluded", excluded);
 
     temporal(&zone);
+    spans(&zone);
+}
+
+/// The overlap query, and the end of one occurrence. A page is allocated, as
+/// is the list of starts that wait for their end. `end_of` is asserted to be
+/// allocation-free.
+fn spans(zone: &IanaZone) {
+    let pairs = |page: &Spans| -> Vec<(Instant, Instant)> {
+        page.items().iter().map(|i| (i.start(), i.end())).collect()
+    };
+    let expected = |items: &[(&str, &str)]| -> Vec<(Instant, Instant)> {
+        items.iter().map(|&(s, e)| (tick(s), tick(e))).collect()
+    };
+    let limits = |items| Limits { items, work: 1_000 };
+    let new_york = |text: &str| {
+        let schedule = Schedule::parse(text).unwrap();
+        schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap()
+    };
+    let utc = |text: &str| Schedule::parse(text).unwrap().compile().unwrap();
+
+    let hour = utc("DTSTART:19900101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY");
+    let start = tick("20500101T090000Z");
+    let end = || black_box(&hour).end_of(black_box(start), 100);
+    assert_eq!(end(), Ok(Some(tick("20500101T100000Z"))));
+    bench("spans_end_of_daily", end);
+    // 09:00 EST to 09:00 EST on the next day.
+    let day =
+        new_york("DTSTART;TZID=America/New_York:19900101T090000\nDURATION:P1D\nRRULE:FREQ=DAILY");
+    let start = tick("20500101T140000Z");
+    let end = || black_box(&day).end_of(black_box(start), 100);
+    assert_eq!(end(), Ok(Some(tick("20500102T140000Z"))));
+    bench("spans_end_of_ny", end);
+
+    // Two examples of the contract. Of the hourly starts, 08:00 ended at 11:30.
+    let hourly = utc("DTSTART:20240101T000000Z\nDURATION:PT3H30M\nRRULE:FREQ=HOURLY");
+    let window = tick("20240102T120000Z")..tick("20240102T130000Z");
+    let page = || {
+        black_box(&hourly)
+            .overlapping(black_box(window.clone()), limits(8))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("20240102T090000Z", "20240102T123000Z"),
+        ("20240102T100000Z", "20240102T133000Z"),
+        ("20240102T110000Z", "20240102T143000Z"),
+        ("20240102T120000Z", "20240102T153000Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    assert_eq!(page().more(), None);
+    bench("spans_overlapping_hourly", page);
+    let last = tick("20240102T100000Z");
+    let resume = || {
+        black_box(&hourly)
+            .resume_overlapping(black_box(window.clone()), (last, last), limits(2))
+            .unwrap()
+    };
+    assert_eq!(pairs(&resume()), items[2..]);
+    bench("spans_resume_hourly", resume);
+    let overnight =
+        new_york("DTSTART;TZID=America/New_York:20240308T220000\nDURATION:PT10H\nRRULE:FREQ=DAILY");
+    let window = tick("20240310T120000Z")..tick("20240310T123000Z");
+    let page = || {
+        black_box(&overnight)
+            .overlapping(black_box(window.clone()), limits(8))
+            .unwrap()
+    };
+    let items = expected(&[("20240310T030000Z", "20240310T130000Z")]);
+    assert_eq!(pairs(&page()), items);
+    bench("spans_overlapping_ny_overnight", page);
+
+    // A nominal day on every minute. The search begins V = 1 hour before the
+    // least start in progress, so r = 60 ends are computed and rejected.
+    let minutely = new_york(
+        "DTSTART;TZID=America/New_York:19900101T090000\nDURATION:P1D\nRRULE:FREQ=MINUTELY",
+    );
+    let window = tick("20500101T090000Z")..tick("20500102T090000Z");
+    let page = || {
+        black_box(&minutely)
+            .overlapping(black_box(window.clone()), limits(2))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("20491231T090100Z", "20500101T090100Z"),
+        ("20491231T090200Z", "20500101T090200Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    assert!(page().more().is_some());
+    bench("spans_overlapping_ny_minutely", page);
+
+    // A length of the sixty years from 1990 to 2050, which are 21,915 days.
+    // The occurrence of 1 January 1990 ends where the window begins.
+    let long = utc("DTSTART:19900101T090000Z\nRRULE:FREQ=DAILY")
+        .lasting(Length::exact(21_915 * 86_400))
+        .unwrap();
+    let page = || {
+        black_box(&long)
+            .overlapping(black_box(window.clone()), limits(2))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("19900102T090000Z", "20500102T090000Z"),
+        ("19900103T090000Z", "20500103T090000Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    bench("spans_overlapping_sixty_years", page);
+
+    // A day from 09:30 and from 09:00 EST, through the other two formats.
+    let cron = Cron::parse(Dialect::Vixie, "30 9 * * *").unwrap();
+    let cron = cron.compile_in(zone.as_zone(), None).unwrap();
+    let cron = cron.lasting(Length::nominal(1, 0)).unwrap();
+    let page = || {
+        black_box(&cron)
+            .overlapping(black_box(window.clone()), limits(8))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("20491231T143000Z", "20500101T143000Z"),
+        ("20500101T143000Z", "20500102T143000Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    bench("spans_overlapping_cron_ny", page);
+    let nine = Calendar::daily()
+        .with(Field::Hour, &[Range::value(9)])
+        .unwrap();
+    let spec = Spec::new().calendar(nine).unwrap();
+    let spec = spec.compile_in(zone.as_zone(), None).unwrap();
+    let spec = spec.lasting(Length::nominal(1, 0)).unwrap();
+    let page = || {
+        black_box(&spec)
+            .overlapping(black_box(window.clone()), limits(8))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("20491231T140000Z", "20500101T140000Z"),
+        ("20500101T140000Z", "20500102T140000Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    bench("spans_overlapping_temporal_ny", page);
+
+    // The daily event of an hour, without the firsts of a month.
+    let firsts = Cron::parse(Dialect::Kubernetes, "0 9 1 * *").unwrap();
+    let set = RecurrenceSet::new()
+        .include(hour)
+        .exclude(firsts.compile().unwrap());
+    let window = tick("20491231T093000Z")..tick("20500103T000000Z");
+    let page = || {
+        black_box(&set)
+            .overlapping(black_box(window.clone()), limits(8))
+            .unwrap()
+    };
+    let items = expected(&[
+        ("20491231T090000Z", "20491231T100000Z"),
+        ("20500102T090000Z", "20500102T100000Z"),
+    ]);
+    assert_eq!(pairs(&page()), items);
+    bench("spans_overlapping_set", page);
 }
 
 /// Queries of sub-daily rules in a zone that the shortcuts of `next` for
