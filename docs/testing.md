@@ -189,10 +189,7 @@ what is not compared.
 
 The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
 [UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), from those two
-sections alone. The evaluator reads both, with
-[the examples as tests](../tests/durations.rs). Of the hand-derived cases, only
-the [rows on faulty date lines](#the-evaluator-against-the-cases-and-the-model) are compared
-with both so far.
+sections alone. [The evaluator is compared with it](#periods-and-utc-values-compared).
 [duration_periods.rs](../design/duration_periods.rs) holds the model's own tests, in the
 target `durations`:
 
@@ -208,9 +205,8 @@ target `durations`:
   interesting cases.
 
 The order of two faults in one line, or of two starts that fail, follows the sentences
-that the profile has for it. Two of its answers cannot be compared before the evaluator
-reads periods: a repeated `VALUE=PERIOD` on an RDATE, and a `Z` in a period with a TZID.
-The model has no query for starts and so no `KnownEmpty`, and it counts no work.
+that the profile has for it. The model has no query for starts and so no `KnownEmpty`, and
+it counts no work.
 
 #### The evaluator against the cases and the model
 
@@ -218,7 +214,7 @@ The model has no query for starts and so no `KnownEmpty`, and it counts no work.
 It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
 `resume_overlapping`, and the last two and `matches` also on a `RecurrenceSet`:
 
-* Every hand-derived case. 254 of 255 are compared whole: every start with its end,
+* Every hand-derived case. 329 of 330 are compared whole: every start with its end,
   one end, a page with its cursor, or the fault. The other has a start in year 1,
   where an interval has none. A case that lists all occurrences of a set is read one
   start at a time, since a page fails as a whole if one end is `OutOfRange`.
@@ -291,6 +287,61 @@ PROPTEST_CASES=40000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
 and the default policy of Vixie cron, whose starts are given.
+
+#### Periods and UTC values, compared
+
+Two more files of the target `durations` compare
+[RDATE with periods](rfc5545.md#rdate-with-periods) and
+[UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). Their author wrote
+neither side.
+
+By hand, whole:
+
+* 75 cases in the table `PERIODS` of
+  [duration_cases.rs](../design/duration_cases.rs): every row of the profile's tables of
+  examples, and the examples in its text. The model and the evaluator run them. The other
+  implementations do not.
+* Every assertion of [duration_periods.rs](../design/duration_periods.rs), and its two
+  properties. [duration_periods_evaluator.rs](../design/duration_periods_evaluator.rs)
+  includes that file a second time, with the evaluator behind the names that it asks. A
+  new assertion there is thus compared too. The file also asserts where a search begins
+  and how many starts it tests, which no query returns. Both are measured. The first is
+  the distance from which a repeated label still fails a query, with the lengths of the
+  same event. The second is the least budget of the overlap query less that of `between`
+  over the same instants, since [each end costs one more
+  unit](engine.md#search-and-work).
+
+Generated, in [duration_periods_compared.rs](../design/duration_periods_compared.rs):
+
+* 6,000 events near the changes of the same 12 zones and under all 25 policies, each with
+  up to five more dates. These are periods with an end or a duration, plain RDATEs and
+  EXDATEs, in UTC or as the start is written. Many share an instant with a start of the
+  event or with each other, and some periods begin up to 400 days before the change. The
+  counts name each such situation, for example two periods at one start or a UTC EXDATE at
+  a zoned period. For an event that compiles, `end_of`, `matches` and `next` are
+  asked at each date, each start near the change and the seconds beside them. Four windows
+  are read as [above](#the-evaluator-against-the-cases-and-the-model), with all pages
+  joined against one call. Two are read with `between` and `resume`.
+* 2,500 sets of three such events around one change, or with two in a set of their own:
+  the same pages, `matches`, and `next` and `between` where no policy rejects a label.
+* 20,000 fragments of good and faulty lines in any order, for the fault that is reported.
+  Where the first fault is one for which the profile names the reason of `Invalid`, the
+  reason is compared too. That is a bad parameter or a `Z` on a line with TZID.
+
+The model has no query for starts. Its overlap query on the event without lengths answers
+`between`, and that query up to the next start tells whether a rejected label fails
+`next`.
+
+Every answer agrees or is in the class of the set member order, as above. In these sets it
+holds 173 answers of `matches` and no page. The counts are asserted for the fixed seed. A
+failure shrinks and is repeated as above, with `periods_compared` as the name of the tests.
+It saves its seed in `design/duration_periods_compared.proptest-regressions`.
+They add about 10 seconds to the design tests on four cores.
+[Fresh seeds](#fresh-seeds) run them with more cases.
+
+Not covered: `first_page` and `next_page`, `work` beyond the count of tested starts, quoted
+parameters except in the hand-derived lines, cron and Temporal plans in one set with a
+period, and rules in elapsed time.
 
 ### Series
 
