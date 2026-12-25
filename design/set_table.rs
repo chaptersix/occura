@@ -20,16 +20,11 @@ const HOST: &str = include_str!("../docs/host.md");
 /// Files that are to run the cases and do not yet, with the package that adds that.
 /// The package removes its entries. What a file cannot run stays here in words: the
 /// evaluator has no series before package O4 of design/calendar.md.
-const WAITING: [(&str, &str, &str); 4] = [
-    ("durations.rs", include_str!("durations.rs"), "#156, models"),
-    ("series.rs", include_str!("series.rs"), "#156, models"),
-    ("temporal.rs", include_str!("temporal.rs"), "#156, models"),
-    (
-        "duration_evaluator.rs",
-        include_str!("duration_evaluator.rs"),
-        "#156, evaluator",
-    ),
-];
+const WAITING: [(&str, &str, &str); 1] = [(
+    "duration_evaluator.rs",
+    include_str!("duration_evaluator.rs"),
+    "#156, evaluator",
+)];
 
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())

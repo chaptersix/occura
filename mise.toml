@@ -408,6 +408,7 @@ run = [
   "cargo build -q --locked --release --manifest-path design/comparisons/ical/ical-rs/Cargo.toml --target-dir design/target/ical/build/ical-rs",
   "for set in cases generated irregular; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical-rs-0.7.3-$set.jsonl || exit 1; done",
   "for set in written generated irregular; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-ical-rs-0.7.3-$set.jsonl || exit 1; done",
+  "for set in written generated; do design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 zones < design/target/ical/inputs/zones-$set.tsv > design/results/ical-zones-ical-rs-0.7.3-$set.jsonl || exit 1; done",
   "design/target/ical/build/ical-rs/release/record-ical-rs 0.7.3 vendored < design/target/ical/inputs/vendored.tsv > design/results/ical-vendored-ical-rs-0.7.3.jsonl",
 ]
 
@@ -422,6 +423,7 @@ run = [
   "cd design/target/ical/ical4j && sha256sum -c --strict --quiet ../../../comparisons/ical/ical4j/jars.sha256 && [ $(ls *.jar | wc -l) = 5 ]",
   "for set in cases generated irregular; do java -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 < design/target/ical/inputs/$set.tsv > design/results/ical-series-ical4j-4.5.2-$set.jsonl || exit 1; done",
   "for set in written generated irregular; do java -Xmx1g -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-ical4j-4.5.2-$set.jsonl || exit 1; done",
+  "for set in written generated; do java -Xmx1g -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 zones < design/target/ical/inputs/zones-$set.tsv > design/results/ical-zones-ical4j-4.5.2-$set.jsonl || exit 1; done",
   "java -Xmx1g -cp 'design/target/ical/ical4j/*' design/comparisons/ical/ical4j/Record.java 4.5.2 vendored < design/target/ical/inputs/vendored.tsv > design/results/ical-vendored-ical4j-4.5.2.jsonl",
 ]
 
@@ -435,6 +437,7 @@ run = [
   "npm ci --prefix design/target/ical/js --ignore-scripts --no-audit --no-fund",
   "for set in cases generated irregular; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js < design/target/ical/inputs/$set.tsv > design/results/ical-series-icaljs-2.2.1-$set.jsonl || exit 1; done",
   "for set in written generated irregular; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js files < design/target/ical/inputs/files-$set.tsv > design/results/ical-files-icaljs-2.2.1-$set.jsonl || exit 1; done",
+  "for set in written generated; do node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js zones < design/target/ical/inputs/zones-$set.tsv > design/results/ical-zones-icaljs-2.2.1-$set.jsonl || exit 1; done",
   "node design/comparisons/ical/icaljs/record.mjs {{ config_root }}/design/target/ical/js vendored < design/target/ical/inputs/vendored.tsv > design/results/ical-vendored-icaljs-2.2.1.jsonl",
 ]
 

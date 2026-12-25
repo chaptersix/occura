@@ -6,8 +6,11 @@ mod duration_cases;
 mod duration_evaluator;
 mod duration_periods;
 mod duration_reference;
+mod duration_sets;
+mod set_models;
 
 use duration_cases::{Ask, Case, Expect, Input, Member};
+use duration_reference as plans;
 use duration_reference::*;
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
@@ -141,7 +144,6 @@ fn expected(case: &Case) -> String {
         Expect::Page(items, more) => format!("{:?}", (rows(items), more)),
         Expect::End(end) => format!("{end:?}"),
         Expect::Fails(fault) => format!("{fault:?}"),
-        Expect::FailsWithOneOf(faults) => format!("{faults:?}"),
     }
 }
 
@@ -184,6 +186,36 @@ fn periods_and_utc_values_by_hand() {
 #[test]
 fn outside_cases_by_hand() {
     check(duration_cases::OUTSIDE);
+}
+
+/// The members of these cases that fail are plans, sets and types of the caller.
+#[test]
+fn sets_with_a_member_that_fails() {
+    let no_series = "A member is a series, which series.rs runs.";
+    let of_series: &[&str] = &[
+        "included-series-fails",
+        "excluded-series-fails-at-its-own-override",
+        "excluded-series-fails-beside-a-start",
+        "excluded-series-has-the-start",
+        "included-series-beside-a-failure",
+        "series-and-plan-fail",
+        "next-with-a-failing-series",
+        "overlap-with-a-failing-series",
+        "last-second-with-a-series",
+        "one-second-more-with-a-series",
+    ];
+    let make = |input, zone: &Zone, policy| match input {
+        set_models::Input::Text(text, ..) => {
+            Ok(read(text).unwrap().compile(zone, policy).unwrap().into())
+        }
+        _ => Err(no_series),
+    };
+    let cannot = [
+        (set_models::NO_WORK, set_models::BUDGET),
+        (no_series, of_series),
+        (set_models::NO_SPEC, set_models::TEMPORAL),
+    ];
+    set_models::check(&make, &cannot);
 }
 
 #[test]
@@ -346,9 +378,9 @@ fn a_second_length_is_refused() {
     }
 }
 
-/// Outcomes that the profile leaves open. The model must not pick one.
+/// Outcomes that the profile left open until it had "When a member of a set fails".
 #[test]
-fn open_outcomes() {
+fn outcomes_that_were_open() {
     let zone = zone("America/New_York");
     let strict = duration_cases::READING_POLICY;
     let daily = || -> Source {
@@ -359,20 +391,18 @@ fn open_outcomes() {
     let at = instant("20240310T070000Z");
     let window = Window::whole(at, at + 1);
     let set = |side| Source::Set(vec![(side, daily())]);
-    // When `matches` fails for a set with a failing member is written nowhere.
+    let missing = Answer::Fails(Fault::MissingTime);
+    // "If none has it and one fails, the set fails."
     let one: Source = Plan::from_starts([at], &Zone::utc(), PRE_TRANSITION).into();
     let nested = Source::Set(vec![
         (Side::Include, one),
         (Side::Exclude, set(Side::Include)),
     ]);
-    assert!(matches!(nested.query(window, None, 9), Answer::Open(_)));
-    assert!(matches!(
-        set(Side::Include).end_of(at),
-        Err(Answer::Open(_))
-    ));
-    // An included set is read like any member, so its window is not open.
+    assert_eq!(nested.query(window, None, 9), missing);
+    // "If an included member fails, the set fails."
+    assert_eq!(set(Side::Include).end_of(at), Err(missing.clone()));
+    // An included set is read like any member.
     let nested = Source::Set(vec![(Side::Include, set(Side::Include))]);
-    let missing = Answer::Fails(Fault::MissingTime);
     assert_eq!(nested.query(window, None, 9), missing);
 }
 
@@ -437,9 +467,7 @@ fn a_rejected_label_at_the_cutoff_does_not_fail() {
             // "A set asks each member again from the instant after each start it
             // finds", and "a query from a lower bound at or after the end of its
             // window searches nothing and fails on nothing".
-            Source::Set(_) => {
-                assert_eq!(last, page(&[(five, five + half), (six, six + half)], None))
-            }
+            _ => assert_eq!(last, page(&[(five, five + half), (six, six + half)], None)),
         }
     }
 
