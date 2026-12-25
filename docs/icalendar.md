@@ -1034,7 +1034,8 @@ onsets(o) = {l − from(o) : l in labels(o), l − from(o) ≤ last}
   generates from *start(o)* as a floating start, apart from its UNTIL: in years 1 to 9999, not
   before *start(o)*. With COUNT they are the first COUNT of these. With UNTIL they are those with
   l − *from(o)* ≤ UNTIL, inclusive. (RFC §3.6.5: "The "DTSTART" and the "TZOFFSETFROM" properties
-  MUST be used when generating the onset")
+  MUST be used when generating the onset") Days outside years 1 to 9999 take no position in a
+  BYSETPOS, as [the engine contract](engine.md) says of every rule.
 * A start that its rule does not generate is no onset and does not spend COUNT. (Choice 52) The
   rule still takes from it what its parts leave out, and its INTERVAL counts from the period that
   holds it. §3.8.5.3 leaves the set of such a rule undefined.
@@ -1105,6 +1106,8 @@ policies](engine.md#resolution-and-sets) treat them as in any other zone.
 | C: 7 = `DTSTART:16010101T020000` and 8 = `RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;COUNT=423` | March 9, 10 and 11 from 17:00Z to 18:00Z |
 | C: 7 = `DTSTART:16010311T020000` and 8 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=3;BYSETPOS=2` and 13 = `DTSTART:16011104T020000` and 14 = `RRULE:FREQ=YEARLY;BYDAY=SU;BYMONTH=11;BYSETPOS=1` | The depot series. The two rules have 520,738 weighted periods |
 | C: 8 = `RRULE:FREQ=YEARLY;BYHOUR=0,6,12,18;BYSETPOS=-1` | Row `InputLimit`, line 4. Its 7,977 periods have the weight 1,464 |
+| C: 7 = `DTSTART:00010101T000000` and 8 = `RRULE:FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO;BYSETPOS=1;UNTIL=00010102T000000Z` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | March 9, 10 and 11 from 16:00Z to 17:00Z. The only onset is that of January 1 of year 1, a Monday |
+| C: 7 = `DTSTART:99991227T000000` and 8 = `RRULE:FREQ=WEEKLY;BYDAY=FR,SA;BYSETPOS=-1` and 12 − and 13 − and 14 − and 15 − and 16 − and 17 − | March 9, 10 and 11 from 17:00Z to 18:00Z. The only onset is that of December 31, 9999, a Friday |
 | C: 8 = `RDATE:20240310T020000,20250309T020000` | The depot series |
 | C: 7 = `DTSTART:20240310T020000` and 8 = `RDATE:20230312T020000` | The depot series |
 | C: 16 = `TZOFFSETTO:-045602` | March 9 from 16:56:02Z to 17:56:02Z, and March 10 and 11 from 16:00Z to 17:00Z |
@@ -1502,8 +1505,9 @@ product.
 
 ## Not covered
 
-* The use of a VTIMEZONE is [specified](#zones-from-a-vtimezone) and has no case, model or evaluator
-  yet. Packages Z2 to Z5 of [the plan](../design/calendar.md#phase-3-the-reader) add them. Until then
+* The use of a VTIMEZONE is [specified](#zones-from-a-vtimezone) and has
+  [a model](testing.md#calendar-files), but no case or evaluator yet. Packages Z3 to Z5 of [the
+  plan](../design/calendar.md#phase-3-the-reader) add them. Until then
   an event whose zone is defined only in its file is `MissingZone`. No outside result was compared
   with that section, and its examples were derived by hand.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
