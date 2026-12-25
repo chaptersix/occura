@@ -485,40 +485,26 @@ fn version_and_scale() {
     refused(a().after(11, second), version, 13);
 }
 
-/// The files that the reader refuses by the old rule for a missing VERSION, in order.
-/// They wait for the reader of #220, which removes them here. The test after it
-/// requires that each still differs.
-const WAITING_FOR_VERSION: [&str; 3] = ["one object", "the second object", "a line after"];
-
 #[test]
 fn an_object_without_a_version() {
-    let sound = |line| Ok(vec![event(UID, line, None)]);
-    let scale = Unsupported(Reason::IcalScale);
-    let second = ["BEGIN:VCALENDAR", "END:VCALENDAR"];
     let no_version = a().cut([2]);
-    let files = [
-        ("one object", no_version.clone(), sound(3)),
-        // The second object has no components and so no rows.
-        ("the second object", a().after(11, second), sound(4)),
-        (
-            "another scale",
-            no_version.clone().after(3, ["CALSCALE:JULIAN"]),
-            Err((scale, 3)),
-        ),
-        // The object ends on line 10.
-        (
-            "a line after",
-            no_version.after(11, ["X-A:1"]),
-            Err((STRUCTURE, 11)),
-        ),
-    ];
-    let mut differ = Vec::new();
-    for (name, file, want) in files {
-        if read(&file.octets()) != want {
-            differ.push(name);
-        }
-    }
-    assert_eq!(differ, WAITING_FOR_VERSION, "the files that differ");
+    clean_at(no_version.clone(), 3);
+    // Nor is PRODID needed.
+    clean_at(a().cut([2, 3]), 2);
+    // The second object has no components and so no rows.
+    let second = ["BEGIN:VCALENDAR", "END:VCALENDAR"];
+    clean(a().after(11, second));
+    // The rest of the object is checked as always.
+    let scale = no_version.clone().after(3, ["CALSCALE:JULIAN"]);
+    refused(scale, Unsupported(Reason::IcalScale), 3);
+    // The object ends on line 10.
+    refused(no_version.clone().after(11, ["X-A:1"]), STRUCTURE, 11);
+    // END:VTODO on line 9 meets the open VEVENT.
+    refused(no_version.clone().set(10, "END:VTODO"), STRUCTURE, 9);
+    // The first object has 10 lines, so the VERSION is on line 12.
+    let other = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
+    let version = Unsupported(Reason::IcalVersion);
+    refused(no_version.after(11, other), version, 12);
 }
 
 #[test]
