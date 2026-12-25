@@ -11,7 +11,7 @@
 mod model;
 
 use libfuzzer_sys::fuzz_target;
-use model::{Answer, Fault, Fold, Source};
+use model::{Answer, Fault, Fold, Side, Source};
 use occura::recurrence::cron::{Cron, CronPlan, Dialect};
 use occura::recurrence::temporal::{Calendar, Field, Interval, Range as Span, Spec, SpecPlan};
 use occura::recurrence::*;
@@ -566,9 +566,6 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
                 }
             }
         }
-        // The model has no check for an UNTIL before the start, which "The
-        // faults of a rule" in docs/rfc5545.md names.
-        (Err(Error::Invalid(Reason::UntilBeforeStart)), Ok(_)) => None,
         (compiled, modelled) => {
             assert_eq!(
                 compiled.map(|_| ()).map_err(|e| fault(&e)),
@@ -581,17 +578,88 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
 }
 
 fn label_fault(answer: &Answer) -> bool {
-    let of_a_label = |f: &Fault| matches!(f, Fault::MissingTime | Fault::RepeatedTime);
     match answer {
-        Answer::Fails(fault) => of_a_label(fault),
-        Answer::FailsWithOneOf(faults) => faults.iter().all(of_a_label),
-        _ => false,
+        Answer::Fails(fault) => matches!(fault, Fault::MissingTime | Fault::RepeatedTime),
+        Answer::FailsWithOneOf(_) | Answer::Open(_) => true,
+        Answer::Page(_) => false,
     }
 }
 
+fn of_side(source: &Source, side: Side) -> impl Iterator<Item = &Source> {
+    let Source::Set(members) = source else {
+        panic!("a plan has no members")
+    };
+    members.iter().filter(move |m| m.0 == side).map(|m| &m.1)
+}
+
+/// The occurrences of `source` that a page of this query can hold.
+fn hits(source: &Source, ask: &Ask) -> Vec<(i64, i64)> {
+    let hits = source.occurrences(ask.rounded().2).into_iter();
+    hits.filter(|&(s, e)| ask.after.is_none_or(|t| s > t) && ask.meets(s, e))
+        .collect()
+}
+
+/// The one open class, "set member order, unspecified", of a page of a set of
+/// plans, as design/duration_evaluator.rs defines it with `outcomes`,
+/// `excluded_members` and `included_members_fail`: at a start that the merge
+/// tests an excluded member fails and another one has the start, at no tested
+/// start one fails and none has it, and no included member fails.
+fn member_order(source: &Source, ask: &Ask) -> bool {
+    let (window, after) = (ask.model(), ask.after);
+    let stops = hits(source, ask).into_iter().enumerate();
+    let mut stops = stops.filter(|&(place, hit)| place == ask.items || hit.1 > LAST);
+    let stop = stops.next().map_or(ask.rounded().2, |(_, hit)| hit.0);
+
+    let tested: std::collections::BTreeSet<i64> = of_side(source, Side::Include)
+        .flat_map(|member| hits(member, ask))
+        .map(|hit| hit.0)
+        .filter(|&s| s <= stop)
+        .collect();
+    let mut open = false;
+    for s in tested {
+        let (mut has, mut fails) = (false, false);
+        for member in of_side(source, Side::Exclude) {
+            match member.end_of(s) {
+                Ok(end) => has |= end.is_some(),
+                Err(Answer::Fails(Fault::OutOfRange)) => has = true,
+                Err(Answer::Fails(_)) => fails = true,
+                Err(other) => panic!("a plan leaves nothing open: {other:?}"),
+            }
+        }
+        if fails && !has {
+            return false;
+        }
+        open |= fails;
+    }
+
+    // Each included member as a plan, up to its own first occurrence at or
+    // after where the set stops. After one in the last second nothing is left
+    // to ask it.
+    let stop = stop.min(ask.rounded().2 - 1);
+    open && of_side(source, Side::Include).all(|member| {
+        let own = hits(member, ask);
+        if own.iter().any(|hit| hit.1 > LAST) {
+            return false;
+        }
+        let before = own.iter().filter(|hit| hit.0 < stop).count();
+        let answer = match before {
+            _ if before == own.len() => member.query(window, after, 65_536),
+            0 => {
+                let to = model::Bounded::at(own[0].0, 0);
+                if window.from >= to {
+                    return false;
+                }
+                member.query(model::Window { to, ..window }, after, 65_536)
+            }
+            before => member.query(window, after, before),
+        };
+        !label_fault(&answer)
+    })
+}
+
 /// The engine and the model give the same page or the same fault. Returns the
-/// engine's answer, or `None` if the profile leaves the outcome open or the
-/// budget ran out, which the model does not count.
+/// engine's answer, or `None` in the open class of the order of members or if
+/// the budget ran out, which the model does not count.
 fn compare(
     plan: &dyn Query,
     source: &Source,
@@ -604,14 +672,8 @@ fn compare(
     }
     let after = ask.after;
     let want = source.query(ask.model(), after, ask.items);
-    if matches!(source, Source::Set(_)) && label_fault(&want) {
-        // The model reads a member as the plan alone, and a set asks a member
-        // only from the instant after each start it finds: after one in the
-        // last second of the window nothing is left to ask. "Where one member
-        // fails and another of the same kind has a start at t, whether it
-        // fails is unspecified." Either way the set has a fault of a label or
-        // the page without its error policies. design/duration_evaluator.rs
-        // tells the two apart.
+    if matches!(source, Source::Set(_)) && label_fault(&want) && member_order(source, ask) {
+        // Any order gives a fault of a label or the page.
         match &got {
             Err(Error::MissingTime | Error::RepeatedTime) => {}
             Ok((items, more)) => {
@@ -624,7 +686,7 @@ fn compare(
             }
             Err(other) => panic!("{other:?} for {want:?}, {ask:?}\n{case}"),
         }
-        return Some(got);
+        return None;
     }
     match want {
         Answer::Page(want) => assert_eq!(got, Ok((want.items, want.more)), "{ask:?}\n{case}"),
@@ -637,7 +699,7 @@ fn compare(
             got.as_ref().is_err_and(|e| any.contains(&fault(e))),
             "{got:?}, not one of {any:?}, {ask:?}\n{case}"
         ),
-        Answer::Open(_) => return None,
+        Answer::Open(why) => panic!("the model leaves a set of plans open: {why}\n{case}"),
     }
     Some(got)
 }
@@ -678,7 +740,7 @@ fn ends(plan: &Plan, source: &Source, t: i64, case: &str) {
         Err(Answer::Fails(want)) => {
             assert_eq!(got.map_err(|e| fault(&e)), Err(want), "end of {t}\n{case}");
         }
-        Err(_) => {}
+        Err(other) => panic!("a plan leaves nothing open: {other:?}\n{case}"),
     }
 }
 
@@ -747,7 +809,7 @@ fn rules(bytes: &mut Bytes, set: bool) {
     let mut members = None;
     let (query, source): (&dyn Query, Source) = if set {
         let mut set = RecurrenceSet::new().include(plan);
-        let mut sources = vec![(model::Side::Include, source)];
+        let mut sources = vec![(Side::Include, source)];
         for _ in 0..1 + bytes.below(2) {
             let Some((plan, source, _, more)) = member(bytes, &table, anchor) else {
                 continue;
@@ -756,10 +818,10 @@ fn rules(bytes: &mut Bytes, set: bool) {
             case += &format!("\n{} {more}", if exclude { "exclude" } else { "include" });
             if exclude {
                 set = set.exclude(plan);
-                sources.push((model::Side::Exclude, source));
+                sources.push((Side::Exclude, source));
             } else {
                 set = set.include(plan);
-                sources.push((model::Side::Include, source));
+                sources.push((Side::Include, source));
             }
         }
         (members.insert(set), Source::Set(sources))
