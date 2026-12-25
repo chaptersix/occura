@@ -1,0 +1,12 @@
+# The inputs that the recorders of this directory give to the libraries. A
+# package of its own, so that nothing here reaches design/.
+[package]
+name = "record-ical-inputs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "=0.4.46", default-features = false, features = ["alloc"] }
+
+[workspace]
