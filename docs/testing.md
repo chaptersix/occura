@@ -859,6 +859,35 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
+## Vendored calendar files
+
+[corpus/vendored](../design/corpus/vendored/) holds calendar files from five public
+test suites, as inputs for the reader, its comparisons and its fuzz targets. They
+have no expected values. [vendored.json](../design/corpus/vendored.json) selects them
+at pinned commits, [NOTICE.md](../design/corpus/NOTICE.md) gives the origin, licence
+and changes of each, and [vendored.sha256](../design/corpus/vendored.sha256) its
+octets. The published crate has none of them.
+
+**No file may be added to or changed under `design/corpus/vendored/` unless a
+reviewer who did not select it has read it in full, source and result, and left out
+anything that looks like a real person's or organisation's calendar or event.** The
+repository is public. Leave such a file out; do not rewrite it to make it pass.
+
+To rebuild, clone the sources named in `vendored.json` into one folder, each under its
+`name` there and holding its pinned commit, and run:
+
+```sh
+OCCURA_VENDOR_SOURCES=<that folder> OCCURA_VENDOR_OUT=<empty folder outside the checkout> mise run vendor
+```
+
+[vendor.rs](../design/vendor.rs) replaces names, addresses, texts, URLs and telephone
+numbers by where they stand, and holds no value of a source. The same commits give
+the same octets. It writes the files, `NOTICE.md` and `vendored.sha256`; copy them
+into the checkout only after the review. A test fails for a file without a notice
+row or with other octets than the list has, for an `@` or a URL outside
+`example.com`, and for a selected path under `problemics`. It cannot tell a real
+name or event from an invented one.
+
 ## Calendar files
 
 [ical_reference.rs](../design/ical_reference.rs) is an independent model of
