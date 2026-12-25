@@ -121,7 +121,6 @@
   {"path": "zoneinfo/Antarctica/Troll.ics"}
  ]},
  {"name": "vobject", "url": "https://github.com/sabre-io/vobject", "commit": "07b55f458a4a2b4490766e666c07231d9d717bff", "license": "BSD-3-Clause", "license_file": "LICENSE", "templates": false, "files": [
-  {"path": "tests/VObject/Recur/EventIterator/BySetPosHangTest.php", "block": 1, "function": "testExpand", "changes": "extracted"},
   {"path": "tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php", "block": 1, "function": "testExpand", "changes": "extracted"},
   {"path": "tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php", "block": 2, "function": "testExpand", "changes": "extracted"},
   {"path": "tests/VObject/Recur/EventIterator/IncorrectExpandTest.php", "block": 1, "function": "testExpand", "changes": "extracted"},
@@ -137,7 +136,6 @@
   {"path": "tests/VObject/Component/VCalendarTest.php", "block": 12, "function": "expandData", "changes": "extracted"},
   {"path": "tests/VObject/Component/VCalendarTest.php", "block": 13, "function": "expandData", "changes": "extracted"},
   {"path": "tests/VObject/Component/VCalendarTest.php", "block": 16, "function": "testBrokenEventExpand", "changes": "extracted"},
-  {"path": "tests/VObject/Component/VCalendarTest.php", "block": 17, "function": "testEventExpandYearly", "changes": "extracted"},
   {"path": "tests/VObject/Component/VCalendarTest.php", "block": 27, "function": "testGetBaseComponentNoResult", "changes": "extracted"},
   {"path": "tests/VObject/Component/VCalendarTest.php", "block": 33, "function": "testCalDAVMultiComponent", "changes": "extracted"},
   {"path": "tests/VObject/FreeBusyGeneratorTest.php", "block": 15, "function": "testYearlyRecurrence", "changes": "extracted"},

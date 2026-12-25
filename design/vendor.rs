@@ -937,6 +937,19 @@ fn vendored_files_have_notices_and_name_nobody() {
     assert_eq!(found, Vec::<String>::new());
 }
 
+/// CalDAVTester's `problemics` group is left out by origin.
+#[test]
+fn no_file_of_a_left_out_group_is_selected() {
+    for entry in manifest().sources.iter().flat_map(|source| &source.files) {
+        assert!(
+            !entry.path.contains("problemics"),
+            "{} is in the group `problemics`, which is left out by origin: \
+             remove it from corpus/vendored.json",
+            entry.path
+        );
+    }
+}
+
 /// The notice and the hashes list what the manifest selects, at its pins.
 #[test]
 fn notice_and_hashes_follow_the_manifest() {
@@ -952,8 +965,6 @@ fn notice_and_hashes_follow_the_manifest() {
             assert!(notice.contains(line.as_str()), "{line}");
         }
         for entry in &source.files {
-            // The files of this group are left out by origin.
-            assert!(!entry.path.contains("problemics"), "{}", entry.path);
             let name = entry.output(&source.name);
             let changes = entry.changes.as_deref().unwrap_or("");
             let row = format!("| `{name}` | {} | {changes} |", entry.locator());

@@ -148,7 +148,6 @@ Source: <https://github.com/sabre-io/vobject>, commit `07b55f458a4a2b4490766e666
 
 | File under `vendored/` | In the source | Change |
 |---|---|---|
-| `vobject/Recur-EventIterator-BySetPosHangTest-1.ics` | `tests/VObject/Recur/EventIterator/BySetPosHangTest.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-ExpandFloatingTimesTest-1.ics` | `tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php`, calendar 1, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-ExpandFloatingTimesTest-2.ics` | `tests/VObject/Recur/EventIterator/ExpandFloatingTimesTest.php`, calendar 2, in `testExpand` | extracted |
 | `vobject/Recur-EventIterator-IncorrectExpandTest-1.ics` | `tests/VObject/Recur/EventIterator/IncorrectExpandTest.php`, calendar 1, in `testExpand` | extracted |
@@ -164,7 +163,6 @@ Source: <https://github.com/sabre-io/vobject>, commit `07b55f458a4a2b4490766e666
 | `vobject/Component-VCalendarTest-12.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 12, in `expandData` | extracted |
 | `vobject/Component-VCalendarTest-13.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 13, in `expandData` | extracted |
 | `vobject/Component-VCalendarTest-16.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 16, in `testBrokenEventExpand` | extracted |
-| `vobject/Component-VCalendarTest-17.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 17, in `testEventExpandYearly` | extracted |
 | `vobject/Component-VCalendarTest-27.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 27, in `testGetBaseComponentNoResult` | extracted |
 | `vobject/Component-VCalendarTest-33.ics` | `tests/VObject/Component/VCalendarTest.php`, calendar 33, in `testCalDAVMultiComponent` | extracted |
 | `vobject/FreeBusyGeneratorTest-15.ics` | `tests/VObject/FreeBusyGeneratorTest.php`, calendar 15, in `testYearlyRecurrence` | extracted |
