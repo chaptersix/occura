@@ -219,6 +219,7 @@ run = [
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test stored_index",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test durations",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test series",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test set_order",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test vtimezone",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",

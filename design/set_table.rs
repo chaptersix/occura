@@ -17,14 +17,21 @@ const ENGINE: &str = include_str!("../docs/engine.md");
 const TEMPORAL_PLANS: &str = include_str!("../docs/temporal.md");
 const HOST: &str = include_str!("../docs/host.md");
 
-/// Files that are to run the cases and do not yet, with the package that adds that.
-/// The package removes its entries. What a file cannot run stays here in words: the
-/// evaluator has no series before package O4 of design/calendar.md.
-const WAITING: [(&str, &str, &str); 1] = [(
-    "duration_evaluator.rs",
-    include_str!("duration_evaluator.rs"),
-    "#156, evaluator",
-)];
+/// Files that run the cases, and what each says about those it cannot run.
+const RUNNERS: [(&str, &str, &str); 3] = [
+    (
+        "set_models.rs",
+        include_str!("set_models.rs"),
+        "pub const BUDGET",
+    ),
+    // The evaluator has no series before package O4 of design/calendar.md, issue 152.
+    (
+        "set_evaluator.rs",
+        include_str!("set_evaluator.rs"),
+        "const SERIES",
+    ),
+    ("temporal.rs", include_str!("temporal.rs"), "set_models.rs"),
+];
 
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
@@ -248,14 +255,17 @@ fn orders_are_all_there() {
     assert_eq!(count(&[member(true, calendars)]), 2);
 }
 
-/// Each entry waits for its package. A file that uses the table is no longer waited
-/// for.
 #[test]
-fn waiting_files_do_not_run_the_cases() {
-    for (file, text, package) in WAITING {
+fn the_runners_read_every_part_of_the_table() {
+    for (file, text, left) in RUNNERS {
         assert!(
-            !text.contains("set_cases"),
-            "{file} waits for nothing ({package})"
+            text.contains("set_cases.rs"),
+            "{file} does not run the cases"
+        );
+        assert!(text.contains("ALL"), "{file} does not run all parts");
+        assert!(
+            text.contains(left),
+            "{file} does not say what it leaves out"
         );
     }
 }

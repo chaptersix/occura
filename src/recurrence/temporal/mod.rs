@@ -51,6 +51,7 @@ use super::calendar::{jan, DAY, END};
 use super::cron::fields::{DayRule, Dom, Dow, Fields, FIRST_YEAR};
 use super::cron::{Cron, Labels, TemporalCron};
 use super::length::{Ends, Span};
+use super::set::{any, Fault};
 use super::spans::{self, Items, Overlap, Search, View};
 use super::{
     Error, Instant, IntoQueryTime, Length, Limits, LocalDateTime, Next, Page, Policy, Reason,
@@ -582,16 +583,42 @@ impl Spec {
         calendars.extend(crons.map(|c| Some(c.fields().clone())));
         let mut intervals = self.intervals.clone();
         intervals.extend(self.cron_strings.iter().filter_map(CronString::interval));
+        // In one order for every order of the lists. What a member may spend, and how far
+        // the overlap query searches it, depends on the members before it.
+        let mut exclusions = fields(&self.exclusions);
+        for calendars in [&mut calendars, &mut exclusions] {
+            calendars.sort_unstable_by_key(|fields| fields.as_ref().map(position));
+        }
+        intervals.sort_unstable_by_key(|i| (i.every, i.phase));
         SpecPlan {
             calendars: calendars.into(),
             intervals: intervals.into(),
-            exclusions: fields(&self.exclusions).into(),
+            exclusions: exclusions.into(),
             zone,
             policy,
             domain: self.start.unwrap_or(Instant(UNIX_EPOCH))..Instant(end),
             length: None,
         }
     }
+}
+
+/// Where a calendar comes among the others: by every field that a calendar of a spec can
+/// set, so that only equal ones share a place. A new field fails to compile here.
+fn position(fields: &Fields) -> impl Ord {
+    let Fields {
+        seconds,
+        minutes,
+        hours,
+        months,
+        years,
+        dom,
+        dow,
+        rule: _,
+    } = fields;
+    (
+        (*seconds, *minutes, *hours),
+        (*months, *years, dom.days, dow.days),
+    )
 }
 
 /// Immutable query state for one spec, zone and policy. It owns its data and
@@ -602,10 +629,10 @@ impl Spec {
 /// query. It returns `BudgetExceeded` when the budget runs out.
 #[derive(Debug, Clone)]
 pub struct SpecPlan {
-    /// The fields of each calendar, or `None` for one that never matches,
-    /// then those of each cron string.
+    /// The fields of each calendar and cron string, or `None` for one that never
+    /// matches. Every order of the lists of the spec gives the same order here.
     calendars: Box<[Option<Fields>]>,
-    /// The intervals, then those of each `@every` string.
+    /// The intervals and those of the `@every` strings, by period and phase.
     intervals: Box<[Interval]>,
     /// As `calendars`.
     exclusions: Box<[Option<Fields>]>,
@@ -669,13 +696,20 @@ impl SpecPlan {
             let mut known = window.end;
             batch.clear();
             let mut full = 2 * need;
+            let mut fault = Fault::default();
             for calendar in &self.calendars {
                 Self::charge(&mut work)?;
                 let Some(plan) = self.member(calendar, HORIZON) else {
                     continue;
                 };
                 let limits = Limits { work, items: need };
-                let page = plan.between(window.clone(), limits)?;
+                let page = match plan.between(window.clone(), limits) {
+                    Ok(page) => page,
+                    Err(error) => {
+                        fault.note(Err(error));
+                        continue;
+                    }
+                };
                 if let Some(last) = page.more {
                     known = known.min(Instant(last.0 + 1));
                 }
@@ -693,6 +727,7 @@ impl SpecPlan {
                     full = 2 * batch.len().max(need);
                 }
             }
+            fault.or(())?;
             batch.sort_unstable();
             batch.dedup();
             hits.clear();
@@ -783,50 +818,77 @@ impl SpecPlan {
                 best = Some(best.map_or(t, |b| b.min(t)));
             }
         };
+        let mut fault = Fault::default();
         for calendar in &self.calendars {
             Self::charge(work)?;
             if let Some(plan) = self.member(calendar, HORIZON) {
-                offer(plan.first_in_window(window.clone(), *work)?);
+                let first = plan.first_in_window(window.clone(), *work);
+                fault.note(first.map(&mut offer));
             }
         }
         for interval in &self.intervals {
             Self::charge(work)?;
             offer(interval.first_in(window));
         }
-        Ok(best)
+        fault.or(best)
     }
+    /// Every calendar is asked, since each can fail. A rejected label fails the spec, unless
+    /// its first projection is `t` and `t` is a start of any inclusion.
     fn included(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
-        if self.any(&self.calendars, HORIZON, t, work)? {
-            return Ok(true);
-        }
-        for interval in &self.intervals {
+        let mut start = false;
+        let (mut fault, mut at_start) = (Fault::default(), Fault::default());
+        for calendar in &self.calendars {
             Self::charge(work)?;
-            if interval.matches(t) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-    fn excluded(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
-        self.any(&self.exclusions, END, t, work)
-    }
-    /// Whether some calendar has a label below `bound` that resolves to `t`.
-    fn any(
-        &self,
-        calendars: &[Option<Fields>],
-        bound: i64,
-        t: Instant,
-        work: &mut usize,
-    ) -> Result<bool, Error> {
-        for calendar in calendars {
-            Self::charge(work)?;
-            if let Some(plan) = self.member(calendar, bound) {
-                if plan.matches(t, *work)? {
-                    return Ok(true);
+            let Some(labels) = self.member(calendar, HORIZON) else {
+                continue;
+            };
+            match labels.matches(t, *work) {
+                Ok(has) => start |= has,
+                Err(Error::BudgetExceeded) => return Err(Error::BudgetExceeded),
+                Err(error) => {
+                    // Again, as if this calendar had the start.
+                    Self::charge(work)?;
+                    match self.before(labels, t, *work) {
+                        Ok(()) => at_start.note(Err(error)),
+                        before => fault.note(before),
+                    }
                 }
             }
         }
-        Ok(false)
+        // An interval cannot fail, so one that has the start leaves nothing to ask.
+        for interval in &self.intervals {
+            if start {
+                break;
+            }
+            Self::charge(work)?;
+            start = interval.matches(t);
+        }
+        fault.or(())?;
+        if start {
+            return Ok(true);
+        }
+        at_start.or(false)
+    }
+    /// Fail if a rejected label counts at `t` and projects first to an earlier instant.
+    fn before(&self, labels: Labels<'_>, t: Instant, work: usize) -> Result<(), Error> {
+        let window = t..Instant(t.0 + 1);
+        let view = View {
+            window: window.start.into()..window.end.into(),
+            after: None,
+        };
+        let mut search = Search::new(view, 1, self.ends(), None);
+        search.insert(t.0);
+        labels.report(&window, &mut search, work)?;
+        search.next(t.0).map(|_| ())
+    }
+    /// Whether an exclusion has a label that resolves to `t`. If one has, the others can
+    /// fail.
+    fn excluded(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
+        any(&mut self.exclusions.iter().map(|calendar| {
+            Self::charge(work)?;
+            let labels = self.member(calendar, END);
+            labels.map_or(Ok(false), |labels| labels.matches(t, *work))
+        }))
     }
     /// This plan with a length for its occurrences. It changes no start. Read
     /// the end of an occurrence with [`SpecPlan::end_of`].

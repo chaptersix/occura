@@ -142,6 +142,54 @@ impl<T: Occurrences + ?Sized> Occurrences for alloc::sync::Arc<T> {
     }
 }
 
+/// Of the faults of the members that one step asks, the one to report. See "When a member
+/// of a set fails" in docs/engine.md.
+#[derive(Default)]
+pub(super) struct Fault(Option<Error>);
+
+impl Fault {
+    pub(super) fn note(&mut self, answer: Result<(), Error>) {
+        if let Err(error) = answer {
+            if self.0.as_ref().is_none_or(|e| rank(&error) < rank(e)) {
+                self.0 = Some(error);
+            }
+        }
+    }
+    /// The fault, or `answer` if there is none.
+    pub(super) fn or<T>(self, answer: T) -> Result<T, Error> {
+        self.0.map_or(Ok(answer), Err)
+    }
+}
+
+/// Four faults come first. The others follow by the status code in docs/host.md, and two
+/// of one status by the reason code, where a reason without one comes last.
+fn rank(error: &Error) -> (u8, u16) {
+    match error {
+        Error::BudgetExceeded => (0, 0),
+        Error::MissingTime => (1, 0),
+        Error::RepeatedTime => (2, 0),
+        Error::OutOfRange => (3, 0),
+        Error::Invalid(reason) => (4, *reason as u16),
+        Error::Unsupported(reason) => (5, *reason as u16),
+        Error::MissingZone => (6, 0),
+        Error::InputLimit => (7, 0),
+        Error::Unsynchronized => (8, 0),
+    }
+}
+
+/// Whether a member has the start that a step tests. One that has it settles the step,
+/// also if another fails.
+pub(super) fn any(answers: &mut dyn Iterator<Item = Result<bool, Error>>) -> Result<bool, Error> {
+    let mut fault = Fault::default();
+    for answer in answers {
+        match answer {
+            Ok(true) => return Ok(true),
+            answer => fault.note(answer.map(|_| ())),
+        }
+    }
+    fault.or(false)
+}
+
 type Member = Box<dyn Occurrences + Send + Sync>;
 
 /// Inclusions and exclusions drawn from any format.
@@ -168,9 +216,13 @@ type Member = Box<dyn Occurrences + Send + Sync>;
 /// # Ok::<(), occura::recurrence::Error>(())
 /// ```
 ///
-/// Each member query receives the set's remaining work budget. The set
-/// charges one unit for every member query it makes, so a query with
-/// budget `w` makes at most `w` member queries.
+/// No answer, error or least budget depends on the order in which the members were
+/// added. If an included member fails, the set fails. An instant that one excluded member
+/// has is excluded, even if another fails there.
+///
+/// The set asks all included members the same question, or all excluded ones. It charges
+/// one unit for each of them first, and then each has the remaining work budget. So a
+/// query with budget `w` makes at most `w` member queries.
 #[derive(Default)]
 pub struct RecurrenceSet {
     include: Vec<Member>,
@@ -189,28 +241,40 @@ impl RecurrenceSet {
         self.exclude.push(Box::new(member));
         self
     }
-    fn charge(work: &mut usize) -> Result<(), Error> {
-        *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+    /// Charge a step for all of its members before the first is asked. Each of them
+    /// then has what is left.
+    fn charge(members: &[Member], work: &mut usize) -> Result<(), Error> {
+        let left = work.checked_sub(members.len());
+        *work = left.ok_or(Error::BudgetExceeded)?;
         Ok(())
     }
-    fn excluded(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
-        for member in &self.exclude {
-            Self::charge(work)?;
-            if member.matches(t, *work)? {
-                return Ok(true);
-            }
+    /// Ask every included member. If one fails, the set fails.
+    fn ask(
+        &self,
+        work: &mut usize,
+        ask: &mut dyn FnMut(&Member, usize) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        Self::charge(&self.include, work)?;
+        let mut fault = Fault::default();
+        for member in &self.include {
+            fault.note(ask(member, *work));
         }
-        Ok(false)
+        fault.or(())
+    }
+    /// Whether an excluded member has a start at `t`. If one has, the others can fail.
+    fn excluded(&self, t: Instant, work: &mut usize) -> Result<bool, Error> {
+        Self::charge(&self.exclude, work)?;
+        any(&mut self.exclude.iter().map(|member| member.matches(t, *work)))
     }
     /// The least included instant strictly after `after`, if any.
     fn union_next(&self, after: Instant, work: &mut usize) -> Result<Option<Instant>, Error> {
         let mut best: Option<Instant> = None;
-        for member in &self.include {
-            Self::charge(work)?;
-            if let Next::At(t) = member.next(after, *work)? {
+        self.ask(work, &mut |member, work| {
+            if let Next::At(t) = member.next(after, work)? {
                 best = Some(best.map_or(t, |b| b.min(t)));
             }
-        }
+            Ok(())
+        })?;
         Ok(best)
     }
     fn successor(&self, mut after: Instant, work: &mut usize) -> Result<Option<Instant>, Error> {
@@ -235,13 +299,10 @@ impl Occurrences for RecurrenceSet {
     }
     fn matches(&self, t: Instant, mut work: usize) -> Result<bool, Error> {
         let mut included = false;
-        for member in &self.include {
-            Self::charge(&mut work)?;
-            if member.matches(t, work)? {
-                included = true;
-                break;
-            }
-        }
+        self.ask(&mut work, &mut |member, work| {
+            included |= member.matches(t, work)?;
+            Ok(())
+        })?;
         Ok(included && !self.excluded(t, &mut work)?)
     }
     own_spans!();
@@ -255,8 +316,7 @@ impl Overlap for RecurrenceSet {
         let mut rest = Some(view);
         while let Some(view) = rest {
             let mut best: Option<(Instant, i64)> = None;
-            for member in &self.include {
-                Self::charge(&mut work)?;
+            self.ask(&mut work, &mut |member, work| {
                 let found = member.spans(view.window.clone(), view.after, work)?;
                 if let Some((start, end)) = found {
                     let end = end.map_or(END, |t| t.0);
@@ -266,7 +326,8 @@ impl Overlap for RecurrenceSet {
                         _ => (start, end),
                     });
                 }
-            }
+                Ok(())
+            })?;
             let Some((start, end)) = best else { break };
             if !self.excluded(start, &mut work)? {
                 items.push(start.0, end)?;
@@ -288,12 +349,12 @@ impl RecurrenceSet {
     ) -> Result<Option<Instant>, Error> {
         while !window.is_empty() {
             let mut best = None;
-            for member in &self.include {
-                Self::charge(work)?;
-                if let Some(t) = member.first_in(window.clone(), *work)? {
+            self.ask(work, &mut |member, work| {
+                if let Some(t) = member.first_in(window.clone(), work)? {
                     best = Some(best.map_or(t, |b: Instant| b.min(t)));
                 }
-            }
+                Ok(())
+            })?;
             let Some(t) = best else { break };
             if !self.excluded(t, work)? {
                 return Ok(Some(t));

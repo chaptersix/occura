@@ -205,7 +205,7 @@ macro_rules! reason_codes {
     };
 }
 
-// Append a new reason with the next number, whatever its place in the engine.
+// Append a new reason with the next number. It has the same place in the engine.
 reason_codes! {
     100 = Cursor,
     101 = CursorVersion,
@@ -383,6 +383,16 @@ mod tests {
             .collect();
         let actual: Vec<_> = Status::ALL.iter().map(|s| (s.code(), s.name())).collect();
         assert_eq!(documented, actual);
+    }
+
+    /// The engine ranks the faults of a set by the place of a reason, and docs/engine.md
+    /// says by its code.
+    #[test]
+    fn reasons_have_the_order_of_their_codes() {
+        let ordered = |pair: &[(u32, Reason)]| {
+            pair[0].0 < pair[1].0 && (pair[0].1 as u32) < (pair[1].1 as u32)
+        };
+        assert!(REASONS.windows(2).all(ordered));
     }
 
     #[test]

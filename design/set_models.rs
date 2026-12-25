@@ -226,6 +226,7 @@ pub const BUDGET: &[&str] = &[
     "a-settled-step-is-charged-in-full-one-less",
     "an-inner-set-runs-out",
     "an-inner-set-has-enough",
+    "no-charge-for-a-search-at-the-end-of-the-window",
 ];
 
 /// The cases with a Temporal plan.
