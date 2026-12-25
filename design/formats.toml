@@ -22,6 +22,8 @@ source = [
   "src/recurrence/resolution.rs",
   "src/recurrence/schedule_api.rs",
   "src/recurrence/set.rs",
+  "src/recurrence/spans.rs",
+  "src/recurrence/spans_tests.rs",
   "src/recurrence/zone.rs",
 ]
 fuzz = "batch"

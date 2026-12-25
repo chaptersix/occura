@@ -12,6 +12,8 @@ use alloc::boxed::Box;
 use alloc::boxed::Box as Shared;
 #[cfg(target_has_atomic = "ptr")]
 use alloc::sync::Arc as Shared;
+#[cfg(feature = "iana")]
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Seconds to subtract from a tick before asking jiff about it, and to add
 /// to every tick in the answer. It is zero or one Gregorian cycle.
@@ -261,6 +263,24 @@ impl Zone {
             after: i64::from(change.offset().seconds()),
         }))
     }
+    /// The greatest offset less the least one, over the supported instants.
+    pub(super) fn offset_width(&self) -> i64 {
+        let (min, max) = match &self.source {
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => {
+                return zone.width.get(|| {
+                    let (min, max) = zone.offset_range();
+                    max - min
+                })
+            }
+            Source::Table(table) => match table.changes.split_first() {
+                // No supported instant has the initial offset.
+                Some((first, rest)) if first.at.0 == 0 => offset_range(first.offset, rest),
+                _ => (self.min, self.max),
+            },
+        };
+        max - min
+    }
     /// The local reading at an instant, which can leave the civil range.
     pub(super) fn reading(&self, t: i64) -> Result<i64, Error> {
         let offset = match &self.source {
@@ -417,6 +437,41 @@ pub(super) fn relevant_mapped(
 pub struct IanaZone {
     name: &'static str,
     zone: jiff::tz::TimeZone,
+    width: Width,
+}
+
+/// The distance between the offsets of a zone, once it has been asked for. To
+/// find it takes longer than to load the zone.
+#[cfg(feature = "iana")]
+#[derive(Debug)]
+struct Width(AtomicU32);
+
+#[cfg(feature = "iana")]
+impl Width {
+    const UNKNOWN: u32 = u32::MAX;
+    const fn new() -> Self {
+        Self(AtomicU32::new(Self::UNKNOWN))
+    }
+    /// Every thread that computes it finds the same number, so no order between
+    /// them matters.
+    fn get(&self, compute: impl FnOnce() -> i64) -> i64 {
+        let known = self.0.load(Ordering::Relaxed);
+        if known != Self::UNKNOWN {
+            return i64::from(known);
+        }
+        let width = compute();
+        if let Ok(known) = u32::try_from(width) {
+            self.0.store(known, Ordering::Relaxed);
+        }
+        width
+    }
+}
+
+#[cfg(feature = "iana")]
+impl Clone for Width {
+    fn clone(&self) -> Self {
+        Self(AtomicU32::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 #[cfg(feature = "iana")]
@@ -430,6 +485,7 @@ impl IanaZone {
         Ok(Self {
             name: canonical,
             zone,
+            width: Width::new(),
         })
     }
     /// A snapshot for compilation. It shares the loaded data, so repeated
@@ -440,6 +496,25 @@ impl IanaZone {
             min: -DAY,
             max: DAY,
         }
+    }
+    /// The least and greatest offsets at supported instants.
+    ///
+    /// `min` and `max` of the zone are bounds that need no search. Here the
+    /// changes are read until the annual rule has repeated, which the last
+    /// explicit change of every bundled zone precedes by more than a year.
+    fn offset_range(&self) -> (i64, i64) {
+        const YEAR_2100: i64 = 4_102_444_800;
+        let start = jiff::Timestamp::from_second(Instant(0).unix_seconds());
+        let Ok(start) = start else {
+            return (-DAY, DAY);
+        };
+        let first = i64::from(self.zone.to_offset(start).seconds());
+        self.zone
+            .following(start)
+            .take_while(|change| change.timestamp().as_second() < YEAR_2100)
+            .fold((first, first), |range, change| {
+                widen(range, change.offset().seconds())
+            })
     }
     /// The first transition strictly after `t`.
     fn change_after(&self, t: i64) -> Result<i64, Error> {
@@ -530,6 +605,7 @@ mod last_transition {
                 let zone = IanaZone {
                     name: "Test",
                     zone: jiff::tz::TimeZone::tzif("Test", &data).unwrap(),
+                    width: Width::new(),
                 };
                 let at = Instant::from_unix(at).unwrap().0;
                 let (old, new) = (i64::from(old), i64::from(new));

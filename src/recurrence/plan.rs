@@ -3,8 +3,10 @@
 //! rounded to whole seconds here, so the evaluator sees only those.
 use super::{
     length::{End, Ends, Span},
-    query, Basis, Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason,
-    Schedule, Zone,
+    query,
+    spans::{self, Items, Overlap, Search, View},
+    Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason, Schedule, Spans,
+    Zone,
 };
 use alloc::boxed::Box;
 use core::{fmt, ops::Range};
@@ -132,11 +134,7 @@ impl Plan {
         }
     }
     fn ends(&self) -> Ends<'_> {
-        Ends {
-            zone: self.0.zone.as_ref(),
-            policy: self.0.policy,
-            date: self.0.schedule.basis == Basis::Date,
-        }
+        self.0.ends()
     }
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and
@@ -245,6 +243,59 @@ impl Plan {
     pub fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
         self.ends()
             .query(self.length(), start, work, |work| self.at(start, work))
+    }
+    /// The first page of the occurrences that overlap a window, `start` up to
+    /// but not including `end`: every one that starts in it, whatever its
+    /// length, and every one in progress at `start`. An empty window overlaps
+    /// nothing. Items are in the order
+    /// of their starts.
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Limits, Schedule};
+    ///
+    /// let text = "DTSTART:20250101T220000Z\nDURATION:PT10H\nRRULE:FREQ=DAILY";
+    /// let plan = Schedule::parse(text)?.compile()?;
+    /// let night = Instant::utc(2025, 1, 6, 3, 0, 0)?..Instant::utc(2025, 1, 6, 4, 0, 0)?;
+    /// let page = plan.overlapping(night, Limits::default())?;
+    /// assert_eq!(page.items().len(), 1);
+    /// assert_eq!(page.items()[0].start(), Instant::utc(2025, 1, 5, 22, 0, 0)?);
+    /// assert_eq!(page.items()[0].end(), Instant::utc(2025, 1, 6, 8, 0, 0)?);
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a window that ends before it starts or a page of zero
+    /// items, `InputLimit` for one of more than 65,536. `OutOfRange` if an item
+    /// ends after year 9999. A local time that the policy rejects fails the
+    /// query from the earliest start that could overlap the window up to the
+    /// last one that the page needs. Each end costs one unit of `work`
+    /// more than its start.
+    pub fn overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, None, limits)
+    }
+    /// Continue strictly after `last`, the pair from [`Spans::more`], with the
+    /// same window. The pair can lie before the window, where an occurrence in
+    /// progress can start. It is `Invalid` at or after the end of the window, or
+    /// if its two values differ.
+    pub fn resume_overlapping<T: IntoQueryTime>(
+        &self,
+        window: Range<T>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<Spans, Error> {
+        spans::page(self, spans::bounds(window)?, Some(last), limits)
+    }
+}
+
+impl Overlap for Plan {
+    fn search(&self, view: View, want: usize, work: usize) -> Result<Items, Error> {
+        self.0
+            .overlaps(Search::new(view, want, self.ends(), self.length()), work)
     }
 }
 

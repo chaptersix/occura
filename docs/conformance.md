@@ -76,5 +76,6 @@ quoted parameters other than TZID, year zero and subdaily DATE rules, and a DTEN
 Recurrence overrides and scheduling actions are outside this fragment. DTEND,
 DURATION and the end of one occurrence follow
 [the profile for event ends](rfc5545.md#event-ends-and-durations), with
-[its examples as tests](../tests/durations.rs). Queries return starts: the query
-for occurrences that overlap a window is specified and not implemented.
+[its examples as tests](../tests/durations.rs). `overlapping` returns the
+[occurrences that overlap a window](engine.md#occurrences-that-overlap-a-window)
+with their ends. All other queries return starts.
