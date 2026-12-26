@@ -384,8 +384,8 @@ for `cron-eventbridge`. The other fields of these formats use `CronValueRange`,
 and so does the year of `cron-temporal`, whose range is 2000–2100.
 
 `EndQuery` and the reasons that start with `Ical` exist only with the feature
-`ical` of the crate, which is on by default and adds `open_calendar`. The
-[WebAssembly module](wasm.md) is built without it. Numbers 256 to 259 are for a
+`ical` of the crate, which is on by default and adds `open_calendar`. Of the
+[WebAssembly modules](wasm.md), only `occura_calendar.wasm` is built with it. Numbers 256 to 259 are for a
 VTIMEZONE, so no call gives them yet.
 
 | Code | Reason | Text |

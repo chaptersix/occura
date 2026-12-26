@@ -711,13 +711,17 @@ crate.
 [tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
 streamed, with `overlapping` of each row, and check what only this binding can
 get wrong: the buffers of the new exports, the room for entries and numbers
-that WebAssembly would wrap.
+that WebAssembly would wrap. All of them run on both modules. The
+[tests of the second](../bindings/wasm/js/calendar.mjs) add the calendar cases,
+octets that are not UTF-8, files that are cut short, memory that grows while a file
+opens, and closing.
 
 #### Calendar cases
 
 Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
-batch calls over its rows. The rules above hold. Neither binding runs this list
-yet, and their tests name it as known.
+batch calls over its rows. The rules above hold. The second [WebAssembly
+module](wasm.md#calendar-files) runs this list, and the first has no call for it.
+The Python binding does not run it yet, and its test names it as known.
 
 | Member | Contents |
 |---|---|

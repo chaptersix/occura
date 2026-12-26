@@ -203,6 +203,10 @@ which a query returns `BudgetExceeded`.
   the key of an item can differ from its start. It is behind the default feature
   `ical` of the host crate. New reason codes are 7 and 249 to 259
   ([the contract](docs/host.md#calendars), #204).
+- A second WebAssembly module, `occura_calendar.wasm`, has every call of the first
+  and `openCalendar`, which opens a calendar file as a batch with a row for each event.
+  Its wrapper is `calendar.js`. The first module is unchanged
+  ([the contract](docs/wasm.md#calendar-files), #207).
 - Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the

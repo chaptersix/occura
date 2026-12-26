@@ -61,7 +61,7 @@ export interface Page {
 
 /** Occurrences with their ends, in columns of one length. */
 export interface Occurrences {
-  /** What names each occurrence in its schedule. It equals the start. */
+  /** What names each occurrence in its schedule. It equals the start, except in a calendar. */
   key: BigInt64Array;
   start: BigInt64Array;
   /** Exclusive, and equal to the start for a length of zero. */
@@ -255,7 +255,8 @@ function typed<T>(value: T, type: new (length: number) => T & object, name: stri
 class Core {
   readonly #wasm: Exports;
   readonly #encoder = new TextEncoder();
-  readonly #decoder = new TextDecoder();
+  /** A leading U+FEFF is part of a UID. */
+  readonly #decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   /** Where every call writes its record. */
   readonly out: Address;
   #view: DataView;
@@ -326,17 +327,23 @@ class Core {
 
   error(status: number): OccuraError {
     const reason = this.#record.getUint32(this.out + 8, true);
-    const message = this.#text((text, room) => this.#wasm.occura_message(text, room, this.out));
+    const message = this.text(
+      (text, room) => this.#wasm.occura_message(text, room, this.out),
+      (failed) => new OccuraError(failed, 0, `status ${failed}`),
+    );
     return new OccuraError(status, reason, message);
   }
 
   versions(): Versions {
-    const json = this.#text((text, room) => this.#wasm.occura_versions(text, room, this.out));
+    const json = this.text((text, room) => this.#wasm.occura_versions(text, room, this.out));
     return JSON.parse(json) as Versions;
   }
 
   /** Text of any length: ask again if the first room is too small. */
-  #text(call: (text: Address, room: number) => number): string {
+  text(
+    call: (text: Address, room: number) => number,
+    error = (status: number): OccuraError => this.error(status),
+  ): string {
     let room = 256;
     let text = this.scratch(room);
     let status = call(text, room);
@@ -345,7 +352,7 @@ class Core {
       text = this.scratch(room);
       status = call(text, room);
     }
-    if (status !== 0) throw new OccuraError(status, 0, `status ${status}`);
+    if (status !== 0) throw error(status);
     return this.#decoder.decode(new Uint8Array(this.buffer, text, this.count));
   }
 
@@ -372,34 +379,38 @@ class Core {
 
 /** A loaded module. */
 export class Occura {
-  readonly #core: Core;
+  protected readonly core: Core;
 
-  private constructor(core: Core) {
-    this.#core = core;
+  protected constructor(core: Core) {
+    this.core = core;
   }
 
   /** Start the module from the bytes of the .wasm file, or from it compiled. */
   static async load(source: BufferSource | WebAssembly.Module): Promise<Occura> {
+    return new Occura(await Occura.start(source));
+  }
+
+  protected static async start(source: BufferSource | WebAssembly.Module): Promise<Core> {
     const module = source instanceof WebAssembly.Module
       ? source
       : await WebAssembly.compile(source);
     const { exports } = await WebAssembly.instantiate(module, {});
-    return new Occura(new Core(exports as unknown as Exports));
+    return new Core(exports as unknown as Exports);
   }
 
   /** The versions that the answers depend on. */
   versions(): Versions {
-    return this.#core.versions();
+    return this.core.versions();
   }
 
   /** The size of the module's memory, which grows as needed and never shrinks. */
   get memoryBytes(): number {
-    return this.#core.buffer.byteLength;
+    return this.core.buffer.byteLength;
   }
 
   /** Open a schedule. Close it after use, since nothing else frees it. */
   open(format: string, text: string, options: OpenOptions = {}): Schedule {
-    const core = this.#core;
+    const { core } = this;
     const { start, zone, policy, length } = options;
     const [f = 0, fl = 0, t = 0, tl = 0, s = 0, sl = 0, z = 0, zl = 0, p = 0, pl = 0, d = 0, dl = 0] =
       core.strings([format, text, start, zone, policy, length]);
@@ -413,7 +424,7 @@ export class Occura {
    * again. That takes more time, and less memory if most rows differ.
    */
   openBatch(rows: Rows, keep = true): Batch {
-    const core = this.#core;
+    const { core } = this;
     const n = rows.text.length;
     const columns = [rows.format, rows.text, rows.start, rows.zone, rows.policy, rows.length];
     // Write each distinct string once.
