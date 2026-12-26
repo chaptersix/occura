@@ -310,6 +310,11 @@ The arguments differ from those of [`open`](#opening-a-schedule):
 
 A file without events has no rows, which is not a fault. Each zone is loaded once.
 
+One call opens every row. It takes no `effort`, since [compiling is not
+charged](#effort). For a rule it [searches the one period that holds
+DTSTART](icalendar.md#queries-and-work), so many short events with yearly rules take
+the longest for their size. To bound the time, limit the size of the text.
+
 **Calls.** A handle of a row, from `Batch::get`, and the calls of a batch follow
 [the queries on a series](engine.md#queries-for-starts). They differ from those on a
 schedule in these points:
