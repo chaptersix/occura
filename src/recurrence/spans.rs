@@ -162,8 +162,11 @@ pub(super) trait Collect {
     fn limit(&self) -> i64 {
         i64::MAX
     }
-    /// The search ends with the rejected label that has this first projection.
-    fn fail(&mut self, _first: i64) {}
+    /// The search has come to the rejected label that has this first projection. It
+    /// ends with an error, and goes on as if that label did not exist without one.
+    fn fail(&mut self, _first: i64, error: Error) -> Result<(), Error> {
+        Err(error)
+    }
     /// Look at the next start of the search, for one unit if its end is
     /// computed. False if it is no item.
     fn take(
@@ -291,18 +294,17 @@ impl<I: Collect> Search<I> {
     /// The next start up to the cutoff `known`, where all starts and rejected
     /// labels before `known` have been reported.
     pub fn next(&mut self, known: i64) -> Result<Option<i64>, Error> {
-        let next = self.pending.first().copied().unwrap_or(i64::MAX);
-        let fault = self.fault.as_ref().map_or(i64::MAX, |&(t, _)| t);
-        if next <= fault.min(known) {
-            self.last = next;
-            return Ok(self.pending.pop_first());
-        }
-        match self.fault.take_if(|&mut (t, _)| t < known) {
-            Some((first, error)) => {
-                self.items.fail(first);
-                Err(error)
+        loop {
+            let next = self.pending.first().copied().unwrap_or(i64::MAX);
+            let fault = self.fault.as_ref().map_or(i64::MAX, |&(t, _)| t);
+            if next <= fault.min(known) {
+                self.last = next;
+                return Ok(self.pending.pop_first());
             }
-            None => Ok(None),
+            match self.fault.take_if(|&mut (t, _)| t < known) {
+                Some((first, error)) => self.items.fail(first, error)?,
+                None => return Ok(None),
+            }
         }
     }
     /// Look at the next start and compute its end, for one unit. False if no

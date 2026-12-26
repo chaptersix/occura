@@ -362,10 +362,9 @@ impl Ends<'_> {
         let moved = self.resolve(label + span.days * DAY)?;
         Ok(start.max(moved) + span.seconds)
     }
-    /// The same for a date that an override writes. The policy of a rule can skip
-    /// the midnight of that date, and [`Self::midnight`] finds no date by such a one.
+    /// The same for a date that an override writes or a range shifts.
     pub(super) fn end_of_date(self, start: i64, date: i64, span: Span) -> Result<i64, Error> {
-        let label = self.midnight(start).max(date);
+        let label = self.date_of(start, date)?;
         let moved = self.resolve(label + span.days * DAY)?;
         Ok(start.max(moved) + span.seconds)
     }
@@ -374,10 +373,20 @@ impl Ends<'_> {
     /// [`Self::end_of_date`].
     pub(super) fn label(self, start: i64, date: i64) -> Result<i64, Error> {
         if self.date {
-            Ok(self.midnight(start).max(date))
+            self.date_of(start, date)
         } else {
             self.reading(start)
         }
+    }
+    /// The latest midnight that resolves to `start`, under the policy or with
+    /// [`Self::resolve`], where `date` is one of them or before all. The policy of a rule
+    /// can skip a midnight, and [`Self::midnight`] does not find such a one.
+    fn date_of(self, start: i64, date: i64) -> Result<i64, Error> {
+        let later = (start + DAY - 1) / DAY * DAY;
+        if later < END && self.resolve(later)? == start {
+            return Ok(later);
+        }
+        Ok(self.midnight(start).max(date))
     }
     /// The start of the instance `t` of a plan under a range with this shift of the
     /// label, and the label. Both can be outside the supported range.

@@ -7,8 +7,8 @@ use super::{
     query::effort,
     set::Fault,
     spans::{self, Collect, Items, Search, View},
-    unfold, Basis, Error, Instant, IntoQueryTime, Limits, Next, Occurrence, Occurrences, Page,
-    Parameters, Plan, Policy, QueryTime, Reason, Spans, Zone,
+    unfold, Basis, Error, Gap, Instant, IntoQueryTime, Limits, Next, Occurrence, Occurrences,
+    Overlap, Page, Parameters, Plan, Policy, QueryTime, Reason, Spans, Zone,
 };
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -917,8 +917,11 @@ struct Source<'a, 'b> {
     unfailing: bool,
     limit: i64,
     done: bool,
-    /// The first projection of the rejected label that ended the search.
-    fault: Option<i64>,
+    /// The first rejected label, by its first projection.
+    fault: Option<(i64, Error)>,
+    /// Whether to go on after it. Another source can fail in another way, and an item
+    /// behind this label then decides which of them count.
+    on: bool,
 }
 
 impl Source<'_, '_> {
@@ -927,19 +930,16 @@ impl Source<'_, '_> {
     fn narrow(&mut self) {
         let last = self.pool.last();
         let start = match last {
-            Some(last) if !self.unfailing => self.starts.range(last..).next().copied(),
+            // A source that has failed needs no item of its own.
+            Some(last) if !self.unfailing && self.fault.is_none() => {
+                self.starts.range(last..).next().copied()
+            }
             _ => last,
         };
         if let Some(start) = start {
             let last = start - self.segment.shift + self.segment.width;
             self.limit = self.limit.min(last + 1);
         }
-    }
-    /// The last start of an item that was found, with every one before it, although the
-    /// search ended with a rejected label. Its first projection is `fault`.
-    fn reached(&self, fault: i64) -> Option<i64> {
-        let last = fault + self.segment.shift - self.segment.width;
-        self.starts.range(..=last).next_back().copied()
     }
 }
 
@@ -950,8 +950,16 @@ impl Collect for Source<'_, '_> {
     fn limit(&self) -> i64 {
         self.limit
     }
-    fn fail(&mut self, first: i64) {
-        self.fault = Some(first);
+    fn fail(&mut self, first: i64, error: Error) -> Result<(), Error> {
+        if self.fault.is_none() {
+            self.fault = Some((first, error.clone()));
+            self.narrow();
+        }
+        if self.on {
+            Ok(())
+        } else {
+            Err(error)
+        }
     }
     /// Never an item for the [`Search`], which so looks for one more instance.
     fn take(
@@ -1216,10 +1224,6 @@ impl Series {
     ) -> Result<Vec<Occurrence>, Error> {
         let form = reading.form;
         let stop = reading.view.stop();
-        // A start with every key was taken, and none is left before the end.
-        if last.is_some_and(|last| last >= (stop - 1, i64::MAX)) {
-            return Ok(Vec::new());
-        }
         // A shift can send any range to the window, so all of them are read.
         for _ in &self.overrides.ranges {
             *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
@@ -1248,7 +1252,11 @@ impl Series {
         let ends = plan.ends();
         let own = ends.span_or_default(plan.length());
         let unfailing = plan.0.unfailing();
-        // The faults, each with the last start found before it.
+        // With one kind of fault it does not matter which source has it.
+        let policy = plan.0.policy;
+        let on = policy.gap == Gap::Error && policy.overlap == Overlap::Error;
+        // Each fault with the starts of its source, and the last start whose interval
+        // ends before the rejected label.
         let mut faults = Vec::new();
         let first = self.overrides.between(-1, 0);
         for segment in core::iter::once(&first).chain(&self.overrides.segments) {
@@ -1278,6 +1286,7 @@ impl Series {
                 limit: i64::MAX,
                 done: false,
                 fault: None,
+                on,
             };
             source.narrow();
             if from >= to.min(source.limit) {
@@ -1291,17 +1300,20 @@ impl Series {
                 after: None,
             };
             let mut search = Search::over(view, from, span, source);
-            if let Err(error) = plan.0.gather(&mut search, work) {
-                match search.items.fault {
-                    Some(first) => faults.push((error, search.items.reached(first))),
-                    None => return Err(error),
-                }
+            let found = plan.0.gather(&mut search, work);
+            let Source { fault, starts, .. } = search.items;
+            match (found, fault) {
+                // A budget can run out behind a rejected label.
+                (Err(Error::BudgetExceeded), _) => return Err(Error::BudgetExceeded),
+                (_, Some((first, error))) => faults.push((first + shift - width, error, starts)),
+                (found, None) => found?,
             }
         }
         let mut fault = Fault::default();
-        for (error, reached) in faults {
-            // The segment has an item at or after the last start wanted.
-            if reached.is_none_or(|reached| pool.last().is_none_or(|last| reached < last)) {
+        for (label, error, starts) in faults {
+            // The interval ends at the first item at or after the last start wanted.
+            let last = pool.last().and_then(|last| starts.range(last..).next());
+            if last.is_none_or(|&start| label < start) {
                 fault.note(Err(error));
             }
         }

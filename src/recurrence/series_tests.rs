@@ -341,6 +341,56 @@ fn a_query_with_ranges_keeps_the_bound() {
     keeps_the_bound::<N>(&plan, "20240601T040000Z", 60, 3600, windows);
 }
 
+/// A query that goes on behind a rejected label costs no more than under Skip, which
+/// has no such label. Instances of November move to the days around March 10.
+#[test]
+fn a_search_behind_a_rejected_label_costs_no_more_than_under_skip() {
+    let change = |at: &str, offset| super::super::Transition {
+        at: at.parse().unwrap(),
+        offset: offset * 3600,
+    };
+    let changes = [
+        change("20240310T070000Z", -4),
+        change("20241103T060000Z", -5),
+    ];
+    let zone = Zone::new("Z", "v", -5 * 3600, &changes).unwrap();
+    let text = "DTSTART;TZID=Z:20240309T003000\nDURATION:PT10M\n\
+                RRULE:FREQ=DAILY;BYHOUR=0,1,2;BYMINUTE=30";
+    let schedule = Schedule::parse(text).unwrap();
+    let skip = Policy {
+        gap: Gap::Skip,
+        overlap: Overlap::Skip,
+        ..REJECT
+    };
+    let range = [(at("20241102T063000Z"), Some((at("20240309T061500Z"), 60)))];
+    let [reject, skip] = [REJECT, skip].map(|policy| {
+        let plan = schedule.compile_in(zone.clone(), policy).unwrap();
+        with_ranges(&plan, &range, |_| true)
+    });
+    let mut kinds = [0; 2];
+    for hour in 0..48 {
+        let a = at("20240309T060000Z") + hour * 3600;
+        for items in [1, 2, 9] {
+            let query = |series: &Series, work| {
+                let limits = Limits { items, work };
+                measure(|| series.overlapping(span(a, a + 64_800), limits))
+            };
+            let (page, most) = query(&skip, usize::MAX);
+            assert!(page.is_ok());
+            let (answer, spent) = query(&reject, usize::MAX);
+            assert!(spent <= most, "{hour} {items}: {spent}, not {most}");
+            kinds[0] += usize::from(answer == Err(Error::MissingTime));
+            kinds[1] += usize::from(answer == Err(Error::RepeatedTime));
+            // A smaller budget gives no other fault.
+            for work in 0..spent {
+                assert_eq!(query(&reject, work).0, Err(Error::BudgetExceeded));
+            }
+            assert_eq!(query(&reject, spent).0, answer);
+        }
+    }
+    assert!(kinds.iter().all(|&n| n > 9), "{kinds:?}");
+}
+
 fn keeps_the_bound<const N: usize>(
     plan: &Plan,
     first: &str,

@@ -830,6 +830,11 @@ one that it needs. So `next` on a series with 65,536 ranges costs little more th
 65,536 units. Otherwise [a rejected label](#errors-on-a-series) can fail the query in each
 interval, and each is searched up to its first item from there on.
 
+Under a policy with Error for both gaps and overlaps, a rejected label does not end the
+search of its interval, because an item behind it can be the lookahead that decides
+whether another interval fails, and with which fault. Such a query spends at most what it
+would spend under Skip in place of Error.
+
 One long override therefore puts others in reach. With 1,000 overrides of an hour,
 one a day, and one of 100 days, a query for one hour examines up to about 100 more.
 It never examines more than all of them. (Choice) The alternative is an index of
@@ -892,9 +897,9 @@ plan. An interval is empty only if it is empty before it is cut at s, and such a
 interval fails on nothing. An interval that is cut at s is not empty, also when it
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
-at DTSTART. If more than one interval fails, the fault that is reported is the first in
-[the order of a set](#when-a-member-of-a-set-fails), as if each source were a member.
-(Choice) Only a series with a range has more than one interval. The alternative leaves the
+at DTSTART. If more than one interval fails, the fault that is reported is the first of theirs in
+[the fixed order of a set](#when-a-member-of-a-set-fails), rule 4 there. Neither the
+instants of the labels nor the order of the sources matter. (Choice) Only a series with a range has more than one interval. The alternative leaves the
 fault unspecified. In New York under gap and overlap Error, take
 `DTSTART;TZID=America/New_York:20240309T013000` with
 `FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30`, the range March 9 01:30 → November 2 01:30 and a
