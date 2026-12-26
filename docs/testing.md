@@ -1264,28 +1264,35 @@ of one name, by an author who wrote neither. Both give the same answer if
 first is every hand-derived case, with every name in its file and not only the names that its rows
 use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
 part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
-that a row takes is compared by its version there. An ignored test asks for its offsets.
+that a row takes is compared by its version there, and another ignored test asks for its offsets.
+Both are ignored: `mise run fresh-properties` runs them. By default the model alone runs the cases
+here, against all that they state, and
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the evaluator against the same
+expected values.
 
-[vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files by
-default: one to four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside
-it, starts outside the rule, RDATE values before and after the start or on an onset of another
-observance, a second definition that is equal as read or differs in one thing, folded lines,
-unusual names and edits of single lines. An UNTIL or RDATE that has to meet an onset takes it
-from the model. That only aims: both sides then read the text. 284 of the 500 files give a
-zone, 11 have no definition of the name, and the others are refused for 25 reasons. The count of
-each answer is pinned for the fixed seed. A last test has 33 pairs of definitions at a limit and
-one past it, built from the arithmetic of the document. In six of them the last period reaches
-the limit on the days of the periods.
+[vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files: one to
+four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside it, starts outside
+the rule, RDATE values before and after the start or on an onset of another observance, a second
+definition that is equal as read or differs in one thing, folded lines, unusual names and edits of
+single lines. An UNTIL or RDATE that has to meet an onset takes it from the model. That only aims:
+both sides then read the text. 284 of the 500 files give a zone, 11 have no definition of the name,
+and the others are refused for 25 reasons. The count of each answer is pinned for the fixed seed. By
+default the first 100 files of that seed are compared, without the counts. The test of all 500 is
+ignored, and `mise run fresh-properties` runs it twice: from a new seed, and from the fixed seed
+with the counts. A last test has 33 pairs of definitions at a limit and one past it, built from the
+arithmetic of the document. In six of them the last period reaches the limit on the days of the
+periods.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared
-PROPTEST_CASES=20000 cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated
-PROPTEST_RNG_SEED=7 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared -- --include-ignored
+PROPTEST_CASES=20000 cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated -- --include-ignored
+PROPTEST_RNG_SEED=7 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated -- --include-ignored
 ```
 
 A difference prints the shrunk file and both answers. It is not saved, because the pinned counts
 are those of the fixed seed alone: keep the printed file as a test. `mise run fresh-properties`
-runs the generated files from a new seed.
+runs the generated files from a new seed, and then with the fixed one.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1389,9 +1396,16 @@ and the sentence of the profile. Two more lists are pinned:
 ical4j continues the last rules of a zone from the day of the recording, 2026-12-25. If the
 results are recorded again, the date in `vtimezone_libraries.rs` changes with them.
 
-By default the evaluator reads 12 generated files, 16 vendored ones with different definitions and
-the written files that `vtimezone_compared.rs` does not have. The model reads all of them. An
-ignored test gives the evaluator the rest, and `mise run fresh-properties` runs it.
+By default every vendored file is compared, and of the written and generated files a sample of 51.
+The sample has each combination of habits and each outcome that the pinned lists of these two sets
+name, every file of the list of definitions against the profile, and the files of the examples. It
+doesn't check how many definitions are in each class. The tests of the whole written set, the whole
+generated set and the list against the profile over all files are ignored, and
+`mise run fresh-properties` runs them. So by default a recorded offset that changes in a written or
+generated file outside the sample is not noticed.
+
+The evaluator is asked for the zones of 16 vendored files with different definitions, and by the
+ignored tests for every other file too.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_recorded
