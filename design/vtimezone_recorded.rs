@@ -92,8 +92,9 @@ struct File {
     zones: Option<BTreeMap<(usize, String), Ours>>,
 }
 
-/// The lines of a set, and whether the evaluator is asked for the zones of the file by
-/// default. A zone without an end takes it about 0.3 seconds. The files of `written/zones/`
+/// The lines of a set, and whether the evaluator is asked for the zones of the file when a
+/// test other than `every_recorded_file` reads it. A zone without an end takes it about 0.3
+/// seconds. The files of `written/zones/`
 /// are those that `vtimezone_compared.rs` gives both sides, name by name. Of the 12
 /// generated files of a kind it reads one. Of the vendored files it reads each fourth that
 /// has definitions which no earlier one has. `every_recorded_file` has the others.
@@ -190,21 +191,50 @@ fn view(zone: &Defined, ranges: &[(i64, i64)]) -> Offsets {
     ranges.iter().map(range).collect()
 }
 
-/// The files of a set, read once.
-fn files(set: &str) -> &'static [File] {
-    static FILES: [OnceLock<Vec<File>>; 3] = [const { OnceLock::new() }; 3];
-    let place = SETS.iter().position(|name| *name == set).expect("a set");
-    FILES[place].get_or_init(|| on_every_core(&asked(set), |(line, ask)| file(line, *ask)))
+/// The lines of the first library for a set and, once a test needs it, each file.
+struct Set {
+    asked: Vec<(Value, bool)>,
+    files: Vec<OnceLock<File>>,
+}
+
+fn set_of(name: &str) -> &'static Set {
+    static FILES: [OnceLock<Set>; 3] = [const { OnceLock::new() }; 3];
+    let place = SETS.iter().position(|set| *set == name).expect("a set");
+    FILES[place].get_or_init(|| {
+        let asked = asked(name);
+        let files = asked.iter().map(|_| OnceLock::new()).collect();
+        Set { asked, files }
+    })
+}
+
+/// A file of a set, read once.
+fn file_at(set: &str, place: usize) -> &'static File {
+    let set = set_of(set);
+    let (line, ask) = &set.asked[place];
+    set.files[place].get_or_init(|| file(line, *ask))
+}
+
+/// The places of all files of a set.
+fn every_place(set: &str) -> Vec<usize> {
+    (0..set_of(set).asked.len()).collect()
+}
+
+/// The files at these places of a set.
+fn files(set: &str, places: &[usize]) -> Vec<&'static File> {
+    on_every_core(places, |&place| file_at(set, place))
 }
 
 // ---------------------------------------------------------------- a library
 
-/// The lines of a library by the file. ical.js has three for each, one for each way of
+/// The lines of a library for the files at these places. ical.js has three for each, one for each way of
 /// giving it zones. They have the same offsets for a definition, so the first is used.
-fn answers(name: &str, library: Library, set: &str) -> Vec<Value> {
+fn answers(name: &str, library: Library, set: &str, places: &[usize]) -> Vec<Value> {
     let lines = lines(name, set);
     let ways = if library == Library::IcalJs { 3 } else { 1 };
-    for (lines, file) in lines.chunks(ways).zip(files(set)) {
+    assert_eq!(lines.len(), ways * set_of(set).asked.len(), "{name} {set}");
+    let chunks: Vec<_> = lines.chunks(ways).collect();
+    for (&place, file) in places.iter().zip(files(set, places)) {
+        let lines = chunks[place];
         assert!(lines.iter().all(|line| id(line) == file.id), "{}", file.id);
         for key in file.zones.iter().flat_map(BTreeMap::keys) {
             let mut answers = lines.iter().map(|line| theirs(line, file, library, key));
@@ -212,7 +242,10 @@ fn answers(name: &str, library: Library, set: &str) -> Vec<Value> {
             assert!(answers.all(|answer| answer == first), "{} {key:?}", file.id);
         }
     }
-    lines.into_iter().step_by(ways).collect()
+    places
+        .iter()
+        .map(|&place| chunks[place][0].clone())
+        .collect()
 }
 
 /// The offsets that a library has for a definition, or the word for having none.
@@ -282,18 +315,18 @@ fn habits(
 
 /// The classes of a set: how many zones of each library agree, differ by some habits or
 /// have no answer, and what a library says of a definition that the profile refuses.
-fn classes(set: &str) -> Vec<String> {
-    let files = files(set);
+fn classes(set: &str, places: &[usize]) -> Vec<String> {
+    let files = files(set, places);
     let faults = files.iter().filter(|file| file.zones.is_none()).count();
     let mut classes = vec![format!("{faults} files with a fault of the stream")];
     // By the reason of the profile, the outcomes of each library.
     let mut refused: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (name, library) in LIBRARIES {
-        let lines = answers(name, library, set);
+        let lines = answers(name, library, set, places);
         let zones = |place: usize| files[place].zones.iter().flatten().map(move |z| (place, z));
         let zones: Vec<_> = (0..files.len()).flat_map(zones).collect();
         let class = |&(place, (key, ours)): &(usize, (&(usize, String), &Ours))| {
-            let file = &files[place];
+            let file = files[place];
             let theirs = theirs(&lines[place], file, library, key);
             match (ours, theirs) {
                 (Ours::Fault(_), Ok(_)) => "answers".into(),
@@ -353,21 +386,134 @@ fn pinned(found: &[String], pinned: &[&str]) {
 }
 
 #[test]
+#[ignore = "every written file, run by mise run fresh-properties"]
 fn written_zones() {
-    pinned(&classes("written"), WRITTEN);
+    pinned(&classes("written", &every_place("written")), WRITTEN);
 }
 
 #[test]
+#[ignore = "every generated file, run by mise run fresh-properties"]
 fn generated_zones() {
-    pinned(&classes("generated"), GENERATED);
+    pinned(&classes("generated", &every_place("generated")), GENERATED);
 }
 
 #[test]
 fn vendored_zones() {
-    pinned(&classes("vendored"), VENDORED);
+    pinned(&classes("vendored", &every_place("vendored")), VENDORED);
 }
 
-/// The files that the evaluator doesn't read by default.
+/// The written and generated files that are compared by default: together they have each
+/// class of [`WRITTEN`] and [`GENERATED`], every file of [`AGAINST`] and the files of
+/// [`EXAMPLES`] in these sets.
+const SAMPLE: &[&str] = &[
+    "change-of-rules-0",
+    "change-of-rules-1",
+    "dates-1",
+    "dates-8",
+    "known-name-of-some-years-0",
+    "known-name-of-some-years-1",
+    "not-utf-8-in-a-zone-definition.ics",
+    "one-offset-2",
+    "two-objects-one-name-1",
+    "zone-definition-in-a-to-do.ics",
+    "zone-definition-that-disagrees.ics",
+    "zones/change-of-an-odd-number-of-seconds.ics",
+    "zones/changes-a-second-closer.ics",
+    "zones/changes-too-close-in-a-later-year.ics",
+    "zones/components-in-a-definition.ics",
+    "zones/count-does-not-bound-the-periods.ics",
+    "zones/count-of-424-from-1601.ics",
+    "zones/definition-in-another-object.ics",
+    "zones/definitions-that-differ-as-read.ics",
+    "zones/definitions-without-an-observance.ics",
+    "zones/every-second-of-a-year-before-the-start.ics",
+    "zones/excluded-onset.ics",
+    "zones/extra-onset-before-the-start.ics",
+    "zones/extra-onsets-at-fault.ics",
+    "zones/fault-in-a-first-definition.ics",
+    "zones/fault-in-a-third-definition.ics",
+    "zones/first-onset-is-the-first-instant.ics",
+    "zones/forms-that-are-accepted.ics",
+    "zones/name-with-a-blank-at-the-end.ics",
+    "zones/name-with-another-backslash.ics",
+    "zones/nameless-definition-with-a-fault.ics",
+    "zones/not-utf-8-in-an-observance.ics",
+    "zones/observances-that-lack-a-property.ics",
+    "zones/offsets-at-their-bounds.ics",
+    "zones/one-definition-in-two-forms.ics",
+    "zones/one-observance-without-an-onset.ics",
+    "zones/one-until-in-two-forms.ics",
+    "zones/onset-at-the-second-second.ics",
+    "zones/onsets-before-the-first-year-over-the-limit.ics",
+    "zones/order-of-the-faults-of-one-line.ics",
+    "zones/parameters-of-a-start-at-fault.ics",
+    "zones/periods-before-a-conflict.ics",
+    "zones/periods-of-a-yearly-rule.ics",
+    "zones/position-in-the-last-week.ics",
+    "zones/position-that-the-last-week-lacks.ics",
+    "zones/properties-that-occur-twice.ics",
+    "zones/rules-of-an-observance-at-fault.ics",
+    "zones/second-rule-of-an-observance.ics",
+    "zones/start-that-spends-no-count.ics",
+    "zones/starts-of-an-observance-at-fault.ics",
+    "zones/until-after-the-last-year.ics",
+];
+
+/// The classes of the pinned lines without their numbers.
+fn kinds<S: AsRef<str>>(lines: &[S]) -> BTreeSet<String> {
+    let word = |counted: &str| {
+        let (count, word) = counted.split_once(' ').expect("a number and a class");
+        (count.parse::<usize>().expect("a number") > 0).then(|| word.to_string())
+    };
+    let mut kinds = BTreeSet::new();
+    for line in lines {
+        let line = line.as_ref();
+        let Some((head, rest)) = line.split_once(": ") else {
+            let faults = word(line);
+            kinds.extend(faults);
+            continue;
+        };
+        if LIBRARIES.iter().any(|(name, _)| *name == head) {
+            kinds.extend(word(rest).map(|word| format!("{head}: {word}")));
+            continue;
+        }
+        for own in rest.split("; ") {
+            let (library, outcomes) = own.split_once(' ').expect("a library");
+            let outcomes = outcomes.split(", ").filter_map(word);
+            kinds.extend(outcomes.map(|word| format!("{head}: {library} {word}")));
+        }
+    }
+    kinds
+}
+
+fn place_in(set: &str, file: &str) -> Option<usize> {
+    let asked = &set_of(set).asked;
+    asked.iter().position(|(line, _)| id(line) == file)
+}
+
+/// [`SAMPLE`] has every class of the written and the generated files.
+#[test]
+fn a_sample_of_the_written_and_generated_files() {
+    let mut found = 0;
+    for (set, pinned) in [("written", WRITTEN), ("generated", GENERATED)] {
+        let places: Vec<_> = SAMPLE
+            .iter()
+            .filter_map(|file| place_in(set, file))
+            .collect();
+        found += places.len();
+        let sample = kinds(&classes(set, &places));
+        let all = kinds(pinned);
+        let missing: Vec<_> = all.difference(&sample).collect();
+        let other: Vec<_> = sample.difference(&all).collect();
+        assert!(
+            missing.is_empty() && other.is_empty(),
+            "{set}: missing {missing:?}, other {other:?}"
+        );
+    }
+    assert_eq!(found, SAMPLE.len(), "a file of the sample is not there");
+}
+
+/// The files that the evaluator doesn't read in a test of a whole set.
 #[test]
 #[ignore = "two minutes of work without optimization, run by mise run fresh-properties"]
 fn every_recorded_file() {
@@ -402,15 +548,11 @@ fn at(offsets: &Offsets, ranges: &[(i64, i64)], at: i64) -> i64 {
 
 /// The recorded offsets of a file and a name, and the file.
 fn recorded(library: Library, id: &str, name: &str) -> (&'static File, usize, Offsets) {
-    let set = SETS
+    let mut found = SETS
         .iter()
-        .find(|set| files(set).iter().any(|file| file.id == id));
-    let set = set.unwrap_or_else(|| panic!("{id}"));
-    let place = files(set)
-        .iter()
-        .position(|file| file.id == id)
-        .expect("a file");
-    let file = &files(set)[place];
+        .filter_map(|set| Some((*set, place_in(set, id)?)));
+    let (set, place) = found.next().unwrap_or_else(|| panic!("{id}"));
+    let file = file_at(set, place);
     let (version, _) = LIBRARIES
         .iter()
         .find(|own| own.1 == library)
@@ -468,52 +610,74 @@ fn an_example_of_each_habit() {
 
 // ---------------------------------------------------------------- all against the profile
 
-/// The definitions for which every library has the same offsets, and Occura others or none,
-/// and the files that every library reads and Occura refuses.
-/// Three of them give the offsets. Those of ical.js are what its way of asking makes of the
-/// same offsets.
-#[test]
-fn all_libraries_against_the_profile() {
+/// The definitions of these files for which every library has the same offsets, and Occura
+/// others or none, and the files that every library reads and Occura refuses.
+fn against(set: &str, places: &[usize]) -> Vec<String> {
     let mut found = Vec::new();
-    for set in SETS {
-        let files = files(set);
-        let all = LIBRARIES.map(|(name, library)| (library, answers(name, library, set)));
-        for (place, file) in files.iter().enumerate() {
-            let read = all
-                .iter()
-                .all(|(_, lines)| lines[place]["status"] == "read");
-            if file.zones.is_none() && read {
-                found.push(format!("{}: a fault of the stream", file.id));
+    let files = files(set, places);
+    let all = LIBRARIES.map(|(name, library)| (library, answers(name, library, set, places)));
+    for (place, file) in files.iter().enumerate() {
+        let read = all
+            .iter()
+            .all(|(_, lines)| lines[place]["status"] == "read");
+        if file.zones.is_none() && read {
+            found.push(format!("{}: a fault of the stream", file.id));
+        }
+        for (key, ours) in file.zones.iter().flatten() {
+            let answers = all
+                .each_ref()
+                .map(|(library, lines)| theirs(&lines[place], file, *library, key));
+            let zone = matches!(ours, Ours::Zone(_));
+            let silent = answers.iter().all(Result::is_err);
+            assert!(!(zone && silent), "{}: every library refuses it", file.id);
+            let [Ok(first), Ok(second), Ok(js), Ok(fourth)] = &answers else {
+                continue;
+            };
+            let ranges = 0..file.ranges.len();
+            let ways = [Some(false), Some(true), None].map(|zero| match zero {
+                Some(zero) => as_readings(first, &file.ranges, zero),
+                None => first.clone(),
+            });
+            let same = |place: usize| ways.iter().any(|way| way[place] == js[place]);
+            if first != second || second != fourth || !ranges.clone().all(same) {
+                continue;
             }
-            for (key, ours) in file.zones.iter().flatten() {
-                let answers = all
-                    .each_ref()
-                    .map(|(library, lines)| theirs(&lines[place], file, *library, key));
-                let zone = matches!(ours, Ours::Zone(_));
-                let silent = answers.iter().all(Result::is_err);
-                assert!(!(zone && silent), "{}: every library refuses it", file.id);
-                let [Ok(first), Ok(second), Ok(js), Ok(fourth)] = &answers else {
-                    continue;
-                };
-                let ranges = 0..file.ranges.len();
-                let ways = [Some(false), Some(true), None].map(|zero| match zero {
-                    Some(zero) => as_readings(first, &file.ranges, zero),
-                    None => first.clone(),
-                });
-                let same = |place: usize| ways.iter().any(|way| way[place] == js[place]);
-                if first != second || second != fourth || !ranges.clone().all(same) {
-                    continue;
-                }
-                let word = match ours {
-                    Ours::Zone(zone) if view(&zone.0, &file.ranges) == *first => continue,
-                    Ours::Zone(_) => "another zone",
-                    Ours::Fault((fault, _)) => fault,
-                };
-                found.push(format!("{} {}: {word}", file.id, key.1));
-            }
+            let word = match ours {
+                Ours::Zone(zone) if view(&zone.0, &file.ranges) == *first => continue,
+                Ours::Zone(_) => "another zone",
+                Ours::Fault((fault, _)) => fault,
+            };
+            found.push(format!("{} {}: {word}", file.id, key.1));
         }
     }
-    pinned(&found, AGAINST);
+    found
+}
+
+/// The list of [`against`] for every file. Three of the libraries give the offsets. Those of
+/// ical.js are what its way of asking makes of the same offsets.
+#[test]
+#[ignore = "every file, run by mise run fresh-properties"]
+fn all_libraries_against_the_profile() {
+    let found = SETS.iter().flat_map(|set| against(set, &every_place(set)));
+    pinned(&found.collect::<Vec<_>>(), AGAINST);
+}
+
+/// The same list from the vendored files and [`SAMPLE`].
+#[test]
+fn all_libraries_against_the_profile_in_the_sample() {
+    let found = SETS.iter().flat_map(|set| {
+        let places = match *set {
+            "vendored" => every_place(set),
+            _ => SAMPLE
+                .iter()
+                .filter_map(|file| place_in(set, file))
+                .collect(),
+        };
+        let mut places = places;
+        places.sort_unstable();
+        against(set, &places)
+    });
+    pinned(&found.collect::<Vec<_>>(), AGAINST);
 }
 
 // ---------------------------------------------------------------- the bundled data
@@ -526,7 +690,7 @@ fn vendored_definitions_of_bundled_names() {
     let range = (instant("20000101T000000Z"), instant("20260101T000000Z"));
     let mut same = 0;
     let mut found: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for file in files("vendored") {
+    for file in files("vendored", &every_place("vendored")) {
         for (key, ours) in file.zones.iter().flatten() {
             let bundled = ical::iana(key.1.strip_prefix(PREFIX).unwrap_or(&key.1));
             let (zone, bundled) = match (ours, &bundled) {
