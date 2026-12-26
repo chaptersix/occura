@@ -675,8 +675,6 @@ fn values_of_range() {
     PLAIN.gives(file, &with(CHANGED));
 }
 
-/// A master without a start is a fault whatever else it has, and an earlier one
-/// of its fragment comes first.
 /// RANGE=THISANDFUTURE is refused where the label is taken, until a series takes
 /// a range. So any fault of the key comes first, and one of SEQUENCE does not.
 #[test]
@@ -697,6 +695,8 @@ fn the_place_of_a_range_that_is_not_supported() {
     PLAIN.fails(twice, Invalid(Reason::IcalRepeated), 14);
 }
 
+/// A master without a start is a fault whatever else it has, and an earlier one
+/// of its fragment comes first.
 #[test]
 fn a_master_without_a_start() {
     PLAIN.fails(a().cut([7]), Invalid(Reason::MissingStart), 4);
@@ -847,4 +847,8 @@ fn a_key_with_the_name_of_the_zone() {
     let expected = Err((Invalid(Reason::DateTimeSyntax), 7));
     assert_eq!(long(&bad, 65_498), expected);
     assert_eq!(long(&bad, 65_499), expected);
+    // A cancelled one has no faults of its times.
+    let cancelled = bad.after(14, ["STATUS:CANCELLED"]);
+    assert_eq!(long(&cancelled, 65_481), Ok(vec![]));
+    assert_eq!(long(&cancelled, 65_499), Err((InputLimit, 4)));
 }
