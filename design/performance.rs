@@ -2,10 +2,11 @@
 //! so the timing binary can use the default allocator.
 mod native;
 use occura::recurrence::cron::{Cron, Dialect};
+use occura::recurrence::ical::Stream;
 use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::{
     Error, IanaZone, Instant, Length, Limits, Next, Occurrences, RecurrenceSet, Schedule, Spans,
-    PRE_TRANSITION,
+    Zone, PRE_TRANSITION,
 };
 use std::hint::black_box;
 #[cfg(not(feature = "allocation-counts"))]
@@ -109,6 +110,7 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_cron_matches_ny"
                 | "spans_end_of_daily"
                 | "spans_end_of_ny"
+                | "ical_next"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -461,6 +463,7 @@ fn main() {
 
     temporal(&zone);
     spans(&zone);
+    calendar_files(&zone);
 }
 
 /// The overlap query, and the end of one occurrence. A page is allocated, as
@@ -616,6 +619,76 @@ fn spans(zone: &IanaZone) {
     ]);
     assert_eq!(pairs(&page()), items);
     bench("spans_overlapping_set", page);
+}
+
+/// A calendar file with two events, invented for these rows. The first is a
+/// weekly meeting without one of its Mondays, the second a daily one whose
+/// instance of 1 January 2050 is moved from 09:00 to 15:00.
+const CALENDAR: &[u8] = b"BEGIN:VCALENDAR\r\n\
+    VERSION:2.0\r\n\
+    PRODID:-//Example//EN\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:weekly@example.com\r\n\
+    DTSTAMP:19900101T000000Z\r\n\
+    DTSTART;TZID=America/New_York:19900101T090000\r\n\
+    DURATION:PT1H\r\n\
+    SUMMARY:Weekly\r\n\
+    RRULE:FREQ=WEEKLY\r\n\
+    EXDATE;TZID=America/New_York:20500103T090000\r\n\
+    END:VEVENT\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:daily@example.com\r\n\
+    DTSTAMP:19900101T000000Z\r\n\
+    DTSTART;TZID=America/New_York:19900101T090000\r\n\
+    DURATION:PT1H\r\n\
+    SUMMARY:Daily\r\n\
+    RRULE:FREQ=DAILY\r\n\
+    END:VEVENT\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:daily@example.com\r\n\
+    DTSTAMP:19900101T000000Z\r\n\
+    RECURRENCE-ID;TZID=America/New_York:20500101T090000\r\n\
+    DTSTART;TZID=America/New_York:20500101T150000\r\n\
+    DURATION:PT1H\r\n\
+    SUMMARY:Moved\r\n\
+    END:VEVENT\r\n\
+    END:VCALENDAR\r\n";
+
+/// Reading a file, compiling its events and asking a series. Loading the zone
+/// is outside every row. Reading and compiling allocate. So does a query of a
+/// series with an override, which collects its answer, and a query of a series
+/// without one is asserted to be free.
+fn calendar_files(zone: &IanaZone) {
+    let read = || Stream::read(black_box(CALENDAR)).unwrap();
+    let stream = read();
+    assert_eq!(stream.events().len(), 2);
+    bench("ical_read", read);
+    let zones = |_: &str| -> Result<Zone, Error> { Ok(zone.as_zone()) };
+    let after = tick("20500101T090000Z");
+    // 1 January 2050 is a Saturday. Monday the 3rd is excluded, so the weekly
+    // meeting is next on the 10th, at 09:00 EST. The daily one is that day at
+    // 15:00 EST.
+    for (row, query, event, answer) in [
+        ("ical_compile", "ical_next", 0, "20500110T140000Z"),
+        (
+            "ical_compile_override",
+            "ical_next_override",
+            1,
+            "20500101T200000Z",
+        ),
+    ] {
+        let event = stream.events().nth(event).unwrap();
+        let compile = || {
+            black_box(&event)
+                .compile(black_box(&zones), None, PRE_TRANSITION)
+                .unwrap()
+        };
+        let series = compile();
+        let next = || black_box(&series).next(black_box(after), 100);
+        assert_eq!(next(), Ok(Next::At(tick(answer))), "{query}");
+        bench(row, compile);
+        bench(query, next);
+    }
 }
 
 /// Queries of sub-daily rules in a zone that the shortcuts of `next` for

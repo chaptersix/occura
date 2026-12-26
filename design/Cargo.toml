@@ -200,3 +200,10 @@ debug-assertions = true
 [[test]]
 name = "vendor"
 path = "vendor.rs"
+
+[[test]]
+name = "ical_sweep"
+path = "ical_sweep.rs"
+# Only the sweeps and `mise run corpora` run it, by name. In a default run it
+# would repeat the reader's own tests, which come with its copy of the reader.
+test = false
