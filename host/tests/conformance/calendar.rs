@@ -18,7 +18,11 @@ pub struct Case {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Open {
-    text: String,
+    /// Its UTF-8 is the file.
+    text: Option<String>,
+    /// In place of `text`, for a file that is not UTF-8: two hexadecimal
+    /// digits for each octet.
+    octets: Option<String>,
     zone: Option<String>,
     policy: Option<String>,
 }
@@ -71,13 +75,23 @@ mod run {
     use occura_host::{open_calendar, versions, Calendar, CalendarStop, NamedPolicy};
     use std::collections::BTreeSet;
 
+    fn file(open: &Open) -> Vec<u8> {
+        match (&open.text, &open.octets) {
+            (Some(text), None) => text.as_bytes().into(),
+            (None, Some(digits)) => {
+                let digit = |c: &u8| char::from(*c).to_digit(16).expect("a digit") as u8;
+                let digits: Vec<_> = digits.as_bytes().iter().map(digit).collect();
+                let (octets, rest) = digits.as_chunks::<2>();
+                assert!(rest.is_empty(), "an odd number of digits");
+                octets.iter().map(|[high, low]| high << 4 | low).collect()
+            }
+            _ => panic!("either `text` or `octets`"),
+        }
+    }
+
     fn open(open: &Open) -> Result<Calendar, CalendarStop> {
         let policy = open.policy.as_deref().map(NamedPolicy::from_name);
-        open_calendar(
-            open.text.as_bytes(),
-            open.zone.as_deref(),
-            policy.transpose()?,
-        )
+        open_calendar(&file(open), open.zone.as_deref(), policy.transpose()?)
     }
 
     fn rows(calendar: &Calendar) -> Vec<Row> {
@@ -223,6 +237,14 @@ mod run {
         let opening = [OutOfRange, Unsynchronized, MissingTime, RepeatedTime];
         assert_eq!(rows, codes(&[&refused[..], &opening].concat()));
         assert_eq!(answers, codes(Status::ALL));
+        // A file that is not UTF-8, refused and with rows.
+        let octets = cases.iter().filter(|c| c.open.octets.is_some());
+        let octets = octets.inspect(|c| {
+            let file = file(&c.open);
+            assert!(std::str::from_utf8(&file).is_err(), "{}", c.name);
+        });
+        let octets: BTreeSet<_> = octets.map(|c| c.expect.rows.is_some()).collect();
+        assert_eq!(octets.len(), 2);
         let kinds = calls.map(|call| match call.query {
             Query::Next { .. } => 0,
             Query::Due { .. } => 1,

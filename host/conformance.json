@@ -2661,6 +2661,31 @@
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": "sometimes"},
       "expect": {"status": 4, "reason": 3, "line": null},
       "calls": []
+    },
+    {
+      "name": "calendar-octets-in-an-event",
+      "source": "docs/icalendar.md#content-lines",
+      "why": "Line 6 is SUMMARY:Caf and the octet E9, which is not UTF-8. It is a property that is skipped, but a line that is not UTF-8 is malformed anywhere in an event. The fault names the line. The UID in line 4 is read, and the event in line 8 is not affected.",
+      "open": {"octets": "424547494e3a5643414c454e4441520d0a56455253494f4e3a322e300d0a424547494e3a564556454e540d0a5549443a610d0a445453544152543a3230323430363033543039303030305a0d0a53554d4d4152593a436166e90d0a454e443a564556454e540d0a424547494e3a564556454e540d0a5549443a620d0a445453544152543a3230323430363033543130303030305a0d0a454e443a564556454e540d0a454e443a5643414c454e4441520d0a", "zone": null, "policy": null},
+      "expect": {"status": 0, "rows": [
+        {"status": 3, "reason": 121, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": 6},
+        {"status": 0, "type": "VEVENT", "uid": "b", "method": null, "line": 8, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "next", "from": 0, "to": 2, "after": 1717372800, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 3, "reason": 121}, {"status": 0, "value": 1717408800}], "resume": null},
+          "utc": {"after": "20240603T000000Z", "rows": [null, "20240603T100000Z"]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-octets-outside-the-events",
+      "source": "docs/icalendar.md#calendar-objects",
+      "why": "Line 3 is X-WR-CALNAME:Caf and the octet E9, which is not UTF-8. It is a malformed line directly in the calendar object, where no row can have the fault. The event is not given.",
+      "open": {"octets": "424547494e3a5643414c454e4441520d0a56455253494f4e3a322e300d0a582d57522d43414c4e414d453a436166e90d0a424547494e3a564556454e540d0a5549443a610d0a445453544152543a3230323430363033543039303030305a0d0a454e443a564556454e540d0a454e443a5643414c454e4441520d0a", "zone": null, "policy": null},
+      "expect": {"status": 3, "reason": 121, "line": 3},
+      "calls": []
     }
   ]
 }
