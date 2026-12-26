@@ -1473,6 +1473,112 @@ fn parameters_compare_without_regard_to_case() {
     assert_eq!(range("range=ALL;Range=ALL"), Some(Fault::Invalid));
 }
 
+/// The lines of one property "are read in the order given, and each is finished before the
+/// next, as in a fragment". A second RECURRENCE-ID "is read after the first one, its RANGE
+/// and the check for RRULE".
+#[test]
+fn a_faulty_second_key_has_the_fault_of_its_line() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    let mixed = Some(Fault::MixedTimeBases);
+    for (second, want) in [
+        (";X-A=1:x", parameter),
+        (";VALUE=TIME:120000", Some(Fault::ValueType)),
+        (";RANGE=THISANDPRIOR:x", parameter),
+        // Its parameters before its RANGE, and its RANGE before its value and basis.
+        (";RANGE=ALL;X-A=1:x", parameter),
+        (";RANGE=ALL:20240604T120060Z", invalid),
+        (":20240604T120060Z", Some(Fault::LeapSecond)),
+        (";TZID=Europe/Berlin:20240604T180000", mixed),
+        (":20240604T120000", mixed),
+        // The repetition, also with a sound RANGE, and before a label is resolved.
+        (":20240604T160000Z", invalid),
+        (";RANGE=THISANDFUTURE:20240604T160000Z", invalid),
+        ("@20240310T023000", invalid),
+    ] {
+        let twice = format!("RECURRENCE-ID{second} STATUS:CANCELLED");
+        assert_eq!(ask(&twice), want, "{twice}");
+        // A third line is not read.
+        assert_eq!(ask(&format!("{key} {twice}")), invalid, "{twice}");
+        // The check for RRULE is before the second line.
+        let ruled = format!("{twice} RRULE:FREQ=DAILY");
+        assert_eq!(ask(&ruled), Some(Fault::Property), "{ruled}");
+    }
+    // The first line is finished first: its value, and its basis.
+    let second = "RECURRENCE-ID;X-A=1:x";
+    assert_eq!(refused(&[&format!("RECURRENCE-ID:2024 {second}")]), invalid);
+    assert_eq!(refused(&[&format!("{BERLIN_KEY} {second}")]), mixed);
+    // Without a master the second line can be the first value with a TZID.
+    let bare = "RECURRENCE-ID:20240604T160000Z";
+    let berlin = format!("{bare} {BERLIN_KEY}");
+    let missing = Some(Fault::MissingZone);
+    assert_eq!(alone(&[&berlin], "America/New_York").err(), missing);
+    assert_eq!(alone(&[&berlin], "Europe/Berlin").err(), invalid);
+}
+
+/// The same for two faulty lines of the other properties.
+#[test]
+fn of_two_faulty_lines_the_first_has_the_fault() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    assert_eq!(ask("DTSTART:2024 DTSTART;X-A=1:1"), invalid);
+    assert_eq!(ask("DURATION:PT0S DURATION;X-A=1:PT1H"), invalid);
+    let berlin = "DTEND;TZID=Europe/Berlin:20240604T210000 DTEND;X-A=1:x";
+    assert_eq!(ask(berlin), Some(Fault::MixedTimeBases));
+}
+
+/// "Parameters of STATUS are never looked at".
+#[test]
+fn parameters_of_status_are_not_looked_at() {
+    for parameters in ["X-A=1", "X-A", "", "X-A=", "VALUE=DATE;VALUE=DATE"] {
+        let o = format!("{JUNE_4} STATUS;{parameters}:CANCELLED");
+        june(&ny(JUNE, &[&o]), &[4], &[]);
+    }
+}
+
+/// "The quotes are not part of the zone name", and a quoted TZID "can contain `:`, `;` or
+/// `,`".
+#[test]
+fn a_quoted_tzid_is_the_zone_without_the_quotes() {
+    let quoted = |text: &str| text.replace('@', ";TZID=\"America/New_York\":");
+    // As the first example of the profile.
+    let o = quoted(JUNE_4);
+    let moved = ["0604T1600: 0604T1900-0604T2030"];
+    june(&ny(JUNE, &[&o]), &[4], &moved);
+    let stamped = quoted(&format!("{JUNE_4} DTSTAMP@20240601T000000Z"));
+    assert_eq!(refused(&[&stamped]), Some(Fault::Invalid));
+    // One line in quotes and the other without have one basis, and a repetition is one.
+    let one = "RECURRENCE-ID@20240604T120000 DTSTART@20240604T150000";
+    let end = quoted("DTEND@20240604T163000");
+    june(&ny(JUNE, &[&format!("{one} {end}")]), &[4], &moved);
+    let twice = ";TZID=\"America/New_York\";TZID=America/New_York:x";
+    each_dated_line(twice, Some(Fault::Invalid));
+    // Without a master the name is that of the given zone, or it is missing.
+    assert_eq!(alone(&[&o], "America/New_York").err(), None);
+    assert_eq!(alone(&[&o], "UTC").err(), Some(Fault::MissingZone));
+    // 12:00 at +14:00 is 22:00Z on the day before.
+    let odd = "Test;East:1,2";
+    let east = Zone::table(odd, 14 * 3_600, &[]);
+    let key = Override::read(&format!("RECURRENCE-ID;TZID=\"{odd}\":20240604T120000"));
+    let series = Series::build(None, &[key.unwrap()], &east, PRE_TRANSITION).unwrap();
+    items(&series, &["0603T2200: 0603T2200-0603T2200"]);
+    // A quoted VALUE names no value type.
+    each_dated_line(";VALUE=\"DATE\":20240604", Some(Fault::ValueType));
+}
+
+/// "One without `=` is `Invalid(Parameter)`", also "an empty parameter".
+#[test]
+fn a_parameter_without_a_value_is_invalid() {
+    for bare in ["X-A", "TZID", "RANGE", ""] {
+        each_dated_line(&format!(";{bare}:20240604T190000Z"), Some(Fault::Invalid));
+        each_dated_line(&format!(";{bare};X-B=1:x"), Some(Fault::Invalid));
+        each_dated_line(&format!(";X-B=1;{bare}:x"), Some(Fault::Parameter));
+    }
+}
+
 #[test]
 fn labels_at_the_edges_of_the_years() {
     let honolulu = |end: &str| {
