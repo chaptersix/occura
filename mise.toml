@@ -245,6 +245,9 @@ run = [
   # The counts of the fixed seed are pinned, and the command before has a new one.
   "env -u PROPTEST_RNG_SEED -u PROPTEST_CASES cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test vtimezone_compared every_generated_definition -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test vtimezone_recorded -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical -- --include-ignored",
+  "env -u PROPTEST_RNG_SEED -u PROPTEST_CASES cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical every_generated -- --ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical_recorded -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
 ]

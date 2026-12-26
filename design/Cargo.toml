@@ -162,6 +162,10 @@ name = "ical"
 path = "ical.rs"
 
 [[test]]
+name = "ical_recorded"
+path = "ical_recorded.rs"
+
+[[test]]
 name = "ical_evaluator"
 path = "ical_evaluator.rs"
 
