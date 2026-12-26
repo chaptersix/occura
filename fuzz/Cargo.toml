@@ -57,6 +57,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "series"
+path = "fuzz_targets/series.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "batch"
 path = "fuzz_targets/batch.rs"
 required-features = ["host"]

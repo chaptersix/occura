@@ -743,6 +743,34 @@ The module has 606,938 bytes, or 212,139 after Node's `gzipSync` at level 9.
 In an earlier build, an `opt-level` of `s` saved 5% of the latter and made
 these calls 1.2 to 2.3 times as slow.
 
+## Series
+
+The `series_` rows of [the workloads](../design/performance.rs) ask a daily event of an
+hour in New York, 60 years after its start, and a daily event in UTC with as many
+overrides as a series can have. [Timings](../design/results/series-time.csv) and
+[allocations](../design/results/series-mem.csv) on Linux x86-64, Intel Xeon at 2.10 GHz,
+a shared VM with four CPUs, rustc 1.101.0, optimized bench profile. The timings are the
+fastest of five runs, and in the others a median is up to 1.8 times as high.
+
+| Row | What it does | p50 | Allocations |
+|---|---|---:|---:|
+| `series_build` | Builds the series with one moved and one cancelled instance | 2.0 µs | 30 |
+| `series_next_plain` | `next` without overrides | 0.40 µs | 0, asserted |
+| `series_next_moved` | `next`, which finds the moved instance | 0.70 µs | 2 |
+| `series_next_range` | `next` under a range that moves and shortens each instance | 0.92 µs | 6 |
+| `series_matches_moved` | `matches` at the start that the moved instance had | 0.51 µs | 2 |
+| `series_overlapping_moved` | Three items over four days, with both overrides | 1.0 µs | 3 |
+| `series_overlapping_range` | The same with the range as well | 1.6 µs | 6 |
+| `series_next_65536` | `next` with every second day moved, 65,536 times | 1.2 µs | 5 |
+| `series_next_65536_ranges` | The same with 65,536 ranges | 0.62 ms | 4 |
+
+Only a series without overrides answers without an allocation. The last row is slow
+because [every query examines every range](engine.md#work-on-a-series).
+
+A series without ranges also reads each replaced instance up to the first one that is
+not replaced, although an override may start before it. If the next 10 instances are all
+replaced, `next` spends 21 units, for 365 it spends 731 and about 0.1 ms.
+
 ## Calendar files
 
 The `ical_` rows of [the workloads](../design/performance.rs) read one file of

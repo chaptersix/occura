@@ -23,6 +23,9 @@ jobs:
             max_len: 256
           - target: cursor
             max_len: 256
+          - target: series
+            max_len: 128
+            options: -len_control=0
           # Slow inputs, so do not begin with short ones.
           - target: batch
             max_len: 512

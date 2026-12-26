@@ -5,7 +5,7 @@ use occura::recurrence::cron::{Cron, Dialect};
 use occura::recurrence::ical::Stream;
 use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::{
-    Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, Zone,
+    Error, IanaZone, Instant, Limits, Next, Occurrences, RecurrenceSet, Schedule, Series, Zone,
     PRE_TRANSITION,
 };
 use std::hint::black_box;
@@ -109,6 +109,7 @@ fn bench<T>(name: &str, f: impl Fn() -> T) {
                 | "temporal_cron_next_mixed"
                 | "temporal_cron_matches_ny"
                 | "ical_next"
+                | "series_next_plain"
         ) {
             assert_eq!(end - a, 0, "{name} allocated");
         }
@@ -461,6 +462,7 @@ fn main() {
 
     temporal(&zone);
     calendar_files(&zone);
+    series(&zone);
 }
 
 /// A calendar file with two events, invented for these rows. The first is a
@@ -530,6 +532,114 @@ fn calendar_files(zone: &IanaZone) {
         assert_eq!(next(), Ok(Next::At(tick(answer))), "{query}");
         bench(row, compile);
         bench(query, next);
+    }
+}
+
+/// A daily event of an hour at 09:00 in New York with overrides, and the most
+/// overrides that a series can have. January is at -05:00.
+fn series(zone: &IanaZone) {
+    let compile = |text: &str| {
+        let schedule = Schedule::parse(text).unwrap();
+        schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap()
+    };
+    let daily =
+        compile("DTSTART;TZID=America/New_York:19900101T090000\nDURATION:PT1H\nRRULE:FREQ=DAILY");
+    // January 3 is at 15:00, and January 4 is cancelled.
+    let changes = [
+        "RECURRENCE-ID;TZID=America/New_York:20500103T090000\n\
+         DTSTART;TZID=America/New_York:20500103T150000\nDURATION:PT1H",
+        "RECURRENCE-ID;TZID=America/New_York:20500104T090000\nSTATUS:CANCELLED",
+    ];
+    // From December 2049 on it is at 10:30 for half an hour.
+    let later = "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=America/New_York:20491201T090000\n\
+                 DTSTART;TZID=America/New_York:20491201T103000\nDURATION:PT30M";
+    let build = |overrides: &[&str]| {
+        let builder = Series::builder(daily.clone());
+        let add =
+            |builder: occura::recurrence::SeriesBuilder, text: &&str| builder.with_override(text);
+        overrides.iter().fold(builder, add).build().unwrap()
+    };
+    let plain = build(&[]);
+    let moved = build(&changes);
+    let ranged = build(&[later, changes[0], changes[1]]);
+    bench("series_build", || build(black_box(&changes)));
+
+    let after = tick("20500102T150000Z");
+    for (name, series, expected) in [
+        ("series_next_plain", &plain, "20500103T140000Z"),
+        ("series_next_moved", &moved, "20500103T200000Z"),
+        ("series_next_range", &ranged, "20500102T153000Z"),
+    ] {
+        let next = || black_box(series).next(black_box(after), 100);
+        assert_eq!(next(), Ok(Next::At(tick(expected))));
+        bench(name, next);
+    }
+    let gone = tick("20500103T140000Z");
+    let matches = || black_box(&moved).matches(black_box(gone), 100);
+    assert_eq!(matches(), Ok(false));
+    bench("series_matches_moved", matches);
+
+    let window = tick("20500102T143000Z")..tick("20500106T000000Z");
+    let limits = Limits {
+        items: 8,
+        work: 100,
+    };
+    for (name, series, expected) in [
+        (
+            "series_overlapping_moved",
+            &moved,
+            [
+                ("20500102T140000Z", "20500102T150000Z"),
+                ("20500103T200000Z", "20500103T210000Z"),
+                ("20500105T140000Z", "20500105T150000Z"),
+            ],
+        ),
+        (
+            "series_overlapping_range",
+            &ranged,
+            [
+                ("20500102T153000Z", "20500102T160000Z"),
+                ("20500103T200000Z", "20500103T210000Z"),
+                ("20500105T153000Z", "20500105T160000Z"),
+            ],
+        ),
+    ] {
+        let page = || {
+            black_box(series)
+                .overlapping(black_box(window.clone()), limits)
+                .unwrap()
+        };
+        let items = page();
+        let items = items.items().iter().map(|item| (item.start(), item.end()));
+        let expected = expected.map(|(start, end)| (tick(start), tick(end)));
+        assert_eq!(items.collect::<Vec<_>>(), expected);
+        bench(name, page);
+    }
+
+    // Every second day is an hour later, 65,536 times to the year 2348. January 3 of
+    // 2050 is day 21,917, an odd one, so only a range moves it.
+    let hour = Schedule::parse("DTSTART:19900101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY");
+    let hour = hour.unwrap().compile().unwrap();
+    let first = tick("19900101T090000Z").unix_seconds();
+    for (name, range, expected) in [
+        ("series_next_65536", "", "20500103T090000Z"),
+        (
+            "series_next_65536_ranges",
+            ";RANGE=THISANDFUTURE",
+            "20500103T100000Z",
+        ),
+    ] {
+        let mut builder = Series::builder(hour.clone());
+        for i in 0..65_536 {
+            let key = first + 2 * i * 86_400;
+            let [key, start] = [key, key + 3_600].map(|t| Instant::from_unix(t).unwrap());
+            let text = format!("RECURRENCE-ID{range}:{key}\nDTSTART:{start}\nDURATION:PT1H");
+            builder = builder.with_override(&text);
+        }
+        let series = builder.build().unwrap();
+        let next = || black_box(&series).next(black_box(after), 70_000);
+        assert_eq!(next(), Ok(Next::At(tick(expected))));
+        bench(name, next);
     }
 }
 
