@@ -33,7 +33,7 @@ theorem horizons (f : Frequency) (wk step : Int) (b : Rule)
 theorem utc_end (seed : Int) (text : RawRule.Bytes) (r : Input)
     (h : ready .utc seed text r) (last : Int) : r.bound ≠ .civil last := by
   obtain ⟨bound,f,ok,_,rfl⟩ := h
-  obtain ⟨ps,_,_,_,_,valid,_,rfl⟩ := (BoundRule.success _ _ _ _).mp ok
+  obtain ⟨ps,_,_,_,_,valid,_,rfl⟩ := (BoundRule.success _ _ _).mp ok
   change StartRule.limit ps ≠ .civil last
   unfold StartRule.limit
   split
@@ -105,8 +105,8 @@ def lists (s : Selectors) (ps : List Int) : Tag → Bool
   | .position => !ps.isEmpty
   | _ => false
 
-theorem flags (b : RuleShape.Basis) (seed : Int) (text : RawRule.Bytes)
-    (p : BoundRule.Bound) (f : Frequency) (ok : BoundRule.bind b seed text = .ok p)
+theorem flags (b : RuleShape.Basis) (text : RawRule.Bytes)
+    (p : BoundRule.Bound) (f : Frequency) (ok : BoundRule.bind b text = .ok p)
     (t : Tag) (list : t ≠ .freq ∧ t ≠ .interval ∧ t ≠ .count ∧ t ≠ .untilPart ∧ t ≠ .weekStart) :
     (p.parts.map Prod.fst).contains t =
       lists (selectors p.parts f) (numbers p.parts .position) t := by
@@ -122,7 +122,7 @@ theorem flags (b : RuleShape.Basis) (seed : Int) (text : RawRule.Bytes)
     have found : (p.parts.map Prod.fst).contains t = true := by
       obtain ⟨a,c,h,_⟩ := List.lookup_eq_some_iff.mp e
       rw [h]; simp
-    obtain ⟨bs,dec⟩ := supplied _ _ _ _ ok _ _ e
+    obtain ⟨bs,dec⟩ := supplied _ _ _ ok _ _ e
     have valid := decoded_presence _ _ _ _ dec list
     rw [found]
     cases t <;> cases x <;> simp [present] at valid <;>
@@ -134,20 +134,20 @@ theorem position_guard (b : RuleShape.Basis) (seed : Int) (text : RawRule.Bytes)
     (r : Input) (h : ready b seed text r) :
     r.positions ≠ [] → RuleShape.anyBy (RuleShape.ofSelectors r.fields false false r.positions) := by
   obtain ⟨p,f,ok,hf,rfl⟩ := h
-  obtain ⟨_,g,hg,valid⟩ := BoundRule.valid_output _ _ _ _ ok
+  obtain ⟨_,g,hg,valid⟩ := BoundRule.valid_output _ _ _ ok
   have eq := Option.some.inj (hf.symm.trans hg)
   subst g
   have guard := valid.2.2.2.2.2
   simp only [shape,RuleShape.anyBy] at guard
-  rw [flags _ _ _ _ f ok .position (by decide),
-      flags _ _ _ _ f ok .month (by decide),
-      flags _ _ _ _ f ok .monthDay (by decide),
-      flags _ _ _ _ f ok .yearDay (by decide),
-      flags _ _ _ _ f ok .week (by decide),
-      flags _ _ _ _ f ok .day (by decide),
-      flags _ _ _ _ f ok .hour (by decide),
-      flags _ _ _ _ f ok .minute (by decide),
-      flags _ _ _ _ f ok .second (by decide)] at guard
+  rw [flags _ _ _ f ok .position (by decide),
+      flags _ _ _ f ok .month (by decide),
+      flags _ _ _ f ok .monthDay (by decide),
+      flags _ _ _ f ok .yearDay (by decide),
+      flags _ _ _ f ok .week (by decide),
+      flags _ _ _ f ok .day (by decide),
+      flags _ _ _ f ok .hour (by decide),
+      flags _ _ _ f ok .minute (by decide),
+      flags _ _ _ f ok .second (by decide)] at guard
   simpa [lists,prepare,RuleShape.anyBy,RuleShape.ofSelectors] using guard
 
 /-- The eight emptiness checks used by RRule::plain, on the prepared

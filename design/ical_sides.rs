@@ -15,7 +15,7 @@ use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
     PRE_TRANSITION,
 };
-use std::cell::{LazyCell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -446,105 +446,6 @@ pub enum Known {
     /// `BYSECOND=60` in a master without DTSTART whose first date is a DATE. The rule is
     /// refused "except on a DATE start", and there is no start. The reader passes the rule.
     LeapWithoutStart,
-    /// The reader still refuses a form that #241 accepts. Step 2 of it changes the reader
-    /// and removes this with [`waits`]. The counts of these differences are pinned.
-    WaitsForStep2Of241,
-}
-
-/// The property lines of every component of a row, by their number. The lines of the
-/// components in it are left out.
-fn components(octets: &[u8]) -> Vec<BTreeMap<usize, String>> {
-    let mut out: Vec<BTreeMap<usize, String>> = Vec::new();
-    let (mut depth, mut row) = (0, false);
-    for line in ical::unfold(octets) {
-        let text = String::from_utf8_lossy(&line.octets).to_string();
-        // A line that is no UTF-8 is malformed, and neither begins nor ends a component.
-        let upper = match std::str::from_utf8(&line.octets) {
-            Ok(text) => text.to_ascii_uppercase(),
-            Err(_) => String::new(),
-        };
-        if let Some(name) = upper.strip_prefix("BEGIN:") {
-            if depth == 1 {
-                row = ["VEVENT", "VTODO", "VJOURNAL"].contains(&name);
-                if row {
-                    out.push(BTreeMap::from([(line.number, String::new())]));
-                }
-            }
-            depth += 1;
-        } else if upper.starts_with("END:") {
-            depth -= 1;
-        } else if depth == 2 && row {
-            let last = out.last_mut().expect("the component of the row");
-            last.insert(line.number, text);
-        }
-    }
-    out
-}
-
-/// Whether a component has its UID more than once and with one value. The reader makes it a
-/// row of its own, so that the rows of the two sides differ.
-fn repeats_its_uid(all: &[BTreeMap<usize, String>]) -> bool {
-    all.iter().any(|lines| {
-        let named = |line: &&String| {
-            let name = line.split([':', ';']).next().unwrap_or_default();
-            name.eq_ignore_ascii_case("UID")
-        };
-        let uids = lines.values().filter(named);
-        let values = uids.filter_map(|line| line.split_once(':'));
-        let values: Vec<_> = values.map(|value| ical::unescape_text(value.1)).collect();
-        values.len() > 1 && values.iter().all(|value| *value == values[0])
-    })
-}
-
-/// [`waits`] for the comparison of files with their own zones, by the octets of the file.
-pub fn waits_in(octets: &[u8], fault: &Place) -> bool {
-    waits(&components(octets), fault)
-}
-
-/// Whether a fault of the reader is one that #241 takes away, and the component has a form
-/// that had it. What the model gives instead is not judged here: that is the work of the
-/// written cases, which `ical.rs` gives to the model alone.
-fn waits(all: &[BTreeMap<usize, String>], (fault, at): &Place) -> bool {
-    let after = all.partition_point(|lines| lines.keys().next() <= Some(at));
-    let Some(lines) = after.checked_sub(1).map(|place| &all[place]) else {
-        return false;
-    };
-    let upper = |line: &String| line.to_ascii_uppercase();
-    let named = |names: &[&str]| -> Vec<String> {
-        let found = lines.values().map(upper);
-        let named = |line: &String| names.contains(&line.split([':', ';']).next().unwrap());
-        found.filter(named).collect()
-    };
-    let value = |line: &str| line.rsplit(':').next().unwrap_or_default().to_string();
-    let own = lines.get(at).map(upper).unwrap_or_default();
-    let own_name = own.split([':', ';']).next().unwrap_or_default();
-    let ends = ["DTSTART", "DTEND", "DUE"];
-    let until = |line: &String| line.contains("UNTIL=");
-    match fault.as_str() {
-        "Unsupported(MixedTimeBases)" => {
-            let zoned = |line: &String| line.contains("TZID=") || line.ends_with('Z');
-            named(&ends).iter().any(zoned)
-        }
-        "Invalid(EndNotLater)" => !named(&ends[1..]).is_empty(),
-        "Invalid(ZeroLength)" => {
-            let zero = |line: &String| !value(line).contains(|c: char| ('1'..='9').contains(&c));
-            named(&["DURATION"]).iter().any(zero)
-        }
-        "Invalid(DurationSyntax)" => {
-            let empty = |line: &String| line.split([',', ':']).any(|part| part.ends_with("DT"));
-            named(&["DURATION", "RDATE"]).iter().any(empty)
-        }
-        "Invalid(UntilBeforeStart)" => named(&["RRULE"]).iter().any(until),
-        "Invalid(UntilType)" => {
-            let date = |line: &String| line.contains("DATE");
-            named(&["RRULE"]).iter().any(until) && named(&["DTSTART"]).iter().any(date)
-        }
-        "Invalid(RulePart)" => named(&["RRULE"]).iter().any(|line| line.ends_with(';')),
-        "Invalid(IcalUid)" => named(&["RECURRENCE-ID"]).is_empty(),
-        "Invalid(IcalRepeated)" => ["UID", "STATUS", "SEQUENCE"].contains(&own_name),
-        "Unsupported(ExpectedUtc)" => own_name == "DTSTAMP" && value(&own).is_empty(),
-        _ => false,
-    }
 }
 
 /// The content lines of the component that begins at a line, up to its end, without those of
@@ -569,15 +470,7 @@ fn component(octets: &[u8], begin: usize) -> Vec<String> {
 }
 
 /// The class of the difference between two answers of one row, if both faults fit one.
-fn known(
-    octets: &[u8],
-    all: &[BTreeMap<usize, String>],
-    model: &Result<Vec<Item>, Place>,
-    reader: &Place,
-) -> Option<Known> {
-    if waits(all, reader) {
-        return Some(Known::WaitsForStep2Of241);
-    }
+fn known(octets: &[u8], model: &Result<Vec<Item>, Place>, reader: &Place) -> Option<Known> {
     let lines = component(octets, reader.1);
     let any = |names: &[&str], has: &dyn Fn(&str) -> bool| {
         let named = |line: &&String| names.iter().any(|name| line.starts_with(name));
@@ -623,22 +516,6 @@ pub fn differences(octets: &[u8], model: &Answer, reader: &Answer) -> Vec<Differ
         }
     };
     let mut out = Vec::new();
-    // Read once for all rows, and only if two answers differ.
-    let all = LazyCell::new(|| components(octets));
-    let line = |rows: &[Row]| {
-        rows.iter()
-            .map(|r| (r.uid.clone(), r.line))
-            .collect::<Vec<_>>()
-    };
-    if line(model) != line(reader) && repeats_its_uid(&all) {
-        let known = Some(Known::WaitsForStep2Of241);
-        let text = "a UID that is written twice".into();
-        return vec![Difference {
-            row: 0,
-            known,
-            text,
-        }];
-    }
     if model.len() != reader.len() {
         let (model, reader) = (model.len(), reader.len());
         out.push(stream(format!("model {model} rows, reader {reader}")));
@@ -666,7 +543,7 @@ pub fn differences(octets: &[u8], model: &Answer, reader: &Answer) -> Vec<Differ
         };
         if !gives {
             let fault = reader.gives.as_ref().err();
-            let known = fault.and_then(|fault| known(octets, &all, &model.gives, fault));
+            let known = fault.and_then(|fault| known(octets, &model.gives, fault));
             differ(known, &(&model.gives, &reader.gives));
             continue;
         }

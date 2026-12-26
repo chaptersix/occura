@@ -292,7 +292,15 @@ impl Schedule {
         {
             return Err(Error::MissingZone);
         }
-        Plan::new(self, Some(zone), policy)
+        self.plan_with(Some(zone), policy)
+    }
+    /// With the zone that the basis needs.
+    pub(super) fn plan_with<S: Instants>(
+        &self,
+        zone: Option<Zone>,
+        policy: Policy,
+    ) -> Result<Plan<S>, Error> {
+        Plan::new(self, zone, policy)
     }
 }
 
@@ -314,11 +322,6 @@ impl<S: Instants> Plan<S> {
         if let Some(start) = s.start {
             let first = hits(borrowed, policy, start)?;
             if let Some(r) = &s.rule {
-                if let (Some(Until::Utc(end)), Some(t)) = (r.until, first[0]) {
-                    if end.0 < t {
-                        return Err(Error::Invalid(Reason::UntilBeforeStart));
-                    }
-                }
                 // Refuse undefined combinations here instead of in queries.
                 Steps::new(r, borrowed, policy, start)?;
             } else {
@@ -497,7 +500,8 @@ impl<S: Instants> Plan<S> {
             Some(Until::Date(t) | Until::Floating(t)) => (hi, t + 1),
             None => (hi, END),
         };
-        if lo < stop {
+        // A rule that ends before its start gives nothing.
+        if lo < stop && seed < local_stop {
             #[cfg(feature = "iana")]
             if let Some(near) = self.near(rule, seed, lo) {
                 let scan = Scan::new(self, rule, seed, lo..stop, local_stop, cap, near);

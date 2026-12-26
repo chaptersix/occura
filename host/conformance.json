@@ -2592,7 +2592,7 @@
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:a\r\nDTSTART:20240603T160000Z\r\nDUE:20240603T170000Z\r\nEND:VTODO\r\nBEGIN:VJOURNAL\r\nUID:a\r\nDTSTART;VALUE=DATE:20240603\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240604T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\\,b\r\nDTSTART:20240605T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
         {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
-        {"status": 3, "reason": 253, "type": "VEVENT", "uid": null, "method": null, "line": 7, "fault_line": 7},
+        {"status": 0, "type": "VEVENT", "uid": null, "method": null, "line": 7, "fault_line": null},
         {"status": 0, "type": "VTODO", "uid": "a", "method": null, "line": 10, "fault_line": null},
         {"status": 5, "type": "VJOURNAL", "uid": "a", "method": null, "line": 15, "fault_line": 15},
         {"status": 0, "type": "VEVENT", "uid": "a", "method": "REQUEST", "line": 23, "fault_line": null},
@@ -2601,8 +2601,69 @@
       "calls": [
         {
           "query": {"call": "spans", "from": 0, "to": 6, "start": 1717430400, "end": 1717545600, "max_items": 2, "room": 8, "row_effort": 100000, "call_effort": 10000000},
-          "expect": {"rows": [{"status": 0, "value": {"items": [], "more": null}}, {"status": 3, "reason": 253}, {"status": 0, "value": {"items": [[1717430400, 1717430400, 1717434000]], "more": null}}, {"status": 5}, {"status": 0, "value": {"items": [[1717491600, 1717491600, 1717491600]], "more": null}}, {"status": 0, "value": {"items": [], "more": null}}], "resume": null},
-          "utc": {"start": "20240603T160000Z", "end": "20240605T000000Z", "rows": [{"items": [], "more": null}, null, {"items": [["20240603T160000Z", "20240603T160000Z", "20240603T170000Z"]], "more": null}, null, {"items": [["20240604T090000Z", "20240604T090000Z", "20240604T090000Z"]], "more": null}, {"items": [], "more": null}]}
+          "expect": {"rows": [{"status": 0, "value": {"items": [], "more": null}}, {"status": 0, "value": {"items": [], "more": null}}, {"status": 0, "value": {"items": [[1717430400, 1717430400, 1717434000]], "more": null}}, {"status": 5}, {"status": 0, "value": {"items": [[1717491600, 1717491600, 1717491600]], "more": null}}, {"status": 0, "value": {"items": [], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T160000Z", "end": "20240605T000000Z", "rows": [{"items": [], "more": null}, {"items": [], "more": null}, {"items": [["20240603T160000Z", "20240603T160000Z", "20240603T170000Z"]], "more": null}, null, {"items": [["20240604T090000Z", "20240604T090000Z", "20240604T090000Z"]], "more": null}, {"items": [], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-ends-in-two-zones",
+      "source": "docs/rfc5545.md#an-end-in-another-zone",
+      "why": "The length is the exact time between the two instants. a: 18:00 New York on March 9 is 23:00Z and 08:00 Berlin is 07:00Z, so 8 hours, also for the next start, 22:00Z on March 10 after the change. b: 1.5 hours to an end in UTC. c: its end has the earlier clock reading, 21:00 New York or 02:00Z, an hour after 02:00 Berlin or 01:00Z. d: 23:00 Berlin is 22:00Z, before the start at 23:00Z. e: an end equal to the start is a length of zero.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240309T180000\r\nDTEND;TZID=Europe/Berlin:20240310T080000\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART;TZID=America/New_York:20240309T180000\r\nDTEND:20240310T003000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Europe/Berlin:20240310T020000\r\nDTEND;TZID=America/New_York:20240309T210000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;TZID=America/New_York:20240309T180000\r\nDTEND;TZID=Europe/Berlin:20240309T230000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:20240309T230000Z\r\nDTEND:20240309T230000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "b", "method": null, "line": 9, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "c", "method": null, "line": 14, "fault_line": null},
+        {"status": 3, "reason": 243, "type": "VEVENT", "uid": "d", "method": null, "line": 19, "fault_line": 19},
+        {"status": 0, "type": "VEVENT", "uid": "e", "method": null, "line": 24, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "spans", "from": 0, "to": 5, "start": 1709942400, "end": 1710201600, "max_items": 4, "room": 16, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [[1710025200, 1710025200, 1710054000], [1710108000, 1710108000, 1710136800]], "more": null}}, {"status": 0, "value": {"items": [[1710025200, 1710025200, 1710030600]], "more": null}}, {"status": 0, "value": {"items": [[1710032400, 1710032400, 1710036000]], "more": null}}, {"status": 3, "reason": 243}, {"status": 0, "value": {"items": [[1710025200, 1710025200, 1710025200]], "more": null}}], "resume": null},
+          "utc": {"start": "20240309T000000Z", "end": "20240312T000000Z", "rows": [{"items": [["20240309T230000Z", "20240309T230000Z", "20240310T070000Z"], ["20240310T220000Z", "20240310T220000Z", "20240311T060000Z"]], "more": null}, {"items": [["20240309T230000Z", "20240309T230000Z", "20240310T003000Z"]], "more": null}, {"items": [["20240310T010000Z", "20240310T010000Z", "20240310T020000Z"]], "more": null}, null, {"items": [["20240309T230000Z", "20240309T230000Z", "20240309T230000Z"]], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-instance-moved-to-another-zone",
+      "source": "docs/rfc5545.md#time-bases",
+      "why": "The times of a changed instance can be in another zone than its key. a: 20:00 Berlin is 18:00Z. b: the same in UTC, with an end in Berlin, 22:00 or 20:00Z. c: a key in another zone than the series is refused, in the line where the instance begins.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;TZID=America/New_York:20240604T120000\r\nDTSTART;TZID=Europe/Berlin:20240604T200000\r\nDTEND;TZID=Europe/Berlin:20240604T210000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nRECURRENCE-ID;TZID=America/New_York:20240604T120000\r\nDTSTART:20240604T180000Z\r\nDTEND;TZID=Europe/Berlin:20240604T220000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nRECURRENCE-ID;TZID=Europe/Berlin:20240604T180000\r\nDTSTART;TZID=Europe/Berlin:20240604T200000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "b", "method": null, "line": 15, "fault_line": null},
+        {"status": 4, "reason": 130, "type": "VEVENT", "uid": "c", "method": null, "line": 27, "fault_line": 33}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "spans", "from": 0, "to": 3, "start": 1717200000, "end": 1717977600, "max_items": 4, "room": 16, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [[1717430400, 1717430400, 1717434000], [1717516800, 1717524000, 1717527600], [1717603200, 1717603200, 1717606800]], "more": null}}, {"status": 0, "value": {"items": [[1717430400, 1717430400, 1717434000], [1717516800, 1717524000, 1717531200], [1717603200, 1717603200, 1717606800]], "more": null}}, {"status": 4, "reason": 130}], "resume": null},
+          "utc": {"start": "20240601T000000Z", "end": "20240610T000000Z", "rows": [{"items": [["20240603T160000Z", "20240603T160000Z", "20240603T170000Z"], ["20240604T160000Z", "20240604T180000Z", "20240604T190000Z"], ["20240605T160000Z", "20240605T160000Z", "20240605T170000Z"]], "more": null}, {"items": [["20240603T160000Z", "20240603T160000Z", "20240603T170000Z"], ["20240604T160000Z", "20240604T180000Z", "20240604T200000Z"], ["20240605T160000Z", "20240605T160000Z", "20240605T170000Z"]], "more": null}, null]}
+        },
+        {
+          "query": {"call": "due", "from": 0, "to": 3, "start": 1717459200, "end": 1717545600, "max_items": 4, "room": 16, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717524000], "more": null}}, {"status": 0, "value": {"items": [1717524000], "more": null}}, {"status": 4, "reason": 130}], "resume": null},
+          "utc": {"start": "20240604T000000Z", "end": "20240605T000000Z", "rows": [{"items": ["20240604T180000Z"], "more": null}, {"items": ["20240604T180000Z"], "more": null}, null]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-without-a-uid",
+      "source": "docs/icalendar.md#uid",
+      "why": "An event without a UID, or with an empty one, is a series of its own, and none is joined with another. A changed instance without a UID belongs to no event and has a fault, in the line where it begins.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nDTSTART:20240603T090000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:\r\nDTSTART:20240603T160000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nRECURRENCE-ID:20240604T090000Z\r\nDTSTART:20240604T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": null, "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": null, "method": null, "line": 7, "fault_line": null},
+        {"status": 3, "reason": 253, "type": "VEVENT", "uid": null, "method": null, "line": 11, "fault_line": 11}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 3, "start": 1717372800, "end": 1717632000, "max_items": 4, "room": 16, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717405200, 1717491600], "more": null}}, {"status": 0, "value": {"items": [1717430400], "more": null}}, {"status": 3, "reason": 253}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240606T000000Z", "rows": [{"items": ["20240603T090000Z", "20240604T090000Z"], "more": null}, {"items": ["20240603T160000Z"], "more": null}, null]}
         }
       ]
     },

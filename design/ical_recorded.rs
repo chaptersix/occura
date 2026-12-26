@@ -1,11 +1,10 @@
 //! What ical-rs, ical4j, ical.js and libical return for the files of the corpus and for
 //! generated files, recorded in `results/`, against what `docs/icalendar.md` gives.
 //!
-//! The answer of the profile is that of the model, and the reader has to give the same, but
-//! for the forms that wait for step 2 of #241. A library's answer then is that answer, or
-//! the answer for the file as the library's [habits](Habit) change it: the model gets the
-//! changed file, and every start and end has to be the recorded one. The reader gets it if
-//! the file defines a zone, as this model takes no zone from a file. What no habits give is in [`OTHER`], by the name of the file and
+//! The answer of the profile is that of the model, and the reader has to give the same. A
+//! library's answer then is that answer, or the answer for the file as the library's
+//! [habits](Habit) change it: the reader gets the changed file, and every start and end has
+//! to be the recorded one. What no habits give is in [`OTHER`], by the name of the file and
 //! with the reason. A difference that has no reason fails the test. Find its cause in the
 //! line, the file and the profile. Don't give a habit a wider meaning, and don't take the
 //! number of libraries that agree for a reason.
@@ -242,10 +241,7 @@ impl File {
     }
 
     fn answer(&self) -> Answer {
-        match self.given.defined {
-            true => reader(&self.octets(), &self.given),
-            false => model(&self.octets(), &self.given),
-        }
+        reader(&self.octets(), &self.given)
     }
 
     /// Every component that can begin a row, as the range of its lines.
@@ -819,9 +815,8 @@ fn profile(input: &Input) -> Ours {
         model(&input.octets, &input.given),
         reader(&input.octets, &input.given),
     );
-    for difference in differences(&input.octets, &model, &reader) {
-        let waits = difference.known == Some(Known::WaitsForStep2Of241);
-        assert!(waits, "{}: {}", input.name, difference.text);
+    if let Some(difference) = differences(&input.octets, &model, &reader).first() {
+        panic!("{}: {}", input.name, difference.text);
     }
     let mut ours = by_key(model, &input.octets, input.set);
     let theirs = by_key(reader, &input.octets, input.set);

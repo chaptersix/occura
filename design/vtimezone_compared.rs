@@ -285,16 +285,6 @@ fn the_model_gives_every_case() {
 
 // ---------------------------------------------------------------- both sides
 
-/// The rows with a form of #241 that the evaluator still refuses, by the case and the line of
-/// the row. One that agrees fails the test, as does one that differs and is not here. Step 2
-/// removes this.
-const WAITS_FOR_STEP_2_OF_241: [(&str, usize); 4] = [
-    ("end-in-a-faulty-definition", 17),
-    ("end-in-the-zone-of-a-definition", 17),
-    ("override-in-the-zone-of-a-definition", 17),
-    ("two-definitions-of-one-zone-are-two-bases", 30),
-];
-
 /// What both sides were compared on in a case.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Both {
@@ -306,8 +296,6 @@ struct Both {
     taken: usize,
     /// Names asked for, in each row: with a zone, with a fault, and undefined.
     names: [usize; 3],
-    /// The lines of the rows that wait.
-    waiting: Vec<usize>,
     differences: Vec<String>,
 }
 
@@ -315,10 +303,8 @@ struct Both {
 fn both(case: &Case, model: &Answer) -> Both {
     let octets = octets(case);
     let evaluator = evaluator(&[&octets], case.mode, &Given::case(&case.case)).remove(0);
-    let found = sides::differences(&octets, model, &evaluator);
     let mut out = Both {
-        differences: found.texts,
-        waiting: found.waiting,
+        differences: sides::differences(model, &evaluator),
         ..Both::default()
     };
     let Ok(model) = model else {
@@ -393,10 +379,8 @@ fn both_sides_agree_on_every_case() {
     let answered: Vec<_> = cases.iter().zip(answers()).collect();
     let done = on_every_core(&answered, |((_, case), answer)| both(case, answer));
     let mut sum = Both::default();
-    let mut waiting = Vec::new();
     for ((_, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
-        waiting.extend(found.waiting.iter().map(|&line| (name, line)));
         let texts = found.differences.iter();
         sum.differences
             .extend(texts.map(|text| format!("{name}: {text}")));
@@ -407,8 +391,6 @@ fn both_sides_agree_on_every_case() {
         (0..3).for_each(|place| sum.names[place] += found.names[place]);
     }
     assert_eq!(cases.len(), 208);
-    waiting.sort_unstable();
-    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241);
     let expected = Both {
         stream_faults: 2,
         // As the cases state: see `COUNTS`.
@@ -416,7 +398,6 @@ fn both_sides_agree_on_every_case() {
         items: 268,
         taken: 137,
         names: [231, 1_466, 83],
-        waiting: vec![],
         differences: vec![],
     };
     assert_eq!(sum, expected);

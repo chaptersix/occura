@@ -256,7 +256,7 @@ fn every_case() {
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     assert_eq!(all.len(), 208);
     // Rows with items, rows with a fault, and zones.
-    assert_eq!(compared, [141, 183, 122]);
+    assert_eq!(compared, [144, 184, 126]);
 }
 
 // ---------------------------------------------------------------- properties

@@ -23,7 +23,6 @@ def ValidInput (s : Input) : Prop :=
 
 inductive Problem where
   | projection (e : Resolution.Error)
-  | untilBeforeStart
 
 def checked : Resolution.Result → Except Problem (List Int)
   | .error e => .error (.projection e)
@@ -87,10 +86,6 @@ theorem collected (z : Zone) (eqLookup : indexed z = scanned z) (ls : List Int) 
         · split at h <;> simp_all
       cases firstProblem z xs <;> simp [eq]
 
-def startProblem : Bound → List Int → Option Problem
-  | .utc last, t :: _ => if last < t then some .untilBeforeStart else none
-  | _, _ => none
-
 def compile (s : Input) : Except Problem Plan :=
   match gather s.zone s.exclusions with
   | .error e => .error e
@@ -98,16 +93,12 @@ def compile (s : Input) : Except Problem Plan :=
     | .error e => .error e
     | .ok additions => match indexed s.zone s.seed with
       | .error e => .error e
-      | .ok start => match startProblem s.bound start with
-        | some e => .error e
-        | none => .ok ⟨s.selectors, ⟨s.seed,[],s.positions,s.bound,imagesFor s.zone,
+      | .ok _ => .ok ⟨s.selectors, ⟨s.seed,[],s.positions,s.bound,imagesFor s.zone,
             materialize [] additions removed,materialize [] removed []⟩,
             s.stride,s.periods,s.zone⟩
 
 def diagnosis (s : Input) : Option Problem :=
-  match firstProblem s.zone (s.exclusions ++ s.additions ++ [s.seed]) with
-  | some e => some e
-  | none => startProblem s.bound (imagesFor s.zone s.seed)
+  firstProblem s.zone (s.exclusions ++ s.additions ++ [s.seed])
 
 theorem append (z : Zone) (xs ys : List Int) :
     firstProblem z (xs ++ ys) = (firstProblem z xs).or (firstProblem z ys) := by
@@ -127,16 +118,7 @@ theorem compilation (s : Input) (ok : ValidInput s) :
     simp [Option.or]
   cases h : scanned s.zone s.seed with
   | error e => rfl
-  | ok ys =>
-    have eq : imagesFor s.zone s.seed = ys := by
-      unfold scanned checked at h
-      unfold imagesFor policyImages
-      split at h
-      · contradiction
-      · split at h <;> simp_all
-    rw [eq]
-    dsimp only [firstProblem]
-    cases startProblem s.bound ys <;> rfl
+  | ok ys => rfl
 
 /-- The reference keeps all projected explicit dates, including duplicates
     and excluded additions. Only evaluation merges them. -/

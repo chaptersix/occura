@@ -7,8 +7,8 @@
 //! hash of a fixed function can be made to collide.
 //!
 //! The names of the definitions of an object are looked up in the same way, with a
-//! name in the place of a row.
-use super::{lines::decoded, Row};
+//! name in the place of a row, and so are the zones of a row by their names.
+use super::{lines::decoded, Row, Zone};
 use alloc::{string::String, vec::Vec};
 use core::mem;
 
@@ -90,6 +90,37 @@ pub(super) struct Probe {
     /// The octet after those, if the UID goes on where the tree does not.
     fork: Option<u8>,
     pub examined: usize,
+}
+
+/// Zones by a name, which need not be their own.
+#[derive(Debug, Default)]
+pub(super) struct Names {
+    tree: Uids,
+    zones: Vec<(String, Zone)>,
+}
+
+impl Texts for [(String, Zone)] {
+    fn text(&self, place: usize) -> Option<&str> {
+        self.get(place).map(|(name, _)| name.as_str())
+    }
+}
+
+impl Names {
+    pub(super) fn find(&self, name: &str) -> (Probe, Option<&Zone>) {
+        let zones = self.zones.as_slice();
+        let probe = self.tree.probe_decoded(zones, name);
+        let zone = self.tree.row(&probe).and_then(|place| zones.get(place));
+        (probe, zone.map(|(_, zone)| zone))
+    }
+    /// Add one that was not found.
+    pub(super) fn add(&mut self, probe: Probe, zone: Zone) {
+        self.tree
+            .add(self.zones.as_slice(), &probe, self.zones.len());
+        self.zones.push((probe.uid, zone));
+    }
+    pub(super) fn zones(&self) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().map(|(_, zone)| zone)
+    }
 }
 
 impl Uids {

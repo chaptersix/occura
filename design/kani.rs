@@ -1464,7 +1464,7 @@ fn rule_bind() {
         &[
             ("accepted == allowed", "SUCCESS"),
             ("date_clocks_ignored ==", "SUCCESS"),
-            ("deferred UTC comparison", "SATISFIED"),
+            ("time of UNTIL dropped", "SATISFIED"),
             ("retained date position", "SATISFIED"),
             ("lost date selector", "SATISFIED"),
         ],

@@ -198,7 +198,7 @@ fn an_unknown_zone_beside_other_events() {
 fn a_fault_of_the_lines() {
     let file = a().after(9, ["Room 4"]);
     PLAIN.fails(file, Invalid(Reason::ContentLine), 10);
-    PLAIN.fails(a().set(5, "UID:"), Invalid(Reason::IcalUid), 5);
+    PLAIN.fails(alone().set(12, "UID:"), Invalid(Reason::IcalUid), 5);
 }
 
 #[test]
@@ -257,6 +257,122 @@ fn an_undated_component_is_not_evaluated() {
 
 // ---- zones ----
 
+/// Each TZID is asked for once: that of the master, that of its end, and those of
+/// its overrides in the order in which they need them.
+#[test]
+fn several_zones_in_one_row() {
+    let names = RefCell::new(Vec::new());
+    let zones = |name: &str| {
+        names.borrow_mut().push(name.to_string());
+        IanaZones.zone(name)
+    };
+    let second = also(&[
+        "RECURRENCE-ID:20240605T160000Z",
+        "DTSTART;TZID=Europe/London:20240605T200000",
+        "DTEND;TZID=Asia/Tokyo:20240606T043000",
+    ]);
+    let octets = b()
+        .set(8, "DTEND;TZID=Europe/London:20240603T180000")
+        .set(14, "DTSTART;TZID=Asia/Tokyo:20240605T040000")
+        .after(16, second)
+        .octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let series = event.compile(&zones, None, PRE_TRANSITION).unwrap();
+    // 18:00 in London is 17:00Z. 04:00 and 04:30 in Tokyo are 19:00Z and 19:30Z.
+    let fifth = "20240605T160000Z 20240605T190000Z 20240605T193000Z";
+    assert_eq!(items(&series), [REST[0], CHANGED, fifth, REST[2], REST[3]]);
+    let asked = ["America/New_York", "Europe/London", "Asia/Tokyo"];
+    assert_eq!(names.into_inner(), asked);
+}
+
+/// Two TZIDs can give one zone. Two zones with one name cannot be told apart, and no
+/// answer is made up from one of them.
+#[test]
+fn zones_with_other_names() {
+    let file = b()
+        .set(8, "DTEND;TZID=Home:20240603T130000")
+        .set(14, "DTSTART;TZID=Home:20240604T150000");
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let alias = |name: &str| IanaZones.zone(name.replace("Home", "America/New_York").as_str());
+    let series = compile(&event, &alias, None, PRE_TRANSITION).unwrap();
+    assert_eq!(items(&series), with(CHANGED));
+    // Its name is not the TZID, and it is another zone than that of the start.
+    let london = |name: &str| IanaZones.zone(name.replace("Home", "Europe/London").as_str());
+    let series = compile(&event, &london, None, PRE_TRANSITION);
+    assert_eq!(series.map(|_| ()), Err((Invalid(Reason::EndNotLater), 4)));
+    let twice = |name: &str| match name {
+        "Home" => Zone::new("America/New_York", "other", 0, &[]),
+        _ => IanaZones.zone(name),
+    };
+    let series = compile(&event, &twice, None, PRE_TRANSITION);
+    assert_eq!(series.map(|_| ()), Err((Invalid(Reason::Tzid), 4)));
+}
+
+/// A master in UTC gives its overrides the policy of the caller.
+#[test]
+fn the_policy_of_an_override_of_a_master_in_utc() {
+    let file = || {
+        b().set(7, "DTSTART:20240603T160000Z")
+            .set(8, "DTEND:20240603T170000Z")
+            .set(13, "RECURRENCE-ID:20240604T160000Z")
+            .set(14, "DTSTART;TZID=America/New_York:20241103T013000")
+            .set(15, "DURATION:PT30M")
+    };
+    // 01:30 is there twice, at 05:30Z and 06:30Z.
+    for (overlap, start, end) in [
+        (Overlap::Earlier, "20241103T053000Z", "20241103T060000Z"),
+        (Overlap::Later, "20241103T063000Z", "20241103T070000Z"),
+    ] {
+        let caller = under(Policy {
+            overlap,
+            ..PRE_TRANSITION
+        });
+        let moved = format!("20240604T160000Z {start} {end}");
+        caller.gives(file(), &[&REST[..], &[&moved]].concat());
+    }
+    let strict = under(Policy {
+        overlap: Overlap::Error,
+        ..PRE_TRANSITION
+    });
+    strict.fails(file(), RepeatedTime, 11);
+}
+
+/// The zone of the series can come from the key of an override that is dropped.
+#[test]
+fn a_dropped_key_that_names_the_zone() {
+    let winner = also(&[
+        "RECURRENCE-ID:20240604T160000Z",
+        "SEQUENCE:1",
+        "DTSTART;TZID=Europe/Berlin:20240604T210000",
+        "DTEND:20240604T203000Z",
+    ]);
+    PLAIN.gives(alone().after(16, winner), &[CHANGED]);
+}
+
+/// "Two overrides with one key": each fault names its line, whichever is first.
+#[test]
+fn revisions_that_are_not_known() {
+    let empty = |file: File| file.after(13, ["DTSTAMP:"]);
+    let twice = |file: File| file.after(13, ["SEQUENCE:1", "SEQUENCE:1", "SEQUENCE:2"]);
+    PLAIN.gives(empty(b()), &with(CHANGED));
+    PLAIN.gives(twice(b()), &with(CHANGED));
+    let key = "RECURRENCE-ID:20240604T160000Z";
+    let more = |lines: &[&str]| also(&[&[key], lines].concat()).join("\n");
+    let utc = Unsupported(Reason::ExpectedUtc);
+    let repeated = Invalid(Reason::IcalRepeated);
+    PLAIN.fails(empty(b()).after(16, [more(&[])]), utc.clone(), 14);
+    PLAIN.fails(b().after(16, [more(&["DTSTAMP:"])]), utc, 20);
+    PLAIN.fails(twice(b()).after(16, [more(&[])]), repeated.clone(), 16);
+    let both = empty(b()).after(16, [more(&["SEQUENCE:1", "SEQUENCE:0"])]);
+    PLAIN.fails(both, repeated, 22);
+    // A higher SEQUENCE leaves nothing to decide for a DTSTAMP.
+    let higher = b().after(13, ["SEQUENCE:1"]);
+    PLAIN.gives(higher.after(16, [more(&["DTSTAMP:"])]), &with(CHANGED));
+}
+
 /// The zone of a row is asked for once, by its decoded name, and not for a row
 /// that needs none.
 #[test]
@@ -305,18 +421,20 @@ fn what_the_resolver_is_asked() {
     assert_eq!(ask(alone().after(13, ["SEQUENCE:x"])), 1);
 }
 
-/// Without a master the first date with a TZID names the zone, and a later one
-/// with another name has another basis.
+/// Without a master the first date with a TZID names the zone. A later key with
+/// another name has another basis, and a DTSTART or DTEND its own zone.
 #[test]
 fn the_zone_without_a_master() {
     let berlin = "RECURRENCE-ID;TZID=Europe/Berlin:20240605T120000";
     let mixed = Unsupported(Reason::MixedTimeBases);
     PLAIN.fails(alone().after(16, also(&[berlin])), mixed.clone(), 10);
     // Every key comes before a DTSTART: with the key in UTC the zone is that of
-    // the second override, and the DTSTART of the first does not fit it.
+    // the second override, and the DTSTART of the first has another one.
     let utc = "RECURRENCE-ID:20240604T160000Z";
     let file = alone().set(13, utc).after(16, also(&[berlin]));
-    PLAIN.fails(file, mixed.clone(), 4);
+    // 12:00 in Berlin is 10:00Z.
+    let fifth = "20240605T100000Z 20240605T100000Z 20240605T100000Z";
+    PLAIN.gives(file, &[CHANGED, fifth]);
     // An override that is dropped names no zone by its DTSTART.
     let dropped = also(&[
         utc,
@@ -537,7 +655,7 @@ fn values_of_sequence() {
     let file = |lines: &[&str]| b().after(13, lines);
     PLAIN.fails(
         file(&["SEQUENCE:1", "SEQUENCE:x"]),
-        Invalid(Reason::IcalRepeated),
+        Invalid(Reason::IcalSequence),
         15,
     );
     PLAIN.fails(
@@ -600,9 +718,11 @@ fn the_order_of_the_faults_of_an_override() {
     );
     let repeated = Invalid(Reason::IcalRepeated);
     PLAIN.fails(b().after(15, [end, "DUE:x"]), repeated.clone(), 16);
-    // DTSTART is in the zone and DTEND is not, which is found at DTEND.
+    // DTSTART is in the zone and DTEND is floating, which is found at DTEND.
     let bases = Unsupported(Reason::MixedTimeBases);
-    PLAIN.fails(b().after(14, [end, end]).cut([15]), bases, 11);
+    let floating = "DTEND:20240604T200000";
+    let file = b().after(14, [floating, floating]).cut([15]);
+    PLAIN.fails(file, bases, 11);
     PLAIN.fails(
         b().after(14, ["DTEND:20240604"]).cut([15]),
         Invalid(Reason::DateTimeSyntax),
@@ -612,7 +732,8 @@ fn the_order_of_the_faults_of_an_override() {
     let length = |text: &str| b().set(15, format!("DURATION:{text}"));
     PLAIN.fails(length("1H"), Invalid(Reason::DurationSyntax), 15);
     PLAIN.fails(length("-PT1H"), Invalid(Reason::NegativeDuration), 15);
-    PLAIN.fails(length("PT0S"), Invalid(Reason::ZeroLength), 15);
+    let nothing = "20240604T160000Z 20240604T190000Z 20240604T190000Z";
+    PLAIN.gives(length("PT0S"), &with(nothing));
     PLAIN.fails(
         length("PT1H").after(15, ["DURATION:x"]),
         repeated.clone(),
@@ -625,11 +746,11 @@ fn the_order_of_the_faults_of_an_override() {
         11,
     );
     PLAIN.fails(
-        b().after(15, ["DURATION:PT0S"]),
-        Invalid(Reason::ZeroLength),
+        b().after(15, ["DURATION:-PT0S"]),
+        Invalid(Reason::NegativeDuration),
         16,
     );
-    let early = "DTEND;TZID=America/New_York:20240604T150000";
+    let early = "DTEND;TZID=America/New_York:20240604T145959";
     PLAIN.fails(b().set(15, early), Invalid(Reason::EndNotLater), 11);
     // Every key and its revision comes before any DTSTART.
     let second = also(&["RECURRENCE-ID:20240605T160000Z", "SEQUENCE:x"]);
@@ -824,7 +945,7 @@ fn override_with_the_name_of_the_zone_past() {
     assert_eq!(long(&b(), 21_813), Err((InputLimit, 11)));
     assert_eq!(long(&alone(), 21_813), Err((InputLimit, 4)));
     // A fault of its lines comes first.
-    let early = "DTEND;TZID=America/New_York:20240604T150000";
+    let early = "DTEND;TZID=America/New_York:20240604T145959";
     let file = b().set(15, early);
     assert_eq!(long(&file, 21_812), Err((Invalid(Reason::EndNotLater), 11)));
     let file = b().set(15, "DTEND:x");

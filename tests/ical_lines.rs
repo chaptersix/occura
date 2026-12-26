@@ -617,18 +617,46 @@ fn uids_that_share_their_beginning() {
 #[test]
 fn a_uid_that_is_not_known() {
     let missing = Invalid(Reason::IcalUid);
-    nameless(a().cut([5]), missing.clone(), 4);
-    nameless(a().set(5, "UID:"), missing.clone(), 5);
+    // An event without one is a series of its own.
+    for file in [
+        a().cut([5]),
+        a().set(5, "UID:"),
+        a().set(5, "UID:").after(5, ["UID:"]),
+    ] {
+        assert_eq!(rows(&file), [event(None, 4, None)]);
+    }
+    let repeated = Invalid(Reason::IcalRepeated);
+    nameless(a().after(5, ["UID:"]), repeated.clone(), 6);
+    nameless(a().set(5, "UID:").after(5, ["UID:b"]), repeated, 6);
     nameless(a().after(5, ["UID:b"]), Invalid(Reason::IcalRepeated), 6);
     nameless(a().set(5, "UID").after(5, ["UID:b"]), CONTENT, 5);
     // The faults of the lines come before a UID that is missing.
     nameless(a().cut([5]).after(9, ["Room 4"]), CONTENT, 9);
     // Each is a row of its own.
-    let two = [
-        event(None, 4, Some((missing.clone(), 4))),
-        event(None, 10, Some((missing, 10))),
-    ];
-    assert_eq!(rows(&b().cut([5, 12])), two);
+    let two = |line| {
+        [
+            event(None, 4, None),
+            event(None, 10, Some((missing.clone(), line))),
+        ]
+    };
+    assert_eq!(rows(&b().cut([5, 12])), two(10));
+    assert_eq!(rows(&b().cut([5]).set(12, "UID:")), two(11));
+    // The empty value of an override is found before it is compared.
+    let file = b().cut([5]).after(12, ["UID:"]);
+    assert_eq!(rows(&file), two(12));
+}
+
+/// Equal lines are one, once decoded, or in any case for STATUS.
+#[test]
+fn lines_that_say_the_same_twice() {
+    let uid = "a,b";
+    let file = a()
+        .set(5, "UID:a\\,b")
+        .after(5, ["UID:a,b", "UID;X-A=1:a\\,b"]);
+    assert_eq!(rows(&file), [event(Some(uid), 4, None)]);
+    let status = ["STATUS:Confirmed", "STATUS:CONFIRMED"];
+    let file = a().after(5, status);
+    assert_eq!(rows(&file), [event(Some("a@example.com"), 4, None)]);
 }
 
 #[test]

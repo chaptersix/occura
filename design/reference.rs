@@ -961,14 +961,9 @@ proptest! {
         let iana = IanaZone::load(name).unwrap();
         for zone in [Zone::new(name, "table", initial as i32, &table).unwrap(), iana.as_zone()] {
             let plan = schedule.compile_in(zone, policy);
-            // A UTC bound before the start is reported first.
-            let late = |end: &[i64]| start.first().is_some_and(|s| end[0] < *s);
-            let utc = matches!(bound, Some(Bound::Utc(_)));
             let expected_error = match &until {
-                Some(end) if utc && late(end) => Some(Error::Invalid(Reason::UntilBeforeStart)),
                 _ if start.len() != 1 => Some(Error::Unsupported(Reason::ElapsedInstant)),
                 Some(end) if end.len() != 1 => Some(Error::Unsupported(Reason::ElapsedInstant)),
-                Some(end) if late(end) => Some(Error::Invalid(Reason::UntilBeforeStart)),
                 _ => None,
             };
             if let Some(error) = expected_error {

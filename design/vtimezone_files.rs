@@ -761,21 +761,16 @@ fn models(texts: &[String], mode: Mode, given: &Given) -> Vec<Answer<Zone>> {
         .collect()
 }
 
-/// The differences for the files of a batch, each with the place of its file, and the number of
-/// rows that differ and wait for step 2 of #241.
-fn differences(
-    texts: &[String],
-    models: &[Answer<Zone>],
-    evaluated: &[Answer<String>],
-) -> (Vec<(usize, String)>, usize) {
+/// The differences for the files of a batch, each with the place of its file.
+fn differences(models: &[Answer<Zone>], evaluated: &[Answer<String>]) -> Vec<(usize, String)> {
     assert_eq!(models.len(), evaluated.len());
-    let (mut out, mut waiting) = (Vec::new(), 0);
-    for (file, (model, evaluated)) in models.iter().zip(evaluated).enumerate() {
-        let found = sides::differences(texts[file].as_bytes(), model, evaluated);
-        out.extend(found.texts.into_iter().map(|text| (file + 1, text)));
-        waiting += found.waiting.len();
-    }
-    (out, waiting)
+    let pairs = models.iter().zip(evaluated).enumerate();
+    pairs
+        .flat_map(|(file, (model, evaluated))| {
+            let found = sides::differences(model, evaluated);
+            found.into_iter().map(move |text| (file + 1, text))
+        })
+        .collect()
 }
 
 /// What the rows of a batch give, and what of the parts of a batch comes into the items of a
@@ -853,8 +848,7 @@ fn compared(config: Config) -> Tally {
         let mut tally = Tally::new();
         for mode in MODES {
             let models = models(&texts, mode, &given);
-            let evaluated = evaluator(&octets(&texts), mode, &given);
-            let (differ, waiting) = differences(&texts, &models, &evaluated);
+            let differ = differences(&models, &evaluator(&octets(&texts), mode, &given));
             assert!(
                 differ.is_empty(),
                 "{mode:?}, {:?}: {differ:#?}\n{}",
@@ -862,8 +856,6 @@ fn compared(config: Config) -> Tally {
                 texts.join("---- the next file\n")
             );
             count(&batch, mode, &models, &mut tally);
-            let what = format!("{mode:?}: waits for step 2 of #241");
-            *tally.entry(what).or_default() += waiting;
         }
         let mut found = found.lock().unwrap();
         for (what, n) in tally {
@@ -912,7 +904,6 @@ const FOUND: &[(&str, usize)] = &[
     ("Always: items in a zone of the file", 2_288),
     ("Always: items without one", 2_359),
     ("Always: no item", 70),
-    ("Always: waits for step 2 of #241", 819),
     ("ResolverOnly: Invalid()", 57),
     ("ResolverOnly: Invalid(DuplicateParameter)", 1),
     ("ResolverOnly: MissingTime", 6),
@@ -922,7 +913,6 @@ const FOUND: &[(&str, usize)] = &[
     ("ResolverOnly: Unsupported(MixedTimeBases)", 569),
     ("ResolverOnly: items without one", 3_433),
     ("ResolverOnly: no item", 54),
-    ("ResolverOnly: waits for step 2 of #241", 739),
     ("UnknownNames: Invalid()", 71),
     ("UnknownNames: Invalid(ContentLine)", 42),
     ("UnknownNames: Invalid(DuplicateParameter)", 1),
@@ -940,7 +930,6 @@ const FOUND: &[(&str, usize)] = &[
     ("UnknownNames: items in a zone of the file", 1_381),
     ("UnknownNames: items without one", 3_453),
     ("UnknownNames: no item", 70),
-    ("UnknownNames: waits for step 2 of #241", 839),
     ("used: Apple(false)", 674),
     ("used: Apple(true)", 525),
     ("used: Google", 602),
@@ -1184,7 +1173,7 @@ fn planted_faults_are_found() {
             let models = models(&texts, mode, &given);
             for (at, &plant) in plants.iter().enumerate() {
                 let faulty = stand_in(&octets(&texts), mode, &given, plant, &all);
-                let differ = !differences(&texts, &models, &faulty).0.is_empty();
+                let differ = !differences(&models, &faulty).is_empty();
                 found.lock().unwrap()[at][place] += usize::from(differ);
             }
         }

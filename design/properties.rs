@@ -816,7 +816,12 @@ fn rule_part_raw_scan() {
         let text = parts.map(|(s, _)| *s).join(";");
         let mut seen = 0;
         let mut expected = Err(Invalid(Reason::MissingFrequency));
-        for (_, parsed) in parts {
+        // One separator at the end adds no part.
+        let read = match parts {
+            [.., ("", _)] => &parts[..3],
+            _ => &parts[..],
+        };
+        for (_, parsed) in read {
             match parsed {
                 Err(e) => {
                     expected = Err(e.clone());

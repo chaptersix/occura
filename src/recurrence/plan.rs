@@ -5,8 +5,8 @@ use super::{
     length::{End, Ends, Span},
     query,
     spans::{self, Items, Overlap, Search, View},
-    Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason, Schedule, Spans,
-    Zone,
+    Basis, Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason, Schedule,
+    Spans, Zone,
 };
 use alloc::boxed::Box;
 use core::{fmt, ops::Range};
@@ -47,10 +47,57 @@ impl fmt::Debug for Plan {
 }
 
 impl Schedule {
-    /// Compile a UTC fragment. Use compile_in for a TZID fragment.
+    /// Compile a UTC fragment. Use compile_in for a TZID fragment, and
+    /// [`compile_zones`](Self::compile_zones) for one whose DTEND has a TZID.
     /// The plan keeps its own copy of the schedule.
     pub fn compile(&self) -> Result<Plan, Error> {
-        self.plan().and_then(Plan::new)
+        self.one_zone()?;
+        Plan::new(self.plan()?, None)
+    }
+    /// Compile a fragment whose DTSTART and DTEND are in UTC or have a TZID, each
+    /// by its own zone, such as a flight. The zone of a TZID is the first one of
+    /// `zones` with that name. The others are not used.
+    ///
+    /// The plan is one in the zone of DTSTART, or in UTC. Only the DTEND is
+    /// resolved in its zone, with the same policy. The time between the two
+    /// instants is the length of every occurrence.
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Schedule, Transition, Zone, PRE_TRANSITION};
+    ///
+    /// let text = "DTSTART;TZID=New York:20240603T180000\nDTEND;TZID=Berlin:20240604T080000";
+    /// let schedule = Schedule::parse(text)?;
+    /// assert_eq!(schedule.end_zone(), Some("Berlin"));
+    /// // Their offsets in June.
+    /// let new_york = Zone::new("New York", "example", -4 * 3600, &[])?;
+    /// let berlin = Zone::new("Berlin", "example", 2 * 3600, &[])?;
+    /// let plan = schedule.compile_zones(&[new_york, berlin], PRE_TRANSITION)?;
+    /// let start = Instant::utc(2024, 6, 3, 22, 0, 0)?;
+    /// assert_eq!(plan.end_of(start, 10)?, Some(Instant::utc(2024, 6, 4, 6, 0, 0)?));
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MissingZone`] if a TZID has no zone, that of DTSTART first, and
+    /// for a floating or DATE fragment, which needs
+    /// [`compile_in`](Self::compile_in). Otherwise those of `compile_in`.
+    pub fn compile_zones(&self, zones: &[Zone], policy: Policy) -> Result<Plan, Error> {
+        let find = |name: &str| {
+            let zone = zones.iter().find(|zone| zone.name() == name);
+            zone.ok_or(Error::MissingZone)
+        };
+        let zone = match &self.basis {
+            Basis::Utc => None,
+            Basis::Zoned(name) => Some(find(name)?.clone()),
+            Basis::Floating | Basis::Date => return Err(Error::MissingZone),
+        };
+        let end = self.end_zone().map(find).transpose()?;
+        Plan::new(self.plan_with(zone, policy)?, end)
+    }
+    /// Refuse a DTEND that needs a zone of its own.
+    fn one_zone(&self) -> Result<(), Error> {
+        self.end_zone().map_or(Ok(()), |_| Err(Error::MissingZone))
     }
     /// Compile a TZID, floating or DATE fragment in a zone.
     /// The plan takes the zone and keeps its own copy of the schedule.
@@ -101,25 +148,30 @@ impl Schedule {
     ///
     /// A DTEND is resolved after all starts. It can return
     /// [`Error::MissingTime`] and [`Error::RepeatedTime`] as DTSTART can, and is
-    /// [`Error::Invalid`] if its instant is not later than that of DTSTART. The
+    /// [`Error::Invalid`] if its instant is before that of DTSTART. The
     /// written ends of periods follow, with the same errors.
+    ///
+    /// [`Error::MissingZone`] if a TZID is not the name of `zone`, that of a DTEND
+    /// included. [`compile_zones`](Self::compile_zones) takes several.
     ///
     /// [`PRE_TRANSITION`]: super::PRE_TRANSITION
     /// [`Reason::ElapsedSelector`]: super::Reason::ElapsedSelector
     /// [`Reason::ElapsedInstant`]: super::Reason::ElapsedInstant
     pub fn compile_in(&self, zone: Zone, policy: Policy) -> Result<Plan, Error> {
-        self.plan_in(zone, policy).and_then(Plan::new)
+        self.one_zone()?;
+        Plan::new(self.plan_in(zone, policy)?, None)
     }
 }
 
 impl Plan {
     /// Resolve the end that the schedule gives, after everything else in it,
-    /// and then those of its periods.
-    fn new(plan: query::Plan) -> Result<Self, Error> {
+    /// and then those of its periods. `end_zone` is that of a DTEND with a TZID of
+    /// its own.
+    fn new(plan: query::Plan, end_zone: Option<&Zone>) -> Result<Self, Error> {
         let mut plan = Self(plan);
         let schedule = &plan.0.schedule;
         if let (Some(start), Some(end)) = (schedule.start, schedule.end.as_deref()) {
-            let span = end.span(start, plan.ends())?;
+            let span = end.span(start, plan.ends(), end_zone)?;
             plan.set_length(span);
         }
         if let Some(mut periods) = plan.0.schedule.periods.take() {
@@ -129,14 +181,14 @@ impl Plan {
         Ok(plan)
     }
     fn set_length(&mut self, span: Span) {
-        self.0.schedule.end = Some(Box::new(End::After(span)));
+        self.0.schedule.end = Some(Box::new(End::After(span).into()));
     }
     /// The written or attached length.
     pub(super) fn length(&self) -> Option<Span> {
-        match self.0.schedule.end.as_deref() {
-            Some(&End::After(span)) => Some(span),
+        match self.0.schedule.end.as_deref()?.end {
+            End::After(span) => Some(span),
             // `new` has resolved a DTEND.
-            Some(End::At(_)) | None => None,
+            End::At(_) => None,
         }
     }
     pub(super) fn ends(&self) -> Ends<'_> {
@@ -144,7 +196,8 @@ impl Plan {
     }
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and
-    /// occurrences, and recompute them when it changes.
+    /// occurrences, and recompute them when it changes. The zone of a DTEND that
+    /// has its own is not among them: it changes only the length.
     pub fn snapshot(&self) -> Option<&str> {
         self.0.zone.as_ref().map(Zone::version)
     }

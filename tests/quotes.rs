@@ -111,7 +111,7 @@ fn case_in_an_override() {
         ("dtstamp:20240601T000000", Unsupported(Reason::ExpectedUtc)),
         ("rrule:FREQ=DAILY", Unsupported(Reason::Property)),
         (
-            "status:CONFIRMED\nSTATUS:CONFIRMED",
+            "status:CONFIRMED\nSTATUS:TENTATIVE",
             Invalid(Reason::Property),
         ),
     ] {

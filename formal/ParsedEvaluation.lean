@@ -52,7 +52,7 @@ theorem valid_axis (b : RuleShape.Basis) (seed : Int) (text : Bytes) (r : Input)
   cases e : bound.parts.lookup (axis p) with
   | none => simp
   | some v =>
-    obtain ⟨bs,hv⟩ := supplied _ _ _ _ ok _ _ e
+    obtain ⟨bs,hv⟩ := supplied _ _ _ ok _ _ e
     have decode : RuleDecoder.clockList false p bs = .ok v := by
       cases p <;> simpa [axis,RuleDecoder.value,beq_eq_false_iff_ne.mpr date] using hv
     unfold RuleDecoder.clockList at decode

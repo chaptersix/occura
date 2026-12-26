@@ -52,7 +52,7 @@ def prepare (seed : Int) (ps : Parts) (f : Frequency) : Input :=
   ⟨seed,selectors ps f,numbers ps .position,step ps,limit ps⟩
 
 def ready (b : Basis) (seed : Int) (text : Bytes) (r : Input) : Prop :=
-  ∃ bound f, BoundRule.bind b seed text = .ok bound ∧
+  ∃ bound f, BoundRule.bind b text = .ok bound ∧
     frequency bound.parts = some f ∧ r = prepare seed bound.parts f
 
 def matchesStart (r : Input) :=
@@ -68,14 +68,14 @@ theorem deterministic (b : Basis) (seed : Int) (text : Bytes) (r s : Input)
   grind
 
 theorem prepares (b : Basis) (seed : Int) (text : Bytes) (p : BoundRule.Bound)
-    (h : BoundRule.bind b seed text = .ok p) : ∃ r, ready b seed text r := by
-  obtain ⟨_,f,hf,_⟩ := BoundRule.valid_output _ _ _ _ h
+    (h : BoundRule.bind b text = .ok p) : ∃ r, ready b seed text r := by
+  obtain ⟨_,f,hf,_⟩ := BoundRule.valid_output _ _ _ h
   exact ⟨_,p,f,h,hf,rfl⟩
 
 theorem date_fields (seed : Int) (text : Bytes) (r : Input) (h : ready .date seed text r) :
     r.fields.hours = [] ∧ r.fields.minutes = [] ∧ r.fields.seconds = [] := by
   obtain ⟨p,f,bound,_,rfl⟩ := h
-  obtain ⟨ps,_,_,_,_,_,_,rfl⟩ := (BoundRule.success _ _ _ _).mp bound
+  obtain ⟨ps,_,_,_,_,_,_,rfl⟩ := (BoundRule.success _ _ _).mp bound
   simp [prepare,selectors,numbers,BoundRule.lookup,BoundRule.keep]
 
 theorem normalized_start (r : Input) (s : Selectors) (qs : List Int)
@@ -106,11 +106,11 @@ theorem first (b : Basis) (seed : Int) (text : Bytes) (r : Input)
     simp [matchesStart,Positions.sync_iff,eq]
   · simp [hr]
 
-theorem supplied (b : Basis) (seed : Int) (text : Bytes) (p : BoundRule.Bound)
-    (h : BoundRule.bind b seed text = .ok p) (t : Tag) (x : RuleDecoder.Payload)
+theorem supplied (b : Basis) (text : Bytes) (p : BoundRule.Bound)
+    (h : BoundRule.bind b text = .ok p) (t : Tag) (x : RuleDecoder.Payload)
     (found : p.parts.lookup t = some x) :
     ∃ bs, RuleDecoder.value (b == .date) bs t = .ok x := by
-  obtain ⟨ps,_,raw,_,_,_,_,rfl⟩ := (BoundRule.success _ _ _ _).mp h
+  obtain ⟨ps,_,raw,_,_,_,_,rfl⟩ := (BoundRule.success _ _ _).mp h
   have hit : (t,x) ∈ (BoundRule.Bound.mk text (BoundRule.effective b ps)).parts := by
     obtain ⟨a,c,e,_⟩ := List.lookup_eq_some_iff.mp found
     rw [e]; simp
@@ -135,7 +135,7 @@ theorem interval (b : Basis) (seed : Int) (text : Bytes) (r : Input)
   simp only [prepare,step]
   split
   · rename_i n found
-    obtain ⟨bs,decoded⟩ := supplied _ _ _ _ bound _ _ found
+    obtain ⟨bs,decoded⟩ := supplied _ _ _ bound _ _ found
     have ok := (RuleDecoder.positive_exact _ _ _ (.inr rfl) _).mp decoded
     unfold Positive.accepts Positive.upper at ok
     omega

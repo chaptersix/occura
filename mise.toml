@@ -144,7 +144,7 @@ run = [
 # the commit states.
 [tasks.wasm]
 description = "The two WebAssembly modules and their TypeScript wrapper, in Node"
-env = { OCCURA_GZIP_LIMIT = "{{ get_env(name='OCCURA_GZIP_LIMIT', default='228000') }}", OCCURA_CALENDAR_GZIP_LIMIT = "{{ get_env(name='OCCURA_CALENDAR_GZIP_LIMIT', default='315000') }}" }
+env = { OCCURA_GZIP_LIMIT = "{{ get_env(name='OCCURA_GZIP_LIMIT', default='229000') }}", OCCURA_CALENDAR_GZIP_LIMIT = "{{ get_env(name='OCCURA_CALENDAR_GZIP_LIMIT', default='324000') }}" }
 tools = { node = "24.22.3" }
 run = [
   "cargo test --manifest-path bindings/wasm/Cargo.toml --locked",

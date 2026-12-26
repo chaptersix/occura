@@ -179,8 +179,10 @@ impl<'a> Event<'a> {
     pub fn kind(&self) -> Kind {
         self.row.kind
     }
-    /// The decoded UID. `None` if it is missing, empty, repeated or in a line
-    /// with a fault. Such a component is an event of its own, with a fault.
+    /// The decoded UID. `None` if it is missing or empty, if two lines give
+    /// different ones, or if a line has a fault. Such a component is an event of
+    /// its own: a series like any other if its UID is only missing or empty and it
+    /// has no RECURRENCE-ID, and with a fault otherwise.
     pub fn uid(&self) -> Option<&'a str> {
         self.row.uid.as_deref()
     }
@@ -256,7 +258,8 @@ impl<'a> Event<'a> {
     /// one, each override is an occurrence.
     ///
     /// * `zones` gives the zone of a TZID, such as `IanaZones` for the bundled
-    ///   data, or a closure. It is asked once at most, by the decoded name. The
+    ///   data, or a closure. It is asked at most once for each name that
+    ///   the event has, by the decoded name. The
     ///   name of the zone can be another one. A VTIMEZONE of the file is not
     ///   used: see [`compile_with`](Self::compile_with).
     /// * `projection` is the zone of times without a TZID and of dates. An event
@@ -283,7 +286,10 @@ impl<'a> Event<'a> {
     ///
     /// * [`Error::MissingZone`] for a TZID that `zones` does not know
     /// * [`Error::Unsupported`] with
-    ///   [`Reason::MixedTimeBases`] for times in two zones
+    ///   [`Reason::MixedTimeBases`] for a key in another zone than the
+    ///   series, a floating time beside another kind, and other
+    ///   mixtures that `docs/rfc5545.md` lists.
+    ///   The end of an event, and a changed instance, can be in another zone
     /// * [`Error::Unsupported`] with [`Reason::Parameter`] for an override with
     ///   `RANGE=THISANDPRIOR`, which RFC 5545 deprecates
     /// * [`Error::Invalid`] with [`Reason::Tzid`] for a zone from `zones` whose
@@ -354,7 +360,8 @@ pub enum Mode {
 ///
 /// An ordinary definition takes milliseconds to build. One of a few lines can take
 /// a good part of a second, or a megabyte to keep. A file can hold thousands of
-/// them, and each call of [`compile_with`](Event::compile_with) builds one at most.
+/// them, and each call of [`compile_with`](Event::compile_with) builds at most one for
+/// each TZID that its event names.
 /// For files that are not trusted, set [an allowance](Self::with_allowance). Or bound
 /// the time and the number of calls, and take a new `FileZones` now and then to free
 /// the memory.

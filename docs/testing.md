@@ -280,9 +280,6 @@ Five earlier differences are settled by the documents, and each has a regression
   plan fails, and a set of it does not, since after that start nothing is left to ask
   its member. The model failed the set too: `a_label_at_a_start_in_the_last_second`.
   `windows_that_end_beside_a_label` compares 2,900 pages of sets there.
-* An UNTIL before the start is
-  [`Invalid(UntilBeforeStart)`](rfc5545.md#the-faults-of-a-rule), and the model read
-  it: `an_until_before_the_start`.
 
 A failure prints the shrunk input and both answers. It also saves a seed in
 `design/duration_evaluator.proptest-regressions`, which the next run replays
@@ -1413,30 +1410,6 @@ wrong. Report it, and do not change a case or a count.
 hand. The unit tests of `src/recurrence/ical` count the octets that reading and compiling
 examine, and the days of the rules that a definition expands, for files that are built to cost much.
 They also show that a definition is built once for all events that ask for it, one with a fault too.
-
-### Forms that the reader still refuses
-
-The profile, its cases and the models accept forms that the parser and the reader refuse until step
-2 of #241: ends and overrides in another zone, an end equal to its start, an UNTIL before the start,
-an event without a UID and a few smaller ones. Each comparison has them in a strict list, "waits for
-step 2 of #241". A listed case has to give the old fault, and fails as soon as the answers agree. An
-unlisted one that differs fails too.
-
-* `duration_evaluator.rs`, `series_evaluator.rs`, `ical_evaluator.rs` and `vtimezone_evaluator.rs`
-  list the hand-derived cases, and `ical_evaluator.rs` the examples of docs/icalendar.md too.
-* `ical_sides.rs` has the class `WaitsForStep2Of241` for the files of the corpus and the generated
-  ones: the old fault of the reader in a component that has the form. The test with one file for
-  each form fails when the reader accepts it, and the number of files is pinned. This class does not
-  compare the answers of such a file. The model gives every hand-derived case without the reader.
-* `vtimezone_compared.rs` lists the rows of the cases with their own zones, and
-  `vtimezone_files.rs` counts those of its generated files.
-* `series_recorded.rs` lists the recorded inputs. The model is given the zones that a line names, except
-  where it is compared with the evaluator.
-* The comparisons of generated ends, periods and series count such inputs, and pin the count.
-* `series_waits.rs` says which plans and series wait, for `series_compared.rs` and the fuzz targets
-  `spans` and `series`. The targets skip them.
-
-Step 2 removes the lists.
 
 ### The zones of the model and the evaluator
 

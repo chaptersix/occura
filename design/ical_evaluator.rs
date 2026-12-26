@@ -23,7 +23,6 @@ use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
     LITERAL_CLOCK, PRE_TRANSITION,
 };
-use std::collections::BTreeSet;
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -209,9 +208,9 @@ fn every_case() {
     assert_eq!(compared, ROWS);
 }
 const CASES: usize = 472;
-/// Rows with items, without any and with a fault. Two of these
-/// have 131,071 rows without a UID.
-const ROWS: [usize; 3] = [137, 8, 221];
+/// Rows with items, without any and with a fault. 131,071 of these
+/// have no UID, in two cases.
+const ROWS: [usize; 3] = [188, 8, 131_308];
 
 #[test]
 fn the_lines_that_a_caller_reads() {

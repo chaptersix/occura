@@ -98,6 +98,9 @@ fn length((days, seconds): (i64, i64)) -> Length {
 
 fn compile(text: &str, zone: &str, of: model::Policy) -> Result<Plan, Error> {
     let schedule = Schedule::parse(text)?;
+    if let Some(end) = schedule.end_zone() {
+        return schedule.compile_zones(&[engine_zone(zone), engine_zone(end)], policy(of));
+    }
     match schedule.compile() {
         // Zoned, floating and DATE.
         Err(Error::MissingZone) => schedule.compile_in(engine_zone(zone), policy(of)),
@@ -848,12 +851,12 @@ fn generated_ends_equal_the_model() {
         },
     );
     tally.check(&[
-        ("events refused by both", 167),
-        ("events that agree", 3_735),
-        ("instants", 98_363),
-        ("instants with a fault", 2_719),
-        ("instants with an end", 23_366),
-        ("lengths refused by both", 809),
+        ("events refused by both", 171),
+        ("events that agree", 3_829),
+        ("instants", 100_378),
+        ("instants with a fault", 2_748),
+        ("instants with an end", 23_787),
+        ("lengths refused by both", 838),
     ]);
 }
 
@@ -1282,14 +1285,14 @@ fn generated_pages_equal_the_model() {
         },
     );
     tally.check(&[
-        ("empty pages that agree", 14_847),
-        ("ends out of range that agree", 2_571),
-        ("events", 5_351),
-        ("events not compiled", 649),
-        ("page queries", 163_367),
-        ("pages with items that agree", 138_543),
-        ("refused cursors that agree", 5_342),
-        ("rejected labels that agree", 2_064),
+        ("empty pages that agree", 18_726),
+        ("ends out of range that agree", 2_692),
+        ("events", 5_758),
+        ("events not compiled", 242),
+        ("page queries", 171_605),
+        ("pages with items that agree", 142_300),
+        ("refused cursors that agree", 5_755),
+        ("rejected labels that agree", 2_132),
     ]);
 }
 
@@ -1370,18 +1373,18 @@ fn generated_sets_equal_the_model() {
         },
     );
     tally.check(&[
-        ("empty pages that agree", 1_282),
-        ("ends out of range that agree", 312),
-        ("instants", 21_092),
-        ("instants, rejected labels that agree", 663),
-        ("instants, starts that agree", 5_833),
-        ("page queries", 20_373),
-        ("pages with items that agree", 17_634),
-        ("refused cursors that agree", 540),
-        ("rejected labels that agree", 605),
-        ("sets", 1_234),
-        ("sets in a set", 298),
-        ("sets with a member not compiled", 468),
+        ("empty pages that agree", 1_616),
+        ("ends out of range that agree", 342),
+        ("instants", 24_151),
+        ("instants, rejected labels that agree", 755),
+        ("instants, starts that agree", 6_643),
+        ("page queries", 23_373),
+        ("pages with items that agree", 20_109),
+        ("refused cursors that agree", 637),
+        ("rejected labels that agree", 669),
+        ("sets", 1_429),
+        ("sets in a set", 353),
+        ("sets with a member not compiled", 218),
     ]);
 }
 
@@ -1646,12 +1649,12 @@ fn generated_faults_equal_the_model() {
         },
     );
     tally.check(&[
-        ("Invalid", 2_046),
-        ("MissingTime", 55),
-        ("MixedTimeBases", 99),
+        ("Invalid", 2_078),
+        ("MissingTime", 56),
+        ("MixedTimeBases", 101),
         ("OutOfRange", 83),
-        ("Parameter", 130),
-        ("Unsynchronized", 152),
-        ("read by both", 1_209),
+        ("Parameter", 133),
+        ("Unsynchronized", 170),
+        ("read by both", 1_379),
     ]);
 }

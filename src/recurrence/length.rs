@@ -22,7 +22,8 @@ use core::str::FromStr;
 /// which also checks it. This type holds any two numbers.
 ///
 /// Parsing reads the value of a DURATION property (RFC 5545 section 3.3.6),
-/// such as `P1DT2H`. A negative or zero duration is `Error::Invalid`.
+/// such as `P1DT2H`. A negative one is `Error::Invalid`. `P1DT` is read as `P1D`,
+/// although the grammar wants a time after the `T`.
 ///
 /// ```
 /// use occura::recurrence::Length;
@@ -71,6 +72,17 @@ impl Length {
             })
             .ok_or(Error::OutOfRange)
     }
+    /// The span of a DURATION. `timed` tells whether it has a time part, and `date`
+    /// whether it is that of a DATE, which lasts one day if it is zero.
+    pub(super) fn written(self, timed: bool, date: bool) -> Result<Span, Error> {
+        if self == Self::exact(0) {
+            return Ok(Span::default_for(date));
+        }
+        if date && timed {
+            return Err(Error::Invalid(Reason::DateLength));
+        }
+        self.span()
+    }
     /// The span of a length that a caller attaches. `current` is the one that
     /// the plan has, and `date` whether the plan is of a DATE schedule.
     pub(super) fn attach(self, current: Option<Span>, date: bool) -> Result<Span, Error> {
@@ -88,7 +100,7 @@ impl Length {
 }
 
 /// A DURATION value. The flag tells whether it has a time part, also one of
-/// zero, which a DATE schedule refuses.
+/// zero, which a DATE schedule refuses beside days.
 pub(super) fn parse(text: &str) -> Result<(Length, bool), Error> {
     let bytes = text.as_bytes();
     let (negative, bytes) = match bytes {
@@ -100,10 +112,15 @@ pub(super) fn parse(text: &str) -> Result<(Length, bool), Error> {
     if negative {
         return Err(Error::Invalid(Reason::NegativeDuration));
     }
+    Ok((length, timed))
+}
+/// That of a period, which has to have a length.
+pub(super) fn parse_period(text: &str) -> Result<Length, Error> {
+    let (length, _) = parse(text)?;
     if length == Length::exact(0) {
         return Err(Error::Invalid(Reason::ZeroLength));
     }
-    Ok((length, timed))
+    Ok(length)
 }
 
 /// `dur-value` without its sign. Numbers have no bound in the grammar, so they
@@ -123,7 +140,11 @@ fn value(bytes: &[u8]) -> Option<(Length, bool)> {
         }
         rest = tail;
     }
+    let dated = rest.len() + 1 < bytes.len();
     rest = letter(rest, b'T')?;
+    if dated && rest.is_empty() {
+        return Some((Length::nominal(days, 0), false));
+    }
     // A unit is followed by the end or by the next smaller one.
     let mut seconds = 0u64;
     let mut started = false;
@@ -162,44 +183,75 @@ impl FromStr for Length {
     }
 }
 
+/// DTEND or DURATION of a fragment, or the length of a plan.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct EventEnd {
+    pub end: End,
+    /// That of a DTEND, if it is not the basis of DTSTART: UTC or a TZID.
+    pub basis: Option<Basis>,
+}
+
 /// The end of the event or of a period as a fragment gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum End {
-    /// DTEND, read as the basis says. In a period, read as its start is.
+    /// DTEND, read as its basis says. In a period, read as its start is.
     At(i64),
     /// DURATION, or the resolved or attached length of a plan.
     After(Span),
 }
 
-impl End {
+impl From<End> for EventEnd {
+    fn from(end: End) -> Self {
+        Self { end, basis: None }
+    }
+}
+
+impl EventEnd {
     /// Check what a fragment can hold, in the order of the profile. Zoned and
     /// floating values of DTEND are compared when compiled.
     pub(super) fn new(
         basis: &Basis,
         start: i64,
-        end: Option<i64>,
+        end: Option<(Basis, i64)>,
         duration: Option<(Length, bool)>,
     ) -> Result<Option<Self>, Error> {
         Ok(match (end, duration) {
             (None, None) => None,
             (Some(_), Some(_)) => return Err(Error::Invalid(Reason::EndWithDuration)),
-            (Some(end), None) => {
-                if matches!(basis, Basis::Utc | Basis::Date) && end <= start {
+            (Some((own, end)), None) => {
+                let other = own != *basis;
+                if !other && matches!(basis, Basis::Utc | Basis::Date) && end < start {
                     return Err(Error::Invalid(Reason::EndNotLater));
                 }
-                Some(Self::At(end))
+                Some(Self {
+                    end: End::At(end),
+                    basis: other.then_some(own),
+                })
             }
             (None, Some((length, timed))) => {
-                if timed && *basis == Basis::Date {
-                    return Err(Error::Invalid(Reason::DateLength));
-                }
-                Some(Self::After(length.span()?))
+                Some(End::After(length.written(timed, *basis == Basis::Date)?).into())
             }
         })
     }
+    /// The span from DTSTART to this end. `zone` is that of a TZID of its own.
+    pub(super) fn span(
+        &self,
+        start: i64,
+        ends: Ends<'_>,
+        zone: Option<&Zone>,
+    ) -> Result<Span, Error> {
+        let own = match &self.basis {
+            None => ends,
+            Some(_) => Ends { zone, ..ends },
+        };
+        self.end.span(start, ends, own, false)
+    }
+}
+
+impl End {
     /// The span from DTSTART, or the start of a period, to this end. A written
-    /// end is a label that the policy can reject.
-    pub(super) fn span(self, start: i64, ends: Ends<'_>) -> Result<Span, Error> {
+    /// end is a label that the policy can reject. It is resolved with `own`.
+    fn span(self, start: i64, ends: Ends<'_>, own: Ends<'_>, later: bool) -> Result<Span, Error> {
         let end = match self {
             Self::After(span) => return Ok(span),
             Self::At(end) => end,
@@ -207,9 +259,9 @@ impl End {
         if ends.date {
             return Ok(Span::between(start, end, true));
         }
-        let end = ends.written(end)?;
+        let end = own.written(end)?;
         let start = supported(ends.resolve(start)?)?;
-        if end <= start.0 {
+        if end < start.0 + i64::from(later) {
             return Err(Error::Invalid(Reason::EndNotLater));
         }
         Ok(Span::between(start.0, end, false))
@@ -225,11 +277,12 @@ pub(super) struct Span {
 
 impl Span {
     /// The distance of two dates or instants, of which `end` is not the earlier.
+    /// A date that ends at itself lasts one day.
     pub(super) fn between(start: i64, end: i64, date: bool) -> Self {
         let elapsed = end - start;
         if date {
             Self {
-                days: elapsed / DAY,
+                days: (elapsed / DAY).max(1),
                 seconds: 0,
             }
         } else {
@@ -286,7 +339,7 @@ impl Periods {
                     days: 0,
                     seconds: end - utc(date),
                 },
-                _ => end.span(date, ends)?,
+                _ => end.span(date, ends, ends, true)?,
             };
             self.reach = self.reach.max(ends.reach(span));
             let starts = instants(ends.zone, ends.policy, date)?;

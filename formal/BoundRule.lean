@@ -57,24 +57,24 @@ structure Bound where
   source : Bytes
   parts : Parts
 
-/-- A fresh RRULE and an already decoded DTSTART. Synchronization and
-    zoned instant comparison occur after this step. -/
-def bind (b : Basis) (start : Int) (text : Bytes) : Except Failure Bound :=
+/-- A fresh RRULE and the basis of an already decoded DTSTART.
+    Synchronization occurs after this step. -/
+def bind (b : Basis) (text : Bytes) : Except Failure Bound :=
   match ValidatedRule.parse (b == .date) text with
   | .error e => .error (.invalid e)
   | .ok ps =>
     match frequency ps with
     | none => .error (.invalid .missingFrequency)
     | some f =>
-      match binding (shape ps f) b start (ending ps) with
+      match binding (shape ps f) b (ending ps) with
       | some e => .error (.anchor e)
       | none => .ok ⟨text,effective b ps⟩
 
-theorem success (b : Basis) (start : Int) (text : Bytes) (r : Bound) :
-    bind b start text = .ok r ↔
+theorem success (b : Basis) (text : Bytes) (r : Bound) :
+    bind b text = .ok r ↔
       ∃ ps f, parseRaw (RuleDecoder.decode (b == .date)) text = .ok ps ∧
         frequency ps = some f ∧ allowed (shape ps f) ∧
-        compatible b start (ending ps) ∧
+        compatible b (ending ps) ∧
         (b = .date → (f = .daily ∨ f = .weekly ∨ f = .monthly ∨ f = .yearly) ∧
           ((shape ps f).positions → anyBy (erase (shape ps f)))) ∧
         r = ⟨text,effective b ps⟩ := by
@@ -91,23 +91,23 @@ theorem success (b : Basis) (start : Int) (text : Bytes) (r : Bound) :
       · rename_i ok
         intro h
         cases h
-        obtain ⟨c,a⟩ := (bind_acceptance _ _ _ _).mp ok
+        obtain ⟨c,a⟩ := (bind_acceptance _ _ _).mp ok
         exact ⟨ps,f,raw,hf,valid,c,a,rfl⟩
   · rintro ⟨ps,f,raw,hf,valid,c,a,rfl⟩
     have parsed := (ValidatedRule.exact _ _ _).mpr ⟨raw,f,hf,valid⟩
-    have ok := (bind_acceptance (shape ps f) b start (ending ps)).mpr ⟨c,a⟩
+    have ok := (bind_acceptance (shape ps f) b (ending ps)).mpr ⟨c,a⟩
     simp [bind,parsed,hf,ok]
 
-theorem valid_output (b : Basis) (start : Int) (text : Bytes) (r : Bound)
-    (ok : bind b start text = .ok r) :
+theorem valid_output (b : Basis) (text : Bytes) (r : Bound)
+    (ok : bind b text = .ok r) :
     r.source = text ∧ ∃ f, frequency r.parts = some f ∧ allowed (shape r.parts f) := by
-  obtain ⟨ps,f,_,hf,valid,c,a,rfl⟩ := (success _ _ _ _).mp ok
+  obtain ⟨ps,f,_,hf,valid,c,a,rfl⟩ := (success _ _ _).mp ok
   refine ⟨rfl,f,?_,?_⟩
   · change frequency (effective b ps) = some f
     by_cases h : b = .date
     · simpa [h,frequency,lookup,keep] using hf
     · simpa [effective,h] using hf
   · rw [show (Bound.mk text (effective b ps)).parts = effective b ps from rfl,effective_shape]
-    exact preserves_allowed _ _ _ _ valid ((bind_acceptance _ _ _ _).mpr ⟨c,a⟩)
+    exact preserves_allowed _ _ _ valid ((bind_acceptance _ _ _).mpr ⟨c,a⟩)
 
 end Occura.BoundRule

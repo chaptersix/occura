@@ -1,5 +1,5 @@
 use super::{
-    calendar::{date, jan, Date},
+    calendar::{date, jan, Date, DAY},
     Error, Instant, Reason,
 };
 use crate::days_in_month;
@@ -43,6 +43,7 @@ type Selector<T> = alloc::boxed::Box<[T]>;
 #[derive(Debug, Clone)]
 pub struct RRule {
     pub(super) original: String,
+    /// A DATE start has taken away clock parts, or the time of an UNTIL.
     pub(super) date_clocks_ignored: bool,
     pub(super) freq: Freq,
     pub(super) interval: u32,
@@ -164,7 +165,8 @@ fn syntax(text: &str, date: bool) -> Result<Vec<Part>, Error> {
 fn decode(text: &str, date: bool) -> Result<Vec<Part>, Error> {
     let upper = text.to_ascii_uppercase();
     let mut parts = Vec::new();
-    for token in upper.split(';') {
+    // One more at the end adds no part, and programs write it.
+    for token in upper.strip_suffix(';').unwrap_or(&upper).split(';') {
         let (name, v) = token
             .split_once('=')
             .ok_or(Error::Invalid(Reason::RulePart))?;
@@ -502,29 +504,30 @@ impl Until {
     }
 }
 impl RRule {
-    pub(super) fn bind(&mut self, basis: &super::Basis, start: i64) -> Result<(), Error> {
+    pub(super) fn bind(&mut self, basis: &super::Basis) -> Result<(), Error> {
         use super::Basis;
         // A rule cloned from a DATE schedule may be rebound to a UTC start.
         if self.date_clocks_ignored && !matches!(basis, Basis::Date) {
             *self = Self::parse(self.source())?;
         }
-        if let Some(bound) = self.until {
-            let end = match (basis, bound) {
-                (Basis::Utc, Until::Utc(t)) => Some(t.0),
-                (Basis::Zoned(_), Until::Utc(_)) => None,
-                (Basis::Floating, Until::Floating(t)) | (Basis::Date, Until::Date(t)) => Some(t),
-                _ => return Err(Error::Invalid(Reason::UntilType)),
-            };
-            if end.is_some_and(|t| t < start) {
-                return Err(Error::Invalid(Reason::UntilBeforeStart));
+        match (basis, self.until) {
+            (_, None)
+            | (Basis::Utc | Basis::Zoned(_), Some(Until::Utc(_)))
+            | (Basis::Floating, Some(Until::Floating(_)))
+            | (Basis::Date, Some(Until::Date(_))) => (),
+            // A date has no time that the rest of the value could change.
+            (Basis::Date, Some(Until::Floating(t))) => {
+                self.until = Some(Until::Date(t - t.rem_euclid(DAY)));
+                self.date_clocks_ignored = true;
             }
+            _ => return Err(Error::Invalid(Reason::UntilType)),
         }
         if matches!(basis, Basis::Date) {
             if matches!(self.freq, Secondly | Minutely | Hourly) {
                 return Err(Error::Unsupported(Reason::SubdailyDate));
             }
             // RFC 5545 section 3.3.10 requires readers to ignore these.
-            self.date_clocks_ignored =
+            self.date_clocks_ignored |=
                 !self.hours.is_empty() || !self.minutes.is_empty() || !self.seconds.is_empty();
             self.hours = Default::default();
             self.minutes = Default::default();
@@ -933,7 +936,7 @@ fn rule_bind() {
         2 => Basis::Floating,
         _ => Basis::Date,
     };
-    let (start, stop): (i64, i64) = kani::any();
+    let stop: i64 = kani::any();
     let mut r = RRule::plain_grid(
         [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(frequency)],
         1,
@@ -962,21 +965,18 @@ fn rule_bind() {
         r.positions = alloc::vec![1].into();
     }
     let date = kind == 3;
-    let compatible = end == 0 || (end == kind.max(1) && (kind == 1 || start <= stop));
+    let compatible = end == 0 || end == kind.max(1) || (date && end == 2);
     let allowed = compatible && (!date || (frequency >= 3 && (!pos || day)));
-    let accepted = r.bind(&basis, start).is_ok();
+    let accepted = r.bind(&basis).is_ok();
     assert!(accepted == allowed);
     if accepted {
         assert!(r.hours.is_empty() == (date || !hour));
         assert!(r.minutes.is_empty() == (date || !minute));
         assert!(r.seconds.is_empty() == (date || !second));
-        assert!(r.date_clocks_ignored == (date && (hour || minute || second)));
+        assert!(r.date_clocks_ignored == (date && (hour || minute || second || end == 2)));
         assert!(r.weekdays.is_empty() != day && r.positions.is_empty() != pos);
     }
-    kani::cover!(
-        accepted && kind == 1 && end == 1 && stop < start,
-        "deferred UTC comparison"
-    );
+    kani::cover!(accepted && date && end == 2, "time of UNTIL dropped");
     kani::cover!(accepted && date && pos && hour, "retained date position");
     kani::cover!(
         !accepted && compatible && date && frequency >= 3 && hour,

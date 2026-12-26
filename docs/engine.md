@@ -102,6 +102,8 @@ newer than the bundled release, build a zone with `Zone::new`.
 ## Resolution and sets
 
 Use `compile()` for UTC. For local times supply `compile_in(zone, policy)`.
+If [the DTEND has another zone](rfc5545.md#an-end-in-another-zone), which
+`Schedule::end_zone` names, supply both to `compile_zones(&zones, policy)`.
 A Zone owns a sorted table of UTC transitions, a name, a version and
 an initial offset. The caller guarantees full coverage. Require offsets
 strictly within ±24 hours, no more than 65,536 transitions and at least
@@ -134,7 +136,8 @@ filtering, even when a shift maps a later candidate to an earlier instant.
 Apply inclusive UTC UNTIL to each branch. For floating and DATE bounds,
 compare the local label to UNTIL before projection. Both images of a
 repeated label at that civil bound remain eligible under LITERAL_CLOCK.
-UNTIL limits the RRULE only. Resolve explicit dates once, union
+UNTIL limits the RRULE only. One before DTSTART leaves the rule without an
+occurrence, DTSTART included. Resolve explicit dates once, union
 inclusions and subtract exclusions by instant.
 Thus a repeated EXDATE in both mode removes both instants. COUNT is never
 refilled by exclusions. Deduplicate collisions and emit in UTC order.
@@ -165,8 +168,8 @@ real time, from the instant that DTSTART resolves to.
 * DTSTART and a floating UNTIL must each resolve to exactly one instant.
   Otherwise compilation returns `Reason::ElapsedInstant`. LITERAL_CLOCK
   thus refuses a DTSTART in a gap or fold. An error policy returns its own
-  error. An UNTIL before the DTSTART instant is Invalid, as it is for
-  every rule.
+  error. An UNTIL before the DTSTART instant leaves the rule without
+  occurrences, as it does for every rule.
 * A filtered rule returns OutOfRange when it inspects a candidate whose
   local reading is outside years 1 through 9999.
 

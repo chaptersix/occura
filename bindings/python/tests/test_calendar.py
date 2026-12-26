@@ -177,7 +177,7 @@ class Rows(unittest.TestCase):
         self.assertIs(calendar.method[1], calendar.method[4])
         # The second object begins in line 12.
         self.assertEqual(calendar.line.tolist(), [4, 14, 18, 22, 25])
-        self.assertEqual(calendar.fault_line.tolist(), [0, 0, 19, 0, 0])
+        self.assertEqual(calendar.fault_line.tolist(), [0, 0, 0, 0, 0])
         for column in (calendar.line, calendar.fault_line):
             self.assertEqual((column.format, column.readonly), ("q", True))
         self.assertFalse(hasattr(occura.Rows("cron-vixie", []).open(), "uid"))
@@ -261,7 +261,8 @@ class Faults(unittest.TestCase):
     def test_faults_of_a_row(self):
         override = ["RECURRENCE-ID;TZID=America/New_York:20240604T120000", "SEQUENCE:x"]
         for text, reason, line in (
-            (changed(5, "UID:"), 253, 5),
+            # An override without a UID.
+            (changed(5, "RECURRENCE-ID:20240604T160000Z"), 253, 4),
             (changed(5, after=["UID:b"]), 252, 6),
             # Lines 11 to 15.
             (changed(10, after=event("a@example.com", *override)), 254, 14),

@@ -188,7 +188,7 @@ fn matching_types() {
         "DTSTART:20240101T000000\nRRULE:FREQ=DAILY;UNTIL=20240102T000000Z",
         "DTSTART:20240101T000000Z\nRRULE:FREQ=DAILY;UNTIL=20240102",
         "DTSTART;TZID=Test:20240101T000000\nRRULE:FREQ=DAILY;UNTIL=20240102T000000",
-        "DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;UNTIL=20240102T000000",
+        "DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;UNTIL=20240102T000000Z",
         "DTSTART;VALUE=DATE;TZID=Test:20240101",
         "DTSTART;TZID=Test:20240101T000000Z",
         "DTSTART:20240101T000000Z\nRDATE;VALUE=DATE:20240102",
@@ -738,6 +738,7 @@ fn recur_binding_matrix() {
         ("DTSTART:20240101T000000", "floating"),
         ("DTSTART;VALUE=DATE:20240101", "date"),
     ] {
+        // "UNTIL before the start" is no fault, and a local time on a DATE is its date.
         let zoned = anchor.contains("TZID");
         let date = expected_type == "date";
         for (kind, values) in [
@@ -751,7 +752,7 @@ fn recur_binding_matrix() {
             ),
             ("date", ["20231231", "20240101", "20240102"]),
         ] {
-            for (i, end) in values.iter().enumerate() {
+            for end in values {
                 for freq in [
                     "SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
                 ] {
@@ -759,10 +760,8 @@ fn recur_binding_matrix() {
                         let source = format!(
                             "RRULE:FREQ={freq};UNTIL={end};BYHOUR=0;BYSETPOS=1{selector}\n{anchor}"
                         );
-                        let expected = if kind != expected_type {
+                        let expected = if kind != expected_type && !(date && kind == "floating") {
                             Some(Error::Invalid(Reason::UntilType))
-                        } else if !zoned && i == 0 {
-                            Some(Error::Invalid(Reason::UntilBeforeStart))
                         } else if date && matches!(freq, "SECONDLY" | "MINUTELY" | "HOURLY") {
                             Some(Error::Unsupported(Reason::SubdailyDate))
                         } else if date && selector.is_empty() {
@@ -777,12 +776,13 @@ fn recur_binding_matrix() {
                             // All three endpoints lie between the two possible UTC starts.
                             for offset in [3600, -3600] {
                                 let z = Zone::new("Test", "fixed", offset, &[]).unwrap();
-                                assert_eq!(
-                                    s.compile_in(z, PRE_TRANSITION).err(),
-                                    (offset < 0)
-                                        .then_some(Error::Invalid(Reason::UntilBeforeStart)),
-                                    "{source}, offset {offset}"
-                                );
+                                let plan = s.compile_in(z, PRE_TRANSITION).unwrap();
+                                // At UTC-1 the start is an hour after midnight.
+                                let start =
+                                    t("20240101T000000Z").unix_seconds() - i64::from(offset);
+                                let start = Instant::from_unix(start).unwrap();
+                                let what = format!("{source}, offset {offset}");
+                                assert_eq!(plan.matches(start, 100), Ok(offset > 0), "{what}");
                             }
                         }
                     }
@@ -790,6 +790,85 @@ fn recur_binding_matrix() {
             }
         }
     }
+}
+
+/// "UNTIL before the start": the rule gives nothing, not even DTSTART, and RDATE stands.
+#[test]
+fn a_rule_that_ends_before_its_start() {
+    let zone = || Zone::new("Test", "fixed", 0, &[]).unwrap();
+    let last = "20240105T000000Z";
+    for (start, until, rdate) in [
+        (":20240101T000000Z", "20231231T235959Z", ":20240105T000000Z"),
+        (
+            ";TZID=Test:20240101T000000",
+            "20231231T235959Z",
+            ":20240105T000000Z",
+        ),
+        (":20240101T000000", "20231231T235959", ":20240105T000000"),
+        (";VALUE=DATE:20240101", "20231231", ";VALUE=DATE:20240105"),
+        (
+            ";VALUE=DATE:20240101",
+            "20231231T235959",
+            ";VALUE=DATE:20240105",
+        ),
+    ] {
+        for freq in ["HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
+            if freq == "HOURLY" && start.contains("DATE") {
+                continue;
+            }
+            // The elapsed steps of a zone are another loop.
+            for policy in [PRE_TRANSITION, PRE_TRANSITION.elapsed()] {
+                let rule = format!("DTSTART{start}\nRRULE:FREQ={freq};UNTIL={until}");
+                let compile = |text: &str| {
+                    let schedule = Schedule::parse(text).unwrap();
+                    schedule
+                        .compile()
+                        .or_else(|_| schedule.compile_in(zone(), policy))
+                        .unwrap()
+                };
+                let before = t("20230101T000000Z");
+                let plan = compile(&rule);
+                assert_eq!(plan.next(before, 100), Ok(Next::Exhausted), "{rule}");
+                assert_eq!(
+                    plan.matches(t("20240101T000000Z"), 100),
+                    Ok(false),
+                    "{rule}"
+                );
+                let plan = compile(&format!("{rule}\nRDATE{rdate}"));
+                assert_eq!(plan.next(before, 100), Ok(Next::At(t(last))), "{rule}");
+                assert_eq!(plan.next(t(last), 100), Ok(Next::Exhausted), "{rule}");
+            }
+        }
+    }
+}
+
+/// One `;` at the end of a rule adds nothing. Two do, and so does one alone.
+#[test]
+fn a_semicolon_at_the_end_of_a_rule() {
+    let rule = RRule::parse("FREQ=DAILY;COUNT=2;").unwrap();
+    assert_eq!(rule, RRule::parse("FREQ=DAILY;COUNT=2").unwrap());
+    for bad in [
+        "FREQ=DAILY;;",
+        ";FREQ=DAILY",
+        ";",
+        "",
+        "FREQ=DAILY;;COUNT=2",
+    ] {
+        let refused = RRule::parse(bad).map(|_| ());
+        assert_eq!(refused, Err(Error::Invalid(Reason::RulePart)), "{bad}");
+    }
+}
+
+/// A date has no time of an UNTIL, so the rule of a DATE start keeps only the day, and
+/// its source still has the time for a floating start.
+#[test]
+fn the_local_time_of_until_on_a_date() {
+    let text = "DTSTART;VALUE=DATE:20240101\nRRULE:FREQ=DAILY;UNTIL=";
+    let schedule = Schedule::parse(&format!("{text}20240102T120000")).unwrap();
+    assert_eq!(
+        schedule,
+        Schedule::parse(&format!("{text}20240102")).unwrap()
+    );
 }
 
 #[test]

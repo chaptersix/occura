@@ -10,6 +10,7 @@ use super::component::{
     EXRULE, FRAGMENT, RDATE, RECURRENCE_ID, REPEATED, RRULE, SEQUENCE, STATUS,
 };
 use super::lines::{Lexer, Parameters, Reads, BEGIN};
+use super::uids::Names;
 use super::vtimezone::Definition;
 use super::{
     Component, Error, Event, Fault, FileZones, Instant, Kind, Policy, Reason, Row, Series, Zone,
@@ -39,6 +40,8 @@ pub(super) fn compile<'a>(
         found: None,
         utc: false,
         zone: None,
+        named: Names::default(),
+        own: Names::default(),
         work: 0,
     };
     let undated = event.row.undated(event.method.is_some());
@@ -60,6 +63,9 @@ struct Compiler<'z, 'a> {
     utc: bool,
     /// That of the basis.
     zone: Option<Zone>,
+    /// The zones of the row that were asked for, by TZID and by their own names.
+    named: Names,
+    own: Names,
     work: usize,
 }
 
@@ -88,6 +94,9 @@ impl Compiler<'_, '_> {
             Some(plan) => Series::builder(plan),
             None => Series::without_master(self.zone.clone(), self.policy),
         };
+        for zone in self.own.zones() {
+            series = series.with_zone(zone.clone());
+        }
         if cancelled {
             series = series.cancelled();
         }
@@ -106,13 +115,41 @@ impl Compiler<'_, '_> {
     /// The zone of a TZID, asked for at most once for a row. A fault of a
     /// definition has a line of its own.
     fn resolve(&mut self, name: &str, line: usize) -> Result<Zone, Fault> {
+        let (probe, known) = self.named.find(name);
+        let known = known.cloned();
+        self.count(probe.examined);
+        if let Some(zone) = known {
+            return Ok(zone);
+        }
         let zone = self.zones.zone(self.definitions, name, line)?;
         // Every TZID is written with the name of the zone.
         let unfit = |c: char| c == '"' || c.is_ascii_control() && c != '\t';
         if zone.name().contains(unfit) {
             return Err(Fault::new(Error::Invalid(Reason::Tzid), line));
         }
+        self.named.add(probe, zone.clone());
+        let (probe, known) = self.own.find(zone.name());
+        let version = known.map(|known| known.version() == zone.version());
+        self.count(probe.examined);
+        match version {
+            None => self.own.add(probe, zone.clone()),
+            Some(true) => {}
+            // The constructors tell zones apart by their names.
+            Some(false) => return Err(Fault::new(Error::Invalid(Reason::Tzid), line)),
+        }
         Ok(zone)
+    }
+    /// Check the basis of a DTSTART or a DTEND of an override, and find its zone if
+    /// it is not that of the series. The DTSTART of a range cannot have another one.
+    fn place(&mut self, basis: &Basis, line: usize, range: bool) -> Result<Option<Zone>, Fault> {
+        match (&self.found, basis) {
+            (Some(found @ (Basis::Utc | Basis::Zoned(_))), Basis::Zoned(name))
+                if found != basis && !range =>
+            {
+                self.resolve(name, line).map(Some)
+            }
+            _ => self.agree(basis, line).map(|()| None),
+        }
     }
     /// The zone of floating and DATE values.
     fn projected(&self) -> Result<Zone, Error> {
@@ -153,39 +190,46 @@ impl Compiler<'_, '_> {
     fn master(&mut self, master: &Component<'_>, text: &str) -> Result<Plan, Fault> {
         let here = |error| Fault::new(error, master.line);
         self.count(text.len());
-        let mut schedule = Schedule::parse(text).map_err(here)?;
+        let schedule = Schedule::parse(text).map_err(here)?;
         if schedule.start().is_none() {
             return Err(here(Error::Invalid(Reason::MissingStart)));
         }
         let basis = schedule.basis().clone();
-        let zone = match &basis {
-            Basis::Utc => None,
-            Basis::Zoned(name) => {
-                let zone = self.resolve(name, master.line)?;
-                if zone.name() != name {
-                    let text = self.fragment(master, Some(zone.name()), true);
-                    let (text, _) = text.map_err(here)?;
-                    self.count(text.len());
-                    schedule = Schedule::parse(&text).map_err(here)?;
-                }
-                Some(zone)
-            }
-            Basis::Floating | Basis::Date => Some(self.projected().map_err(here)?),
-        };
-        self.found = Some(basis);
-        self.zone = zone.clone();
-        match zone {
-            None => schedule.compile(),
-            Some(zone) => schedule.compile_in(zone, self.policy),
+        self.found = Some(basis.clone());
+        if matches!(basis, Basis::Floating | Basis::Date) {
+            let zone = self.projected().map_err(here)?;
+            self.zone = Some(zone.clone());
+            return schedule.compile_in(zone, self.policy).map_err(here);
         }
-        .map_err(here)
+        let start = match &basis {
+            Basis::Zoned(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let mut names = Vec::new();
+        for name in start.into_iter().chain(schedule.end_zone()) {
+            names.push((name, self.resolve(name, master.line)?));
+        }
+        if start.is_some() {
+            self.zone = names.first().map(|(_, zone)| zone.clone());
+        }
+        let mut renamed = None;
+        if names.iter().any(|(name, zone)| *name != zone.name()) {
+            let (text, _) = self.fragment(master, Some(&names), true).map_err(here)?;
+            self.count(text.len());
+            renamed = Some(Schedule::parse(&text).map_err(here)?);
+        }
+        let zones: Vec<_> = names.into_iter().map(|(_, zone)| zone).collect();
+        renamed
+            .unwrap_or(schedule)
+            .compile_zones(&zones, self.policy)
+            .map_err(here)
     }
     /// The fragment, if it is wanted, and whether the master is cancelled. Each
-    /// TZID is written as `zone`, if there is one.
+    /// TZID is written as the name of its zone in `zones`, if they are given.
     fn fragment(
         &mut self,
         master: &Component<'_>,
-        zone: Option<&str>,
+        zones: Option<&[(&str, Zone)]>,
         wanted: bool,
     ) -> Result<(String, bool), Error> {
         let mut text = String::new();
@@ -207,7 +251,12 @@ impl Compiler<'_, '_> {
                     }
                     if let Some(tzid) = &found.tzid {
                         text.push_str(";TZID=\"");
-                        text.push_str(zone.unwrap_or(tzid));
+                        let own = zones.and_then(|zones| {
+                            // One of two names.
+                            cut.scan.reread(tzid.len());
+                            zones.iter().find(|(name, _)| name == tzid)
+                        });
+                        text.push_str(own.map_or(tzid, |(_, zone)| zone.name()));
                         text.push('"');
                     }
                 }
@@ -278,6 +327,7 @@ impl Compiler<'_, '_> {
         let known = given.iter().map(|(known, ..)| *known).enumerate();
         let mut order: Vec<_> = known.map(|(place, known)| (known, place)).collect();
         order.sort_unstable();
+        undecided(&order, &given)?;
         let later = order.iter().skip(1).map(|(known, _)| Some(known.key));
         let later = later.chain([None]);
         let kept = order.iter().zip(later);
@@ -286,19 +336,30 @@ impl Compiler<'_, '_> {
         kept.sort_unstable();
         let kept: Vec<_> = kept.iter().filter_map(|&place| given.get(place)).collect();
         let mut texts = Vec::with_capacity(kept.len());
+        // The constructor takes the zone of the series from the first key that has
+        // one. If all of those were dropped, one is given again before the others,
+        // so that it is dropped there too.
+        let zoned = |read: &Override| matches!(read.basis(), Some(Basis::Zoned(_)));
+        if !kept.iter().any(|(_, _, read)| zoned(read)) {
+            if let Some((_, _, read)) = given.iter().find(|(_, _, read)| zoned(read)) {
+                texts.push(self.text(read, None));
+            }
+        }
         for (_, line, read) in kept {
             let here = |error| Fault::new(error, *line);
+            let mut own = None;
             if !read.cancelled {
-                self.lines(*line, read)?;
+                own = Some(self.lines(*line, read)?);
             }
             // What is left compares the values and limits the text. An override
-            // without its master has the same faults there. The zone that the
-            // text names is known by now.
-            let mut text = self.text(read, !read.cancelled);
-            self.alone(&text).map_err(here)?;
+            // without its master has the same faults there. The zones that the
+            // text names are known by now.
+            let mut text = self.text(read, own.as_ref());
+            let own = own.unwrap_or_default();
+            self.alone(&text, read, &own).map_err(here)?;
             if dead && !read.cancelled {
-                text = self.text(read, false);
-                self.alone(&text).map_err(here)?;
+                text = self.text(read, None);
+                self.alone(&text, read, &own).map_err(here)?;
             }
             texts.push(text);
         }
@@ -326,13 +387,16 @@ impl Compiler<'_, '_> {
             Err(Error::InputLimit) => None,
             at => Some(at.map_err(here)?),
         };
-        let mut revision = (0, None);
+        let mut revision = (0, Stamp::Missing);
         if let Some(sequence) = &read.sequence {
             revision.0 = *sequence.value()?;
             sequence.once()?;
         }
+        if read.differs.is_some() {
+            revision.0 = UNKNOWN;
+        }
         if let Some(stamp) = &read.stamp {
-            revision.1 = Some(*stamp.value()?);
+            revision.1 = *stamp.value()?;
             stamp.once()?;
         }
         let Some(key) = at else {
@@ -348,7 +412,7 @@ impl Compiler<'_, '_> {
         let mut text = String::new();
         self.key(read, &mut text);
         // The key alone is a series of one item, and that names no instance.
-        let series = self.alone(&text)?;
+        let series = self.alone(&text, read, &Own::default())?;
         let keys = series.unmatched(1)?;
         match keys.first() {
             Some(&key) => Ok(key),
@@ -356,53 +420,64 @@ impl Compiler<'_, '_> {
             None => format!("{}Z", date.reading).parse(),
         }
     }
-    /// A series of one override without the master.
-    fn alone(&mut self, text: &str) -> Result<Series, Error> {
+    /// A series of one override without the master. The first zone that its text
+    /// names stands for that of the series.
+    fn alone(&mut self, text: &str, read: &Override, own: &Own) -> Result<Series, Error> {
         self.count(text.len());
-        let series = Series::without_master(self.zone.clone(), self.policy);
+        let zoned =
+            |date: Option<&Date>| date.is_some_and(|date| matches!(date.basis, Basis::Zoned(_)));
+        let other = if matches!(read.basis(), Some(Basis::Zoned(_))) {
+            None
+        } else if zoned(first(&read.start)) {
+            own.start.clone()
+        } else {
+            own.end.clone()
+        };
+        let zone = other.or_else(|| self.zone.clone());
+        let mut series = Series::without_master(zone, self.policy);
+        // The text can name that of the series after another one.
+        for zone in [&self.zone, &own.start, &own.end].into_iter().flatten() {
+            series = series.with_zone(zone.clone());
+        }
         series.with_override(text).build()
     }
-    /// Step 5 there, for one override that counts: the faults of its lines.
-    fn lines(&mut self, line: usize, read: &Override) -> Result<(), Fault> {
-        let mut utc = None;
+    /// Step 5 there, for one override that counts: the faults of its lines, and
+    /// the zones of its dates.
+    fn lines(&mut self, line: usize, read: &Override) -> Result<Own, Fault> {
+        let mut own = Own::default();
         if let Some(start) = &read.start {
-            let date = start.value()?;
-            self.agree(&date.basis, line)?;
-            utc = Some(date.basis == Basis::Utc);
+            let range = first(&read.key).is_some_and(|(range, _)| matches!(range, Range::Future));
+            own.start = self.place(&start.value()?.basis, line, range)?;
             start.once()?;
         }
         if let Some(end) = &read.end {
-            let date = end.value()?;
-            // Both in UTC or neither, whatever the zone.
-            if utc.is_some_and(|utc| utc != (date.basis == Basis::Utc)) {
-                return Err(Fault::new(MIXED, line));
-            }
-            self.agree(&date.basis, line)?;
+            own.end = self.place(&end.value()?.basis, line, false)?;
             end.once()?;
         }
         if let Some(duration) = &read.duration {
             duration.value()?;
             duration.once()?;
         }
-        Ok(())
+        Ok(own)
     }
 
     // ---- lines for a constructor ----
 
-    fn text(&self, read: &Override, live: bool) -> String {
+    /// With the zones of its dates, or cancelled.
+    fn text(&self, read: &Override, live: Option<&Own>) -> String {
         let mut text = String::new();
         self.key(read, &mut text);
-        if !live {
+        let Some(own) = live else {
             text.push_str("STATUS:CANCELLED\n");
             return text;
+        };
+        if let Some(start) = first(&read.start) {
+            self.date("DTSTART", start, own.start.as_ref(), &mut text);
         }
-        if let Some(Ok(start)) = read.start.as_ref().map(|start| &start.first) {
-            self.date("DTSTART", start, &mut text);
+        if let Some(end) = first(&read.end) {
+            self.date("DTEND", end, own.end.as_ref(), &mut text);
         }
-        if let Some(Ok(end)) = read.end.as_ref().map(|end| &end.first) {
-            self.date("DTEND", end, &mut text);
-        }
-        if let Some(Ok((length, timed))) = read.duration.as_ref().map(|slot| &slot.first) {
+        if let Some((length, timed)) = first(&read.duration) {
             let (days, seconds) = (length.days(), length.seconds());
             // Writing to a string cannot fail.
             let _ = match timed {
@@ -413,18 +488,19 @@ impl Compiler<'_, '_> {
         text
     }
     fn key(&self, read: &Override, text: &mut String) {
-        if let Some(Ok((range, Ok(date)))) = read.key.as_ref().map(|key| &key.first) {
+        if let Some((range, Ok(date))) = first(&read.key) {
             let name = match range {
                 Range::Future => "RECURRENCE-ID;RANGE=THISANDFUTURE",
                 _ => "RECURRENCE-ID",
             };
-            self.date(name, date, text);
+            self.date(name, date, None, text);
         }
     }
-    /// `name` holds the other parameters.
-    fn date(&self, name: &str, date: &Date, text: &mut String) {
+    /// `name` holds the other parameters. `own` is its zone, if that is not the one
+    /// of the series.
+    fn date(&self, name: &str, date: &Date, own: Option<&Zone>, text: &mut String) {
         text.push_str(name);
-        if let (Basis::Zoned(_), Some(zone)) = (&date.basis, &self.zone) {
+        if let (Basis::Zoned(_), Some(zone)) = (&date.basis, own.or(self.zone.as_ref())) {
             text.push_str(";TZID=\"");
             text.push_str(zone.name());
             text.push('"');
@@ -447,8 +523,61 @@ impl Compiler<'_, '_> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Known {
     key: Instant,
-    /// SEQUENCE and DTSTAMP, which a missing one precedes.
-    revision: (u32, Option<Instant>),
+    /// SEQUENCE, 0 if it is missing, and DTSTAMP.
+    revision: (u32, Stamp),
+}
+
+/// Several SEQUENCE lines that differ: more than any number.
+const UNKNOWN: u32 = u32::MAX;
+
+/// A DTSTAMP.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stamp {
+    Missing,
+    At(Instant),
+    Empty,
+}
+
+/// The zones of DTSTART and DTEND of an override, if they are not that of the series.
+#[derive(Default)]
+struct Own {
+    start: Option<Zone>,
+    end: Option<Zone>,
+}
+
+/// Step 4 there: a SEQUENCE that is not known and has to decide between overrides of
+/// one key, and after all of those a DTSTAMP. Of several the first in the stream
+/// counts. `order` has the places in `given`, sorted by what is known.
+fn undecided(order: &[(Known, usize)], given: &[(Known, usize, Override)]) -> Result<(), Fault> {
+    let mut sequence: Option<usize> = None;
+    let mut stamp: Option<usize> = None;
+    let first = |found: &mut Option<usize>, place: usize| {
+        *found = Some(found.map_or(place, |found| found.min(place)));
+    };
+    for same in order.chunk_by(|(a, _), (b, _)| a.key == b.key) {
+        let Some((last, _)) = same.last().filter(|_| same.len() > 1) else {
+            continue;
+        };
+        let highest = |known: &Known| known.revision.0 == last.revision.0;
+        let mut several = same.iter().rev().take_while(|(known, _)| highest(known));
+        let several = several.nth(1).is_some();
+        for (known, place) in same {
+            if known.revision.0 == UNKNOWN {
+                first(&mut sequence, *place);
+            } else if several && highest(known) && known.revision.1 == Stamp::Empty {
+                first(&mut stamp, *place);
+            }
+        }
+    }
+    let read = |place: Option<usize>| Some(&given.get(place?)?.2);
+    if let Some(line) = read(sequence).and_then(|read| read.differs) {
+        return Err(Fault::new(REPEATED, line));
+    }
+    if let Some(stamp) = read(stamp).and_then(|read| read.stamp.as_ref()) {
+        let error = Error::Unsupported(Reason::ExpectedUtc);
+        return Err(Fault::new(error, stamp.line));
+    }
+    Ok(())
 }
 
 /// The properties of one override, each with its faults, which wait for their
@@ -464,7 +593,9 @@ struct Override {
     /// Whether it has a time part.
     duration: Option<Slot<(Length, bool)>>,
     sequence: Option<Slot<u32>>,
-    stamp: Option<Slot<Instant>>,
+    /// The first SEQUENCE line with another value than the one before.
+    differs: Option<usize>,
+    stamp: Option<Slot<Stamp>>,
     /// It has an RRULE, RDATE, EXDATE or EXRULE.
     rule: bool,
     cancelled: bool,
@@ -533,14 +664,42 @@ fn add<T>(
     }
 }
 
+/// The first value of a property, if it has no fault.
+fn first<T>(slot: &Option<Slot<T>>) -> Option<&T> {
+    slot.as_ref()?.first.as_ref().ok()
+}
+
 impl Override {
+    /// That of the key.
+    fn basis(&self) -> Option<&Basis> {
+        let (_, date) = first(&self.key)?;
+        date.as_ref().ok().map(|date| &date.basis)
+    }
+    /// One more SEQUENCE line. Several with one value are one.
+    fn revise(&mut self, kind: Kind, cut: &mut Cut<'_, '_>) {
+        let mut line = None;
+        add(&mut line, kind, cut, sequence);
+        match (&mut self.sequence, line) {
+            (Some(slot), Some(line)) => match (&slot.first, line.first) {
+                (_, Err(error)) => {
+                    let fault = Fault::new(error, line.line);
+                    slot.second.get_or_insert(fault);
+                }
+                (Ok(before), Ok(number)) if *before != number => {
+                    self.differs.get_or_insert(line.line);
+                }
+                _ => {}
+            },
+            (slot, line) => *slot = line,
+        }
+    }
     fn property(&mut self, kind: Kind, cut: &mut Cut<'_, '_>) {
         match cut.name.key {
             RECURRENCE_ID => add(&mut self.key, kind, cut, key),
             DTSTART => add(&mut self.start, kind, cut, date),
             DTEND | DUE => add(&mut self.end, kind, cut, date),
             DURATION => add(&mut self.duration, kind, cut, duration),
-            SEQUENCE => add(&mut self.sequence, kind, cut, sequence),
+            SEQUENCE => self.revise(kind, cut),
             DTSTAMP => add(&mut self.stamp, kind, cut, stamp),
             RRULE | RDATE | EXDATE | EXRULE => self.rule = true,
             // Reading has checked the line.
@@ -604,16 +763,20 @@ fn duration(cut: &mut Cut<'_, '_>) -> Result<(Length, bool), Error> {
         ..Reads::NONE
     })?;
     cut.scan.reread(value.len());
-    // No other part of the grammar has the letter.
-    Ok((value.parse()?, value.contains(['T', 't'])))
+    // No other part of the grammar has the letter. At the end no time follows it.
+    let timed = value.contains(['T', 't']) && !value.ends_with(['T', 't']);
+    Ok((value.parse()?, timed))
 }
-fn stamp(cut: &mut Cut<'_, '_>) -> Result<Instant, Error> {
+fn stamp(cut: &mut Cut<'_, '_>) -> Result<Stamp, Error> {
     let value = cut.value(&Reads {
         types: &["DATE-TIME"],
         ..Reads::NONE
     })?;
     cut.scan.reread(value.len());
-    value.parse()
+    if value.is_empty() {
+        return Ok(Stamp::Empty);
+    }
+    value.parse().map(Stamp::At)
 }
 /// An integer of RFC 5545 section 3.3.8 in its range.
 fn sequence(cut: &mut Cut<'_, '_>) -> Result<u32, Error> {

@@ -8,7 +8,8 @@ macro_rules! reasons {
         /// that start with `Cron` come only from cron text, in `cron` or
         /// in a `temporal::CronString`, and those that start with
         /// `Temporal` only from `temporal`. Those that start with `Ical`
-        /// come only from `ical` and exist only with that feature.
+        /// come only from `ical` and exist only with that feature, except
+        /// `IcalRepeated`, which a `Series` gives too.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
@@ -183,7 +184,6 @@ reasons! {
     IcalVersion = "VERSION",
     #[cfg(feature = "ical")]
     IcalScale = "CALSCALE",
-    #[cfg(feature = "ical")]
     IcalRepeated = "repeated property",
     #[cfg(feature = "ical")]
     IcalUid = "UID",

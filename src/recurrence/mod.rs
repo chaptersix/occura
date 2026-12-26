@@ -87,8 +87,8 @@ pub struct Schedule {
     periods: Option<Box<length::Periods>>,
     /// DTEND or DURATION. The copy in a [`Plan`] holds the length of the
     /// plan: a DTEND after it is resolved, or the length that was attached.
-    /// In a box, because few schedules have one and it needs three words.
-    end: Option<Box<length::End>>,
+    /// In a box, because few schedules have one.
+    end: Option<Box<length::EventEnd>>,
 }
 /// Read one date of a line, as its parameters and its form say.
 fn date(item: &str, is_date: bool, tz: Option<&str>) -> Result<(Basis, i64), Error> {
@@ -253,19 +253,25 @@ impl Schedule {
     /// [`Plan::end_of`] reads. They change no start. An RDATE with
     /// `VALUE=PERIOD` adds a start with a length of its own.
     ///
-    /// All dates have the time basis of DTSTART, except that RDATE and EXDATE
-    /// can be in UTC when DTSTART has a TZID. Such a value is an instant.
+    /// All dates have the time basis of DTSTART, with two exceptions. RDATE and
+    /// EXDATE can be in UTC when DTSTART has a TZID. Such a value is an instant.
+    /// And DTSTART and DTEND can each be in UTC or have a TZID of their own, as
+    /// [`end_zone`](Self::end_zone) tells.
+    ///
+    /// Some forms that RFC 5545 forbids are read as other programs mean them:
+    /// an end that equals the start, a DURATION of zero or like `P1DT`, one `;`
+    /// at the end of the RRULE, and an UNTIL before the start, whose rule gives
+    /// nothing. "Reading DTEND and DURATION" and "The faults of a rule" in
+    /// `docs/rfc5545.md` have the list.
     ///
     /// For data from a calendar file, the caller must first:
     ///
     /// * extract these six properties from one component and drop the rest,
     ///   including `BEGIN` and `END` lines
     /// * remove parameters other than TZID and VALUE
-    /// * supply UNTIL in UTC when DTSTART is in UTC or has a TZID, and
-    ///   otherwise with the same value type as DTSTART
+    /// * supply UNTIL in UTC when DTSTART is in UTC or has a TZID, as a local
+    ///   time when it is floating, and as a date or a local time when it is a DATE
     /// * decide what to do with a second RRULE or an EXRULE
-    /// * write a DTEND in another time zone than DTSTART in that of DTSTART,
-    ///   and drop a DTEND that equals DTSTART
     ///
     /// # Errors
     ///
@@ -284,7 +290,8 @@ impl Schedule {
             ..Self::default()
         };
         // That of the dates before this one, without an RDATE or EXDATE in
-        // UTC, which agrees with a TZID. `instants` tells whether one came.
+        // UTC, which agrees with a TZID, and without a DTEND in UTC or with a
+        // TZID, which agrees with both. `instants` tells whether one came.
         let mut basis = None;
         let mut instants = false;
         let mut periods = length::Periods::default();
@@ -336,7 +343,7 @@ impl Schedule {
                     Some(last)
                         if matches!(last.bytes().next(), Some(b'P' | b'p' | b'+' | b'-')) =>
                     {
-                        let span = length::parse(last)?.0.span();
+                        let span = length::parse_period(last)?.span();
                         Some(length::End::After(span.unwrap_or_else(|e| {
                             limit = Err(e);
                             length::Span::default()
@@ -350,8 +357,10 @@ impl Schedule {
                     None => None,
                 };
                 let instant = ty == Basis::Utc && matches!(kind.as_str(), "RDATE" | "EXDATE");
+                let timed_end = kind == "DTEND" && matches!(ty, Basis::Utc | Basis::Zoned(_));
                 let agrees = match &basis {
                     Some(Basis::Zoned(_)) if instant => true,
+                    Some(Basis::Utc | Basis::Zoned(_)) if timed_end => true,
                     Some(old) => *old == ty,
                     None => true,
                 };
@@ -364,8 +373,10 @@ impl Schedule {
                         return Err(Error::Invalid(Reason::EndNotLater));
                     }
                     t = query::utc(t);
+                } else if timed_end {
+                    instants = true;
                 } else {
-                    basis = Some(ty);
+                    basis = Some(ty.clone());
                 }
                 if let Some(last) = last {
                     periods.written.push((s.additions.len(), last));
@@ -377,7 +388,7 @@ impl Schedule {
                         }
                     }
                     "DTEND" => {
-                        if end.replace(t).is_some() {
+                        if end.replace((ty, t)).is_some() {
                             return Err(Error::Invalid(Reason::DuplicateEnd));
                         }
                     }
@@ -397,7 +408,7 @@ impl Schedule {
             s.rule = Some(RRule::parse_for(value, s.basis == Basis::Date)?);
         }
         let start = s.start.ok_or(Error::Invalid(Reason::MissingStart))?;
-        s.end = length::End::new(&s.basis, start, end, duration)?.map(Box::new);
+        s.end = length::EventEnd::new(&s.basis, start, end, duration)?.map(Box::new);
         limit?;
         s.periods = (!periods.written.is_empty()).then(|| Box::new(periods));
         s.validate()?;
@@ -406,7 +417,7 @@ impl Schedule {
     fn validate(&mut self) -> Result<(), Error> {
         let start = self.start.ok_or(Error::Invalid(Reason::MissingStart))?;
         if let Some(rule) = &mut self.rule {
-            rule.bind(&self.basis, start)?;
+            rule.bind(&self.basis)?;
             if !rule.synchronized(start) {
                 return Err(Error::Unsynchronized);
             }
