@@ -84,6 +84,44 @@ fn utc_adapter_diagnostics() {
     }
 }
 
+/// A date that is not eight digits, of any length. An UNTIL can be a date with
+/// a time, so it has the fault of that.
+#[test]
+fn a_date_that_is_not_eight_digits() {
+    let start = "DTSTART;VALUE=DATE:20240603";
+    let syntax = Error::Invalid(Reason::DateSyntax);
+    let error = |text: String| Schedule::parse(&text).unwrap_err();
+    for date in [
+        "2024060x",
+        "x0240604",
+        "2024 604",
+        "+2024064",
+        "202406é",
+        "2024060",
+        "202406040",
+        "20240604T000000",
+        "",
+    ] {
+        assert_eq!(
+            error(format!("DTSTART;VALUE=DATE:{date}")),
+            syntax,
+            "{date}"
+        );
+        for name in ["DTEND", "RDATE", "EXDATE"] {
+            let text = format!("{start}\n{name};VALUE=DATE:{date}");
+            assert_eq!(error(text), syntax, "{name} {date}");
+        }
+        let list = format!("{start}\nEXDATE;VALUE=DATE:20240604,{date}");
+        assert_eq!(error(list), syntax, "{date}");
+    }
+    let no_day = format!("{start}\nRDATE;VALUE=DATE:20240631");
+    assert_eq!(error(no_day), Error::Invalid(Reason::DateOrTime));
+    for until in ["2024060x", "2024060"] {
+        let text = format!("{start}\nRRULE:FREQ=DAILY;UNTIL={until}");
+        assert_eq!(error(text), Error::Invalid(Reason::DateTimeSyntax));
+    }
+}
+
 #[test]
 fn utc_lexical_boundaries() {
     // RFC 5545 §3.3.5 positive leap second. The preview profile rejects it.

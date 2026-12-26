@@ -1293,6 +1293,19 @@ at = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
 past = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
 
 [[limit]]
+id = "ical-override-bytes"
+doc = "docs/icalendar.md"
+phrase = "the limit of 65,536 bytes for one override"
+constant = [
+    "src/recurrence/series.rs::MOST_BYTES: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["Event::compile"]
+at = "tests/ical.rs::override_with_the_name_of_the_zone_at"
+past = "tests/ical.rs::override_with_the_name_of_the_zone_past"
+
+[[limit]]
 id = "ical-overrides"
 doc = "docs/icalendar.md"
 phrase = "Overrides of one series | 65,536"

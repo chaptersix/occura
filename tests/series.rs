@@ -657,6 +657,25 @@ fn refused(overrides: &[&str], error: Error) {
     assert_eq!(got, Err(error), "{overrides:?}");
 }
 
+/// In each of its dates, whatever the length.
+#[test]
+fn a_date_of_an_override_that_is_not_eight_digits() {
+    let plan = || plan_by("DTSTART;VALUE=DATE:20240603", PRE_TRANSITION);
+    for date in ["2024060x", "2024060", "20240604T000000"] {
+        let key = format!("RECURRENCE-ID;VALUE=DATE:{date}");
+        let start = format!("RECURRENCE-ID;VALUE=DATE:20240604\nDTSTART;VALUE=DATE:{date}");
+        let end = format!("RECURRENCE-ID;VALUE=DATE:20240604\nDTEND;VALUE=DATE:{date}");
+        for text in [key, start, end] {
+            let built = build(Series::builder(plan()), &[&text]);
+            assert_eq!(
+                built.map(|_| ()),
+                Err(Error::Invalid(Reason::DateSyntax)),
+                "{text}"
+            );
+        }
+    }
+}
+
 /// Faults that the table in design/series_cases.rs does not have, because it
 /// leaves them to the reader of the text, or whose reason it does not name.
 #[test]

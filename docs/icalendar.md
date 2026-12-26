@@ -4,6 +4,9 @@
 reads the octets of a file with `Stream::read` and builds the series of a row with
 `Event::compile`. Two parts are missing. An override with `RANGE=THISANDFUTURE` is
 `Unsupported(Parameter)`, since [a series does not take one](rfc5545.md#overrides) yet.
+Until then the reader reports that error where the label of the key is taken, after an RRULE,
+RDATE, EXDATE or EXRULE, the value and basis of the key, and a second RECURRENCE-ID. `Series`
+reports it where a bad RANGE value is.
 `Event::defined_zone` gives [the zone of a definition](#zones-from-a-vtimezone), but
 the modes that choose between a definition and a resolver are missing. No
 released version reads a calendar file.
@@ -742,7 +745,8 @@ text as an empty schedule, and an event is none. (RFC §3.6.1: DTSTART is REQUIR
 A row with an undated master is built as a series [without a
 master](rfc5545.md#a-key-that-is-no-instance): its overrides stand. If the undated
 component is cancelled, the series is that of a cancelled master and has no occurrences.
-RFC 5546 §4.4.4 cancels a whole event in this form.
+RFC 5546 §4.4.4 cancels a whole event in this form. `unmatched` returns the key of every override
+there, since the master has no instances. That it's cancelled doesn't matter.
 
 ### Overrides
 
@@ -808,6 +812,9 @@ supply a closure. `IanaZones` answers the names of the bundled data, spelled exa
 * The zone is used whatever its own name is, so a closure can map names of Windows zones.
   (Choice 38) The fragment is then also written with the name of the zone. Its limit
   applies to that text too, [after the zone is known](#faults-of-a-row).
+* A zone from the resolver whose name contains `"` or a control character is `Invalid(Tzid)`, at
+  the place of a `MissingZone`, because its name is written into the fragment and the overrides.
+  HTAB is allowed. The projection zone's name is never written and isn't checked.
 * A VTIMEZONE is not consulted, whether the name is known or not. That is the default mode, and
   [two others](#zones-from-a-vtimezone) use definitions. §3.2.19 says that one
   "MUST be specified" for each TZID. Its absence is no fault. (Choice 35)
@@ -1458,6 +1465,12 @@ none.
 A limit on one component fails its row and not the stream, so one odd event does not hide the
 rest. In no case is a part of a series given. (Choice 39)
 
+The reader hands each override on as text with the zone's own name, and
+[the limit of 65,536 bytes for one override](rfc5545.md#building-a-series) holds for that text.
+It's `InputLimit` of the row, names the BEGIN line of the override, and comes after the faults of
+the override's own lines. A file meets it only if the zone's name has more than about 21,800
+octets.
+
 A line that is not UTF-8 counts like any other. A: 9 + 4,091 lines `COMMENT:x` and then
 `X-A:<E9>` is Row `InputLimit`, line 4,101, and not `Invalid(ContentLine)`.
 
@@ -1491,7 +1504,8 @@ four octets for each octet of the input, also for one line of 16 MiB, for 100,00
 lines and for a stream one over a limit. It keeps its own stack and does not recurse.
 
 Compiling a row does what [building a series](rfc5545.md#building-a-series) does. It does not
-enumerate the master. It is linear too: it examines, or hands to the constructors of a plan and of
+enumerate the master. For a master with a rule it also searches the one period that holds DTSTART.
+A caller bounds the time by the number of events it compiles, one call for each. It is linear too: it examines, or hands to the constructors of a plan and of
 a series, at most twelve octets for each octet of the components, as long as the zone has a name of
 usual length. The resolver is asked at most once for a row. With a definition it also expands the rules of the observances, which the
 limits on [weighted periods, their days and onsets](#limits-of-a-definition) bound. Whether rows share that
