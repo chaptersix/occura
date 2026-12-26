@@ -1,0 +1,6 @@
+case,p50_ns,p95_ns,p99_ns,max_ns
+ical_read,3018,3207,4995,17187
+ical_compile,2436,2579,3799,18050
+ical_next,328,333,359,11286
+ical_compile_override,7614,8274,19672,33405
+ical_next_override,362,369,399,12081
