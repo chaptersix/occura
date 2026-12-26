@@ -41,6 +41,13 @@ fn a_start_that_is_no_reading() {
         "20260310T010000",
         &["20250310T010000", "20260310T010000"],
     );
+    // A start in a month that the rule doesn't name, between two that it does.
+    gives(
+        "FREQ=YEARLY;BYMONTH=11,3;BYDAY=1SU",
+        "20240615T020000",
+        "20251102T020000",
+        &["20241103T020000", "20250302T020000", "20251102T020000"],
+    );
     // A schedule refuses such a start.
     let schedule = Schedule::parse(&format!("DTSTART:20240304T020305Z\nRRULE:{first}"));
     assert_eq!(schedule.unwrap_err(), Error::Unsynchronized);
@@ -169,6 +176,14 @@ fn a_schedule_in_utc_has_the_same() {
     for rule in [
         "FREQ=YEARLY;BYWEEKNO=10,-1;BYDAY=TH,SU",
         "FREQ=YEARLY;BYDAY=SU;BYSETPOS=10,-3",
+        // Those that are searched by their months, and with a position not.
+        "FREQ=YEARLY;BYMONTH=3;BYDAY=2SU",
+        "FREQ=YEARLY;BYMONTH=11,3,12,1;BYDAY=SU,-1WE;BYHOUR=9,17",
+        "FREQ=YEARLY;INTERVAL=2;BYMONTH=3,2;BYMONTHDAY=10,29,-1",
+        "FREQ=YEARLY;BYMONTH=3,11;BYWEEKNO=10,-7;BYDAY=TH,SU",
+        "FREQ=YEARLY;BYMONTH=3,12;BYYEARDAY=70,-1",
+        "FREQ=YEARLY;BYMONTH=3,5",
+        "FREQ=YEARLY;BYMONTH=3,5;BYDAY=SU;BYSETPOS=2,-1",
         "FREQ=MONTHLY;INTERVAL=2;BYDAY=SU;BYMONTHDAY=8,9,10,11,12,13,14",
         "FREQ=WEEKLY;INTERVAL=3;BYDAY=SU,WE;BYHOUR=9,17",
         "FREQ=DAILY;INTERVAL=11;BYMONTH=3,5,8",
