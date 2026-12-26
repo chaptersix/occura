@@ -171,8 +171,8 @@ which a query returns `BudgetExceeded`.
   `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and
   `resume_overlapping`, can be a member of a `RecurrenceSet`, and lists the keys
   that name no instance with `unmatched`. `Occurrence::key` gives the key of an
-  item. A RECURRENCE-ID with `RANGE=THISANDFUTURE` is
-  `Unsupported(Parameter)` (#152).
+  item (#152). A RECURRENCE-ID with `RANGE=THISANDFUTURE` moves, changes or
+  cancels the later instances too (#198).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.
@@ -207,10 +207,9 @@ which a query returns `BudgetExceeded`.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
   first fault that shows in those lines. `ical::Event::compile` gives the
-  `Series` of an event, or its first fault with the line. An override with
-  `RANGE=THISANDFUTURE` is `Unsupported` for now (#199). `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
-  file defines for a name, and refuses a definition whose periods have more than
-  16,000,000 days. `Zones` resolves a TZID to a zone, with an
+  `Series` of an event, or its first fault with the line.
+  `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the file defines for
+  a name, and refuses a definition whose periods have more than 16,000,000 days. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. An object
   without a VERSION line is read as version 2.0 (#220). See
   [the profile](docs/icalendar.md).

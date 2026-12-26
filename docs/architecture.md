@@ -86,10 +86,11 @@ bounds every query, and exceeding it is an error rather than a truncated
 answer.
 
 **Series.** A `Series` is one compiled plan of a fragment with overrides, each of
-which replaces or removes the instance that its key names. The overrides are
-resolved once, in the zone and policy of the plan, and kept sorted by key and by
-start. A query searches the plan as before, leaves out the instances that have an
-override and merges the overrides in reach. [The
+which replaces or removes the instance that its key names, and a range the later
+ones too. The overrides are resolved once, in the zone and policy of the plan, and
+kept sorted by key and by start. A query searches the plan as before, leaves out the instances that have an
+override and merges the overrides in reach. With ranges it searches the plan once for the
+instances under each, in the window moved back by the shift. [The
 contract](engine.md#a-series-and-its-overrides) has the bounds.
 
 **Sets.** Within a fragment, RFC 5545 unions RDATE and subtracts EXDATE by

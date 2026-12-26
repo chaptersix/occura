@@ -313,16 +313,21 @@ fn date_lines_by_hand() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // The model gives no answer to a quoted value of VALUE or a quoted TZID.
-    let quoted = [
-        "a quoted DATE in DTSTART",
-        "a quoted DATE-TIME in DTEND",
-        "a quoted PERIOD in an RDATE",
-        "a quoted DATE in an EXDATE before the basis",
-        "a quoted DATE with TZID",
-        "a quoted TZID",
-    ];
-    assert_eq!(unmodelled, quoted);
+    assert_eq!(unmodelled, [""; 0]);
+}
+
+/// "accepts a quoted TZID, which can contain `:`, `;` or `,`."
+#[test]
+fn a_quoted_tzid_can_contain_separators() {
+    // 12:00 at +14:00 is 22:00Z on the day before.
+    let odd = "Test;East:1,2";
+    let east = Zone::table(odd, 14 * 3_600, &[]);
+    let text =
+        format!("DTSTART;TZID=\"{odd}\":20240603T120000\nRDATE;TZID=\"{odd}\":20240604T120000");
+    let plan = read(&text).unwrap().compile(&east, PRE_TRANSITION).unwrap();
+    let starts = Source::from(plan).occurrences(LAST + 1).into_keys();
+    let starts: Vec<_> = starts.map(shown).collect();
+    assert_eq!(starts, ["20240602T220000Z", "20240603T220000Z"]);
 }
 
 #[test]

@@ -236,8 +236,8 @@ It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
 * All 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
-  the reason where the profile names one. The model runs all rows. It gives no answer to
-  six, listed by name, which have a quoted value of VALUE or a quoted TZID.
+  the reason where the profile names one. The model runs all rows and has an
+  answer to each.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
   and without an attached length. The starts nearest to the change are asked about,
   the seconds beside them, the ends of the spans of a gap or an overlap, and a few
@@ -458,17 +458,18 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. 236 of the 342 pass. The other 106 have a key with `RANGE=THISANDFUTURE`. They
-are listed by name as waiting, and a test compares that list with the keys of the cases. The
-engine and the model are not compared with each other yet.
+engine. All 342 pass. The engine and the model are not compared with each other yet.
 
 The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
 [series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
-profile, the order of the faults of building, and two properties. One compares every query
-on random overrides with the items computed one by one. The other checks that a query under an
-error policy fails exactly where `between` on the plan does. The second measures effort: a series
-without overrides spends what its plan spends, and a query on one with 65,536 overrides
-examines those in reach and no more than 34 others.
+profile, the order of the faults of building, and four properties. One compares every query
+on random overrides with the items computed one by one. The next checks that a query under an
+error policy fails exactly where `between` on the plan does. The third does both for random
+ranges, by a list of items and intervals with offsets of its own. The last compares ranges in
+the bundled zone with those in a hand-made one. The second file measures effort: a series
+without overrides spends what its plan spends, a query on one with 65,536 overrides
+examines those in reach and no more than 34 others, and one with up to 65,536 ranges keeps
+[its bound](engine.md#work-on-a-series).
 
 ```sh
 cargo test --locked --test series
@@ -1300,8 +1301,7 @@ sources of answers:
   the test does not know fail it. The examples of file C need the modes for zones, and those
   of the table of limits are in `tests/ical_lines.rs` and `tests/ical.rs`.
 
-Two cases have `RANGE=THISANDFUTURE` and wait for it. They are listed there with the error that they
-give now, so the test fails as soon as one works. If a case differs, the profile decides which side is
+If a case differs, the profile decides which side is
 wrong. Report it, and do not change a case or a count.
 
 `tests/ical.rs` has the choices of a caller, the order of the faults of an override and the limits, derived by
