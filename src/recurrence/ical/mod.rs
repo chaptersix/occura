@@ -300,9 +300,39 @@ impl<'a> Event<'a> {
     ) -> Result<Series, Fault> {
         event::compile(self, zones, projection, policy).0
     }
+    /// As [`compile`](Self::compile), with the zones that the file defines.
+    pub fn compile_with(
+        &self,
+        zones: &mut FileZones<'a>,
+        projection: Option<&Zone>,
+        policy: Policy,
+    ) -> Result<Series, Fault> {
+        self.compile(zones.zones, projection, policy)
+    }
     /// The components in the order of the stream.
     pub fn components(&self) -> impl ExactSizeIterator<Item = &'a Component<'a>> {
         self.row.components.iter()
+    }
+}
+
+/// Which zone the TZID of an event names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Mode {
+    #[default]
+    ResolverOnly,
+    UnknownNames,
+    Always,
+}
+
+/// Zones for events, from a resolver and from their files.
+pub struct FileZones<'a> {
+    zones: &'a dyn Zones,
+}
+
+impl<'a> FileZones<'a> {
+    pub fn new(_: Mode, zones: &'a dyn Zones) -> Self {
+        Self { zones }
     }
 }
 

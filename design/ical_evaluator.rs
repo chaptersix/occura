@@ -6,9 +6,9 @@
 //! decides. Report it, and change neither. See "Calendar files" in
 //! docs/testing.md. [`WAITING`] lists the rows that the reader cannot give yet.
 //!
-//! The examples of the profile for its files A and B are read from its tables and
-//! run too, so that none is left out. Those of file C need the modes for zones from
-//! a VTIMEZONE. The table of limits is in `tests/ical_lines.rs` and `tests/ical.rs`.
+//! The examples of the profile are read from its tables and run too, so that none is
+//! left out. The two tables of limits are in `tests/ical_lines.rs`, `tests/ical.rs`
+//! and `tests/ical_zones.rs`.
 // The derivations and the rules that a case tests are for its readers.
 #[allow(dead_code)]
 #[path = "corpus/written/cases.rs"]
@@ -18,10 +18,10 @@ mod file;
 
 use cases::{Answer, Case, Expect, Gives, Kind, Part, Row, Setting, Source, ALL, READ, WHOLE};
 use file::File;
-use occura::recurrence::ical::{self, Event, Stream};
+use occura::recurrence::ical::{self, Event, FileZones, Mode, Stream};
 use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Reason, Series, Zone, Zones,
-    PRE_TRANSITION,
+    LITERAL_CLOCK, PRE_TRANSITION,
 };
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -267,6 +267,34 @@ const OVERRIDE: [&str; 7] = [
     "END:VCALENDAR",
 ];
 
+const C: [&str; 25] = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Example//EN",
+    "BEGIN:VTIMEZONE",
+    "TZID:Depot",
+    "BEGIN:DAYLIGHT",
+    "DTSTART:20230312T020000",
+    "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU",
+    "TZOFFSETFROM:-0500",
+    "TZOFFSETTO:-0400",
+    "END:DAYLIGHT",
+    "BEGIN:STANDARD",
+    "DTSTART:20231105T020000",
+    "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU",
+    "TZOFFSETFROM:-0400",
+    "TZOFFSETTO:-0500",
+    "END:STANDARD",
+    "END:VTIMEZONE",
+    "BEGIN:VEVENT",
+    "UID:a@example.com",
+    "DTSTART;TZID=Depot:20240309T120000",
+    "DURATION:PT1H",
+    "RRULE:FREQ=DAILY;COUNT=3",
+    "END:VEVENT",
+    "END:VCALENDAR",
+];
+
 /// The start and end of each item in 2024, or a fault, for the row on a line. The
 /// line is 0 where the example does not state it.
 type Given = (usize, Result<&'static [&'static str], &'static str>);
@@ -297,12 +325,34 @@ const WITHOUT_5: &[&str] = &[
     "0606T1600 0606T1700",
     "0607T1600 0607T1700",
 ];
+/// File C, with the first day at another hour.
+const DEPOT: &[&str] = &[
+    "0309T1700 0309T1800",
+    "0310T1600 0310T1700",
+    "0311T1600 0311T1700",
+];
 const ALONE: &[&str] = &["0604T1900 0604T2030"];
 const POINT: &[&str] = &["0603T1600 0603T1600"];
 
 /// What the words of an outcome without a single fault mean. The first entry that
 /// begins the outcome counts.
-const OUTCOMES: [(&str, &[Given]); 18] = [
+const OUTCOMES: [(&str, &[Given]); 33] = [
+    ("The depot series, and the zone has the version of file C", &[(0, Ok(DEPOT))]),
+    ("The depot series", &[(0, Ok(DEPOT))]),
+    ("Two rows. `Invalid(IcalOffset)`, line 9, and one item, June 3 at 16:00Z with zero length, line 25", &[(19, Err("Invalid(IcalOffset) 9")), (25, Ok(POINT))]),
+    ("March 9, 10 and 11 from 11:00Z to 12:00Z", &[(0, Ok(&["0309T1100 0309T1200", "0310T1100 0310T1200", "0311T1100 0311T1200"]))]),
+    ("March 9, 10 and 11 from 16:00Z to 17:00Z", &[(0, Ok(&["0309T1600 0309T1700", "0310T1600 0310T1700", "0311T1600 0311T1700"]))]),
+    ("March 9, 10 and 11 from 17:00Z to 18:00Z", &[(0, Ok(&["0309T1700 0309T1800", "0310T1700 0310T1800", "0311T1700 0311T1800"]))]),
+    ("March 9 and 10 from 07:30Z to 08:30Z, and March 11 from 06:30Z to 07:30Z", &[(0, Ok(&["0309T0730 0309T0830", "0310T0730 0310T0830", "0311T0630 0311T0730"]))]),
+    ("March 9 from 07:30Z to 08:30Z, and March 11 and 12 from 06:30Z to 07:30Z", &[(0, Ok(&["0309T0730 0309T0830", "0311T0630 0311T0730", "0312T0630 0312T0730"]))]),
+    ("November 2 and 3 from 05:30Z to 06:30Z, and November 4 from 06:30Z to 07:30Z", &[(0, Ok(&["1102T0530 1102T0630", "1103T0530 1103T0630", "1104T0630 1104T0730"]))]),
+    ("One item, November 3 from 07:30Z to 08:30Z", &[(0, Ok(&["1103T0730 1103T0830"]))]),
+    ("One item, November 3 from 06:30Z to 07:30Z", &[(0, Ok(&["1103T0630 1103T0730"]))]),
+    ("One item, March 10 from 07:00Z to 08:00Z", &[(0, Ok(&["0310T0700 0310T0800"]))]),
+    ("March 9 from 16:56:02Z to 17:56:02Z, and March 10 and 11 from 16:00Z to 17:00Z", &[(0, Ok(&["0309T165602 0309T175602", "0310T1600 0310T1700", "0311T1600 0311T1700"]))]),
+    ("March 9 from 15:00Z to 16:00Z, and March 10 and 11 from 16:00Z to 17:00Z", &[(0, Ok(&["0309T1500 0309T1600", "0310T1600 0310T1700", "0311T1600 0311T1700"]))]),
+    ("January 2, 3 and 4, 2023, from 17:00Z to 18:00Z", &[(0, Ok(&["20230102T1700 20230102T1800", "20230103T1700 20230103T1800", "20230104T1700 20230104T1800"]))]),
+
     ("The June series", &[(0, Ok(JUNE))]),
     ("The moved series", &[(0, Ok(MOVED))]),
     ("No rows", &[]),
@@ -364,6 +414,7 @@ fn example(input: &str) -> Vec<u8> {
     let mut file = match input.as_bytes()[0] {
         b'A' => File::new(&A),
         b'B' => File::new(A[..10].iter().chain(&OVERRIDE)),
+        b'C' => File::new(&C),
         _ => panic!("{input}"),
     };
     match &input[1..] {
@@ -376,8 +427,19 @@ fn example(input: &str) -> Vec<u8> {
         }
         _ => {}
     }
+    let mut changes = input[1..].strip_prefix(": ").unwrap();
+    // A copy of the definition of file C, before any change of the lines.
+    for copy in ["lines 4 to 18", "the unchanged lines 4 to 18"] {
+        if let Some(rest) = changes.strip_prefix(&format!("18 + a copy of {copy}")) {
+            file = file.after(18, &C[3..18]);
+            if rest.is_empty() {
+                return file.octets();
+            }
+            changes = rest.strip_prefix(" and ").unwrap();
+        }
+    }
     // The texts in backquotes are the odd parts. One can hold any words.
-    let mut parts = input[1..].strip_prefix(": ").unwrap().split('`');
+    let mut parts = changes.split('`');
     let mut words = parts.next().unwrap();
     loop {
         let mut cuts = words.split(" and ").peekable();
@@ -427,8 +489,14 @@ fn example(input: &str) -> Vec<u8> {
 fn short(item: &occura::recurrence::Occurrence) -> String {
     let texts = [item.start(), item.end()].map(|t| t.to_string());
     let shown = texts.map(|t| {
-        assert!(t.starts_with("2024") && t.ends_with("00Z"));
-        t[4..13].to_string()
+        // Neither the year 2024 nor seconds of 00 are written.
+        let t = t.trim_end_matches('Z');
+        let t = if t.len() == 15 {
+            t.strip_suffix("00").unwrap_or(t)
+        } else {
+            t
+        };
+        t.strip_prefix("2024").unwrap_or(t).to_string()
     });
     shown.join(" ")
 }
@@ -440,6 +508,27 @@ fn check_example(input: &str, projected: bool, outcome: &str) {
         Some(input) => (input, true),
         None => (input, false),
     };
+    let (input, literal) = match input.strip_suffix(", with the policy LITERAL_CLOCK") {
+        Some(input) => (input, true),
+        None => (input, false),
+    };
+    let fails = ", with a resolver that answers `Depot` with `OutOfRange`";
+    let (input, failing) = match input.strip_suffix(fails) {
+        Some(input) => (input, true),
+        None => (input, false),
+    };
+    let modes = [
+        (", in the mode *resolver only*", Mode::ResolverOnly),
+        (", in the mode *always*", Mode::Always),
+        (", unchanged", Mode::UnknownNames),
+    ];
+    let named = modes
+        .iter()
+        .find_map(|(words, mode)| Some((input.strip_suffix(words)?, *mode)));
+    let (input, mode) = named.unwrap_or(match input.starts_with('C') {
+        true => (input, Mode::UnknownNames),
+        false => (input, Mode::ResolverOnly),
+    });
     let octets = example(input);
     let stream = Stream::read(&octets);
     let quoted = |text: &str| {
@@ -456,13 +545,20 @@ fn check_example(input: &str, projected: bool, outcome: &str) {
     let stream = stream.unwrap();
     let zones = |name: &str| match name {
         "Eastern Standard Time" if mapped => IanaZones.zone("America/New_York"),
+        "Depot" if failing => Err(Error::OutOfRange),
         name => IanaZones.zone(name),
     };
     let projection = projected.then(|| IanaZones.zone("America/New_York").unwrap());
+    let policy = if literal {
+        LITERAL_CLOCK
+    } else {
+        PRE_TRANSITION
+    };
+    let mut zones = FileZones::new(mode, &zones);
     let found: Vec<_> = stream
         .events()
         .map(|event| {
-            let series = event.compile(&zones, projection.as_ref(), PRE_TRANSITION);
+            let series = event.compile_with(&mut zones, projection.as_ref(), policy);
             let items = series.map(|series| {
                 let window = instant(WHOLE.0)..instant(WHOLE.1);
                 let page = series.overlapping(window, Limits::default()).unwrap();
@@ -504,9 +600,11 @@ fn every_example_of_the_profile() {
     let mut run = 0;
     let mut failed = Vec::new();
     let mut before = "";
-    let limits = PROFILE.find("\n## Limits\n").unwrap();
-    let queries = PROFILE.find("\n## Queries and work\n").unwrap();
-    let rows = PROFILE[..limits].lines().chain(PROFILE[queries..].lines());
+    // Without the two tables of limits.
+    let at = |heading: &str| PROFILE.find(&format!("\n{heading}\n")).unwrap();
+    let rows = PROFILE[..at("### Limits of a definition")].lines();
+    let rows = rows.chain(PROFILE[at("### Derivations")..at("## Limits")].lines());
+    let rows = rows.chain(PROFILE[at("## Queries and work")..].lines());
     for row in rows {
         let Some(row) = row.strip_prefix("| ") else {
             continue;
@@ -518,7 +616,8 @@ fn every_example_of_the_profile() {
             Err(_) => first,
         };
         let own = ["A", "B"].contains(&input)
-            || ["A:", "A with LF", "A without the last CRLF", "B:"]
+            || input.starts_with("C, ")
+            || ["A:", "A with LF", "A without the last CRLF", "B:", "C:"]
                 .iter()
                 .any(|s| input.starts_with(s));
         let same = input == "The same, projected to New York";
@@ -540,4 +639,5 @@ fn every_example_of_the_profile() {
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     assert_eq!(run, EXAMPLES);
 }
-const EXAMPLES: usize = 189;
+/// 189 of files A and B and 93 of file C.
+const EXAMPLES: usize = 282;

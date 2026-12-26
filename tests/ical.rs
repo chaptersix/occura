@@ -10,7 +10,7 @@
 mod file;
 
 use file::File;
-use occura::recurrence::ical::{Event, Fault, Stream};
+use occura::recurrence::ical::{Event, Fault, FileZones, Mode, Stream};
 use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Reason, Series, Zone, Zones,
     LITERAL_CLOCK, PRE_TRANSITION,
@@ -89,10 +89,30 @@ fn under(policy: Policy) -> Caller {
     Caller { policy, ..PLAIN }
 }
 
+/// The series of an event. No file here has a VTIMEZONE, so each mode has to give
+/// the same as the resolver alone.
+fn compile(
+    event: &Event<'_>,
+    zones: &dyn Zones,
+    projection: Option<&Zone>,
+    policy: Policy,
+) -> Result<Series, (Error, usize)> {
+    let series = event.compile(zones, projection, policy).map_err(pair);
+    let expected = series.as_ref().map(items);
+    for mode in [Mode::ResolverOnly, Mode::UnknownNames, Mode::Always] {
+        let mut zones = FileZones::new(mode, zones);
+        let other = event.compile_with(&mut zones, projection, policy);
+        assert_eq!(
+            other.map(|series| items(&series)).map_err(pair).as_ref(),
+            expected.as_ref().map_err(|e| *e)
+        );
+    }
+    series
+}
+
 impl Caller {
     fn compile(&self, event: &Event<'_>) -> Result<Series, (Error, usize)> {
-        let series = event.compile(&IanaZones, self.projection.as_ref(), self.policy);
-        series.map_err(pair)
+        compile(event, &IanaZones, self.projection.as_ref(), self.policy)
     }
     /// The only row of a file.
     fn series(&self, file: &File) -> Result<Series, (Error, usize)> {
@@ -756,7 +776,7 @@ fn named(octets: usize) -> Result<Vec<String>, (Error, usize)> {
     let octets = file.octets();
     let stream = Stream::read(&octets).unwrap();
     let event = stream.events().next().unwrap();
-    let series = event.compile(&zones, None, PRE_TRANSITION).map_err(pair);
+    let series = compile(&event, &zones, None, PRE_TRANSITION);
     series.map(|series| items(&series))
 }
 
@@ -778,7 +798,7 @@ fn long(file: &File, name: usize) -> Result<Vec<String>, (Error, usize)> {
     let octets = file.octets();
     let stream = Stream::read(&octets).unwrap();
     let event = stream.events().next().unwrap();
-    let series = event.compile(&zones, None, PRE_TRANSITION).map_err(pair);
+    let series = compile(&event, &zones, None, PRE_TRANSITION);
     series.map(|series| items(&series))
 }
 
