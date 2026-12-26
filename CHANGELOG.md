@@ -203,6 +203,10 @@ which a query returns `BudgetExceeded`.
   the key of an item can differ from its start. It is behind the default feature
   `ical` of the host crate. New reason codes are 7 and 249 to 259
   ([the contract](docs/host.md#calendars), #204).
+- `occura.open_calendar` in the Python package reads a calendar file, as `bytes` or
+  `str`, and returns a `Calendar`: a `Batch` with the columns `kind`, `uid`, `method`,
+  `line` and `fault_line`. Exceptions have the attribute `line`, which is None
+  for all but a fault of a calendar file (#205).
 - Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the

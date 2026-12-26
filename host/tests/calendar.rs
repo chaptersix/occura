@@ -197,6 +197,17 @@ fn octets_that_are_no_text() {
     assert_eq!(codes(calendar.batch().get(0).unwrap()), OPENED);
 }
 
+#[test]
+fn the_rows_without_the_calendar() {
+    let calendar = read(&a().after(10, ["BEGIN:VEVENT", "UID:", "END:VEVENT"])).unwrap();
+    let batch = calendar.into_batch();
+    assert_eq!(batch.len(), 2);
+    let next = batch.get(0).unwrap().unwrap();
+    let next = next.next(at("20240601T000000Z"), EFFORT);
+    assert_eq!(next, Ok(at("20240603T160000Z")));
+    assert_eq!(codes(batch.get(1).unwrap()), invalid(Reason::IcalUid));
+}
+
 /// The lines that docs/icalendar.md gives for these inputs.
 #[test]
 fn where_a_fault_is() {

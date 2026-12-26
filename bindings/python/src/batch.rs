@@ -39,8 +39,14 @@ pub struct Rows {
 }
 
 /// Opened schedules, one for each row, for repeated calls.
-#[pyclass(frozen, module = "occura")]
+#[pyclass(frozen, subclass, module = "occura")]
 pub struct Batch(occura_host::Batch);
+
+impl Batch {
+    pub fn new(batch: occura_host::Batch) -> Self {
+        Self(batch)
+    }
+}
 
 /// The result of `next` for each row of a call. Every column is a
 /// `memoryview`.
