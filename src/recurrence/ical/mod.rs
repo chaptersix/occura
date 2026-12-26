@@ -49,7 +49,7 @@
 // Everything outside this directory is named through `super`, and only what is
 // public there: design/ical_outside.rs compiles these files as another crate.
 use super::{Error, Instant, Policy, Reason, Series, Zone, Zones};
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::fmt;
 
 mod component;
@@ -258,7 +258,7 @@ impl<'a> Event<'a> {
     /// * `zones` gives the zone of a TZID, such as `IanaZones` for the bundled
     ///   data, or a closure. It is asked once at most, by the decoded name. The
     ///   name of the zone can be another one. A VTIMEZONE of the file is not
-    ///   used: see [`defined_zone`](Self::defined_zone).
+    ///   used: see [`compile_with`](Self::compile_with).
     /// * `projection` is the zone of times without a TZID and of dates. An event
     ///   that has them is `MissingZone` without it.
     /// * `policy` applies to every local time.
@@ -298,16 +298,30 @@ impl<'a> Event<'a> {
         projection: Option<&Zone>,
         policy: Policy,
     ) -> Result<Series, Fault> {
-        event::compile(self, zones, projection, policy).0
+        self.compile_with(
+            &mut FileZones::new(Mode::ResolverOnly, zones),
+            projection,
+            policy,
+        )
     }
-    /// As [`compile`](Self::compile), with the zones that the file defines.
+    /// As [`compile`](Self::compile), with the zones that the file defines, as the
+    /// [`Mode`] of `zones` says. Floating times and dates take none of them.
+    ///
+    /// An event is linear in its lines here too. The first one that asks for a
+    /// definition also pays for it, see [`FileZones`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`compile`](Self::compile), or the fault of the definition that
+    /// the event asks for. It names a line of the definition, and every event that
+    /// asks for it has the same one.
     pub fn compile_with(
         &self,
         zones: &mut FileZones<'a>,
         projection: Option<&Zone>,
         policy: Policy,
     ) -> Result<Series, Fault> {
-        self.compile(zones.zones, projection, policy)
+        event::compile(self, zones, projection, policy).0
     }
     /// The components in the order of the stream.
     pub fn components(&self) -> impl ExactSizeIterator<Item = &'a Component<'a>> {
@@ -315,24 +329,119 @@ impl<'a> Event<'a> {
     }
 }
 
-/// Which zone the TZID of an event names.
+/// Which zone the TZID of an event names, if its file can define one: a mode for
+/// [`FileZones`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Mode {
+    /// That of the resolver. The file defines nothing.
     #[default]
     ResolverOnly,
+    /// That of the resolver, and if it is [`Error::MissingZone`] there, that of
+    /// the file. Any other error of the resolver is final.
     UnknownNames,
+    /// That of the file, and if it does not define the name, that of the
+    /// resolver.
     Always,
 }
 
-/// Zones for events, from a resolver and from their files.
+/// The zones for the events of a file: those of a resolver, and those that the
+/// VTIMEZONE components of the file define, as a [`Mode`] says.
+///
+/// It keeps the zone, or the fault, of each definition that an event asked for,
+/// by its calendar object and its name. Use one for all events, so that no
+/// definition is built twice. It can serve the events of several streams.
+///
+/// A definition of a few lines can take a second to build, or a megabyte to
+/// keep. A file can hold thousands of them, and each call of
+/// [`compile_with`](Event::compile_with) builds one at most. For files that are not
+/// trusted, bound the time and the number of calls, and take a new `FileZones`
+/// now and then to free the memory.
+///
+/// ```
+/// use occura::recurrence::ical::{FileZones, Mode, Stream};
+/// use occura::recurrence::{Error, Instant, Limits, Next, Zone, PRE_TRANSITION};
+///
+/// let file = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+///     BEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\n\
+///     DTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n\
+///     END:STANDARD\r\nEND:VTIMEZONE\r\n\
+///     BEGIN:VEVENT\r\nUID:a@example.com\r\n\
+///     DTSTART;TZID=Depot:20240603T160000\r\nEND:VEVENT\r\n\
+///     END:VCALENDAR\r\n";
+/// let stream = Stream::read(file)?;
+/// // `IanaZones` is a resolver for the names of the IANA data.
+/// let resolver = |_: &str| Err::<Zone, _>(Error::MissingZone);
+/// let mut zones = FileZones::new(Mode::UnknownNames, &resolver);
+/// for event in stream.events() {
+///     let series = event.compile_with(&mut zones, None, PRE_TRANSITION)?;
+///     let after: Instant = "20240101T000000Z".parse()?;
+///     let start = series.next(after, Limits::default().work)?;
+///     assert_eq!(start, Next::At("20240603T150000Z".parse()?));
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct FileZones<'a> {
+    mode: Mode,
     zones: &'a dyn Zones,
+    /// Those of a calendar object, by the address of its definitions. They are
+    /// borrowed as long as this is, so no others can take their place.
+    objects: BTreeMap<*const vtimezone::Definition<'a>, vtimezone::Defined<'a>>,
+    work: vtimezone::Work,
 }
 
 impl<'a> FileZones<'a> {
-    pub fn new(_: Mode, zones: &'a dyn Zones) -> Self {
-        Self { zones }
+    pub fn new(mode: Mode, zones: &'a dyn Zones) -> Self {
+        Self {
+            mode,
+            zones,
+            objects: BTreeMap::new(),
+            work: vtimezone::Work::default(),
+        }
+    }
+    /// The zone of a name for an event of the object with these definitions. An
+    /// error of the resolver, or that there is no zone, is a fault of `line`.
+    fn zone(
+        &mut self,
+        definitions: &'a [vtimezone::Definition<'a>],
+        name: &str,
+        line: usize,
+    ) -> Result<Zone, Fault> {
+        let here = |error| Fault::new(error, line);
+        match self.mode {
+            Mode::ResolverOnly => self.zones.zone(name).map_err(here),
+            Mode::UnknownNames => match self.zones.zone(name) {
+                Err(Error::MissingZone) => self
+                    .defined(definitions, name)?
+                    .ok_or_else(|| here(Error::MissingZone)),
+                answer => answer.map_err(here),
+            },
+            Mode::Always => match self.defined(definitions, name)? {
+                Some(zone) => Ok(zone),
+                None => self.zones.zone(name).map_err(here),
+            },
+        }
+    }
+    fn defined(
+        &mut self,
+        definitions: &'a [vtimezone::Definition<'a>],
+        name: &str,
+    ) -> Result<Option<Zone>, Fault> {
+        if definitions.is_empty() {
+            return Ok(None);
+        }
+        let work = &mut self.work;
+        let object = self.objects.entry(definitions.as_ptr());
+        object
+            .or_insert_with(|| vtimezone::Defined::new(definitions, work))
+            .zone(name, work)
+    }
+}
+
+impl fmt::Debug for FileZones<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = f.debug_struct("FileZones");
+        shown.field("mode", &self.mode).finish_non_exhaustive()
     }
 }
 

@@ -5,9 +5,23 @@
 //! reads each of its octets once and compares it with at most one other. A
 //! sorted map would compare a long common beginning again at every step, and a
 //! hash of a fixed function can be made to collide.
+//!
+//! The names of the definitions of an object are looked up in the same way, with a
+//! name in the place of a row.
 use super::{lines::decoded, Row};
 use alloc::{string::String, vec::Vec};
 use core::mem;
+
+/// The texts that a tree is over, by their place.
+pub(super) trait Texts {
+    fn text(&self, place: usize) -> Option<&str>;
+}
+
+impl Texts for [Row<'_>] {
+    fn text(&self, place: usize) -> Option<&str> {
+        self.get(place)?.uid.as_deref()
+    }
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Uids {
@@ -80,27 +94,39 @@ pub(super) struct Probe {
 
 impl Uids {
     /// Decode a TEXT value and look it up.
-    pub(super) fn probe(&self, rows: &[Row<'_>], text: &str) -> Probe {
+    pub(super) fn probe(&self, texts: &(impl Texts + ?Sized), text: &str) -> Probe {
+        self.probe_all(texts, decoded(text), text.len())
+    }
+    /// Look a decoded text up.
+    pub(super) fn probe_decoded(&self, texts: &(impl Texts + ?Sized), text: &str) -> Probe {
+        self.probe_all(texts, text.chars(), text.len())
+    }
+    fn probe_all(
+        &self,
+        texts: &(impl Texts + ?Sized),
+        text: impl Iterator<Item = char>,
+        examined: usize,
+    ) -> Probe {
         let mut probe = Probe {
-            examined: text.len(),
+            examined,
             ..Probe::default()
         };
-        for c in decoded(text) {
+        for c in text {
             for &octet in c.encode_utf8(&mut [0; 4]).as_bytes() {
-                self.step(rows, &mut probe, octet);
+                self.step(texts, &mut probe, octet);
             }
             probe.uid.push(c);
         }
         probe
     }
-    fn step(&self, rows: &[Row<'_>], probe: &mut Probe, octet: u8) {
+    fn step(&self, texts: &(impl Texts + ?Sized), probe: &mut Probe, octet: u8) {
         if probe.fork.is_some() {
             return;
         }
         let next = self.nodes.get(probe.node).and_then(|node| {
             if probe.along < node.len {
                 probe.examined = probe.examined.saturating_add(1);
-                let same = node.octet(rows, probe.along) == Some(octet);
+                let same = node.octet(texts, probe.along) == Some(octet);
                 return same.then_some((probe.node, probe.along.saturating_add(1)));
             }
             Some((node.children.get(octet)?, 1))
@@ -119,8 +145,8 @@ impl Uids {
         let whole = probe.fork.is_none() && probe.along == node.len;
         node.row.filter(|_| whole)
     }
-    /// Add a UID that no row has. `rows` does not hold `row` yet.
-    pub(super) fn add(&mut self, rows: &[Row<'_>], probe: &Probe, row: usize) {
+    /// Add a UID that no row has. `texts` does not hold `row` yet.
+    pub(super) fn add(&mut self, texts: &(impl Texts + ?Sized), probe: &Probe, row: usize) {
         if self.nodes.is_empty() {
             self.nodes.push(Node::default());
         }
@@ -131,7 +157,7 @@ impl Uids {
         // Leaving an edge in its middle cuts it in two.
         let mut lower = None;
         let inside = probe.along < node.len;
-        if let Some(octet) = node.octet(rows, probe.along).filter(|_| inside) {
+        if let Some(octet) = node.octet(texts, probe.along).filter(|_| inside) {
             lower = Some(Node {
                 row: node.row.take(),
                 owner: node.owner,
@@ -162,9 +188,9 @@ impl Uids {
 }
 
 impl Node {
-    fn octet(&self, rows: &[Row<'_>], along: usize) -> Option<u8> {
-        let uid = rows.get(self.owner)?.uid.as_ref()?;
+    fn octet(&self, texts: &(impl Texts + ?Sized), along: usize) -> Option<u8> {
+        let text = texts.text(self.owner)?;
         let at = self.from.saturating_add(along);
-        uid.as_bytes().get(at).copied()
+        text.as_bytes().get(at).copied()
     }
 }
