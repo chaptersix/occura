@@ -436,9 +436,8 @@ No crate here opens a file, a socket or a URL. `ical::Stream::read` takes
 the octets, `&[u8]`, because lines are unfolded on octets and a fold may
 split a UTF-8 sequence (RFC 5545 §3.1). Each unfolded line is then checked
 as UTF-8, the charset of §6. A host language whose strings are not octets
-passes the UTF-8 encoding of its text. The host and the bindings take text
-in that way, so a file with a fold inside a UTF-8 sequence cannot be given
-to them, and their documents say so. Reasons for no file API: the core is `no_std`, a path API adds an error class
+passes the UTF-8 encoding of its text. The host takes octets too, so a file
+with a fold inside a UTF-8 sequence can be given to it as it is. Reasons for no file API: the core is `no_std`, a path API adds an error class
 per platform, and a caller that reads from a database or a network already
 holds the bytes.
 

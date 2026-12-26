@@ -212,11 +212,11 @@ window holds more than the items written. No row can fail the call, and every
 row has the status that the single call would have if the call succeeds. That
 includes a bad cursor, window or `max_items`.
 
-The [conformance file](testing.md#conformance-cases) has no case for `spans`
-of a batch. Its `batches` list is for calls that every binding makes, and a
-binding fails on a call there that it does not know, while its `spans` list
-holds single calls. The [batch tests](../host/tests/batch.rs) compare `spans`
-with `overlapping` row by row.
+The [conformance file](testing.md#conformance-cases) has cases for `spans` of a
+batch in its list `calendars` alone. Its `batches` list is for calls that every
+binding makes, and a binding fails on a call there that it does not know, while
+its `spans` list holds single calls. The [batch tests](../host/tests/batch.rs)
+compare `spans` with `overlapping` row by row.
 
 **Shape.** A call fails only if its arguments do not fit together. It is then
 `invalid` with the reason `BatchShape` and has written nothing. That covers

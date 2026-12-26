@@ -58,7 +58,8 @@ impl From<Stop> for CalendarStop {
 
 /// Read a calendar file, a stream of one or more iCalendar objects.
 ///
-/// * `text` is the octets of the file. Only a line that is not UTF-8 is a fault.
+/// * `text` is the octets of the file, as they are. A line that is not UTF-8 is a
+///   fault of that line, mostly of one row, and not of the whole text.
 /// * `zone` is an exact IANA name: the zone of times without a TZID and of
 ///   dates. A row that has them is [`MissingZone`](crate::Status::MissingZone)
 ///   without it. Unlike in [`open`](crate::open), it can be given for any text.

@@ -2401,6 +2401,37 @@
       ]
     },
     {
+      "name": "calendar-this-and-future",
+      "source": "docs/rfc5545.md#rangethisandfuture",
+      "why": "The June series with the range June 5 to 13:00-15:00 and the single June 6 to 20:00-21:00. June 5 and 7 are at 17:00Z for two hours. The single is not shifted and begins at 00:00Z on June 7. Every key is the start before the change.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=America/New_York:20240605T120000\r\nDTSTART;TZID=America/New_York:20240605T130000\r\nDTEND;TZID=America/New_York:20240605T150000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nRECURRENCE-ID;TZID=America/New_York:20240606T120000\r\nDTSTART;TZID=America/New_York:20240606T200000\r\nDTEND;TZID=America/New_York:20240606T210000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a@example.com", "method": null, "line": 4, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "spans", "from": 0, "to": 1, "start": 1717372800, "end": 1717804800, "max_items": 3, "room": 3, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [[1717430400, 1717430400, 1717434000], [1717516800, 1717516800, 1717520400], [1717603200, 1717606800, 1717614000]], "more": [1717606800, 1717603200]}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240608T000000Z", "rows": [{"items": [["20240603T160000Z", "20240603T160000Z", "20240603T170000Z"], ["20240604T160000Z", "20240604T160000Z", "20240604T170000Z"], ["20240605T160000Z", "20240605T170000Z", "20240605T190000Z"]], "more": ["20240605T170000Z", "20240605T160000Z"]}]}
+        },
+        {
+          "query": {"call": "spans", "from": 0, "to": 1, "start": 1717632000, "end": 1717804800, "max_items": 3, "room": 3, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [[1717689600, 1717718400, 1717722000], [1717776000, 1717779600, 1717786800]], "more": null}}], "resume": null},
+          "utc": {"start": "20240606T000000Z", "end": "20240608T000000Z", "rows": [{"items": [["20240606T160000Z", "20240607T000000Z", "20240607T010000Z"], ["20240607T160000Z", "20240607T170000Z", "20240607T190000Z"]], "more": null}]}
+        },
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1717372800, "end": 1717804800, "max_items": 5, "room": 5, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717430400, 1717516800, 1717606800, 1717718400, 1717779600], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240608T000000Z", "rows": [{"items": ["20240603T160000Z", "20240604T160000Z", "20240605T170000Z", "20240607T000000Z", "20240607T170000Z"], "more": null}]}
+        },
+        {
+          "query": {"call": "next", "from": 0, "to": 1, "after": 1717606800, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": 1717718400}], "resume": null},
+          "utc": {"after": "20240605T170000Z", "rows": ["20240607T000000Z"]}
+        }
+      ]
+    },
+    {
       "name": "calendar-bad-events-among-good-ones",
       "source": "docs/icalendar.md#faults-of-a-row",
       "why": "A row does not affect the others. Two of the four events fail, and each call answers for the other two. The third call may attempt two rows and the fourth takes the rest.",
