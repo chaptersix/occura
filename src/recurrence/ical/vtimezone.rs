@@ -8,8 +8,9 @@
 use super::super::{Frequency, Instant, LocalDateTime, RRule, Transition, Until, Zone};
 use super::component::{Cut, CONTENT, PROPERTIES, REPEATED, WORDS};
 use super::lines::{decoded, key, Lexer, Name, Reads, BEGIN};
+use super::uids::{Texts, Uids};
 use super::{Error, Fault, Reason};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use core::{fmt, mem};
 
 const OBSERVANCES: usize = 1_024;
@@ -47,79 +48,181 @@ pub(super) struct Definition<'a> {
     pub octets: &'a [u8],
 }
 
+/// What reading and building cost.
+#[derive(Debug, Default)]
+pub(super) struct Work {
+    /// Those examined, as in reading, and those of the values handed to a
+    /// constructor.
+    pub octets: usize,
+    /// The days of the periods of the rules that were expanded.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub days: i64,
+}
+
+impl Work {
+    fn add(&mut self, octets: usize) {
+        self.octets = self.octets.saturating_add(octets);
+    }
+}
+
 /// The zone that the definitions of one calendar object give to a name.
 pub(super) fn zone(definitions: &[Definition<'_>], name: &str) -> Result<Option<Zone>, Fault> {
-    let named = definitions.iter();
-    let mut named = named.filter(|definition| definition.name().as_deref() == Some(name));
-    let Some(first) = named.next() else {
+    let work = &mut Work::default();
+    let named: Vec<_> = definitions
+        .iter()
+        .filter(|definition| definition.name(work).as_deref() == Some(name))
+        .collect();
+    build(&named, name, work)
+}
+
+/// The zone of all definitions of one name.
+fn build(named: &[&Definition<'_>], name: &str, work: &mut Work) -> Result<Option<Zone>, Fault> {
+    let Some((first, others)) = named.split_first() else {
         return Ok(None);
     };
-    let observances = first.read()?;
-    for other in named {
-        if other.read()? != observances {
+    let observances = first.read(work)?;
+    for other in others {
+        if other.read(work)? != observances {
             return Err(Fault::new(CONFLICT, other.line));
         }
     }
-    let zone = table(name, &observances);
+    let zone = table(name, &observances, work);
     zone.map(Some)
         .map_err(|error| Fault::new(error, first.line))
+}
+
+// ---- the zones of an object ----
+
+/// The definitions of one calendar object by their names, and the zone or the
+/// fault of each name that was asked for.
+#[derive(Debug)]
+pub(super) struct Defined<'a> {
+    names: Uids,
+    named: Vec<Named<'a>>,
+}
+
+#[derive(Debug)]
+struct Named<'a> {
+    name: String,
+    definitions: Vec<&'a Definition<'a>>,
+    zone: Option<Result<Option<Zone>, Fault>>,
+}
+
+impl Texts for [Named<'_>] {
+    fn text(&self, place: usize) -> Option<&str> {
+        self.get(place).map(|named| named.name.as_str())
+    }
+}
+
+impl<'a> Defined<'a> {
+    /// Reads the names, and nothing else of a definition.
+    pub(super) fn new(definitions: &'a [Definition<'a>], work: &mut Work) -> Self {
+        let mut names = Uids::default();
+        let mut all: Vec<Named<'a>> = Vec::new();
+        for definition in definitions {
+            let Some(name) = definition.name(work) else {
+                continue;
+            };
+            let probe = names.probe_decoded(all.as_slice(), &name);
+            work.add(probe.examined);
+            if let Some(named) = names.row(&probe).and_then(|place| all.get_mut(place)) {
+                named.definitions.push(definition);
+                continue;
+            }
+            names.add(all.as_slice(), &probe, all.len());
+            all.push(Named {
+                name,
+                definitions: vec![definition],
+                zone: None,
+            });
+        }
+        Self { names, named: all }
+    }
+    /// Builds the zone of a name when it is first asked for.
+    pub(super) fn zone(&mut self, name: &str, work: &mut Work) -> Result<Option<Zone>, Fault> {
+        let probe = self.names.probe_decoded(self.named.as_slice(), name);
+        work.add(probe.examined);
+        let place = self.names.row(&probe);
+        let Some(named) = place.and_then(|place| self.named.get_mut(place)) else {
+            return Ok(None);
+        };
+        let zone = named
+            .zone
+            .get_or_insert_with(|| build(&named.definitions, name, work));
+        zone.clone()
+    }
 }
 
 // ---- lines ----
 
 /// What a line of a definition is.
-enum Part<'l, 'a> {
+#[derive(Clone, Copy)]
+enum Part {
     /// A property directly in the VTIMEZONE.
-    Property(Cut<'l, 'a>),
+    Property,
     /// The BEGIN line of an observance, a property directly in it and its END.
-    Begin(usize),
-    Observed(Cut<'l, 'a>),
+    Begin,
+    Observed,
     End,
 }
 
 impl Definition<'_> {
     /// Visit the lines that are not skipped. The components nest, which reading
     /// the stream has checked.
-    fn visit<E>(&self, mut visit: impl FnMut(Part<'_, '_>) -> Result<(), E>) -> Result<(), E> {
+    fn visit<E>(
+        &self,
+        work: &mut Work,
+        mut visit: impl FnMut(Part, &mut Cut<'_, '_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let mut lexer = Lexer::new(self.octets, self.line);
         // How many components are open, and whether the second is an observance.
         let mut open = 0usize;
         let mut observance = false;
+        let mut result = Ok(());
         while let Some(head) = lexer.advance() {
-            let number = head.number;
             let line = lexer.line();
-            let cut = Cut::new(head, line, core::str::from_utf8(line).ok());
+            work.add(line.len());
+            let mut cut = Cut::new(head, line, core::str::from_utf8(line).ok());
             let part = match cut.structure() {
                 Some(BEGIN) => {
                     open = open.saturating_add(1);
                     if open == 2 {
                         let mut name = Name::default();
+                        work.add(cut.scan.rest().len());
                         cut.scan.rest().iter().all(|&octet| name.push(octet));
                         observance = matches!(name.key, STANDARD | DAYLIGHT);
                     }
-                    (open == 2 && observance).then_some(Part::Begin(number))
+                    (open == 2 && observance).then_some(Part::Begin)
                 }
                 Some(_) => {
                     open = open.saturating_sub(1);
                     (open == 1 && observance).then_some(Part::End)
                 }
-                None if open == 1 => Some(Part::Property(cut)),
-                None => (open == 2 && observance).then_some(Part::Observed(cut)),
+                None if open == 1 => Some(Part::Property),
+                None => (open == 2 && observance).then_some(Part::Observed),
             };
-            part.map_or(Ok(()), &mut visit)?;
+            if let Some(part) = part {
+                result = visit(part, &mut cut);
+            }
+            work.add(cut.scan.examined());
+            if result.is_err() {
+                break;
+            }
         }
-        Ok(())
+        work.add(lexer.examined());
+        result
     }
     /// The decoded name. `None` for a definition that is never examined.
-    fn name(&self) -> Option<String> {
+    fn name(&self, work: &mut Work) -> Option<String> {
         let mut name = None;
         // An error ends the search without a name.
-        self.visit(|part| match part {
-            Part::Property(mut cut) if cut.name.key == TZID && cut.text.is_some() => {
+        self.visit(work, |part, cut| match part {
+            Part::Property if cut.name.key == TZID && cut.text.is_some() => {
                 if cut.head.control || name.is_some() {
                     return Err(());
                 }
                 let value = cut.value(&WORDS).map_err(|_| ())?;
+                cut.scan.reread(value.len());
                 name = Some(decoded(value).collect::<String>());
                 Ok(())
             }
@@ -128,29 +231,25 @@ impl Definition<'_> {
         .ok()?;
         name.filter(|name| !name.is_empty())
     }
-    fn read(&self) -> Result<Vec<Observance>, Fault> {
+    fn read(&self, work: &mut Work) -> Result<Vec<Observance>, Fault> {
         let mut observances = Vec::new();
         let mut properties = 0;
         let mut draft = Draft::default();
-        self.visit(|part| match part {
-            Part::Property(cut) => {
-                counted(&mut properties, &cut).map_err(|error| Fault::new(error, cut.head.number))
-            }
-            Part::Begin(line) if observances.len() >= OBSERVANCES => {
-                Err(Fault::new(Error::InputLimit, line))
-            }
-            Part::Begin(line) => {
-                draft.line = line;
-                Ok(())
-            }
-            Part::Observed(mut cut) => {
-                let line = cut.head.number;
-                let result = draft.property(&mut cut);
-                result.map_err(|error| Fault::new(error, line))
-            }
-            Part::End => {
-                observances.push(mem::take(&mut draft).finish()?);
-                Ok(())
+        self.visit(work, |part, cut| {
+            let line = cut.head.number;
+            let here = |error| Fault::new(error, line);
+            match part {
+                Part::Property => counted(&mut properties, cut).map_err(here),
+                Part::Begin if observances.len() >= OBSERVANCES => Err(here(Error::InputLimit)),
+                Part::Begin => {
+                    draft.line = line;
+                    Ok(())
+                }
+                Part::Observed => draft.property(cut).map_err(here),
+                Part::End => {
+                    observances.push(mem::take(&mut draft).finish()?);
+                    Ok(())
+                }
             }
         })?;
         if observances.is_empty() {
@@ -237,6 +336,7 @@ fn local<'l>(cut: &mut Cut<'l, '_>) -> Result<&'l str, Error> {
         ..Reads::NONE
     };
     let (found, value) = cut.parameters(&TIMES)?;
+    cut.scan.reread(value.len());
     match found.tzid {
         Some(_) => Err(ONSET),
         None => Ok(value),
@@ -253,6 +353,7 @@ fn offset(cut: &mut Cut<'_, '_>) -> Result<i32, Error> {
         types: &["UTC-OFFSET"],
         ..Reads::NONE
     })?;
+    cut.scan.reread(value.len());
     let (negative, digits) = match value.as_bytes() {
         [b'+', digits @ ..] => (false, digits),
         [b'-', digits @ ..] => (true, digits),
@@ -287,6 +388,7 @@ fn rule(cut: &mut Cut<'_, '_>) -> Result<RRule, Error> {
         types: &["RECUR"],
         ..Reads::NONE
     })?;
+    cut.scan.reread(value.len());
     let rule = RRule::parse(value)?;
     match rule.until() {
         None | Some(Until::Utc(_)) => Ok(rule),
@@ -415,7 +517,7 @@ fn weight(rule: &RRule) -> i64 {
 
 // ---- the table ----
 
-fn table(name: &str, observances: &[Observance]) -> Result<Zone, Error> {
+fn table(name: &str, observances: &[Observance], work: &mut Work) -> Result<Zone, Error> {
     // A sum that saturates is over its limit. Within the first limit there are
     // at most 1,000,000 periods, so at most 366,000,000 days.
     let (mut weighted, mut days) = (0i64, 0i64);
@@ -429,6 +531,7 @@ fn table(name: &str, observances: &[Observance]) -> Result<Zone, Error> {
     if weighted > PERIODS || days > PERIOD_DAYS {
         return Err(Error::InputLimit);
     }
+    work.days = work.days.saturating_add(days);
     // Each with the place of its observance.
     let mut onsets = Vec::new();
     for (place, observance) in observances.iter().enumerate() {

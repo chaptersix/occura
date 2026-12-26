@@ -10,8 +10,9 @@ use super::component::{
     EXRULE, FRAGMENT, RDATE, RECURRENCE_ID, REPEATED, RRULE, SEQUENCE, STATUS,
 };
 use super::lines::{Lexer, Parameters, Reads, BEGIN};
+use super::vtimezone::Definition;
 use super::{
-    Component, Error, Event, Fault, Instant, Kind, Policy, Reason, Row, Series, Zone, Zones,
+    Component, Error, Event, Fault, FileZones, Instant, Kind, Policy, Reason, Row, Series, Zone,
 };
 use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use core::fmt::Write;
@@ -23,14 +24,16 @@ const MIXED: Error = Error::Unsupported(Reason::MixedTimeBases);
 
 /// The series of a row, or its first fault, and the work: the number of octets
 /// examined, as in reading, and of those handed to another constructor.
-pub(super) fn compile(
-    event: &Event<'_>,
-    zones: &dyn Zones,
+pub(super) fn compile<'a>(
+    event: &Event<'a>,
+    zones: &mut FileZones<'a>,
     projection: Option<&Zone>,
     policy: Policy,
 ) -> (Result<Series, Fault>, usize) {
+    let before = zones.work.octets;
     let mut compiler = Compiler {
         zones,
+        definitions: event.definitions,
         projection,
         policy,
         found: None,
@@ -40,11 +43,14 @@ pub(super) fn compile(
     };
     let undated = event.row.undated(event.method.is_some());
     let result = compiler.row(event.row, undated);
-    (result, compiler.work)
+    let defined = compiler.zones.work.octets.saturating_sub(before);
+    (result, compiler.work.saturating_add(defined))
 }
 
-struct Compiler<'z> {
-    zones: &'z dyn Zones,
+struct Compiler<'z, 'a> {
+    zones: &'z mut FileZones<'a>,
+    /// Those of the object of the row.
+    definitions: &'a [Definition<'a>],
     projection: Option<&'z Zone>,
     policy: Policy,
     /// The basis of the series, as the file writes it. Without a master it is
@@ -57,7 +63,7 @@ struct Compiler<'z> {
     work: usize,
 }
 
-impl Compiler<'_> {
+impl Compiler<'_, '_> {
     fn row(&mut self, row: &Row<'_>, undated: bool) -> Result<Series, Fault> {
         if let Some(fault) = &row.fault {
             return Err(fault.clone());
@@ -97,11 +103,10 @@ impl Compiler<'_> {
 
     // ---- the zone ----
 
-    /// The zone of a TZID, asked for at most once for a row. A definition in the
-    /// file could answer here too, with a fault in a line of its own.
-    fn resolve(&self, name: &str, line: usize) -> Result<Zone, Fault> {
-        let zone = self.zones.zone(name);
-        let zone = zone.map_err(|error| Fault::new(error, line))?;
+    /// The zone of a TZID, asked for at most once for a row. A fault of a
+    /// definition has a line of its own.
+    fn resolve(&mut self, name: &str, line: usize) -> Result<Zone, Fault> {
+        let zone = self.zones.zone(self.definitions, name, line)?;
         // Every TZID is written with the name of the zone.
         let unfit = |c: char| c == '"' || c.is_ascii_control() && c != '\t';
         if zone.name().contains(unfit) {

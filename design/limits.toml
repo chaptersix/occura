@@ -232,7 +232,7 @@ at = "tests/limits.rs::rule_bytes_builder"
 past = "tests/limits.rs::rule_bytes_builder"
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::rule_text_at"
 past = "tests/ical_zones.rs::rule_text_past"
 
@@ -1302,7 +1302,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::compile"]
+points = ["Event::compile", "Event::compile_with"]
 at = "tests/ical.rs::override_with_the_name_of_the_zone_at"
 past = "tests/ical.rs::override_with_the_name_of_the_zone_past"
 
@@ -1315,7 +1315,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::compile"]
+points = ["Event::compile", "Event::compile_with"]
 at = "tests/ical.rs::overrides_at"
 past = "tests/ical.rs::overrides_past"
 
@@ -1392,7 +1392,7 @@ at = "tests/ical_lines.rs::properties_at"
 past = "tests/ical_lines.rs::properties_past"
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::properties_at"
 past = "tests/ical_zones.rs::properties_past"
 
@@ -1433,7 +1433,7 @@ at = "tests/ical_lines.rs::parameters_at"
 past = "tests/ical_lines.rs::parameters_past"
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::parameters_at"
 past = "tests/ical_zones.rs::parameters_past"
 
@@ -1456,7 +1456,7 @@ at = "tests/ical_lines.rs::fragment_at"
 past = "tests/ical_lines.rs::fragment_past"
 
 [[limit.entry]]
-points = ["Event::compile"]
+points = ["Event::compile", "Event::compile_with"]
 at = "tests/ical.rs::fragment_with_the_name_of_the_zone_at"
 past = "tests/ical.rs::fragment_with_the_name_of_the_zone_past"
 
@@ -1474,7 +1474,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::observances_at"
 past = "tests/ical_zones.rs::observances_past"
 
@@ -1487,7 +1487,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::onsets_at"
 past = "tests/ical_zones.rs::onsets_past"
 
@@ -1500,7 +1500,7 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::periods_at"
 past = "tests/ical_zones.rs::periods_past"
 
@@ -1513,6 +1513,6 @@ constant = [
 ]
 
 [[limit.entry]]
-points = ["Event::defined_zone"]
+points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::period_days_at"
 past = "tests/ical_zones.rs::period_days_past"
