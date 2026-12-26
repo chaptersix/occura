@@ -19,7 +19,8 @@ pub mod vtimezone_reference;
 pub use ical_sides::{cases, instant, on_every_core, Given, Item, Place};
 
 use cases::Kind;
-use ical_sides::{agrees, bundled, found, listed, place_of, said, waits_in};
+use ical_sides::ical_waits::waits_in;
+use ical_sides::{agrees, bundled, found, listed, place_of, said};
 use occura::recurrence::ical::{self as reader, Event, FileZones, Stream};
 use occura::recurrence::{self as engine, IanaZones, Instant, LocalDateTime, LocalMapping, Zones};
 use std::cell::RefCell;

@@ -2,10 +2,20 @@
 //! Documented limits, exercised at the limit and one past it through each
 //! entry point. Expected values come from the documents, not from the engine.
 //! design/limits.toml says which limit each test covers.
+// With the feature `ical` the reader is compiled here from its own sources, as design/ical_outside.rs
+// does, since only its parent sees the count of the octets examined. It uses
+// the public API through `super`, and its unit tests run here once more.
+extern crate alloc;
+
 use occura::recurrence::cron::{Cron, Dialect};
 use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec};
 use occura::recurrence::*;
 use occura::{days_in_month, is_valid_date, CalendarError};
+
+#[cfg(feature = "ical")]
+#[allow(dead_code, unexpected_cfgs)]
+#[path = "../src/recurrence/ical/mod.rs"]
+mod ical;
 
 /// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z in Unix seconds.
 const FIRST: i64 = -62_135_596_800;
@@ -1469,4 +1479,173 @@ fn temporal_largest_spec_fills_the_largest_page() {
     assert!(plan
         .resume(window, start, limits(PAGE + 1, 100_000))
         .is_err());
+}
+
+#[cfg(feature = "ical")]
+mod examined {
+    use super::*;
+    // ---- calendar files: octets examined ----
+    // docs/icalendar.md, "Queries and work": "the reader examines at most four
+    // octets for each octet of the input, also for one line of 16 MiB, for 100,000
+    // nested BEGIN lines and for a stream one over a limit."
+
+    /// The error of the stream, or else the number of rows and the first fault of a
+    /// row. Checks the bound.
+    #[track_caller]
+    fn read_in_bound(input: &[u8]) -> Result<(usize, Option<Error>), Error> {
+        let (stream, examined) = ical::read_counted(input);
+        let most = 4 * input.len();
+        assert!(examined <= most, "{examined} octets of {}", input.len());
+        let stream = stream.map_err(|fault| fault.error().clone())?;
+        let mut faults = stream.events().filter_map(|event| event.fault());
+        let fault = faults.next().map(|fault| fault.error().clone());
+        let rows = stream.events().len();
+        Ok((rows, fault))
+    }
+
+    fn lines(lines: &[&str]) -> String {
+        lines.iter().map(|line| format!("{line}\r\n")).collect()
+    }
+    /// A calendar with one event, which has these lines beside its UID and start.
+    fn one_event(more: &str) -> String {
+        let head = lines(&[
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "UID:a@example.com",
+            "DTSTART:20240603T160000Z",
+        ]);
+        head + more + &lines(&["END:VEVENT", "END:VCALENDAR"])
+    }
+
+    const CLEAN: Result<(usize, Option<Error>), Error> = Ok((1, None));
+    const ROW_LIMIT: Result<(usize, Option<Error>), Error> = Ok((1, Some(Error::InputLimit)));
+
+    /// A line of 10 MB, which takes one library 17 seconds, and the same folded.
+    #[test]
+    fn examined_of_a_line_of_ten_megabytes() {
+        let long = "x".repeat(10_000_000);
+        let file = one_event(&format!("SUMMARY:{long}\r\n"));
+        assert_eq!(read_in_bound(file.as_bytes()), CLEAN);
+        let folded = "x\r\n ".repeat(2_500_000);
+        let file = one_event(&format!("SUMMARY:{folded}\r\n"));
+        assert_eq!(read_in_bound(file.as_bytes()), CLEAN);
+    }
+
+    /// 100,000 nested components, at which one library overflows its stack.
+    #[test]
+    fn examined_of_a_hundred_thousand_nested_components() {
+        let file = one_event(&"BEGIN:X-A\r\n".repeat(100_000));
+        assert_eq!(read_in_bound(file.as_bytes()), Err(Error::InputLimit));
+    }
+
+    /// The inputs that are fuzz seeds, each with what its name says.
+    #[test]
+    fn examined_of_the_fuzz_seeds() {
+        use Reason::{ContentLine, IcalStructure, IcalVersion};
+        let structure = Err(Error::Invalid(IcalStructure));
+        let expected = [
+            ("dates", CLEAN),
+            ("definition-depot", CLEAN),
+            ("definition-many-periods", CLEAN),
+            ("definition-start-outside-rule", CLEAN),
+            ("dense-rule", CLEAN),
+            ("end-before-start", CLEAN),
+            ("end-in-another-zone", CLEAN),
+            ("folded", CLEAN),
+            ("gap", CLEAN),
+            ("lower-case", CLEAN),
+            ("mark-and-empty-lines", CLEAN),
+            ("nested", Err(Error::InputLimit)),
+            ("not-utf8", Ok((1, Some(Error::Invalid(ContentLine))))),
+            ("override", CLEAN),
+            ("periods", CLEAN),
+            ("quoted-parameters", CLEAN),
+            ("range", CLEAN),
+            ("todo-and-journal", Ok((2, None))),
+            ("truncated", structure),
+            ("unknown-zone", CLEAN),
+            ("version-one", Err(Error::Unsupported(IcalVersion))),
+            ("windows-zone", CLEAN),
+        ];
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds/ical");
+        // The published crate has no seeds.
+        let Ok(files) = std::fs::read_dir(&folder) else {
+            return;
+        };
+        let mut found: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
+        found.sort();
+        assert_eq!(found, expected.clone().map(|(name, _)| name));
+        for (name, gives) in expected {
+            let input = std::fs::read(folder.join(name)).unwrap();
+            assert_eq!(read_in_bound(&input), gives, "{name}");
+        }
+    }
+
+    /// Each limit of reading, at it and one past it.
+    #[test]
+    fn examined_at_each_limit_of_a_stream() {
+        // 16,777,216 octets in one stream.
+        let empty = one_event("SUMMARY:\r\n").len();
+        let filled =
+            |octets: usize| one_event(&format!("SUMMARY:{}\r\n", "x".repeat(octets - empty)));
+        assert_eq!(read_in_bound(filled(16_777_216).as_bytes()), CLEAN);
+        let past = read_in_bound(filled(16_777_217).as_bytes());
+        assert_eq!(past, Err(Error::InputLimit));
+
+        // 8 open components: the calendar, the event and six more.
+        let nested = |n: usize| {
+            let begin = "BEGIN:X-A\r\n".repeat(n);
+            one_event(&(begin + &"END:X-A\r\n".repeat(n)))
+        };
+        assert_eq!(read_in_bound(nested(6).as_bytes()), CLEAN);
+        let past = read_in_bound(nested(7).as_bytes());
+        assert_eq!(past, Err(Error::InputLimit));
+
+        // 65,536 rows.
+        let todos = |n: usize| {
+            let todo = |k| format!("BEGIN:VTODO\r\nUID:{k}\r\nEND:VTODO\r\n");
+            let todos: String = (0..n).map(todo).collect();
+            lines(&["BEGIN:VCALENDAR"]) + &todos + &lines(&["END:VCALENDAR"])
+        };
+        let at = read_in_bound(todos(65_536).as_bytes());
+        assert_eq!(at, Ok((65_536, None)));
+        let past = read_in_bound(todos(65_537).as_bytes());
+        assert_eq!(past, Err(Error::InputLimit));
+    }
+
+    #[test]
+    fn examined_at_each_limit_of_a_component() {
+        // 4,096 properties: the UID, the start and the comments.
+        let comments = |n: usize| one_event(&"COMMENT:x\r\n".repeat(n));
+        assert_eq!(read_in_bound(comments(4_094).as_bytes()), CLEAN);
+        assert_eq!(read_in_bound(comments(4_095).as_bytes()), ROW_LIMIT);
+
+        // The same of a calendar fails the stream.
+        let calendar = |n: usize| {
+            let head = lines(&["BEGIN:VCALENDAR"]) + &"X-A:1\r\n".repeat(n);
+            head + &lines(&["END:VCALENDAR"])
+        };
+        let at = read_in_bound(calendar(4_096).as_bytes());
+        assert_eq!(at, Ok((0, None)));
+        let past = read_in_bound(calendar(4_097).as_bytes());
+        assert_eq!(past, Err(Error::InputLimit));
+
+        // 64 parameters of one property.
+        let parameters = |n: usize| {
+            let more = ";X-A=1".repeat(n);
+            one_event(&format!("EXDATE{more}:20240604T160000Z\r\n"))
+        };
+        assert_eq!(read_in_bound(parameters(64).as_bytes()), CLEAN);
+        assert_eq!(read_in_bound(parameters(65).as_bytes()), ROW_LIMIT);
+
+        // A fragment of 65,536 octets: `DTSTART:20240603T160000Z` and its end are
+        // 25, `RRULE:FREQ=DAILY;COUNT=` with `1` and its end 25 without the zeros.
+        let fragment = |zeros: usize| {
+            let count = "0".repeat(zeros) + "1";
+            one_event(&format!("RRULE:FREQ=DAILY;COUNT={count}\r\n"))
+        };
+        assert_eq!(read_in_bound(fragment(65_486).as_bytes()), CLEAN);
+        assert_eq!(read_in_bound(fragment(65_487).as_bytes()), ROW_LIMIT);
+    }
 }
