@@ -285,6 +285,7 @@ instances. A component without a UID has a row of its own, and is
 | Call | Value |
 |---|---|
 | `batch()` | The rows as a `Batch`, for every call that one has |
+| `into_batch()` | The same `Batch`, taken from the `Calendar` without a copy |
 | `kind(row)` | `VEVENT`, `VTODO` or `VJOURNAL` |
 | `uid(row)` | The decoded UID, or nothing for a row without one that can be read |
 | `method(row)` | The METHOD of the row's calendar object as written, or nothing |

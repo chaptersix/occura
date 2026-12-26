@@ -21,8 +21,22 @@ The proleptic Gregorian calendar applies today's leap-year rule even before
 
 ## Recurrence preview
 
-The development branch adds an experimental RFC 5545 subset. The published
-0.1.0-alpha.1 release contains only the Gregorian utilities above.
+The development branch adds experimental recurrence support. The published
+0.1.0-alpha.1 release contains only the Gregorian utilities above. The crate
+reads:
+
+* rules: DTSTART, RRULE, RDATE and EXDATE lines of an [RFC 5545
+  subset](docs/engine.md),
+* cron expressions under six versioned dialect profiles (POSIX, Vixie, Quartz,
+  EventBridge, Kubernetes and Temporal), described in [cron
+  profiles](docs/cron.md),
+* the nominal times of a Temporal `ScheduleSpec` (calendars, intervals, cron
+  strings, exclusions and bounds), as [Temporal schedule
+  specs](docs/temporal.md) describes,
+* [calendar files](docs/icalendar.md), with the feature `ical`: events, to-dos
+  and journal entries with their changed and cancelled instances.
+
+What is refused is in [the conformance matrix](docs/conformance.md).
 
 ```rust
 # #[cfg(feature = "recurrence")]
@@ -50,11 +64,54 @@ default RFC policy. Compile with `PRE_TRANSITION.elapsed()` to step in real
 time instead, which yields six. The `Schedule::compile_in` documentation has
 worked examples.
 
+A calendar file is read from its octets, with one series for each event. This
+one has a daily meeting of which the second is moved. `IanaZones` needs the
+feature `iana`.
+
+```rust
+# #[cfg(all(feature = "ical", feature = "iana"))]
+# {
+use occura::recurrence::ical::Stream;
+use occura::recurrence::{IanaZones, Instant, Limits, PRE_TRANSITION};
+
+let file = b"BEGIN:VCALENDAR\r\n\
+    VERSION:2.0\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:standup@example.com\r\n\
+    DTSTART;TZID=America/New_York:20240603T090000\r\n\
+    DURATION:PT15M\r\n\
+    RRULE:FREQ=DAILY;COUNT=3\r\n\
+    END:VEVENT\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:standup@example.com\r\n\
+    RECURRENCE-ID;TZID=America/New_York:20240604T090000\r\n\
+    DTSTART;TZID=America/New_York:20240604T100000\r\n\
+    END:VEVENT\r\n\
+    END:VCALENDAR\r\n";
+
+let start: Instant = "20240601T000000Z".parse()?;
+let end: Instant = "20240701T000000Z".parse()?;
+let stream = Stream::read(file)?;
+let mut events = Vec::new();
+for event in stream.events() {
+    let series = event.compile(&IanaZones, None, PRE_TRANSITION)?;
+    let page = series.overlapping(start..end, Limits::default())?;
+    let starts: Vec<_> = page.items().iter().map(|item| item.start().to_string()).collect();
+    events.push((event.uid(), starts));
+}
+let starts = ["20240603T130000Z", "20240604T140000Z", "20240605T130000Z"];
+assert_eq!(events, [(Some("standup@example.com"), starts.map(String::from).to_vec())]);
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A VTIMEZONE of the file is used only through `Event::compile_with`, see [zones
+from a VTIMEZONE](docs/icalendar.md#zones-from-a-vtimezone).
+
 The default recurrence feature requires an allocator. Use
 `--no-default-features` for just the Gregorian functions. Enable `iana`
 for an embedded timezone database and `std` for direct `SystemTime` queries. See [the engine contract](docs/engine.md)
-for limitations, [the conformance matrix](docs/conformance.md) for coverage,
-[testing](docs/testing.md) for model and fuzz tests, and
+for limitations, [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
 The core Lean models run in CI. So does a
 [Verus](https://github.com/verus-lang/verus) proof of one Rust function,
@@ -62,17 +119,14 @@ the successor across a single offset change. An earlier Anneal experiment, which
 selected Rust functions on a pinned compiler, is archived on the
 `archive/anneal-experiment` branch. End-to-end verification of the recurrence
 engine remains open.
-Cron expressions are evaluated under six versioned dialect profiles
-(POSIX, Vixie, Quartz, EventBridge, Kubernetes and Temporal), described in
-[cron profiles](docs/cron.md). `RecurrenceSet` combines RRULE and cron
-plans by instant. The nominal times of a Temporal `ScheduleSpec` (calendars,
-intervals, cron strings, exclusions and bounds) are evaluated as described in
-[Temporal schedule specs](docs/temporal.md). See
+`RecurrenceSet` combines RRULE and cron plans by instant. See
 [the architecture](docs/architecture.md) for what the formats share.
 Bindings to other languages share [the host API](docs/host.md), an
-unpublished crate with one entry point and flat status codes. Two of them are
-[a WebAssembly module](docs/wasm.md) with a TypeScript wrapper and
-[a Python package](bindings/python/README.md), which is unpublished as well.
+unpublished crate with one entry point for every text format, another for
+calendar files and flat status codes. Among the bindings are
+[two WebAssembly modules](docs/wasm.md) with a TypeScript wrapper, the second
+of which also opens calendar files, and
+[a Python package](bindings/python/README.md). Neither is published.
 A scheduler that stores the next time of each schedule can follow
 [the stored index recipe](docs/stored-index.md).
 See [performance measurements](docs/performance.md) for query latency,

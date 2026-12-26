@@ -129,7 +129,7 @@ proofs = { missing = "package R12 proves that content lines are read in one way"
 testing = "Calendar files"
 verification = { missing = "package R12 writes the section on its proofs" }
 performance = "Calendar files"
-architecture = { missing = "package R15 brings the architecture up to date" }
+architecture = "Calendar files"
 
 [ical.headings]
 scope = "Scope"

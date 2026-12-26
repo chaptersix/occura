@@ -53,6 +53,46 @@ as calendar ranges. An `@every` string becomes an interval and keeps its
 text. The spec's own union, bounds and exclusions stay in its plan, since an
 exclusion calendar is a predicate and not a list of instants.
 
+## Calendar files
+
+The reader of calendar files (the feature `ical`, [its
+profile](icalendar.md)) adds no recurrence language. It turns the octets of a
+file into the input of the engine:
+
+```
+file      → content lines → components → one row for each object, type and UID
+row       → the fragment of the master and the text of each override → Series
+VTIMEZONE → observances → onsets → table of offset changes → Zone
+```
+
+**Its own.** Unfolding, parameters and nesting, the grouping of components to
+rows, the choice of the properties that are read, the limits of a file and the
+line of each fault. A fault in one row leaves the others.
+
+**Shared with the engine.** The master becomes the text of a fragment, which
+`Schedule::parse` reads and compiles like a caller's. Each override goes to the
+`Series` builder as text. RDATE, EXDATE, lengths, RANGE, gaps and overlaps thus
+follow [the fragment and override profiles](rfc5545.md), and the queries,
+`overlapping` for spans among them, are those of a series. A TZID is resolved
+through `Zones`, a name to a `Zone`. In [the host API](host.md#calendars),
+`open_calendar` returns the rows of a file as a batch.
+
+**Zones of a file.** A VTIMEZONE is read only in [the two modes that use
+definitions](icalendar.md#zones-from-a-vtimezone), and only when a row asks for
+its name. Each STANDARD or DAYLIGHT observance gives onsets: the labels of its
+RRULE, or its DTSTART if it has none, and its RDATE values, all dated by its
+TZOFFSETFROM. The onsets of all observances, sorted, give the offset changes of
+an ordinary `Zone`. Its version is a hash of its offsets. `FileZones` keeps the
+zones that were built and can bound the work of building them.
+
+**No rules of its own.** `RRule::parse` reads every rule, and the engine
+selects its labels, those of an observance too. A rule in a file means what it
+means anywhere else, and there is no second expansion to model or to prove. The
+reader uses only the public API of the crate, with one item that the documents
+hide: the labels of a rule, without a zone. A [test
+target](../design/ical_outside.rs) compiles the reader as another crate to hold
+this.
+
 ## Shared layers
 
 **Calendar.** Both formats use the civil second axis of `calendar.rs`:

@@ -87,3 +87,55 @@ DURATION, [periods in RDATE](rfc5545.md#rdate-with-periods) and the end of one o
 [its examples as tests](../tests/durations.rs). `overlapping` returns the
 [occurrences that overlap a window](engine.md#occurrences-that-overlap-a-window)
 with their ends. All other queries return starts.
+
+## Calendar files
+
+The reader (the feature `ical`) takes its rules, ends and overrides from the
+fragment and override profiles, so what those refuse, it refuses in a file.
+[The profile](icalendar.md) has every fault with its error and line, and lists
+what it [does not read](icalendar.md#not-read) and [does not
+cover](icalendar.md#not-covered). The [independent
+model](../design/ical_reference.rs), [that of zones](../design/vtimezone_reference.rs),
+the [hand-derived cases](../design/corpus/written/cases.rs) and two [fuzz
+targets](testing.md#fuzzing) check it. No proof covers it yet.
+
+A fault of the file as a whole refuses every event:
+
+| Refused | Reason |
+|---|---|
+| A VERSION other than 2.0, vCalendar 1.0 included, or a CALSCALE other than GREGORIAN | Another format or calendar |
+| Components that do not nest, a line outside every object, or no object at all | The components cannot be told apart |
+| A file over a [limit of the stream](icalendar.md#limits) | A bound on time and memory |
+| A malformed line or a repeated property directly in a calendar object, or a line that is not UTF-8 outside the events, to-dos and journal entries | It belongs to no single event |
+
+Any other fault refuses one row, that is an event, to-do or journal entry with
+its overrides. The other rows are read.
+
+| Refused | Reason |
+|---|---|
+| A malformed content line, or one that is not UTF-8 | A skipped line could be an exclusion |
+| EXRULE | RFC 5545 removed it, and skipping it would add occurrences |
+| A second RRULE | RFC 5545 says that there should be one at most |
+| DUE in an event, DTEND in a to-do, an end in a journal entry, or a repeated property that may occur once. [Equal UID or STATUS lines count as one](icalendar.md#choices), and several SEQUENCE lines are refused only if they differ and have to decide between two overrides | The file contradicts itself |
+| Two masters with one UID | The file does not say which counts, or whether they are two events |
+| An override without a UID | Nothing says which series it changes |
+| RRULE, RDATE or EXDATE in an override | No text gives it a meaning |
+| `RANGE=THISANDPRIOR` | Deprecated by RFC 5545 |
+| A DTSTART that its RRULE does not generate | RFC 5545 calls the set undefined |
+| An UNTIL in local time on a start with a TZID, or one whose type does not match, except as [a rule allows](rfc5545.md#the-faults-of-a-rule) | The reader repairs nothing |
+| A second of 60 | It would silently collapse into the second before it |
+| Floating values or dates beside values in UTC or with a TZID, except as [the profiles allow](rfc5545.md#time-bases) | The answer would depend on a zone that the file does not name |
+| An RDATE, EXDATE or RECURRENCE-ID in another zone than DTSTART | One zone for each plan. If DTSTART has a TZID, it can be written in UTC |
+| A range whose DTSTART is in a third zone, neither UTC nor that of the series | The text does not say which clock reading the later instances keep |
+| A TZID that neither the resolver nor, in the modes that use them, the file knows | It is never read as UTC or floating |
+| Floating values or dates without a projection zone | The caller has to choose the zone |
+| A [limit of a component or series](icalendar.md#limits) | No part of a series is given |
+
+A VTIMEZONE that a row uses is refused for that row if, among [other
+faults](icalendar.md#reading-a-definition), two changes of offset lie less than
+48 hours apart, which [a zone](engine.md#resolution-and-sets) cannot hold, an
+observance has a second RRULE or an EXDATE, or two definitions of one name
+differ.
+
+Writing files, scheduling messages, alarms, free-busy, availability, jCal and
+xCal are outside the scope.
