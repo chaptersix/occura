@@ -755,7 +755,7 @@ this list, and passes each `text` both as `str` and as `bytes`. The second
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, whose UTF-8 is the file, `zone`, `policy` and `zones`. `null` is an absent argument, and so is `zones` if the case does not have it: the call then takes its default, `bundled`. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
+| `open` | `text`, whose UTF-8 is the file, `zone`, `policy` and `zones`. A `zone` or `policy` of `null` is an absent argument. `zones` is never `null`: a case that does not name one leaves it out, and the call then takes its default, `bundled`. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
 | `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
 | `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |
