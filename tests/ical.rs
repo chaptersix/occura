@@ -674,7 +674,16 @@ fn overrides_at() {
 /// before it, and one of the first override after it.
 #[test]
 fn overrides_past() {
-    assert_eq!(first(&overrides(65_537)), Err((InputLimit, 327_691)));
+    let file = overrides(65_537);
+    assert_eq!(first(&file), Err((InputLimit, 327_691)));
+    let file = String::from_utf8(file).unwrap();
+    let master = file.replacen("FREQ=DAILY", "FREQ=X", 1);
+    assert_eq!(
+        first(master.as_bytes()),
+        Err((Invalid(Reason::Frequency), 4))
+    );
+    let key = file.replacen("20240604T160000Z", "2024", 1);
+    assert_eq!(first(key.as_bytes()), Err((InputLimit, 327_691)));
 }
 
 /// The fragment is `DTSTART;TZID="<name>":20240603T120000` and a line end, 32
