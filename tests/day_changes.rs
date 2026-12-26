@@ -589,3 +589,53 @@ fn matches_at_an_excluded_start_beside_a_missing_label() {
         }
     }
 }
+
+/// The same for a repeated label. An exclusion with that label would fail itself, so here it
+/// has the start by a missing label that the policy shifts there.
+///
+/// The offset is -23 h, +23 h from November 14, 2023 at 00:00Z, and -23 h again from
+/// November 16 at 00:00Z. The clock leaves out November 13 from 01:00 to November 14 at
+/// 23:00, and has November 15 from 01:00 to November 16 at 23:00 twice. The missing 04:00 of
+/// November 13 shifts forward with the offset -23 h, to 03:00Z of November 14. The repeated
+/// 02:00 of November 15 is 03:00Z of November 14 and 01:00Z of November 16.
+#[test]
+fn next_fails_for_a_repeated_label_at_an_excluded_start() {
+    let changes = [
+        ("20231114T000000Z", 23 * HOUR),
+        ("20231116T000000Z", -23 * HOUR),
+    ];
+    let changes = changes.map(|(change, offset)| Transition {
+        at: at(change),
+        offset,
+    });
+    let zone = Zone::new("Test/Far", "by hand", -23 * HOUR, &changes).unwrap();
+    let excluded = [
+        (Field::Hour, 4),
+        (Field::DayOfMonth, 13),
+        (Field::Month, 11),
+    ]
+    .into_iter()
+    .fold(Calendar::daily(), |calendar, (field, value)| {
+        calendar.with(field, &[Range::value(value)]).unwrap()
+    });
+    let (start, before) = (at("20231114T030000Z"), at("20231114T025958Z"));
+    let plan = |spec: Spec, overlap| {
+        let policy = Policy {
+            overlap,
+            ..gap(Gap::ShiftForward)
+        };
+        let spec = spec.ending(start);
+        spec.compile_in(zone.clone(), Some(policy)).unwrap()
+    };
+    let both = || spec("0 2,4 * * *");
+    let without = || both().exclude(excluded.clone()).unwrap();
+    let repeated = Err(Error::RepeatedTime);
+    assert_eq!(plan(without(), Overlap::Error).next(before, WORK), repeated);
+    let set = RecurrenceSet::new().include(plan(without(), Overlap::Error));
+    assert_eq!(set.next(before, WORK), repeated);
+    // Without the exclusion 03:00Z is the answer, and without the error nothing is.
+    let answer = plan(both(), Overlap::Error).next(before, WORK);
+    assert_eq!(answer, Ok(Next::At(start)));
+    let answer = plan(without(), Overlap::Later).next(before, WORK);
+    assert_eq!(answer, Ok(Next::Exhausted));
+}

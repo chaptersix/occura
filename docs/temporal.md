@@ -370,9 +370,10 @@ an included calendar fails only for a label that counts by the starts of the who
 as [the rule for a plan](engine.md#when-a-dst-error-affects-a-query) says:
 
 * `matches` at a start of one calendar does not fail for a rejected label of another
-  included calendar whose first projection is that start. In a set of two plans it does.
+  included calendar whose first projection is that start.
   The same holds if an exclusion calendar removes that start: `matches` is then false, as in
   a set of this plan and its exclusions. A plan of an RRULE with an EXDATE there fails.
+  A set of two plans fails there, unless the plan of that label has the start too.
 * A page of the overlap query does not fail for a label after its lookahead, although the
   calendar of that label has no earlier start. If the page meets several rejected labels,
   the one with the earliest first projection gives the fault, [as for every

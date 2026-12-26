@@ -97,9 +97,9 @@ which a query returns `BudgetExceeded`.
   A step of a set charges a unit for each member it asks before it asks the first, and
   each member then has the same budget. If several members fail in one step, the
   fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.
-- With `Gap::Error`, `next` on a Temporal spec fails with `MissingTime` for a missing label
-  that projects first to an excluded start in the last second of the bounds. It gave
-  `Exhausted`. A `RecurrenceSet` with such a spec fails too, also where that second is the
+- With `Gap::Error` or `Overlap::Error`, `next` on a Temporal spec fails with `MissingTime`
+  or `RepeatedTime` for a label that the policy rejects and that projects first to an
+  excluded start in the last second of the bounds. It gave `Exhausted`. A `RecurrenceSet` with such a spec fails too, also where that second is the
   last of the window. After an excluded start there, a spec with an error policy asks each
   calendar and cron string once more, so such a query can need more work (#215).
 - Cron and Temporal queries in a zone can need less work. A search no longer
