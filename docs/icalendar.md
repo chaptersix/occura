@@ -4,6 +4,9 @@
 reads the octets of a file with `Stream::read` and builds the series of a row with
 `Event::compile`. Two parts are missing. An override with `RANGE=THISANDFUTURE` is
 `Unsupported(Parameter)`, since [a series does not take one](rfc5545.md#overrides) yet.
+Until then the reader reports that error where the label of the key is taken, after an RRULE,
+RDATE, EXDATE or EXRULE, the value and basis of the key, and a second RECURRENCE-ID. `Series`
+reports it where a bad RANGE value is.
 `Event::defined_zone` gives [the zone of a definition](#zones-from-a-vtimezone), but
 the modes that choose between a definition and a resolver are missing. No
 released version reads a calendar file.

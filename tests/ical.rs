@@ -677,6 +677,26 @@ fn values_of_range() {
 
 /// A master without a start is a fault whatever else it has, and an earlier one
 /// of its fragment comes first.
+/// RANGE=THISANDFUTURE is refused where the label is taken, until a series takes
+/// a range. So any fault of the key comes first, and one of SEQUENCE does not.
+#[test]
+fn the_place_of_a_range_that_is_not_supported() {
+    let key = |value: &str| b().set(13, format!("RECURRENCE-ID;RANGE=THISANDFUTURE{value}"));
+    let good = || key(":20240604T160000Z");
+    let range = Unsupported(Reason::Parameter);
+    PLAIN.fails(good(), range.clone(), 11);
+    PLAIN.fails(good().after(13, ["SEQUENCE:x"]), range, 11);
+    for name in ["RRULE", "RDATE", "EXDATE", "EXRULE"] {
+        let file = good().after(13, [format!("{name}:x")]);
+        PLAIN.fails(file, Unsupported(Reason::Property), 11);
+    }
+    PLAIN.fails(key(":2024"), Invalid(Reason::DateTimeSyntax), 13);
+    let floating = key(":20240604T120000");
+    PLAIN.fails(floating, Unsupported(Reason::MixedTimeBases), 11);
+    let twice = good().after(13, ["RECURRENCE-ID:20240604T160000Z"]);
+    PLAIN.fails(twice, Invalid(Reason::IcalRepeated), 14);
+}
+
 #[test]
 fn a_master_without_a_start() {
     PLAIN.fails(a().cut([7]), Invalid(Reason::MissingStart), 4);
