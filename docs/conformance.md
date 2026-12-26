@@ -72,8 +72,9 @@ second from silently collapsing into the preceding second. The
 [parser tests](../tests/recurrence.rs) include the RFC example 19970630T235960Z.
 
 The implementation covers the standard RECUR part names. It does not claim
-complete iCalendar compliance. Unsupported items include VCALENDAR and
-VTIMEZONE components, leap seconds, quoted parameters other than TZID, year zero
+complete iCalendar compliance. A fragment holds no VCALENDAR or VTIMEZONE
+components: [the reader of calendar files](icalendar.md) reads those.
+Unsupported items include leap seconds, quoted parameters other than TZID, year zero
 and subdaily DATE rules, and [mixed time bases](rfc5545.md#utc-values-on-a-zoned-start)
 such as an RDATE in another time zone than DTSTART. An RDATE or EXDATE in UTC on a
 start with a TZID is supported, and so is [a DTEND in another
