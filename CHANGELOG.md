@@ -120,7 +120,7 @@ which a query returns `BudgetExceeded`.
   | DTSTART and DTEND in two zones, or one of them in UTC | `Unsupported(MixedTimeBases)` | The exact time between them |
   | An override in another zone than the series, or in UTC | `Unsupported(MixedTimeBases)` | Moves the instance |
   | DTEND equal to DTSTART | `Invalid(EndNotLater)` | Length zero, or one day for a DATE |
-  | `DURATION:PT0S` | `Invalid(ZeroLength)` | The same. `Length` still refuses it |
+  | `DURATION:PT0S` | `Invalid(ZeroLength)` | The same. `lasting` still refuses it |
   | `DURATION:P1DT` | `Invalid(DurationSyntax)` | `P1D` |
   | UNTIL before DTSTART | `Invalid(UntilBeforeStart)`, which nothing gives any more | The rule has no occurrence |
   | UNTIL as a local time for a DATE | `Invalid(UntilType)` | Its date |

@@ -96,8 +96,15 @@ and version, the policy and the window. `next_page` returns
 see different transitions behind the same name and version, and it detects
 mistakes, not tampering. Save it as text with `to_string` and `parse`.
 [The type](../src/recurrence/cursor.rs) documents the versioned format.
-Stored occurrences still need the zone version beside them. To use data
-newer than the bundled release, build a zone with `Zone::new`.
+Stored occurrences still need the zone version beside them.
+
+`Series::snapshot` names only the zone of the series, and is None for a series in
+UTC. The starts and ends of overrides also depend on the zones given with
+`with_zone`, and the ends of a plan on the zone of its DTEND. Store the versions of
+those too, and recompute when one changes. A stored page or cursor of `overlapping`
+depends on the zone of a DTEND as well.
+
+To use data newer than the bundled release, build a zone with `Zone::new`.
 
 ## Resolution and sets
 

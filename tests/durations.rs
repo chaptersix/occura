@@ -537,6 +537,10 @@ fn a_dtend_in_another_zone() {
             ("20240315T220000Z", "20240316T053000Z"),
         ]);
         assert_eq!(spans(&plan), expected);
+        // The first one of a name is used.
+        let other = Zone::new("Europe/Berlin", "other", 0, &[]).unwrap();
+        let first = compile(&[new_york.clone(), berlin.clone(), other]).unwrap();
+        assert_eq!(spans(&first), expected);
         for given in [vec![], vec![new_york.clone()], vec![berlin]] {
             let refused = compile(&given).map(|_| ());
             assert_eq!(refused, Err(Error::MissingZone), "{given:?}");

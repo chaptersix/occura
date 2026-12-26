@@ -1132,7 +1132,11 @@ impl Series {
             long: false,
         }
     }
-    /// The version of the zone snapshot, as [`Plan::snapshot`].
+    /// The version of the zone snapshot, as [`Plan::snapshot`]. It names only the
+    /// zone of the series, and is `None` for a series in UTC. The starts and ends of
+    /// overrides also depend on the zones given with
+    /// [`with_zone`](SeriesBuilder::with_zone), and the ends of a plan on the zone of
+    /// its DTEND. Store the versions of those too, and recompute when one changes.
     pub fn snapshot(&self) -> Option<&str> {
         match &self.master {
             Some(plan) => plan.snapshot(),

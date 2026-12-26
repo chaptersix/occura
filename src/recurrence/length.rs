@@ -22,7 +22,8 @@ use core::str::FromStr;
 /// which also checks it. This type holds any two numbers.
 ///
 /// Parsing reads the value of a DURATION property (RFC 5545 section 3.3.6),
-/// such as `P1DT2H`. A negative one is `Error::Invalid`. `P1DT` is read as `P1D`,
+/// such as `P1DT2H`. A negative one is `Error::Invalid`. Zero can be written in a
+/// fragment, but not attached. `P1DT` is read as `P1D`,
 /// although the grammar wants a time after the `T`.
 ///
 /// ```

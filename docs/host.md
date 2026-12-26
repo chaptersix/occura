@@ -106,12 +106,16 @@ occurrence ends where it starts.
 |---|---|
 | Not a `dur-value` | `invalid`, `DurationSyntax` |
 | Negative | `invalid`, `NegativeDuration` |
-| Zero, which also a DTEND that equals DTSTART can write | `invalid`, `ZeroLength` |
+| Zero | `invalid`, `ZeroLength` |
 | Hours, minutes or seconds other than zero, for a DATE schedule | `invalid`, `DateLength` |
 | The text has DTEND or DURATION | `invalid`, `ExistingLength` |
 | Over 315,537,897,599 seconds, with 86,400 for each day | `out-of-range` |
 
 The last three belong to step 6 above and the others to step 3.
+
+This table is about the argument. In the text of a fragment, a DURATION of zero and
+[a DTEND equal to DTSTART](rfc5545.md#an-end-equal-to-the-start) are valid: an occurrence
+then ends when it starts, or after one day for a DATE.
 
 ## Effort
 
