@@ -765,9 +765,12 @@ that opens and queries one row at a time, also for ranges, limits and slices
 that do not fit, and joins calls that were cut short. The code is in
 [fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
 each seed still reaches what its name says. Write the seeds again if a change
-to the encoding breaks it. This target alone needs `--features host`, after
-its paths and before `--`, because the host crate turns on the `iana` feature
-that the others run without. The scheduled run of it starts with long inputs:
+to the encoding breaks it. The calendar target builds a file of up to 32 components
+and compares `open_calendar` with the reader, row by row, and the batch calls with
+the queries of each series. Its code is in [fuzz/calendar.rs](../fuzz/calendar.rs),
+with a test of its seeds too. These two targets need `--features host`, after
+their paths and before `--`, because the host crate turns on the `iana` feature
+that the others run without. The scheduled run of `batch` starts with long inputs:
 short ones reach little. Every run limits memory to 1,024 MiB in all and 256
 MiB in one allocation. The workflow uses AddressSanitizer and bounded smoke
 runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
