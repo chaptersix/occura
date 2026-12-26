@@ -83,7 +83,8 @@ datetime.datetime(2025, 11, 2, 6, 30, tzinfo=datetime.timezone.utc)
 ## Errors
 
 A status other than `ok` is an exception with the numbers `status` and
-`reason`. There is one class for each status, all under `OccuraError`:
+`reason`. For a fault of [a calendar file](#calendar-files) `line` is its line,
+and otherwise None. There is one class for each status, all under `OccuraError`:
 
 | Class | Status |
 |---|---|
@@ -146,6 +147,8 @@ statuses.
 
 For a row whose `more` is true, open its schedule with `occura.open` and pass
 the start and key of its last entry to `resume_overlapping`.
+
+A row of [a calendar file](#calendar-files) has no such call.
 
 **Limits and continuing.** `effort` limits each row. `call_effort` limits the
 call: every row that is attempted takes `effort` from it, whatever it needs, so
@@ -210,14 +213,110 @@ within the same 16,384 rows or fewer, since a call looks for signals between
 such blocks. If costly schedules repeat, pass each once.
 
 **Threads and the interpreter lock.** A batch call releases the lock while it
-evaluates, and so does `rows.open()`. It holds the lock while it reads the
+evaluates, and so do `rows.open()` and `open_calendar`. It holds the lock while it reads the
 columns of the rows that it attempts and copies the results. `threads` splits the rows over that many
 threads, at most one for each processor. It never changes a result.
-`rows.open()` uses one thread. Ctrl-C ends the other batch calls after the
+`rows.open()` and `open_calendar` use one thread. Ctrl-C ends the other batch calls after the
 rows in work, at most 16,384 for each thread, and fewer for `due` and `spans`
-with a `max_items` over 16. It does not end `rows.open()`. A single call
+with a `max_items` over 16. It does not end `rows.open()` or `open_calendar`. A single call
 releases the lock only if its `effort` is over the default, and it does not look
 for signals.
+
+## Calendar files
+
+`open_calendar(text, zone=None, policy=None)` reads an iCalendar file. Each
+event is one row, with its moved and cancelled instances, and so is each to-do
+and journal entry. The result is a `Calendar`, which is a `Batch` with columns
+that say what each row is. [The host document](../../docs/host.md#calendars) has
+the meaning of a row, of `zone` and of `policy`.
+
+```python
+>>> file = b"""BEGIN:VCALENDAR
+... VERSION:2.0
+... BEGIN:VEVENT
+... UID:standup@example.com
+... DTSTART;TZID=America/New_York:20240603T120000
+... DURATION:PT1H
+... RRULE:FREQ=DAILY;COUNT=3
+... END:VEVENT
+... BEGIN:VEVENT
+... UID:standup@example.com
+... RECURRENCE-ID;TZID=America/New_York:20240604T120000
+... DTSTART;TZID=America/New_York:20240604T150000
+... DURATION:PT1H
+... END:VEVENT
+... BEGIN:VEVENT
+... UID:wrong@example.com
+... DTSTART:20240631T090000Z
+... END:VEVENT
+... END:VCALENDAR
+... """
+>>> calendar = occura.open_calendar(file)
+>>> calendar.uid
+('standup@example.com', 'wrong@example.com')
+>>> june = datetime(2024, 6, 1, tzinfo=timezone.utc), datetime(2024, 7, 1, tzinfo=timezone.utc)
+>>> found = calendar.spans(*june, 100)
+>>> for row, start in zip(found.row, found.start):
+...     print(calendar.uid[row], datetime.fromtimestamp(start, timezone.utc))
+standup@example.com 2024-06-03 16:00:00+00:00
+standup@example.com 2024-06-04 19:00:00+00:00
+standup@example.com 2024-06-05 16:00:00+00:00
+
+```
+
+Open the file in binary mode and pass its `bytes`, or another buffer of bytes. A
+`str` is read as its UTF-8. Do not decode a file first: a long line can be folded
+inside a character, and one line that is not UTF-8 would keep the whole file
+from opening, where `open_calendar` mostly refuses one event.
+
+| Column | Value for each row |
+|---|---|
+| `kind` | `"VEVENT"`, `"VTODO"` or `"VJOURNAL"` |
+| `uid` | The UID, or None if the row has none that can be read. Two rows can have the same one |
+| `method` | The METHOD of the calendar object, or None. A row with one is a message about an event |
+| `line` | The line where the row begins, from 1 |
+| `fault_line` | The line of the fault of the row, or 0 if it has none |
+
+The first three are tuples, and the lines are int64 arrays like the results of
+a batch call. The `Batch` of `rows.open()` has none of these columns.
+
+**Faults.** An event with a fault does not raise. Its `status` and `reason` are
+in the results of every batch call that attempts its row, and `fault_line` says
+where to look:
+
+```python
+>>> states = calendar.next(0)
+>>> for row, line in enumerate(calendar.fault_line):
+...     if line:
+...         print(calendar.uid[row], line, occura.STATUS_NAMES[states.status[row]])
+wrong@example.com 15 invalid
+
+```
+
+A fault of the whole file, such as one that was cut short, raises the exception
+of its status, with the line in `line`. So does an unknown `zone` or `policy`,
+where `line` is None:
+
+```python
+>>> try:
+...     occura.open_calendar(file[:-15])
+... except occura.Invalid as error:
+...     print(error.line)
+1
+
+```
+
+**What a row does not have.** There is no `Schedule` for a row, and so no
+`resume` or `resume_overlapping`. If `more` is true, ask again with a greater
+`max_items`, up to 65,536, or a shorter window. `previous` and `end_of` do not
+exist for a calendar at all. `previous` is for the cron formats alone. Two
+instances that start together can have different ends, so a start does not have
+one end: `spans` gives each instance with its own. There the key of a moved
+instance is its start before the move.
+
+`open_calendar` has no `effort`. A file of the greatest size, 16 MiB, can take a few
+seconds, and Ctrl-C has to wait for it. Limit the size of files that you do not
+trust.
 
 ## Development
 

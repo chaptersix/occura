@@ -14,7 +14,7 @@ pub enum Column {
 }
 
 /// Accept a `str` that can be read as UTF-8, so that no later call fails.
-fn string(name: &str, value: &Bound<'_, PyAny>, row: Option<usize>) -> PyResult<Py<PyString>> {
+pub fn string(name: &str, value: &Bound<'_, PyAny>, row: Option<usize>) -> PyResult<Py<PyString>> {
     let place = || row.map_or(String::new(), |row| format!(" in row {row}"));
     let Ok(string) = value.cast::<PyString>() else {
         let (place, kind) = (place(), value.get_type());
