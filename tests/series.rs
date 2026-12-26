@@ -1796,6 +1796,58 @@ fn a_lookahead_behind_a_rejected_label() {
     assert_eq!(page, Err(repeated));
 }
 
+/// "Decisions on overrides", 10: two items with one start are one in a set, "with the
+/// latest end". Here a range has one of them, and the other comes first with a later end.
+#[test]
+fn equal_starts_under_a_range_in_a_set() {
+    let text = "DTSTART:20240101T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=6";
+    // January 4 at 09:00 moves by three hours, to 12:00 for an hour.
+    let later = "RECURRENCE-ID;RANGE=THISANDFUTURE:20240103T090000Z\n\
+                 DTSTART:20240103T120000Z\nDURATION:PT1H";
+    let long = "RECURRENCE-ID:20240102T090000Z\nDTSTART:20240104T120000Z\nDURATION:PT5H";
+    let plan = Schedule::parse(text).unwrap().compile().unwrap();
+    let series = build(Series::builder(plan), &[later, long]).unwrap();
+    let day = window("0104T0000", "0105T0000");
+    let ends = |page: Spans| -> Vec<_> {
+        let items = page.items().iter();
+        items.map(|item| (item.start(), item.end())).collect()
+    };
+    let noon = at("0104T1200");
+    let both = ends(series.overlapping(day.clone(), limits(9)).unwrap());
+    assert_eq!(both, [(noon, at("0104T1700")), (noon, at("0104T1300"))]);
+    let set = RecurrenceSet::new().include(series);
+    let one = ends(set.overlapping(day, limits(9)).unwrap());
+    assert_eq!(one, [(noon, at("0104T1700"))]);
+}
+
+/// "Errors on a series": T is the start "of the first item whose end cannot be reported".
+/// That is March 7, and the next item under the range is that of March 8. So the interval
+/// of the range ends before the missing 02:30 of March 10.
+#[test]
+fn a_label_behind_an_end_that_cannot_be_reported() {
+    let policy = Policy {
+        gap: Gap::Error,
+        ..PRE_TRANSITION
+    };
+    let text = "DTSTART;TZID=America/New_York:20240305T023000\nDURATION:PT1H\n\
+                RRULE:FREQ=DAILY;COUNT=10";
+    let later = range(
+        "20240306T023000",
+        "DTSTART{NY}:20240306T023000\nDURATION:PT2H",
+    );
+    // 3,000,000 days are more than 8,213 years.
+    let long = "RECURRENCE-ID{NY}:20240307T023000\nDTSTART{NY}:20240307T023000\n\
+                DURATION:P3000000D";
+    let page = window("0305T0000", "0314T0000");
+    let ask = |overrides: &[&str]| {
+        let series = series_by(text, policy, overrides);
+        series.overlapping(page.clone(), limits(20)).map(|_| ())
+    };
+    assert_eq!(ask(&[&later, long]), Err(Error::OutOfRange));
+    // Without that end T is the end of the window, and the label counts.
+    assert_eq!(ask(&[&later]), Err(Error::MissingTime));
+}
+
 /// "The search before the window": the interval of a range reaches 2W further than the
 /// last second that is left after the cursor, and holds the missing 02:30 of March 10.
 #[test]
