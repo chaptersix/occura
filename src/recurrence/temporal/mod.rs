@@ -54,7 +54,7 @@ use super::length::{Ends, Span};
 use super::set::{any, Fault};
 use super::spans::{self, Items, Overlap, Search, View};
 use super::{
-    Error, Instant, IntoQueryTime, Length, Limits, LocalDateTime, Next, Page, Policy, Reason,
+    Error, Gap, Instant, IntoQueryTime, Length, Limits, LocalDateTime, Next, Page, Policy, Reason,
     Spans, Zone, LITERAL_CLOCK,
 };
 use alloc::boxed::Box;
@@ -803,8 +803,34 @@ impl SpecPlan {
                 return Ok(Some(t));
             }
             window.start = Instant(t.0 + 1);
+            if window.is_empty() {
+                self.after_excluded(t, work)?;
+            }
         }
         Ok(None)
+    }
+    /// Fail if a rejected label of an inclusion projects first to `t`, an excluded start in
+    /// the last second of a search. The search had `t` as its cutoff and passed over that
+    /// label, but it returns no start, so its cutoff is the end of that second.
+    fn after_excluded(&self, t: Instant, work: &mut usize) -> Result<(), Error> {
+        // No other policy rejects a label.
+        if self.policy.gap != Gap::Error && self.policy.overlap != super::Overlap::Error {
+            return Ok(());
+        }
+        let mut fault = Fault::default();
+        for calendar in &self.calendars {
+            Self::charge(work)?;
+            if let Some(labels) = self.member(calendar, HORIZON) {
+                // A page of one has no lookahead here, so its cutoff is the end.
+                let limits = Limits {
+                    work: *work,
+                    items: 1,
+                };
+                let page = labels.between(t..Instant(t.0 + 1), limits);
+                fault.note(page.map(|_| ()));
+            }
+        }
+        fault.or(())
     }
     /// The least instant in the window that an inclusion yields.
     fn first_included(
