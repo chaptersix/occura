@@ -13,13 +13,15 @@ use super::sides::{names, Definitions, Same};
 use super::{kit, sides};
 use proptest::prelude::*;
 use proptest::sample::{select, Index};
-use proptest::test_runner::Config;
+use proptest::test_runner::{Config, RngSeed};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Mutex;
 
 const SEED: u64 = 0x0172_2026_1225;
 const CASES: u32 = 500;
+/// The files of the fixed seed that are compared by default.
+const SAMPLED: u32 = 100;
 
 // ---------------------------------------------------------------- what is drawn
 
@@ -750,20 +752,37 @@ const FOUND: &[(&str, usize)] = &[
     ("zone without a change", 83),
 ];
 
-#[test]
-fn generated_definitions() {
+/// Compares the generated files and counts what the first row of each has.
+fn compared(config: Config) -> BTreeMap<String, usize> {
     let found: Mutex<BTreeMap<String, usize>> = Mutex::default();
     // A saved failure would be replayed on top of the cases and counted. The failure prints
     // the shrunk file: add it to the written files or to a test here.
     let config = Config {
         failure_persistence: None,
-        ..kit::config(CASES, SEED)
+        ..config
     };
     kit::on_every_core(config, file!(), file, |file| {
         let kind = check(&write(&file), file.name.1);
         *found.lock().unwrap().entry(kind).or_default() += 1;
     });
-    let found = found.into_inner().unwrap();
+    found.into_inner().unwrap()
+}
+
+/// The first [`SAMPLED`] files of the fixed seed. `PROPTEST_CASES` and `PROPTEST_RNG_SEED`
+/// don't change them: `every_generated_definition` in `vtimezone_compared.rs` takes both.
+#[test]
+fn generated_definitions_sample() {
+    let found = compared(Config {
+        cases: SAMPLED,
+        rng_seed: RngSeed::Fixed(SEED),
+        ..Config::default()
+    });
+    assert_eq!(found.values().sum::<usize>(), SAMPLED as usize);
+}
+
+/// All [`CASES`] files, and with the fixed seed their counts.
+pub fn every_file() {
+    let found = compared(kit::config(CASES, SEED));
     let ours = ["PROPTEST_CASES", "PROPTEST_RNG_SEED"].map(std::env::var_os);
     if ours == [None, None] {
         let found: Vec<(&str, usize)> = found.iter().map(|(k, n)| (k.as_str(), *n)).collect();
@@ -849,7 +868,8 @@ fn definitions_at_the_limits() {
     }
     // The days of the periods. A yearly rule from 1601 without an end has 9,999 − 1,601 + 1
     // = 8,399 periods of 366 days, and five have 15,370,170 days. So 629,830 are left. The
-    // weighted periods stay below their limit: 5 × 8,399 + 629,830 = 671,825 at most.
+    // weighted periods stay below their limit: at the limit of the days they are at most
+    // 5 × 8,399 + 629,830 = 671,825, and one past it at most 671,826.
     let days = |last: &[String]| {
         let yearly = "DTSTART:16010101T000000|TZOFFSETFROM:+0000|TZOFFSETTO:+0100|RDATE:16010101T000000|RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
         let mut all = vec![yearly.to_string(); 5];
