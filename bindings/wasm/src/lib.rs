@@ -251,3 +251,42 @@ exports! { m:
         )
     }
 }
+
+// Also at the end to keep the line numbers above.
+#[cfg(feature = "calendar")]
+exports! { m:
+    /// [`Module::calendar_open`].
+    fn occura_calendar_open(
+        text: usize, text_len: usize,
+        zone: usize, zone_len: usize,
+        policy: usize, policy_len: usize,
+        out: usize,
+    ) -> u32 {
+        m.calendar_open((text, text_len), (zone, zone_len), (policy, policy_len), out)
+    }
+
+    /// [`Module::calendar_text`] for the type of the component.
+    fn occura_calendar_kind(handle: u64, row: u32, text: usize, room: u32, out: usize) -> u32 {
+        m.calendar_text(handle, row, |c, row| c.kind(row), text, room, out)
+    }
+
+    /// [`Module::calendar_text`] for the UID.
+    fn occura_calendar_uid(handle: u64, row: u32, text: usize, room: u32, out: usize) -> u32 {
+        m.calendar_text(handle, row, |c, row| c.uid(row), text, room, out)
+    }
+
+    /// [`Module::calendar_text`] for the METHOD.
+    fn occura_calendar_method(handle: u64, row: u32, text: usize, room: u32, out: usize) -> u32 {
+        m.calendar_text(handle, row, |c, row| c.method(row), text, room, out)
+    }
+
+    /// [`Module::calendar_line`] for the first component.
+    fn occura_calendar_line(handle: u64, row: u32, out: usize) -> u32 {
+        m.calendar_line(handle, row, |c, row| c.line(row), out)
+    }
+
+    /// [`Module::calendar_line`] for the fault.
+    fn occura_calendar_fault_line(handle: u64, row: u32, out: usize) -> u32 {
+        m.calendar_line(handle, row, |c, row| c.fault_line(row), out)
+    }
+}

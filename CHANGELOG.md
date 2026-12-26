@@ -207,6 +207,10 @@ which a query returns `BudgetExceeded`.
   `str`, and returns a `Calendar`: a `Batch` with the columns `kind`, `uid`, `method`,
   `line` and `fault_line`. Exceptions have the attribute `line`, which is None
   for all but a fault of a calendar file (#205).
+- A second WebAssembly module, `occura_calendar.wasm`, has every call of the first
+  and `openCalendar`, which opens a calendar file as a batch with a row for each event.
+  Its wrapper is `calendar.js`. The first module is unchanged
+  ([the contract](docs/wasm.md#calendar-files), #207).
 - Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the

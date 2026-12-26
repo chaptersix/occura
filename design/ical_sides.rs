@@ -1,10 +1,10 @@
 //! The two sides of the comparison of whole calendar files: the independent model,
 //! `ical_reference.rs`, and the reader, `Stream::read` with `Event::compile`.
 //!
-//! `ical.rs` and `ical_recorded.rs` share this file. [`model`] and [`reader`] give
-//! everything that a caller can see of a file in one form, and [`differences`] compares the
-//! two. A difference is reported and decided by the profile, `docs/icalendar.md`. Change
-//! neither side to make a comparison pass.
+//! `ical.rs` and `ical_recorded.rs` share this file, and `vtimezone_sides.rs` its resolver,
+//! policy and queries. [`model`] and [`reader`] give everything that a caller can see of a
+//! file in one form, and [`differences`] compares the two. A difference is reported and
+//! decided by the profile, `docs/icalendar.md`. Change neither side to make a comparison pass.
 #[path = "corpus/written/cases.rs"]
 pub mod cases;
 
@@ -12,7 +12,8 @@ use super::ical_reference as ical;
 use cases::{Case, Kind, Part, Setting, Source};
 use occura::recurrence::ical::{self as engine, Event, Stream};
 use occura::recurrence::{
-    Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Zone, Zones, PRE_TRANSITION,
+    Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
+    PRE_TRANSITION,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -104,6 +105,57 @@ impl Given {
             (false, None) => Err(cases::Fault::MissingZone),
         }
     }
+
+    /// The answer of the resolver to the model.
+    pub fn model_zone(&self, name: &str) -> Result<ical::Zone, ical::Fault> {
+        match self.zone(name) {
+            Ok(name) => Ok(bundled(name)),
+            Err(cases::Fault::MissingZone) => Err(ical::Fault::MissingZone),
+            Err(cases::Fault::OutOfRange) => Err(ical::Fault::OutOfRange),
+            Err(fault) => panic!("no case has a resolver with {fault:?}"),
+        }
+    }
+
+    /// The answer of the resolver to the reader.
+    pub fn reader_zone(&self, name: &str) -> Result<Zone, Error> {
+        match self.zone(name) {
+            Ok(name) => IanaZones.zone(name),
+            Err(cases::Fault::MissingZone) => Err(Error::MissingZone),
+            Err(cases::Fault::OutOfRange) => Err(Error::OutOfRange),
+            Err(fault) => panic!("no case has a resolver with {fault:?}"),
+        }
+    }
+
+    pub fn model_policy(&self) -> ical::Policy {
+        ical::Policy {
+            gap: match self.setting.gap {
+                cases::Gap::Default => ical::PRE_TRANSITION.gap,
+                cases::Gap::Skip => ical::Gap::Skip,
+                cases::Gap::Error => ical::Gap::Reject,
+            },
+            fold: match self.setting.overlap {
+                cases::Overlap::Default => ical::PRE_TRANSITION.fold,
+                cases::Overlap::Later => ical::Fold::Later,
+                cases::Overlap::Both => ical::Fold::Both,
+            },
+        }
+    }
+
+    pub fn reader_policy(&self) -> Policy {
+        Policy {
+            gap: match self.setting.gap {
+                cases::Gap::Default => PRE_TRANSITION.gap,
+                cases::Gap::Skip => Gap::Skip,
+                cases::Gap::Error => Gap::Error,
+            },
+            overlap: match self.setting.overlap {
+                cases::Overlap::Default => PRE_TRANSITION.overlap,
+                cases::Overlap::Later => Overlap::Later,
+                cases::Overlap::Both => Overlap::Both,
+            },
+            ..PRE_TRANSITION
+        }
+    }
 }
 
 pub fn instant(text: &str) -> i64 {
@@ -182,7 +234,7 @@ pub struct Row {
 
 // ---------------------------------------------------------------- the model
 
-fn name_of(fault: ical::Fault) -> String {
+pub fn name_of(fault: ical::Fault) -> String {
     use ical::Fault::{Invalid, Unsupported};
     match fault {
         Invalid(reason) => format!("Invalid({})", reason.unwrap_or_default()),
@@ -191,84 +243,68 @@ fn name_of(fault: ical::Fault) -> String {
     }
 }
 
-fn said(error: ical::Error) -> Place {
+pub fn said(error: ical::Error) -> Place {
     (name_of(error.fault), error.line)
 }
 
 /// A bundled zone. Each thread decodes one once.
-fn bundled(name: &str) -> ical::Zone {
+pub fn bundled(name: &str) -> ical::Zone {
     thread_local!(static LOADED: RefCell<BTreeMap<String, ical::Zone>> = RefCell::default());
     let load = || ical::iana(name).expect("a bundled name");
     LOADED.with_borrow_mut(|loaded| loaded.entry(name.into()).or_insert_with(load).clone())
 }
 
-pub fn model(octets: &[u8], given: &Given) -> Answer {
-    let setting = &given.setting;
-    let zones = |name: &str| match given.zone(name) {
-        Ok(name) => Ok(bundled(name)),
-        Err(cases::Fault::MissingZone) => Err(ical::Fault::MissingZone),
-        Err(cases::Fault::OutOfRange) => Err(ical::Fault::OutOfRange),
-        Err(fault) => panic!("no case has a resolver with {fault:?}"),
+/// The items of a series of the model that meet a window, or the fault of the query.
+pub fn listed(series: &ical::Series, (from, to): (i64, i64)) -> Result<Vec<Item>, Place> {
+    // The model leaves the ends to its caller. `docs/engine.md`: "An item whose end is
+    // outside the supported years fails the page with `OutOfRange`", unless a DST error
+    // comes before the start of the item.
+    let last = instant(cases::WHOLE.1);
+    // The model searches the keys, and a range can move an instance before its key. So the
+    // search goes on by the longest such way, and two days for the changes of the offset.
+    // The overrides are items of every search.
+    let listed = series.items(instant(cases::WHOLE.0)).unwrap_or_default();
+    let back = listed.iter().map(|i| i.key - i.start).max();
+    let back = back
+        .filter(|&back| back > 0)
+        .map_or(0, |back| back + 2 * 86_400);
+    // The items that start up to an instant and meet the window.
+    let met = |through: i64| -> Result<Vec<ical::Item>, ical::Fault> {
+        let mut items = series.items(through + back)?;
+        items.retain(|i| i.start <= through && (i.start >= from || i.end > from));
+        Ok(items)
     };
-    let projection = setting.projection.map(bundled);
+    let beyond = |items: &[ical::Item]| items.iter().any(|i| i.end > last);
+    let items = met(to - 1).map_err(|fault| {
+        // The latest instant through which the model answers.
+        let (mut good, mut bad) = (from - 1, to - 1);
+        while bad - good > 1 {
+            let middle = good + (bad - good) / 2;
+            match met(middle) {
+                Ok(_) => good = middle,
+                Err(_) => bad = middle,
+            }
+        }
+        match met(good) {
+            Ok(items) if beyond(&items) => (name_of(ical::Fault::OutOfRange), 0),
+            _ => (name_of(fault), 0),
+        }
+    })?;
+    if beyond(&items) {
+        return Err((name_of(ical::Fault::OutOfRange), 0));
+    }
+    Ok(items.iter().map(|i| (i.key, i.start, i.end)).collect())
+}
+
+pub fn model(octets: &[u8], given: &Given) -> Answer {
+    let zones = |name: &str| given.model_zone(name);
+    let projection = given.setting.projection.map(bundled);
     let context = ical::Context {
         zones: &zones,
         projection: projection.as_ref(),
-        policy: ical::Policy {
-            gap: match setting.gap {
-                cases::Gap::Default => ical::PRE_TRANSITION.gap,
-                cases::Gap::Skip => ical::Gap::Skip,
-                cases::Gap::Error => ical::Gap::Reject,
-            },
-            fold: match setting.overlap {
-                cases::Overlap::Default => ical::PRE_TRANSITION.fold,
-                cases::Overlap::Later => ical::Fold::Later,
-                cases::Overlap::Both => ical::Fold::Both,
-            },
-        },
+        policy: given.model_policy(),
     };
-    let (from, to) = given.window;
-    let items = |row: &ical::Row| {
-        let series = row.compile(context).map_err(said)?;
-        // The model leaves the ends to its caller. `docs/engine.md`: "An item whose end is
-        // outside the supported years fails the page with `OutOfRange`", unless a DST error
-        // comes before the start of the item.
-        let last = instant(cases::WHOLE.1);
-        // The model searches the keys, and a range can move an instance before its key. So the
-        // search goes on by the longest such way, and two days for the changes of the offset.
-        // The overrides are items of every search.
-        let listed = series.items(instant(cases::WHOLE.0)).unwrap_or_default();
-        let back = listed.iter().map(|i| i.key - i.start).max();
-        let back = back
-            .filter(|&back| back > 0)
-            .map_or(0, |back| back + 2 * 86_400);
-        // The items that start up to an instant and meet the window.
-        let met = |through: i64| -> Result<Vec<ical::Item>, ical::Fault> {
-            let mut items = series.items(through + back)?;
-            items.retain(|i| i.start <= through && (i.start >= from || i.end > from));
-            Ok(items)
-        };
-        let beyond = |items: &[ical::Item]| items.iter().any(|i| i.end > last);
-        let items = met(to - 1).map_err(|fault| {
-            // The latest instant through which the model answers.
-            let (mut good, mut bad) = (from - 1, to - 1);
-            while bad - good > 1 {
-                let middle = good + (bad - good) / 2;
-                match met(middle) {
-                    Ok(_) => good = middle,
-                    Err(_) => bad = middle,
-                }
-            }
-            match met(good) {
-                Ok(items) if beyond(&items) => (name_of(ical::Fault::OutOfRange), 0),
-                _ => (name_of(fault), 0),
-            }
-        })?;
-        if beyond(&items) {
-            return Err((name_of(ical::Fault::OutOfRange), 0));
-        }
-        Ok(items.iter().map(|i| (i.key, i.start, i.end)).collect())
-    };
+    let items = |row: &ical::Row| listed(&row.compile(context).map_err(said)?, given.window);
     let row = |row: &ical::Row| Row {
         kind: match row.kind {
             ical::Kind::Event => Kind::Event,
@@ -296,7 +332,7 @@ pub fn model(octets: &[u8], given: &Given) -> Answer {
 
 // ---------------------------------------------------------------- the reader
 
-fn place_of(fault: &engine::Fault) -> Place {
+pub fn place_of(fault: &engine::Fault) -> Place {
     (format!("{:?}", fault.error()), fault.line())
 }
 
@@ -304,8 +340,46 @@ fn at(second: i64) -> Instant {
     Instant::from_unix(second).expect("a supported instant")
 }
 
+/// The items of a series of the reader that meet a window, or the fault of the query.
+pub fn found(series: &Series, window: (i64, i64)) -> Result<Vec<Item>, Place> {
+    let asked = |error: Error| (format!("{error:?}"), 0);
+    let limits = Limits {
+        items: 65_536,
+        work: 20_000_000,
+    };
+    let range = at(window.0)..at(window.1);
+    let item = |t: Instant| t.unix_seconds();
+    let mut items: Vec<Item> = Vec::new();
+    let mut page = series.overlapping(range.clone(), limits).map_err(asked)?;
+    loop {
+        let found = page.items().iter();
+        items.extend(found.map(|i| (item(i.key()), item(i.start()), item(i.end()))));
+        let Some(last) = page.more() else { break };
+        page = series
+            .resume_overlapping(range.clone(), last, limits)
+            .map_err(asked)?;
+    }
+    // Two more queries have to agree with this one.
+    let mut starts: Vec<i64> = items.iter().map(|i| i.1).collect();
+    starts.retain(|&start| start >= window.0);
+    starts.dedup();
+    let page = series.between(range, limits).map_err(asked)?;
+    let found: Vec<i64> = page.items.iter().map(|&t| item(t)).collect();
+    let all = starts.len().min(limits.items);
+    assert_eq!(found, starts[..all], "starts");
+    let next = series.next_at_or_after(at(window.0), limits.work);
+    match (next, starts.first()) {
+        (Ok(Next::At(next)), Some(&first)) => assert_eq!(item(next), first, "next"),
+        (Ok(Next::At(next)), None) => assert!(next >= at(window.1), "next"),
+        (Ok(_), None) => {}
+        // Searched beyond the window.
+        (Err(Error::MissingTime | Error::RepeatedTime | Error::BudgetExceeded), None) => {}
+        (next, first) => panic!("next: {next:?} and not {first:?}"),
+    }
+    Ok(items)
+}
+
 pub fn reader(octets: &[u8], given: &Given) -> Answer {
-    let setting = &given.setting;
     let zones = |event: &Event, name: &str| -> Result<Zone, Error> {
         if given.defined {
             let zone = event
@@ -315,66 +389,15 @@ pub fn reader(octets: &[u8], given: &Given) -> Answer {
                 return Ok(zone);
             }
         }
-        match given.zone(name) {
-            Ok(name) => IanaZones.zone(name),
-            Err(cases::Fault::MissingZone) => Err(Error::MissingZone),
-            Err(cases::Fault::OutOfRange) => Err(Error::OutOfRange),
-            Err(fault) => panic!("no case has a resolver with {fault:?}"),
-        }
+        given.reader_zone(name)
     };
-    let projection = setting.projection.map(|name| IanaZones.zone(name).unwrap());
-    let policy = Policy {
-        gap: match setting.gap {
-            cases::Gap::Default => PRE_TRANSITION.gap,
-            cases::Gap::Skip => Gap::Skip,
-            cases::Gap::Error => Gap::Error,
-        },
-        overlap: match setting.overlap {
-            cases::Overlap::Default => PRE_TRANSITION.overlap,
-            cases::Overlap::Later => Overlap::Later,
-            cases::Overlap::Both => Overlap::Both,
-        },
-        ..PRE_TRANSITION
-    };
+    let projection = given.setting.projection;
+    let projection = projection.map(|name| IanaZones.zone(name).unwrap());
+    let policy = given.reader_policy();
     let items = |event: &Event| {
         let zones = |name: &str| zones(event, name);
         let series = event.compile(&zones, projection.as_ref(), policy);
-        let series = series.map_err(|fault| place_of(&fault))?;
-        let asked = |error: Error| (format!("{error:?}"), 0);
-        let limits = Limits {
-            items: 65_536,
-            work: 20_000_000,
-        };
-        let window = at(given.window.0)..at(given.window.1);
-        let item = |t: Instant| t.unix_seconds();
-        let mut items: Vec<Item> = Vec::new();
-        let mut page = series.overlapping(window.clone(), limits).map_err(asked)?;
-        loop {
-            let found = page.items().iter();
-            items.extend(found.map(|i| (item(i.key()), item(i.start()), item(i.end()))));
-            let Some(last) = page.more() else { break };
-            page = series
-                .resume_overlapping(window.clone(), last, limits)
-                .map_err(asked)?;
-        }
-        // Two more queries have to agree with this one.
-        let mut starts: Vec<i64> = items.iter().map(|i| i.1).collect();
-        starts.retain(|&start| start >= given.window.0);
-        starts.dedup();
-        let page = series.between(window, limits).map_err(asked)?;
-        let found: Vec<i64> = page.items.iter().map(|&t| item(t)).collect();
-        let all = starts.len().min(limits.items);
-        assert_eq!(found, starts[..all], "starts");
-        let next = series.next_at_or_after(at(given.window.0), limits.work);
-        match (next, starts.first()) {
-            (Ok(Next::At(next)), Some(&first)) => assert_eq!(item(next), first, "next"),
-            (Ok(Next::At(next)), None) => assert!(next >= at(given.window.1), "next"),
-            (Ok(_), None) => {}
-            // Searched beyond the window.
-            (Err(Error::MissingTime | Error::RepeatedTime | Error::BudgetExceeded), None) => {}
-            (next, first) => panic!("next: {next:?} and not {first:?}"),
-        }
-        Ok(items)
+        found(&series.map_err(|fault| place_of(&fault))?, given.window)
     };
     let row = |event: Event| Row {
         kind: match event.kind() {
@@ -407,7 +430,7 @@ pub fn reader(octets: &[u8], given: &Given) -> Answer {
 // ---------------------------------------------------------------- comparing
 
 /// Whether a fault of the reader is that of the model, which can have the class alone.
-fn agrees(model: &Place, reader: &Place) -> bool {
+pub fn agrees(model: &Place, reader: &Place) -> bool {
     let class = |text: &str| text.split('(').next().map(String::from);
     let error = match model.0.ends_with("()") {
         true => class(&model.0) == class(&reader.0),

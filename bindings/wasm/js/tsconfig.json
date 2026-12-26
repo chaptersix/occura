@@ -14,5 +14,5 @@
     "rootDir": ".",
     "outDir": "../target/js"
   },
-  "files": ["occura.ts"]
+  "files": ["occura.ts", "calendar.ts"]
 }
