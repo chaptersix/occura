@@ -9,7 +9,7 @@
 #![cfg(feature = "recurrence")]
 
 use occura::recurrence::cron::{Cron, CronPlan, Dialect};
-use occura::recurrence::temporal::{CronString, Spec, SpecPlan};
+use occura::recurrence::temporal::{Calendar, CronString, Field, Range, Spec, SpecPlan};
 use occura::recurrence::*;
 
 const WORK: usize = 100_000;
@@ -406,5 +406,186 @@ fn a_day_repeated_in_apia() {
             Ok(Next::At(second))
         );
         assert_eq!(both.previous(second, WORK), Ok(Next::At(at(four[3]))));
+    }
+}
+
+/// One wall-clock time of December 29, 2011, which has the offset -10.
+fn on_the_29th(hour: i32, minute: i32, second: i32) -> Calendar {
+    [
+        (Field::Hour, hour),
+        (Field::Minute, minute),
+        (Field::Second, second),
+        (Field::DayOfMonth, 29),
+        (Field::Month, 12),
+        (Field::Year, 2011),
+    ]
+    .into_iter()
+    .fold(Calendar::daily(), |calendar, (field, value)| {
+        calendar.with(field, &[Range::value(value)]).unwrap()
+    })
+}
+fn compiled(spec: Spec, zone: &Zone) -> SpecPlan {
+    spec.compile_in(zone.clone(), Some(gap(Gap::Error)))
+        .unwrap()
+}
+/// 23:00 of December 29 is 09:00Z of December 30. The missing 23:00 of December 30
+/// projects first to that instant too, and last to 09:00Z of December 31.
+const LATE: &str = "0 23 * * *";
+const NINE: &str = "20111230T090000Z";
+const BEFORE_NINE: &str = "20111230T085959Z";
+/// Daily at 23:00 without December 29.
+fn without_the_29th() -> Spec {
+    spec(LATE).exclude(on_the_29th(23, 0, 0)).unwrap()
+}
+
+/// "If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+/// start in their last second." A query that begins after the bounds searches nothing.
+#[test]
+fn next_fails_after_an_excluded_start_in_the_last_second() {
+    for zone in apia() {
+        for end in [NINE, "20111230T090001Z"] {
+            let plan = compiled(without_the_29th().ending(at(end)), &zone);
+            for after in ["20111229T090000Z", BEFORE_NINE] {
+                let next = plan.next(at(after), WORK);
+                assert_eq!(next, Err(Error::MissingTime), "{after} to {end}");
+            }
+            assert_eq!(plan.next(at(end), 0), Ok(Next::Exhausted), "to {end}");
+        }
+        // Without the exclusion the start is the answer, and the cutoff.
+        let plan = compiled(spec(LATE).ending(at(NINE)), &zone);
+        assert_eq!(plan.next(at(BEFORE_NINE), WORK), Ok(Next::At(at(NINE))));
+        // Another policy drops the label.
+        for choice in [Gap::Skip, Gap::Transition] {
+            let plan = without_the_29th().ending(at(NINE));
+            let plan = plan.compile_in(zone.clone(), Some(gap(choice))).unwrap();
+            let next = plan.next(at(BEFORE_NINE), WORK);
+            assert_eq!(next, Ok(Next::Exhausted), "{choice:?}");
+        }
+    }
+}
+
+/// The bounds end at 08:59:59Z with the excluded start 22:59:59. The missing 23:00 projects
+/// first to the second after them, which is the cutoff.
+#[test]
+fn next_passes_over_a_label_one_second_after_the_bounds() {
+    let wide = || {
+        let spec = spec(LATE).calendar(on_the_29th(22, 59, 59)).unwrap();
+        let spec = spec.exclude(on_the_29th(22, 59, 59)).unwrap();
+        spec.exclude(on_the_29th(23, 0, 0)).unwrap()
+    };
+    for zone in apia() {
+        let after = at("20111230T085958Z");
+        let plan = compiled(wide().ending(at(BEFORE_NINE)), &zone);
+        assert_eq!(plan.next(after, WORK), Ok(Next::Exhausted));
+        let set = RecurrenceSet::new().include(plan);
+        assert_eq!(set.next(after, WORK), Ok(Next::Exhausted));
+        // A window that ends there, over wider bounds.
+        let set = RecurrenceSet::new().include(compiled(wide(), &zone));
+        let page = set.between(at(BEFORE_NINE)..at(NINE), limits(9));
+        assert_eq!(page.map(|page| page.items), Ok(vec![]));
+        // One second more reaches the label.
+        let plan = compiled(wide().ending(at(NINE)), &zone);
+        assert_eq!(plan.next(after, WORK), Err(Error::MissingTime));
+    }
+}
+
+type Add = fn(RecurrenceSet, &Zone, &Spec) -> RecurrenceSet;
+
+/// A set in each order of its members: the spec, a daily rule of UTC without a start near
+/// the window, a cron plan with the start 09:00Z on another day, and an excluded rule.
+fn sets(zone: &Zone, of: &Spec) -> Vec<RecurrenceSet> {
+    fn rule(text: &str) -> Plan {
+        Schedule::parse(text).unwrap().compile().unwrap()
+    }
+    let members: [Add; 4] = [
+        |set, zone, of| set.include(compiled(of.clone(), zone)),
+        |set, _, _| set.include(rule("DTSTART:20111201T060000Z\nRRULE:FREQ=DAILY;COUNT=9")),
+        |set, zone, _| set.include(cron("0 23 1 1 *", zone, gap(Gap::Skip))),
+        |set, _, _| set.exclude(rule("DTSTART:20111201T070000Z\nRRULE:FREQ=DAILY;COUNT=9")),
+    ];
+    let mut sets = Vec::new();
+    for code in 0..4usize.pow(4) {
+        let order: Vec<_> = (0..4).map(|i| code / 4usize.pow(i) % 4).collect();
+        if (0..4).all(|member| order.contains(&member)) {
+            let set = RecurrenceSet::new();
+            sets.push(order.iter().fold(set, |set, &i| members[i](set, zone, of)));
+        }
+    }
+    assert_eq!(sets.len(), 24);
+    sets
+}
+
+/// "A set fails only where one of those member queries fails." The query of the spec has no
+/// start to answer, so its cutoff is the end of the window or of the bounds.
+#[test]
+fn a_set_fails_with_a_spec_after_its_excluded_start() {
+    let missing = Err(Error::MissingTime);
+    for zone in apia() {
+        let bounded = without_the_29th().ending(at(NINE));
+        for set in sets(&zone, &bounded) {
+            assert_eq!(set.next(at(BEFORE_NINE), WORK), Err(Error::MissingTime));
+            for from in [NINE, BEFORE_NINE] {
+                let window = || at(from)..at("20111230T120000Z");
+                let page = set.between(window(), limits(9));
+                assert_eq!(page.map(|page| page.items), missing);
+                assert_eq!(starts(set.overlapping(window(), limits(9))), missing);
+            }
+            let window = at(BEFORE_NINE)..at("20111230T120000Z");
+            let page = set.resume(window, at(BEFORE_NINE), limits(9));
+            assert_eq!(page.map(|page| page.items), missing);
+            // After the bounds the spec searches nothing.
+            let page = set.between(at("20111230T090001Z")..at("20111230T120000Z"), limits(9));
+            assert_eq!(page.map(|page| page.items), Ok(vec![]));
+            assert_eq!(set.matches(at(NINE), WORK), Ok(false));
+        }
+        // The window ends after that second, and the bounds do not.
+        for set in sets(&zone, &without_the_29th()) {
+            let window = || at(BEFORE_NINE)..at("20111230T090001Z");
+            let page = set.between(window(), limits(9));
+            assert_eq!(page.map(|page| page.items), missing);
+            assert_eq!(starts(set.overlapping(window(), limits(9))), missing);
+            // The label is not before the end of this one.
+            let page = set.between(at("20111230T080000Z")..at(NINE), limits(9));
+            assert_eq!(page.map(|page| page.items), Ok(vec![]));
+        }
+    }
+}
+
+/// Here the set excludes the start and the spec has it, so the query of the spec is
+/// answered, and nothing is left to search after that start.
+#[test]
+fn a_set_passes_over_a_label_at_a_start_that_it_excludes() {
+    for zone in apia() {
+        let of = on_the_29th(23, 0, 0);
+        let excluded = compiled(Spec::new().calendar(of).unwrap(), &zone);
+        let plan = compiled(spec(LATE).ending(at(NINE)), &zone);
+        let set = RecurrenceSet::new().include(plan).exclude(excluded);
+        assert_eq!(set.next(at(BEFORE_NINE), WORK), Ok(Next::Exhausted));
+        let page = set.between(at(NINE)..at("20111230T120000Z"), limits(9));
+        assert_eq!(page.map(|page| page.items), Ok(vec![]));
+    }
+}
+
+/// "The same holds if an exclusion calendar removes that start: `matches` is then false, as
+/// in a set of this plan and its exclusions. A plan of an RRULE with an EXDATE there fails."
+#[test]
+fn matches_at_an_excluded_start_beside_a_missing_label() {
+    for zone in apia() {
+        // The start is of one calendar and the missing label of another, or both of one.
+        let other = spec("0 23 30 12 *").calendar(on_the_29th(23, 0, 0));
+        for of in [other.unwrap(), spec(LATE)] {
+            let start = compiled(of.clone(), &zone);
+            assert_eq!(start.matches(at(NINE), WORK), Ok(true));
+            let plan = compiled(of.exclude(on_the_29th(23, 0, 0)).unwrap(), &zone);
+            assert_eq!(plan.matches(at(NINE), WORK), Ok(false));
+        }
+        let daily =
+            "DTSTART;TZID=Pacific/Apia:20111227T230000\nRRULE:FREQ=DAILY;UNTIL=20120105T090000Z";
+        let without = format!("{daily}\nEXDATE;TZID=Pacific/Apia:20111229T230000");
+        for (text, want) in [(daily, Ok(true)), (&without, Err(Error::MissingTime))] {
+            let schedule = Schedule::parse(text).unwrap();
+            let plan = schedule.compile_in(zone.clone(), gap(Gap::Error));
+            assert_eq!(plan.unwrap().matches(at(NINE), WORK), want, "{text}");
+        }
     }
 }
