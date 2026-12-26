@@ -3,7 +3,7 @@
 use super::{
     calendar::END,
     content, date,
-    length::{self, Ends, Length, Span},
+    length::{self, Ends, Span},
     query::effort,
     set::Fault,
     spans::{self, Collect, Items, Search, View},
@@ -296,31 +296,52 @@ impl<'a> Lines<'a> {
         let lines = self.0.iter().filter(move |line| line.0 == name);
         lines.map(|&(_, parameters, value)| (parameters, value))
     }
-    /// The one value of a property, if it is there.
-    fn one(&self, name: Name) -> Result<Option<(Option<&'a str>, &'a str)>, Error> {
-        let mut lines = self.of(name);
-        let first = lines.next();
-        match lines.next() {
-            None => Ok(first),
-            Some(_) => Err(Error::Invalid(Reason::Property)),
+    /// The one value of a property, if it is there. Each line is finished before the
+    /// next. A second one is `twice` after its own faults, and a third is not read.
+    fn one<T>(
+        &self,
+        name: Name,
+        twice: Reason,
+        mut read: impl FnMut(Option<&'a str>, &'a str) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        let mut found = None;
+        for (parameters, value) in self.of(name) {
+            if found.replace(read(parameters, value)?).is_some() {
+                return Err(Error::Invalid(twice));
+            }
         }
+        Ok(found)
     }
 }
 
 /// A date of an override: its basis, and its label or its instant in UTC.
 type Written = (Basis, i64);
 
-/// The parameters of each line and then its value.
-fn dates<'a>(
-    lines: impl Iterator<Item = (Option<&'a str>, &'a str)>,
-) -> Result<Vec<Written>, Error> {
+/// The parameters of a line and then its value.
+fn dated(parameters: Option<&str>, value: &str) -> Result<Written, Error> {
     let refused = |_: &str, _: &str| Err(Error::Unsupported(Reason::Parameter));
-    let read = |(parameters, value)| Ok((Parameters::read(parameters, false, refused)?, value));
-    let lines: Vec<_> = lines.map(read).collect::<Result<_, Error>>()?;
-    lines.into_iter().map(dated).collect()
-}
-fn dated((parameters, value): (Parameters<'_>, &str)) -> Result<Written, Error> {
+    let parameters = Parameters::read(parameters, false, refused)?;
     date(value, parameters.is_date, parameters.tz)
+}
+/// The parameters of a RECURRENCE-ID, and whether it has a range.
+fn key(parameters: Option<&str>) -> Result<(Parameters<'_>, bool), Error> {
+    let mut range = None;
+    let other = |name: &str, value| match name {
+        "RANGE" if range.is_none() => {
+            range = Some(value);
+            Ok(())
+        }
+        "RANGE" => Err(Error::Invalid(Reason::DuplicateParameter)),
+        _ => Err(Error::Unsupported(Reason::Parameter)),
+    };
+    let parameters = Parameters::read(parameters, false, other)?;
+    match range.map(str::to_ascii_uppercase).as_deref() {
+        None => Ok((parameters, false)),
+        Some("THISANDFUTURE") => Ok((parameters, true)),
+        // Deprecated.
+        Some("THISANDPRIOR") => Err(Error::Unsupported(Reason::Parameter)),
+        Some(_) => Err(Error::Invalid(Reason::Parameter)),
+    }
 }
 
 /// What the first pass over the overrides finds of one.
@@ -424,75 +445,69 @@ impl<'a> Reader<'a> {
     }
     /// Step 3: the key and what else identifies the override.
     fn identify(&mut self, lines: &Lines<'_>) -> Result<Known, Error> {
-        let mut range = None;
-        let mut keys = Vec::new();
-        for (parameters, value) in lines.of(Name::Key) {
-            let other = |name: &str, value| match name {
-                "RANGE" if range.is_none() => {
-                    range = Some(value);
-                    Ok(())
-                }
-                "RANGE" => Err(Error::Invalid(Reason::DuplicateParameter)),
-                _ => Err(Error::Unsupported(Reason::Parameter)),
-            };
-            keys.push((Parameters::read(parameters, false, other)?, value));
-        }
-        let range = match range.map(str::to_ascii_uppercase).as_deref() {
-            None => false,
-            Some("THISANDFUTURE") => true,
-            // Deprecated.
-            Some("THISANDPRIOR") => return Err(Error::Unsupported(Reason::Parameter)),
-            Some(_) => return Err(Error::Invalid(Reason::Parameter)),
+        let ruled = lines.of(Name::Rule).next().is_some();
+        let property = Error::Unsupported(Reason::Property);
+        let read = |parameters, value| {
+            let (parameters, range) = key(parameters)?;
+            if ruled {
+                return Err(property.clone());
+            }
+            let written = date(value, parameters.is_date, parameters.tz)?;
+            self.agree(&written.0)?;
+            Ok((written, range))
         };
-        if lines.of(Name::Rule).next().is_some() {
-            return Err(Error::Unsupported(Reason::Property));
-        }
-        let keys = keys.into_iter().map(dated).collect::<Result<Vec<_>, _>>()?;
-        for (basis, _) in &keys {
-            self.agree(basis)?;
-        }
-        let [written] = &keys[..] else {
-            return Err(Error::Invalid(Reason::Property));
+        let Some((written, range)) = lines.one(Name::Key, Reason::Property, read)? else {
+            let missing = Error::Invalid(Reason::Property);
+            return Err(if ruled { property } else { missing });
         };
-        let key = self.instant(written)?;
-        let status = lines.one(Name::Status)?;
-        let sequence = sequence(lines)?;
-        let stamps = dates(lines.of(Name::Stamp))?;
-        if stamps.iter().any(|stamp| stamp.0 != Basis::Utc) {
-            return Err(Error::Unsupported(Reason::ExpectedUtc));
-        }
-        lines.one(Name::Stamp)?;
+        let key = self.instant(&written)?;
+        // The parameters of a STATUS are not looked at.
+        let status = lines.one(Name::Status, Reason::Property, |_, value| Ok(value))?;
+        let sequence = lines.one(Name::Sequence, Reason::Property, |parameters, value| {
+            bare(parameters)?;
+            number(value)
+        })?;
+        let stamp = lines.one(
+            Name::Stamp,
+            Reason::Property,
+            |parameters, value| match dated(parameters, value)? {
+                (Basis::Utc, stamp) => Ok(stamp),
+                _ => Err(Error::Unsupported(Reason::ExpectedUtc)),
+            },
+        )?;
         Ok(Known {
             key,
             date: written.1,
-            revision: (sequence, stamps.first().map(|stamp| stamp.1)),
-            cancelled: status.is_some_and(|(_, value)| value.eq_ignore_ascii_case("CANCELLED")),
+            revision: (sequence.unwrap_or(0), stamp),
+            cancelled: status.is_some_and(|value| value.eq_ignore_ascii_case("CANCELLED")),
             range,
         })
     }
     /// Step 5: the start and the length of an override that counts.
     fn time(&mut self, known: &Known, lines: &Lines<'_>) -> Result<Time, Error> {
-        let starts = dates(lines.of(Name::Start))?;
-        for (basis, _) in &starts {
-            self.agree(basis)?;
-        }
-        if starts.len() > 1 {
-            return Err(Error::Invalid(Reason::DuplicateStart));
-        }
-        let start = starts.first();
-        let ends = dates(lines.of(Name::End))?;
-        for (basis, _) in &ends {
+        let start = lines.one(Name::Start, Reason::DuplicateStart, |parameters, value| {
+            let start = dated(parameters, value)?;
+            self.agree(&start.0)?;
+            Ok(start)
+        })?;
+        let end = lines.one(Name::End, Reason::DuplicateEnd, |parameters, value| {
+            let end = dated(parameters, value)?;
             // Both in UTC or neither, whatever the zone.
-            if start.is_some_and(|start| (start.0 == Basis::Utc) != (*basis == Basis::Utc)) {
+            let utc = end.0 == Basis::Utc;
+            if start
+                .as_ref()
+                .is_some_and(|start| (start.0 == Basis::Utc) != utc)
+            {
                 return Err(Error::Unsupported(Reason::MixedTimeBases));
             }
-            self.agree(basis)?;
-        }
-        if ends.len() > 1 {
-            return Err(Error::Invalid(Reason::DuplicateEnd));
-        }
-        let end = ends.first();
-        let duration = duration(lines)?;
+            self.agree(&end.0)?;
+            Ok(end)
+        })?;
+        let twice = Reason::DuplicateDuration;
+        let duration = lines.one(Name::Duration, twice, |parameters, value| {
+            bare(parameters)?;
+            length::parse(value)
+        })?;
         if end.is_some() && duration.is_some() {
             return Err(Error::Invalid(Reason::EndWithDuration));
         }
@@ -500,11 +515,11 @@ impl<'a> Reader<'a> {
         if is_date && duration.is_some_and(|(_, timed)| timed) {
             return Err(Error::Invalid(Reason::DateLength));
         }
-        let (at, date) = match start {
+        let (at, date) = match &start {
             Some(start) => (self.instant(start)?, start.1),
             None => (known.key, known.date),
         };
-        let length = match (end, duration) {
+        let length = match (&end, duration) {
             (Some(end), _) => {
                 // A DATE counts days between the dates written.
                 let (from, to) = if is_date {
@@ -568,15 +583,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// SEQUENCE, or 0 without one.
-fn sequence(lines: &Lines<'_>) -> Result<u32, Error> {
-    if lines.of(Name::Sequence).any(|line| line.0.is_some()) {
-        return Err(Error::Unsupported(Reason::Parameter));
+/// SEQUENCE and DURATION take no parameter.
+fn bare(parameters: Option<&str>) -> Result<(), Error> {
+    match parameters {
+        None => Ok(()),
+        Some(_) => Err(Error::Unsupported(Reason::Parameter)),
     }
-    let values = lines.of(Name::Sequence).map(|(_, value)| number(value));
-    let first = values.collect::<Result<Vec<_>, _>>()?.first().copied();
-    lines.one(Name::Sequence)?;
-    Ok(first.unwrap_or(0))
 }
 /// An integer of RFC 5545 section 3.3.8 that is not negative.
 fn number(value: &str) -> Result<u32, Error> {
@@ -589,27 +601,6 @@ fn number(value: &str) -> Result<u32, Error> {
         .filter(|&n| n <= i32::MAX as u32 && !digits.is_empty())
         .filter(|&n| n == 0 || !value.starts_with('-'))
         .ok_or(Error::Invalid(Reason::Property))
-}
-
-/// The value of DURATION, whose sign and size come after a second one.
-fn duration(lines: &Lines<'_>) -> Result<Option<(Length, bool)>, Error> {
-    if lines.of(Name::Duration).any(|line| line.0.is_some()) {
-        return Err(Error::Unsupported(Reason::Parameter));
-    }
-    let syntax = Err(Error::Invalid(Reason::DurationSyntax));
-    let mut found = None;
-    let mut twice = false;
-    for (_, value) in lines.of(Name::Duration) {
-        let length = length::parse(value);
-        if length == syntax {
-            return syntax.map(Some);
-        }
-        twice |= found.replace(length).is_some();
-    }
-    if twice {
-        return Err(Error::Invalid(Reason::DuplicateDuration));
-    }
-    found.transpose()
 }
 
 /// How the items at one start are given.
