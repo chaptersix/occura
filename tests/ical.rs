@@ -695,19 +695,21 @@ fn values_of_range() {
     PLAIN.gives(file, &with(CHANGED));
 }
 
-/// RANGE=THISANDFUTURE is refused where the label is taken, until a series takes
-/// a range. So any fault of the key comes first, and one of SEQUENCE does not.
+/// An override with RANGE=THISANDFUTURE has the faults of any other.
 #[test]
-fn the_place_of_a_range_that_is_not_supported() {
+fn a_range_with_another_fault() {
     let key = |value: &str| b().set(13, format!("RECURRENCE-ID;RANGE=THISANDFUTURE{value}"));
     let good = || key(":20240604T160000Z");
-    let range = Unsupported(Reason::Parameter);
-    PLAIN.fails(good(), range.clone(), 11);
-    PLAIN.fails(good().after(13, ["SEQUENCE:x"]), range, 11);
-    for name in ["RRULE", "RDATE", "EXDATE", "EXRULE"] {
-        let file = good().after(13, [format!("{name}:x")]);
-        PLAIN.fails(file, Unsupported(Reason::Property), 11);
-    }
+    PLAIN.fails(
+        good().after(13, ["SEQUENCE:x"]),
+        Invalid(Reason::IcalSequence),
+        14,
+    );
+    PLAIN.fails(
+        good().after(13, ["RRULE:x"]),
+        Unsupported(Reason::Property),
+        11,
+    );
     PLAIN.fails(key(":2024"), Invalid(Reason::DateTimeSyntax), 13);
     let floating = key(":20240604T120000");
     PLAIN.fails(floating, Unsupported(Reason::MixedTimeBases), 11);

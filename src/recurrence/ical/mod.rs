@@ -285,7 +285,7 @@ impl<'a> Event<'a> {
     /// * [`Error::Unsupported`] with
     ///   [`Reason::MixedTimeBases`] for times in two zones
     /// * [`Error::Unsupported`] with [`Reason::Parameter`] for an override with
-    ///   `RANGE=THISANDFUTURE`, which is not implemented
+    ///   `RANGE=THISANDPRIOR`, which RFC 5545 deprecates
     /// * [`Error::Invalid`] with [`Reason::Tzid`] for a zone from `zones` whose
     ///   name has a quote or a control character other than HTAB
     /// * [`Error::InputLimit`] for more than 65,536 overrides, or if the

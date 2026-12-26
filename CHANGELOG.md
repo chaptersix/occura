@@ -171,8 +171,8 @@ which a query returns `BudgetExceeded`.
   `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and
   `resume_overlapping`, can be a member of a `RecurrenceSet`, and lists the keys
   that name no instance with `unmatched`. `Occurrence::key` gives the key of an
-  item. A RECURRENCE-ID with `RANGE=THISANDFUTURE` is
-  `Unsupported(Parameter)` (#152).
+  item (#152). A RECURRENCE-ID with `RANGE=THISANDFUTURE` moves, changes or
+  cancels the later instances too (#198).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.
@@ -202,8 +202,7 @@ which a query returns `BudgetExceeded`.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
   first fault that shows in those lines. `ical::Event::compile` gives the
-  `Series` of an event, or its first fault with the line. An override with
-  `RANGE=THISANDFUTURE` is `Unsupported` for now (#199).
+  `Series` of an event, or its first fault with the line.
   `ical::Event::compile_with` takes the zones that the VTIMEZONE components of the
   file define, for the names that the resolver does not know or for all, as the
   `ical::Mode` of its `ical::FileZones` says. The default uses none (#208).

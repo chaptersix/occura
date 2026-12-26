@@ -1,13 +1,9 @@
 # Reading calendar files
 
-**Specified, implemented in part.** The feature `ical` of the development version
+**Specified and implemented.** The feature `ical` of the development version
 reads the octets of a file with `Stream::read` and builds the series of a row with
 `Event::compile`, or with `Event::compile_with` in [the zones that the file
-defines](#zones-from-a-vtimezone). One part is missing. An override with `RANGE=THISANDFUTURE` is
-`Unsupported(Parameter)`, since [a series does not take one](rfc5545.md#overrides) yet.
-Until then the reader reports that error where the label of the key is taken, after an RRULE,
-RDATE, EXDATE or EXRULE, the value and basis of the key, and a second RECURRENCE-ID. `Series`
-reports it where a bad RANGE value is. No released version reads a calendar file.
+defines](#zones-from-a-vtimezone). No released version reads a calendar file.
 
 This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
@@ -1571,7 +1567,6 @@ product.
 
 ## Not covered
 
-* `RANGE=THISANDFUTURE`, until a series takes a range.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
 * The time that a definition takes. The limit on the days bounds the days that can be searched and
