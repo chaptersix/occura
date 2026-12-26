@@ -648,7 +648,7 @@ calls.
 
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
-`batches`. The Python package also runs `calendars`. Their runners fail on a list that they do not know.
+`batches`. The Python package and the second WebAssembly module also run `calendars`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
