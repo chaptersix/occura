@@ -23,7 +23,6 @@ mod kit;
 mod series_cases;
 #[allow(dead_code)]
 mod series_reference;
-mod series_waits;
 
 use series_cases::{Ask, Case, Expect, Fault, Gap, Item, Overlap, Overrides, ALL};
 use series_reference::{self as model, Asked, Length, Series, Side, Window, Zone};
@@ -388,7 +387,6 @@ fn a_wrong_expected_value_is_found() {
 mod generated {
     use super::{instant, model, shown, zone};
     use crate::kit;
-    use crate::series_waits::waits;
     use model::{Bounded, Fault, Length, Side, Window, DAY, FIRST, LAST};
     use occura::recurrence::{self as engine, Occurrences as _};
     use proptest::prelude::*;
@@ -1115,11 +1113,6 @@ mod generated {
     }
 
     impl Text {
-        fn texts(&self) -> impl Iterator<Item = &String> {
-            let master = self.master.iter().map(|master| &master.0);
-            master.chain(&self.overrides)
-        }
-
         fn model(&self) -> Result<model::Series, Fault> {
             let master = self.master.as_ref().map(|(text, attached, cancelled)| {
                 let attached = attached.map(|(days, seconds)| Length::new(days, seconds));
@@ -1719,8 +1712,7 @@ mod generated {
         tally.add(format!("{:?} series", drawn.basis));
     }
 
-    /// A series on both sides, or none if both refuse it with the same fault or it
-    /// [waits for step 2 of #241](waits), which the test counts.
+    /// A series on both sides, or none if both refuse it with the same fault.
     fn built(
         text: &Text,
         given: &Text,
@@ -1730,10 +1722,6 @@ mod generated {
             (Ok(ours), Ok(theirs)) => Ok(Some((ours, theirs))),
             (Err(want), Err(got)) if want == got => {
                 tally.add(format!("refused: {want:?}"));
-                Ok(None)
-            }
-            (_, Err(got)) if waits(given.texts(), &format!("{got:?}")) => {
-                tally.add("waits for step 2 of #241");
                 Ok(None)
             }
             (want, got) => {
@@ -1907,75 +1895,74 @@ mod generated {
             }
         });
         tally.check(&[
-            ("Date series", 411),
-            ("Floating series", 281),
-            ("Utc series", 239),
-            ("Zoned series", 1576),
-            ("a cursor in the last second of a window", 2969),
-            ("a small budget that suffices", 16119),
-            ("between", 1351),
+            ("Date series", 422),
+            ("Floating series", 293),
+            ("Utc series", 247),
+            ("Zoned series", 1_641),
+            ("a cursor in the last second of a window", 3_063),
+            ("a small budget that suffices", 16_714),
+            ("between", 1_407),
             ("between that fails in 2 ways", 9),
-            ("between with InputLimit", 18),
-            ("between with MissingTime", 33),
-            ("between with RangeOrPageSize", 45),
+            ("between with InputLimit", 19),
+            ("between with MissingTime", 34),
+            ("between with RangeOrPageSize", 47),
             ("between with RepeatedTime", 18),
-            ("cancelled masters", 193),
-            ("matches", 1824),
+            ("cancelled masters", 199),
+            ("matches", 1_888),
             ("matches that fails in 2 ways", 4),
             ("matches with MissingTime", 37),
             ("matches with RepeatedTime", 11),
-            ("next", 2925),
-            ("next at an overridden key", 700),
+            ("next", 3_052),
+            ("next at an overridden key", 731),
             ("next that fails in 2 ways", 4),
-            ("next with MissingTime", 80),
+            ("next with MissingTime", 81),
             ("next with RepeatedTime", 21),
-            ("next_at_or_after", 1903),
+            ("next_at_or_after", 1_981),
             ("next_at_or_after that fails in 2 ways", 6),
-            ("next_at_or_after with MissingTime", 55),
+            ("next_at_or_after with MissingTime", 56),
             ("next_at_or_after with RepeatedTime", 18),
-            ("overlapping", 2035),
+            ("overlapping", 2_126),
             ("overlapping that fails in 2 ways", 15),
-            ("overlapping with InputLimit", 16),
-            ("overlapping with MissingTime", 68),
-            ("overlapping with OutOfRange", 25),
-            ("overlapping with RangeOrPageSize", 66),
+            ("overlapping with InputLimit", 17),
+            ("overlapping with MissingTime", 69),
+            ("overlapping with OutOfRange", 28),
+            ("overlapping with RangeOrPageSize", 69),
             ("overlapping with RepeatedTime", 29),
-            ("queries of several pages", 598),
+            ("queries of several pages", 617),
             ("refused: Invalid", 172),
-            ("refused: MissingTime", 110),
+            ("refused: MissingTime", 113),
             ("refused: OutOfRange", 63),
-            ("refused: RepeatedTime", 48),
-            ("resume", 2819),
-            ("resume with Cursor", 1100),
-            ("resume with InputLimit", 8),
+            ("refused: RepeatedTime", 49),
+            ("resume", 2_908),
+            ("resume with Cursor", 1_142),
+            ("resume with InputLimit", 9),
             ("resume with MissingTime", 31),
             ("resume with RangeOrPageSize", 19),
             ("resume with RepeatedTime", 13),
-            ("resume_overlapping", 4967),
+            ("resume_overlapping", 5_154),
             ("resume_overlapping that fails in 2 ways", 8),
-            ("resume_overlapping with Cursor", 773),
-            ("resume_overlapping with InputLimit", 34),
+            ("resume_overlapping with Cursor", 807),
+            ("resume_overlapping with InputLimit", 35),
             ("resume_overlapping with MissingTime", 62),
-            ("resume_overlapping with OutOfRange", 15),
-            ("resume_overlapping with RangeOrPageSize", 94),
+            ("resume_overlapping with OutOfRange", 16),
+            ("resume_overlapping with RangeOrPageSize", 95),
             ("resume_overlapping with RepeatedTime", 44),
-            ("series from one change to another", 428),
-            ("series with EXDATE", 1016),
-            ("series with a cancelled range", 355),
-            ("series with a key that is no instance", 1272),
-            ("series with a range", 1385),
-            ("series with a single override after a range", 762),
-            ("series with several ranges", 992),
-            ("series with two overrides of a key", 414),
-            ("series without a master", 145),
-            ("series without overrides", 348),
+            ("series from one change to another", 443),
+            ("series with EXDATE", 1_050),
+            ("series with a cancelled range", 366),
+            ("series with a key that is no instance", 1_339),
+            ("series with a range", 1_451),
+            ("series with a single override after a range", 801),
+            ("series with several ranges", 1_040),
+            ("series with two overrides of a key", 429),
+            ("series without a master", 150),
+            ("series without overrides", 352),
             ("the same with a rejected label", 84),
-            ("the same with an item behind it", 62),
-            ("too small a budget", 4212),
-            ("unmatched", 2507),
+            ("the same with an item behind it", 67),
+            ("too small a budget", 4_405),
+            ("unmatched", 2_603),
             ("unmatched with MissingTime", 32),
             ("unmatched with RepeatedTime", 8),
-            ("waits for step 2 of #241", 100),
         ]);
     }
 
@@ -2038,24 +2025,23 @@ mod generated {
         };
         kit::on_every_core(config(FAILING), file!(), strategy, run);
         tally.check(&[
-            ("a small budget that suffices", 14740),
-            ("between", 3685),
-            ("between that fails in 2 ways", 364),
-            ("between with MissingTime", 1401),
-            ("between with RepeatedTime", 380),
-            ("built", 335),
-            ("next", 3685),
-            ("next that fails in 2 ways", 409),
-            ("next with MissingTime", 1433),
-            ("next with RepeatedTime", 312),
-            ("overlapping", 7370),
-            ("overlapping that fails in 2 ways", 1326),
-            ("overlapping with MissingTime", 3295),
-            ("overlapping with RepeatedTime", 1135),
+            ("a small budget that suffices", 15_312),
+            ("between", 3_828),
+            ("between that fails in 2 ways", 376),
+            ("between with MissingTime", 1_447),
+            ("between with RepeatedTime", 400),
+            ("built", 348),
+            ("next", 3_828),
+            ("next that fails in 2 ways", 430),
+            ("next with MissingTime", 1_488),
+            ("next with RepeatedTime", 328),
+            ("overlapping", 7_656),
+            ("overlapping that fails in 2 ways", 1_372),
+            ("overlapping with MissingTime", 3_413),
+            ("overlapping with RepeatedTime", 1_184),
             ("refused: Invalid", 19),
             ("refused: MissingTime", 3),
             ("refused: RepeatedTime", 2),
-            ("waits for step 2 of #241", 13),
         ]);
     }
 
@@ -2071,54 +2057,53 @@ mod generated {
             }
         });
         tally.check(&[
-            ("a cursor in the last second of a window", 907),
-            ("a small budget that suffices", 3912),
-            ("between", 400),
+            ("a cursor in the last second of a window", 930),
+            ("a small budget that suffices", 3_975),
+            ("between", 407),
             ("between that fails in 2 ways", 2),
             ("between with InputLimit", 1),
-            ("between with MissingTime", 13),
+            ("between with MissingTime", 14),
             ("between with RangeOrPageSize", 11),
             ("between with RepeatedTime", 9),
-            ("matches", 567),
+            ("matches", 584),
             ("matches with MissingTime", 15),
             ("matches with RepeatedTime", 5),
-            ("next", 1109),
+            ("next", 1_130),
             ("next that fails in 2 ways", 11),
             ("next with MissingTime", 46),
-            ("next with RepeatedTime", 15),
-            ("overlapping", 637),
+            ("next with RepeatedTime", 16),
+            ("overlapping", 652),
             ("overlapping that fails in 2 ways", 1),
             ("overlapping with InputLimit", 7),
             ("overlapping with MissingTime", 16),
             ("overlapping with OutOfRange", 2),
-            ("overlapping with RangeOrPageSize", 33),
+            ("overlapping with RangeOrPageSize", 34),
             ("overlapping with RepeatedTime", 6),
-            ("queries of several pages", 184),
+            ("queries of several pages", 187),
             ("refused: Invalid", 113),
-            ("refused: MissingTime", 64),
+            ("refused: MissingTime", 67),
             ("refused: OutOfRange", 43),
             ("refused: RepeatedTime", 36),
-            ("resume", 865),
-            ("resume with Cursor", 375),
+            ("resume", 886),
+            ("resume with Cursor", 378),
             ("resume with InputLimit", 2),
-            ("resume with MissingTime", 4),
-            ("resume with RangeOrPageSize", 4),
-            ("resume with RepeatedTime", 3),
-            ("resume_overlapping", 1530),
+            ("resume with MissingTime", 3),
+            ("resume with RangeOrPageSize", 5),
+            ("resume with RepeatedTime", 2),
+            ("resume_overlapping", 1_561),
             ("resume_overlapping that fails in 2 ways", 3),
-            ("resume_overlapping with Cursor", 435),
+            ("resume_overlapping with Cursor", 443),
             ("resume_overlapping with InputLimit", 7),
             ("resume_overlapping with MissingTime", 11),
-            ("resume_overlapping with OutOfRange", 8),
+            ("resume_overlapping with OutOfRange", 9),
             ("resume_overlapping with RangeOrPageSize", 15),
             ("resume_overlapping with RepeatedTime", 7),
-            ("sets", 923),
-            ("sets of several members", 561),
-            ("sets that exclude a member", 379),
-            ("sets with a plan", 191),
-            ("sets with a set in them", 326),
-            ("too small a budget", 1196),
-            ("waits for step 2 of #241", 75),
+            ("sets", 942),
+            ("sets of several members", 582),
+            ("sets that exclude a member", 392),
+            ("sets with a plan", 194),
+            ("sets with a set in them", 335),
+            ("too small a budget", 1_245),
         ]);
     }
 
@@ -2292,22 +2277,21 @@ mod generated {
             }
         });
         tally.check(&[
-            ("a small budget that suffices", 2122),
-            ("built", 1061),
-            ("overlapping", 1061),
-            ("refused: ExpectedUtc", 466),
-            ("refused: Invalid", 4446),
+            ("a small budget that suffices", 2_412),
+            ("built", 1_206),
+            ("overlapping", 1_206),
+            ("refused: ExpectedUtc", 471),
+            ("refused: Invalid", 4_451),
             ("refused: LeapSecond", 327),
             ("refused: MissingTime", 25),
-            ("refused: MissingZone", 131),
-            ("refused: MixedTimeBases", 1219),
+            ("refused: MissingZone", 154),
+            ("refused: MixedTimeBases", 1_223),
             ("refused: OutOfRange", 59),
-            ("refused: Parameter", 611),
-            ("refused: Property", 1169),
+            ("refused: Parameter", 612),
+            ("refused: Property", 1_173),
             ("refused: RepeatedTime", 19),
-            ("refused: ValueType", 279),
-            ("unmatched", 1061),
-            ("waits for step 2 of #241", 188),
+            ("refused: ValueType", 280),
+            ("unmatched", 1_206),
         ]);
     }
 

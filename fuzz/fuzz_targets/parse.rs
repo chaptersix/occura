@@ -36,7 +36,6 @@ fuzz_target!(|bytes: &[u8]| {
         assert_eq!(t.to_string().parse::<Instant>(), Ok(t));
     }
     if let Ok(length) = s.parse::<Length>() {
-        // Attaching a length means the same as a DURATION line.
         let start = "20240101T000000Z";
         let text = format!("DTSTART:{start}\nDURATION:{s}");
         let written = Schedule::parse(&text).and_then(|s| s.compile());
@@ -44,7 +43,14 @@ fuzz_target!(|bytes: &[u8]| {
         let attached = plain.compile().unwrap().lasting(length);
         let start = start.parse().unwrap();
         let end = |plan: Result<Plan, Error>| plan.and_then(|plan| plan.end_of(start, 2));
-        assert_eq!(end(written), end(attached));
+        if length == Length::exact(0) {
+            // A line can write zero, and a caller cannot attach it.
+            assert_eq!(end(written), Ok(Some(start)));
+            assert_eq!(end(attached), Err(Error::Invalid(Reason::ZeroLength)));
+        } else {
+            // Attaching a length means the same as a DURATION line.
+            assert_eq!(end(written), end(attached));
+        }
     }
     if let Ok(rule) = RRule::parse(s) {
         assert_eq!(rule.source(), s);

@@ -19,7 +19,6 @@ pub mod vtimezone_reference;
 pub use ical_sides::{cases, instant, on_every_core, Given, Item, Place};
 
 use cases::Kind;
-use ical_sides::ical_waits::waits_in;
 use ical_sides::{agrees, bundled, found, listed, place_of, said};
 use occura::recurrence::ical::{self as reader, Event, FileZones, Stream};
 use occura::recurrence::{self as engine, IanaZones, Instant, LocalDateTime, LocalMapping, Zones};
@@ -210,37 +209,18 @@ pub fn compiled(
 
 // ---------------------------------------------------------------- comparing rows
 
-/// What differs in the answers of both sides to one file.
-#[derive(Default)]
-pub struct Differences {
-    pub texts: Vec<String>,
-    /// The lines of the rows that differ and [wait for step 2 of #241](waits_in). They are in no
-    /// text. Step 2 removes this.
-    pub waiting: Vec<usize>,
-}
-
-impl From<String> for Differences {
-    fn from(text: String) -> Differences {
-        Differences {
-            texts: vec![text],
-            waiting: vec![],
-        }
-    }
-}
-
 /// Each difference of the answers of both sides to one file. The zone of a series is compared by
 /// its version, the hash of its table.
-pub fn differences(octets: &[u8], model: &Answer<Zone>, evaluator: &Answer<String>) -> Differences {
+pub fn differences(model: &Answer<Zone>, evaluator: &Answer<String>) -> Vec<String> {
     let (model, evaluator) = match (model, evaluator) {
         (Ok(model), Ok(evaluator)) => (model, evaluator),
-        (Err(model), Err(evaluator)) if agrees(model, evaluator) => return Differences::default(),
+        (Err(model), Err(evaluator)) if agrees(model, evaluator) => return vec![],
         (model, evaluator) => {
             let sides = (model.as_ref().err(), evaluator.as_ref().err());
-            return format!("stream: model and evaluator {sides:?}").into();
+            return vec![format!("stream: model and evaluator {sides:?}")];
         }
     };
     let mut out = Vec::new();
-    let mut waiting = Vec::new();
     if model.len() != evaluator.len() {
         let numbers = (model.len(), evaluator.len());
         out.push(format!("number of rows: {numbers:?}"));
@@ -266,12 +246,6 @@ pub fn differences(octets: &[u8], model: &Answer<Zone>, evaluator: &Answer<Strin
             (Err(model), Err(evaluator)) => agrees(model, evaluator),
             (model, evaluator) => model == evaluator,
         };
-        if let (false, Err(fault)) = (gives, &evaluator.gives) {
-            if waits_in(octets, fault) {
-                waiting.push(model.line);
-                continue;
-            }
-        }
         if !gives {
             differ("row", &(&model.gives, &evaluator.gives));
         }
@@ -280,10 +254,7 @@ pub fn differences(octets: &[u8], model: &Answer<Zone>, evaluator: &Answer<Strin
             differ("zone", &(ours, &evaluator.zone));
         }
     }
-    Differences {
-        texts: out,
-        waiting,
-    }
+    out
 }
 
 /// Whether an offset holds at an instant: whether the reading that it gives there has the

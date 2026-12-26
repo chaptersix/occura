@@ -505,7 +505,7 @@ def classify (text : String) : Nat :=
   | .error (.token _ (.duplicate _)) => 11
   | .error _ => 3
 def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.BindError) :=
-  match BoundRule.bind basis 62135596800 (ascii text) with
+  match BoundRule.bind basis (ascii text) with
   | .ok _ => some none
   | .error (.anchor e) => some (some e)
   | .error (.invalid _) => none
@@ -633,7 +633,6 @@ def anchor (basis : RuleShape.Basis) (text : String) : Option (Option RuleShape.
                 "accepted"
             }
             Err(Error::Invalid(Reason::UntilType)) => "mismatch",
-            Err(Error::Invalid(Reason::UntilBeforeStart)) => "before",
             Err(Error::Unsupported(Reason::SubdailyDate)) => "subdaily",
             Err(Error::Invalid(Reason::PositionWithoutDate)) => "noDateSelector",
             other => panic!("{s} {other:?}"),

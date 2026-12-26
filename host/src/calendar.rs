@@ -248,7 +248,7 @@ impl Calendar {
     }
 
     /// The decoded UID. `None` past the last row and for a row without a UID that
-    /// can be read, which has a fault.
+    /// can be read. A series can have none.
     pub fn uid(&self, row: usize) -> Option<&str> {
         self.rows.get(row)?.uid.as_deref()
     }

@@ -11,7 +11,7 @@ theorem count_range (b : RuleShape.Basis) (seed : Int) (text : RawRule.Bytes)
   split at bound
   · rename_i k found
     cases bound
-    obtain ⟨bs,decoded⟩ := StartRule.supplied _ _ _ _ parsed _ _ found
+    obtain ⟨bs,decoded⟩ := StartRule.supplied _ _ _ parsed _ _ found
     have ok := (RuleDecoder.positive_exact _ _ _ (.inl rfl) _).mp decoded
     unfold Positive.accepts Positive.upper at ok
     omega

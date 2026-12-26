@@ -3,7 +3,7 @@
 //! One pass over the lines with a stack of the open components. A fault of the
 //! stream ends it. A fault of a row is kept with its component, and the row
 //! gets the first one in the order of the profile when its object ends.
-use super::lines::{key, Head, Lexer, Name, Parameters, Reads, Scanner, BEGIN, END};
+use super::lines::{decoded, key, Head, Lexer, Name, Parameters, Reads, Scanner, BEGIN, END};
 use super::uids::{Probe, Uids};
 use super::vtimezone::Definition;
 use super::{Component, Error, Fault, Kind, Reason, Row, Stream};
@@ -18,6 +18,7 @@ pub(super) const FRAGMENT: usize = 65_536;
 pub(super) const CONTENT: Error = Error::Invalid(Reason::ContentLine);
 const STRUCTURE: Error = Error::Invalid(Reason::IcalStructure);
 pub(super) const REPEATED: Error = Error::Invalid(Reason::IcalRepeated);
+const NAMELESS: Error = Error::Invalid(Reason::IcalUid);
 
 const VCALENDAR: u128 = key("VCALENDAR");
 const VEVENT: u128 = key("VEVENT");
@@ -116,13 +117,18 @@ struct Draft<'a> {
     kind: Kind,
     component: Component<'a>,
     properties: usize,
-    status: bool,
-    /// Lines named UID.
-    named: usize,
+    /// The value of its first STATUS line.
+    status: Option<String>,
+    /// Whether a line is named UID.
+    named: bool,
+    /// That of its first line without a fault, also if it is empty.
     uid: Option<Probe>,
-    /// The first fault that counts only in a master. Whether the component is
-    /// one shows at its end.
+    /// It is empty, or a line has a fault or another UID.
+    unknown: bool,
+    /// The first fault that counts only in a master, and that which counts only in
+    /// an override. Which of the two the component is shows at its end.
     master: Option<Fault>,
+    overriding: Option<Fault>,
 }
 
 /// A content line cut after its name.
@@ -290,10 +296,12 @@ impl<'a> Reader<'a> {
                 kind,
                 component,
                 properties: 0,
-                status: false,
-                named: 0,
+                status: None,
+                named: false,
                 uid: None,
+                unknown: false,
                 master: None,
+                overriding: None,
             });
         } else {
             if short.key == VTIMEZONE && self.skipped == 0 {
@@ -344,19 +352,26 @@ impl<'a> Reader<'a> {
             mut component,
             named,
             uid,
+            unknown,
             master,
+            overriding,
             ..
         } = draft;
         let line = component.line;
         component.octets = before(component.octets, rest);
-        // A line has one fault, so the two are never in the same line.
-        let master = master.filter(|_| !component.overriding);
-        let faults = component.fault.take().into_iter().chain(master);
+        // One that is in every component and one of these are never in the same line.
+        let own = if component.overriding {
+            overriding
+        } else {
+            master
+        };
+        let faults = component.fault.take().into_iter().chain(own);
         component.fault = faults.min_by_key(|fault| fault.line);
-        if named == 0 && component.fault.is_none() {
-            component.fault = Some(Fault::new(Error::Invalid(Reason::IcalUid), line));
+        // A series without a UID stands alone, but an override belongs to one.
+        if component.overriding && !named && component.fault.is_none() {
+            component.fault = Some(Fault::new(NAMELESS, line));
         }
-        let known = uid.filter(|_| named == 1);
+        let known = uid.filter(|_| !unknown);
         let rows = &mut self.stream.rows;
         let object = self.stream.methods.len();
         let mut uids = self
@@ -495,19 +510,22 @@ impl Draft<'_> {
         self.properties = self.properties.saturating_add(1);
         // A faulty line names its property too.
         match cut.name.key {
-            UID => self.named = self.named.saturating_add(1),
+            UID => self.named = true,
             RECURRENCE_ID => self.component.overriding = true,
             DTSTART | RRULE | RDATE | EXDATE | EXRULE => self.component.dated = true,
             _ => {}
         }
-        if self.properties > PROPERTIES {
-            return self.fail(Error::InputLimit, line);
-        }
-        if cut.text.is_none() {
-            return self.fail(CONTENT, line);
+        let over = self.properties > PROPERTIES;
+        if over || cut.text.is_none() {
+            self.unknown |= cut.name.key == UID;
+            return self.fail(if over { Error::InputLimit } else { CONTENT }, line);
         }
         let result = match cut.name.key {
-            UID => self.uid(cut, uids, rows),
+            UID => {
+                let result = self.uid(cut, uids, rows);
+                self.unknown |= result.is_err();
+                result
+            }
             STATUS => self.status(cut),
             // The fragment has `EXRULE:` and a line end in its place.
             EXRULE => {
@@ -535,12 +553,25 @@ impl Draft<'_> {
         if cut.head.control {
             return Err(CONTENT);
         }
-        if self.named > 1 {
-            return Err(REPEATED);
-        }
         let value = cut.value(&WORDS)?;
+        let line = cut.head.number;
         if value.is_empty() {
-            return Err(Error::Invalid(Reason::IcalUid));
+            self.unknown = true;
+            self.overriding
+                .get_or_insert_with(|| Fault::new(NAMELESS, line));
+        }
+        if let Some(first) = &self.uid {
+            // Each is read once more to compare them.
+            cut.scan.reread(value.len().saturating_mul(2));
+            if !decoded(value).eq(first.uid.chars()) {
+                if !value.is_empty() {
+                    return Err(REPEATED);
+                }
+                self.unknown = true;
+                self.master
+                    .get_or_insert_with(|| Fault::new(REPEATED, line));
+            }
+            return Ok(());
         }
         let probe = uids
             .get(self.kind as usize)
@@ -554,10 +585,15 @@ impl Draft<'_> {
         if cut.head.control {
             return Err(CONTENT);
         }
-        if core::mem::replace(&mut self.status, true) {
-            return Err(REPEATED);
+        let value = cut.value(&WORDS)?;
+        cut.scan.reread(value.len());
+        match &self.status {
+            None => self.status = Some(value.into()),
+            // Values of two lengths are not compared.
+            Some(first) if !first.eq_ignore_ascii_case(value) => return Err(REPEATED),
+            Some(_) => {}
         }
-        cut.value(&WORDS).map(|_| ())
+        Ok(())
     }
     /// The faults of one line of a master, and its part of the fragment:
     /// `name[;VALUE=v][;TZID="z"]:value` and a line end.

@@ -101,6 +101,16 @@ impl Schedule {
         })
     }
 
+    /// The TZID of a DTEND that is not that of DTSTART. Compile such a schedule
+    /// with [`compile_zones`](Self::compile_zones), which takes both zones. `None`
+    /// also for a DTEND in UTC, which needs no zone.
+    pub fn end_zone(&self) -> Option<&str> {
+        match self.end.as_deref()?.basis.as_ref()? {
+            Basis::Zoned(name) => Some(name),
+            _ => None,
+        }
+    }
+
     pub(super) fn ends_of_periods(&self) -> Option<&Periods> {
         self.periods.as_deref()
     }

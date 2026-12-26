@@ -34,115 +34,6 @@ use std::sync::Mutex;
 const WORK: usize = 10_000_000;
 const SEED: u64 = 0x124_2026_1224;
 
-// ---------------------------------------------------------------- waits for step 2 of #241
-
-/// The cases that wait for step 2 of #241: the profile, the cases and the model accept
-/// a form that the evaluator still refuses. The fault is the one that the evaluator gives
-/// until then. The list is strict: a case in it that agrees fails its test, and so does one
-/// that differs and is not in it. Step 2 removes it with [`waits`] and [`waiting`].
-const WAITS_FOR_STEP_2_OF_241: &[(&str, Fault)] = &[
-    ("dtend-at-the-start-instant", Fault::Invalid),
-    ("floating-dtend-at-the-start-instant", Fault::Invalid),
-    ("end-in-berlin", Fault::MixedTimeBases),
-    (
-        "end-in-berlin-before-the-start-in-the-text",
-        Fault::MixedTimeBases,
-    ),
-    ("night-flight", Fault::MixedTimeBases),
-    ("utc-start-berlin-end", Fault::MixedTimeBases),
-    ("zoned-start-utc-end", Fault::MixedTimeBases),
-    ("end-in-berlin-at-the-start", Fault::MixedTimeBases),
-    ("end-in-berlin-before-the-start", Fault::MixedTimeBases),
-    (
-        "end-in-honolulu-with-an-earlier-clock",
-        Fault::MixedTimeBases,
-    ),
-    ("end-in-a-gap-of-berlin", Fault::MixedTimeBases),
-    ("end-in-a-gap-of-berlin-backward", Fault::MixedTimeBases),
-    ("end-in-a-gap-of-berlin-skip", Fault::MixedTimeBases),
-    ("end-in-a-gap-of-berlin-error", Fault::MixedTimeBases),
-    ("end-in-an-overlap-of-berlin", Fault::MixedTimeBases),
-    ("end-in-an-overlap-of-berlin-later", Fault::MixedTimeBases),
-    ("end-in-an-overlap-of-berlin-error", Fault::MixedTimeBases),
-    (
-        "two-zones-across-a-change-of-the-start",
-        Fault::MixedTimeBases,
-    ),
-    (
-        "two-zones-across-a-change-of-the-end",
-        Fault::MixedTimeBases,
-    ),
-    ("two-zones-with-dates", Fault::MixedTimeBases),
-    ("utc-rule-with-a-zoned-end", Fault::MixedTimeBases),
-    ("two-zones-in-a-window", Fault::MixedTimeBases),
-    ("end-at-the-start", Fault::Invalid),
-    ("zero-seconds", Fault::Invalid),
-    ("zero-days-and-hours", Fault::Invalid),
-    ("zero-days-at-a-gap", Fault::Invalid),
-    ("zero-length-in-a-window-that-starts-there", Fault::Invalid),
-    ("zero-length-in-a-window-that-ends-there", Fault::Invalid),
-    ("date-end-at-the-start", Fault::Invalid),
-    ("date-end-at-the-start-each-week", Fault::Invalid),
-    ("date-with-zero-days", Fault::Invalid),
-    ("date-with-zero-seconds", Fault::Invalid),
-    ("a-day-and-a-t", Fault::Invalid),
-    ("a-day-and-a-t-on-a-date", Fault::Invalid),
-    ("a-day-and-a-t-in-a-period", Fault::Invalid),
-    ("until-before-the-start", Fault::Invalid),
-    ("until-a-second-before-the-start", Fault::Invalid),
-    ("until-before-the-start-with-dates", Fault::Invalid),
-    ("until-before-a-start-that-is-an-rdate-too", Fault::Invalid),
-    ("floating-until-before-the-start", Fault::Invalid),
-    ("date-until-before-the-start", Fault::Invalid),
-    ("until-between-the-two-passes-of-the-start", Fault::Invalid),
-    ("date-until-with-a-local-time", Fault::Invalid),
-    ("date-until-with-midnight", Fault::Invalid),
-    (
-        "date-until-with-a-local-time-before-the-start",
-        Fault::Invalid,
-    ),
-    ("rule-with-a-final-semicolon", Fault::Invalid),
-    // The table of readings.
-    ("T without a time", Fault::Invalid),
-    ("T after zero days", Fault::Invalid),
-    ("DATE and a T without a time", Fault::Invalid),
-    ("zero", Fault::Invalid),
-    ("DATE and no seconds", Fault::Invalid),
-    ("zero days", Fault::Invalid),
-    ("DATE and no days", Fault::Invalid),
-    ("DTEND equal", Fault::Invalid),
-    ("DATE DTEND equal", Fault::Invalid),
-    ("zoned start, UTC end", Fault::MixedTimeBases),
-    ("two zones", Fault::MixedTimeBases),
-];
-
-/// Whether a case waits. Fails if it is in the list and its answer is not the listed one.
-fn waiting(name: &str, got: impl FnOnce() -> Result<(), Fault>, agrees: bool) -> bool {
-    let entry = WAITS_FOR_STEP_2_OF_241.iter().find(|entry| entry.0 == name);
-    let Some(&(_, old)) = entry else { return false };
-    assert!(!agrees, "{name} no longer waits for step 2 of #241");
-    assert_eq!(got(), Err(old), "{name} waits for step 2 of #241");
-    true
-}
-
-/// Whether a generated fragment waits for step 2 of #241: the two differ, the evaluator
-/// gives a refusal of before, and a line has one of the forms. The counts of the fragments
-/// that wait are asserted, so they fail as soon as the evaluator accepts the forms.
-fn waits(text: &str, ours: &Result<(), Fault>, theirs: &Result<(), Fault>) -> bool {
-    let value = |line: &str| line.split_once(':').map(|(_, value)| value.to_string());
-    let line = |name: &str| text.lines().find(|line| line.starts_with(name));
-    let zero = |value: &str| !value.contains(|c: char| ('1'..='9').contains(&c));
-    let form = |line: &str| {
-        let value = value(line).unwrap_or_default();
-        // An end in another basis or not later, and a zero or a `T` at the end.
-        line.starts_with("DTEND")
-            || line.starts_with("DURATION") && (zero(&value) || value.ends_with('T'))
-    };
-    let until = line("RRULE").is_some_and(|rule| rule.contains("UNTIL="));
-    let refused = matches!(theirs, Err(Fault::Invalid | Fault::MixedTimeBases));
-    ours != theirs && refused && (until || text.lines().any(form))
-}
-
 // ---------------------------------------------------------------- translation
 
 fn policy(of: model::Policy) -> Policy {
@@ -207,6 +98,9 @@ fn length((days, seconds): (i64, i64)) -> Length {
 
 fn compile(text: &str, zone: &str, of: model::Policy) -> Result<Plan, Error> {
     let schedule = Schedule::parse(text)?;
+    if let Some(end) = schedule.end_zone() {
+        return schedule.compile_zones(&[engine_zone(zone), engine_zone(end)], policy(of));
+    }
     match schedule.compile() {
         // Zoned, floating and DATE.
         Err(Error::MissingZone) => schedule.compile_in(engine_zone(zone), policy(of)),
@@ -322,8 +216,6 @@ enum Scope {
     Whole,
     /// Given starts before 1970, where an interval has none.
     BeforeIntervals,
-    /// Nothing yet: [`WAITS_FOR_STEP_2_OF_241`].
-    Waits,
 }
 
 /// Every occurrence of a plan, by its queries for starts, with its end.
@@ -531,18 +423,7 @@ fn hand_derived_cases_in_the_evaluator() {
     let mut wrong = Vec::new();
     for (table, cases) in tables {
         for case in cases {
-            let compared = compare(case);
-            let refused = || match case.members {
-                [only] => compile_input(only.input, only.zone, only.policy)
-                    .map(|_| ())
-                    .map_err(fault),
-                _ => Ok(()),
-            };
-            if waiting(case.name, refused, compared.is_ok()) {
-                *counts.entry((table, Scope::Waits)).or_default() += 1;
-                continue;
-            }
-            match compared {
+            match compare(case) {
                 Ok(scope) => *counts.entry((table, scope)).or_default() += 1,
                 Err(difference) => wrong.push(difference),
             }
@@ -551,11 +432,9 @@ fn hand_derived_cases_in_the_evaluator() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let counts: Vec<_> = counts.into_iter().map(|((t, s), n)| (t, s, n)).collect();
     let want = [
-        ("accepted", Scope::Whole, 10),
-        ("accepted", Scope::Waits, 44),
-        ("ends", Scope::Whole, 84),
+        ("accepted", Scope::Whole, 54),
+        ("ends", Scope::Whole, 86),
         ("ends", Scope::BeforeIntervals, 1),
-        ("ends", Scope::Waits, 2),
         ("outside", Scope::Whole, 10),
         ("periods", Scope::Whole, 75),
         ("profile", Scope::Whole, 58),
@@ -567,18 +446,13 @@ fn hand_derived_cases_in_the_evaluator() {
 /// Each fragment as text, and each DURATION alone through `Length`.
 #[test]
 fn reading_table_in_the_evaluator() {
-    let (mut values, mut waited) = (0, 0);
+    let mut values = 0;
     for &(name, text, want) in duration_cases::READING {
         let zone = text.split_once("TZID=").map_or("UTC", |t| {
             let (zone, _) = t.1.split_once(':').unwrap();
             zone
         });
         let plan = compile(text, zone, duration_cases::READING_POLICY);
-        let refused = plan.as_ref().map(|_| ()).map_err(|e| fault(e.clone()));
-        if waiting(name, || refused, refused.is_ok() == want.is_ok()) {
-            waited += 1;
-            continue;
-        }
         let (days, seconds) = match (&plan, want) {
             (Ok(_), Ok(length)) => length,
             (got, want) => {
@@ -631,10 +505,7 @@ fn reading_table_in_the_evaluator() {
         let refused = Err(Error::Invalid(Reason::ExistingLength));
         assert_eq!(again, if given { refused } else { Ok(()) }, "{name}");
     }
-    assert_eq!(
-        (duration_cases::READING.len(), values, waited),
-        (70, 13, 11)
-    );
+    assert_eq!((duration_cases::READING.len(), values), (70, 20));
 }
 
 /// The first fault of each line with dates, with its reason where the profile
@@ -875,9 +746,6 @@ fn the_same_label_in_queries_for_starts() {
 
 // ---------------------------------------------------------------- generated events
 
-/// The name of the count of fragments that wait.
-const WAITING: &str = "waits for step 2 of #241";
-
 /// Counts by what was compared. A property fails before it counts a difference.
 #[derive(Default)]
 struct Tally(Mutex<BTreeMap<&'static str, usize>>);
@@ -942,9 +810,6 @@ fn generated_ends_equal_the_model() {
                 (Ok(ours), Ok(theirs)) => (ours, theirs),
                 (ours, theirs) => {
                     let (ours, theirs) = (ours.map(|_| ()), theirs.map(|_| ()).map_err(fault));
-                    if waits(&g.text, &ours, &theirs) {
-                        return tally.add(WAITING, 1);
-                    }
                     assert_eq!(theirs, ours, "compiling");
                     return tally.add("events refused by both", 1);
                 }
@@ -986,13 +851,12 @@ fn generated_ends_equal_the_model() {
         },
     );
     tally.check(&[
-        ("events refused by both", 167),
-        ("events that agree", 3_735),
-        ("instants", 98_363),
-        ("instants with a fault", 2_719),
-        ("instants with an end", 23_366),
-        ("lengths refused by both", 809),
-        (WAITING, 98),
+        ("events refused by both", 171),
+        ("events that agree", 3_829),
+        ("instants", 100_378),
+        ("instants with a fault", 2_748),
+        ("instants with an end", 23_787),
+        ("lengths refused by both", 838),
     ]);
 }
 
@@ -1155,9 +1019,6 @@ fn both(g: &Generated, more: Option<(i64, i64)>) -> Option<(ModelPlan, Plan)> {
             ours.as_ref().map(|_| ()).map_err(|f| *f),
             theirs.as_ref().map(|_| ()).map_err(|e| fault(e.clone())),
         );
-        if waits(&g.text, &refused.0, &refused.1) {
-            return None;
-        }
         assert_eq!(refused.0, refused.1, "model, then evaluator");
         Some((ours.ok()?, theirs.ok()?))
     };
@@ -1183,7 +1044,7 @@ fn strict_new_york(text: &str) -> (Source, Plan) {
     (ours.into(), compile(&text, NEW_YORK, MISSING).unwrap())
 }
 
-/// One second before the start and at it. The first waits for step 2 of #241.
+/// One second before the start and at it.
 #[test]
 fn an_until_before_the_start() {
     let of = "DTSTART:20240310T070000Z\nRRULE:FREQ=DAILY;UNTIL=20240310T";
@@ -1192,8 +1053,7 @@ fn an_until_before_the_start() {
         let ours = modelled(&text, "UTC", MISSING).map(|_| ());
         (ours, compile(&text, "UTC", MISSING).map(|_| ()))
     };
-    let early = Error::Invalid(Reason::UntilBeforeStart);
-    assert_eq!(read("065959"), (Ok(()), Err(early)), "{WAITING}");
+    assert_eq!(read("065959"), (Ok(()), Ok(())));
     assert_eq!(read("070000"), (Ok(()), Ok(())));
 }
 
@@ -1425,14 +1285,14 @@ fn generated_pages_equal_the_model() {
         },
     );
     tally.check(&[
-        ("empty pages that agree", 14_847),
-        ("ends out of range that agree", 2_571),
-        ("events", 5_351),
-        ("events not compiled", 649),
-        ("page queries", 163_367),
-        ("pages with items that agree", 138_543),
-        ("refused cursors that agree", 5_342),
-        ("rejected labels that agree", 2_064),
+        ("empty pages that agree", 18_726),
+        ("ends out of range that agree", 2_692),
+        ("events", 5_758),
+        ("events not compiled", 242),
+        ("page queries", 171_605),
+        ("pages with items that agree", 142_300),
+        ("refused cursors that agree", 5_755),
+        ("rejected labels that agree", 2_132),
     ]);
 }
 
@@ -1513,18 +1373,18 @@ fn generated_sets_equal_the_model() {
         },
     );
     tally.check(&[
-        ("empty pages that agree", 1_282),
-        ("ends out of range that agree", 312),
-        ("instants", 21_092),
-        ("instants, rejected labels that agree", 663),
-        ("instants, starts that agree", 5_833),
-        ("page queries", 20_373),
-        ("pages with items that agree", 17_634),
-        ("refused cursors that agree", 540),
-        ("rejected labels that agree", 605),
-        ("sets", 1_234),
-        ("sets in a set", 298),
-        ("sets with a member not compiled", 468),
+        ("empty pages that agree", 1_616),
+        ("ends out of range that agree", 342),
+        ("instants", 24_151),
+        ("instants, rejected labels that agree", 755),
+        ("instants, starts that agree", 6_643),
+        ("page queries", 23_373),
+        ("pages with items that agree", 20_109),
+        ("refused cursors that agree", 637),
+        ("rejected labels that agree", 669),
+        ("sets", 1_429),
+        ("sets in a set", 353),
+        ("sets with a member not compiled", 218),
     ]);
 }
 
@@ -1774,9 +1634,6 @@ fn generated_faults_equal_the_model() {
                 return tally.add("not modelled", 1);
             }
             let theirs = compile(&text, NEW_YORK, of).map(|_| ()).map_err(fault);
-            if waits(&text, &ours, &theirs) {
-                return tally.add(WAITING, 1);
-            }
             assert_eq!(theirs, ours, "evaluator, then model: {text:?}");
             let kind = match ours {
                 Ok(()) => "read by both",
@@ -1792,13 +1649,12 @@ fn generated_faults_equal_the_model() {
         },
     );
     tally.check(&[
-        ("Invalid", 2_046),
-        ("MissingTime", 55),
-        ("MixedTimeBases", 99),
+        ("Invalid", 2_078),
+        ("MissingTime", 56),
+        ("MixedTimeBases", 101),
         ("OutOfRange", 83),
-        ("Parameter", 130),
-        ("Unsynchronized", 152),
-        ("read by both", 1_209),
-        (WAITING, 226),
+        ("Parameter", 133),
+        ("Unsynchronized", 170),
+        ("read by both", 1_379),
     ]);
 }

@@ -70,7 +70,9 @@ starts.
 **Zone.** An exact, case-sensitive IANA name, or none for UTC. The status is
 `missing-zone` for an unknown name, for local or DATE input without a zone,
 for a TZID that differs from the zone, and for RRULE input in UTC with a
-zone. A TZID does not supply the zone by itself.
+zone. A TZID does not supply the zone by itself. A DTEND with another TZID
+than DTSTART is `missing-zone` too, as this call takes one zone. [A calendar
+file](#calendars) can have it.
 A `CRON_TZ=` or `TZ=` prefix of `cron-temporal` does not either: without a
 zone it is `missing-zone`, and with a different zone `invalid`.
 
@@ -110,6 +112,10 @@ occurrence ends where it starts.
 | Over 315,537,897,599 seconds, with 86,400 for each day | `out-of-range` |
 
 The last three belong to step 6 above and the others to step 3.
+
+This table is about the argument. In the text of a fragment, a DURATION of zero and
+[a DTEND equal to DTSTART](rfc5545.md#an-end-equal-to-the-start) are valid: an occurrence
+then ends when it starts, or after one day for a DATE.
 
 ## Effort
 
@@ -273,7 +279,8 @@ result or what is taken from `call`.
 [its profile](icalendar.md). Its value is a `Calendar`: a [batch](#batches) with one
 row for each calendar object, component type and UID, in the order in which the
 first component of each begins. A row is an event with its changed and cancelled
-instances. A component without a UID has a row of its own.
+instances. A component without a UID has a row of its own, and is
+[a series](icalendar.md#uid) if it is no changed instance.
 
 | Call | Value |
 |---|---|
@@ -415,7 +422,8 @@ that range. The status differs: `unsupported` for `cron-quartz` and `invalid`
 for `cron-eventbridge`. The other fields of these formats use `CronValueRange`,
 and so does the year of `cron-temporal`, whose range is 2000–2100.
 
-`EndQuery`, `UnknownZones` and the reasons that start with `Ical` exist only with the feature
+`EndQuery`, `UnknownZones` and the reasons that start with `Ical`, but for
+`IcalRepeated`, exist only with the feature
 `ical` of the crate, which is on by default and adds `open_calendar`. Of the
 [WebAssembly modules](wasm.md), only `occura_calendar.wasm` is built with it. Numbers 256 to 259 are for a
 VTIMEZONE, so no call gives them with the zones `bundled`.
@@ -488,7 +496,7 @@ VTIMEZONE, so no call gives them with the zones `bundled`.
 | 154 | `PositionAlone` | BYSETPOS requires another BY part |
 | 155 | `PositionWithoutDate` | BYSETPOS without date selector |
 | 156 | `UntilType` | UNTIL type does not match DTSTART |
-| 157 | `UntilBeforeStart` | UNTIL before DTSTART |
+| 157 | `UntilBeforeStart` | UNTIL before DTSTART. No longer given: [such a rule](rfc5545.md#the-faults-of-a-rule) has no occurrence |
 | 158 | `SubdailyDate` | subdaily DATE |
 | 159 | `ElapsedSelector` | BY part finer than FREQ in elapsed time |
 | 160 | `ElapsedInstant` | DTSTART or UNTIL without a single instant in elapsed time |
@@ -574,7 +582,7 @@ VTIMEZONE, so no call gives them with the zones `bundled`.
 | 240 | `DuplicateEnd` | duplicate DTEND |
 | 241 | `DuplicateDuration` | duplicate DURATION |
 | 242 | `EndWithDuration` | DTEND with DURATION |
-| 243 | `EndNotLater` | DTEND not later than DTSTART |
+| 243 | `EndNotLater` | DTEND before DTSTART, or a period that does not end after its start |
 | 244 | `DurationSyntax` | duration syntax |
 | 245 | `NegativeDuration` | negative duration |
 | 246 | `ZeroLength` | length of zero |

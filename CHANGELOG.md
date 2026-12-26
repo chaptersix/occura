@@ -111,6 +111,27 @@ which a query returns `BudgetExceeded`.
   through a day of labels after an answer that is days away. No answer or error
   changes, apart from `BudgetExceeded` under a budget that is now enough.
 
+- `Schedule::parse`, `Series` and the reader of calendar files accept forms that other
+  programs write (#241). The new answers are in [the profile](docs/rfc5545.md) and
+  [that of the reader](docs/icalendar.md):
+
+  | Form | Before | Now |
+  |---|---|---|
+  | DTSTART and DTEND in two zones, or one of them in UTC | `Unsupported(MixedTimeBases)` | The exact time between them |
+  | An override in another zone than the series, or in UTC | `Unsupported(MixedTimeBases)` | Moves the instance |
+  | DTEND equal to DTSTART | `Invalid(EndNotLater)` | Length zero, or one day for a DATE |
+  | `DURATION:PT0S` | `Invalid(ZeroLength)` | The same. `lasting` still refuses it |
+  | `DURATION:P1DT` | `Invalid(DurationSyntax)` | `P1D` |
+  | UNTIL before DTSTART | `Invalid(UntilBeforeStart)`, which nothing gives any more | The rule has no occurrence |
+  | UNTIL as a local time for a DATE | `Invalid(UntilType)` | Its date |
+  | One `;` at the end of an RRULE | `Invalid(RulePart)` | Ignored |
+  | An event without a UID | `Invalid(IcalUid)` | An event of its own |
+  | Two equal UID or STATUS lines | `Invalid(IcalRepeated)` | One of them |
+  | An empty DTSTAMP, or several SEQUENCE values, where they decide nothing | A fault | Ignored |
+
+  A DTEND with another TZID needs `Schedule::compile_zones`. `compile` and
+  `compile_in` give `MissingZone` for it, and so does `open` of the host API.
+
 ### API changes to the unreleased recurrence module
 
 - `Plan`, `CronPlan`, `SpecPlan`, `Zone`, `Context` and `Preview` have no
@@ -166,6 +187,8 @@ which a query returns `BudgetExceeded`.
   `spans`. A member that does not implement it has occurrences of length zero.
   The host API has them as `Handle::overlapping` and
   `Handle::resume_overlapping`, and as `spans` of a batch (#151).
+- `Schedule::compile_zones` and `Schedule::end_zone`, for a DTEND in another zone than
+  DTSTART, and `SeriesBuilder::with_zone` for overrides in other zones (#241).
 - `Series`, a plan of which some instances are replaced or cancelled. Each
   override is the text of a component with a RECURRENCE-ID. A series has
   `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and

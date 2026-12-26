@@ -12,7 +12,7 @@ extern crate alloc;
 use libfuzzer_sys::fuzz_target;
 #[allow(unused_imports)]
 use occura::recurrence::*;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 #[allow(dead_code)]
@@ -87,9 +87,11 @@ fn check(input: &[u8]) {
     };
     assert!(stream.events().len() <= 65_536);
     let names = names(input);
-    let asked = Cell::new(0);
+    // For one row, and whether it asked for a name twice.
+    let asked = RefCell::new((BTreeSet::new(), false));
     let resolver = |name: &str| {
-        asked.set(asked.get() + 1);
+        let mut asked = asked.borrow_mut();
+        asked.1 |= !asked.0.insert(name.to_string());
         match name.len() % 3 {
             0 => Err(Error::MissingZone),
             1 => zone(name),
@@ -109,7 +111,7 @@ fn check(input: &[u8]) {
         assert!(event.line() > previous && event.line() <= lines);
         previous = event.line();
         assert!(event.uid() != Some(""));
-        assert!(event.uid().is_some() || event.fault().is_some());
+        assert!(event.uid().is_some() || event.components().len() == 1);
         for component in event.components() {
             let Some(content) = component.lines() else {
                 assert!(event.fault().is_some());
@@ -139,12 +141,12 @@ fn check(input: &[u8]) {
         }
         let projection = zone("Projected/Zone").unwrap();
         for projection in [None, Some(&projection)] {
-            asked.set(0);
+            asked.borrow_mut().0.clear();
             match event.compile_with(&mut zones, projection, PRE_TRANSITION) {
                 Ok(series) => query(&series),
                 Err(fault) => assert!((1..=lines).contains(&fault.line())),
             }
-            assert!(asked.get() <= 1, "the resolver was asked twice for a row");
+            assert!(!asked.borrow().1, "a row asked for a name twice");
         }
         for name in &names {
             match event.defined_zone(name) {

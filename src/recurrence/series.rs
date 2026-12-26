@@ -20,6 +20,8 @@ use core::ops::Range;
 #[cfg(feature = "iana")]
 use super::transition::Reply;
 
+/// Several SEQUENCE lines that differ: more than any number.
+const UNKNOWN: u32 = u32::MAX;
 /// The most overrides of one series.
 const MOST: usize = 65_536;
 /// The most bytes of one override, as of a fragment.
@@ -121,6 +123,8 @@ pub struct SeriesBuilder {
     master: Option<Plan>,
     cancelled: bool,
     zone: Option<Zone>,
+    /// Those that a DTSTART or DTEND can name besides, by their names.
+    zones: BTreeMap<String, Zone>,
     policy: Policy,
     /// Not more than [`MOST`] of those that were given.
     overrides: Vec<String>,
@@ -138,13 +142,19 @@ impl SeriesBuilder {
     ///   required, and has the time basis of the plan. If the plan has a TZID,
     ///   it can also be in UTC.
     /// * DTSTART is the new start. Without it the start is the key.
+    /// * DTSTART and DTEND are of the kind of the plan: a DATE, a floating time, or
+    ///   one in UTC or with any TZID. One that is not that of the series needs
+    ///   [`with_zone`](Self::with_zone). The days of a DURATION are those of the zone
+    ///   that DTSTART names, and otherwise those of the series.
     /// * DTEND or DURATION give the length. Without them an override with a
     ///   DTSTART has length zero, or one day for a DATE, and one without a
     ///   DTSTART the length that the instance has in the plan.
     /// * `STATUS:CANCELLED` removes the instance. DTSTART, DTEND and DURATION
     ///   are then not read. Another STATUS has no effect.
     /// * SEQUENCE and DTSTAMP choose between overrides with one key: the higher
-    ///   SEQUENCE counts, then the later DTSTAMP, then the last one given.
+    ///   SEQUENCE counts, then the later DTSTAMP, then the last one given. Two
+    ///   different SEQUENCE lines or an empty DTSTAMP are a fault only if they have
+    ///   to decide.
     ///
     /// RRULE, RDATE, EXDATE and EXRULE are refused. Any other property, such as
     /// SUMMARY, is ignored.
@@ -153,7 +163,7 @@ impl SeriesBuilder {
     /// and every later one, up to the key of the next range. They are cancelled, or
     /// move by the difference of the local times of the new start and the key, and
     /// get the length of the override. Instances with an override of their own keep
-    /// that.
+    /// that. Its DTSTART is in UTC or in the zone of the series.
     pub fn with_override(mut self, properties: &str) -> Self {
         self.given = self.given.saturating_add(1);
         self.long |= properties.len() > MOST_BYTES;
@@ -161,6 +171,27 @@ impl SeriesBuilder {
         if self.given <= MOST && !self.long {
             self.overrides.push(properties.into());
         }
+        self
+    }
+    /// A zone that a DTSTART or a DTEND of an override can name, besides that of the
+    /// series. The last one of a name is used, and one that no override names is not.
+    ///
+    /// ```
+    /// use occura::recurrence::{Instant, Schedule, Series, Zone, PRE_TRANSITION};
+    ///
+    /// // Their offsets in June.
+    /// let new_york = Zone::new("New York", "example", -4 * 3600, &[])?;
+    /// let berlin = Zone::new("Berlin", "example", 2 * 3600, &[])?;
+    /// let text = "DTSTART;TZID=New York:20240603T120000\nRRULE:FREQ=DAILY;COUNT=5";
+    /// let plan = Schedule::parse(text)?.compile_in(new_york, PRE_TRANSITION)?;
+    /// let moved = "RECURRENCE-ID;TZID=New York:20240604T120000\n\
+    ///     DTSTART;TZID=Berlin:20240604T210000";
+    /// let series = Series::builder(plan).with_zone(berlin).with_override(moved).build()?;
+    /// assert!(series.matches(Instant::utc(2024, 6, 4, 19, 0, 0)?, 100)?);
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    pub fn with_zone(mut self, zone: Zone) -> Self {
+        self.zones.insert(zone.name().into(), zone);
         self
     }
     /// The plan has `STATUS:CANCELLED`. The series then has no items, those of
@@ -180,7 +211,10 @@ impl SeriesBuilder {
     ///
     /// * [`Error::Unsupported`] with
     ///   [`Reason::MixedTimeBases`](super::Reason::MixedTimeBases) for a time
-    ///   basis or a TZID other than that of the plan
+    ///   basis other than that of the plan, and for another TZID in a
+    ///   RECURRENCE-ID or in the DTSTART of a range
+    /// * [`Error::MissingZone`] for another TZID in a DTSTART or DTEND that no
+    ///   [`with_zone`](Self::with_zone) has given
     /// * [`Error::Unsupported`] with
     ///   [`Reason::Parameter`](super::Reason::Parameter) for a RECURRENCE-ID with
     ///   `RANGE=THISANDPRIOR`
@@ -192,7 +226,7 @@ impl SeriesBuilder {
             return Err(Error::InputLimit);
         }
         let texts: Vec<_> = self.overrides.iter().map(|text| unfold(text)).collect();
-        let mut reader = Reader::new(self.master.as_ref(), self.zone.as_ref(), self.policy);
+        let mut reader = Reader::new(&self);
         let mut given = Vec::with_capacity(texts.len());
         for text in &texts {
             let lines = Lines::read(text)?;
@@ -201,6 +235,7 @@ impl SeriesBuilder {
         // The last one of each key counts.
         let mut order: Vec<_> = (0..given.len()).collect();
         order.sort_unstable_by_key(|&i| (given[i].0.key, given[i].0.revision, i));
+        decide(order.iter().map(|&i| &given[i].0))?;
         let mut overrides = Overrides::default();
         let mut places = alloc::vec![None; given.len()];
         for (n, &i) in order.iter().enumerate() {
@@ -353,18 +388,21 @@ struct Known {
     key: i64,
     /// The date that a DATE key writes.
     date: i64,
-    /// SEQUENCE and DTSTAMP, which a missing one precedes.
+    /// SEQUENCE and DTSTAMP, which a missing one precedes. One that is not known is
+    /// after all others.
     revision: (u32, Option<i64>),
     cancelled: bool,
     range: bool,
 }
 
 /// When an override takes place.
-struct Time {
+struct Time<'a> {
     start: i64,
     /// The date that a DATE start writes.
     date: i64,
     length: Lasting,
+    /// That of the DTSTART, if it is not that of the series.
+    zone: Option<&'a Zone>,
 }
 enum Lasting {
     Span(Span),
@@ -374,6 +412,7 @@ enum Lasting {
 
 /// Checks the overrides in the order of "Building a series" in docs/rfc5545.md.
 struct Reader<'a> {
+    zones: &'a BTreeMap<String, Zone>,
     master: Option<&'a Plan>,
     /// The basis of the series, unless every value is in UTC. Without a master
     /// it is that of the first value which is not.
@@ -385,14 +424,15 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(master: Option<&'a Plan>, zone: Option<&'a Zone>, policy: Policy) -> Self {
-        let basis = master.map(|plan| plan.0.schedule.basis.clone());
+    fn new(of: &'a SeriesBuilder) -> Self {
+        let master = of.master.as_ref();
         Self {
+            zones: &of.zones,
             master,
-            found: basis,
+            found: master.map(|plan| plan.0.schedule.basis.clone()),
             utc: false,
-            zone,
-            policy,
+            zone: of.zone.as_ref(),
+            policy: of.policy,
         }
     }
     /// What the ends of the overrides depend on. Periods are those of the master.
@@ -440,12 +480,26 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
-    /// The one instant of a date.
-    fn instant(&self, (basis, t): &Written) -> Result<i64, Error> {
-        match basis {
-            Basis::Utc => Ok(*t),
-            _ => self.ends().written(*t),
+    /// Check the basis of a DTSTART or DTEND, and find its zone if it is not that of
+    /// the series. `range` for the DTSTART of a range, which cannot have one.
+    fn place(&mut self, basis: &Basis, range: bool) -> Result<Option<&'a Zone>, Error> {
+        match (&self.found, basis) {
+            (Some(Basis::Utc | Basis::Zoned(_)), Basis::Zoned(name))
+                if self.found.as_ref() != Some(basis) && !range =>
+            {
+                self.zones.get(name).map(Some).ok_or(Error::MissingZone)
+            }
+            _ => self.agree(basis).map(|()| None),
         }
+    }
+    /// The one instant of a date, in the zone of the series if it has no other.
+    fn instant(&self, (basis, t): &Written, zone: Option<&Zone>) -> Result<i64, Error> {
+        if *basis == Basis::Utc {
+            return Ok(*t);
+        }
+        let ends = self.ends();
+        let zone = zone.or(ends.zone);
+        Ends { zone, ..ends }.written(*t)
     }
     /// Step 3: the key and what else identifies the override.
     fn identify(&mut self, lines: &Lines<'_>) -> Result<Known, Error> {
@@ -464,15 +518,27 @@ impl<'a> Reader<'a> {
             let missing = Error::Invalid(Reason::Property);
             return Err(if ruled { property } else { missing });
         };
-        let key = self.instant(&written)?;
+        let key = self.instant(&written, None)?;
         // The parameters of a STATUS are not looked at.
-        let status = lines.one(Name::Status, Reason::Property, |_, value| Ok(value))?;
-        let sequence = lines.one(Name::Sequence, Reason::Property, |parameters, value| {
+        let mut status = None;
+        for (_, value) in lines.of(Name::Status) {
+            if !value.eq_ignore_ascii_case(status.get_or_insert(value)) {
+                return Err(Error::Invalid(Reason::Property));
+            }
+        }
+        let mut sequence = None;
+        for (parameters, value) in lines.of(Name::Sequence) {
             bare(parameters)?;
-            number(value)
-        })?;
+            let number = number(value)?;
+            if *sequence.get_or_insert(number) != number {
+                sequence = Some(UNKNOWN);
+            }
+        }
         let stamp = lines.one(Name::Stamp, Reason::Property, |parameters, value| {
             let parameters = plain(parameters)?;
+            if value.is_empty() {
+                return Ok(i64::MAX);
+            }
             // Before its form is looked at.
             if !value.ends_with(['Z', 'z']) {
                 return Err(Error::Unsupported(Reason::ExpectedUtc));
@@ -488,24 +554,16 @@ impl<'a> Reader<'a> {
         })
     }
     /// Step 5: the start and the length of an override that counts.
-    fn time(&mut self, known: &Known, lines: &Lines<'_>) -> Result<Time, Error> {
+    fn time(&mut self, known: &Known, lines: &Lines<'_>) -> Result<Time<'a>, Error> {
         let start = lines.one(Name::Start, Reason::DuplicateStart, |parameters, value| {
             let start = dated(parameters, value)?;
-            self.agree(&start.0)?;
-            Ok(start)
+            let zone = self.place(&start.0, known.range)?;
+            Ok((start, zone))
         })?;
         let end = lines.one(Name::End, Reason::DuplicateEnd, |parameters, value| {
             let end = dated(parameters, value)?;
-            // Both in UTC or neither, whatever the zone.
-            let utc = end.0 == Basis::Utc;
-            if start
-                .as_ref()
-                .is_some_and(|start| (start.0 == Basis::Utc) != utc)
-            {
-                return Err(Error::Unsupported(Reason::MixedTimeBases));
-            }
-            self.agree(&end.0)?;
-            Ok(end)
+            let zone = self.place(&end.0, false)?;
+            Ok((end, zone))
         })?;
         let twice = Reason::DuplicateDuration;
         let duration = lines.one(Name::Duration, twice, |parameters, value| {
@@ -516,27 +574,29 @@ impl<'a> Reader<'a> {
             return Err(Error::Invalid(Reason::EndWithDuration));
         }
         let is_date = self.ends().date;
-        if is_date && duration.is_some_and(|(_, timed)| timed) {
-            return Err(Error::Invalid(Reason::DateLength));
+        // The length over the limit comes after the labels.
+        let span = duration.map(|(length, timed)| length.written(timed, is_date));
+        if let Some(Err(error @ Error::Invalid(_))) = span {
+            return Err(error);
         }
-        let (at, date) = match &start {
-            Some(start) => (self.instant(start)?, start.1),
-            None => (known.key, known.date),
+        let (at, date, zone) = match &start {
+            Some((start, zone)) => (self.instant(start, *zone)?, start.1, *zone),
+            None => (known.key, known.date, None),
         };
-        let length = match (&end, duration) {
-            (Some(end), _) => {
+        let length = match (&end, span) {
+            (Some((end, zone)), _) => {
                 // A DATE counts days between the dates written.
                 let (from, to) = if is_date {
                     (date, end.1)
                 } else {
-                    (at, self.instant(end)?)
+                    (at, self.instant(end, *zone)?)
                 };
-                if to <= from {
+                if to < from {
                     return Err(Error::Invalid(Reason::EndNotLater));
                 }
                 Lasting::Span(Span::between(from, to, is_date))
             }
-            (None, Some((length, _))) => Lasting::Span(length.span()?),
+            (None, Some(span)) => Lasting::Span(span?),
             (None, None) if start.is_none() => Lasting::Master,
             (None, None) => Lasting::Span(self.ends().span_or_default(None)),
         };
@@ -544,10 +604,11 @@ impl<'a> Reader<'a> {
             start: at,
             date,
             length,
+            zone,
         })
     }
     /// What a range does to the instances of a segment.
-    fn segment(&self, segment: Segment, known: &Known, time: &Time) -> Result<Segment, Error> {
+    fn segment(&self, segment: Segment, known: &Known, time: &Time<'_>) -> Result<Segment, Error> {
         let ends = self.ends();
         let shift = if time.start == known.key {
             0
@@ -570,7 +631,7 @@ impl<'a> Reader<'a> {
         })
     }
     /// The end, which can be after the last supported instant.
-    fn end(&self, time: &Time) -> Result<i64, Error> {
+    fn end(&self, time: &Time<'_>) -> Result<i64, Error> {
         let (ends, span) = match (&time.length, self.master) {
             (&Lasting::Span(span), _) => (self.ends(), span),
             // An instance can be a period, which has an end of its own.
@@ -579,12 +640,35 @@ impl<'a> Reader<'a> {
             }
             (Lasting::Master, None) => (self.ends(), self.ends().span_or_default(None)),
         };
+        let zone = time.zone.or(ends.zone);
+        let ends = Ends { zone, ..ends };
         if ends.date {
             ends.end_of_date(time.start, time.date, span)
         } else {
             ends.end(time.start, span)
         }
     }
+}
+
+/// Step 4: whether a SEQUENCE or a DTSTAMP that is not known has to decide between
+/// overrides, which are in the order of their keys and revisions.
+fn decide<'a>(order: impl Iterator<Item = &'a Known> + Clone) -> Result<(), Error> {
+    let pairs = || order.clone().zip(order.clone().skip(1));
+    let same = |(a, b): &(&Known, &Known)| a.key == b.key;
+    // Of its key it is the last one.
+    if pairs().any(|pair| same(&pair) && pair.1.revision.0 == UNKNOWN) {
+        return Err(Error::Invalid(Reason::IcalRepeated));
+    }
+    let stamped = |known: &Known| known.revision.1 == Some(i64::MAX);
+    let highest = |pair: &(&Known, &Known)| same(pair) && pair.0.revision.0 == pair.1.revision.0;
+    let mut pairs = pairs().peekable();
+    while let Some(pair) = pairs.next() {
+        let last = pairs.peek().is_none_or(|next| !same(next));
+        if last && highest(&pair) && stamped(pair.1) {
+            return Err(Error::Unsupported(Reason::ExpectedUtc));
+        }
+    }
+    Ok(())
 }
 
 /// SEQUENCE and DURATION take no parameter.
@@ -1021,6 +1105,7 @@ impl Series {
             master: Some(master),
             cancelled: false,
             zone: None,
+            zones: BTreeMap::new(),
             policy: super::PRE_TRANSITION,
             overrides: Vec::new(),
             given: 0,
@@ -1030,21 +1115,28 @@ impl Series {
     /// Overrides alone, such as one meeting of many that a person was invited to.
     /// Each is one occurrence.
     ///
-    /// A TZID in an override has to be the name of `zone`, and a floating or DATE
-    /// value is read in it. If every value is in UTC, `zone` and `policy` are not
+    /// The first TZID has to be the name of `zone`: that of the first key with one, or
+    /// else that of the first DTSTART or DTEND. Others are of
+    /// [`with_zone`](SeriesBuilder::with_zone), as with a plan. A floating or DATE
+    /// value is read in `zone`. If every value is in UTC, `zone` and `policy` are not
     /// used. Without a zone, any other value is [`Error::MissingZone`].
     pub fn without_master(zone: Option<Zone>, policy: Policy) -> SeriesBuilder {
         SeriesBuilder {
             master: None,
             cancelled: false,
             zone,
+            zones: BTreeMap::new(),
             policy,
             overrides: Vec::new(),
             given: 0,
             long: false,
         }
     }
-    /// The version of the zone snapshot, as [`Plan::snapshot`].
+    /// The version of the zone snapshot, as [`Plan::snapshot`]. It names only the
+    /// zone of the series, and is `None` for a series in UTC. The starts and ends of
+    /// overrides also depend on the zones given with
+    /// [`with_zone`](SeriesBuilder::with_zone), and the ends of a plan on the zone of
+    /// its DTEND. Store the versions of those too, and recompute when one changes.
     pub fn snapshot(&self) -> Option<&str> {
         match &self.master {
             Some(plan) => plan.snapshot(),

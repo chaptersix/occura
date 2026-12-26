@@ -61,7 +61,7 @@ theorem civil (s : Source) (r : StartRule.Input) (ok : Ready s r) : CivilEnd r.b
     split at found <;> simp at found
     all_goals
       rename_i v hit
-      obtain ⟨bs,decoded⟩ := StartRule.supplied _ _ _ _ h _ _ hit
+      obtain ⟨bs,decoded⟩ := StartRule.supplied _ _ _ h _ _ hit
       have range := until_domain _ _ _ decoded
       cases eq
       omega

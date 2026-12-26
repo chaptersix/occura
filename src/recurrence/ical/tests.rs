@@ -82,10 +82,9 @@ fn counts_by_hand() {
 
 #[test]
 fn a_line_of_sixteen_mebibytes() {
-    let uid = Some(Error::Invalid(Reason::IcalUid));
     let content = Some(Error::Invalid(Reason::ContentLine));
     assert_eq!(fault(&long("UID:a\nX-A:", "x", "")), None);
-    assert_eq!(fault(&long("X-A:", "\u{E9}", "")), uid);
+    assert_eq!(fault(&long("X-A:", "\u{E9}", "")), None);
     assert_eq!(fault(&long("", "X", "")), content);
     assert_eq!(fault(&long("UID:", "x", "")), None);
     assert_eq!(fault(&long("UID:", "\\n", "")), None);
@@ -113,20 +112,18 @@ fn a_folded_line_of_sixteen_mebibytes() {
 
 #[test]
 fn many_short_lines() {
-    let uid = Some(Error::Invalid(Reason::IcalUid));
     let content = Some(Error::Invalid(Reason::ContentLine));
-    assert_eq!(fault(&long("", "\n", "")), uid);
+    assert_eq!(fault(&long("", "\n", "")), None);
     assert_eq!(fault(&long("", "A\n", "")), content);
     assert_eq!(fault(&long("", "A:\n", "")), Some(Error::InputLimit));
-    assert_eq!(fault(&long("BEGIN:A\n", "A:\n", "END:A")), uid);
+    assert_eq!(fault(&long("BEGIN:A\n", "A:\n", "END:A")), None);
 }
 
 #[test]
 fn long_names_of_components() {
     let half = "x".repeat(LIMIT / 2 - 100);
-    let uid = Some(Error::Invalid(Reason::IcalUid));
     let nested = format!("BEGIN:{half}\nEND:{half}");
-    assert_eq!(fault(&event(nested.as_bytes())), uid);
+    assert_eq!(fault(&event(nested.as_bytes())), None);
 }
 
 #[test]
@@ -283,7 +280,8 @@ fn altered_files_are_bounded_and_read_twice_alike() {
         for event in stream.events() {
             read += 1;
             let fault = event.fault();
-            assert!(fault.is_some() || event.uid().is_some());
+            // One without a UID stands alone.
+            assert!(event.uid().is_some() || event.components().len() == 1);
             for component in event.components() {
                 let Some(lines) = component.lines() else {
                     assert!(fault.is_some());

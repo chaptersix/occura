@@ -462,8 +462,10 @@ fn a_fault_of_a_line_comes_before_its_repetition() {
     let property = Error::Invalid(Reason::Property);
     assert_eq!(fault("SEQUENCE;X=1:1\nSEQUENCE:1"), parameter);
     assert_eq!(fault("SEQUENCE:1\nSEQUENCE;X=1:1"), parameter);
-    assert_eq!(fault("SEQUENCE:1\nSEQUENCE:1"), property);
-    assert_eq!(fault("STATUS:CONFIRMED\nSTATUS:CONFIRMED"), property);
+    // Two that differ are a fault only where they decide.
+    assert_eq!(fault("SEQUENCE:1\nSEQUENCE:2\nSEQUENCE;X=1:1"), parameter);
+    assert_eq!(fault("SEQUENCE:1\nSEQUENCE:x"), property);
+    assert_eq!(fault("STATUS:CONFIRMED\nSTATUS:TENTATIVE"), property);
     let good = "20240604T120000Z";
     assert_eq!(
         fault(&format!("DTSTAMP:{good}\nDTSTAMP;X=1:{good}")),
@@ -691,7 +693,6 @@ fn faults_of_the_text() {
         ("SUMMARY", Invalid(Reason::ContentLine)),
         ("EXRULE:FREQ=DAILY", Unsupported(Reason::Property)),
         ("STATUS:CANCELLED\nSTATUS:X", Invalid(Reason::Property)),
-        ("SEQUENCE:1\nSEQUENCE:1", Invalid(Reason::Property)),
         ("SEQUENCE:", Invalid(Reason::Property)),
         ("SEQUENCE:1.5", Invalid(Reason::Property)),
         ("SEQUENCE:2147483648", Invalid(Reason::Property)),
@@ -731,13 +732,12 @@ fn faults_of_the_text() {
             Invalid(Reason::NegativeDuration),
         ),
         ("DURATION:-PT1H", Invalid(Reason::NegativeDuration)),
-        ("DURATION:PT0S", Invalid(Reason::ZeroLength)),
         ("DURATION:1H", Invalid(Reason::DurationSyntax)),
         (
             "DTEND:20240604T190000Z\nDURATION:PT1H",
             Invalid(Reason::EndWithDuration),
         ),
-        ("DTEND:20240604T160000Z", Invalid(Reason::EndNotLater)),
+        ("DTEND:20240604T155959Z", Invalid(Reason::EndNotLater)),
         (
             "DTSTART;VALUE=PERIOD:20240604T160000Z/PT1H",
             Unsupported(Reason::ValueType),
@@ -747,7 +747,7 @@ fn faults_of_the_text() {
             Unsupported(Reason::Parameter),
         ),
         (
-            "DTSTART:20240604T190000Z\nDTEND{NY}:20240604T163000",
+            "DTSTART:20240604T190000Z\nDTEND:20240604T163000",
             Unsupported(Reason::MixedTimeBases),
         ),
     ] {
@@ -773,7 +773,9 @@ fn each_line_is_finished_before_the_next() {
     let syntax = Invalid(Reason::DateTimeSyntax);
     let key = "RECURRENCE-ID:20240604T160000Z";
     let good = "20240604T190000Z";
+    // No zone of that name is given.
     let berlin = ";TZID=Europe/Berlin:20240604T210000";
+    let missing = Error::MissingZone;
     for (name, twice) in [
         ("DTSTART", Reason::DuplicateStart),
         ("DTEND", Reason::DuplicateEnd),
@@ -781,9 +783,10 @@ fn each_line_is_finished_before_the_next() {
         for (first, second, error) in [
             // The first line's value and basis come before the second's parameters.
             (":2024", ";X-A=1:1", syntax.clone()),
-            (berlin, ";X-A=1:1", mixed.clone()),
-            (berlin, ":2024", mixed.clone()),
-            (":20240604T190000Z", berlin, mixed.clone()),
+            (berlin, ";X-A=1:1", missing.clone()),
+            (berlin, ":2024", missing.clone()),
+            (":20240604T190000Z", berlin, missing.clone()),
+            (":20240604T190000", ":2024", mixed.clone()),
             (":20240604T190000Z", ":20240604T190000Z", Invalid(twice)),
         ] {
             refused(&[&format!("{key}\n{name}{first}\n{name}{second}")], error);
@@ -799,16 +802,16 @@ fn each_line_is_finished_before_the_next() {
         ),
         ("DURATION:-PT1H\nDURATION:1H", negative.clone()),
         ("DURATION:PT1H\nDURATION:-PT1H", negative),
-        ("DURATION:PT1H\nDURATION:PT0S", Invalid(Reason::ZeroLength)),
+        (
+            "DURATION:PT1H\nDURATION:-PT0S",
+            Invalid(Reason::NegativeDuration),
+        ),
         (
             "DURATION:PT1H\nDURATION:PT1H\nDURATION:1H",
             Invalid(Reason::DuplicateDuration),
         ),
         ("SEQUENCE:x\nSEQUENCE;X=1:1", Invalid(Reason::Property)),
-        (
-            "SEQUENCE:1\nSEQUENCE:1\nSEQUENCE;X=1:1",
-            Invalid(Reason::Property),
-        ),
+        ("SEQUENCE:1\nSEQUENCE:1\nSEQUENCE;X=1:1", parameter.clone()),
         ("DTSTAMP:2024Z\nDTSTAMP;X=1:1", syntax.clone()),
         (
             "DTSTAMP:20240601T000000\nDTSTAMP:2024",
@@ -919,7 +922,6 @@ fn a_stamp_that_does_not_end_in_z() {
     let utc = Unsupported(Reason::ExpectedUtc);
     for (stamp, error) in [
         (":x", utc.clone()),
-        (":", utc.clone()),
         (":2024", utc.clone()),
         (":20240604T120060", utc.clone()),
         (":20240604T120000", utc.clone()),
@@ -935,6 +937,178 @@ fn a_stamp_that_does_not_end_in_z() {
         (":20240601T000000Z\nDTSTAMP:x", utc),
     ] {
         refused(&[&fourth(&format!("DTSTAMP{stamp}"))], error);
+    }
+}
+
+/// "Two overrides with one key", a value that is not known: an empty DTSTAMP and
+/// SEQUENCE lines that differ are faults only where they decide.
+#[test]
+fn a_revision_that_is_not_known() {
+    use Error::{Invalid, Unsupported};
+    let at_3 = "DTSTART:20240604T190000Z\nDTEND:20240604T200000Z";
+    let at_5 = "DTSTART:20240604T210000Z\nDTEND:20240604T220000Z";
+    let empty = fourth(&format!("{at_3}\nDTSTAMP:"));
+    let two = fourth(&format!("{at_3}\nSEQUENCE:1\nSEQUENCE:2"));
+    let first = ("0604T1600", "0604T1900", "0604T2000");
+    let second = ("0604T1600", "0604T2100", "0604T2200");
+    let one = |lines: &str| fourth(&format!("{at_5}\n{lines}"));
+    let answer = |overrides: &[&str]| {
+        let series = build(Series::builder(plan_by(JUNE, PRE_TRANSITION)), overrides)?;
+        let page = series.overlapping(window("0604T0000", "0605T0000"), limits(9))?;
+        Ok(read(&page).0)
+    };
+    let item = |(key, from, to): (&str, &str, &str)| Ok(vec![(at(key), at(from), at(to))]);
+    assert_eq!(answer(&[&empty]), item(first));
+    assert_eq!(answer(&[&two]), item(first));
+    let repeated = Invalid(Reason::IcalRepeated);
+    let utc = Unsupported(Reason::ExpectedUtc);
+    let stamped = one("DTSTAMP:20240601T000000Z");
+    for (a, b, expected) in [
+        (&empty, &one("SEQUENCE:1"), item(second)),
+        (&empty, &stamped, Err(utc.clone())),
+        (&empty, &empty, Err(utc)),
+        (&two, &one("SEQUENCE:3"), Err(repeated.clone())),
+        // Every SEQUENCE comes before a DTSTAMP.
+        (&two, &empty, Err(repeated)),
+    ] {
+        assert_eq!(answer(&[a, b]), expected, "{a}\n{b}");
+        assert_eq!(answer(&[b, a]), expected, "{b}\n{a}");
+    }
+    // Another key has nothing to do with it.
+    let fifth = "RECURRENCE-ID:20240605T160000Z\nDTSTAMP:20240601T000000Z";
+    assert_eq!(answer(&[&empty, fifth]), item(first));
+}
+
+/// "Time bases": an instance can move to another zone, or into UTC, by itself.
+#[test]
+fn an_override_in_another_zone() {
+    let berlin = || {
+        let changes = [Transition {
+            at: at("0331T0100"),
+            offset: 7200,
+        }];
+        Zone::new("Europe/Berlin", "hand", 3600, &changes).unwrap()
+    };
+    let text = fourth("DTSTART;TZID=Europe/Berlin:20240604T210000\nDURATION:PT30M");
+    let items = |series: Series| {
+        let page = series.overlapping(window("0604T0000", "0605T0000"), limits(9));
+        read(&page.unwrap()).0
+    };
+    // 21:00 in Berlin is 19:00Z.
+    let expected = [(at("0604T1600"), at("0604T1900"), at("0604T1930"))];
+    let builder = || Series::builder(plan_by(JUNE, PRE_TRANSITION));
+    let with = build(builder().with_zone(berlin()), &[&text]).unwrap();
+    assert_eq!(items(with), expected);
+    let without = build(builder(), &[&text]).map(|_| ());
+    assert_eq!(without, Err(Error::MissingZone));
+    // The last one of a name is used.
+    let other = Zone::new("Europe/Berlin", "other", 0, &[]).unwrap();
+    let last = builder().with_zone(other).with_zone(berlin());
+    assert_eq!(items(build(last, &[&text]).unwrap()), expected);
+    // The end alone, on a master in UTC as well.
+    let end = "RECURRENCE-ID:20240604T160000Z\nDTEND;TZID=Europe/Berlin:20240604T190000";
+    let utc = plan_by("DTSTART:20240603T160000Z\nRRULE:FREQ=DAILY", PRE_TRANSITION);
+    for plan in [plan_by(JUNE, PRE_TRANSITION), utc] {
+        let series = build(Series::builder(plan).with_zone(berlin()), &[end]).unwrap();
+        assert_eq!(
+            items(series),
+            [(at("0604T1600"), at("0604T1600"), at("0604T1700"))]
+        );
+    }
+    // A key and the start of a range have the zone of the series.
+    let mixed = Err(Error::Unsupported(Reason::MixedTimeBases));
+    for text in [
+        "RECURRENCE-ID;TZID=Europe/Berlin:20240604T180000",
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20240604T160000Z\n\
+            DTSTART;TZID=Europe/Berlin:20240604T210000",
+    ] {
+        let series = build(builder().with_zone(berlin()), &[text]);
+        assert_eq!(series.map(|_| ()), mixed, "{text}");
+    }
+}
+
+/// "Those that start in the window or before it, by no more than the longest override
+/// lasts, are read".
+#[test]
+fn the_end_of_the_longest_override_in_another_zone() {
+    let tokyo = Zone::new("Asia/Tokyo", "hand", 9 * 3600, &[]).unwrap();
+    // 04:00 on June 5 in Tokyo is June 4 19:00Z. Five hours later it is midnight.
+    let text = fourth("DTSTART;TZID=Asia/Tokyo:20240605T040000\nDURATION:PT5H");
+    let builder = Series::builder(plan_by(JUNE, PRE_TRANSITION)).with_zone(tokyo);
+    let series = build(builder, &[&text]).unwrap();
+    let end = at("0605T0000");
+    let long = (at("0604T1600"), at("0604T1900"), end);
+    for (from, expected) in [
+        (at("0604T2300"), vec![long]),
+        (plus(end, -1), vec![long]),
+        (end, vec![]),
+    ] {
+        let page = series.overlapping(from..at("0605T0100"), limits(9));
+        assert_eq!(read(&page.unwrap()).0, expected, "{from}");
+    }
+}
+
+/// "Each is resolved in the zone that it names, with the policy of the series".
+#[test]
+fn the_policy_in_the_zone_of_an_override() {
+    // 02:30 on October 27 is in Berlin at 00:30Z and at 01:30Z, and once in New York.
+    let change = Transition {
+        at: at("1027T0100"),
+        offset: 3600,
+    };
+    let berlin = Zone::new("Europe/Berlin", "hand", 7200, &[change]).unwrap();
+    let master = "DTSTART;TZID=America/New_York:20241026T200000\nRRULE:FREQ=DAILY;COUNT=1";
+    let key = "RECURRENCE-ID:20241027T000000Z";
+    let midnight = at("1027T0000");
+    let (early, late) = (at("1027T0030"), at("1027T0130"));
+    let start = "DTSTART;TZID=Europe/Berlin:20241027T023000\nDURATION:PT1H";
+    let end = "DTEND;TZID=Europe/Berlin:20241027T023000";
+    let hour = |t| plus(t, HOUR);
+    for (overlap, text, expected) in [
+        (Overlap::Earlier, start, Ok((early, hour(early)))),
+        (Overlap::Later, start, Ok((late, hour(late)))),
+        (Overlap::Error, start, Err(Error::RepeatedTime)),
+        (Overlap::Earlier, end, Ok((midnight, early))),
+        (Overlap::Later, end, Ok((midnight, late))),
+        (Overlap::Error, end, Err(Error::RepeatedTime)),
+    ] {
+        let policy = Policy {
+            overlap,
+            ..PRE_TRANSITION
+        };
+        let builder = Series::builder(plan_by(master, policy)).with_zone(berlin.clone());
+        let found = build(builder, &[&format!("{key}\n{text}")]).map(|series| {
+            let page = series.overlapping(window("1026T0000", "1028T0000"), limits(9));
+            read(&page.unwrap()).0
+        });
+        let expected = expected.map(|(start, end)| vec![(midnight, start, end)]);
+        assert_eq!(found, expected, "{overlap:?} {text}");
+    }
+}
+
+/// The days of a DURATION are those of the zone that DTSTART names, or of the series.
+#[test]
+fn the_days_of_an_override_in_another_zone() {
+    // New York changes on March 10, 2024 at 07:00Z and Tokyo never.
+    let tokyo = Zone::new("Asia/Tokyo", "hand", 9 * 3600, &[]).unwrap();
+    let master = "DTSTART;TZID=America/New_York:20240309T120000\nRRULE:FREQ=DAILY;COUNT=1";
+    let key = "RECURRENCE-ID:20240309T170000Z";
+    for (start, hours) in [
+        ("DTSTART;TZID=Asia/Tokyo:20240310T020000\n", 24),
+        ("DTSTART:20240309T170000Z\n", 23),
+        ("", 23),
+    ] {
+        let builder = Series::builder(plan_by(master, PRE_TRANSITION)).with_zone(tokyo.clone());
+        let series = build(builder, &[&format!("{key}\n{start}DURATION:P1D")]).unwrap();
+        let page = series
+            .overlapping(window("0309T0000", "0312T0000"), limits(9))
+            .unwrap();
+        let noon = at("0309T1700");
+        assert_eq!(
+            read(&page).0,
+            [(noon, noon, plus(noon, hours * HOUR))],
+            "{start}"
+        );
     }
 }
 

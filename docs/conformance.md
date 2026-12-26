@@ -72,11 +72,13 @@ second from silently collapsing into the preceding second. The
 [parser tests](../tests/recurrence.rs) include the RFC example 19970630T235960Z.
 
 The implementation covers the standard RECUR part names. It does not claim
-complete iCalendar compliance. Unsupported items include VCALENDAR and
-VTIMEZONE components, leap seconds, quoted parameters other than TZID, year zero
+complete iCalendar compliance. A fragment holds no VCALENDAR or VTIMEZONE
+components: [the reader of calendar files](icalendar.md) reads those.
+Unsupported items include leap seconds, quoted parameters other than TZID, year zero
 and subdaily DATE rules, and [mixed time bases](rfc5545.md#utc-values-on-a-zoned-start)
-such as a DTEND in another time zone than DTSTART. An RDATE or EXDATE in UTC on a
-start with a TZID is supported.
+such as an RDATE in another time zone than DTSTART. An RDATE or EXDATE in UTC on a
+start with a TZID is supported, and so is [a DTEND in another
+zone](rfc5545.md#an-end-in-another-zone) or in UTC.
 Scheduling actions are outside this fragment, and so are recurrence overrides. Those are
 given to a `Series` beside the plan of a fragment, as [the profile for
 overrides](rfc5545.md#overrides) describes. `RANGE=THISANDPRIOR` is `Unsupported`. DTEND,

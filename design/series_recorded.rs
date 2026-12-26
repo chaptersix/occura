@@ -1434,23 +1434,12 @@ const CHOICES: [(u32, &str); 23] = [
     (22, "rrule-in-an-override"),
 ];
 
-/// The recorded inputs that the evaluator refuses until step 2 of #241. The model has items for
-/// them. The list is strict in both directions, and step 2 removes it.
-const WAITS_FOR_STEP_2_OF_241: [&str; 5] = [
-    "duration-of-zero",
-    "duration-value-before-label",
-    "end-at-the-key",
-    "utc-start-zoned-end",
-    "zoned-start-utc-end",
-];
-
 /// The evaluator gives the items of the model for each recorded input, in its window. It is
 /// given one zone here, and so is the model.
 #[test]
 fn the_evaluator_equals_the_model() {
     use occura::recurrence as engine;
     let (mut compared, mut zones) = (0, BTreeMap::new());
-    let mut waiting = Vec::new();
     for set in SETS {
         for mut line in lines("ical-rs-0.7.3", set) {
             line.others.clear();
@@ -1506,15 +1495,10 @@ fn the_evaluator_equals_the_model() {
                 // The model reads less of a master than the evaluator.
                 (_, Err(fault)) if fault == "NotModelled" => continue,
                 // `series_compared.rs` compares the faults.
-                (Err(_), Ok(_)) if WAITS_FOR_STEP_2_OF_241.contains(&&line.name[..]) => {
-                    waiting.push(line.name);
-                }
                 (theirs, ours) => assert!(theirs.is_err() && ours.is_err(), "{}", line.name),
             }
             compared += 1;
         }
     }
     assert_eq!(compared, 893);
-    waiting.sort_unstable();
-    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241);
 }

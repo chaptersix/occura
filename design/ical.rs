@@ -5477,7 +5477,6 @@ mod compared {
     //! A difference is reported with the smallest file and decided by the profile. Change
     //! neither side, nor the generator, nor a pinned count, only to make this pass.
     //!
-    //! [`WAITING`] has a file for each form of #241 that the reader still refuses, and
     //! [`DECIDED`] has the smallest files of each other class of difference that is known, with
     //! both answers. A class that is corrected on the side at fault fails there and has to
     //! be removed, with its variant of `Known`.
@@ -5540,23 +5539,14 @@ mod compared {
             (name.clone(), rows, differ)
         });
         let rows: usize = found.iter().map(|(_, rows, _)| rows).sum();
-        let mut waiting = 0;
         for (name, _, differ) in found {
-            let all = differ.len();
-            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
-            let others: Vec<_> = differ.into_iter().filter(|d| !waits(d)).collect();
-            assert!(others.is_empty(), "{name}: {others:?}");
-            waiting += usize::from(all > 0);
+            assert!(differ.is_empty(), "{name}: {differ:?}");
         }
         assert_eq!((inputs.len(), rows), (2_180, 133_286));
-        assert_eq!(
-            waiting, 254,
-            "files with a row that waits for step 2 of #241"
-        );
     }
 
     /// The model alone against the answers derived by hand. The reader has the same test in
-    /// `ical_evaluator.rs`, where some cases wait for step 2 of #241.
+    /// `ical_evaluator.rs`.
     #[test]
     fn the_model_gives_the_answers_of_the_written_cases() {
         let all: Vec<_> = cases::ALL.iter().copied().flatten().collect();
@@ -5698,60 +5688,54 @@ mod compared {
     /// The start and the end of each item.
     type Spans = &'static [(&'static str, &'static str)];
 
-    /// One file for each form that waits for step 2 of #241: the lines after the UID, the
-    /// items of the model, and the fault of the reader with its line. A form that the reader
-    /// accepts fails here. The items are derived by hand from the tables of docs/rfc5545.md.
+    /// One file for each form that RFC 5545 does not allow and both sides read: the lines
+    /// after the UID, and the items. They are derived by hand from the tables of
+    /// docs/rfc5545.md.
     #[rustfmt::skip]
-    const WAITING: &[(&str, Spans, &str, usize)] = &[
+    const COMMON: &[(&str, Spans)] = &[
         // 17:00 in New York is 21:00Z in June, and 23:30 in Berlin is 21:30Z.
         ("DTSTART;TZID=America/New_York:20240604T170000|DTEND;TZID=Europe/Berlin:20240604T233000",
-            &[("20240604T210000Z", "20240604T213000Z")], "Unsupported(MixedTimeBases)", 3),
+            &[("20240604T210000Z", "20240604T213000Z")]),
         ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART;TZID=Asia/Tokyo:20240605T020000",
-            &[("20240604T170000Z", "20240604T170000Z")], "Unsupported(MixedTimeBases)", 7),
+            &[("20240604T170000Z", "20240604T170000Z")]),
         ("DTSTART:20240604T160000Z|DTEND:20240604T160000Z",
-            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(EndNotLater)", 3),
+            &[("20240604T160000Z", "20240604T160000Z")]),
         ("DTSTART;VALUE=DATE:20240604|DTEND;VALUE=DATE:20240604",
-            &[("20240604T000000Z", "20240605T000000Z")], "Invalid(EndNotLater)", 3),
+            &[("20240604T000000Z", "20240605T000000Z")]),
         ("DTSTART:20240604T160000Z|DURATION:PT0S",
-            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(ZeroLength)", 3),
+            &[("20240604T160000Z", "20240604T160000Z")]),
         ("DTSTART:20240604T160000Z|DURATION:P1DT",
-            &[("20240604T160000Z", "20240605T160000Z")], "Invalid(DurationSyntax)", 3),
+            &[("20240604T160000Z", "20240605T160000Z")]),
         ("DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;UNTIL=20240603T160000Z",
-            &[], "Invalid(UntilBeforeStart)", 3),
+            &[]),
         ("DTSTART;VALUE=DATE:20240604|RRULE:FREQ=DAILY;UNTIL=20240604T090000",
-            &[("20240604T000000Z", "20240605T000000Z")], "Invalid(UntilType)", 3),
+            &[("20240604T000000Z", "20240605T000000Z")]),
         ("DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=1;",
-            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(RulePart)", 3),
+            &[("20240604T160000Z", "20240604T160000Z")]),
         ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART:20240604T170000Z|DTSTAMP:",
-            &[("20240604T170000Z", "20240604T170000Z")], "Unsupported(ExpectedUtc)", 11),
+            &[("20240604T170000Z", "20240604T170000Z")]),
         ("DTSTART:20240604T160000Z|STATUS:CONFIRMED|STATUS:CONFIRMED",
-            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(IcalRepeated)", 7),
+            &[("20240604T160000Z", "20240604T160000Z")]),
         ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART:20240604T170000Z|SEQUENCE:1|SEQUENCE:2",
-            &[("20240604T170000Z", "20240604T170000Z")], "Invalid(IcalRepeated)", 12),
+            &[("20240604T170000Z", "20240604T170000Z")]),
     ];
 
     #[test]
-    fn the_forms_that_wait_for_step_2_of_241() {
+    fn the_forms_that_other_programs_write() {
         let in_utc = cases::Setting {
             projection: Some("UTC"),
             ..cases::IANA
         };
-        for &(body, items, fault, line) in WAITING {
+        for &(body, items) in COMMON {
             let (differ, [model, reader]) = both_in(body, in_utc);
             let model = model.map(|items| items.iter().map(|i| (i.1, i.2)).collect());
             let expected = items.iter().map(|i| (instant(i.0), instant(i.1))).collect();
             assert_eq!(model, Ok::<Vec<_>, Place>(expected), "{body}");
-            assert_eq!(reader, Err((fault.to_string(), line)), "{body}");
-            assert!(!differ.is_empty(), "{body}");
-            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
-            assert!(differ.iter().all(waits), "{body}: {differ:?}");
+            assert_eq!(reader.map(|items| items.len()), Ok(items.len()), "{body}");
+            assert!(differ.is_empty(), "{body}: {differ:?}");
         }
         // Without a UID, and with one twice, the first lines differ.
-        for (uid, fault) in [
-            ("", "Invalid(IcalUid)"),
-            ("UID:|", "Invalid(IcalUid)"),
-            ("UID:a|UID:a|", "Invalid(IcalRepeated)"),
-        ] {
+        for uid in ["", "UID:|", "UID:a|UID:a|"] {
             let text = format!(
                 "BEGIN:VCALENDAR|BEGIN:VEVENT|{uid}DTSTART:20240604T160000Z|END:VEVENT|END:VCALENDAR|"
             );
@@ -5764,13 +5748,11 @@ mod compared {
             };
             let answers = [model, reader].map(|side| side(text.as_bytes(), &given));
             let differ = differences(text.as_bytes(), &answers[0], &answers[1]);
-            assert!(!differ.is_empty(), "{uid}");
-            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
-            assert!(differ.iter().all(waits), "{uid}: {differ:?}");
+            assert!(differ.is_empty(), "{uid}: {differ:?}");
             let at = instant("20240604T160000Z");
             let [ours, theirs] = answers.map(|rows| rows.unwrap()[0].gives.clone());
             assert_eq!(ours, Ok(vec![(at, at, at)]), "{uid}");
-            assert_eq!(theirs.unwrap_err().0, fault, "{uid}");
+            assert_eq!(theirs, Ok(vec![(at, at, at)]), "{uid}");
         }
     }
 
@@ -6107,14 +6089,12 @@ mod compared {
         ("a row with items", 38_685),
         ("a row without an item", 10_916),
         ("a stream with a fault", 18_125),
-        ("known: WaitsForStep2Of241", 7_008),
     ];
     const DAMAGED: &[(&str, usize)] = &[
         ("a row with a fault", 19_898),
         ("a row with items", 11_250),
         ("a row without an item", 2_618),
         ("a stream with a fault", 30_697),
-        ("known: WaitsForStep2Of241", 3_879),
     ];
 
     fn pinned(found: &Tally, expected: &[(&str, usize)]) {

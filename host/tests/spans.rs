@@ -403,6 +403,17 @@ fn the_order_of_faults() {
         open(FRAGMENT, utc, None, mars, None, Some("x")),
         invalid(Reason::DurationSyntax)
     );
+    // So is a length of zero, and before a second length.
+    for (format, text, zone) in [
+        (FRAGMENT, utc, mars),
+        (FRAGMENT, ended, None),
+        (Format::CronVixie, "0 9 * * *", mars),
+    ] {
+        assert_eq!(
+            open(format, text, None, zone, None, Some("PT0S")),
+            invalid(Reason::ZeroLength)
+        );
+    }
     // Loading the zone, then compiling: EventBridge needs a policy.
     assert_eq!(
         open(

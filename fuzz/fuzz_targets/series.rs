@@ -13,8 +13,6 @@ mod series_cases;
 #[allow(dead_code)]
 #[path = "../../design/series_reference.rs"]
 mod series_reference;
-#[path = "../../design/series_waits.rs"]
-mod series_waits;
 
 use libfuzzer_sys::fuzz_target;
 use occura::recurrence::*;
@@ -156,8 +154,8 @@ fn master(of: &Given, text: &str) -> Result<Plan, Error> {
 }
 
 impl Both {
-    /// None if building fails, with the same fault on both sides, if the model does
-    /// not cover the input, or if the series waits for step 2 of #241.
+    /// None if building fails, with the same fault on both sides, or if the model
+    /// does not cover the input.
     fn build(of: &Given) -> Option<Both> {
         let text = format!(
             "{:?}, cancelled {}, lasting {:?}, {:?}, {:?}\n{}",
@@ -189,13 +187,7 @@ impl Both {
         if matches!(want, Err(Fault::NotModelled)) {
             return None;
         }
-        let waits = |error: &Error| {
-            let master = of.master.map(String::from);
-            let texts = master.iter().chain(of.overrides);
-            series_waits::waits(texts, &format!("{:?}", fault(error)))
-        };
         let builder = match of.master.map(|text| master(of, text)) {
-            Some(Err(error)) if want.is_ok() && waits(&error) => return None,
             Some(Err(error)) => {
                 assert!(want.is_err(), "the master fails with {error:?}\n{text}");
                 return None;
@@ -212,7 +204,6 @@ impl Both {
                 model,
                 text,
             }),
-            (Err(got), want) if want.as_ref().err() != Some(&fault(&got)) && waits(&got) => None,
             (Err(got), Err(want)) => {
                 assert_eq!(fault(&got), want, "building\n{text}");
                 None

@@ -377,7 +377,6 @@ reason_codes! {
     250 = IcalVersion,
     #[cfg(feature = "ical")]
     251 = IcalScale,
-    #[cfg(feature = "ical")]
     252 = IcalRepeated,
     #[cfg(feature = "ical")]
     253 = IcalUid,
@@ -438,8 +437,11 @@ mod tests {
         let documented = documented
             .iter()
             .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`').into()));
-        let calendar =
-            |name: &str| name.starts_with("Ical") || matches!(name, "EndQuery" | "UnknownZones");
+        // A `Series` gives `IcalRepeated` too.
+        let calendar = |name: &str| {
+            name.starts_with("Ical") && name != "IcalRepeated"
+                || matches!(name, "EndQuery" | "UnknownZones")
+        };
         let documented: Vec<(u32, String)> = documented
             .filter(|(_, name): &(u32, String)| cfg!(feature = "ical") || !calendar(name))
             .collect();

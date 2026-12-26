@@ -76,56 +76,55 @@ inductive Ending where
   | utc (t : Int) | floating (t : Int) | date (t : Int)
 
 inductive BindError where
-  | mismatch | before | subdaily | noDateSelector
+  | mismatch | subdaily | noDateSelector
   deriving DecidableEq
 
 def erase (s : Shape) := { s with hours := false, minutes := false, seconds := false }
 
-/-- RFC 5545 §3.3.10. Zoned starts are local labels, so only compilation
-    can compare their resolved instants to a UTC bound. -/
-def compatible (b : Basis) (start : Int) : Option Ending → Prop
+/-- RFC 5545 §3.3.10, and a local time on a DATE start, whose date counts.
+    A bound before the start is valid and leaves no candidate. -/
+def compatible (b : Basis) : Option Ending → Prop
   | none => True
-  | some (.utc t) => b = .zoned ∨ (b = .utc ∧ start ≤ t)
-  | some (.floating t) => b = .floating ∧ start ≤ t
-  | some (.date t) => b = .date ∧ start ≤ t
+  | some (.utc _) => b = .zoned ∨ b = .utc
+  | some (.floating _) => b = .floating ∨ b = .date
+  | some (.date _) => b = .date
 
-def checkEnd (b : Basis) (start : Int) (e : Option Ending) : Option BindError :=
+def checkEnd (b : Basis) (e : Option Ending) : Option BindError :=
   match b,e with
-  | _,none | .zoned,some (.utc _) => none
-  | .utc,some (.utc t) | .floating,some (.floating t) | .date,some (.date t) =>
-    if t < start then some .before else none
+  | _,none | .zoned,some (.utc _) | .utc,some (.utc _) | .floating,some (.floating _)
+  | .date,some (.floating _) | .date,some (.date _) => none
   | _,_ => some .mismatch
 
-theorem end_acceptance (b : Basis) (start : Int) (e : Option Ending) :
-    checkEnd b start e = none ↔ compatible b start e := by
+theorem end_acceptance (b : Basis) (e : Option Ending) :
+    checkEnd b e = none ↔ compatible b e := by
   cases e with
   | none => cases b <;> simp [checkEnd,compatible]
-  | some e => cases e <;> cases b <;> simp [checkEnd,compatible] <;> omega
+  | some e => cases e <;> cases b <;> simp [checkEnd,compatible]
 
-def binding (s : Shape) (b : Basis) (start : Int) (e : Option Ending) : Option BindError :=
-  (checkEnd b start e).orElse fun _ =>
+def binding (s : Shape) (b : Basis) (e : Option Ending) : Option BindError :=
+  (checkEnd b e).orElse fun _ =>
     if b ≠ .date then none
     else if s.freq = .secondly ∨ s.freq = .minutely ∨ s.freq = .hourly then some .subdaily
     else if s.positions && !anyBy (erase s) then some .noDateSelector
     else none
 
-theorem bind_acceptance (s : Shape) (b : Basis) (start : Int) (e : Option Ending) :
-    binding s b start e = none ↔ compatible b start e ∧
+theorem bind_acceptance (s : Shape) (b : Basis) (e : Option Ending) :
+    binding s b e = none ↔ compatible b e ∧
       (b = .date → (s.freq = .daily ∨ s.freq = .weekly ∨ s.freq = .monthly ∨
         s.freq = .yearly) ∧ (s.positions → anyBy (erase s))) := by
   rw [← end_acceptance]
   unfold binding
-  cases checkEnd b start e with
+  cases checkEnd b e with
   | some _ => simp [Option.orElse]
   | none => cases h : s.freq <;> simp [Option.orElse] <;> grind
 
-theorem preserves_allowed (s : Shape) (b : Basis) (start : Int) (e : Option Ending)
-    (ha : allowed s) (hb : binding s b start e = none) :
+theorem preserves_allowed (s : Shape) (b : Basis) (e : Option Ending)
+    (ha : allowed s) (hb : binding s b e = none) :
     allowed (if b = .date then erase s else s) := by
   split
   · rename_i hd
     exact ⟨ha.1,ha.2.1,ha.2.2.1,ha.2.2.2.1,ha.2.2.2.2.1,
-      ((bind_acceptance s b start e).mp hb |>.2 hd).2⟩
+      ((bind_acceptance s b e).mp hb |>.2 hd).2⟩
   · exact ha
 
 theorem erase_selectors (r : Selectors) (count hasUntil : Bool) (ps : List Int) :

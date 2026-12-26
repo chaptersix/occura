@@ -23,101 +23,9 @@ use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
     LITERAL_CLOCK, PRE_TRANSITION,
 };
-use std::collections::BTreeSet;
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-
-// ---------------------------------------------------------------- waits for step 2 of #241
-
-/// The cases whose expected answer follows #241, while the reader still gives a refusal of
-/// before: the BEGIN line of the first such row, and the fault with its line. The list is
-/// strict. A case in it that agrees fails [`every_case`], and so does one that differs and
-/// is not in it. Step 2 removes this list, [`EXAMPLES_THAT_WAIT`] and [`waits`].
-#[rustfmt::skip]
-const WAITS_FOR_STEP_2_OF_241: &[(&str, usize, &str, usize)] = &[
-    ("utc-end-of-a-zoned-start", 4, "Unsupported(MixedTimeBases)", 4),
-    ("zoned-end-of-a-utc-start", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-in-another-zone-across-a-change", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-with-an-earlier-reading-in-another-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-with-a-later-reading-before-the-start", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-that-is-missing-in-its-own-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-that-is-missing-in-its-own-zone-is-an-error", 4, "Unsupported(MixedTimeBases)", 4),
-    ("end-in-an-unknown-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("zone-of-the-start-before-that-of-the-end", 4, "Unsupported(MixedTimeBases)", 4),
-    ("due-in-another-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("two-names-of-one-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("zone-names-in-two-cases", 4, "Unsupported(MixedTimeBases)", 4),
-    ("fragment-faults-in-the-order-of-lines", 4, "Unsupported(MixedTimeBases)", 4),
-    ("utc-start-and-zoned-end-without-a-master", 4, "Unsupported(MixedTimeBases)", 4),
-    ("utc-start-and-an-end-in-an-unknown-zone", 4, "Unsupported(MixedTimeBases)", 4),
-    ("key-names-the-zone-before-a-start", 4, "Unsupported(MixedTimeBases)", 4),
-    ("utc-start-and-zoned-end", 4, "Unsupported(MixedTimeBases)", 11),
-    ("basis-of-the-end-before-a-second-end", 4, "Unsupported(MixedTimeBases)", 11),
-    ("override-in-another-zone", 4, "Unsupported(MixedTimeBases)", 11),
-    ("days-of-an-override-in-its-own-zone", 4, "Unsupported(MixedTimeBases)", 11),
-    ("override-in-an-unknown-zone", 4, "Unsupported(MixedTimeBases)", 11),
-    ("range-with-an-end-in-another-zone", 4, "Unsupported(MixedTimeBases)", 11),
-    ("end-equal-to-the-start", 4, "Invalid(EndNotLater)", 4),
-    ("to-do-due-when-it-starts", 4, "Invalid(EndNotLater)", 4),
-    ("day-that-ends-when-it-starts", 4, "Invalid(EndNotLater)", 4),
-    ("day-to-do-due-when-it-starts", 4, "Invalid(EndNotLater)", 4),
-    ("master-before-the-overrides", 4, "Invalid(EndNotLater)", 4),
-    ("override-that-ends-when-it-starts", 4, "Invalid(EndNotLater)", 11),
-    ("range-that-ends-when-it-starts", 4, "Invalid(EndNotLater)", 11),
-    ("override-of-a-day-that-ends-when-it-starts", 4, "Invalid(EndNotLater)", 10),
-    ("zero-duration", 4, "Invalid(ZeroLength)", 4),
-    ("day-with-a-zero-duration", 4, "Invalid(ZeroLength)", 4),
-    ("zero-duration-in-an-override", 4, "Invalid(ZeroLength)", 15),
-    ("one-bad-event-of-three", 11, "Invalid(ZeroLength)", 11),
-    ("duration-with-a-t-and-no-time", 4, "Invalid(DurationSyntax)", 4),
-    ("day-with-a-t-and-no-time", 4, "Invalid(DurationSyntax)", 4),
-    ("override-with-a-t-and-no-time", 4, "Invalid(DurationSyntax)", 16),
-    ("until-before-the-start", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-a-second-before-a-utc-start", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-a-second-before-a-floating-start", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-a-second-before-a-zoned-start", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-between-the-instants-of-a-start-that-is-the-later", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-before-both-instants-of-a-start", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-before-the-label-of-the-end", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-before-the-start-with-an-extra-date", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-before-the-start-with-an-override", 4, "Invalid(UntilBeforeStart)", 4),
-    ("until-before-the-start-with-a-range", 4, "Invalid(UntilBeforeStart)", 4),
-    ("local-until-on-a-date", 4, "Invalid(UntilType)", 4),
-    ("rule-that-ends-with-a-semicolon", 4, "Invalid(RulePart)", 4),
-    ("no-uid", 4, "Invalid(IcalUid)", 4),
-    ("two-events-without-a-uid", 4, "Invalid(IcalUid)", 4),
-    ("rows-at-the-limit", 4, "Invalid(IcalUid)", 4),
-    ("components-that-start-no-row", 4, "Invalid(IcalUid)", 4),
-    ("empty-uid", 4, "Invalid(IcalUid)", 5),
-    ("empty-uid-before-another", 4, "Invalid(IcalUid)", 5),
-    ("uid-twice", 4, "Invalid(IcalRepeated)", 7),
-    ("uid-twice-in-an-override", 11, "Invalid(IcalRepeated)", 17),
-    ("repeated-status-before-a-bad-rule", 4, "Invalid(IcalRepeated)", 11),
-    ("cancelled-twice", 4, "Invalid(IcalRepeated)", 16),
-    ("sequence-twice", 4, "Invalid(IcalRepeated)", 15),
-    ("two-sequences-that-decide", 4, "Invalid(IcalRepeated)", 15),
-    ("two-sequences-that-decide-nothing", 4, "Invalid(IcalRepeated)", 15),
-    ("empty-stamp", 4, "Unsupported(ExpectedUtc)", 13),
-    ("empty-stamp-that-a-sequence-replaces", 4, "Unsupported(ExpectedUtc)", 13),
-];
-
-/// Whether a case waits and the reader still refuses it as before.
-fn waits(case: &Case) -> bool {
-    let mut list = WAITS_FOR_STEP_2_OF_241.iter();
-    let Some(&(name, line, old, at)) = list.find(|entry| entry.0 == case.name) else {
-        return false;
-    };
-    let octets = octets(case);
-    let stream = Stream::read(&octets).unwrap();
-    let event = stream.events().find(|event| event.line() == line).unwrap();
-    let fault = compile(&event, &case.setting).unwrap_err();
-    let found = (format!("{:?}", fault.error()), fault.line());
-    assert_eq!(found, (old.into(), at), "{name} waits for step 2 of #241");
-    let agrees = catch_unwind(|| check(case)).is_ok();
-    assert!(!agrees, "{name} no longer waits for step 2 of #241");
-    true
-}
 
 fn octets(case: &Case) -> Vec<u8> {
     let Source::Described(parts, length) = case.source else {
@@ -276,38 +184,33 @@ fn check(case: &Case) -> [usize; 3] {
 fn every_case() {
     let all: Vec<&Case> = ALL.iter().copied().flatten().collect();
     let next = AtomicUsize::new(0);
-    let total = Mutex::new((Vec::new(), [0; 3], 0));
+    let total = Mutex::new((Vec::new(), [0; 3]));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
                 while let Some(case) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = catch_unwind(|| match waits(case) {
-                        true => None,
-                        false => Some(check(case)),
-                    });
+                    let result = catch_unwind(|| check(case));
                     let mut total = total.lock().unwrap();
                     match result {
-                        Ok(None) => total.2 += 1,
-                        Ok(Some(counts)) => (0..3).for_each(|i| total.1[i] += counts[i]),
+                        Ok(counts) => (0..3).for_each(|i| total.1[i] += counts[i]),
                         Err(_) => total.0.push(case.name),
                     }
                 }
             });
         }
     });
-    let (mut failed, compared, waiting) = total.into_inner().unwrap();
+    let (mut failed, compared) = total.into_inner().unwrap();
     failed.sort_unstable();
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     // Every file of the folder is a case, which design/ical_table.rs checks.
     assert_eq!(all.len(), CASES);
-    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241.len());
     assert_eq!(compared, ROWS);
 }
 const CASES: usize = 472;
-/// Rows with items, without any and with a fault, without the cases that wait. Two of these
-/// have 131,071 rows without a UID.
-const ROWS: [usize; 3] = [137, 8, 221];
+/// Rows with items, without any and with a fault. 131,071 of these
+/// have no UID, in two cases.
+const ROWS: [usize; 3] = [188, 8, 131_308];
 
 #[test]
 fn the_lines_that_a_caller_reads() {
@@ -479,39 +382,6 @@ const OUTCOMES: [(&str, &[Given]); 35] = [
     ]))]),
     ("June 3, 5, 6 and 7 from 16:00Z to 17:00Z", &[(0, Ok(WITHOUT_4))]),
 ];
-
-/// The examples that wait as [`WAITS_FOR_STEP_2_OF_241`] does, with the fault and the line
-/// that the reader gives until then.
-#[rustfmt::skip]
-const EXAMPLES_THAT_WAIT: &[(&str, &str)] = &[
-    ("A: 5 −", "Invalid(IcalUid) 4"),
-    ("B: 13 + `SEQUENCE:1`, `SEQUENCE:2`", "Invalid(IcalRepeated) 15"),
-    ("A: 5 + `UID:a@example.com`", "Invalid(IcalRepeated) 6"),
-    ("A: 5 = `UID:`", "Invalid(IcalUid) 5"),
-    ("A: 8 = `DTEND:20240603T170000Z`", "Unsupported(MixedTimeBases) 4"),
-    ("A: 8 = `DTEND;TZID=America/New_York:20240603T120000`", "Invalid(EndNotLater) 4"),
-    ("A: 8 = `DTEND;TZID=Europe/London:20240603T180000`", "Unsupported(MixedTimeBases) 4"),
-    ("A: 8 = `DTEND;TZID=Nowhere/Town:20240603T180000`", "Unsupported(MixedTimeBases) 4"),
-    ("A: 8 = `DURATION:PT0S`", "Invalid(ZeroLength) 4"),
-    ("A: 9 = `RRULE:FREQ=DAILY;COUNT=5;`", "Invalid(RulePart) 4"),
-    ("A: 9 = `RRULE:FREQ=DAILY;UNTIL=20240602T160000Z`", "Invalid(UntilBeforeStart) 4"),
-    ("B: 13 + `DTSTAMP:`", "Unsupported(ExpectedUtc) 14"),
-    ("B: 13 + `SEQUENCE:1`, `SEQUENCE:1`", "Invalid(IcalRepeated) 15"),
-    ("B: 14 = `DTSTART;TZID=Europe/London:20240604T200000`", "Unsupported(MixedTimeBases) 11"),
-    ("B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z` and 15 = `DTEND;TZID=Nowhere/Town:20240604T163000`", "Unsupported(MixedTimeBases) 4"),
-    ("B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z`", "Unsupported(MixedTimeBases) 4"),
-];
-
-/// Whether an example waits and the reader still refuses its first component or series.
-fn example_waits(input: &str) -> bool {
-    let mut list = EXAMPLES_THAT_WAIT.iter();
-    let Some((_, old)) = list.find(|entry| entry.0 == input) else {
-        return false;
-    };
-    let (error, line) = old.split_once(' ').unwrap();
-    check_example(input, false, &format!("Row `{error}`, line {line}"));
-    true
-}
 
 /// `a<0D>b` with the octets that it names.
 fn unescaped(text: &str) -> Vec<u8> {
@@ -720,7 +590,6 @@ fn check_example(input: &str, projected: bool, outcome: &str) {
 fn every_example_of_the_profile() {
     let mut run = 0;
     let mut failed = Vec::new();
-    let waiting = Mutex::new(BTreeSet::new());
     let mut before = "";
     // Without the two tables of limits.
     let at = |heading: &str| PROFILE.find(&format!("\n{heading}\n")).unwrap();
@@ -754,23 +623,12 @@ fn every_example_of_the_profile() {
         };
         let outcome = cells.next().unwrap();
         run += 1;
-        let result = catch_unwind(|| match example_waits(input) {
-            true => {
-                let agrees = catch_unwind(|| check_example(input, projected, outcome)).is_ok();
-                assert!(!agrees, "{input} no longer waits for step 2 of #241");
-                waiting.lock().unwrap().insert(input.to_string());
-            }
-            false => check_example(input, projected, outcome),
-        });
+        let result = catch_unwind(|| check_example(input, projected, outcome));
         if result.is_err() {
             failed.push(row);
         }
     }
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
-    assert_eq!(
-        waiting.into_inner().unwrap().len(),
-        EXAMPLES_THAT_WAIT.len()
-    );
     assert_eq!(run, EXAMPLES);
 }
 /// 189 of files A and B and 93 of file C.

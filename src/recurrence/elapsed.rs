@@ -52,9 +52,6 @@ impl<'a> Steps<'a> {
             Some(Until::Utc(t)) => t.0 + 1,
             Some(Until::Floating(t) | Until::Date(t)) => single(t)? + 1,
         };
-        if stop <= start {
-            return Err(Error::Invalid(Reason::UntilBeforeStart));
-        }
         Ok(Some(Self {
             zone,
             start,

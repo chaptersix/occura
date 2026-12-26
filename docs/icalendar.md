@@ -5,9 +5,6 @@ reads the octets of a file with `Stream::read` and builds the series of a row wi
 `Event::compile`, or with `Event::compile_with` in [the zones that the file
 defines](#zones-from-a-vtimezone). No released version reads a calendar file.
 
-Not implemented yet: [the forms accepted since](testing.md#forms-that-the-reader-still-refuses),
-such as an end in another zone than its start. The reader refuses them with an error.
-
 This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
 written from RFC 5545 and its errata, RFC 4791, 5546, 6868, 7986, 9073, 9074,

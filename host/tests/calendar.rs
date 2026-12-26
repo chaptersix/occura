@@ -206,7 +206,7 @@ fn the_rows_without_the_calendar() {
     let next = batch.get(0).unwrap().unwrap();
     let next = next.next(at("20240601T000000Z"), EFFORT);
     assert_eq!(next, Ok(at("20240603T160000Z")));
-    assert_eq!(codes(batch.get(1).unwrap()), invalid(Reason::IcalUid));
+    assert_eq!(codes(batch.get(1).unwrap()), invalid(Reason::MissingStart));
 }
 
 /// The lines that docs/icalendar.md gives for these inputs.
@@ -225,7 +225,10 @@ fn where_a_fault_is() {
 
     let row = |file: File| read(&file).unwrap().fault_line(0);
     assert_eq!(row(a()), None);
-    assert_eq!(row(a().set(5, "UID:")), Some(5));
+    // Without a UID it is a series, and an override without one has a fault.
+    assert_eq!(row(a().set(5, "UID:")), None);
+    let key = ["RECURRENCE-ID:20240604T160000Z"];
+    assert_eq!(row(a().set(5, "UID:").after(4, key)), Some(6));
     assert_eq!(
         row(a().set(9, "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5")),
         Some(4)
@@ -581,7 +584,8 @@ fn reasons_of_the_reader() {
     assert_eq!(scale, unsupported(Reason::IcalScale));
     let twice = stream(a().after(3, ["VERSION:2.0"]));
     assert_eq!(twice, invalid(Reason::IcalRepeated));
-    assert_eq!(only(&a().cut([5])), invalid(Reason::IcalUid));
+    let alone = a().set(5, "RECURRENCE-ID:20240604T160000Z");
+    assert_eq!(only(&alone), invalid(Reason::IcalUid));
     let sequence = b().set(10, "END:VEVENT").after(10, ["BEGIN:VEVENT"]);
     let sequence = sequence.after(10, [OVERRIDE[1], OVERRIDE[2], "SEQUENCE:x", "END:VEVENT"]);
     assert_eq!(only(&sequence), invalid(Reason::IcalSequence));

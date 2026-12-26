@@ -85,7 +85,11 @@ theorem correspondence (decode : Decoder ε α) (seen : List Tag) (i : Nat)
       · rw [← ih]
         cases collect decode (seen ++ [p.1]) (i+1) ts <;> rfl
 
-def tokens (text : Bytes) := (text.map upper).splitOn 59
+/-- One separator at the end adds no part. -/
+def trimmed (text : Bytes) :=
+  if text.getLast? = some 59 then text.dropLast else text
+
+def tokens (text : Bytes) := (trimmed (text.map upper)).splitOn 59
 
 def parseRaw (decode : Decoder ε α) (text : Bytes) : Result ε α :=
   if text.length > 65536 then .error (0,.limit)

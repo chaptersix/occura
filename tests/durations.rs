@@ -42,6 +42,11 @@ fn zones(name: &str) -> Vec<Zone> {
         ),
         "Pacific/Apia" => table(name, -10 * HOUR, &[("20111230T100000Z", 14 * HOUR)]),
         "Europe/London" => table(name, 0, &[("20240331T010000Z", HOUR)]),
+        "Europe/Berlin" => table(
+            name,
+            HOUR,
+            &[("20240331T010000Z", 2 * HOUR), ("20241027T010000Z", HOUR)],
+        ),
         _ => panic!("{name}"),
     };
     vec![
@@ -422,7 +427,7 @@ fn duration_values() {
 #[test]
 fn duration_values_outside_the_grammar() {
     for value in [
-        "P1W2D", "P1WT1H", "P1DT", "P", "PT", "PT1H30S", "", "+", "1D", "P1", "PD", "PT1", "P1H",
+        "P1W2D", "P1WT1H", "P1WT", "P", "PT", "PT1H30S", "", "+", "1D", "P1", "PD", "PT1", "P1H",
         "PT1D", "P1M", "P1Y", "P1D1H", "PT1M1H", "PT1S1M", "PT1H1H", "P1D2D", "P1.5D", "P 1D",
         " P1D", "P1D ", "++P1D", "P+1D", "P1D,P2D", "P1Dé", "P١D",
     ] {
@@ -435,20 +440,36 @@ fn duration_values_outside_the_grammar() {
     }
 }
 #[test]
-fn a_duration_is_positive() {
-    for (value, reason) in [
-        ("-P1D", Reason::NegativeDuration),
-        ("-PT0S", Reason::NegativeDuration),
-        ("PT0S", Reason::ZeroLength),
-        ("P0W", Reason::ZeroLength),
-        ("+P0DT0H0M0S", Reason::ZeroLength),
-    ] {
+fn a_duration_is_not_negative() {
+    let negative = Error::Invalid(Reason::NegativeDuration);
+    for value in ["-P1D", "-PT0S"] {
         let text = format!("{UTC}\nDURATION:{value}");
-        assert_eq!(refusal(&text), Error::Invalid(reason), "{value}");
+        assert_eq!(refusal(&text), negative, "{value}");
     }
     // A fault of the line, so it comes before the fault of a later line.
-    let text = format!("{UTC}\nDURATION:PT0S\nSUMMARY:x");
-    assert_eq!(refusal(&text), Error::Invalid(Reason::ZeroLength));
+    let text = format!("{UTC}\nDURATION:-PT0S\nSUMMARY:x");
+    assert_eq!(refusal(&text), negative);
+}
+/// Zero is no length with a time and one day with a DATE, and `P1DT` is `P1D`.
+#[test]
+fn durations_that_other_programs_write() {
+    let noon = "20240308T120000Z";
+    for (value, end) in [
+        ("PT0S", noon),
+        ("P0W", noon),
+        ("P0DT", noon),
+        ("+P0DT0H0M0S", noon),
+        ("P1DT", "20240309T120000Z"),
+    ] {
+        let plan = Schedule::parse(&format!("{UTC}\nDURATION:{value}")).expect(value);
+        let expected = pairs(&[(noon, end)]);
+        assert_eq!(spans(&plan.compile().unwrap()), expected, "{value}");
+    }
+    let (from, to) = ("20240308T000000Z", "20240309T000000Z");
+    for value in ["PT0S", "P0D", "P0DT", "P0DT0H", "P1DT", "P1D"] {
+        let text = format!("{DATE}\nDURATION:{value}");
+        assert_spans("Europe/London", PRE_TRANSITION, &text, &[(from, to)]);
+    }
 }
 #[test]
 fn a_date_has_a_length_in_days() {
@@ -467,15 +488,101 @@ fn a_date_has_a_length_in_days() {
 #[test]
 fn an_end_is_later_than_the_start() {
     let later = Error::Invalid(Reason::EndNotLater);
-    for end in ["20240308T120000Z", "20240308T115959Z"] {
-        assert_eq!(refusal(&format!("{UTC}\nDTEND:{end}")), later);
-    }
-    for end in ["20240308", "20240307"] {
-        assert_eq!(refusal(&format!("{DATE}\nDTEND;VALUE=DATE:{end}")), later);
-    }
+    let end = "20240308T115959Z";
+    assert_eq!(refusal(&format!("{UTC}\nDTEND:{end}")), later);
+    let end = "20240307";
+    assert_eq!(refusal(&format!("{DATE}\nDTEND;VALUE=DATE:{end}")), later);
     assert!(Schedule::parse(&format!("{UTC}\nDTEND:20240308T120001Z")).is_ok());
     // Zoned and floating values are compared when compiled.
-    single_refused("20240308T120000", "20240308T120000", PRE_TRANSITION, later);
+    single_refused("20240308T120000", "20240308T115959", PRE_TRANSITION, later);
+}
+/// It has no length, and one day if both are a DATE.
+#[test]
+fn an_end_that_equals_the_start() {
+    let noon = "20240308T120000Z";
+    let plan = Schedule::parse(&format!("{UTC}\nDTEND:{noon}")).unwrap();
+    let nothing = [(noon, noon)];
+    assert_eq!(spans(&plan.compile().unwrap()), pairs(&nothing));
+    // It is written, so no other length can be attached.
+    let plan = plan.compile().unwrap();
+    let attached = plan.lasting(Length::exact(60)).map(|_| ());
+    assert_eq!(attached, Err(Error::Invalid(Reason::ExistingLength)));
+    let zoned = "DTSTART;TZID=Europe/London:20240308T120000\n\
+        DTEND;TZID=Europe/London:20240308T120000";
+    assert_spans("Europe/London", PRE_TRANSITION, zoned, &nothing);
+    let date = format!("{DATE}\nDTEND;VALUE=DATE:20240308");
+    let day = [("20240308T000000Z", "20240309T000000Z")];
+    assert_spans("Europe/London", PRE_TRANSITION, &date, &day);
+}
+/// Each date is an instant in its own zone, and the time between them is the length
+/// of every occurrence.
+#[test]
+fn a_dtend_in_another_zone() {
+    // New York is at UTC-5 until March 10, 2024 and Berlin at UTC+1 until March 31.
+    // 18:00 is 23:00Z, and 07:30 on the next day 06:30Z: 7 hours and 30 minutes.
+    let flight = "DTSTART;TZID=America/New_York:20240308T180000\n\
+        DTEND;TZID=Europe/Berlin:20240309T073000\nRRULE:FREQ=WEEKLY;COUNT=2";
+    let schedule = Schedule::parse(flight).unwrap();
+    assert_eq!(schedule.end_zone(), Some("Europe/Berlin"));
+    for (new_york, berlin) in zones("America/New_York")
+        .into_iter()
+        .zip(zones("Europe/Berlin"))
+    {
+        let compile = |zones: &[Zone]| schedule.compile_zones(zones, PRE_TRANSITION);
+        // The names count, not the order.
+        let plan = compile(&[berlin.clone(), new_york.clone()]).unwrap();
+        // On March 15 New York is at UTC-4, and the length is the same.
+        let expected = pairs(&[
+            ("20240308T230000Z", "20240309T063000Z"),
+            ("20240315T220000Z", "20240316T053000Z"),
+        ]);
+        assert_eq!(spans(&plan), expected);
+        // The first one of a name is used.
+        let other = Zone::new("Europe/Berlin", "other", 0, &[]).unwrap();
+        let first = compile(&[new_york.clone(), berlin.clone(), other]).unwrap();
+        assert_eq!(spans(&first), expected);
+        for given in [vec![], vec![new_york.clone()], vec![berlin]] {
+            let refused = compile(&given).map(|_| ());
+            assert_eq!(refused, Err(Error::MissingZone), "{given:?}");
+        }
+        let one = schedule.compile_in(new_york, PRE_TRANSITION).map(|_| ());
+        assert_eq!(one, Err(Error::MissingZone));
+    }
+    // One in UTC needs no zone of its own.
+    let text = "DTSTART;TZID=America/New_York:20240308T120000\nDTEND:20240308T173000Z";
+    assert_eq!(Schedule::parse(text).unwrap().end_zone(), None);
+    let half = [("20240308T170000Z", "20240308T173000Z")];
+    assert_spans("America/New_York", PRE_TRANSITION, text, &half);
+    // The start in UTC and the end not: 18:30 in Berlin is 17:30Z.
+    let text = "DTSTART:20240308T170000Z\nDTEND;TZID=Europe/Berlin:20240308T183000";
+    let schedule = Schedule::parse(text).unwrap();
+    assert_eq!(schedule.compile().map(|_| ()), Err(Error::MissingZone));
+    for berlin in zones("Europe/Berlin") {
+        let plan = schedule.compile_zones(&[berlin], PRE_TRANSITION).unwrap();
+        assert_eq!(spans(&plan), pairs(&half));
+    }
+}
+/// Its label is rejected by the policy in its own zone, before the two are compared.
+#[test]
+fn a_dtend_that_its_own_zone_rejects() {
+    // 02:30 on March 31, 2024 is missing in Berlin, and 02:30 on October 27 is there
+    // twice. Neither is so in New York.
+    for (start, end, error) in [
+        ("20240330T200000", "20240331T023000", Error::MissingTime),
+        ("20240401T200000", "20240331T023000", Error::MissingTime),
+        ("20241026T200000", "20241027T023000", Error::RepeatedTime),
+    ] {
+        let text = format!("DTSTART;TZID=America/New_York:{start}\nDTEND;TZID=Europe/Berlin:{end}");
+        let schedule = Schedule::parse(&text).unwrap();
+        let strict = Policy {
+            gap: Gap::Error,
+            overlap: Overlap::Error,
+            ..PRE_TRANSITION
+        };
+        let given = [zones("America/New_York"), zones("Europe/Berlin")].concat();
+        let refused = schedule.compile_zones(&given, strict).map(|_| ());
+        assert_eq!(refused, Err(error), "{text}");
+    }
 }
 #[test]
 fn a_dtend_has_the_basis_of_dtstart() {
@@ -484,8 +591,9 @@ fn a_dtend_has_the_basis_of_dtstart() {
         "DTSTART:20240308T120000Z\nDTEND:20240308T130000",
         "DTSTART:20240308T120000Z\nDTEND;VALUE=DATE:20240309",
         "DTSTART;VALUE=DATE:20240308\nDTEND:20240309T000000Z",
-        "DTSTART;TZID=Europe/London:20240308T120000\nDTEND:20240308T130000Z",
-        "DTSTART;TZID=Europe/London:20240308T120000\nDTEND;TZID=Europe/Lisbon:20240308T130000",
+        "DTSTART:20240308T120000\nDTEND:20240308T130000Z",
+        "DTSTART:20240308T120000\nDTEND;TZID=Europe/Lisbon:20240308T130000",
+        "DTSTART;TZID=Europe/London:20240308T120000\nDTEND:20240308T130000",
         // The later line carries the fault, whichever property it is.
         "DTEND:20240308T130000\nDTSTART:20240308T120000Z\nSUMMARY:x",
         "DTEND:20240308T130000\nRDATE:20240308T120000Z\nDTSTART:20240308T120000",
@@ -607,7 +715,7 @@ fn faults_in_order() {
             invalid(Reason::DateLength),
         ),
         (
-            "DTSTART:20240308T120000Z\nDTEND:20240308T120000Z\nRRULE:FREQ=DAILY;BYDAY=MO",
+            "DTSTART:20240308T120000Z\nDTEND:20240308T115959Z\nRRULE:FREQ=DAILY;BYDAY=MO",
             invalid(Reason::EndNotLater),
         ),
         (
@@ -642,15 +750,10 @@ fn faults_at_compilation_in_order() {
         );
         assert_refused(zone, strict, &text, Error::RepeatedTime);
     }
-    // 2024-03-09 12:00 is 17:00Z, one hour after UNTIL.
+    // 2024-03-09 12:00 is 17:00Z, one hour after UNTIL, which is no fault.
     let rule = "RRULE:FREQ=DAILY;UNTIL=20240309T160000Z";
     let text = new_york("20240309T120000", missing, rule);
-    assert_refused(
-        zone,
-        strict,
-        &text,
-        Error::Invalid(Reason::UntilBeforeStart),
-    );
+    assert_refused(zone, strict, &text, Error::MissingTime);
     // The label is rejected before the two instants are compared.
     let text = new_york("20240310T034500", missing, "");
     assert_refused(zone, strict, &text, Error::MissingTime);
@@ -998,10 +1101,11 @@ fn length_values() {
     for (text, reason) in [
         ("P1W2D", Reason::DurationSyntax),
         ("-P1D", Reason::NegativeDuration),
-        ("PT0S", Reason::ZeroLength),
     ] {
         assert_eq!(text.parse::<Length>(), Err(Error::Invalid(reason)));
     }
+    assert_eq!("PT0S".parse(), Ok(Length::exact(0)));
+    assert_eq!("P1DT".parse(), Ok(Length::nominal(1, 0)));
 }
 #[test]
 fn schedules_compare_by_their_ends() {
@@ -1210,9 +1314,15 @@ fn which_line_has_another_basis() {
     let local = "EXDATE;TZID=America/New_York:20240604T120000";
     for lines in [
         // The table of what stays refused.
-        &[zoned, "DTEND;TZID=Europe/Berlin:20240603T190000"][..],
-        &[zoned, "DTEND:20240603T170000Z"],
-        &[zoned, "EXDATE;TZID=Europe/Berlin:20240604T180000"],
+        &[zoned, "EXDATE;TZID=Europe/Berlin:20240604T180000"][..],
+        &[zoned, "DTEND:20240603T170000"],
+        &["DTSTART:20240603T120000", "DTEND:20240603T170000Z"],
+        // The zone of a DTEND is not that of the other dates.
+        &[
+            zoned,
+            "DTEND;TZID=Europe/Berlin:20240603T190000",
+            "EXDATE;TZID=Europe/Berlin:20240604T180000",
+        ],
         &[zoned, "RDATE;TZID=Europe/Berlin:20240604T180000"],
         &[zoned, "EXDATE:20240604T120000"],
         &[zoned, "EXDATE;VALUE=DATE:20240604"],
@@ -1223,7 +1333,6 @@ fn which_line_has_another_basis() {
         // The table of lines in order.
         &[exdate, local, utc],
         &[exdate, zoned, "RDATE;TZID=Europe/Berlin:20240604T180000"],
-        &[exdate, zoned, "DTEND:20240603T170000Z"],
         // A value in UTC differs from one that is floating or a date.
         &[exdate, "DTSTART:20240603T120000"],
         &[exdate, "DTSTART;VALUE=DATE:20240603"],
@@ -1239,6 +1348,8 @@ fn which_line_has_another_basis() {
     }
     for lines in [
         &[exdate, zoned][..],
+        &[zoned, "DTEND;TZID=Europe/Berlin:20240603T190000"],
+        &[exdate, zoned, "DTEND:20240603T170000Z"],
         &[exdate, local, zoned],
         &[local, exdate, zoned],
         &[zoned, exdate, local, exdate],
@@ -1702,7 +1813,7 @@ fn a_period_over_the_limit_comes_after_the_event() {
         ),
         ([over, "", "", ""], invalid(Reason::MissingStart)),
         (
-            [over, start, "DTEND:20240603T160000Z", ""],
+            [over, start, "DTEND:20240603T155959Z", ""],
             invalid(Reason::EndNotLater),
         ),
         (
