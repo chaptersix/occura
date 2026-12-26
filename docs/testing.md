@@ -427,7 +427,7 @@ PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 ### Series
 
 `Series` has [overrides](rfc5545.md#overrides) and
-[the queries on a series](engine.md#a-series-and-its-overrides) without ranges.
+[the queries on a series](engine.md#a-series-and-its-overrides).
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -443,10 +443,10 @@ join to one larger page, and `next` walks the starts of `between`.
 derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
 [series_compared.rs](../design/series_compared.rs), by a third author, runs each case
 through the model and compares the whole outcome: every item, `more`, and whether the
-building or the query fails, with which fault. It pins the counts: 361 cases, of which
-357 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+building or the query fails, with which fault. It pins the counts: 363 cases, of which
+359 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
 counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
-`Invalid`, so four of the 357 are compared without that reason. If a case differs, the
+`Invalid`, so four of the 359 are compared without that reason. If a case differs, the
 profile decides which side is wrong. Report it, and do not change a count.
 
 The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
@@ -458,8 +458,35 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. All 361 pass, but for [the forms that
-wait](#forms-that-the-reader-still-refuses). The engine and the model are not compared with each other yet.
+engine. All 363 pass, but for [the forms that
+wait](#forms-that-the-reader-still-refuses).
+
+`series_compared` also compares the engine with the model on generated input: 3,000 series,
+1,000 sets with series in them and 10,000 texts of a master and its overrides. The places
+are changes of offset, among them a date that two zones skipped and the change of Kwajalein by
+its whole range of offsets, and both ends of the supported years. The series have single
+overrides, ranges, singles in a range, cancelled ones and a cancelled master, two overrides
+of a key, keys that are no instance, no master, EXDATE, RDATE and lengths of each kind, under
+all 25 policies. Each is asked every query, with pages, the resumed queries with cursors that
+belong to an item and that do not, and budgets that just suffice or do not. A
+part of the series reaches from one change to another under Error policies, so that two
+sources of a query fail at once. Another part of the cursors is in the last second of a
+window. The seed is fixed and the test pins how often each of these occurs.
+
+If more than one interval of a query fails, the fault is the one of the
+[fixed order](engine.md#when-a-member-of-a-set-fails) of a set, and the engine has to
+return the first that the model lists. `planted_faults_are_found` changes the answers of either
+side in 15 ways, such as a cancelled range that is ignored, and each is found.
+
+A sixth of the series have only single overrides under a rule without an end or with a COUNT, as
+a meeting with some instances moved or cancelled has. `next` has a way of its own for these. In
+each series without a range it is asked from just before every overridden instance.
+
+In 400 more series two ranges fail near one instant, each at another change, so about 2,100
+queries have two faults of different kinds. Random series rarely do.
+
+The default run doesn't cover the work of a query beyond what suffices, more than a few
+overrides, or masters other than daily, weekly, hourly and half-hourly rules. `mise run fresh-properties` runs more cases from a new seed.
 
 The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
 [series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
@@ -482,7 +509,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series_evaluator
 seed](#fresh-seeds).
 
 A failed query on a series returns every fault that it may report, since the profile leaves
-the choice between its intervals open. Accept any of them. A set is
+the choice between its intervals open for the caller of the model. The first is the one
+that the engine reports. A set is
 [that of the model of event ends](#sets-in-the-model), with the series as members, so it
 returns several only if a series in it may choose.
 
@@ -649,7 +677,7 @@ calls.
 
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
-`batches`. The Python package also runs `calendars`. Their runners fail on a list that they do not know.
+`batches`. The Python package and the second WebAssembly module also run `calendars`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -712,14 +740,17 @@ crate.
 [tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
 streamed, with `overlapping` of each row, and check what only this binding can
 get wrong: the buffers of the new exports, the room for entries and numbers
-that WebAssembly would wrap.
+that WebAssembly would wrap. All of them run on both modules. The
+[tests of the second](../bindings/wasm/js/calendar.mjs) add the calendar cases,
+octets that are not UTF-8, files that are cut short, memory that grows while a file
+opens, and closing.
 
 #### Calendar cases
 
 Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
 batch calls over its rows. The rules above hold. The Python package runs
-this list, and passes each `text` both as `str` and as `bytes`. The WebAssembly
-binding does not yet, and its test names the list as known.
+this list, and passes each `text` both as `str` and as `bytes`. The second
+[WebAssembly module](wasm.md#calendar-files) runs it too, and the first has no call for it.
 
 | Member | Contents |
 |---|---|
@@ -1379,7 +1410,9 @@ unlisted one that differs fails too.
   compare the answers of such a file. The model gives every hand-derived case without the reader.
 * `vtimezone_compared.rs` lists the rows of the cases with their own zones, and
   `vtimezone_files.rs` counts those of its generated files.
-* The comparisons of generated ends and periods count such inputs, and pin the count.
+* `series_recorded.rs` lists the recorded inputs. The model is given the zones that a line names, except
+  where it is compared with the evaluator.
+* The comparisons of generated ends, periods and series count such inputs, and pin the count.
 
 Step 2 removes the lists.
 
@@ -1530,7 +1563,48 @@ libical applies no override, so its lines of a series hold the instances of the
 master alone.
 
 The lines hold no expected value. CI compiles and runs none of the recorders. The
-lines of the files and of the zones are compared as follows. No check reads those of the series yet.
+lines of the series, of the files and of the zones are compared as follows.
+
+### Recorded series
+
+[series_recorded.rs](../design/series_recorded.rs) compares the recorded series with the model,
+and the evaluator with the model on the same 893 inputs. An answer of a library has to be the
+list of the profile, or the list that a few named habits of the library make of the same input,
+to the second. ical-rs, for one, has no effect for STATUS:CANCELLED, and ical4j applies a range
+to one instance. The habits are inferred from the recorded answers, not read in the source of the
+libraries. An answer that no habits give is pinned by its name, with the reason. Do not widen a
+habit.
+
+| Library | As the profile | By its habits | Otherwise | Not compared |
+|---|---|---|---|---|
+| ical-rs | 628 | 199 | 10 | 65 |
+| ical4j | 440 | 392 | 4 | 66 |
+| ical.js | 472 | 200 | 8 | 222 |
+| libical | 41 | 747 | 9 | 105 |
+
+These are pinned:
+
+* the number of lines for each combination of habits, and what the profile and the library
+  have that the other has not, for one example of each habit and for each line of "otherwise",
+* the cases that are not compared, by name, with the reason: the profile refuses the input, the
+  library failed or cannot be asked, or the case has more than 50 overrides,
+* the inputs to which every library gives one answer and the profile another or none,
+* a case for each Choice of [the profile](rfc5545.md#decisions-on-overrides) with the four
+  answers. The comment there names the Choices on which the libraries do not split.
+
+libical applies no override, so it is not asked for the last two where there is one. Of
+ical.js only the lines with zones are compared. The recorded reason of a failure is not
+compared.
+
+In the first line of each class the first item is left out, doubled, given an end a second
+later, and given another key. The test fails if the habits of the class still give such an answer.
+This says nothing of the other lines, of the other items or of other habits. Some altered answers
+have an explanation: without the item that a library leaves for a cancelled override, its answer
+is the one of the profile. The line then changes its class, and the pinned count differs.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test series_recorded
+```
 
 ### Recorded files
 

@@ -9,7 +9,7 @@ publish = false
 
 [features]
 default = ["ical"]
-# Calendar files: `open_calendar`. The WebAssembly module goes without it.
+# Calendar files: `open_calendar`. Of the WebAssembly modules, only the second has it.
 ical = ["occura/ical"]
 
 [dependencies]

@@ -1014,6 +1014,11 @@ pub const RANGES: &[Case] = cases![
         berlin(AUGUST_LESS_13, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T113000\nDTEND;TZID=Europe/Berlin:20240813T130000"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T093000Z", "20240813T110000Z"), ("20240814T070000Z", "20240814T093000Z", "20240814T110000Z"), ("20240815T070000Z", "20240815T093000Z", "20240815T110000Z")]),
         "August 13 is not in M, but the range stands and applies to every later instance.", "If a range needs its instance, August 14 and 15 stay at 07:00Z.";
+    "tie-at-the-widest-change", Profile("Several ranges, RDATE and EXDATE"), [10, 11],
+        series(plan("DTSTART;TZID=Pacific/Kwajalein:19930816T100000\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=10"), &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Pacific/Kwajalein:19930817T100000\nDTSTART;TZID=Pacific/Kwajalein:19930820T100000", "RECURRENCE-ID;TZID=Pacific/Kwajalein:19930823T100000\nDTSTART;TZID=Pacific/Kwajalein:19930822T100000", "RECURRENCE-ID;TZID=Pacific/Kwajalein:19930824T100000\nDTSTART;TZID=Pacific/Kwajalein:19930822T100000", "RECURRENCE-ID;TZID=Pacific/Kwajalein:19930825T100000\nDTSTART;TZID=Pacific/Kwajalein:19930822T100000"], KWAJALEIN, DEFAULT), Overlap("19930821T220000Z", "19930822T000000Z", 2, None)
+        => Page(&[("19930818T220000Z", "19930821T220000Z", "19930821T220000Z"), ("19930819T220000Z", "19930821T220000Z", "19930821T220000Z")], Some(("19930821T220000Z", "19930819T220000Z"))),
+        "D is three days. 10:00 on August 18 is 22:00Z by −12:00. It moves to August 21, which is missing, and by −12:00 is August 21 22:00Z. August 19 moves to August 22, by +12:00 the same instant. The keys August 23, 24 and 25 are 22:00Z of the day before and start at that instant too. No item has a length. Of the five the two smallest keys fill the page, and three follow.",
+        "A search for the instances of the range that ends a second early misses August 19, and the second key is August 22 22:00Z.";
     "range-between-two-instances", Profile("Several ranges, RDATE and EXDATE"), [5, 11],
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240813T100000\nDTSTART;TZID=Europe/Berlin:20240813T103000\nDTEND;TZID=Europe/Berlin:20240813T110000"]), Items
         => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240813T080000Z", "20240813T083000Z", "20240813T090000Z"), ("20240814T070000Z", "20240814T073000Z", "20240814T080000Z"), ("20240815T070000Z", "20240815T073000Z", "20240815T080000Z")]),
@@ -1603,6 +1608,11 @@ pub const QUERIES: &[Case] = cases![
         berlin_by(GAP_ERROR, "DTSTART;TZID=Europe/Berlin:99990325T023000\nDURATION:PT20M\nRRULE:FREQ=DAILY", &["RECURRENCE-ID;TZID=Europe/Berlin:99990330T023000\nDTSTART;TZID=Europe/Berlin:99990330T050000\nDURATION:P300D"]), Overlap("99990329T000000Z", "99990331T000000Z", 10, None)
         => Fails(Fault::OutOfRange),
         "The same series. The window and its search begin after March 28, so only the end is at fault.", "";
+    "end-out-of-range-before-the-dst-error", Engine("Errors on a series"), [],
+        berlin_by(GAP_ERROR, "DTSTART;TZID=Europe/Berlin:99990325T023000\nDURATION:PT20M\nRRULE:FREQ=DAILY", &["RECURRENCE-ID;TZID=Europe/Berlin:99990326T023000\nDTSTART;TZID=Europe/Berlin:99990326T050000\nDURATION:P300D", "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:99990330T023000\nSTATUS:CANCELLED"]), Overlap("99990326T000000Z", "99990331T000000Z", 10, None)
+        => Fails(Fault::OutOfRange),
+        "The first item starts on March 26 at 04:00Z and ends in the year 10000, so T is its start. The interval before the range ends at the first instance from there, March 27 01:30Z, and 02:30 on March 28 is behind it.",
+        "If the page went on behind that item, `MissingTime` for March 28.";
 
     // Where the search for a rejected label ends: before the cutoff.
     "next-at-the-first-projection", Engine("Errors on a series"), [],

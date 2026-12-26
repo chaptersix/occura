@@ -1,18 +1,25 @@
-// Runs against the built module and wrapper: mise run wasm.
+// Runs against the built modules and wrapper: mise run wasm. As it is, this file
+// tests occura_wasm.wasm. calendar.mjs imports it with the query `?calendar`, and
+// then every test here runs on occura_calendar.wasm.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { NO_ROW, Occura, OccuraError, Status } from "../target/js/occura.js";
+import { OccuraCalendar } from "../target/js/calendar.js";
 
+const calendar = new URL(import.meta.url).search === "?calendar";
+const [name, limitName] = calendar
+  ? ["occura_calendar.wasm", "OCCURA_CALENDAR_GZIP_LIMIT"]
+  : ["occura_wasm.wasm", "OCCURA_GZIP_LIMIT"];
 const read = (path) => readFileSync(new URL(path, import.meta.url));
-const wasm = read("../target/wasm32-unknown-unknown/release/occura_wasm.wasm");
-const file = JSON.parse(read("../../../host/conformance.json"));
-const module = await WebAssembly.compile(wasm);
-const occura = await Occura.load(module);
+const wasm = read(`../target/wasm32-unknown-unknown/release/${name}`);
+export const file = JSON.parse(read("../../../host/conformance.json"));
+export const module = await WebAssembly.compile(wasm);
+export const occura = await (calendar ? OccuraCalendar : Occura).load(module);
 
 /** The status and reason of a call, and its value if it has one. */
-function outcome(call) {
+export function outcome(call) {
   try {
     const value = call();
     return { status: value in Status ? Status[value] : 0, reason: 0, value };
@@ -22,17 +29,17 @@ function outcome(call) {
   }
 }
 
-const failsWith = (name, call) => assert.equal(outcome(call).status, Status[name]);
+export const failsWith = (name, call) => assert.equal(outcome(call).status, Status[name]);
 
 test("the module has no imports", () => {
   assert.deepEqual(WebAssembly.Module.imports(module), []);
 });
 
 test("the module is within the size limit", (t) => {
-  const limit = Number(process.env.OCCURA_GZIP_LIMIT);
-  assert(limit > 0, "OCCURA_GZIP_LIMIT is not set");
+  const limit = Number(process.env[limitName]);
+  assert(limit > 0, `${limitName} is not set`);
   const size = gzipSync(wasm, { level: 9 }).length;
-  t.diagnostic(`${wasm.length} bytes, ${size} with gzip, limit ${limit}`);
+  t.diagnostic(`${name}: ${wasm.length} bytes, ${size} with gzip, limit ${limit}`);
   assert(size <= limit, `${size} bytes with gzip exceed the limit of ${limit} in mise.toml`);
 });
 
@@ -83,9 +90,9 @@ function plain(value) {
   };
 }
 
-test("host/conformance.json has no list that goes unrun", () => {
+test("host/conformance.json has no list that goes unrun", (t) => {
   assert.equal(file.version, 1);
-  // This binding does not read calendar files yet, so it runs no `calendars`.
+  if (!calendar) t.diagnostic(`${name} has no calls for the list calendars`);
   const known = ["batches", "calendars", "cases", "spans", "tzdb", "version"];
   assert.deepEqual(Object.keys(file).sort(), known);
 });
@@ -152,6 +159,11 @@ function askBatch(batch, query, best) {
       answers = batch.due(start, end, query.max_items, span, query.room);
       break;
     }
+    case "spans": {
+      const [start, end] = [BigInt(query.start), BigInt(query.end)];
+      answers = batch.spans(start, end, query.max_items, span, query.room);
+      break;
+    }
     case "earliest":
       answers = batch.earliest(after, query.most, span, best);
       break;
@@ -161,16 +173,46 @@ function askBatch(batch, query, best) {
     default:
       throw new Error(`unknown batch call ${call}`);
   }
-  const { pairs } = answers;
+  const { pairs, entries } = answers;
   const value = (i) => {
+    if (call === "spans") {
+      const { key, start, end } = entries;
+      const all = Array.from(key, (k, at) => [k, start[at], end[at]].map(Number));
+      const items = all.filter((_, at) => entries.row[at] === from + i);
+      const [k, s] = items.at(-1) ?? [];
+      return { items, more: answers.more[i] === 1 ? [s, k] : null };
+    }
     if (call !== "due") return Number(answers.unix[i]);
     const items = Array.from(pairs.unix, Number).filter((_, at) => pairs.row[at] === from + i);
     return { items, more: answers.more[i] === 1 ? items.at(-1) : null };
   };
-  if (pairs !== undefined) {
-    assert.deepEqual(pairs.row, pairs.row.slice().sort(), "pairs are in the order of rows");
+  const row = (pairs ?? entries)?.row;
+  if (row !== undefined) {
+    assert.deepEqual(row, row.slice().sort(), "items are in the order of rows");
   }
   return { ...answers, value };
+}
+
+/** Make the calls of a batch or a calendar of the file. */
+export function runCalls(batch, calls, name) {
+  let best;
+  calls.forEach(({ query, expect }, at) => {
+    const say = `${name}, call ${at}, tzdb ${file.tzdb} in the file`;
+    const got = askBatch(batch, query, best);
+    assert.equal(got.status.length, expect.rows.length, say);
+    const answered = expect.rows.map((want, i) => {
+      const row = { status: got.status[i] };
+      if (want.reason !== undefined) row.reason = got.reason[i];
+      if (row.status === 0) row.value = got.value(i);
+      return row;
+    });
+    assert.deepEqual(answered, expect.rows, say);
+    assert.equal(got.resume, expect.resume, say);
+    best = got.best;
+    const least = best && Array.from(best.row, (row, i) =>
+      row === NO_ROW ? null : [row, Number(best.unix[i])]);
+    assert.deepEqual(least, expect.best, say);
+  });
 }
 
 test("every batch of host/conformance.json", () => {
@@ -183,24 +225,7 @@ test("every batch of host/conformance.json", () => {
     };
     for (const keep of [true, false]) {
       const batch = occura.openBatch(columns, keep);
-      let best;
-      calls.forEach(({ query, expect }, at) => {
-        const say = `${name}, call ${at}, keep ${keep}, tzdb ${file.tzdb} in the file`;
-        const got = askBatch(batch, query, best);
-        assert.equal(got.status.length, expect.rows.length, say);
-        const answered = expect.rows.map((want, i) => {
-          const row = { status: got.status[i] };
-          if (want.reason !== undefined) row.reason = got.reason[i];
-          if (row.status === 0) row.value = got.value(i);
-          return row;
-        });
-        assert.deepEqual(answered, expect.rows, say);
-        assert.equal(got.resume, expect.resume, say);
-        best = got.best;
-        const least = best && Array.from(best.row, (row, i) =>
-          row === NO_ROW ? null : [row, Number(best.unix[i])]);
-        assert.deepEqual(least, expect.best, say);
-      });
+      runCalls(batch, calls, `${name}, keep ${keep}`);
       batch.close();
     }
   }

@@ -296,5 +296,5 @@ fn the_evaluator_agrees_with_every_case() {
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n"));
-    assert_eq!((run, waits), (361, WAITS_FOR_STEP_2_OF_241.len()));
+    assert_eq!((run, waits), (363, WAITS_FOR_STEP_2_OF_241.len()));
 }
