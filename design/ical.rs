@@ -5458,6 +5458,32 @@ mod compared {
         }
     }
 
+    /// docs/rfc5545.md: "A later range takes over from its key on." Daily at 16:00Z from June 4 to
+    /// 9: from June 5 on an hour later and an hour long, and from June 7 on an hour earlier than
+    /// 16:00Z and two hours long.
+    #[test]
+    fn the_later_of_two_ranges_wins() {
+        let (differ, answers) = both(
+            "DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=6\
+             @RECURRENCE-ID;RANGE=THISANDFUTURE:20240605T160000Z|DTSTART:20240605T170000Z|DURATION:PT1H\
+             @RECURRENCE-ID;RANGE=THISANDFUTURE:20240607T160000Z|DTSTART:20240607T150000Z|DURATION:PT2H",
+        );
+        let item = |day: i64, shift: i64, length: i64| {
+            let key = instant("20240604T160000Z") + (day - 4) * 86_400;
+            (key, key + shift * 3_600, key + (shift + length) * 3_600)
+        };
+        let expected = vec![
+            item(4, 0, 0),
+            item(5, 1, 1),
+            item(6, 1, 1),
+            item(7, -1, 2),
+            item(8, -1, 2),
+            item(9, -1, 2),
+        ];
+        assert!(differ.is_empty(), "{differ:?}");
+        assert_eq!(answers, [Ok(expected.clone()), Ok(expected)]);
+    }
+
     /// The nearest files on which both sides give what the profile says.
     #[test]
     fn beside_the_known_differences() {

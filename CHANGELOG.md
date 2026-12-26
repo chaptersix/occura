@@ -198,6 +198,11 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
+- `open_calendar` in the host API opens a calendar file as a batch with one row for
+  each event, with its type, UID, METHOD, line and the line of its fault. Rows can be moved instances, so
+  the key of an item can differ from its start. It is behind the default feature
+  `ical` of the host crate. New reason codes are 7 and 249 to 259
+  ([the contract](docs/host.md#calendars), #204).
 - Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
