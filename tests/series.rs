@@ -790,7 +790,7 @@ fn each_line_is_finished_before_the_next() {
             "SEQUENCE:1\nSEQUENCE:1\nSEQUENCE;X=1:1",
             Invalid(Reason::Property),
         ),
-        ("DTSTAMP:2024\nDTSTAMP;X=1:1", syntax.clone()),
+        ("DTSTAMP:2024Z\nDTSTAMP;X=1:1", syntax.clone()),
         (
             "DTSTAMP:20240601T000000\nDTSTAMP:2024",
             Unsupported(Reason::ExpectedUtc),
@@ -837,6 +837,12 @@ fn each_line_is_finished_before_the_next() {
         (":2024", ";X-A=1:1", syntax),
         (berlin, ";X-A=1:1", mixed),
         (";RANGE=ALL:1", ";X-A=1:1", Invalid(Reason::Parameter)),
+        // RANGE counts in each line.
+        (
+            ";RANGE=ALL:20240604T160000Z",
+            ";RANGE=ALL:20240604T160000Z",
+            Invalid(Reason::Parameter),
+        ),
     ] {
         let lines = format!("RECURRENCE-ID{first}\nRECURRENCE-ID{second}");
         refused(&[&lines], error);
@@ -884,6 +890,33 @@ fn the_parameters_of_an_override() {
     refused(&[&stamp(";X=1")], parameter);
     refused(&[&stamp(";X=")], Error::Invalid(Reason::EmptyParameter));
     refused(&[&stamp(";X")], Error::Invalid(Reason::Parameter));
+}
+
+/// "SEQUENCE and DTSTAMP": after its parameters a DTSTAMP without a `Z` at its end is
+/// not in UTC, whatever its form.
+#[test]
+fn a_stamp_that_does_not_end_in_z() {
+    use Error::{Invalid, Unsupported};
+    let utc = Unsupported(Reason::ExpectedUtc);
+    for (stamp, error) in [
+        (":x", utc.clone()),
+        (":", utc.clone()),
+        (":2024", utc.clone()),
+        (":20240604T120060", utc.clone()),
+        (":20240604T120000", utc.clone()),
+        (";VALUE=DATE:20240604", utc.clone()),
+        (";TZID=America/New_York:20240604T120000", utc.clone()),
+        (";X-A=1:x", Unsupported(Reason::Parameter)),
+        (";X-A=:x", Invalid(Reason::EmptyParameter)),
+        (";VALUE=TIME:x", Unsupported(Reason::ValueType)),
+        (":xZ", Invalid(Reason::DateTimeSyntax)),
+        (":xz", Invalid(Reason::DateTimeSyntax)),
+        (":20240604T120060Z", Unsupported(Reason::LeapSecond)),
+        (":20240604T120060z", Unsupported(Reason::LeapSecond)),
+        (":20240601T000000Z\nDTSTAMP:x", utc),
+    ] {
+        refused(&[&fourth(&format!("DTSTAMP{stamp}"))], error);
+    }
 }
 
 /// The value of RANGE that RFC 5545 deprecates.
