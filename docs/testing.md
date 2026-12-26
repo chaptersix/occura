@@ -1044,9 +1044,12 @@ these specs differ only by a label after the lookahead, in 258 of 9,000.
 order of its members, and have a label that projects first to the second after the bounds,
 which fails nothing.
 
-A repeated label cannot meet an excluded start in this way. The clock shows that label at its
-first projection, so only an exclusion calendar with the same label could have the start, and
-such a calendar fails there itself.
+Under the policies of this comparison only a missing label meets an excluded start in this
+way. The clock shows a repeated label at its first projection, so an exclusion calendar has
+that start by the same label, and fails there itself. A policy that shifts missing labels
+gives another way: the exclusion can have the start by a label that it moves there.
+`next_fails_for_a_repeated_label_at_an_excluded_start` in
+[day_changes.rs](../tests/day_changes.rs) is such a case, in a zone of the caller.
 
 A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
 projects first to a start in the last second of the window, or of the bounds of the spec,
