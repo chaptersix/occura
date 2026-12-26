@@ -1408,7 +1408,9 @@ fn faults_of_a_rule() {
         (format!("{}é", longest(65_535)), "InputLimit"),
         ("FREQ=é;X".into(), "Invalid(NonAsciiRule)"),
         ("".into(), "Invalid(RulePart)"),
-        ("FREQ=YEARLY;".into(), "Invalid(RulePart)"),
+        // One `;` at the end is ignored.
+        ("FREQ=YEARLY;".into(), "ok"),
+        ("FREQ=YEARLY;;".into(), "Invalid(RulePart)"),
         ("FREQ=YEARLY;X-A=1;COUNT=0".into(), "Unsupported(RulePart)"),
         ("FREQ=YEARLY;COUNT= 2".into(), "Invalid(RuleWhitespace)"),
         (

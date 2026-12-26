@@ -1,10 +1,11 @@
 //! What ical-rs, ical4j, ical.js and libical return for the files of the corpus and for
 //! generated files, recorded in `results/`, against what `docs/icalendar.md` gives.
 //!
-//! The answer of the profile is that of the model, and the reader has to give the same. A
-//! library's answer then is that answer, or the answer for the file as the library's
-//! [habits](Habit) change it: the reader gets the changed file, and every start and end has
-//! to be the recorded one. What no habits give is in [`OTHER`], by the name of the file and
+//! The answer of the profile is that of the model, and the reader has to give the same, but
+//! for the forms that wait for step 2 of #241. A library's answer then is that answer, or
+//! the answer for the file as the library's [habits](Habit) change it: the model gets the
+//! changed file, and every start and end has to be the recorded one. The reader gets it if
+//! the file defines a zone, as this model takes no zone from a file. What no habits give is in [`OTHER`], by the name of the file and
 //! with the reason. A difference that has no reason fails the test. Find its cause in the
 //! line, the file and the profile. Don't give a habit a wider meaning, and don't take the
 //! number of libraries that agree for a reason.
@@ -241,7 +242,10 @@ impl File {
     }
 
     fn answer(&self) -> Answer {
-        reader(&self.octets(), &self.given)
+        match self.given.defined {
+            true => reader(&self.octets(), &self.given),
+            false => model(&self.octets(), &self.given),
+        }
     }
 
     /// Every component that can begin a row, as the range of its lines.
@@ -815,15 +819,18 @@ fn profile(input: &Input) -> Ours {
         model(&input.octets, &input.given),
         reader(&input.octets, &input.given),
     );
-    if let Some(difference) = differences(&input.octets, &model, &reader).first() {
-        panic!("{}: {}", input.name, difference.text);
+    for difference in differences(&input.octets, &model, &reader) {
+        let waits = difference.known == Some(Known::WaitsForStep2Of241);
+        assert!(waits, "{}: {}", input.name, difference.text);
     }
     let mut ours = by_key(model, &input.octets, input.set);
     let theirs = by_key(reader, &input.octets, input.set);
     if let (Ok(ours), Ok(theirs)) = (&mut ours, theirs) {
-        for (own, reader) in ours.values_mut().zip(theirs.into_values()) {
-            if let (Err(own), Err(reader)) = (own, reader) {
-                *own = reader;
+        for (key, own) in ours {
+            if let (Err(own), Some(Err(reader))) = (own, theirs.get(key)) {
+                if agrees(own, reader) {
+                    *own = reader.clone();
+                }
             }
         }
     }
@@ -950,37 +957,37 @@ const OUTCOMES: [(Library, [[usize; 5]; 4]); 4] = [
     (
         IcalRs,
         [
-            [124, 230, 4, 21, 0],
-            [144, 55, 1, 5, 0],
+            [138, 210, 4, 27, 0],
+            [151, 48, 1, 5, 0],
             [171, 0, 0, 29, 0],
-            [156, 107, 0, 25, 0],
+            [168, 95, 0, 25, 0],
         ],
     ),
     (
         Ical4j,
         [
-            [215, 127, 18, 19, 0],
-            [186, 11, 6, 2, 0],
+            [232, 107, 18, 22, 0],
+            [183, 9, 11, 2, 0],
             [200, 0, 0, 0, 0],
-            [121, 95, 12, 60, 0],
+            [133, 83, 12, 60, 0],
         ],
     ),
     (
         IcalJs,
         [
-            [154, 155, 7, 19, 44],
-            [134, 46, 1, 7, 17],
+            [171, 138, 7, 19, 44],
+            [141, 39, 1, 7, 17],
             [79, 0, 0, 0, 121],
-            [72, 107, 0, 109, 0],
+            [84, 95, 0, 109, 0],
         ],
     ),
     (
         Libical,
         [
-            [75, 249, 1, 39, 15],
-            [122, 56, 0, 19, 8],
+            [88, 231, 1, 44, 15],
+            [129, 49, 0, 19, 8],
             [59, 0, 0, 141, 0],
-            [133, 107, 0, 48, 0],
+            [145, 95, 0, 48, 0],
         ],
     ),
 ];
@@ -995,21 +1002,21 @@ const REPRODUCED: &[(Library, &[Habit], [usize; 4])] = &[
     (IcalRs, &[DueIsStart], [2, 2, 0, 0]),
     (IcalRs, &[SkipsGap], [2, 0, 0, 12]),
     (IcalRs, &[ExcludedDropped], [0, 1, 0, 0]),
-    (IcalRs, &[BareIgnored], [2, 0, 0, 0]),
+    (IcalRs, &[BareIgnored], [4, 0, 0, 0]),
     (Ical4j, &[CancelledStands], [3, 0, 0, 0]),
     (Ical4j, &[LastObject], [3, 0, 0, 12]),
     (Ical4j, &[LocalPeriods], [0, 0, 0, 24]),
     (Ical4j, &[ExactDays], [0, 0, 0, 12]),
-    (Ical4j, &[BareCancels], [4, 0, 0, 0]),
+    (Ical4j, &[BareCancels], [6, 0, 0, 0]),
     (Ical4j, &[OneOfRange], [2, 1, 0, 0]),
     (IcalJs, &[CancelledStands], [2, 0, 0, 0]),
     (IcalJs, &[CancelledStands, OtherEnd], [1, 0, 0, 0]),
-    (IcalJs, &[Later], [0, 0, 0, 12]),
+    (IcalJs, &[Later], [3, 0, 0, 12]),
     (IcalJs, &[StartDropped], [0, 1, 0, 12]),
     (IcalJs, &[UnmatchedDropped], [0, 4, 0, 0]),
     (IcalJs, &[OneOfRange], [1, 0, 0, 0]),
     (IcalJs, &[StartMonth], [0, 0, 0, 12]),
-    (Libical, &[MasterAlone], [20, 14, 39, 0]),
+    (Libical, &[MasterAlone], [24, 14, 39, 0]),
     (Libical, &[MasterAlone, CancelledStands], [1, 0, 0, 0]),
     (Libical, &[MasterAlone, LocalDates], [1, 0, 8, 0]),
     (Libical, &[MasterAlone, NoDay], [0, 0, 2, 0]),
@@ -1021,7 +1028,7 @@ const REPRODUCED: &[(Library, &[Habit], [usize; 4])] = &[
     (Libical, &[LocalDates], [1, 0, 12, 36]),
     (Libical, &[NoDay], [0, 0, 3, 0]),
     (Libical, &[NoDay, LocalDates], [0, 0, 1, 0]),
-    (Libical, &[NoEnd], [8, 2, 32, 0]),
+    (Libical, &[NoEnd], [9, 2, 32, 0]),
     (Libical, &[NoEnd, LocalDates], [0, 0, 12, 0]),
     (Libical, &[NoEnd, NoDay], [0, 0, 3, 0]),
     (Libical, &[NoEnd, DueIsStart], [1, 2, 0, 0]),
@@ -1042,6 +1049,8 @@ const OTHER: &[(Library, Outcome, &[&str], &str)] = &[
     (IcalRs, Differs, &["caldavtester/sharing-peruser-data-inject-1.ics"], "A component with an unknown name and the same UID hides the event. A defect: RFC 5545 §3.6: \"Applications MUST ignore x-comp and iana-comp values they don't recognize\"."),
     (IcalRs, Differs, &["irregular-start-in-gap-"], "DTSTART in the gap stands and isn't counted, so that COUNT gives one more. The profile: DTSTART is the first of the count."),
     (IcalRs, Differs, &["irregular-week-number-without-day-"], "BYWEEKNO without a day gives a second day, June 2, 2013. A defect: the profile inherits the weekday of DTSTART, a Saturday."),
+    (IcalRs, Differs, &["until-a-second-before-a-floating-start.ics", "until-a-second-before-a-utc-start.ics", "until-a-second-before-a-zoned-start.ics", "until-before-both-instants-of-a-start.ics"], "DTSTART stands with an UNTIL one second before it, and not with one a day before. The profile: UNTIL is a bound to the second, and DTSTART after it is no instance."),
+    (Ical4j, Refuses, &["caldavtester/alarm-dismissal-5.ics", "caldavtester/errors-47.ics", "caldavtester/errors-48.ics", "caldavtester/implicit-automodes-data-1.ics", "caldavtester/put-12.ics"], "It refuses `P1DT`, a `T` without a time after it. The profile reads `P1D`."),
     (Ical4j, Refuses, &["broken-parameters-of-a-skipped-property.ics", "cr-in-a-skipped-property.ics", "skipped-parameters.ics", "parameters-that-the-property-does-not-read.ics"], "It checks the parameters of every property (9)."),
     (Ical4j, Refuses, &["calendar-properties-that-are-skipped.ics", "sequence-and-stamp-of-a-master.ics", "stamp-in-an-unknown-zone.ics", "stamp-with-a-zone.ics", "undated-due-is-not-read.ics", "dates-of-a-dropped-override.ics", "leap-second-on-a-date.ics"], "It reads the value of every property that it knows, also where nothing uses it. The profile: a value counts where it is used."),
     (Ical4j, Refuses, &["empty-lines.ics"], "An empty line is a malformed one (6)."),
@@ -1050,6 +1059,7 @@ const OTHER: &[(Library, Outcome, &[&str], &str)] = &[
     (Ical4j, Refuses, &["caldavtester/privatecomments-38.ics", "caldavtester/timezoneservice-GB.ics", "caldavtester/timezoneservice-London.ics", "caldavtester/vtodos-5.ics", "icalendar/calendars-empty_RDATE.ics", "icalendar/calendars-parsing_error_in_UTC_offset.ics"], "Its parser ends the stream at a value or a component that the rows don't need. The result file holds no more than the class of the error."),
     (Ical4j, Differs, &["cancelled-start-names-no-zone.ics"], "It asks for the zone of a cancelled override. The profile: nothing uses its DTSTART."),
     (Ical4j, Differs, &["due-in-a-cancelled-override.ics"], "The cancelled override stands, and its DUE is the end of the event (14)."),
+    (Ical4j, Differs, &["empty-uid.ics"], "A row with an empty UID gives nothing, and one without the property gives its event. The profile treats both the same (27)."),
     (Ical4j, Differs, &["fold-inside-a-character.ics"], "It decodes each physical line before it unfolds them (1)."),
     (Ical4j, Differs, &["last-of-equal-overrides.ics"], "Both of two equal overrides stand. The profile takes the later line."),
     (Ical4j, Differs, &["one-uid-on-three-types.ics", "properties-that-are-skipped.ics", "vobject/Component-VCalendarTest-33.ics"], "One series for each UID, whatever the components are (26)."),
@@ -1068,7 +1078,6 @@ const OTHER: &[(Library, Outcome, &[&str], &str)] = &[
     (IcalJs, Differs, &["lowercase-letters-in-dates.ics"], "It compares the text of a key, so that `t` and `z` in lower case name no instance."),
     (IcalJs, Differs, &["quoted-delimiters.ics"], "It ends a parameter at a delimiter in quotes. A defect: RFC 5545 §3.2 allows `;`, `:` and `,` there."),
     (IcalJs, Differs, &["start-in-a-gap-that-is-skipped.ics", "start-in-a-gap.ics", "irregular-rule-through-gap-", "irregular-start-in-gap-"], "A reading in a gap has the offset after it, an hour too early. RFC 5545 §3.3.5: \"using the UTC offset before the gap\"."),
-    (IcalJs, Differs, &["until-between-the-instants-of-a-start-that-is-both.ics", "until-between-the-instants-of-a-start-that-is-the-later.ics", "until-between-the-instants-of-a-start.ics"], "A repeated DTSTART is the later instant, which is after UNTIL here. RFC 5545 §3.3.5: \"the first occurrence\"."),
     (IcalJs, Differs, &["calendarserver/test_icalendar-238.ics", "calendarserver/test_icalendar-241.ics", "irregular-end-across-change-"], "The length between DTSTART and DTEND is added to the clock reading, so that an end after a change is an hour off. The profile keeps the exact length."),
     (IcalJs, Differs, &["irregular-week-number-without-day-"], "BYWEEKNO without a day gives nothing at all. The profile gives the weekday of DTSTART."),
     (Libical, Refuses, &["controls-in-skipped-properties.ics"], "NUL ends its text. The profile doesn't look at the value of a skipped property (9)."),
@@ -1094,20 +1103,19 @@ const READS: &[(&str, [usize; 4])] = &[
     ("Invalid(DateOrTime)", [4, 2, 4, 4]),
     ("Invalid(DateParameters)", [4, 0, 3, 4]),
     ("Invalid(DateSyntax)", [1, 1, 1, 1]),
-    ("Invalid(DateTimeSyntax)", [14, 3, 5, 14]),
+    ("Invalid(DateTimeSyntax)", [15, 3, 5, 15]),
     ("Invalid(DuplicateParameter)", [3, 3, 3, 3]),
     ("Invalid(DuplicateRulePart)", [1, 1, 1, 1]),
     ("Invalid(DuplicateStart)", [2, 2, 2, 2]),
-    ("Invalid(DurationSyntax)", [25, 0, 24, 25]),
     ("Invalid(EmptyParameter)", [4, 0, 3, 4]),
     ("Invalid(EmptyRulePart)", [1, 0, 0, 1]),
-    ("Invalid(EndNotLater)", [16, 15, 14, 16]),
+    ("Invalid(EndNotLater)", [12, 12, 12, 12]),
     ("Invalid(EndWithDuration)", [1, 1, 1, 1]),
     ("Invalid(Frequency)", [3, 0, 0, 3]),
     ("Invalid(IcalMaster)", [16, 16, 15, 16]),
-    ("Invalid(IcalRepeated)", [7, 5, 5, 7]),
+    ("Invalid(IcalRepeated)", [5, 3, 3, 5]),
     ("Invalid(IcalSequence)", [9, 1, 7, 9]),
-    ("Invalid(IcalUid)", [17, 16, 16, 16]),
+    ("Invalid(IcalUid)", [1, 1, 0, 0]),
     ("Invalid(MissingFrequency)", [1, 0, 0, 1]),
     ("Invalid(MissingStart)", [6, 6, 2, 6]),
     ("Invalid(NegativeDuration)", [13, 13, 13, 13]),
@@ -1121,12 +1129,11 @@ const READS: &[(&str, [usize; 4])] = &[
     ("Invalid(PositionWithoutDate)", [1, 0, 1, 1]),
     ("Invalid(PositiveInteger)", [4, 3, 3, 4]),
     ("Invalid(Property)", [6, 6, 2, 6]),
-    ("Invalid(RulePart)", [2, 1, 1, 2]),
+    ("Invalid(RulePart)", [1, 0, 0, 1]),
     ("Invalid(RuleWhitespace)", [1, 0, 0, 1]),
     ("Invalid(SelectorRange)", [6, 1, 1, 6]),
     ("Invalid(SelectorSyntax)", [4, 1, 1, 4]),
     ("Invalid(Tzid)", [1, 0, 1, 1]),
-    ("Invalid(UntilBeforeStart)", [8, 7, 8, 8]),
     ("Invalid(UntilType)", [6, 5, 6, 6]),
     ("Invalid(ValueType)", [1, 0, 1, 1]),
     ("Invalid(WeekNumberFrequency)", [1, 1, 0, 1]),
@@ -1134,17 +1141,16 @@ const READS: &[(&str, [usize; 4])] = &[
     ("Invalid(Weekday)", [5, 1, 0, 5]),
     ("Invalid(WeeklyMonthDay)", [1, 1, 0, 1]),
     ("Invalid(YearDayFrequency)", [1, 1, 0, 1]),
-    ("Invalid(ZeroLength)", [1, 1, 1, 2]),
-    ("MissingZone", [45, 19, 44, 44]),
+    ("MissingZone", [50, 19, 48, 48]),
     ("OutOfRange", [2, 1, 1, 2]),
-    ("Unsupported(ExpectedUtc)", [3, 1, 3, 3]),
+    ("Unsupported(ExpectedUtc)", [2, 0, 2, 2]),
     ("Unsupported(LeapSecond)", [6, 0, 4, 6]),
-    ("Unsupported(MixedTimeBases)", [23, 20, 19, 19]),
+    ("Unsupported(MixedTimeBases)", [15, 15, 14, 14]),
     ("Unsupported(MultipleRules)", [1, 1, 1, 1]),
     ("Unsupported(Parameter)", [1, 1, 1, 1]),
-    ("Unsupported(Property)", [17, 17, 14, 18]),
-    ("Unsupported(RulePart)", [2, 0, 1, 2]),
-    ("Unsupported(SubdailyDate)", [1, 0, 0, 1]),
+    ("Unsupported(Property)", [18, 18, 15, 19]),
+    ("Unsupported(RulePart)", [21, 0, 19, 21]),
+    ("Unsupported(SubdailyDate)", [2, 0, 1, 2]),
     ("Unsupported(ValueType)", [5, 1, 3, 5]),
     ("Unsynchronized", [13, 13, 13, 13]),
     ("stream InputLimit", [3, 3, 3, 3]),
@@ -1185,14 +1191,6 @@ const AGAINST: &[(&str, &[&str])] = &[
         &["icalendar/calendars-pacific_fiji.ics", "second-start.ics"],
     ),
     (
-        "Invalid(EndNotLater)",
-        &[
-            "end-equal-to-the-start.ics",
-            "override-that-ends-when-it-starts.ics",
-            "to-do-due-when-it-starts.ics",
-        ],
-    ),
-    (
         "Invalid(EndWithDuration)",
         &["end-and-duration-in-an-override.ics"],
     ),
@@ -1200,23 +1198,13 @@ const AGAINST: &[(&str, &[&str])] = &[
     (
         "Invalid(IcalRepeated)",
         &[
-            "repeated-status-before-a-bad-rule.ics",
+            "basis-of-the-end-before-a-second-end.ics",
             "second-key-before-the-label.ics",
-            "sequence-twice.ics",
             "start-twice.ics",
-            "uid-twice.ics",
         ],
     ),
     ("Invalid(IcalSequence)", &["negative-sequence.ics"]),
-    (
-        "Invalid(IcalUid)",
-        &[
-            "irregular-no-uid-",
-            "no-uid.ics",
-            "override-without-a-uid.ics",
-            "vobject/Component-VCalendarTest-16.ics",
-        ],
-    ),
+    ("Invalid(IcalUid)", &["override-without-a-uid.ics"]),
     (
         "Invalid(MissingStart)",
         &[
@@ -1233,30 +1221,17 @@ const AGAINST: &[(&str, &[&str])] = &[
         "Invalid(PositiveInteger)",
         &["count-with-a-sign.ics", "interval-with-a-sign.ics"],
     ),
-    (
-        "Invalid(RulePart)",
-        &["rule-that-ends-with-a-semicolon.ics"],
-    ),
     ("Invalid(SelectorSyntax)", &["month-with-a-sign.ics"]),
-    (
-        "Invalid(UntilBeforeStart)",
-        &[
-            "excluded-label-before-until.ics",
-            "until-before-a-start-that-is-skipped.ics",
-            "until-before-the-label-of-the-end.ics",
-        ],
-    ),
     (
         "Invalid(UntilType)",
         &[
             "caldavtester/floating-7.ics",
             "calendarserver/test_icalendar-233.ics",
-            "calendarserver/test_icalendar-8.ics",
+            "repeated-status-before-a-bad-rule.ics",
             "until-of-another-type.ics",
             "vobject/Recur-EventIterator-ExpandFloatingTimesTest-1.ics",
         ],
     ),
-    ("Invalid(ZeroLength)", &["zero-duration.ics"]),
     (
         "MissingZone",
         &[
@@ -1265,16 +1240,11 @@ const AGAINST: &[(&str, &[&str])] = &[
             "second-key-in-an-unknown-zone.ics",
         ],
     ),
-    ("Unsupported(ExpectedUtc)", &["empty-stamp.ics"]),
     (
         "Unsupported(MixedTimeBases)",
         &[
-            "basis-of-the-end-before-a-second-end.ics",
             "basis-of-the-key-before-a-second-key.ics",
             "date-key-and-a-key-in-an-unknown-zone.ics",
-            "key-names-the-zone-before-a-start.ics",
-            "utc-start-and-zoned-end-without-a-master.ics",
-            "utc-start-and-zoned-end.ics",
         ],
     ),
     ("Unsupported(Parameter)", &["range-this-and-prior.ics"]),
@@ -1294,6 +1264,8 @@ const AGAINST: &[(&str, &[&str])] = &[
             "cancelled-master.ics",
             "cancelled-override.ics",
             "end-names-the-zone.ics",
+            "key-names-the-zone-before-a-start.ics",
+            "utc-start-and-zoned-end-without-a-master.ics",
             "vobject/Component-VCalendarTest-33.ics",
         ],
     ),
@@ -1372,10 +1344,9 @@ const CHOICES: &[(u8, &str, [Outcome; 4])] = &[
     (14, "due-in-an-override", [Reads, Reads, Reads, Reads]),
     (14, "duration-in-a-journal", [Reads, Reads, NotAsked, Reads]),
     (15, "repeated-status-before-a-bad-rule", [Reads, Reads, Reads, Reads]),
-    (15, "sequence-twice", [Reads, Reads, Reads, Reads]),
     (15, "start-twice", [Reads, Reads, Reads, Reads]),
     (15, "two-keys", [Reads, Same, Same, Reads]),
-    (15, "uid-twice", [Reads, Reads, Reads, Reads]),
+    (15, "uid-twice", [Same, Same, Same, Same]),
     (15, "version-twice", [Reads, Reads, Reads, Reads]),
     (16, "event-in-an-event", [Reads, Reads, Reads, Reads]),
     (17, "object-not-closed", [Same, Same, Same, Same]),
@@ -1390,9 +1361,8 @@ const CHOICES: &[(u8, &str, [Outcome; 4])] = &[
     (24, "method-cancel", [Same, Same, Same, Same]),
     (25, "one-uid-in-two-objects", [Same, Differs, NotAsked, NotAsked]),
     (26, "one-uid-on-three-types", [Differs, Differs, NotAsked, Differs]),
-    (27, "empty-uid", [Reads, Reads, Reads, Reads]),
-    (27, "no-uid", [Reads, Reads, Reads, Reads]),
-    (27, "override-without-a-uid", [Reads, Reads, NotAsked, NotAsked]),
+    (27, "empty-uid", [Same, Differs, Same, Same]),
+    (27, "no-uid", [Same, Same, Same, Same]),
     (28, "delimiters-in-a-value", [Same, Same, Same, Same]),
     (28, "uid-with-escapes", [Differs, Same, Same, Differs]),
     (28, "uids-equal-once-decoded", [Differs, Same, Same, Differs]),
@@ -1405,7 +1375,6 @@ const CHOICES: &[(u8, &str, [Outcome; 4])] = &[
     (31, "to-do-on-a-date", [Differs, Same, NotAsked, Differs]),
     (31, "to-do-without-an-end", [Same, Same, NotAsked, Differs]),
     (32, "override-line-before-the-master", [Reads, Same, Same, Reads]),
-    (32, "repeated-status-before-a-bad-rule", [Reads, Reads, Reads, Reads]),
     (33, "fold-removes-one-blank", [Reads, Same, Same, Reads]),
     (34, "sequence-that-is-no-integer", [Reads, Same, Reads, Reads]),
     (34, "stamp-not-in-utc", [Reads, Same, Reads, Reads]),
@@ -1417,6 +1386,9 @@ const CHOICES: &[(u8, &str, [Outcome; 4])] = &[
     (42, "missing-stamp-is-the-earliest", [Same, Same, Same, Differs]),
     (42, "no-dtstamp", [Same, Same, Same, Same]),
     (43, "component-that-gives-no-lines", [Reads, Reads, Reads, Reads]),
+    (65, "override-without-a-uid", [Reads, Reads, NotAsked, NotAsked]),
+    (66, "empty-stamp", [Same, Same, Same, Differs]),
+    (66, "sequence-twice", [Same, Same, Same, Differs]),
 ];
 
 const WITHOUT_A_RECORD: [u8; 2] = [39, 40];
@@ -1514,7 +1486,8 @@ fn every_recorded_answer_has_its_reason() {
         expected,
         CHOICES.iter().map(|row| ((row.0, row.1), row.2)).collect()
     );
-    for choice in 1..=43 {
+    // From 44 to 64 they are about the zones of a file: see `vtimezone_recorded.rs`.
+    for choice in (1..=43).chain(65..=66) {
         let recorded = CHOICES.iter().any(|row| row.0 == choice);
         assert_ne!(
             recorded,
@@ -1562,5 +1535,5 @@ fn every_long_file_and_every_search() {
             }
         }
     }
-    assert_eq!(rows, 139, "rows with a reason of their own");
+    assert_eq!(rows, 141, "rows with a reason of their own");
 }

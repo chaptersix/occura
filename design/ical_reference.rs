@@ -64,6 +64,7 @@ pub const REPEATED: Fault = Invalid(Some("IcalRepeated"));
 const PARAMETER: Fault = Invalid(Some("Parameter"));
 const QUOTES: Fault = Invalid(Some("ParameterQuotes"));
 pub const FORBIDDEN: Fault = Invalid(Some("Property"));
+const NO_UID: Fault = Invalid(Some("IcalUid"));
 const REFUSED: Fault = Unsupported(Some("Property"));
 const MIXED: Fault = Unsupported(Some("MixedTimeBases"));
 
@@ -544,26 +545,22 @@ pub fn unescape_text(text: &str) -> String {
     out
 }
 
-/// Every fault of one line that a UID can have, and its value.
+/// Every fault of one line that a UID can have alone, and its value, empty or not.
 fn uid(property: &Property) -> Result<String, Fault> {
     property.unreadable()?;
     property.controlled()?;
-    property.repeated()?;
-    let value = cut(&property.line)?.value;
-    match value.is_empty() {
-        true => Err(Invalid(Some("IcalUid"))),
-        false => Ok(unescape_text(&value)),
-    }
+    Ok(unescape_text(&cut(&property.line)?.value))
 }
 
 /// "The UID of a component is known if".
 fn known_uid(properties: &[Property]) -> Option<String> {
-    let mut lines = properties.iter().filter(|p| p.name == "UID");
-    let only = lines.next()?;
-    match lines.next() {
-        Some(_) => None,
-        None => uid(only).ok(),
-    }
+    let lines = properties.iter().filter(|p| p.name == "UID");
+    let values: Vec<String> = lines.map(uid).collect::<Result<_, _>>().ok()?;
+    let first = values.first().filter(|value| !value.is_empty())?;
+    values
+        .iter()
+        .all(|value| value == first)
+        .then(|| first.clone())
 }
 
 /// The faults of a line directly in a VCALENDAR.
@@ -776,7 +773,11 @@ fn period(text: &str, tzid: Option<&str>) -> Result<(When, End), Fault> {
     // "The start of a period is read before its end."
     let start = when(start, tzid, false).map_err(unnamed)?;
     let end = match end.starts_with(['P', 'p', '+', '-']) {
-        true => End::After(duration(end)?.0),
+        // "The duration of a period is more than zero."
+        true => match duration(end)?.0 {
+            zero if zero == Length::default() => return Err(Invalid(None)),
+            length => End::After(length),
+        },
         false => End::At(when(end, tzid, false).map_err(unnamed)?),
     };
     Ok((start, end))
@@ -861,7 +862,8 @@ pub fn rule(value: &str, date: bool) -> Result<Recur, Fault> {
         alone: false,
     };
     let mut seen = BTreeSet::new();
-    for text in value.split(';') {
+    // "One `;` at the end of the value is ignored."
+    for text in value.strip_suffix(';').unwrap_or(value).split(';') {
         part(text, date, &mut seen, &mut out).map_err(|fault| match fault {
             Invalid(_) if value.contains([' ', '\t']) => Invalid(Some("RuleWhitespace")),
             fault => fault,
@@ -1030,21 +1032,27 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
         return Err(InputLimit);
     }
 
-    // Each line in turn. A date is also kept with whether it is an RDATE or EXDATE.
-    let mut before: Vec<(Basis, bool)> = Vec::new();
-    let mut compare = |when: &When, listed: bool| {
-        let loose = |(basis, listed): (&Basis, bool), other: &Basis| {
-            listed && *basis == Basis::Utc && matches!(other, Basis::Zoned(_))
+    // Each line in turn. A date is also kept with its property.
+    let mut before: Vec<(Basis, String)> = Vec::new();
+    let mut compare = |when: &When, name: &str| {
+        let absolute = |basis: &Basis| matches!(basis, Basis::Utc | Basis::Zoned(_));
+        // "A DTEND in UTC or with a TZID differs from no other value in UTC or with a
+        // TZID", and an RDATE or EXDATE in UTC from none with a TZID.
+        let loose = |(basis, name): (&Basis, &str), other: &Basis| match name {
+            "DTEND" => absolute(basis) && absolute(other),
+            "DTSTART" => false,
+            _ => *basis == Basis::Utc && absolute(other),
         };
-        let agrees = |(basis, was_listed): &(Basis, bool)| {
+        let agrees = |(basis, earlier): &(Basis, String)| {
+            // An RDATE in UTC and a DTSTART in UTC are of one basis.
             *basis == when.basis
-                || loose((basis, *was_listed), &when.basis)
-                || loose((&when.basis, listed), basis)
+                || loose((basis, earlier), &when.basis)
+                || loose((&when.basis, name), basis)
         };
         if !before.iter().all(agrees) {
             return Err(MIXED);
         }
-        let seen = (when.basis.clone(), listed);
+        let seen = (when.basis.clone(), name.to_string());
         if !before.contains(&seen) {
             before.push(seen);
         }
@@ -1064,7 +1072,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
                 // a repetition."
                 for text in cut.value.split(',') {
                     let when = when(text, tzid, cut.date())?;
-                    compare(&when, false)?;
+                    compare(&when, name)?;
                     if slot.replace(when).is_some() {
                         return Err(Invalid(twice));
                     }
@@ -1084,7 +1092,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
             _ if cut.period() => {
                 for text in cut.value.split(',') {
                     let (start, end) = period(text, tzid)?;
-                    compare(&start, true)?;
+                    compare(&start, name)?;
                     if let End::At(end) = &end {
                         if end.basis != start.basis {
                             return Err(MIXED);
@@ -1099,7 +1107,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
             _ => {
                 for text in cut.value.split(',') {
                     let when = when(text, tzid, cut.date())?;
-                    compare(&when, true)?;
+                    compare(&when, name)?;
                     match name.as_str() {
                         "RDATE" => additions.push((when, None)),
                         _ => exclusions.push(when),
@@ -1121,8 +1129,10 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
     if date && length.is_some_and(|(_, timed)| timed) {
         return Err(Invalid(None));
     }
-    let apart = !matches!(start.basis, Basis::Utc | Basis::Date);
-    if !apart && dtend.as_ref().is_some_and(|end| end.label <= start.label) {
+    // "UTC and DATE values are compared when parsed."
+    let as_written = matches!(start.basis, Basis::Utc | Basis::Date);
+    let before = |end: &When| end.basis == start.basis && end.label < start.label;
+    if as_written && dtend.as_ref().is_some_and(before) {
         return Err(Invalid(None));
     }
     let long = |end: &End| matches!(end, End::After(length) if too_long(*length));
@@ -1146,7 +1156,7 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
     })
 }
 
-/// Step 5 of "The faults of a rule". For a zoned start `compile` compares the UNTIL.
+/// Step 5 of "The faults of a rule". An UNTIL before the start is none of them.
 fn bind(recur: Recur, start: &When) -> Result<(Rule, Bound), Fault> {
     let Recur {
         mut rule,
@@ -1159,14 +1169,19 @@ fn bind(recur: Recur, start: &When) -> Result<(Rule, Bound), Fault> {
         Basis::Floating => Basis::Floating,
         Basis::Date => Basis::Date,
     };
+    // "On a DATE start a local time gives its date."
+    let until = until.map(|until| match (&start.basis, &until.basis) {
+        (Basis::Date, Basis::Floating) => When {
+            basis: Basis::Date,
+            label: until.label.div_euclid(DAY) * DAY,
+        },
+        _ => until,
+    });
     let bound = match (count, until) {
         (Some(count), _) => Bound::Count(count),
         (None, None) => Bound::None,
         (None, Some(until)) if until.basis != wanted => {
             return Err(Invalid(Some("UntilType")));
-        }
-        (None, Some(until)) if start.basis == wanted && until.label < start.label => {
-            return Err(Invalid(Some("UntilBeforeStart")));
         }
         (None, Some(until)) => Bound::Until(until.label),
     };
@@ -1320,7 +1335,8 @@ struct Master {
     length: Length,
 }
 
-fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
+/// `of_end` is the clock of a DTEND that has another basis than DTSTART.
+fn compile(fragment: Fragment, clock: &Clock, of_end: &Clock) -> Result<Master, Fault> {
     let date = fragment.start.basis == Basis::Date;
     let mut exclusions = BTreeSet::new();
     for when in &fragment.exclusions {
@@ -1330,22 +1346,15 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
     for (when, _) in &fragment.additions {
         starts.push(clock.resolve(when)?);
     }
-    // "UNTIL is compared with the first instant that the policy selects for the start
-    // [...] Where the policy selects none, there is no comparison."
-    let selected = clock.resolve(&fragment.start)?;
-    if let (Basis::Zoned(_), Some((_, Bound::Until(until)))) =
-        (&fragment.start.basis, &fragment.rule)
-    {
-        if selected.iter().min().is_some_and(|first| until < first) {
-            return Err(Invalid(Some("UntilBeforeStart")));
-        }
-    }
+    clock.resolve(&fragment.start)?;
     let length = match &fragment.end {
-        None if date => Length::new(1, 0),
-        None => Length::default(),
+        None => Length::new(i64::from(date), 0),
+        // "A DATE event whose end equals its start, or whose DURATION is zero, lasts one
+        // day."
+        Some(End::After(length)) if date => Length::new(length.days.max(1), 0),
         Some(End::After(length)) => *length,
-        Some(End::At(end)) if date => Length::new((end.label - fragment.start.label) / DAY, 0),
-        Some(End::At(end)) => span(&fragment.start, end, clock)?,
+        Some(End::At(end)) if date => days(&fragment.start, end),
+        Some(End::At(end)) => span(&fragment.start, end, clock, of_end)?,
     };
     let mut lengths: BTreeMap<i64, Vec<Length>> = BTreeMap::new();
     let mut additions = BTreeSet::new();
@@ -1354,7 +1363,10 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
         let length = match end {
             None => continue,
             Some(End::After(length)) => *length,
-            Some(End::At(end)) => span(start, end, clock)?,
+            Some(End::At(end)) => match span(start, end, clock, clock)? {
+                zero if zero == Length::default() => return Err(Invalid(None)),
+                length => length,
+            },
         };
         for instant in instants {
             lengths.entry(instant).or_default().push(length);
@@ -1369,14 +1381,20 @@ fn compile(fragment: Fragment, clock: &Clock) -> Result<Master, Fault> {
     })
 }
 
-/// R(end) − R(start), with the end resolved first and then compared.
-fn span(start: &When, end: &When, clock: &Clock) -> Result<Length, Fault> {
-    let end = clock.written(end)?;
+/// The days from one DATE to another, and one from a date to itself.
+fn days(start: &When, end: &When) -> Length {
+    Length::new(((end.label - start.label) / DAY).max(1), 0)
+}
+
+/// R(end) − R(start), each in its own zone, with the end resolved first and then
+/// compared.
+fn span(start: &When, end: &When, clock: &Clock, of_end: &Clock) -> Result<Length, Fault> {
+    let end = of_end.written(end)?;
     let start = match start.basis {
         Basis::Utc => start.label,
         _ => clock.zone.one(start.label, clock.policy),
     };
-    match end > start {
+    match end >= start {
         true => Ok(Length::new(0, end - start)),
         false => Err(Invalid(None)),
     }
@@ -1467,12 +1485,18 @@ struct Override {
     written_key: When,
     range: bool,
     cancelled: bool,
-    sequence: i64,
-    dtstamp: Option<i64>,
+    sequence: Revised<i64>,
+    dtstamp: Revised<Option<i64>>,
     /// Of a kept override that is not cancelled.
     start: i64,
     length: Option<Length>,
+    /// The clock of a DTSTART in another zone than the series.
+    own: Option<Clock>,
 }
+
+/// SEQUENCE or DTSTAMP: a value, or the fault that it is only if the value has to
+/// decide between two overrides.
+type Revised<T> = Result<T, Error>;
 
 /// A row that was built.
 #[derive(Debug)]
@@ -1525,7 +1549,10 @@ impl Series {
             items.push(Item {
                 key: o.key,
                 start: o.start,
-                end: end(o.start, o.length),
+                end: match (&o.own, o.length) {
+                    (Some(own), Some(length)) => own.end(o.start, length, date),
+                    _ => end(o.start, o.length),
+                },
             });
         }
         let instances = match &self.master {
@@ -1613,6 +1640,23 @@ impl Bases<'_> {
         Ok(())
     }
 
+    /// DTSTART or DTEND of an override, and its zone if that is not the zone of the
+    /// series. `any` says whether it can have a zone of its own.
+    fn admit_date(&mut self, basis: &Basis, any: bool) -> Result<Option<Clock>, Fault> {
+        use Basis::*;
+        let absolute = |basis: &Basis| matches!(basis, Utc | Zoned(_));
+        let named = self.seen.iter().any(|basis| matches!(basis, Zoned(_)));
+        // Without a zone so far the first TZID names that of the series.
+        let first = !self.master && !named;
+        let other = matches!(basis, Zoned(_)) && !self.seen.contains(basis) && !first;
+        if !(any && other && self.seen.iter().all(absolute)) {
+            return self.admit(basis).map(|()| None);
+        }
+        let policy = self.context.policy;
+        let zone = self.context.zone(basis)?;
+        Ok(Some(Clock { zone, policy }))
+    }
+
     /// The basis of the series.
     fn series(&self) -> Option<Basis> {
         let zoned = self.seen.iter().find(|basis| **basis != Basis::Utc);
@@ -1668,20 +1712,40 @@ impl Component {
         if let Some((&line, fault)) = faults.first_key_value() {
             return Err(fault.at(line));
         }
-        match self.has(&["UID"]) {
+        // "An override needs a UID."
+        match self.has(&["UID"]) || !self.overrides() {
             true => Ok(()),
-            false => Err(Invalid(Some("IcalUid")).at(self.line)),
+            false => Err(NO_UID.at(self.line)),
         }
+    }
+
+    /// Whether an earlier line of this name has another value. An earlier line with a
+    /// fault is reported before this one.
+    fn differs(&self, property: &Property, value: impl Fn(&Property) -> Option<String>) -> bool {
+        let mut all = self.properties.iter().filter(|p| p.name == property.name);
+        all.next().map(&value) != Some(value(property))
     }
 
     fn line(&self, property: &Property) -> Result<(), Fault> {
         property.unreadable()?;
         match property.name.as_str() {
-            "UID" => uid(property).map(|_| ()),
+            "UID" => match uid(property)? {
+                empty if empty.is_empty() && self.overrides() => Err(NO_UID),
+                _ if self.differs(property, |p| uid(p).ok()) => Err(REPEATED),
+                _ => Ok(()),
+            },
             "STATUS" => {
                 property.controlled()?;
-                property.repeated()?;
-                cut(&property.line).map(|_| ())
+                cut(&property.line)?;
+                // The earlier line can be malformed. Then its own fault comes first.
+                let value = |p: &Property| {
+                    p.unreadable().ok()?;
+                    Some(cut(&p.line).ok()?.value.to_ascii_uppercase())
+                };
+                match self.differs(property, value) {
+                    true => Err(REPEATED),
+                    false => Ok(()),
+                }
             }
             "DTSTART" | "DTEND" | "DUE" | "DURATION" | "RRULE" | "RDATE" | "EXDATE"
                 if !self.overrides() =>
@@ -1694,12 +1758,13 @@ impl Component {
         }
     }
 
-    /// SEQUENCE, by "Overrides".
-    fn sequence(&self) -> Result<i64, Error> {
-        let mut sequence = 0;
+    /// SEQUENCE, by "Overrides". Lines with different values have none that is known.
+    fn sequence(&self) -> Result<Revised<i64>, Error> {
+        let mut sequence = None;
         for property in self.named(&["SEQUENCE"]) {
             let read = || {
-                let text = property.once(self.kind)?.value;
+                property.controlled()?;
+                let text = cut(&property.line)?.value;
                 let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
                 let size = match digits.is_empty() || !digits.bytes().all(|d| d.is_ascii_digit()) {
                     true => None,
@@ -1715,23 +1780,34 @@ impl Component {
                     _ => Err(Invalid(Some("IcalSequence"))),
                 }
             };
-            sequence = read().map_err(|fault| property.at(fault))?;
+            let value = read().map_err(|fault| property.at(fault))?;
+            sequence = Some(match sequence {
+                Some(Ok(earlier)) if earlier != value => Err(property.at(REPEATED)),
+                Some(known) => known,
+                None => Ok(value),
+            });
         }
-        Ok(sequence)
+        Ok(sequence.unwrap_or(Ok(0)))
     }
 
-    /// DTSTAMP. A missing one "comes before any other".
-    fn dtstamp(&self) -> Result<Option<i64>, Error> {
-        let mut dtstamp = None;
+    /// DTSTAMP. A missing one "comes before any other". An empty one has no value that is
+    /// known.
+    fn dtstamp(&self) -> Result<Revised<Option<i64>>, Error> {
+        const EXPECTED: Fault = Unsupported(Some("ExpectedUtc"));
+        let mut dtstamp = Ok(None);
         for property in self.named(&["DTSTAMP"]) {
             let read = || {
                 let text = property.once(self.kind)?.value;
                 match text.ends_with(['Z', 'z']) {
-                    true => when(&text, None, false),
-                    false => Err(Unsupported(Some("ExpectedUtc"))),
+                    _ if text.is_empty() => Ok(None),
+                    true => when(&text, None, false).map(Some),
+                    false => Err(EXPECTED),
                 }
             };
-            dtstamp = Some(read().map_err(|fault| property.at(fault))?.label);
+            dtstamp = match read().map_err(|fault| property.at(fault))? {
+                Some(when) => Ok(Some(when.label)),
+                None => Err(property.at(EXPECTED)),
+            };
         }
         Ok(dtstamp)
     }
@@ -1773,6 +1849,7 @@ impl Component {
             dtstamp: self.dtstamp()?,
             start: key,
             length: None,
+            own: None,
         })
     }
 
@@ -1781,23 +1858,18 @@ impl Component {
         let whole = |fault: Fault| fault.at(self.line);
         let mut dtstart: Option<When> = None;
         let mut dtend: Option<When> = None;
+        let mut of_end = None;
         for (names, slot) in [(&["DTSTART"][..], 0), (&["DTEND", "DUE"][..], 1)] {
             for property in self.named(names) {
                 let cut = property.once(self.kind);
                 let when = cut.and_then(|cut| cut.when());
                 let when = when.map_err(|fault| property.at(fault))?;
-                // "both in UTC or both in the zone", whatever the zone.
-                if slot == 1
-                    && dtstart
-                        .as_ref()
-                        .is_some_and(|start| start.basis != when.basis)
-                {
-                    return Err(whole(MIXED));
-                }
-                bases.admit(&when.basis).map_err(whole)?;
+                // "The DTSTART of a range is in UTC or in the zone of the series."
+                let any = slot == 1 || !o.range;
+                let own = bases.admit_date(&when.basis, any).map_err(whole)?;
                 match slot {
-                    0 => dtstart = Some(when),
-                    _ => dtend = Some(when),
+                    0 => (dtstart, o.own) = (Some(when), own),
+                    _ => (dtend, of_end) = (Some(when), own),
                 }
             }
         }
@@ -1817,29 +1889,73 @@ impl Component {
             return Err(whole(Invalid(None)));
         }
         if let Some(dtstart) = &dtstart {
-            o.start = clock.written(dtstart).map_err(whole)?;
+            let own = o.own.as_ref().unwrap_or(&clock);
+            o.start = own.written(dtstart).map_err(whole)?;
         }
         o.length = match (&dtend, length) {
             (Some(end), _) => {
                 // "For a DATE the dates are the written ones", and none is resolved.
+                let first = dtstart.as_ref().unwrap_or(&o.written_key);
+                let of_end = of_end.as_ref().unwrap_or(&clock);
                 let (from, to) = match date {
-                    true => (dtstart.as_ref().unwrap_or(&o.written_key).label, end.label),
-                    false => (o.start, clock.written(end).map_err(whole)?),
+                    true => (first.label, end.label),
+                    false => (o.start, of_end.written(end).map_err(whole)?),
                 };
-                if to <= from {
+                if to < from {
                     return Err(whole(Invalid(None)));
                 }
                 Some(match date {
-                    true => Length::new((to - from) / DAY, 0),
+                    true => days(first, end),
                     false => Length::new(0, to - from),
                 })
             }
             (None, Some((length, _))) if too_long(length) => return Err(whole(OutOfRange)),
+            (None, Some((length, _))) if date => Some(Length::new(length.days.max(1), 0)),
             (None, Some((length, _))) => Some(length),
             (None, None) if dtstart.is_some() => Some(Length::new(i64::from(date), 0)),
             (None, None) => None,
         };
         Ok(())
+    }
+}
+
+/// The places of the overrides that count, one for each key: the last of those with the
+/// highest SEQUENCE and then the latest DTSTAMP. A value that is not known is a fault only
+/// where it has to be compared.
+fn counting(read: &[Override]) -> Result<BTreeSet<usize>, Error> {
+    let mut groups: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    for (place, o) in read.iter().enumerate() {
+        groups.entry(o.key).or_default().push(place);
+    }
+    let mut faults = BTreeMap::new();
+    let mut counts = BTreeSet::new();
+    for group in groups.into_values() {
+        if let [only] = group[..] {
+            counts.insert(only);
+            continue;
+        }
+        let sequence = |place: &usize| read[*place].sequence;
+        let bad = group
+            .iter()
+            .filter_map(|p| Some(((0, *p), sequence(p).err()?)));
+        faults.extend(bad);
+        let highest = group.iter().filter_map(|p| sequence(p).ok()).max();
+        let mut rest = group.clone();
+        rest.retain(|p| sequence(p).ok() == highest);
+        if rest.len() > 1 {
+            let bad = rest
+                .iter()
+                .filter_map(|p| Some(((1, *p), read[*p].dtstamp.err()?)));
+            faults.extend(bad);
+        }
+        // Of equals it is the last.
+        let best = rest.into_iter().max_by_key(|p| (read[*p].dtstamp.ok(), *p));
+        counts.extend(best);
+    }
+    // Every SEQUENCE comes before every DTSTAMP.
+    match faults.into_iter().next() {
+        Some((_, fault)) => Err(fault),
+        None => Ok(counts),
     }
 }
 
@@ -1875,7 +1991,15 @@ impl Row {
             let build = || {
                 let fragment = fragment(&master.properties)?;
                 let zone = context.zone(&fragment.start.basis)?;
+                // "The zone of DTEND, if it has another TZID, comes after that of DTSTART."
+                let of_end = match &fragment.end {
+                    Some(End::At(end)) if end.basis != fragment.start.basis => {
+                        context.zone(&end.basis)?
+                    }
+                    _ => zone.clone(),
+                };
                 let named = |line: &Written| {
+                    let zone = if line.name == "DTEND" { &of_end } else { &zone };
                     line.length(line.cut.tzid.as_ref().map(|_| zone.name.as_str()))
                 };
                 if fragment.lines.iter().map(named).sum::<usize>() > MOST_FRAGMENT {
@@ -1884,7 +2008,11 @@ impl Row {
                 let basis = fragment.start.basis.clone();
                 let policy = context.policy;
                 let clock = Clock { zone, policy };
-                Ok((basis, compile(fragment, &clock)?, clock))
+                let of_end = Clock {
+                    zone: of_end,
+                    policy,
+                };
+                Ok((basis, compile(fragment, &clock, &of_end)?, clock))
             };
             let (basis, built, clock) = build().map_err(|fault: Fault| fault.at(master.line))?;
             bases.master = true;
@@ -1902,18 +2030,10 @@ impl Row {
         for component in &given {
             read.push(component.key(&mut bases)?);
         }
-        // The place of the one that counts, for each key. Of equals it is the last.
-        let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
-        for (place, o) in read.iter().enumerate() {
-            let best = counts.entry(o.key).or_insert(place);
-            let rank = |o: &Override| (o.sequence, o.dtstamp);
-            if rank(o) >= rank(&read[*best]) {
-                *best = place;
-            }
-        }
+        let counts = counting(&read)?;
         let mut overrides = Vec::new();
         for (place, mut o) in read.into_iter().enumerate() {
-            if counts[&o.key] != place {
+            if !counts.contains(&place) {
                 continue;
             }
             if !o.cancelled {

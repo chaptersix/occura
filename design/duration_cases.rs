@@ -534,10 +534,10 @@ pub const ENDS: &[Case] = cases![
         [include(Attached("DTSTART:20240309T170000Z\nDURATION:PT1H", 0, 315_537_897_600), "UTC", DEFAULT)], All => Fails(Invalid);
     "attached-too-many-seconds-to-date", "seconds on a DATE schedule are checked before the limit",
         [include(Attached("DTSTART;VALUE=DATE:20240309", 0, 315_537_897_600), "UTC", DEFAULT)], All => Fails(Invalid);
-    "dtend-at-the-start-instant", "02:30 is missing and by −05:00 is 07:30Z, and 03:30 EDT is 07:30Z too: not later",
-        [ny!("20240310T023000", "DTEND;TZID=America/New_York:20240310T033000", DEFAULT)], All => Fails(Invalid);
+    "dtend-at-the-start-instant", "02:30 is missing and by −05:00 is 07:30Z, and 03:30 EDT is 07:30Z too: the same instant, so no length",
+        [ny!("20240310T023000", "DTEND;TZID=America/New_York:20240310T033000", DEFAULT)], All => Ends(&[("20240310T073000Z", "20240310T073000Z")]);
     "floating-dtend-at-the-start-instant", "the same in a projection zone",
-        [include(Text("DTSTART:20240310T023000\nDTEND:20240310T033000"), NY, DEFAULT)], All => Fails(Invalid);
+        [include(Text("DTSTART:20240310T023000\nDTEND:20240310T033000"), NY, DEFAULT)], All => Ends(&[("20240310T073000Z", "20240310T073000Z")]);
     "attached-too-long", "one second more",
         [include(Attached("DTSTART:00010101T000000Z", 3_652_058, 86_400), "UTC", DEFAULT)], All => Fails(OutOfRange);
 ];
@@ -940,6 +940,130 @@ pub const OUTSIDE: &[Case] = cases![
         => Ends(&[("20240301T170000Z", "20240302T170000Z"), ("20240309T170000Z", "20240310T160000Z")]);
 ];
 
+/// The forms that #241 accepts, and their neighbours that stay refused: "An end in
+/// another zone", "An end equal to the start", an UNTIL before the start, one with a time
+/// on a DATE and a `;` at the end of a rule. New York and Berlin are at −04:00 and +02:00
+/// in summer, and at −05:00 and +01:00 in winter. New York changes on March 10 and
+/// November 3 and Berlin on March 31 and October 27, 2024.
+#[rustfmt::skip]
+pub const ACCEPTED: &[Case] = cases![
+    // Ends in two zones.
+    "end-in-berlin", "12:00 EDT is 16:00Z, and 19:00 CEST is 17:00Z",
+        [ny!("20240603T120000", "DTEND;TZID=Europe/Berlin:20240603T190000", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z")]);
+    "end-in-berlin-before-the-start-in-the-text", "the order of the lines does not matter",
+        [include(Text("DTEND;TZID=Europe/Berlin:20240603T190000\nDTSTART;TZID=America/New_York:20240603T120000"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z")]);
+    "night-flight", "18:00 EDT is 22:00Z, and 08:00 CEST on the next day is 06:00Z",
+        [ny!("20240603T180000", "DTEND;TZID=Europe/Berlin:20240604T080000", DEFAULT)], All => Ends(&[("20240603T220000Z", "20240604T060000Z")]);
+    "utc-start-berlin-end", "the start is an instant and 19:00 CEST is 17:00Z",
+        [utc("DTSTART:20240603T160000Z\nDTEND;TZID=Europe/Berlin:20240603T190000")], All => Ends(&[("20240603T160000Z", "20240603T170000Z")]);
+    "zoned-start-utc-end", "12:00 EDT is 16:00Z",
+        [ny!("20240603T120000", "DTEND:20240603T170000Z", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z")]);
+    "end-in-berlin-at-the-start", "18:00 CEST is 16:00Z, the start: no length",
+        [ny!("20240603T120000", "DTEND;TZID=Europe/Berlin:20240603T180000", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z")]);
+    "end-in-berlin-before-the-start", "17:00 CEST is 15:00Z, an hour before the start, though its clock is later",
+        [ny!("20240603T120000", "DTEND;TZID=Europe/Berlin:20240603T170000", DEFAULT)], All => Fails(Invalid);
+    "end-in-honolulu-with-an-earlier-clock", "a flight across the date line: 22:00 JST is 13:00Z, and 11:00 at −10:00 on that day is 21:00Z",
+        [include(Text("DTSTART;TZID=Asia/Tokyo:20240603T220000\nDTEND;TZID=Pacific/Honolulu:20240603T110000"), "Asia/Tokyo", DEFAULT)], All => Ends(&[("20240603T130000Z", "20240603T210000Z")]);
+    "end-in-a-gap-of-berlin", "20:00 EDT is 00:00Z. 02:30 on March 31 is missing in Berlin and by +01:00 is 01:30Z",
+        [ny!("20240330T200000", "DTEND;TZID=Europe/Berlin:20240331T023000", DEFAULT)], All => Ends(&[("20240331T000000Z", "20240331T013000Z")]);
+    "end-in-a-gap-of-berlin-backward", "by +02:00 the end is 00:30Z",
+        [ny!("20240330T200000", "DTEND;TZID=Europe/Berlin:20240331T023000", BACKWARD)], All => Ends(&[("20240331T000000Z", "20240331T003000Z")]);
+    "end-in-a-gap-of-berlin-skip", "the end is no start that can be skipped: the rule of §3.3.5 gives 01:30Z",
+        [ny!("20240330T200000", "DTEND;TZID=Europe/Berlin:20240331T023000", gap(Gap::Skip))], All => Ends(&[("20240331T000000Z", "20240331T013000Z")]);
+    "end-in-a-gap-of-berlin-error", "the policy holds in the zone of the end, though the start is unique",
+        [ny!("20240330T200000", "DTEND;TZID=Europe/Berlin:20240331T023000", STRICT)], All => Fails(MissingTime);
+    "end-in-an-overlap-of-berlin", "18:00 EDT is 22:00Z. 02:30 on October 27 is first by +02:00, 00:30Z",
+        [ny!("20241026T180000", "DTEND;TZID=Europe/Berlin:20241027T023000", DEFAULT)], All => Ends(&[("20241026T220000Z", "20241027T003000Z")]);
+    "end-in-an-overlap-of-berlin-later", "the second 02:30 is by +01:00, 01:30Z",
+        [ny!("20241026T180000", "DTEND;TZID=Europe/Berlin:20241027T023000", LATER)], All => Ends(&[("20241026T220000Z", "20241027T013000Z")]);
+    "end-in-an-overlap-of-berlin-error", "02:30 occurs twice there",
+        [ny!("20241026T180000", "DTEND;TZID=Europe/Berlin:20241027T023000", STRICT)], All => Fails(RepeatedTime);
+    "two-zones-across-a-change-of-the-start", "18:00 EST is 23:00Z and 08:00 CET is 07:00Z: eight hours. 18:00 EDT on March 10 is 22:00Z, and eight hours later is 06:00Z",
+        [ny!("20240309T180000", "DTEND;TZID=Europe/Berlin:20240310T080000\nRRULE:FREQ=DAILY;COUNT=2", DEFAULT)], All => Ends(&[("20240309T230000Z", "20240310T070000Z"), ("20240310T220000Z", "20240311T060000Z")]);
+    "two-zones-across-a-change-of-the-end", "12:00 EDT is 16:00Z on both days. 18:00 CET is 17:00Z, one hour, also on March 31, when Berlin reads 19:00 at the end",
+        [ny!("20240330T120000", "DTEND;TZID=Europe/Berlin:20240330T180000\nRRULE:FREQ=DAILY;COUNT=2", DEFAULT)], All => Ends(&[("20240330T160000Z", "20240330T170000Z"), ("20240331T160000Z", "20240331T170000Z")]);
+    "two-zones-with-dates", "the RDATE has the hour of the event, and 12:00 EST on December 2 is 17:00Z. The period keeps its two hours, and the EXDATE names June 4 12:00 EDT",
+        [ny!("20240603T120000", "DTEND;TZID=Europe/Berlin:20240603T190000\nRRULE:FREQ=DAILY;COUNT=2\nRDATE;TZID=America/New_York:20241202T120000\nRDATE;VALUE=PERIOD:20240610T160000Z/PT2H\nEXDATE:20240604T160000Z", DEFAULT)], All
+        => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240610T160000Z", "20240610T180000Z"), ("20241202T170000Z", "20241202T180000Z")]);
+    "utc-rule-with-a-zoned-end", "one hour for each start, and UTC has no change",
+        [utc("DTSTART:20241026T160000Z\nDTEND;TZID=Europe/Berlin:20241026T190000\nRRULE:FREQ=DAILY;COUNT=2")], All => Ends(&[("20241026T160000Z", "20241026T170000Z"), ("20241027T160000Z", "20241027T170000Z")]);
+    "two-zones-in-a-window", "the event of June 4 runs from 16:00Z to 17:00Z and meets a window that begins at 16:30Z",
+        [ny!("20240603T120000", "DTEND;TZID=Europe/Berlin:20240603T190000\nRRULE:FREQ=DAILY", DEFAULT)], Window("20240604T163000Z", "20240604T180000Z", 9, None) => Page(&[("20240604T160000Z", "20240604T170000Z")], None);
+    "floating-start-utc-end", "a floating time has no zone, so the length is not known",
+        [include(Text("DTSTART:20240603T120000\nDTEND:20240603T170000Z"), NY, DEFAULT)], All => Fails(MixedTimeBases);
+    "floating-start-berlin-end", "the same with a TZID",
+        [include(Text("DTSTART:20240603T120000\nDTEND;TZID=Europe/Berlin:20240603T190000"), NY, DEFAULT)], All => Fails(MixedTimeBases);
+    "zoned-start-date-end", "a DATE is of another type",
+        [ny!("20240603T120000", "DTEND;VALUE=DATE:20240604", DEFAULT)], All => Fails(MixedTimeBases);
+    // An end equal to the start.
+    "end-at-the-start", "both are 16:00Z, on each day",
+        [ny!("20240603T120000", "DTEND;TZID=America/New_York:20240603T120000\nRRULE:FREQ=DAILY;COUNT=2", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z"), ("20240604T160000Z", "20240604T160000Z")]);
+    "end-a-second-early", "11:59:59 is before 12:00",
+        [ny!("20240603T120000", "DTEND;TZID=America/New_York:20240603T115959", DEFAULT)], All => Fails(Invalid);
+    "zero-seconds", "a DURATION of zero ends at the start",
+        [ny!("20240603T120000", "DURATION:PT0S", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z")]);
+    "zero-days-and-hours", "every number is zero",
+        [ny!("20240603T120000", "DURATION:P0DT0H0M0S", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z")]);
+    "zero-days-at-a-gap", "02:30 is missing and is 07:30Z, and no day is added to it",
+        [ny!("20240310T023000", "DURATION:P0D", DEFAULT)], All => Ends(&[("20240310T073000Z", "20240310T073000Z")]);
+    "zero-length-in-a-window-that-starts-there", "a window has its start",
+        [ny!("20240603T120000", "DURATION:PT0S", DEFAULT)], Window("20240603T160000Z", "20240603T170000Z", 9, None) => Page(&[("20240603T160000Z", "20240603T160000Z")], None);
+    "zero-length-in-a-window-that-ends-there", "a window does not have its end",
+        [ny!("20240603T120000", "DURATION:PT0S", DEFAULT)], Window("20240603T150000Z", "20240603T160000Z", 9, None) => Page(&[], None);
+    "attached-to-a-zero-length", "a written zero is a length, and the plan refuses another",
+        [include(Attached("DTSTART:20240309T120000Z\nDURATION:PT0S", 0, 60), "UTC", DEFAULT)], All => Fails(Invalid);
+    "date-end-at-the-start", "one day: midnight of June 3 is 04:00Z, and so is that of June 4",
+        [date!("20240603", "DTEND;VALUE=DATE:20240603", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z")]);
+    "date-end-at-the-start-each-week", "one day each. The midnight of March 10 is 05:00Z and that of March 11 is 04:00Z, 23 hours",
+        [date!("20240303", "DTEND;VALUE=DATE:20240303\nRRULE:FREQ=WEEKLY;COUNT=2", NY, DEFAULT)], All => Ends(&[("20240303T050000Z", "20240304T050000Z"), ("20240310T050000Z", "20240311T040000Z")]);
+    "date-end-before-the-start", "June 2 is earlier",
+        [date!("20240603", "DTEND;VALUE=DATE:20240602", NY, DEFAULT)], All => Fails(Invalid);
+    "date-with-zero-days", "one day, as without an end",
+        [date!("20240603", "DURATION:P0D", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z")]);
+    "date-with-zero-seconds", "a zero is accepted in every form",
+        [date!("20240603", "DURATION:PT0S", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z")]);
+    // `P1DT`.
+    "a-day-and-a-t", "a day in New York: 12:00 EST is 17:00Z, and 12:00 EDT is 16:00Z",
+        [ny!("20240309T120000", "DURATION:P1DT", DEFAULT)], All => Ends(&[("20240309T170000Z", "20240310T160000Z")]);
+    "a-day-and-a-t-on-a-date", "one day",
+        [date!("20240603", "DURATION:P1DT", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z")]);
+    "a-day-and-a-t-in-a-period", "the grammar of a period is that of DURATION",
+        [ny!("20240603T120000", "RDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/P1DT", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z"), ("20240604T160000Z", "20240605T160000Z")]);
+    "period-of-zero-days-and-a-t", "a period has a length, so zero stays refused",
+        [ny!("20240603T120000", "RDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/P0DT", DEFAULT)], All => Fails(Invalid);
+    // An UNTIL before the start.
+    "until-before-the-start", "June 2 16:00Z is a day before the start, so the rule gives nothing",
+        [ny!("20240603T120000", "RRULE:FREQ=DAILY;UNTIL=20240602T160000Z", DEFAULT)], All => Ends(&[]);
+    "until-a-second-before-the-start", "15:59:59Z is before 16:00Z",
+        [ny!("20240603T120000", "RRULE:FREQ=DAILY;UNTIL=20240603T155959Z", DEFAULT)], All => Ends(&[]);
+    "until-at-the-start", "UNTIL is inclusive",
+        [ny!("20240603T120000", "RRULE:FREQ=DAILY;UNTIL=20240603T160000Z", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z")]);
+    "until-before-the-start-with-dates", "the RDATE of June 5 stands, and that of June 6 is excluded",
+        [ny!("20240603T120000", "DURATION:PT1H\nRRULE:FREQ=DAILY;UNTIL=20240602T160000Z\nRDATE;TZID=America/New_York:20240605T120000,20240606T120000\nEXDATE;TZID=America/New_York:20240606T120000", DEFAULT)], All => Ends(&[("20240605T160000Z", "20240605T170000Z")]);
+    "until-before-a-start-that-is-an-rdate-too", "DTSTART does not occur by the rule, and the RDATE at the same time does",
+        [utc("DTSTART:20240603T160000Z\nRRULE:FREQ=DAILY;UNTIL=20240602T160000Z\nRDATE:20240603T160000Z")], All => Ends(&[("20240603T160000Z", "20240603T160000Z")]);
+    "floating-until-before-the-start", "11:59:59 is before 12:00 as written",
+        [include(Text("DTSTART:20240603T120000\nRRULE:FREQ=DAILY;UNTIL=20240603T115959"), NY, DEFAULT)], All => Ends(&[]);
+    "date-until-before-the-start", "June 2 is before June 3",
+        [date!("20240603", "RRULE:FREQ=DAILY;UNTIL=20240602", NY, DEFAULT)], All => Ends(&[]);
+    "until-between-the-two-passes-of-the-start", "01:30 is 05:30Z and 06:30Z, and UNTIL is 06:00Z. The policy takes the second one, which is after it",
+        [ny!("20241103T013000", "RRULE:FREQ=DAILY;UNTIL=20241103T060000Z", LATER)], All => Ends(&[]);
+    "until-before-the-start-and-a-bad-end", "the length is read all the same, and the end is before the start",
+        [ny!("20240603T120000", "DTEND;TZID=America/New_York:20240603T110000\nRRULE:FREQ=DAILY;UNTIL=20240602T160000Z", DEFAULT)], All => Fails(Invalid);
+    "until-before-a-start-that-the-rule-does-not-give", "June 3 is a Monday. The start is still checked against the rule",
+        [ny!("20240603T120000", "RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20240602T160000Z", DEFAULT)], All => Fails(Unsynchronized);
+    // An UNTIL with a time on a DATE.
+    "date-until-with-a-local-time", "June 4 at 08:00 is June 4, which is included",
+        [date!("20240603", "RRULE:FREQ=DAILY;UNTIL=20240604T080000", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z"), ("20240604T040000Z", "20240605T040000Z")]);
+    "date-until-with-midnight", "midnight belongs to June 4",
+        [date!("20240603", "RRULE:FREQ=DAILY;UNTIL=20240604T000000", NY, DEFAULT)], All => Ends(&[("20240603T040000Z", "20240604T040000Z"), ("20240604T040000Z", "20240605T040000Z")]);
+    "date-until-with-a-local-time-before-the-start", "June 2 at 23:59:59 is June 2",
+        [date!("20240603", "RRULE:FREQ=DAILY;UNTIL=20240602T235959", NY, DEFAULT)], All => Ends(&[]);
+    // A `;` at the end of a rule.
+    "rule-with-a-final-semicolon", "the rule is FREQ=DAILY;COUNT=2",
+        [ny!("20240603T120000", "RRULE:FREQ=DAILY;COUNT=2;", DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T160000Z"), ("20240604T160000Z", "20240604T160000Z")]);
+];
+
 /// "Reading DTEND and DURATION" and "Limits of a length". The first fault of
 /// each fragment, or its length in days and seconds.
 pub const READING: &[Reading] = &[
@@ -960,7 +1084,10 @@ pub const READING: &[Reading] = &[
     ("DATE without an end", "DTSTART;VALUE=DATE:20240101", Ok((1, 0))),
     ("weeks with days", "DTSTART:20240101T000000Z\nDURATION:P1W2D", Err(Invalid)),
     ("weeks with time", "DTSTART:20240101T000000Z\nDURATION:P1WT1H", Err(Invalid)),
-    ("T without a time", "DTSTART:20240101T000000Z\nDURATION:P1DT", Err(Invalid)),
+    ("T without a time", "DTSTART:20240101T000000Z\nDURATION:P1DT", Ok((1, 0))),
+    ("weeks and a T", "DTSTART:20240101T000000Z\nDURATION:P1WT", Err(Invalid)),
+    ("T after zero days", "DTSTART:20240101T000000Z\nDURATION:P0DT", Ok((0, 0))),
+    ("DATE and a T without a time", "DTSTART;VALUE=DATE:20240101\nDURATION:P2DT", Ok((2, 0))),
     ("P alone", "DTSTART:20240101T000000Z\nDURATION:P", Err(Invalid)),
     ("PT alone", "DTSTART:20240101T000000Z\nDURATION:PT", Err(Invalid)),
     ("hours then seconds", "DTSTART:20240101T000000Z\nDURATION:PT1H30S", Err(Invalid)),
@@ -970,8 +1097,11 @@ pub const READING: &[Reading] = &[
     ("no unit", "DTSTART:20240101T000000Z\nDURATION:P1", Err(Invalid)),
     ("a fraction", "DTSTART:20240101T000000Z\nDURATION:PT1.5H", Err(Invalid)),
     ("negative", "DTSTART:20240101T000000Z\nDURATION:-P1D", Err(Invalid)),
-    ("zero", "DTSTART:20240101T000000Z\nDURATION:PT0S", Err(Invalid)),
-    ("zero days", "DTSTART:20240101T000000Z\nDURATION:P0D", Err(Invalid)),
+    ("zero", "DTSTART:20240101T000000Z\nDURATION:PT0S", Ok((0, 0))),
+    ("zero days", "DTSTART:20240101T000000Z\nDURATION:P0D", Ok((0, 0))),
+    ("a sign before zero", "DTSTART:20240101T000000Z\nDURATION:-PT0S", Err(Invalid)),
+    ("DATE and no days", "DTSTART;VALUE=DATE:20240101\nDURATION:P0D", Ok((1, 0))),
+    ("DATE and no seconds", "DTSTART;VALUE=DATE:20240101\nDURATION:PT0S", Ok((1, 0))),
     ("DATE and hours", "DTSTART;VALUE=DATE:20240101\nDURATION:PT24H", Err(Invalid)),
     ("DATE and zero hours", "DTSTART;VALUE=DATE:20240101\nDURATION:P1DT0H", Err(Invalid)),
     ("both", "DTSTART:20240101T000000Z\nDTEND:20240101T010000Z\nDURATION:PT1H", Err(Invalid)),
@@ -979,11 +1109,15 @@ pub const READING: &[Reading] = &[
     ("two DURATION", "DTSTART:20240101T000000Z\nDURATION:PT1H\nDURATION:PT1H", Err(Invalid)),
     ("DURATION with a parameter", "DTSTART:20240101T000000Z\nDURATION;X-A=B:PT1H", Err(Parameter)),
     ("DURATION without DTSTART", "DURATION:PT1H", Err(Invalid)),
-    ("DTEND equal", "DTSTART:20240101T000000Z\nDTEND:20240101T000000Z", Err(Invalid)),
+    ("DTEND equal", "DTSTART:20240101T000000Z\nDTEND:20240101T000000Z", Ok((0, 0))),
     ("DTEND earlier", "DTSTART:20240101T000000Z\nDTEND:20231231T000000Z", Err(Invalid)),
-    ("DATE DTEND equal", "DTSTART;VALUE=DATE:20240101\nDTEND;VALUE=DATE:20240101", Err(Invalid)),
-    ("zoned start, UTC end", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND:20240101T100000Z", Err(MixedTimeBases)),
-    ("two zones", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND;TZID=Europe/London:20240101T100000", Err(MixedTimeBases)),
+    ("DATE DTEND equal", "DTSTART;VALUE=DATE:20240101\nDTEND;VALUE=DATE:20240101", Ok((1, 0))),
+    ("DATE DTEND earlier", "DTSTART;VALUE=DATE:20240101\nDTEND;VALUE=DATE:20231231", Err(Invalid)),
+    // Midnight in New York is 05:00Z, and 10:00 in London is 10:00Z.
+    ("zoned start, UTC end", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND:20240101T100000Z", Ok((0, 18_000))),
+    ("two zones", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND;TZID=Europe/London:20240101T100000", Ok((0, 18_000))),
+    ("zoned start, floating end", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND:20240101T100000", Err(MixedTimeBases)),
+    ("two zones and an EXDATE in that of the end", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND;TZID=Europe/London:20240101T100000\nEXDATE;TZID=Europe/London:20240102T050000", Err(MixedTimeBases)),
     ("DATE start, timed end", "DTSTART;VALUE=DATE:20240101\nDTEND:20240102T000000Z", Err(MixedTimeBases)),
     ("timed start, DATE end", "DTSTART:20240101T000000Z\nDTEND;VALUE=DATE:20240102", Err(MixedTimeBases)),
     ("floating start, UTC end", "DTSTART:20240101T000000\nDTEND:20240101T100000Z", Err(MixedTimeBases)),
@@ -1004,8 +1138,8 @@ pub const READING: &[Reading] = &[
     ("lines in order, basis first", "DTSTART:20240101T000000Z\nDTEND;VALUE=DATE:20240102\nDURATION:P", Err(MixedTimeBases)),
     ("a line fault before both", "DTSTART:20240101T000000Z\nDURATION:PT1H\nDTEND;VALUE=DATE:20240102", Err(MixedTimeBases)),
     ("the limit before the start of the rule", "DTSTART:20240101T000000Z\nDURATION:P3652059D\nRRULE:FREQ=DAILY;BYHOUR=9", Err(OutOfRange)),
-    ("the end before the start of the rule", "DTSTART:20240101T000000Z\nDTEND:20240101T000000Z\nRRULE:FREQ=DAILY;BYHOUR=9", Err(Invalid)),
-    ("a zoned end after the start of the rule", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND;TZID=America/New_York:20240101T000000\nRRULE:FREQ=DAILY;BYHOUR=9", Err(Unsynchronized)),
+    ("the end before the start of the rule", "DTSTART:20240101T000000Z\nDTEND:20231231T000000Z\nRRULE:FREQ=DAILY;BYHOUR=9", Err(Invalid)),
+    ("a zoned end after the start of the rule", "DTSTART;TZID=America/New_York:20240101T000000\nDTEND;TZID=America/New_York:20231231T000000\nRRULE:FREQ=DAILY;BYHOUR=9", Err(Unsynchronized)),
     ("EXDATE before DTEND", "DTSTART;TZID=America/New_York:20241102T220000\nDTEND;TZID=America/New_York:20241103T013000\nEXDATE;TZID=America/New_York:20240310T023000", Err(MissingTime)),
 ];
 /// The policy of `READING`. It matters for zoned fragments only.
@@ -1066,8 +1200,8 @@ pub const DATE_LINES: &[Line] = &[
         "DTSTART:20240604T160000Z,20240604T120000", Err("Unsupported(MixedTimeBases)")),
     ("two bases in DTEND", "The values of a list in DTSTART or DTEND are read from left to right, each finished before the next", "the first value has the basis of DTSTART, the second is floating",
         "DTSTART:20240603T160000Z\nDTEND:20240604T160000Z,20240604T120000", Err("Unsupported(MixedTimeBases)")),
-    ("a basis before a form in DTEND", "The values of a list in DTSTART or DTEND are read from left to right, each finished before the next", "a DTEND in UTC does not go with a zoned start, and `x` is not reached",
-        "DTSTART;TZID=America/New_York:20240603T120000\nDTEND:20240604T160000Z,x", Err("Unsupported(MixedTimeBases)")),
+    ("a basis before a form in DTEND", "The values of a list in DTSTART or DTEND are read from left to right, each finished before the next", "a floating DTEND does not go with a zoned start, and `x` is not reached",
+        "DTSTART;TZID=America/New_York:20240603T120000\nDTEND:20240604T160000,x", Err("Unsupported(MixedTimeBases)")),
     ("a form before a basis in DTSTART", "The values of a list in DTSTART or DTEND are read from left to right, each finished before the next", "`x` comes before the floating value",
         "DTSTART:20240604T160000Z,x,20240604T120000", Err("Invalid")),
     ("a leap second in a list in DTSTART", "The values of a list in DTSTART or DTEND are read from left to right, each finished before the next", "the second value is read, and its second is 60, before the list is refused",

@@ -51,12 +51,23 @@ fn zone(name: &str) -> Zone {
     LOADED.with_borrow_mut(|loaded| loaded.entry(name.into()).or_insert_with(make).clone())
 }
 
+/// The zone of a DTEND can be one of these.
+fn compiled_in(text: &str, own: &Zone, policy: Policy) -> Result<Plan, Fault> {
+    let others = [
+        "America/New_York",
+        "Europe/Berlin",
+        "Europe/London",
+        "Pacific/Honolulu",
+    ];
+    read(text)?.compile_with(own, &others.map(zone), policy)
+}
+
 fn plan(input: Input, zone: &Zone, policy: Policy) -> Result<Plan, Fault> {
     match input {
-        Input::Text(text) => read(text)?.compile(zone, policy),
-        Input::Attached(text, days, seconds) => read(text)?
-            .compile(zone, policy)?
-            .attach(Length::new(days, seconds)),
+        Input::Text(text) => compiled_in(text, zone, policy),
+        Input::Attached(text, days, seconds) => {
+            compiled_in(text, zone, policy)?.attach(Length::new(days, seconds))
+        }
         Input::Starts(starts, days, seconds) => {
             let starts = starts.iter().map(|text| instant(text));
             let plan = Plan::from_starts(starts, zone, policy);
@@ -183,6 +194,34 @@ fn periods_and_utc_values_by_hand() {
     check(duration_cases::PERIODS);
 }
 
+/// The forms that #241 accepts.
+#[test]
+fn accepted_cases_by_hand() {
+    check(duration_cases::ACCEPTED);
+}
+
+/// "An interface that takes one zone only cannot resolve another name and answers
+/// `MissingZone`", before any label is resolved.
+#[test]
+fn the_zone_of_an_end_has_to_be_given() {
+    let fault = |text: &str, others: &[&str]| {
+        let others: Vec<Zone> = others.iter().map(|name| zone(name)).collect();
+        let text = text.replace(' ', "\n");
+        let own = zone("America/New_York");
+        let plan = read(&text).unwrap().compile_with(&own, &others, STRICT);
+        plan.err()
+    };
+    let end = "DTEND;TZID=Europe/Berlin:20240603T190000";
+    let good = format!("DTSTART;TZID=America/New_York:20240603T120000 {end}");
+    assert_eq!(fault(&good, &["Europe/Berlin"]), None);
+    assert_eq!(fault(&good, &[]), Some(MISSING_ZONE));
+    assert_eq!(fault(&good, &["Europe/London"]), Some(MISSING_ZONE));
+    // March 10 02:30 is missing in New York.
+    let gap = format!("DTSTART;TZID=America/New_York:20240310T023000 {end}");
+    assert_eq!(fault(&gap, &[]), Some(MISSING_ZONE));
+    assert_eq!(fault(&gap, &["Europe/Berlin"]), Some(Fault::MissingTime));
+}
+
 #[test]
 fn outside_cases_by_hand() {
     check(duration_cases::OUTSIDE);
@@ -241,16 +280,14 @@ fn window_table() {
 
 #[test]
 fn reading_and_limits() {
-    for &(name, text, want) in duration_cases::READING {
-        let got = read(text).and_then(|fragment| {
-            let name = text.split_once("TZID=").map_or("UTC", |t| {
-                let (name, _) = t.1.split_once(':').unwrap();
-                name
-            });
-            let plan = fragment.compile(&zone(name), duration_cases::READING_POLICY)?;
-            Ok((plan.length().days, plan.length().seconds))
+    for &(case, text, want) in duration_cases::READING {
+        let name = text.split_once("TZID=").map_or("UTC", |t| {
+            let (name, _) = t.1.split_once(':').unwrap();
+            name
         });
-        assert_eq!(got, want, "{name}: {text}");
+        let plan = compiled_in(text, &zone(name), duration_cases::READING_POLICY);
+        let got = plan.map(|plan| (plan.length().days, plan.length().seconds));
+        assert_eq!(got, want, "{case}: {text}");
     }
 }
 
@@ -356,6 +393,7 @@ fn case_names_are_unique() {
         duration_cases::QUERIES,
         duration_cases::PERIODS,
         duration_cases::OUTSIDE,
+        duration_cases::ACCEPTED,
     ];
     let mut names: Vec<&str> = groups.concat().iter().map(|case| case.name).collect();
     let all = names.len();
@@ -539,30 +577,33 @@ fn a_member_is_asked_again_after_each_start() {
     assert_eq!(ask(&two, six, six + 1), missing);
 }
 
-/// "An UNTIL before the start, `Invalid(UntilBeforeStart)`." "For a start in UTC,
-/// floating or a DATE, UNTIL and the start are compared as written."
+/// "An UNTIL before the start is no fault. The rule then gives nothing and DTSTART [...]
+/// does not occur either."
 #[test]
-fn an_until_before_the_start_is_refused() {
-    let read = |start: &str, until: &str| {
+fn an_until_before_the_start_gives_nothing() {
+    let count = |start: &str, until: &str| {
         let text = format!("DTSTART{start}\nRRULE:FREQ=DAILY;UNTIL={until}");
-        read(&text).map(|_| ()).err()
+        let zone = match start.ends_with('Z') {
+            true => Zone::utc(),
+            false => zone("America/New_York"),
+        };
+        let plan = read(&text).unwrap().compile(&zone, STRICT).unwrap();
+        Source::from(plan).occurrences(LAST + 1).len()
     };
-    let invalid = Some(Fault::Invalid);
-    // The row of the profile, and the second before the start.
-    assert_eq!(read(":20240603T160000Z", "20240602T160000Z"), invalid);
-    assert_eq!(read(":20240603T160000Z", "20240603T155959Z"), invalid);
-    assert_eq!(read(":20240603T160000Z", "20240603T160000Z"), None);
-    assert_eq!(read(":20240603T120000", "20240603T115959"), invalid);
-    assert_eq!(read(":20240603T120000", "20240603T120000"), None);
-    assert_eq!(read(";VALUE=DATE:20240603", "20240602"), invalid);
-    assert_eq!(read(";VALUE=DATE:20240603", "20240603"), None);
+    // The day before, and the second before the start.
+    assert_eq!(count(":20240603T160000Z", "20240602T160000Z"), 0);
+    assert_eq!(count(":20240603T160000Z", "20240603T155959Z"), 0);
+    assert_eq!(count(":20240603T160000Z", "20240603T160000Z"), 1);
+    assert_eq!(count(":20240603T120000", "20240603T115959"), 0);
+    assert_eq!(count(":20240603T120000", "20240603T120000"), 1);
+    assert_eq!(count(";VALUE=DATE:20240603", "20240602"), 0);
+    assert_eq!(count(";VALUE=DATE:20240603", "20240603"), 1);
 }
 
-/// "For a start with a TZID, UNTIL is compared with the first instant that the
-/// policy selects for the start, and an UNTIL at that instant is no fault. Where
-/// the policy selects none, there is no comparison."
+/// An UNTIL near a start with a TZID limits the instants that the policy selects, as for
+/// every other label.
 #[test]
-fn an_until_before_a_zoned_start_is_refused_at_compilation() {
+fn an_until_beside_a_zoned_start() {
     let zone = zone("America/New_York");
     let starts = |start: &str, until: &str, gap, fold| {
         let start = format!("DTSTART;TZID=America/New_York:{start}");
@@ -572,17 +613,17 @@ fn an_until_before_a_zoned_start_is_refused_at_compilation() {
         Ok(starts.into_keys().map(shown).collect::<Vec<_>>())
     };
     let one = |start: &str| Ok(vec![start.to_string()]);
-    let invalid = Err(Fault::Invalid);
+    let nothing = Ok(vec![]);
 
     // 12:00 EDT is 16:00Z.
     let noon = |until| starts("20240603T120000", until, Gap::Forward, Fold::Earlier);
-    assert_eq!(noon("20240603T155959Z"), invalid);
+    assert_eq!(noon("20240603T155959Z"), nothing);
     assert_eq!(noon("20240603T160000Z"), one("20240603T160000Z"));
 
     // The missing 02:30 is 07:30Z forward, 06:30Z backward and 07:00Z at the change.
     let gap = |until, gap| starts("20240310T023000", until, gap, Fold::Earlier);
     let seven = "20240310T070000Z";
-    assert_eq!(gap(seven, Gap::Forward), invalid);
+    assert_eq!(gap(seven, Gap::Forward), nothing);
     assert_eq!(gap(seven, Gap::Backward), one("20240310T063000Z"));
     assert_eq!(gap(seven, Gap::Boundary), one(seven));
     assert_eq!(gap(seven, Gap::Skip), Ok(vec![]));
@@ -593,54 +634,96 @@ fn an_until_before_a_zoned_start_is_refused_at_compilation() {
     let fold = |fold| starts("20241103T013000", "20241103T060000Z", Gap::Forward, fold);
     assert_eq!(fold(Fold::Earlier), one("20241103T053000Z"));
     assert_eq!(fold(Fold::Both), one("20241103T053000Z"));
-    assert_eq!(fold(Fold::Later), invalid);
+    assert_eq!(fold(Fold::Later), nothing);
     assert_eq!(fold(Fold::Skip), Ok(vec![]));
 }
 
-/// "After the faults of DTSTART and the length", "last, a start that the rule does
-/// not generate". For a TZID "it is made at compilation, after the labels of EXDATE,
-/// RDATE and DTSTART and before that of DTEND, so an `Unsynchronized` start is
-/// reported first".
+/// "Every other fault stays: those of the length, and a start that the rule does not
+/// generate, which is `Unsynchronized` whatever the UNTIL."
 #[test]
-fn the_place_of_an_until_before_the_start() {
+fn faults_beside_an_until_before_the_start() {
     let zone = zone("America/New_York");
     let fault = |text: &str| {
         let text = text
             .replace('@', ";TZID=America/New_York:")
             .replace(' ', "\n");
-        let fragment = read(&text)?;
-        fragment.compile(&zone, STRICT).map(|_| ())
+        let zone = match text.contains("TZID") {
+            true => &zone,
+            false => &Zone::utc(),
+        };
+        read(&text)?.compile(zone, STRICT).map(|_| ())
     };
     let utc = "DTSTART:20240309T120000Z RRULE:FREQ=DAILY;UNTIL=20240308T120000Z";
-    assert_eq!(
-        read(&format!("{utc};BYHOUR=13").replace(' ', "\n")).unwrap_err(),
-        Fault::Invalid
-    );
-    assert_eq!(
-        fault(&format!("{utc} DURATION:P99999999D")),
-        Err(Fault::OutOfRange)
-    );
-
     let zoned = "DTSTART@20240309T120000 RRULE:FREQ=DAILY;UNTIL=20240308T120000Z";
-    assert_eq!(
-        fault(&format!("{zoned};BYHOUR=13")),
-        Err(Fault::Unsynchronized)
-    );
     // 02:30 on March 10 is missing.
-    assert_eq!(
-        fault(&format!("{zoned} EXDATE@20240310T023000")),
-        Err(Fault::MissingTime)
-    );
-    assert_eq!(
-        fault(&format!("{zoned} RDATE@20240310T023000")),
-        Err(Fault::MissingTime)
-    );
-    assert_eq!(
-        fault(&format!("{zoned} DTEND@20240310T023000")),
-        Err(Fault::Invalid)
-    );
     let period = "RDATE;VALUE=PERIOD@20240309T130000/20240310T023000";
-    assert_eq!(fault(&format!("{zoned} {period}")), Err(Fault::Invalid));
+    for (text, want) in [
+        (utc.to_string(), Ok(())),
+        (format!("{utc};BYHOUR=13"), Err(Fault::Unsynchronized)),
+        (format!("{utc} DURATION:P99999999D"), Err(Fault::OutOfRange)),
+        (format!("{utc} DTEND:20240308T120000Z"), Err(Fault::Invalid)),
+        (zoned.to_string(), Ok(())),
+        (format!("{zoned};BYHOUR=13"), Err(Fault::Unsynchronized)),
+        (
+            format!("{zoned} EXDATE@20240310T023000"),
+            Err(Fault::MissingTime),
+        ),
+        (
+            format!("{zoned} RDATE@20240310T023000"),
+            Err(Fault::MissingTime),
+        ),
+        (
+            format!("{zoned} DTEND@20240310T023000"),
+            Err(Fault::MissingTime),
+        ),
+        (format!("{zoned} {period}"), Err(Fault::MissingTime)),
+    ] {
+        assert_eq!(fault(&text), want, "{text}");
+    }
+}
+
+/// "One `;` at the end of the value is ignored." "A second one [...] leaves an empty part
+/// and is refused, and so are an empty value and `;` alone."
+#[test]
+fn a_semicolon_at_the_end_of_a_rule() {
+    let read = |rule: &str| read(&format!("DTSTART:20240603T160000Z\nRRULE:{rule}")).err();
+    assert_eq!(read("FREQ=DAILY;"), None);
+    for rule in [
+        "FREQ=DAILY;;",
+        ";FREQ=DAILY",
+        "FREQ=DAILY;;COUNT=2",
+        "",
+        ";",
+    ] {
+        assert_eq!(read(rule), Some(Fault::Invalid), "{rule:?}");
+    }
+}
+
+/// "The alternative is `Invalid(UntilType)`. It stays for an UNTIL in UTC on a DATE or
+/// floating start [...] and for a DATE on a start with a time".
+#[test]
+fn an_until_of_another_type() {
+    let read = |start: &str, until: &str| {
+        let text = format!("DTSTART{start}\nRRULE:FREQ=DAILY;UNTIL={until}");
+        read(&text).err()
+    };
+    let date = ";VALUE=DATE:20240603";
+    assert_eq!(read(date, "20240604T120000"), None);
+    assert_eq!(read(date, "20240604t120000"), None);
+    for (start, until) in [
+        (date, "20240604T120000Z"),
+        (":20240603T120000", "20240604T120000Z"),
+        (":20240603T120000", "20240604"),
+        (":20240603T160000Z", "20240604"),
+        (":20240603T160000Z", "20240604T120000"),
+        (";TZID=America/New_York:20240603T120000", "20240604"),
+    ] {
+        let fault = read(start, until);
+        assert!(
+            matches!(fault, Some(Fault::Invalid | Fault::NotModelled)),
+            "{start} {until}: {fault:?}"
+        );
+    }
 }
 
 /// The missing 02:15 of the test above, from 06:15Z to 07:15Z, and starts after it.

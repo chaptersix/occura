@@ -79,8 +79,8 @@ pub struct Row {
 pub enum Expect {
     Rows(&'static [Row]),
     /// `count` rows in object 1 before `then`: a VEVENT without a UID begins on
-    /// line `first` and on every second line after it. Each is
-    /// `Invalid(IcalUid)` on its own line.
+    /// line `first` and on every second line after it. It has no DTSTART either, so
+    /// each is `Invalid(MissingStart)` on its own line.
     WithoutUid {
         count: usize,
         first: usize,
@@ -381,7 +381,7 @@ pub static READ: &[Read] = &[
 ];
 
 pub static ALL: &[&[Case]] = &[
-    LINES, PARAMETERS, COMPONENTS, OBJECTS, GROUPS, VALUES, ZONES, ORDER, RULES, LIMITS,
+    LINES, PARAMETERS, COMPONENTS, OBJECTS, GROUPS, VALUES, ZONES, ORDER, RULES, LIMITS, COMMON,
 ];
 
 const LINES: &[Case] = cases! {
@@ -670,9 +670,9 @@ const PARAMETERS: &[Case] = cases! {
     "zone-name-in-another-case", IANA, [], ["A TZID is compared exactly, once decoded", "`IanaZones` answers the names of the bundled data"]
         => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
         "The bundled data has Asia/Tokyo and not asia/tokyo, and names are spelled exactly.", "";
-    "zone-names-in-two-cases", IANA, [], ["A TZID is compared exactly, once decoded", "TZIDs are compared as they are written"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "DTSTART has Asia/Tokyo and DTEND asia/tokyo. They are two names and so two bases. That is a fault of the fragment, before any zone is asked for.", "";
+    "zone-names-in-two-cases", IANA, [], ["A TZID is compared exactly, once decoded", "| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
+        "DTSTART has Asia/Tokyo and DTEND asia/tokyo. They are two names. The resolver knows the first and not the second.", "";
     "skipped-parameters", IANA, [], ["| ALTREP, CN, CUTYPE", "| Any other, X- parameters included |", "| `icalparameter` |"]
         => Rows(&[event(4, W1, WEEKS)]),
         "DTSTART has every parameter of RFC 5545 that is not read, an X- one and an unknown one with two values. All have the syntax of a parameter.", "";
@@ -907,19 +907,19 @@ const GROUPS: &[Case] = cases! {
     "malformed-recurrence-id", IANA, [], ["A component **has a RECURRENCE-ID** if", "the first two faults of one line, for every property"]
         => Rows(&[event(4, W1, fails(LINE, 14, "RECURRENCE-ID"))]),
         "Line 14 is the name alone. The component still has a RECURRENCE-ID and is no second master. The malformed line is a fault of step 1.", "";
-    "no-uid", IANA, [27], ["| `IcalUid` |", "After the lines of a component comes its missing UID", "A row does not affect the others", "| UID | yes | yes | yes |"]
-        => Rows(&[event(4, "", fails(NO_UID, 4, BEGIN)), event(9, W2, OTHER)]),
-        "The first event has no UID line. It is a row of its own and names its BEGIN line. The second event is sound.", "The first event is a series of its own, January 14 08:30Z to 09:15Z.";
-    "empty-uid", IANA, [27], ["its value: an empty UID is", "The UID of a component is **known**"]
-        => Rows(&[event(4, "", fails(NO_UID, 5, "UID;X-A=1:"))]),
-        "The UID is there and empty, so the fault names its line.", "The event is a series of its own.";
-    "uid-twice", IANA, [15], ["The UID of a component is **known**", "it occurs a second time"]
-        => Rows(&[event(4, "", fails(REPEATED, 7, "UID:w1@"))]),
-        "Two UID lines, with one value. The UID is known only with exactly one.", "The last one counts, and the event is given.";
+    "no-uid", IANA, [27], ["The UID of a component is **known**", "A row does not affect the others", "| UID | yes | yes | yes |"]
+        => Rows(&[event(4, "", ONE), event(9, W2, OTHER)]),
+        "The first event has no UID line. It is a row and a series of its own. The second event is sound.", "The first event is `Invalid(IcalUid)`, line 4.";
+    "empty-uid", IANA, [27], ["The UID of a component is **known**"]
+        => Rows(&[event(4, "", ONE)]),
+        "The UID is there and empty. That is as if it were missing.", "`Invalid(IcalUid)`, line 5.";
+    "uid-twice", IANA, [15], ["The UID of a component is **known**", "for UID and STATUS, another value"]
+        => Rows(&[event(4, W1, ONE)]),
+        "Two UID lines, with one value. They are one.", "The same.";
     "uid-with-a-faulty-parameter", IANA, [], ["The UID of a component is **known**", "the other faults of one line, for UID and STATUS"]
         => Rows(&[event(4, W1, WEEKS), event(11, "", fails(PARAMETER, 12, "UID;X-A:"))]),
         "The UID line of the override has a parameter without `=`. The override joins no series, and the master keeps January 21.", "";
-    "override-without-a-uid", IANA, [27], ["After the lines of a component comes its missing UID", "The UID of a component is **known**"]
+    "override-without-a-uid", IANA, [65], ["After the lines of an override comes its missing UID", "| `IcalUid` |", "The UID of a component is **known**"]
         => Rows(&[event(4, W1, WEEKS), event(11, "", fails(NO_UID, 11, BEGIN))]),
         "An override without a UID belongs to no master.", "A series of its own: January 22 01:00Z to 02:30Z.";
     "uid-with-escapes", IANA, [28], ["The value is TEXT. `\\\\` stands for `\\`", "| TEXT, with its escapes |"]
@@ -942,12 +942,12 @@ const GROUPS: &[Case] = cases! {
     "until-of-another-type", IANA, [], ["| Correct an UNTIL whose type does not match |", "| RRULE | yes | yes | yes |"]
         => Rows(&[event(4, W1, fails(Invalid("UntilType"), 4, BEGIN))]),
         "A zoned start needs a UTC UNTIL, and this one is a DATE.", "";
-    "end-equal-to-the-start", IANA, [], ["| Drop a DTEND that equals DTSTART"]
-        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
-        "The end has to be later than the start.", "";
-    "zero-duration", IANA, [], ["| Drop a DTEND that equals DTSTART"]
-        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
-        "`PT0H0M` follows the grammar and totals zero.", "";
+    "end-equal-to-the-start", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, POINT)]),
+        "The end is the start, so the event has zero length, as one without an end.", "";
+    "zero-duration", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, POINT)]),
+        "`PT0H0M` totals zero. The event has zero length, as one without an end.", "";
     "two-rules", IANA, [], ["| Decide on a second RRULE or EXRULE |"]
         => Rows(&[event(4, W1, fails(Unsupported("MultipleRules"), 4, BEGIN))]),
         "Both rules are in the fragment, which allows one.", "";
@@ -963,9 +963,9 @@ const GROUPS: &[Case] = cases! {
     "start-that-the-rule-does-not-select", IANA, [], ["| Handle `Unsynchronized` |"]
         => Rows(&[event(4, W1, fails(Unsynchronized, 4, BEGIN))]),
         "January 14, 2025 is a Tuesday, and the rule selects Wednesdays.", "";
-    "fragment-faults-in-the-order-of-lines", IANA, [], ["The faults of a master are those of this text", "DTSTART, DTEND, DUE, RDATE, EXDATE name", "| Write a DTEND in another zone than DTSTART"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "DTEND in Seoul comes before EXRULE in the file and so in the fragment. Both show in one line, and the first is reported. Seoul and Tokyo have one offset, but they are two bases.", "";
+    "fragment-faults-in-the-order-of-lines", IANA, [], ["The faults of a master are those of this text", "DTSTART, DTEND, DUE, RDATE, EXDATE name"]
+        => Rows(&[event(4, W1, fails(PROPERTY, 4, BEGIN))]),
+        "DTEND can be in Seoul. EXRULE after it is refused.", "";
 
     // Ends.
     "event-without-an-end", IANA, [], ["| VEVENT | DTEND or DURATION"]
@@ -990,8 +990,8 @@ const GROUPS: &[Case] = cases! {
         => Rows(&[todo(4, DAY)]),
         "One day for a DATE, January 13 15:00Z to January 14 15:00Z.", "Zero length, January 13 15:00Z to 15:00Z.";
     "to-do-due-when-it-starts", IANA, [], ["RFC 4791 §9.9 also accepts a DUE that equals DTSTART", "| VTODO | DUE or DURATION"]
-        => Rows(&[todo(4, fails(INVALID, 4, "BEGIN:VTODO"))]),
-        "DUE has to be later than DTSTART.", "";
+        => Rows(&[todo(4, POINT)]),
+        "DUE equals DTSTART, so the to-do has zero length.", "";
     "journal", IANA, [], ["| VJOURNAL | Zero for a time"]
         => Rows(&[journal(4, POINT)]),
         "Zero for a time.", "";
@@ -1072,9 +1072,9 @@ const VALUES: &[Case] = cases! {
     "stamp-not-in-utc", IANA, [34], ["| A DTSTAMP that does not end in `Z`"]
         => Rows(&[event(4, W1, fails(NOT_UTC, 13, "DTSTAMP:"))]),
         "The DTSTAMP of an override is read and has to be in UTC.", "It counts as missing, and January 21 is moved.";
-    "empty-stamp", IANA, [], ["| A DTSTAMP that does not end in `Z`"]
-        => Rows(&[event(4, W1, fails(NOT_UTC, 13, "DTSTAMP:"))]),
-        "The empty value does not end in Z. That is asked before its form.", "";
+    "empty-stamp", IANA, [66], ["| A DTSTAMP that does not end in `Z`"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "DTSTAMP only decides between two overrides of one key, and there is one.", "The series fails with `Unsupported(ExpectedUtc)` on line 13.";
     "stamp-of-a-bad-form", IANA, [], ["| Another form than eight digits for a DATE"]
         => Rows(&[event(4, W1, fails(FORM, 13, "DTSTAMP:2025-01-02Z"))]),
         "It ends in Z, so its form is next. `-` is no digit.", "";
@@ -1208,9 +1208,9 @@ const ZONES: &[Case] = cases! {
     "zone-of-another-name", named(&[("Tokyo Standard Time", TOKYO)]), [38], ["* The zone is used whatever its own name is"]
         => Rows(&[event(4, W1, MOVED)]),
         "The resolver gives the zone Asia/Tokyo for the name of Windows. The override has the same name, so it has the basis of the master.", "`MissingZone` on line 4.";
-    "two-names-of-one-zone", named(&[("East", TOKYO), ("Sunrise", TOKYO)]), [], ["TZIDs are compared as they are written"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "DTSTART and DTEND have two names. That the resolver gives one zone for both does not make them one basis.", "";
+    "two-names-of-one-zone", named(&[("East", TOKYO), ("Sunrise", TOKYO)]), [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, WEEKS)]),
+        "DTSTART and DTEND have two names. Each is asked for by itself, and the end is in the zone of its own name.", "";
     "resolver-with-another-error", named(&[("Depot", Answer::Fails(OutOfRange))]), [], ["The resolver has one operation", "* An unknown name is `MissingZone`"]
         => Rows(&[event(4, W1, fails(OutOfRange, 4, BEGIN)), event(11, W2, OTHER)]),
         "An error of the resolver other than `MissingZone` is the error of the row, here `OutOfRange`.", "";
@@ -1238,8 +1238,11 @@ const ZONES: &[Case] = cases! {
 
     // A row without a master.
     "key-names-the-zone-before-a-start", IANA, [], ["The first override, in order, whose RECURRENCE-ID has a TZID", "**Which zone a row uses.**"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "The first override has a UTC key and a start in Seoul. The second has a key in Tokyo. Every key is read before any start, so the zone is Tokyo, and the start in Seoul differs from it. That fault is one of the first override, line 4.", "";
+        => Rows(&[event(4, W1, Items(&[
+            ("20250121T083000Z", "20250122T010000Z", "20250122T010000Z"),
+            ("20250128T083000Z", "20250128T083000Z", "20250128T083000Z"),
+        ]))]),
+        "The first override has a UTC key and a start in Seoul. The second has a key in Tokyo. Every key is read before any start, so the zone is Tokyo, and the start in Seoul has its own zone: 10:00 is 01:00Z. Neither has an end or a master, so both have zero length.", "";
     "floating-key-alone", IN_TOKYO, [], ["Else, if one of the keys is floating or a DATE"]
         => Rows(&[event(4, W1, ALONE)]),
         "The key is floating, so the zone is the projection zone. The readings are those of the override in Tokyo.", "";
@@ -1264,31 +1267,34 @@ const ZONES: &[Case] = cases! {
     "date-key-and-a-key-in-an-unknown-zone", IN_TOKYO, [], ["The zone is asked for when the basis of that value is checked"]
         => Rows(&[event(4, W1, fails(BASES, 9, BEGIN))]),
         "The first key is a DATE. The second is compared with it before its zone is asked for, and a zoned value is no DATE.", "";
-    "utc-start-and-an-end-in-an-unknown-zone", IANA, [], ["The zone is asked for when the basis of that value is checked", "names it. That DTSTART and DTEND are both in UTC"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "The key and the start are in UTC. The end is zoned and the two of one override must agree. That is part of its basis, which comes before the zone is asked for.", "";
-    "utc-start-and-zoned-end-without-a-master", IANA, [], ["names it. That DTSTART and DTEND are both in UTC"]
-        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
-        "The second key names Tokyo, so the series is in that zone. The first override has a start in UTC and an end in Tokyo.", "";
+    "utc-start-and-an-end-in-an-unknown-zone", IANA, [], ["The zone is asked for when the basis of that value is checked", "the lines of DTSTART, then those of DTEND and DUE together"]
+        => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
+        "The key and the start are in UTC. The end can have a zone, but nobody knows this one.", "";
+    "utc-start-and-zoned-end-without-a-master", IANA, [], ["The first override, in order, whose RECURRENCE-ID has a TZID"]
+        => Rows(&[event(4, W1, Items(&[
+            CHANGED,
+            ("20250128T083000Z", "20250128T083000Z", "20250128T083000Z"),
+        ]))]),
+        "The second key names Tokyo, so the series is in that zone. The first override is from 01:00Z to 11:30 in Tokyo, 02:30Z. The second has no time of its own and there is no master, so it is at its key with zero length.", "";
 };
 
 const ORDER: &[Case] = cases! {
     // Steps 1 to 3.
     "one-bad-event-of-three", IANA, [], ["A row does not affect the others", "A fault is an error and a line"]
-        => Rows(&[event(4, W1, fails(LINE, 9, "Room 4")), event(11, W2, fails(INVALID, 11, BEGIN)), event(17, W3, OTHER)]),
-        "The first event has a malformed line and the second a DURATION of zero. The third is given.", "";
+        => Rows(&[event(4, W1, fails(LINE, 9, "Room 4")), event(11, W2, Items(&[("20250205T110000Z", "20250205T110000Z", "20250205T110000Z")])), event(17, W3, OTHER)]),
+        "The first event has a malformed line. The second has a DURATION of zero and so no length. It is given, and so is the third.", "";
     "stream-fault-after-a-row-fault", IANA, [], ["The first one ends the reading, and the stream gives no rows"]
         => Stream((LINE, 11, "X_NOTE:1")),
         "Line 9 is a fault of a row, which does not end the reading. Line 11 is malformed directly in the object and fails the stream, so there is no row.", "";
-    "repeated-status-before-a-bad-rule", IANA, [32, 15], ["Step 1 lets a reader refuse a component", "the other faults of one line, for UID and STATUS"]
-        => Rows(&[event(4, W1, fails(REPEATED, 11, "STATUS:"))]),
-        "The UNTIL on line 9 is a fault of step 3. The second STATUS is one of step 1.", "In the order of the lines `Invalid(UntilType)` for line 9 comes first.";
+    "repeated-status-before-a-bad-rule", IANA, [15], ["for UID and STATUS, another value"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilType"), 4, BEGIN))]),
+        "The two STATUS lines have one value and are no fault. The UNTIL on line 9 is a DATE on a zoned start.", "The same.";
     "override-line-before-the-master", IANA, [32], ["**The lines.** The components are taken in order", "the other faults of one line, for UID and STATUS"]
         => Rows(&[event(4, W1, fails(PARAMETER, 17, "STATUS;X-A:"))]),
         "The lines of all components come before the fragment of the master, whose UNTIL is a DATE.", "`Invalid(UntilType)` for line 9.";
-    "malformed-line-before-the-missing-uid", IANA, [], ["After the lines of a component comes its missing UID"]
+    "malformed-line-before-the-missing-uid", IANA, [], ["The UID of a component is **known**"]
         => Rows(&[event(4, "", fails(LINE, 8, "Room 4"))]),
-        "Without its UID the event has its last line on 8. That fault comes before the missing UID.", "";
+        "That the event has no UID is no fault. Its malformed line is.", "";
     "two-masters", IANA, [29], ["**A second master.**", "| `IcalMaster` |"]
         => Rows(&[event(4, W1, fails(MASTERS, 10, BEGIN))]),
         "Neither component has a RECURRENCE-ID. The second begins on line 10.", "SEQUENCE and DTSTAMP are equal, so the last counts: February 10 at 08:30Z.";
@@ -1297,13 +1303,13 @@ const ORDER: &[Case] = cases! {
         "The malformed line is a fault of step 1, the second master one of step 2, although it begins earlier.", "";
     "two-masters-and-a-bad-rule", IANA, [], ["The first fault in these steps"]
         => Rows(&[event(4, W1, fails(MASTERS, 10, BEGIN))]),
-        "The DURATION of zero in the first is a fault of its fragment, step 3. The second master is step 2.", "";
+        "The first event is sound, with zero length. The second is a second master.", "";
     "two-undated-to-dos", IANA, [], ["**A second master.**"]
         => Rows(&[todo(4, fails(MASTERS, 8, "BEGIN:VTODO"))]),
         "Both are undated, but neither has a RECURRENCE-ID.", "";
     "master-before-the-overrides", IANA, [], ["**The overrides**, by steps 2 to 5"]
-        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
-        "The DTEND of the master equals its DTSTART, step 3. The bad key on line 14 is step 4.", "";
+        => Rows(&[event(4, W1, fails(FORM, 14, "RECURRENCE-ID;TZID="))]),
+        "The DTEND of the master equals its DTSTART, which is zero length and no fault. The bad key on line 14 is.", "";
 
     // The key, SEQUENCE and DTSTAMP of each override.
     "key-parameters-before-the-range", IANA, [], ["the faults of one line of the first RECURRENCE-ID"]
@@ -1342,12 +1348,12 @@ const ORDER: &[Case] = cases! {
     "sequence-before-the-stamp", IANA, [], ["SEQUENCE, then DTSTAMP"]
         => Rows(&[event(4, W1, fails(SEQUENCE, 14, "SEQUENCE:x"))]),
         "DTSTAMP is faulty too and stands on line 13, but SEQUENCE is asked first.", "";
-    "sequence-twice", IANA, [15], ["SEQUENCE, then DTSTAMP", "it occurs a second time"]
-        => Rows(&[event(4, W1, fails(REPEATED, 15, "SEQUENCE:1"))]),
-        "Line 15 repeats line 14.", "The last one counts, and January 21 is moved.";
+    "sequence-twice", IANA, [66], ["SEQUENCE, then DTSTAMP", "SEQUENCE is an optional sign"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "Both lines have the value 1, so they are one.", "The series fails with `Invalid(IcalRepeated)` on line 15.";
     "bad-sequence-before-its-repetition", IANA, [], ["SEQUENCE, then DTSTAMP"]
         => Rows(&[event(4, W1, fails(SEQUENCE, 14, "SEQUENCE:x"))]),
-        "The lines are taken in their order, each with the faults of its value. So the value on line 14 comes before the repetition on line 15.", "";
+        "The value on line 14 is no integer. The other SEQUENCE on line 15 does not replace it.", "";
     "stamp-of-a-dropped-override", IANA, [], ["* **Step 3 there**, for every override, a cancelled or dropped one included"]
         => Rows(&[event(4, W1, fails(NOT_UTC, 13, "DTSTAMP:20250102"))]),
         "The second override has the higher SEQUENCE, so the first is dropped. Its DTSTAMP is read before that.", "";
@@ -1369,23 +1375,27 @@ const ORDER: &[Case] = cases! {
         => Rows(&[event(4, W1, fails(FORM, 16, "DTEND;TZID="))]),
         "`later` in DTEND comes before `soon` in DURATION, whatever the order of the lines.", "";
     "basis-of-the-end-before-a-second-end", IANA, [], ["the lines of DTSTART, then those of DTEND and DUE together"]
-        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
-        "The DTEND on line 16 is in Seoul. Its line is finished before line 17, which repeats it.", "";
-    "utc-start-and-zoned-end", IANA, [], ["Every other fault of an override, with that of its RANGE"]
-        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
-        "Each could stand on a zoned master, but the two of one override have to be both in UTC or both in the zone.", "";
+        => Rows(&[event(4, W1, fails(REPEATED, 17, "DTEND;TZID=Asia/Tokyo"))]),
+        "The DTEND on line 16 can be in Seoul. Line 17 repeats it.", "";
+    "utc-start-and-zoned-end", IANA, [], ["**Which zone a row uses.**"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "The start is 01:00Z and the end 11:30 in Tokyo, 02:30Z.", "";
     "utc-start-and-end", IANA, [], ["RECURRENCE-ID, RANGE, DTSTART, DTEND or DUE"]
         => Rows(&[event(4, W1, MOVED)]),
         "Both are in UTC, 01:00Z and 02:30Z.", "";
     "end-and-duration-in-an-override", IANA, [], ["the comparisons and labels that are listed there"]
         => Rows(&[event(4, W1, fails(INVALID, 11, BEGIN))]),
         "Both are sound and agree on 90 minutes, but only one may stand. That is no fault of one line.", "";
-    "negative-duration-and-an-end", IANA, [], ["A DURATION that is negative or zero is a fault of its value"]
+    "negative-duration-and-an-end", IANA, [], ["A negative DURATION is a fault of its value"]
         => Rows(&[event(4, W1, fails(INVALID, 17, "DURATION:-PT5M"))]),
         "The value is asked before DTEND together with DURATION. It names its own line.", "";
     "override-that-ends-when-it-starts", IANA, [], ["the comparisons and labels that are listed there"]
-        => Rows(&[event(4, W1, fails(INVALID, 11, BEGIN))]),
-        "The end is not later than the start. A comparison names the BEGIN line.", "";
+        => Rows(&[event(4, W1, Items(&[
+            FIRST,
+            ("20250121T083000Z", "20250122T010000Z", "20250122T010000Z"),
+            THIRD,
+        ]))]),
+        "Start and end are January 22 10:00 in Tokyo, 01:00Z. The instance has zero length. January 28 keeps the 45 minutes of the master.", "";
     "date-end-on-a-missing-midnight", CAIRO_GAP_ERROR, [], ["the comparisons and labels that are listed there"]
         => Rows(&[event(4, W1, Items(&[
             ("20250422T220000Z", "20250422T220000Z", "20250424T220000Z"),
@@ -1458,9 +1468,9 @@ const RULES: &[Case] = cases! {
     "rule-without-a-value", IANA, [], ["| No `=`."]
         => Rows(&[event(4, W1, fails(Invalid("RulePart"), 4, BEGIN))]),
         "An empty value is one part without `=`.", "";
-    "rule-that-ends-with-a-semicolon", IANA, [], ["| No `=`."]
-        => Rows(&[event(4, W1, fails(Invalid("RulePart"), 4, BEGIN))]),
-        "After the `;` stands an empty part.", "";
+    "rule-that-ends-with-a-semicolon", during("20250114T000000Z", "20250115T000000Z"), [], ["One `;` at the end of the value is ignored"]
+        => Rows(&[event(4, W1, Items(&[FIRST]))]),
+        "The `;` is ignored, and `FREQ=DAILY` is left. In the window it gives January 14 alone.", "";
     "rule-part-without-a-value", IANA, [], ["| Nothing before or after the `=` |"]
         => Rows(&[event(4, W1, fails(Invalid("EmptyRulePart"), 4, BEGIN))]),
         "BYHOUR has nothing after its `=`. That comes before the items of its list.", "";
@@ -1597,50 +1607,50 @@ const RULES: &[Case] = cases! {
         => Rows(&[event(4, W1, fails(OutOfRange, 4, BEGIN))]),
         "3,652,059 days are 315,537,897,600 seconds, one more than a length can have. UNTIL is a DATE on a UTC start, which is asked after the length.", "";
     "until-before-the-start", IN_TOKYO, [], ["5. After the faults of DTSTART"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "January 13 is before the DATE January 14. HOURLY is refused on a DATE too, but later.", "";
-    "until-a-second-before-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "UNTIL is 08:29:59Z and the start 08:30Z, both in UTC.", "";
-    "until-on-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        => Rows(&[event(4, W1, fails(Unsupported("SubdailyDate"), 4, BEGIN))]),
+        "January 13 is before the DATE January 14, which is no fault. HOURLY is refused on a DATE, whatever the UNTIL.", "";
+    "until-a-second-before-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "UNTIL is 08:29:59Z and the start 08:30Z. The rule gives nothing, and the start is its first instance and does not occur either.", "";
+    "until-on-a-utc-start", IANA, [], ["5. After the faults of DTSTART", "An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, ONE)]),
         "UNTIL is the start, which is not before it. The bound is part of the rule, so the start is the one instance.", "";
-    "until-a-second-before-a-floating-start", IN_TOKYO, [], ["5. After the faults of DTSTART", "For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "Both are floating, 17:29:59 and 17:30.", "";
-    "until-a-second-before-a-zoned-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "17:30 in Tokyo is 08:30Z, and UNTIL is 08:29:59Z.", "";
-    "until-on-a-zoned-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+    "until-a-second-before-a-floating-start", IN_TOKYO, [], ["5. After the faults of DTSTART", "An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "Both are floating, 17:29:59 and 17:30. Nothing is left.", "";
+    "until-a-second-before-a-zoned-start", IANA, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "17:30 in Tokyo is 08:30Z, and UNTIL is 08:29:59Z. Nothing is left.", "";
+    "until-on-a-zoned-start", IANA, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, ONE)]),
         "UNTIL is the instant of the start. The start is the one instance.", "";
-    "until-between-the-instants-of-a-start", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+    "until-between-the-instants-of-a-start", IANA, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, Items(&[("20251026T003000Z", "20251026T003000Z", "20251026T011500Z")]))]),
         "02:30 on October 26 is 00:30Z and 01:30Z in Paris. The policy selects the first, and UNTIL is 01:00Z, after it. 45 minutes from 00:30Z is 01:15Z. The start of October 27 is after UNTIL.", "";
-    "until-between-the-instants-of-a-start-that-is-both", OVERLAP_BOTH, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+    "until-between-the-instants-of-a-start-that-is-both", OVERLAP_BOTH, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, Items(&[("20251026T003000Z", "20251026T003000Z", "20251026T011500Z")]))]),
         "The policy selects both instants, and UNTIL is compared with the first, 00:30Z. The second, 01:30Z, is after UNTIL and is no instance.", "";
-    "until-between-the-instants-of-a-start-that-is-the-later", OVERLAP_LATER, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "The policy selects 01:30Z alone. UNTIL, 01:00Z, is before it, although it is after the first instant of the label.", "";
-    "until-before-both-instants-of-a-start", OVERLAP_BOTH, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "UNTIL is one second before 00:30Z, the first of the two instants.", "";
-    "until-before-a-start-that-is-skipped", GAP_SKIP, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+    "until-between-the-instants-of-a-start-that-is-the-later", OVERLAP_LATER, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, Items(&[]))]),
-        "02:30 on March 30 is missing in Paris and the policy skips it, so UNTIL is compared with nothing. Every later instance is after UNTIL. No item is left, and that is no fault.", "";
-    "unsynchronized-start-after-until", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        "The policy selects 01:30Z alone. UNTIL, 01:00Z, is before it, so nothing is left, although it is after the first instant of the label.", "";
+    "until-before-both-instants-of-a-start", OVERLAP_BOTH, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "UNTIL is one second before 00:30Z, the first of the two instants. Nothing is left.", "";
+    "until-before-a-start-that-is-skipped", GAP_SKIP, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[]))]),
+        "02:30 on March 30 is missing in Paris and the policy skips it, so the start is no instance. Every later instance is after UNTIL. No item is left, and that is no fault.", "";
+    "unsynchronized-start-after-until", IANA, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, fails(Unsynchronized, 4, BEGIN))]),
-        "January 14 is a Tuesday and the rule selects Wednesdays. UNTIL is January 1, but it is compared only once the zone is known, and this fault is one of the fragment.", "";
-    "unknown-zone-before-until", IANA, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        "January 14 is a Tuesday and the rule selects Wednesdays. UNTIL is January 1, so the rule gives nothing, but a start that the rule does not generate is a fault whatever the UNTIL.", "";
+    "unknown-zone-before-until", IANA, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
-        "UNTIL is January 1. The comparison needs the zone, which nobody knows.", "";
-    "excluded-label-before-until", GAP_ERROR, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
+        "UNTIL is January 1. No instance would be left, but the zone is asked for all the same, and nobody knows it.", "";
+    "excluded-label-before-until", GAP_ERROR, [], ["An UNTIL before the start is no fault"]
         => Rows(&[event(4, W1, fails(MissingTime, 4, BEGIN))]),
-        "The EXDATE names 02:30 on March 30, which is missing in Paris, and the policy makes that an error. Its label comes before the comparison of UNTIL, March 28, with the start, March 29.", "";
-    "until-before-the-label-of-the-end", GAP_ERROR, [], ["For a start in UTC, floating or a DATE, UNTIL and the start are compared as written"]
-        => Rows(&[event(4, W1, fails(Invalid("UntilBeforeStart"), 4, BEGIN))]),
-        "The DTEND names 02:30 on March 30, which is missing in Paris. Its label comes after the comparison of UNTIL, March 28, with the start, March 29.", "";
+        "The EXDATE names 02:30 on March 30, which is missing in Paris, and the policy makes that an error. Its label is resolved, although UNTIL, March 28, is before the start and the rule gives nothing.", "";
+    "until-before-the-label-of-the-end", GAP_ERROR, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, fails(MissingTime, 4, BEGIN))]),
+        "The DTEND names 02:30 on March 30, which is missing in Paris. UNTIL, March 28, is before the start, but the faults of the length stay.", "";
     "hourly-on-a-date", IN_TOKYO, [], ["5. After the faults of DTSTART"]
         => Rows(&[event(4, W1, fails(Unsupported("SubdailyDate"), 4, BEGIN))]),
         "The start is a DATE. BYSETPOS has only a clock part beside it, which is asked later.", "";
@@ -1688,7 +1698,7 @@ const LIMITS: &[Case] = cases! {
     "rows-at-the-limit", IANA, [], ["| Rows of one stream | 65,536 |"],
         Described(&[Once(HEAD), Times(65_536, NO_UID_EVENT), Once(END)], 1_704_013)
         => WithoutUid { count: 65_536, first: 4, then: &[] },
-        "Each event is a row with a fault, and those count. 62 + 26 × 65,536 + 15 = 1,704,013.", "";
+        "Each event has no DTSTART and is a row with that fault, and those count. 62 + 26 × 65,536 + 15 = 1,704,013.", "";
     "rows-over-the-limit", IANA, [], ["| Rows of one stream | 65,536 |", "| Too many rows |"],
         Described(&[Once(HEAD), Times(65_537, NO_UID_EVENT), Once(END)], 1_704_039)
         => Stream((InputLimit, 131_076, BEGIN)),
@@ -1775,4 +1785,236 @@ const LIMITS: &[Case] = cases! {
         Described(&[Once(HEAD), Once(OPEN), Once("DTSTART:20250114T083000Z\r\nEXDATE:20250115T083000Z"), Times(3_853, ",20250115T083000Z"), Once("\r\n"), Once(END_EVENT), Once(END)], 65_675)
         => Rows(&[event(4, W1, fails(InputLimit, 4, BEGIN))]),
         "One date more makes 65,550 octets.", "The same. The fragment fails first.";
+};
+
+/// Forms that programs write and RFC 5545 does not allow or leaves open, with the nearest
+/// ones that stay refused.
+const COMMON: &[Case] = cases! {
+    // An end in another zone than its start.
+    "utc-end-of-a-zoned-start", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, WEEKS)]),
+        "17:30 in Tokyo is 08:30Z and the end 09:15Z. All three have 45 minutes.", "";
+    "zoned-end-of-a-utc-start", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, WEEKS)]),
+        "18:15 in Tokyo is 09:15Z, 45 minutes after the start. The rule runs in UTC.", "";
+    "end-in-another-zone-across-a-change", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250325T110000Z", "20250325T110000Z", "20250325T230000Z"),
+            ("20250401T100000Z", "20250401T100000Z", "20250401T220000Z"),
+        ]))]),
+        "Noon in Paris is 11:00Z on March 25 and 08:00 in Tokyo 23:00Z of the day before, so the length is twelve hours. On April 1 noon is 10:00Z, and the end is twelve hours later, 07:00 in Tokyo.", "";
+    "end-with-an-earlier-reading-in-another-zone", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, ONE)]),
+        "The clock reads 17:30 at the start and 10:15 at the end. 10:15 in Paris is 09:15Z, 45 minutes after 08:30Z.", "";
+    "end-with-a-later-reading-before-the-start", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "The clock reads 10:00 at the start and 17:30 at the end, but these are 09:00Z and 08:30Z.", "";
+    "end-that-is-missing-in-its-own-zone", IANA, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, Items(&[("20250330T000000Z", "20250330T000000Z", "20250330T013000Z")]))]),
+        "09:00 in Tokyo is 00:00Z. 02:30 is missing in Paris and is read with the offset before the gap, +01:00: 01:30Z.", "";
+    "end-that-is-missing-in-its-own-zone-is-an-error", GAP_ERROR, [], ["| Supply the zone of a DTEND"]
+        => Rows(&[event(4, W1, fails(MissingTime, 4, BEGIN))]),
+        "The same, and the policy makes a missing label an error. It holds for the end in Paris, although no label is missing in Tokyo.", "";
+    "end-in-an-unknown-zone", IANA, [], ["| Supply the zone of a DTEND", "The zone is asked for when the basis of that value is checked"]
+        => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
+        "Nobody knows the zone of the end. It is not read in the zone of the start.", "";
+    "zone-of-the-start-before-that-of-the-end", named(&[("Broken", Answer::Fails(OutOfRange))]), [], ["The zone is asked for when the basis of that value is checked"]
+        => Rows(&[event(4, W1, fails(MissingZone, 4, BEGIN))]),
+        "The resolver does not know the name of the start and fails with OutOfRange for that of the end. The start is asked for first.", "";
+    "floating-end-of-a-zoned-start", IN_TOKYO, [], ["The faults of a master are those of this text"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "The end is floating. That the projection zone is Tokyo too makes no difference.", "";
+    "utc-end-of-a-floating-start", IN_TOKYO, [], ["The faults of a master are those of this text"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "The start is floating and the end in UTC, so the length would depend on the projection zone.", "";
+    "floating-end-before-an-exrule", IANA, [], ["The faults of a master are those of this text"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "The floating DTEND comes before EXRULE in the file and so in the fragment. Both show in one line, and the first is reported.", "";
+    "excluded-date-in-another-zone", IANA, [], ["TZIDs are compared as they are written"]
+        => Rows(&[event(4, W1, fails(BASES, 4, BEGIN))]),
+        "Only an end can have a zone of its own. Seoul and Tokyo have one offset, but they are two names.", "";
+    "due-in-another-zone", IANA, [], ["| VTODO | DUE or DURATION"]
+        => Rows(&[todo(4, ONE)]),
+        "10:15 in Paris is 09:15Z.", "";
+
+    // An override in another zone.
+    "override-in-another-zone", IANA, [], ["TZIDs are compared as they are written", "**Which zone a row uses.**"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "02:00 in Paris is 01:00Z and 03:30 is 02:30Z.", "";
+    "days-of-an-override-in-its-own-zone", IANA, [], ["TZIDs are compared as they are written"]
+        => Rows(&[event(4, W1, Items(&[
+            FIRST,
+            THIRD,
+            ("20250121T083000Z", "20250329T110000Z", "20250330T100000Z"),
+        ]))]),
+        "The day goes from noon to noon in Paris, 11:00Z to 10:00Z of March 30, 23 hours. In Tokyo it would have 24.", "";
+    "override-in-an-unknown-zone", IANA, [], ["The zone is asked for when the basis of that value is checked"]
+        => Rows(&[event(4, W1, fails(MissingZone, 11, BEGIN))]),
+        "Nobody knows the zone of the start. The override needs it, so its BEGIN line is named.", "";
+    "floating-override-of-a-zoned-series", IN_TOKYO, [], ["Every other fault of an override, with that of its RANGE"]
+        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
+        "The start is floating on a zoned series.", "";
+    "floating-end-before-a-second-end", IANA, [], ["the lines of DTSTART, then those of DTEND and DUE together"]
+        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
+        "The DTEND on line 16 is floating. Its line is finished before line 17, which repeats it.", "";
+    "key-in-another-zone", IANA, [], ["TZIDs are compared as they are written"]
+        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
+        "09:30 in Paris is 08:30Z, the instant of an instance. But only DTSTART and DTEND can have a zone of their own.", "";
+    "range-in-another-zone", IANA, [], ["TZIDs are compared as they are written", "Every other fault of an override, with that of its RANGE"]
+        => Rows(&[event(4, W1, fails(BASES, 11, BEGIN))]),
+        "The shift of a range is one of clock readings, and the two readings belong to two clocks.", "";
+    "range-with-an-end-in-another-zone", IANA, [], ["TZIDs are compared as they are written"]
+        => Rows(&[event(4, W1, RANGE)]),
+        "The start is in Tokyo, so the shift is 16 h 30 min as in range-this-and-future. The end is 02:30Z, 90 minutes after the start, and that length holds for January 28 too.", "";
+    "key-names-the-zone-for-a-day", IANA, [], ["The first override, in order, whose RECURRENCE-ID has a TZID"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250328T110000Z", "20250328T110000Z", "20250328T110000Z"),
+            ("20250321T110000Z", "20250329T110000Z", "20250330T100000Z"),
+        ]))]),
+        "The second key names Paris, so the series is in Paris, also for the first override. Its start in UTC is noon there, and its day ends at noon of March 30, 23 hours later.", "";
+
+    // An end that is no later than its start.
+    "end-a-second-before-the-start", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "The end is earlier than the start.", "";
+    "override-that-ends-before-it-starts", IANA, [], ["the comparisons and labels that are listed there"]
+        => Rows(&[event(4, W1, fails(INVALID, 11, BEGIN))]),
+        "The end is a second earlier than the start. A comparison names the BEGIN line.", "";
+    "day-that-ends-when-it-starts", IN_TOKYO, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, DAY)]),
+        "A DATE that ends on its own date lasts one day, as one without an end.", "";
+    "day-that-ends-before-it-starts", IN_TOKYO, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "The end is a day earlier than the start.", "";
+    "day-with-a-zero-duration", IN_TOKYO, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, DAY)]),
+        "A DATE with a DURATION of zero lasts one day.", "";
+    "day-to-do-due-when-it-starts", IN_TOKYO, [], ["| VTODO | DUE or DURATION"]
+        => Rows(&[todo(4, DAY)]),
+        "DUE has the rules of DTEND, so the to-do lasts one day.", "";
+    "override-of-a-day-that-ends-when-it-starts", IN_TOKYO, [], ["the comparisons and labels that are listed there"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250113T150000Z", "20250113T150000Z", "20250114T150000Z"),
+            ("20250120T150000Z", "20250121T150000Z", "20250122T150000Z"),
+            ("20250127T150000Z", "20250127T150000Z", "20250128T150000Z"),
+        ]))]),
+        "January 21 moves to January 22 and lasts that one day in Tokyo.", "";
+    "zero-duration-in-an-override", IANA, [], ["RECURRENCE-ID, RANGE, DTSTART, DTEND or DUE"]
+        => Rows(&[event(4, W1, Items(&[
+            FIRST,
+            ("20250121T083000Z", "20250121T083000Z", "20250121T083000Z"),
+            THIRD,
+        ]))]),
+        "The override starts at its key. Zero is a length of its own, so it does not have the 45 minutes of the master.", "";
+    "range-that-ends-when-it-starts", IANA, [], ["the comparisons and labels that are listed there"]
+        => Rows(&[event(4, W1, Items(&[
+            FIRST,
+            ("20250121T083000Z", "20250122T010000Z", "20250122T010000Z"),
+            ("20250128T083000Z", "20250129T010000Z", "20250129T010000Z"),
+        ]))]),
+        "The range moves January 21 and 28 by 16 h 30 min and gives both zero length.", "";
+    "negative-zero-duration", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "A `-` is refused, before a zero too.", "";
+    "period-without-a-length", IANA, [], ["| Decide on an RDATE with periods |"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "A period has to have a length.", "";
+    "earlier-end-of-the-master-before-the-overrides", IANA, [], ["**The overrides**, by steps 2 to 5"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "The DTEND of the master is earlier than its DTSTART, step 3. The bad key on line 14 is step 4.", "";
+    "two-masters-and-a-negative-duration", IANA, [], ["The first fault in these steps"]
+        => Rows(&[event(4, W1, fails(MASTERS, 10, BEGIN))]),
+        "The negative DURATION in the first is a fault of its fragment, step 3. The second master is step 2.", "";
+
+    // A DURATION with a T and no time.
+    "duration-with-a-t-and-no-time", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, Items(&[("20250114T083000Z", "20250114T083000Z", "20250115T083000Z")]))]),
+        "`P1DT` is `P1D`, from 17:30 to 17:30 of the next day.", "";
+    "day-with-a-t-and-no-time", IN_TOKYO, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, DAY)]),
+        "`P1DT` is `P1D`, which a DATE can have.", "";
+    "override-with-a-t-and-no-time", IANA, [], ["RECURRENCE-ID, RANGE, DTSTART, DTEND or DUE"]
+        => Rows(&[event(4, W1, Items(&[
+            FIRST,
+            ("20250121T083000Z", "20250122T010000Z", "20250123T010000Z"),
+            THIRD,
+        ]))]),
+        "One day from January 22 10:00 in Tokyo.", "";
+    "duration-of-a-t-alone", IANA, [], ["| VEVENT | DTEND or DURATION"]
+        => Rows(&[event(4, W1, fails(INVALID, 4, BEGIN))]),
+        "There is no day and no time, so there is no length to read.", "";
+
+    // An UNTIL before the start, or with another type.
+    "until-before-the-start-with-an-extra-date", IANA, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[THIRD]))]),
+        "The rule ends on January 13 and gives nothing, and January 14 does not occur. The extra date stands, with the 45 minutes.", "";
+    "until-before-the-start-with-an-override", IANA, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, ALONE)]),
+        "The rule gives nothing. The override is in the series, although its key is no instance.", "";
+    "until-before-the-start-with-a-range", IANA, [], ["An UNTIL before the start is no fault"]
+        => Rows(&[event(4, W1, Items(&[
+            CHANGED,
+            ("20250128T083000Z", "20250129T010000Z", "20250129T023000Z"),
+        ]))]),
+        "The rule gives nothing. The range stands at its own time and takes the extra date of January 28 along by 16 h 30 min.", "";
+    "local-until-on-a-date", IN_TOKYO, [], ["A start in UTC or with a TZID needs an UNTIL in UTC"]
+        => Rows(&[event(4, W1, Items(&[
+            ("20250113T150000Z", "20250113T150000Z", "20250114T150000Z"),
+            ("20250114T150000Z", "20250114T150000Z", "20250115T150000Z"),
+        ]))]),
+        "The UNTIL gives its date, January 15, which is the last day.", "";
+    "utc-until-on-a-date", IN_TOKYO, [], ["A start in UTC or with a TZID needs an UNTIL in UTC"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilType"), 4, BEGIN))]),
+        "The instant is January 15 or January 14, by the zone, which the text does not name.", "";
+    "utc-until-on-a-floating-start", IN_TOKYO, [], ["A start in UTC or with a TZID needs an UNTIL in UTC"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilType"), 4, BEGIN))]),
+        "A floating start needs a local UNTIL.", "";
+    "local-until-on-a-zoned-start", IANA, [], ["A start in UTC or with a TZID needs an UNTIL in UTC"]
+        => Rows(&[event(4, W1, fails(Invalid("UntilType"), 4, BEGIN))]),
+        "A zoned start needs an UNTIL in UTC. Only a DATE start takes a local one.", "";
+
+    // The end of a rule.
+    "rule-that-ends-with-two-semicolons", IANA, [], ["One `;` at the end of the value is ignored", "| No `=`."]
+        => Rows(&[event(4, W1, fails(Invalid("RulePart"), 4, BEGIN))]),
+        "One `;` is ignored. The other one leaves an empty part.", "";
+
+    // UID.
+    "two-events-without-a-uid", IANA, [27], ["The UID of a component is **known**"]
+        => Rows(&[event(4, "", ONE), event(9, "", ONE)]),
+        "The two are alike and have no UID. Nothing connects them, so they are two series, and no second master.", "Both rows are `Invalid(IcalUid)`, lines 4 and 9.";
+    "override-with-an-empty-uid", IANA, [65], ["its value: an empty UID of an override"]
+        => Rows(&[event(4, W1, WEEKS), event(11, "", fails(NO_UID, 12, "UID:"))]),
+        "The override belongs to no master. The fault names the line of the UID.", "A series of its own: January 22 01:00Z to 02:30Z.";
+    "malformed-line-before-the-missing-uid-of-an-override", IANA, [], ["After the lines of an override comes its missing UID"]
+        => Rows(&[event(4, W1, WEEKS), event(11, "", fails(LINE, 16, "Room 4"))]),
+        "The malformed line is on line 16 of the override. That fault comes before the missing UID.", "";
+    "two-uids", IANA, [15], ["The UID of a component is **known**", "for UID and STATUS, another value"]
+        => Rows(&[event(4, "", fails(REPEATED, 9, "UID:w2@"))]),
+        "The two values differ, so nobody can say which one counts. The line of the second is named.", "The last one counts, and the UID is w2@example.com.";
+    "empty-uid-before-another", IANA, [], ["for UID and STATUS, another value"]
+        => Rows(&[event(4, "", fails(REPEATED, 9, "UID:w1@"))]),
+        "An empty value and `w1@example.com` are two values.", "";
+    "uid-twice-in-an-override", IANA, [], ["The UID of a component is **known**"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "The two values are equal, so the UID is known and the override belongs to the master.", "";
+
+    // STATUS, SEQUENCE and DTSTAMP.
+    "two-statuses-before-a-bad-rule", IANA, [32, 15], ["Step 1 lets a reader refuse a component", "the other faults of one line, for UID and STATUS"]
+        => Rows(&[event(4, W1, fails(REPEATED, 11, "STATUS:CANC"))]),
+        "The UNTIL on line 9 is a fault of step 3. The second STATUS with another value is one of step 1.", "In the order of the lines `Invalid(UntilType)` for line 9 comes first.";
+    "cancelled-twice", IANA, [], ["for UID and STATUS, another value"]
+        => Rows(&[event(4, W1, WITHOUT_SECOND)]),
+        "The values of STATUS are compared without regard to case. January 21 is cancelled.", "";
+    "two-sequences-that-decide-nothing", IANA, [66], ["SEQUENCE is an optional sign"]
+        => Rows(&[event(4, W1, MOVED)]),
+        "No other override has this key, so its SEQUENCE is not needed.", "The series fails with `Invalid(IcalRepeated)` on line 15.";
+    "two-sequences-that-decide", IANA, [], ["* **Step 4 there**", "SEQUENCE is an optional sign"]
+        => Rows(&[event(4, W1, fails(REPEATED, 16, "SEQUENCE:2"))]),
+        "Another override has the key, so the SEQUENCE has to decide. It is 1 or 2. Line 16 is the first that differs. That the other one has 3 changes nothing.", "";
+    "empty-stamp-that-a-sequence-replaces", IANA, [], ["| A DTSTAMP that does not end in `Z`"]
+        => Rows(&[event(4, W1, LAST)]),
+        "The second override has the higher SEQUENCE, 3 and not 0. The empty DTSTAMP of the first is not needed.", "";
+    "empty-stamp-that-decides", IANA, [], ["* **Step 4 there**", "| A DTSTAMP that does not end in `Z`"]
+        => Rows(&[event(4, W1, fails(NOT_UTC, 13, "DTSTAMP:"))]),
+        "Both overrides have one key and the SEQUENCE 0, so DTSTAMP has to decide, and the first has none that can be read.", "";
 };

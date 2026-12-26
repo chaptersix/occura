@@ -468,7 +468,7 @@ examples! {
         );
         choice_27_no_uid(
             r#"A: 5 −"#,
-            r#"Row `Invalid(IcalUid)`, line 4"#,
+            r#"The June series"#,
             Stated
         );
         choice_28_uid_with_an_unescaped_comma(
@@ -534,6 +534,16 @@ examples! {
         choice_43_lines_of_an_undecodable_component(
             r#"A: 9 + `SUMMARY:Caf<E9>`"#,
             r#"Row `Invalid(ContentLine)`, line 10. The component gives no lines"#,
+            Stated
+        );
+        choice_65_an_override_without_a_uid(
+            r#"B: 12 −"#,
+            r#"Two rows. The June series, line 4, and `Invalid(IcalUid)`, line 11"#,
+            Rows(&[(4, Ok(JUNE)), (11, Err("Invalid(IcalUid) at 11"))])
+        );
+        choice_66_two_sequences_that_decide_nothing(
+            r#"B: 13 + `SEQUENCE:1`, `SEQUENCE:2`"#,
+            r#"The moved series"#,
             Stated
         );
 }
@@ -967,7 +977,32 @@ examples! {
         );
         end_in_another_zone(
             r#"A: 8 = `DTEND;TZID=Europe/London:20240603T180000`"#,
+            r#"The June series. 18:00 in London is 17:00Z"#,
+            Items(JUNE)
+        );
+        end_in_utc(
+            r#"A: 8 = `DTEND:20240603T170000Z`"#,
+            r#"The June series"#,
+            Stated
+        );
+        floating_end(
+            r#"A: 8 = `DTEND:20240603T180000`"#,
             r#"Row `Unsupported(MixedTimeBases)`, line 4"#,
+            Stated
+        );
+        end_in_an_unknown_zone(
+            r#"A: 8 = `DTEND;TZID=Nowhere/Town:20240603T180000`"#,
+            r#"Row `MissingZone`, line 4"#,
+            Stated
+        );
+        override_in_another_zone(
+            r#"B: 14 = `DTSTART;TZID=Europe/London:20240604T200000`"#,
+            r#"The moved series. 20:00 in London is 19:00Z"#,
+            Items(MOVED)
+        );
+        range_in_another_zone(
+            r#"B: 13 = `RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=America/New_York:20240604T120000` and 14 = `DTSTART;TZID=Europe/London:20240604T200000`"#,
+            r#"Row `Unsupported(MixedTimeBases)`, line 11"#,
             Stated
         );
         zone_from_the_dtstart_of_an_override(
@@ -996,17 +1031,52 @@ examples! {
         );
         end_equal_to_the_start(
             r#"A: 8 = `DTEND;TZID=America/New_York:20240603T120000`"#,
+            r#"June 3 to 7 at 16:00Z with zero length"#,
+            Items(POINTS)
+        );
+        end_before_the_start(
+            r#"A: 8 = `DTEND;TZID=America/New_York:20240603T115959`"#,
             r#"Row `Invalid`, line 4"#,
             Stated
         );
         zero_duration(
             r#"A: 8 = `DURATION:PT0S`"#,
-            r#"Row `Invalid`, line 4"#,
+            r#"June 3 to 7 at 16:00Z with zero length"#,
+            Items(POINTS)
+        );
+        semicolon_after_the_rule(
+            r#"A: 9 = `RRULE:FREQ=DAILY;COUNT=5;`"#,
+            r#"The June series"#,
+            Stated
+        );
+        until_before_the_start(
+            r#"A: 9 = `RRULE:FREQ=DAILY;UNTIL=20240602T160000Z`"#,
+            r#"One row without occurrences"#,
             Stated
         );
         empty_uid(
             r#"A: 5 = `UID:`"#,
-            r#"Row `Invalid(IcalUid)`, line 5"#,
+            r#"The June series"#,
+            Stated
+        );
+        uid_twice(
+            r#"A: 5 + `UID:a@example.com`"#,
+            r#"The June series"#,
+            Stated
+        );
+        empty_uid_of_an_override(
+            r#"B: 12 = `UID:`"#,
+            r#"Two rows. The June series, line 4, and `Invalid(IcalUid)`, line 12"#,
+            Rows(&[(4, Ok(JUNE)), (11, Err("Invalid(IcalUid) at 12"))])
+        );
+        empty_dtstamp(
+            r#"B: 13 + `DTSTAMP:`"#,
+            r#"The moved series"#,
+            Stated
+        );
+        sequence_twice(
+            r#"B: 13 + `SEQUENCE:1`, `SEQUENCE:1`"#,
+            r#"The moved series"#,
             Stated
         );
         second_uid(
@@ -1205,12 +1275,12 @@ examples! {
             Items(WITHOUT_4)
         );
         dtstart_before_dtend(
-            r#"B: 14 = `DTSTART;TZID=Europe/Berlin:20240604T210000` and 15 = `DTEND:2024`"#,
+            r#"B: 14 = `DTSTART:20240604T150000` and 15 = `DTEND:2024`"#,
             r#"Row `Unsupported(MixedTimeBases)`, line 11. DTSTART comes before DTEND"#,
             Stated
         );
         first_override_before_the_second(
-            r#"B: 14 = `DTSTART;TZID=Europe/Berlin:20240604T210000` and 16 + `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID:20240605T160000Z`, `DTSTART:2024`, `END:VEVENT`"#,
+            r#"B: 14 = `DTSTART:20240604T150000` and 16 + `BEGIN:VEVENT`, `UID:a@example.com`, `RECURRENCE-ID:20240605T160000Z`, `DTSTART:2024`, `END:VEVENT`"#,
             r#"Row `Unsupported(MixedTimeBases)`, line 11. The first override comes before the second"#,
             Stated
         );
@@ -1276,12 +1346,12 @@ examples! {
         );
         utc_start_and_zoned_end_without_a_master(
             r#"B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z`"#,
-            r#"Row `Unsupported(MixedTimeBases)`, line 4"#,
-            Stated
+            r#"One item on June 4 from 19:00Z to 20:30Z"#,
+            Items(ALONE)
         );
         utc_start_and_end_in_an_unknown_zone_without_a_master(
             r#"B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 13 = `RECURRENCE-ID:20240604T160000Z` and 14 = `DTSTART:20240604T190000Z` and 15 = `DTEND;TZID=Nowhere/Town:20240604T163000`"#,
-            r#"Row `Unsupported(MixedTimeBases)`, line 4, and not `MissingZone`"#,
+            r#"Row `MissingZone`, line 4"#,
             Stated
         );
         start_of_a_period_before_its_end(
@@ -1395,11 +1465,11 @@ fn the_examples_are_those_of_the_profile() {
     stated.retain(|example| !example.0.starts_with('C'));
     listed.sort();
     stated.sort();
-    assert_eq!(listed.len(), 200);
+    assert_eq!(listed.len(), 214);
     for (listed, stated) in listed.iter().zip(&stated) {
         assert_eq!(listed, stated);
     }
-    assert_eq!(stated.len(), 200);
+    assert_eq!(stated.len(), 214);
 }
 
 // ---------------------------------------------------------------- examples by hand
@@ -1902,15 +1972,15 @@ fn both_ways_to_cut_a_line_agree() {
         for first in [';', ':'] {
             let line = format!("UID{first}{text}");
             let want = match from_left(&line) {
-                Ok("") => Err("Invalid(IcalUid) at 4".into()),
-                Ok(value) => Ok(value.to_string()),
+                Ok("") => Ok(None),
+                Ok(value) => Ok(Some(value.to_string())),
                 Err(reason) => Err(format!("Invalid({reason}) at 4")),
             };
             let file = format!(
                 "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTODO\n{line}\nEND:VTODO\nEND:VCALENDAR"
             );
             let row = &read_stream(file.as_bytes()).unwrap()[0];
-            let found = row.check().map_err(said).map(|()| row.uid.clone().unwrap());
+            let found = row.check().map_err(said).map(|()| row.uid.clone());
             assert_eq!(found, want, "{line}");
         }
     }
@@ -2140,9 +2210,10 @@ fn other_calendar_properties_are_skipped() {
         let text = change(&format!("A: 3 + {line}, {line}"));
         assert_eq!(row(&text), items(JUNE), "{name}");
     }
-    // The UID of an object names no event.
-    let text = change("A: 3 + `UID:x` and 5 −");
-    assert_eq!(row(&text), fault("Invalid(IcalUid) at 5"));
+    // The UID of an object names no event: the override has none.
+    let text = change("B: 3 + `UID:x` and 12 −");
+    let alone = (12, fault("Invalid(IcalUid) at 12"));
+    assert_eq!(rows(&text), Ok(vec![(5, items(JUNE)), alone]));
 }
 
 #[test]
@@ -2198,7 +2269,7 @@ fn a_component_without_a_known_uid_is_a_row_of_its_own() {
     // Two events with one bad UID line each, and one that is good.
     let text = change(
         "A: 5 = `UID;X-A:a` and 10 + `BEGIN:VEVENT`, `UID;X-A:a`, `END:VEVENT`, \
-         `BEGIN:VEVENT`, `UID:a`, `UID:a`, `END:VEVENT`, `BEGIN:VEVENT`, `UID`, `UID:a`, \
+         `BEGIN:VEVENT`, `UID:a`, `UID:b`, `END:VEVENT`, `BEGIN:VEVENT`, `UID`, `UID:a`, \
          `DTSTART:20240603T160000Z`, `END:VEVENT`",
     );
     let want = [
@@ -2212,6 +2283,46 @@ fn a_component_without_a_known_uid_is_a_row_of_its_own() {
         .unwrap()
         .iter()
         .all(|row| row.uid.is_none()));
+}
+
+/// "A component without a UID, or with an empty one, is a row of its own" and never joins
+/// another.
+#[test]
+fn components_without_a_uid_are_series_of_their_own() {
+    // The June series twice, once without a UID and once with an empty one.
+    let more = "`BEGIN:VEVENT`, `UID:`, `DTSTART:20240610T160000Z`, `END:VEVENT`";
+    let text = change(&format!("A: 5 − and 10 + {more}, {more}"));
+    let point = || items(&["0610 1600-1600"]);
+    let want = vec![(4, items(JUNE)), (10, point()), (14, point())];
+    assert_eq!(rows(&text), Ok(want));
+    let read = read_stream(&text).unwrap();
+    assert!(read.iter().all(|row| row.uid.is_none()));
+    // Two overrides without one are two rows with the fault, and so is a cancelled one.
+    let text = change(
+        "B: 12 − and 16 + `BEGIN:VEVENT`, `RECURRENCE-ID:20240605T160000Z`, \
+         `STATUS:CANCELLED`, `UID:`, `END:VEVENT`",
+    );
+    let want = vec![
+        (4, items(JUNE)),
+        (11, fault("Invalid(IcalUid) at 11")),
+        (16, fault("Invalid(IcalUid) at 19")),
+    ];
+    assert_eq!(rows(&text), Ok(want));
+}
+
+/// Several UIDs with one value are that value, after the escapes are undone.
+#[test]
+fn a_uid_written_twice() {
+    let uid = |more: &str| {
+        let text = change(&format!("A: 5 = `UID:a\\,b`, {more}"));
+        let row = &read_stream(&text).unwrap()[0];
+        row.check().map_err(said).map(|()| row.uid.clone())
+    };
+    assert_eq!(uid("`UID:a\\,b`"), Ok(Some("a,b".into())));
+    assert_eq!(uid("`UID:a,b`"), Ok(Some("a,b".into())));
+    let repeated = |line| Err(format!("Invalid(IcalRepeated) at {line}"));
+    assert_eq!(uid("`UID:A,B`"), repeated(6));
+    assert_eq!(uid("`UID:a,b`, `UID:c`"), repeated(7));
 }
 
 #[test]
@@ -2416,12 +2527,12 @@ fn faults_of_a_fragment_in_their_order() {
         (&[start, "DTEND:20240603T170000Z", long], "Invalid"),
         (&[date, "DURATION:PT24H"], "Invalid"),
         (&[date, "DURATION:P3652059DT1H"], "Invalid"),
-        // An end that is not later, then the limit, then the start of the rule.
-        (&[date, "DTEND;VALUE=DATE:20240603"], "Invalid"),
+        // An end that is earlier, then the limit, then the start of the rule.
+        (&[date, "DTEND;VALUE=DATE:20240602"], "Invalid"),
         (
             &[
                 start,
-                "DTEND:20240603T160000Z",
+                "DTEND:20240603T155959Z",
                 "RRULE:FREQ=WEEKLY;BYDAY=TU",
             ],
             "Invalid",
@@ -2589,8 +2700,11 @@ fn which_line_has_another_basis() {
     for lines in [
         &[utc, new_york, "DTSTART:20240603T160000Z"][..],
         &[utc, start, "RDATE;TZID=Europe/Berlin:20240604T120000"],
-        &[start, "DTEND:20240603T170000Z"],
-        &[utc, start, "DTEND:20240603T170000Z"],
+        &[start, "DTEND:20240603T130000"],
+        &[utc, start, "DTEND:20240603T130000"],
+        &["DTSTART:20240603T120000", "DTEND:20240603T170000Z"],
+        &["DTSTART:20240603T120000", "DTEND;NY:20240603T130000"],
+        &[start, "DTEND;VALUE=DATE:20240604"],
         &[start, "EXDATE:20240604T120000"],
         &[start, "EXDATE;VALUE=DATE:20240604"],
         &["DTSTART:20240603T160000Z", new_york],
@@ -2622,13 +2736,28 @@ fn tzids_are_compared_as_written() {
         "DTSTART;TZID=a:20240603T120000",
         "DTEND;TZID=b:20240603T130000",
     ]);
+    // An end can be in another zone, and each name is asked for.
+    let one = items(&["0603 1600-1700"]);
+    assert_eq!(row_in(&text, context(&any)), one);
+    let asked = RefCell::new(Vec::new());
+    let ask = |name: &str| {
+        asked.borrow_mut().push(name.to_string());
+        Ok(zone("America/New_York"))
+    };
+    assert_eq!(row_in(&text, context(&ask)), one);
+    assert_eq!(asked.into_inner(), ["a", "b"]);
+    // An RDATE cannot.
+    let text = event(&[
+        "DTSTART;TZID=a:20240603T120000",
+        "RDATE;TZID=b:20240604T120000",
+    ]);
     let mixed = fault("Unsupported(MixedTimeBases) at 3");
     assert_eq!(row_in(&text, context(&any)), mixed);
     let text = event(&[
         "DTSTART;TZID=a:20240603T120000",
         "DTEND;TZID=\"a\":20240603T130000",
     ]);
-    assert_eq!(row_in(&text, context(&any)), items(&["0603 1600-1700"]));
+    assert_eq!(row_in(&text, context(&any)), one);
 }
 
 #[test]
@@ -3412,7 +3541,7 @@ fn the_step_of_the_keys() {
         ),
         (
             &[key, "SEQUENCE:1", "SEQUENCE:x"],
-            "Invalid(IcalRepeated) at 13",
+            "Invalid(IcalSequence) at 13",
         ),
         (
             &[key, "SEQUENCE:x", "SEQUENCE:1"],
@@ -3431,7 +3560,7 @@ fn the_step_of_the_keys() {
             &[key, "DTSTAMP;TZID=x:20240601T000000Z", "SEQUENCE:"],
             "Invalid(IcalSequence) at 13",
         ),
-        (&[key, "DTSTAMP:"], "Unsupported(ExpectedUtc) at 12"),
+        (&[key, "DTSTAMP: "], "Unsupported(ExpectedUtc) at 12"),
         // They come before the times, also of a cancelled override.
         (
             &[key, "DTSTART:x", "SEQUENCE:x"],
@@ -3512,7 +3641,7 @@ fn the_step_of_the_times() {
             "Invalid(IcalRepeated) at 13",
         ),
         (&[key, "DURATION:-PT1H"], "Invalid at 12"),
-        (&[key, "DURATION:PT0S", end], "Invalid at 12"),
+        (&[key, "DURATION:PT", end], "Invalid at 12"),
         (
             &[key, "DURATION;VALUE=TEXT:PT1H"],
             "Unsupported(ValueType) at 12",
@@ -3527,16 +3656,16 @@ fn the_step_of_the_times() {
             "Unsupported(MixedTimeBases) at 9",
         ),
         (
-            &[key, "DTSTART:20240604T190000Z", end],
+            &[key, "DTSTART:20240604T190000Z", "DTEND:20240604T160000"],
             "Unsupported(MixedTimeBases) at 9",
         ),
         (
-            &[key, start, "DTEND:20240604T200000Z"],
+            &[key, start, "DTEND;VALUE=DATE:20240605"],
             "Unsupported(MixedTimeBases) at 9",
         ),
         (&[key, start, end, "DURATION:PT1H"], "Invalid at 9"),
-        (&[key, start, "DTEND;NY:20240604T150000"], "Invalid at 9"),
-        (&[key, "DTEND;NY:20240604T120000"], "Invalid at 9"),
+        (&[key, start, "DTEND;NY:20240604T145959"], "Invalid at 9"),
+        (&[key, "DTEND;NY:20240604T115959"], "Invalid at 9"),
         (&[key, "DURATION:P3652059D"], "OutOfRange at 9"),
     ] {
         assert_eq!(june_with(&[lines]), fault(want), "{lines:?}");
@@ -3646,9 +3775,15 @@ fn bases_without_a_master() {
         let got = run(&[&cancelled, &[second]]);
         assert_eq!(got, fault("Unsupported(MixedTimeBases) at 8"));
     }
-    // Every key is read before any DTSTART: the zone is New York.
-    let body = [utc_key, "DTSTART;TZID=Europe/Berlin:20240604T200000"];
-    let got = run(&[&body, &[new_york_key]]);
+    // 20:00 in Berlin is 18:00Z.
+    let berlin_start = "DTSTART;TZID=Europe/Berlin:20240604T200000";
+    let body = [utc_key, berlin_start];
+    let want = items(&["0604 1800-1800", "0605 1600-1600"]);
+    assert_eq!(run(&[&body, &[new_york_key]]), want);
+    // Every key is read before any DTSTART: the zone is New York, and a range cannot start
+    // in another.
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE:20240604T160000Z";
+    let got = run(&[&[range, berlin_start], &[new_york_key]]);
     assert_eq!(got, fault("Unsupported(MixedTimeBases) at 3"));
     // A DTSTART of a cancelled override gives no zone and no fault.
     let body = [
@@ -3667,17 +3802,34 @@ fn bases_without_a_master() {
 }
 
 #[test]
-fn a_master_in_utc_takes_no_zoned_value() {
+fn a_master_in_utc_takes_no_zoned_key() {
     let master = ["DTSTART:20240603T160000Z", "RRULE:FREQ=DAILY;COUNT=2"];
     let key = "RECURRENCE-ID:20240604T160000Z";
     for body in [
         &["RECURRENCE-ID;NY:20240604T120000"][..],
-        &[key, "DTSTART;NY:20240604T120000"],
-        &[key, "DTEND;NY:20240604T130000"],
         &[key, "DTSTART:20240604T120000"],
+        &[key, "DTEND;VALUE=DATE:20240605"],
+        &[
+            "RECURRENCE-ID;RANGE=THISANDFUTURE:20240604T160000Z",
+            "DTSTART;NY:20240604T130000",
+        ],
     ] {
         let got = row(&series(&master, &[body]));
         assert_eq!(got, fault("Unsupported(MixedTimeBases) at 8"), "{body:?}");
+    }
+    // 13:00 in New York is 17:00Z.
+    for (line, want) in [
+        (
+            "DTSTART;NY:20240604T130000",
+            items(&["0603 1600-1600", "0604 1700-1700"]),
+        ),
+        (
+            "DTEND;NY:20240604T130000",
+            items(&["0603 1600-1600", "0604 1600-1700"]),
+        ),
+    ] {
+        let got = row(&series(&master, &[&[key, line]]));
+        assert_eq!(got, want, "{line}");
     }
 }
 
@@ -3759,12 +3911,16 @@ fn lines_come_first() {
         ),
         // A missing UID comes after the lines of its component.
         ("A: 5 − and 9 + `Room 4`", "Invalid(ContentLine) at 9"),
-        ("A: 5 − and 7 = `DTSTART:x`", "Invalid(IcalUid) at 4"),
+        (
+            "B: 4 − and 5 − and 6 − and 7 − and 8 − and 9 − and 10 − and 12 − and 14 = `DTSTART:x`",
+            "Invalid(IcalUid) at 4",
+        ),
+        ("A: 5 − and 7 = `DTSTART:x`", "Invalid(DateTimeSyntax) at 4"),
         // One line: the control character, the component, the parameters.
         ("A: 8 = `DUE;X-A:x<01>`", "Invalid(ContentLine) at 8"),
         ("A: 8 = `DUE;X-A:x`", "Invalid(Property) at 8"),
         ("A: 5 + `UID;X-A:<01>`", "Invalid(ContentLine) at 6"),
-        ("A: 5 + `UID;X-A:`", "Invalid(IcalRepeated) at 6"),
+        ("A: 5 + `UID;X-A:`", "Invalid(Parameter) at 6"),
         ("A: 5 = `UID;X-A:`", "Invalid(Parameter) at 5"),
         (
             "A: 9 + `STATUS;VALUE=DATE:x`",
@@ -3898,7 +4054,9 @@ fn faults_of_the_parts_of_a_rule() {
             ("FREQ=DAILY ;X-A=Ä", "Invalid(NonAsciiRule)"),
             // The form.
             ("", "Invalid(RulePart)"),
-            ("FREQ=DAILY;", "Invalid(RulePart)"),
+            ("FREQ=DAILY;;", "Invalid(RulePart)"),
+            (";", "Invalid(RulePart)"),
+            (";FREQ=DAILY", "Invalid(RulePart)"),
             ("FREQ=DAILY;;COUNT=2", "Invalid(RulePart)"),
             ("FREQ", "Invalid(RulePart)"),
             ("=DAILY", "Invalid(EmptyRulePart)"),
@@ -4059,7 +4217,7 @@ fn faults_of_a_rule_with_its_start_in_their_order() {
             ("FREQ=WEEKLY;BYDAY=TU;UNTIL=20240601", "Invalid(UntilType)"),
             (
                 "FREQ=WEEKLY;BYDAY=TU;UNTIL=20240603T155959Z",
-                "Invalid(UntilBeforeStart)",
+                "Unsynchronized",
             ),
             (
                 "FREQ=WEEKLY;BYDAY=TU;UNTIL=20240603T160000Z",
@@ -4071,17 +4229,26 @@ fn faults_of_a_rule_with_its_start_in_their_order() {
         FLOATING,
         &[
             ("FREQ=DAILY;UNTIL=20240603T160000Z", "Invalid(UntilType)"),
-            (
-                "FREQ=DAILY;UNTIL=20240603T115959",
-                "Invalid(UntilBeforeStart)",
-            ),
+            ("FREQ=DAILY;UNTIL=20240604", "Invalid(UntilType)"),
         ],
     );
+    let none = items(&[]);
+    assert_eq!(rule_of(FLOATING, "FREQ=DAILY;UNTIL=20240603T115959"), none);
+    assert_eq!(rule_of(DATE, "FREQ=DAILY;UNTIL=20240602"), none);
+    // On a DATE a local time gives its date.
+    assert_eq!(rule_of(DATE, "FREQ=DAILY;UNTIL=20240602T235959"), none);
+    let one = items(&["0603 0400-0604 0400"]);
+    assert_eq!(rule_of(DATE, "FREQ=DAILY;UNTIL=20240603T000000"), one);
+    assert_eq!(rule_of(UTC, "FREQ=DAILY;UNTIL=20240603T155959Z;"), none);
     rule_faults(
         DATE,
         &[
-            ("FREQ=HOURLY;UNTIL=20240602T000000", "Invalid(UntilType)"),
-            ("FREQ=HOURLY;UNTIL=20240602", "Invalid(UntilBeforeStart)"),
+            ("FREQ=HOURLY;UNTIL=20240602T000000Z", "Invalid(UntilType)"),
+            (
+                "FREQ=HOURLY;UNTIL=20240602T000000",
+                "Unsupported(SubdailyDate)",
+            ),
+            ("FREQ=HOURLY;UNTIL=20240602", "Unsupported(SubdailyDate)"),
             (
                 "FREQ=HOURLY;BYHOUR=1;BYSETPOS=1",
                 "Unsupported(SubdailyDate)",
@@ -4102,10 +4269,10 @@ fn faults_of_a_rule_with_its_start_in_their_order() {
     assert_eq!(got, fault("Unsupported(LeapSecond) at 3"));
 }
 
-/// "UNTIL is compared with the first instant that the policy selects for the start".
+/// "An UNTIL before the start is no fault." It limits the instants that the policy selects.
 #[test]
-fn an_until_before_a_zoned_start() {
-    const BEFORE: &str = "Invalid(UntilBeforeStart) at 3";
+fn an_until_beside_a_zoned_start() {
+    let none = items(&[]);
     let built = |start: &str, until: &str, policy: Policy, more: &[&str]| {
         let start = format!("DTSTART;NY:{start}");
         let rule = format!("RRULE:FREQ=DAILY;UNTIL={until}");
@@ -4119,12 +4286,12 @@ fn an_until_before_a_zoned_start() {
 
     // The start exists once, at 16:00Z.
     let noon = "20240603T120000";
-    assert_eq!(built(noon, "20240603T155959Z", earlier, &[]), fault(BEFORE));
+    assert_eq!(built(noon, "20240603T155959Z", earlier, &[]), none);
     let one = items(&["0603 1600-1600"]);
     assert_eq!(built(noon, "20240603T160000Z", earlier, &[]), one);
     let added = ["RDATE;NY:20240605T120000"];
     let got = built(noon, "20240603T155959Z", earlier, &added);
-    assert_eq!(got, fault(BEFORE));
+    assert_eq!(got, items(&["0605 1600-1600"]));
 
     // The start is repeated, at 05:30Z and 06:30Z.
     let night = "20241103T013000";
@@ -4132,14 +4299,14 @@ fn an_until_before_a_zoned_start() {
     let second = items(&["1103 0630-0630"]);
     let two = items(&["1103 0530-0530", "1103 0630-0630"]);
     for (until, policy, want) in [
-        ("20241103T052959Z", earlier, fault(BEFORE)),
+        ("20241103T052959Z", earlier, none.clone()),
         ("20241103T053000Z", earlier, first.clone()),
-        ("20241103T052959Z", BOTH, fault(BEFORE)),
+        ("20241103T052959Z", BOTH, none.clone()),
         ("20241103T053000Z", BOTH, first),
         ("20241103T063000Z", BOTH, two),
-        ("20241103T062959Z", later, fault(BEFORE)),
+        ("20241103T062959Z", later, none.clone()),
         ("20241103T063000Z", later, second),
-        // No instant is selected, so nothing is compared.
+        // No instant is selected.
         ("20241103T052959Z", SKIP, items(&[])),
         ("20241104T063000Z", SKIP, items(&["1104 0630-0630"])),
     ] {
@@ -4151,43 +4318,46 @@ fn an_until_before_a_zoned_start() {
     let gap = "20240310T023000";
     for (until, policy, want) in [
         ("20240310T060000Z", SKIP, items(&[])),
-        ("20240310T072959Z", earlier, fault(BEFORE)),
+        ("20240310T072959Z", earlier, none.clone()),
         ("20240310T073000Z", earlier, items(&["0310 0730-0730"])),
         ("20240310T060000Z", REJECT, fault("MissingTime at 3")),
     ] {
         assert_eq!(built(gap, until, policy, &[]), want, "{until} {policy:?}");
     }
 
-    // After the labels of EXDATE and RDATE, and before that of DTEND.
+    // The other labels are read all the same.
     let (evening, until) = ("20240309T220000", "20240308T000000Z");
     for (line, want) in [
         ("EXDATE;NY:20240310T023000", "MissingTime at 3"),
         ("RDATE;NY:20240310T023000", "MissingTime at 3"),
-        ("DTEND;NY:20240310T023000", BEFORE),
+        ("DTEND;NY:20240310T023000", "MissingTime at 3"),
     ] {
         let got = built(evening, until, REJECT, &[line]);
         assert_eq!(got, fault(want), "{line}");
     }
 
-    // A start that the rule does not generate comes before the zone, and the zone
-    // before the comparison. June 3 is a Monday.
+    // A start that the rule does not generate comes before the zone. June 3 is a Monday.
     for (zone, rule, want) in [
         (
             "America/New_York",
             "FREQ=WEEKLY;BYDAY=TU",
-            "Unsynchronized at 3",
+            fault("Unsynchronized at 3"),
         ),
         (
             "Nowhere/Town",
             "FREQ=WEEKLY;BYDAY=TU",
-            "Unsynchronized at 3",
+            fault("Unsynchronized at 3"),
         ),
-        ("Nowhere/Town", "FREQ=WEEKLY;BYDAY=MO", "MissingZone at 3"),
-        ("America/New_York", "FREQ=WEEKLY;BYDAY=MO", BEFORE),
+        (
+            "Nowhere/Town",
+            "FREQ=WEEKLY;BYDAY=MO",
+            fault("MissingZone at 3"),
+        ),
+        ("America/New_York", "FREQ=WEEKLY;BYDAY=MO", none),
     ] {
         let start = format!("DTSTART;TZID={zone}:20240603T120000");
         let got = rule_of(&start, &format!("{rule};UNTIL=20240602T160000Z"));
-        assert_eq!(got, fault(want), "{zone} {rule}");
+        assert_eq!(got, want, "{zone} {rule}");
     }
 }
 
@@ -4405,6 +4575,14 @@ fn the_other_model_of_a_series_agrees() {
                 "DTSTART;TZID=America/New_York:20240309T120000",
                 "DTEND:20240309T190000Z",
             ]),
+            own(&[
+                "RECURRENCE-ID:20240309T073000Z",
+                "DTSTART:20240309T170000Z",
+                "DTEND;TZID=America/New_York:20240310T023000",
+            ]),
+            of(&[range(9), start(9, 5), end(9, 5)]),
+            of(&[key(9), start(9, 5), "DURATION:P0D".into()]),
+            of(&[key(9), "DURATION:P1DT".into()]),
         ];
         let mut lists: Vec<Vec<&Vec<String>>> = vec![vec![]];
         for one in &bodies {
@@ -4466,7 +4644,8 @@ fn the_other_model_of_a_series_agrees() {
                         gap: gap2,
                         fold: fold2,
                     };
-                    let theirs = other::Series::build(master, &overrides, zone, policy);
+                    let ny = std::slice::from_ref(other_zone(false));
+                    let theirs = other::Series::build_with(master, &overrides, zone, ny, policy);
                     let what = format!("{} {gap:?}", String::from_utf8_lossy(&text));
                     let (mine, theirs) = match (mine, theirs) {
                         (Ok(mine), Ok(theirs)) => (mine, theirs),
@@ -5298,7 +5477,8 @@ mod compared {
     //! A difference is reported with the smallest file and decided by the profile. Change
     //! neither side, nor the generator, nor a pinned count, only to make this pass.
     //!
-    //! [`DECIDED`] has the smallest files of each class of difference that is known, with
+    //! [`WAITING`] has a file for each form of #241 that the reader still refuses, and
+    //! [`DECIDED`] has the smallest files of each other class of difference that is known, with
     //! both answers. A class that is corrected on the side at fault fails there and has to
     //! be removed, with its variant of `Known`.
     use super::generated::{damage, edit, file, write, Edit};
@@ -5360,10 +5540,99 @@ mod compared {
             (name.clone(), rows, differ)
         });
         let rows: usize = found.iter().map(|(_, rows, _)| rows).sum();
-        for (name, _, differ) in &found {
-            assert!(differ.is_empty(), "{name}: {differ:?}");
+        let mut waiting = 0;
+        for (name, _, differ) in found {
+            let all = differ.len();
+            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
+            let others: Vec<_> = differ.into_iter().filter(|d| !waits(d)).collect();
+            assert!(others.is_empty(), "{name}: {others:?}");
+            waiting += usize::from(all > 0);
         }
-        assert_eq!((inputs.len(), rows), (1_994, 133_091));
+        assert_eq!((inputs.len(), rows), (2_180, 133_286));
+        assert_eq!(
+            waiting, 254,
+            "files with a row that waits for step 2 of #241"
+        );
+    }
+
+    /// The model alone against the answers derived by hand. The reader has the same test in
+    /// `ical_evaluator.rs`, where some cases wait for step 2 of #241.
+    #[test]
+    fn the_model_gives_the_answers_of_the_written_cases() {
+        let all: Vec<_> = cases::ALL.iter().copied().flatten().collect();
+        let found = on_every_core(&all, |case| {
+            let model = model(&octets(case), &Given::case(case));
+            let (without, rows) = match case.expect {
+                cases::Expect::Stream(place) => {
+                    let same = model.as_ref().is_err_and(|found| stated(place, found));
+                    return (case.name, same, format!("{:?}", model.err()));
+                }
+                cases::Expect::Rows(rows) => ((0, 0), rows),
+                cases::Expect::WithoutUid { count, first, then } => ((count, first), then),
+            };
+            let Ok(found) = model else {
+                return (case.name, false, format!("{model:?}"));
+            };
+            let (head, tail) = found.split_at(without.0.min(found.len()));
+            let missing = |(k, row): (usize, &Row)| {
+                let line = without.1 + 2 * k;
+                let fault = (cases::Fault::Invalid("MissingStart"), line, "");
+                let gives = row.gives.as_ref().is_err_and(|found| stated(fault, found));
+                row.uid.is_none() && row.line == line && gives
+            };
+            let same = |(row, expected): (&Row, &cases::Row)| {
+                let head = (
+                    row.kind,
+                    row.uid.as_deref(),
+                    row.method.as_deref(),
+                    row.line,
+                );
+                let gives = match (expected.gives, &row.gives) {
+                    (cases::Gives::Items(items), Ok(found)) => {
+                        let items = items.iter();
+                        *found
+                            == items
+                                .map(|&(k, s, e)| (instant(k), instant(s), instant(e)))
+                                .collect::<Vec<_>>()
+                    }
+                    (cases::Gives::KnownEmpty, Ok(found)) => found.is_empty(),
+                    (cases::Gives::Fails(place), Err(found)) => stated(place, found),
+                    _ => false,
+                };
+                head == (expected.kind, expected.uid, expected.method, expected.line) && gives
+            };
+            let whole = head.len() == without.0
+                && head.iter().enumerate().all(missing)
+                && tail.len() == rows.len()
+                && tail.iter().zip(rows).all(same);
+            let gives: Vec<_> = tail
+                .iter()
+                .map(|row| (&row.uid, row.line, &row.gives))
+                .collect();
+            (case.name, whole, format!("{gives:?}"))
+        });
+        let differ: Vec<_> = found.iter().filter(|found| !found.1).collect();
+        assert!(differ.is_empty(), "{} differ: {differ:#?}", differ.len());
+        assert_eq!(found.len(), WRITTEN);
+    }
+    const WRITTEN: usize = 412 + 60;
+
+    /// Whether the fault of the model is the one of a case. Each can have the class alone.
+    fn stated((fault, line, _): cases::Place, found: &Place) -> bool {
+        let expected = match fault {
+            cases::Fault::Invalid(reason) => format!("Invalid({reason})"),
+            cases::Fault::Unsupported(reason) => format!("Unsupported({reason})"),
+            other => format!("{other:?}"),
+        };
+        let class = |text: &str| text.split('(').next().map(String::from);
+        let alone = [&expected, &found.0]
+            .iter()
+            .any(|text| text.ends_with("()"));
+        let same = match alone {
+            true => class(&expected) == class(&found.0),
+            false => expected == found.0,
+        };
+        same && found.1 == line
     }
 
     // ------------------------------------------------------------ the known classes
@@ -5371,6 +5640,13 @@ mod compared {
     /// The only row of a file with these lines in a VEVENT, whose BEGIN is line 3. An `@`
     /// begins a further component of the same UID.
     fn both(body: &str) -> (Vec<Difference>, [Result<Vec<Item>, Place>; 2]) {
+        both_in(body, cases::IANA)
+    }
+
+    fn both_in(
+        body: &str,
+        setting: cases::Setting,
+    ) -> (Vec<Difference>, [Result<Vec<Item>, Place>; 2]) {
         let body = body
             .replace('@', "|END:VEVENT|BEGIN:VEVENT|UID:a|")
             .replace('|', "\r\n");
@@ -5379,7 +5655,7 @@ mod compared {
         );
         let file = file.as_bytes();
         let given = Given {
-            setting: cases::IANA,
+            setting,
             other: None,
             defined: false,
             window: window(file),
@@ -5416,6 +5692,85 @@ mod compared {
             assert_eq!(answers, expected, "{body}");
             assert_eq!(differ.len(), 1, "{body}");
             assert_eq!(differ[0].known, Some(class), "{body}");
+        }
+    }
+
+    /// The start and the end of each item.
+    type Spans = &'static [(&'static str, &'static str)];
+
+    /// One file for each form that waits for step 2 of #241: the lines after the UID, the
+    /// items of the model, and the fault of the reader with its line. A form that the reader
+    /// accepts fails here. The items are derived by hand from the tables of docs/rfc5545.md.
+    #[rustfmt::skip]
+    const WAITING: &[(&str, Spans, &str, usize)] = &[
+        // 17:00 in New York is 21:00Z in June, and 23:30 in Berlin is 21:30Z.
+        ("DTSTART;TZID=America/New_York:20240604T170000|DTEND;TZID=Europe/Berlin:20240604T233000",
+            &[("20240604T210000Z", "20240604T213000Z")], "Unsupported(MixedTimeBases)", 3),
+        ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART;TZID=Asia/Tokyo:20240605T020000",
+            &[("20240604T170000Z", "20240604T170000Z")], "Unsupported(MixedTimeBases)", 7),
+        ("DTSTART:20240604T160000Z|DTEND:20240604T160000Z",
+            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(EndNotLater)", 3),
+        ("DTSTART;VALUE=DATE:20240604|DTEND;VALUE=DATE:20240604",
+            &[("20240604T000000Z", "20240605T000000Z")], "Invalid(EndNotLater)", 3),
+        ("DTSTART:20240604T160000Z|DURATION:PT0S",
+            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(ZeroLength)", 3),
+        ("DTSTART:20240604T160000Z|DURATION:P1DT",
+            &[("20240604T160000Z", "20240605T160000Z")], "Invalid(DurationSyntax)", 3),
+        ("DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;UNTIL=20240603T160000Z",
+            &[], "Invalid(UntilBeforeStart)", 3),
+        ("DTSTART;VALUE=DATE:20240604|RRULE:FREQ=DAILY;UNTIL=20240604T090000",
+            &[("20240604T000000Z", "20240605T000000Z")], "Invalid(UntilType)", 3),
+        ("DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=1;",
+            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(RulePart)", 3),
+        ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART:20240604T170000Z|DTSTAMP:",
+            &[("20240604T170000Z", "20240604T170000Z")], "Unsupported(ExpectedUtc)", 11),
+        ("DTSTART:20240604T160000Z|STATUS:CONFIRMED|STATUS:CONFIRMED",
+            &[("20240604T160000Z", "20240604T160000Z")], "Invalid(IcalRepeated)", 7),
+        ("DTSTART:20240604T160000Z@RECURRENCE-ID:20240604T160000Z|DTSTART:20240604T170000Z|SEQUENCE:1|SEQUENCE:2",
+            &[("20240604T170000Z", "20240604T170000Z")], "Invalid(IcalRepeated)", 12),
+    ];
+
+    #[test]
+    fn the_forms_that_wait_for_step_2_of_241() {
+        let in_utc = cases::Setting {
+            projection: Some("UTC"),
+            ..cases::IANA
+        };
+        for &(body, items, fault, line) in WAITING {
+            let (differ, [model, reader]) = both_in(body, in_utc);
+            let model = model.map(|items| items.iter().map(|i| (i.1, i.2)).collect());
+            let expected = items.iter().map(|i| (instant(i.0), instant(i.1))).collect();
+            assert_eq!(model, Ok::<Vec<_>, Place>(expected), "{body}");
+            assert_eq!(reader, Err((fault.to_string(), line)), "{body}");
+            assert!(!differ.is_empty(), "{body}");
+            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
+            assert!(differ.iter().all(waits), "{body}: {differ:?}");
+        }
+        // Without a UID, and with one twice, the first lines differ.
+        for (uid, fault) in [
+            ("", "Invalid(IcalUid)"),
+            ("UID:|", "Invalid(IcalUid)"),
+            ("UID:a|UID:a|", "Invalid(IcalRepeated)"),
+        ] {
+            let text = format!(
+                "BEGIN:VCALENDAR|BEGIN:VEVENT|{uid}DTSTART:20240604T160000Z|END:VEVENT|END:VCALENDAR|"
+            );
+            let text = text.replace('|', "\r\n");
+            let given = Given {
+                setting: cases::IANA,
+                other: None,
+                defined: false,
+                window: window(text.as_bytes()),
+            };
+            let answers = [model, reader].map(|side| side(text.as_bytes(), &given));
+            let differ = differences(text.as_bytes(), &answers[0], &answers[1]);
+            assert!(!differ.is_empty(), "{uid}");
+            let waits = |d: &Difference| d.known == Some(Known::WaitsForStep2Of241);
+            assert!(differ.iter().all(waits), "{uid}: {differ:?}");
+            let at = instant("20240604T160000Z");
+            let [ours, theirs] = answers.map(|rows| rows.unwrap()[0].gives.clone());
+            assert_eq!(ours, Ok(vec![(at, at, at)]), "{uid}");
+            assert_eq!(theirs.unwrap_err().0, fault, "{uid}");
         }
     }
 
@@ -5484,6 +5839,24 @@ mod compared {
         assert_eq!(answers, [Ok(expected.clone()), Ok(expected)]);
     }
 
+    /// Found by a damaged file: the first of two STATUS lines is no UTF-8. "The first fault in
+    /// the order of the lines", so it is the one of that line, the fifth.
+    #[test]
+    fn a_second_status_after_a_malformed_one() {
+        let text = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240604T160000Z\r\n\
+            STATUS:\xc3\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let given = Given {
+            setting: cases::IANA,
+            other: None,
+            defined: false,
+            window: window(text),
+        };
+        for side in [model, reader] {
+            let fault = Err(("Invalid(ContentLine)".to_string(), 5));
+            assert_eq!(side(text, &given).unwrap()[0].gives, fault);
+        }
+    }
+
     /// The nearest files on which both sides give what the profile says.
     #[test]
     fn beside_the_known_differences() {
@@ -5546,12 +5919,12 @@ mod compared {
                 "DTSTART:20240604T160060Z,20240605T160000Z",
                 "Unsupported(LeapSecond)",
             ),
-            // An override whose start has a zone and whose end is in UTC, twice. "A repetition is
+            // An override whose start has a zone and whose end is floating, and a second end. "A repetition is
             // found at the second line, after the faults of that line" and of the first one, "its
             // basis" included.
             (
                 "RECURRENCE-ID:20240605T080000Z|DTSTART;TZID=Asia/Tokyo:20240605T180000\
-                 |DTEND:20240605T100000Z|DTEND:20240605T110000Z",
+                 |DTEND:20240605T190000|DTEND:20240605T110000Z",
                 "Unsupported(MixedTimeBases)",
             ),
             ("DTSTART:20240604T120000,", "Invalid(DateTimeSyntax)"),
@@ -5695,17 +6068,19 @@ mod compared {
     /// What the files of the fixed seed give. If a side, a class or the generator changes,
     /// look at what moved and why.
     const GENERATED: &[(&str, usize)] = &[
-        ("a row with a fault", 74_114),
-        ("a row with a fault of the query", 450),
-        ("a row with items", 35_587),
-        ("a row without an item", 9_803),
+        ("a row with a fault", 69_555),
+        ("a row with a fault of the query", 484),
+        ("a row with items", 38_685),
+        ("a row without an item", 10_916),
         ("a stream with a fault", 18_125),
+        ("known: WaitsForStep2Of241", 7_008),
     ];
     const DAMAGED: &[(&str, usize)] = &[
-        ("a row with a fault", 21_014),
-        ("a row with items", 10_238),
-        ("a row without an item", 2_648),
-        ("a stream with a fault", 30_694),
+        ("a row with a fault", 19_898),
+        ("a row with items", 11_250),
+        ("a row without an item", 2_618),
+        ("a stream with a fault", 30_697),
+        ("known: WaitsForStep2Of241", 3_879),
     ];
 
     fn pinned(found: &Tally, expected: &[(&str, usize)]) {

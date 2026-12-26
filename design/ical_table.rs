@@ -177,7 +177,7 @@ fn units_of(profile: &'static str) -> Vec<Unit> {
             };
             // A table of inputs holds examples.
             if !line.starts_with("|---")
-                && !["| Input", "| RRULE"]
+                && !["| Input", "| RRULE", "| Fragment, in New York"]
                     .iter()
                     .any(|name| head.starts_with(name))
             {
@@ -375,10 +375,6 @@ fn row(
         method.map(|line| line.1) == row.method,
         "the METHOD of the object",
     )?;
-    ensure(
-        row.uid.is_some() || matches!(row.gives, Gives::Fails(_)),
-        "a series without a UID",
-    )?;
     match row.gives {
         Gives::Items(found) => items(found, window),
         Gives::KnownEmpty => Ok(()),
@@ -560,7 +556,7 @@ fn every_rule_has_a_case() {
 #[test]
 fn every_choice_has_a_case() {
     let numbers = choices();
-    assert_eq!(numbers, (1..=64).collect());
+    assert_eq!(numbers, (1..=66).collect());
     for (number, package) in WAITING_CHOICES {
         let waits = !cases().any(|case| case.choices.contains(number));
         assert!(
@@ -810,9 +806,9 @@ fn the_check_finds_faults() {
             },
         ),
         (
-            "no Choice 65",
+            "no Choice 67",
             Case {
-                choices: &[65],
+                choices: &[67],
                 otherwise: "Other.",
                 ..good
             },
@@ -882,13 +878,6 @@ fn the_check_finds_faults() {
             "the METHOD of the object",
             with(Row {
                 method: Some("ADD"),
-                ..*first
-            }),
-        ),
-        (
-            "a series without a UID",
-            with(Row {
-                uid: None,
                 ..*first
             }),
         ),

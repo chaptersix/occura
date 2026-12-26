@@ -155,8 +155,12 @@ impl Comparison {
     }
 
     fn zones(&mut self, found: &[Row<Zone>], stated: &[Defined]) {
-        let of = |row: &Row<Zone>| row.zone.as_ref().map(|z| (row.object, z.name.clone()));
-        let taken: BTreeSet<_> = found.iter().filter_map(of).collect();
+        let of = |row: &Row<Zone>| {
+            let zones = row.zones.iter();
+            let named = zones.map(|zone| (row.object, zone.name.clone()));
+            named.collect::<Vec<_>>()
+        };
+        let taken: BTreeSet<_> = found.iter().flat_map(of).collect();
         let named = |zone: &Defined| (Some(zone.object), zone.name.to_string());
         self.same(
             "zones",
@@ -171,8 +175,10 @@ impl Comparison {
                 Rest::Continues(later) => self.counts.later += later.len(),
             }
             // Each row has its own copy.
-            for row in found.iter().filter(|&row| of(row) == Some(named(zone))) {
-                self.zone(row.zone.as_ref().expect("it has a name"), zone);
+            for row in found.iter().filter(|row| row.object == Some(zone.object)) {
+                for found in row.zones.iter().filter(|found| found.name == zone.name) {
+                    self.zone(found, zone);
+                }
             }
         }
     }
@@ -232,7 +238,7 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
     ("OFFSETS", [12, 0, 15, 0, 21, 13, 13, 26, 0]),
     ("YEARS", [8, 0, 8, 2, 12, 6, 6, 6, 0]),
     ("FAULTS", [7, 0, 7, 5, 4, 2, 2, 4, 0]),
-    ("GAPS", [17, 0, 24, 1, 48, 16, 15, 30, 3]),
+    ("GAPS", [20, 0, 27, 1, 53, 20, 19, 38, 3]),
     ("PERIODS", [50, 0, 51, 27, 48, 24, 23, 42, 5]),
     ("SIZES", [18, 0, 18, 8, 20, 10, 10, 20, 0]),
 ];
@@ -281,12 +287,22 @@ fn the_model_gives_every_case() {
 // ---------------------------------------------------------------- both sides
 
 /// The rows whose items are not compared, by the file and the line of the row. The
-/// evaluator of events, part 2 of package Z4, will run them.
-const WAITING: [(&str, usize, &str); 5] = [
+/// cases run them through the reader of events in `vtimezone_evaluator.rs`.
+const WAITING: [(&str, usize, &str); 9] = [
     (
         "end-across-a-change-of-a-definition",
         35,
         "DUE is no property of a fragment",
+    ),
+    (
+        "end-in-a-faulty-definition",
+        17,
+        "a fragment takes one zone here",
+    ),
+    (
+        "end-in-the-zone-of-a-definition",
+        17,
+        "a fragment takes one zone here",
     ),
     (
         "fault-of-an-override-before-the-definition",
@@ -300,9 +316,19 @@ const WAITING: [(&str, usize, &str); 5] = [
     ),
     ("override-in-a-zone-of-a-definition", 17, "has an override"),
     (
+        "override-in-the-zone-of-a-definition",
+        17,
+        "has an override",
+    ),
+    (
         "override-that-asks-for-the-definition",
         17,
         "has an override",
+    ),
+    (
+        "two-definitions-of-one-zone-are-two-bases",
+        30,
+        "a fragment takes one zone here",
     ),
 ];
 
@@ -374,13 +400,11 @@ fn both(case: &Case, model: &Answer) -> Both {
             }
             Err(_) => out.rows[1] += 1,
         }
-        let ours = model
-            .zone
-            .as_ref()
-            .map(|zone| (&*zone.name, &*zone.version));
-        let theirs = evaluator.zone.as_ref();
-        let theirs = theirs.map(|zone| (zone.name(), zone.version()));
-        out.taken += usize::from(ours.is_some());
+        let ours = model.zones.iter();
+        let ours: Vec<_> = ours.map(|zone| (&*zone.name, &*zone.version)).collect();
+        let theirs = evaluator.zones.iter();
+        let theirs: Vec<_> = theirs.map(|zone| (zone.name(), zone.version())).collect();
+        out.taken += ours.len();
         if ours != theirs {
             let text = format!("zone of line {}: {ours:?} and {theirs:?}", model.line);
             out.differences.push(text);
@@ -393,8 +417,8 @@ fn both(case: &Case, model: &Answer) -> Both {
     let definitions = definitions.expect("no fault of the stream");
     for row in 0..definitions.rows().len() {
         for name in names(&octets) {
-            let taken = model[row].zone.as_ref();
-            if evaluator[row].waits.is_none() && taken.is_some_and(|zone| zone.name == name) {
+            let mut taken = model[row].zones.iter();
+            if evaluator[row].waits.is_none() && taken.any(|zone| zone.name == name) {
                 out.names[0] += 1;
                 continue;
             }
@@ -424,7 +448,8 @@ fn every_zone_that_a_row_takes() {
         let definitions = Definitions::read(&octets).expect("the same rows");
         let definitions = definitions.expect("no fault of the stream");
         let zones = rows.iter().enumerate();
-        let zones = zones.filter_map(|(row, answer)| Some((row, answer.zone.as_ref()?)));
+        let zones =
+            zones.flat_map(|(row, answer)| answer.zones.iter().map(move |zone| (row, zone)));
         let compared = zones.map(|(row, zone)| {
             let same = definitions.zone(row, &zone.name);
             let same = same.unwrap_or_else(|text| panic!("{}: {text}", case.case.name));
@@ -432,8 +457,10 @@ fn every_zone_that_a_row_takes() {
         });
         compared.count()
     });
-    // The 130 of the test below, and three of the five rows that wait: the others have a fault.
-    assert_eq!(taken.iter().sum::<usize>(), 133);
+    // The 130 of the test below, and those of the rows that wait: three with one zone, and
+    // three where an end or an override adds one of the definitions, two of them beside a
+    // zone of the resolver.
+    assert_eq!(taken.iter().sum::<usize>(), 137);
 }
 
 /// Every case through both sides, with each name of a definition or a date. A case that is
@@ -461,15 +488,15 @@ fn both_sides_agree_on_every_case() {
             sum.names[place] += found.names[place];
         }
     }
-    assert_eq!(cases.len(), 205);
+    assert_eq!(cases.len(), 208);
     waiting.sort_unstable();
     assert_eq!(waiting, WAITING);
     let expected = Both {
         stream_faults: 2,
-        rows: [138, 182, 5],
+        rows: [138, 181, 9],
         items: 258,
         taken: 130,
-        names: [229, 1_465, 80],
+        names: [231, 1_466, 83],
         waiting: vec![],
         differences: vec![],
     };

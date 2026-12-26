@@ -46,6 +46,8 @@ definitions-without-an-observance.ics 681 0a3ed07863e7ff88
 edges-of-a-gap-of-a-definition.ics 499 74e3b50ceded6daf
 edges-of-an-overlap-of-a-definition.ics 499 3638a1dfd855f6e7
 end-across-a-change-of-a-definition.ics 945 02c0e46987f4a599
+end-in-a-faulty-definition.ics 450 49aa9f02c25d4bde
+end-in-the-zone-of-a-definition.ics 480 711c8ca082233d79
 equal-copies-are-counted-once.ics 1008 13f7ba974add0bb3
 error-policy-beside-an-onset.ics 456 bad62a0ee13cb401
 event-at-the-instant-of-an-onset.ics 430 84fd8e5350365eb9
@@ -124,6 +126,7 @@ onsets-of-two-observances-over-the-limit.ics 730 513896c2b2849ada
 onsets-over-the-limit.ics 593 76623a9e3dbd9dad
 order-of-the-faults-of-one-line.ics 2270 adef85d97c6e5cae
 override-in-a-zone-of-a-definition.ics 596 d9fdba25439471b4
+override-in-the-zone-of-a-definition.ics 650 396fd8f022c150e2
 override-that-asks-for-the-definition.ics 436 72bf191eab0322e8
 parameter-with-a-caret.ics 461 88b8b507418c5c5b
 parameter-with-an-escape-of-text.ics 472 e1fc2022a6afa3a3

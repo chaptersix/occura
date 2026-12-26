@@ -443,10 +443,10 @@ join to one larger page, and `next` walks the starts of `between`.
 derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
 [series_compared.rs](../design/series_compared.rs), by a third author, runs each case
 through the model and compares the whole outcome: every item, `more`, and whether the
-building or the query fails, with which fault. It pins the counts: 342 cases, of which
-338 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+building or the query fails, with which fault. It pins the counts: 361 cases, of which
+357 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
 counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
-`Invalid`, so four of the 338 are compared without that reason. If a case differs, the
+`Invalid`, so four of the 357 are compared without that reason. If a case differs, the
 profile decides which side is wrong. Report it, and do not change a count.
 
 The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
@@ -458,7 +458,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. All 342 pass. The engine and the model are not compared with each other yet.
+engine. All 361 pass, but for [the forms that
+wait](#forms-that-the-reader-still-refuses). The engine and the model are not compared with each other yet.
 
 The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
 [series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
@@ -1234,7 +1235,8 @@ and `next_at_or_after`, and they have to agree with `overlapping`.
 
 A difference is a fault of one side or a gap in the profile. The known ones are in a table with the
 smallest file, the sentence that decides it and the side at fault. An entry fails when either side
-changes. A difference of any other kind fails.
+changes. A difference of any other kind fails, except in
+[the forms that wait](#forms-that-the-reader-still-refuses).
 
 The model searches keys, and an instance under a range can start before its key. The comparison
 lets it search that much further. A label that Error rejects between the two cutoffs would then be a
@@ -1275,7 +1277,7 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
-[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 205 cases for
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 208 cases for
 [the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
@@ -1292,8 +1294,8 @@ through the model in the mode that the case names, and compares all that it stat
   on both sides of each change. For a zone with more changes than the case lists, the
   listed ones and the offsets that the case gives for later instants.
 
-All 205 cases are compared whole and agree. They have 2 faults of a stream, and 325
-rows with 184 faults and 263 items. They state 122 zones with 210 changes, 117 of them with every
+All 208 cases are compared whole and agree. They have 2 faults of a stream, and 328
+rows with 184 faults and 268 items. They state 126 zones with 218 changes, 121 of them with every
 change and the version. The counts are pinned for each group of the table. Ten files are
 built from their description, and the number of their octets is checked. If a case differs,
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
@@ -1302,10 +1304,10 @@ count. Two more tests change the mode or one stated value of a case and require 
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
 comparison fails if one is added.
 
-[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 208 cases through
 `Event::compile_with` in the mode of each, without the model, with one `FileZones` for the rows of a
-file. It compares every row, 184 faults and 263 items, and by `Event::defined_zone` every stated
-zone, 122 in all. If a case differs, report it as above. Two properties are over generated definitions:
+file. It compares every row and by `Event::defined_zone` every stated zone. Four cases
+[wait](#forms-that-the-reader-still-refuses). The others have 183 faults, 263 items and 122 zones. If a case differs, report it as above. Two properties are over generated definitions:
 
 * Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
   the offset of the last onset on both sides of each change, at the ends of the supported years and at
@@ -1328,12 +1330,12 @@ cores.
 [ical_evaluator.rs](../design/ical_evaluator.rs) runs the reader without the model. It has two
 sources of answers:
 
-* The 412 cases of `design/corpus/written/cases.rs`, derived by hand by an author who did not
+* The 472 cases of `design/corpus/written/cases.rs`, derived by hand by an author who did not
   see the reader, from the octets to the answers of the queries. It compares the fault of a stream, and for
   each row its kind, UID, METHOD and line with its items, or its fault with class, reason and line. A row without
   occurrences has to be `KnownEmpty`, and a query for starts has to give each start once. The number of rows of
   each kind is pinned. The object of a row is not compared, since the reader does not give it.
-* The 282 examples in docs/icalendar.md, 189 of files A and B and 93 of file C, read from its tables.
+* The 296 examples in docs/icalendar.md, 203 of files A and B and 93 of file C, read from its tables.
   Words of an outcome that the test does not know fail it. Those of the two tables of limits are in
   `tests/ical_lines.rs`, `tests/ical.rs` and `tests/ical_zones.rs`.
 
@@ -1344,6 +1346,24 @@ wrong. Report it, and do not change a case or a count.
 hand. The unit tests of `src/recurrence/ical` count the octets that reading and compiling
 examine, and the days of the rules that a definition expands, for files that are built to cost much.
 They also show that a definition is built once for all events that ask for it, one with a fault too.
+
+### Forms that the reader still refuses
+
+The profile, its cases and the models accept forms that the parser and the reader refuse until step
+2 of #241: ends and overrides in another zone, an end equal to its start, an UNTIL before the start,
+an event without a UID and a few smaller ones. Each comparison has them in a strict list, "waits for
+step 2 of #241". A listed case has to give the old fault, and fails as soon as the answers agree. An
+unlisted one that differs fails too.
+
+* `duration_evaluator.rs`, `series_evaluator.rs`, `ical_evaluator.rs` and `vtimezone_evaluator.rs`
+  list the hand-derived cases, and `ical_evaluator.rs` the examples of docs/icalendar.md too.
+* `ical_sides.rs` has the class `WaitsForStep2Of241` for the files of the corpus and the generated
+  ones: the old fault of the reader in a component that has the form. The test with one file for
+  each form fails when the reader accepts it, and the number of files is pinned. This class does not
+  compare the answers of such a file. The model gives every hand-derived case without the reader.
+* The comparisons of generated ends and periods count such inputs, and pin the count.
+
+Step 2 removes the lists.
 
 ### The zones of the model and the evaluator
 
@@ -1357,8 +1377,8 @@ of one name, by an author who wrote neither. Both give the same answer if
 
 [vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
 first is every hand-derived case, with every name in its file and not only the names that its rows
-use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
-part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
+use. The rows that the evaluator can run as a plan are compared with the model too. The 9 rows with
+an override, a DUE or two zones are listed by file and line, and one added or missing fails the test. A zone
 that a row takes is compared by its version there, and another ignored test asks for its offsets.
 Both are ignored: `mise run fresh-properties` runs them. By default the model alone runs the cases
 here, against all that they state, and
@@ -1459,10 +1479,11 @@ lines of the files and of the zones are compared as follows. No check reads thos
 ### Recorded files
 
 [ical_recorded.rs](../design/ical_recorded.rs) reads the recorded files of all four sets. The model
-and the reader have to agree on each, and every row of a library is one of these:
+and the reader have to agree on each, but for [the forms that
+wait](#forms-that-the-reader-still-refuses), and every row of a library is one of these:
 
 * the answer of the profile,
-* the answer that the reader gives after the library's habits have changed the file. A habit is one
+* the answer that the model gives after the library's habits have changed the file. A habit is one
   departure from the profile, such as an occurrence that a cancelled override leaves. Every start
   and end has to be the recorded one,
 * a row in a table with its reason: the sentence of the profile or the defect of the library,
@@ -1474,8 +1495,8 @@ takes. A third one has the files for which all the libraries agree and the profi
 Their agreement decides nothing.
 
 Not covered: the keys of the occurrences, which two libraries give, the lines of ical.js without zone
-data, the occurrences after the first 100, and overrides for libical, which got none. Eight written
-files have no recorded line.
+data, the occurrences after the first 100, and overrides for libical, which got none. Of the
+written files 68 have no recorded line, 60 of them the group `COMMON` of `cases.rs`.
 
 By default four files that take a second or more are left out, and nobody looks for habits in the
 rows that have a reason. `mise run fresh-properties` runs the ignored test with both.

@@ -85,6 +85,18 @@ fn build(text: &str, with: &[&str], name: &str, policy: Policy) -> Result<Series
     Series::build(Some(master(text)), &overrides(with), &zone(name), policy)
 }
 
+/// The zones that a DTSTART or DTEND in another zone names below.
+fn build_among(
+    text: Option<&str>,
+    with: &[&str],
+    name: &str,
+    policy: Policy,
+) -> Result<Series, Fault> {
+    let others = ["America/New_York", "Europe/Berlin", "Europe/London"].map(zone);
+    let master = text.map(master);
+    Series::build_with(master, &overrides(with), &zone(name), &others, policy)
+}
+
 /// In New York under PRE_TRANSITION.
 fn ny(text: &str, with: &[&str]) -> Series {
     build(text, with, "America/New_York", PRE_TRANSITION).unwrap()
@@ -928,16 +940,24 @@ fn decision_18_other_mixtures_are_refused() {
     let in_utc = "DTSTART:20240604T160000Z";
     let key = "RECURRENCE-ID@20240604T120000";
     let berlin = "DTSTART;TZID=Europe/Berlin:20240604T210000";
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240604T120000";
     for (text, o) in [
         (
             JUNE,
-            format!("{key} DTSTART:20240604T190000Z DTEND@20240604T163000"),
+            format!("{key} DTSTART:20240604T190000Z DTEND:20240604T163000"),
         ),
         (
             JUNE,
-            format!("{key} DTSTART@20240604T150000 DTEND:20240604T203000Z"),
+            format!("{key} DTSTART@20240604T150000 DTEND;VALUE=DATE:20240605"),
         ),
-        (JUNE, format!("{key} {berlin}")),
+        (JUNE, format!("{key} DTSTART:20240604T150000")),
+        (JUNE, format!("{range} {berlin}")),
+        (
+            JUNE,
+            "RECURRENCE-ID;TZID=Europe/Berlin:20240604T180000".into(),
+        ),
+        (date, format!("RECURRENCE-ID;VALUE=DATE:20240604 {berlin}")),
+        (floating, format!("RECURRENCE-ID:20240604T120000 {berlin}")),
         (JUNE, "RECURRENCE-ID:20240604T120000".into()),
         (JUNE, "RECURRENCE-ID;VALUE=DATE:20240604".into()),
         (date, "RECURRENCE-ID:20240604T040000Z".into()),
@@ -945,11 +965,151 @@ fn decision_18_other_mixtures_are_refused() {
         (floating, "RECURRENCE-ID:20240604T160000Z".into()),
         (floating, format!("RECURRENCE-ID:20240604T120000 {in_utc}")),
     ] {
-        let series = build(text, &[&o], "America/New_York", PRE_TRANSITION);
-        assert_eq!(series.unwrap_err(), Fault::MixedTimeBases, "{text} {o}");
+        let series = build_among(Some(text), &[&o], "America/New_York", PRE_TRANSITION);
+        assert_eq!(series.err(), Some(Fault::MixedTimeBases), "{text} {o}");
     }
     let series = build(in_utc, &[key], "UTC", PRE_TRANSITION);
     assert_eq!(series.unwrap_err(), Fault::MixedTimeBases);
+}
+
+/// The rows of "Time bases" with a DTSTART or DTEND in another basis or zone than the
+/// master. 21:00 in Berlin is 19:00Z in June.
+#[test]
+fn an_override_can_name_another_zone() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let berlin = "DTSTART;TZID=Europe/Berlin:20240604T210000";
+    let built = |text: &str, o: &str, name: &str| {
+        build_among(Some(text), &[o], name, PRE_TRANSITION).unwrap()
+    };
+    let moved = |rest: &str, want: &str| {
+        let series = built(JUNE, &format!("{key} {rest}"), "America/New_York");
+        june(&series, &[4], &[&format!("0604T1600: {want}")]);
+    };
+    moved(
+        "DTSTART:20240604T190000Z DTEND@20240604T163000",
+        "0604T1900-0604T2030",
+    );
+    moved(
+        &format!("{berlin} DTEND;TZID=Europe/Berlin:20240604T220000"),
+        "0604T1900-0604T2000",
+    );
+    moved(
+        "DTSTART@20240604T150000 DTEND;TZID=Europe/Berlin:20240604T220000",
+        "0604T1900-0604T2000",
+    );
+    moved(berlin, "0604T1900-0604T1900");
+    // Three zones: 21:00 in London is 20:00Z.
+    moved(
+        &format!("{berlin} DTEND;TZID=Europe/London:20240604T210000"),
+        "0604T1900-0604T2000",
+    );
+    // An end that is the start in another zone, and one a second before it.
+    moved(
+        "DTSTART@20240604T150000 DTEND;TZID=Europe/Berlin:20240604T210000",
+        "0604T1900-0604T1900",
+    );
+    let early = "DTSTART@20240604T150000 DTEND;TZID=Europe/Berlin:20240604T205959";
+    let early = format!("{key} {early}");
+    let fault = build_among(Some(JUNE), &[&early], "America/New_York", STRICT).err();
+    assert_eq!(fault, Some(Fault::Invalid));
+    // "The DTEND of a range can have any zone, because it gives only an exact length."
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240604T120000 DTSTART@20240604T150000 \
+                 DTEND;TZID=Europe/Berlin:20240604T220000";
+    june(
+        &built(JUNE, range, "America/New_York"),
+        &[4, 5, 6, 7],
+        &[
+            "0604T1600: 0604T1900-0604T2000",
+            "0605T1600: 0605T1900-0605T2000",
+            "0606T1600: 0606T1900-0606T2000",
+            "0607T1600: 0607T1900-0607T2000",
+        ],
+    );
+    // A series in UTC.
+    let utc = "DTSTART:20240603T160000Z RRULE:FREQ=DAILY;COUNT=2";
+    let o = format!("RECURRENCE-ID:20240604T160000Z {berlin} DURATION:PT1H");
+    items(
+        &built(utc, &o, "UTC"),
+        &[
+            "0603T1600: 0603T1600-0603T1600",
+            "0604T1600: 0604T1900-0604T2000",
+        ],
+    );
+    // "The days of a DURATION count in the zone that DTSTART names." Berlin loses an hour
+    // on March 31 at 01:00Z: 12:00 CET is 11:00Z and 12:00 CEST is 10:00Z.
+    let daily = "DTSTART@20240330T120000 RRULE:FREQ=DAILY;COUNT=1";
+    let day =
+        "RECURRENCE-ID@20240330T120000 DTSTART;TZID=Europe/Berlin:20240330T120000 DURATION:P1D";
+    let series = built(daily, day, "America/New_York");
+    items(&series, &["0330T1600: 0330T1100-0331T1000"]);
+}
+
+/// "Each is resolved in the zone that it names, with the policy of the series." 02:30 on
+/// March 31 is missing in Berlin and nowhere else here.
+#[test]
+fn a_label_of_another_zone_has_the_policy_of_the_series() {
+    let daily = "DTSTART@20240330T120000 RRULE:FREQ=DAILY;COUNT=1";
+    let o = "RECURRENCE-ID@20240330T120000 DTSTART;TZID=Europe/Berlin:20240331T023000";
+    let start = |gap| {
+        let policy = self::gap(gap);
+        let series = build_among(Some(daily), &[o], "America/New_York", policy)?;
+        Ok(series.items(at("20250101T0000")).iter().map(show).collect())
+    };
+    // By +01:00 it is 01:30Z, by +02:00 00:30Z, and the change is at 01:00Z.
+    for (gap, want) in [
+        (Gap::Forward, "0331T0130"),
+        (Gap::Backward, "0331T0030"),
+        (Gap::Boundary, "0331T0100"),
+    ] {
+        assert_eq!(start(gap), Ok(vec![format!("0330T1600: {want}-{want}")]));
+    }
+    assert_eq!(start(Gap::Reject), Err(Fault::MissingTime));
+}
+
+/// "An interface that takes only the zone of the series answers `MissingZone` for another
+/// name in DTSTART or DTEND."
+#[test]
+fn the_other_zones_have_to_be_given() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let missing = Some(Fault::MissingZone);
+    let berlin = ";TZID=Europe/Berlin:20240604T210000";
+    assert_eq!(refused(&[&format!("{key} DTSTART{berlin}")]), missing);
+    let end = format!("{key} DTSTART@20240604T150000 DTEND{berlin}");
+    assert_eq!(refused(&[&end]), missing);
+    let unknown = format!("{key} DTSTART;TZID=Nowhere/Town:20240604T210000");
+    let fault = build_among(Some(JUNE), &[&unknown], "America/New_York", STRICT).err();
+    assert_eq!(fault, missing);
+}
+
+/// Without a master the first TZID gives the zone of the series. A DTSTART or DTEND after
+/// it can name another.
+#[test]
+fn without_a_master_an_override_can_name_another_zone() {
+    let built = |o: &str| build_among(None, &[o], "America/New_York", PRE_TRANSITION).unwrap();
+    let key = "RECURRENCE-ID@20240604T120000";
+    let berlin = "DTSTART;TZID=Europe/Berlin:20240604T210000";
+    let end = "DTEND;TZID=Europe/London:20240604T210000";
+    let want = ["0604T1600: 0604T1900-0604T2000"];
+    items(&built(&format!("{key} {berlin} {end}")), &want);
+    // The example of the profile.
+    let mixed = "RECURRENCE-ID:20240604T160000Z DTSTART:20240604T190000Z DTEND@20240604T163000";
+    items(&built(mixed), &["0604T1600: 0604T1900-0604T2030"]);
+}
+
+/// "An end equal to the start": as in an event, also for the later instances of a range.
+#[test]
+fn an_override_without_a_length() {
+    let key = "RECURRENCE-ID@20240604T120000 DTSTART@20240604T150000";
+    for end in ["DTEND@20240604T150000", "DURATION:PT0S", "DURATION:P0D"] {
+        let series = ny(JUNE, &[&format!("{key} {end}")]);
+        june(&series, &[4], &["0604T1600: 0604T1900-0604T1900"]);
+    }
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20240606T120000 DTEND@20240606T120000";
+    let want = [
+        "0606T1600: 0606T1600-0606T1600",
+        "0607T1600: 0607T1600-0607T1600",
+    ];
+    june(&ny(JUNE, &[range]), &[6, 7], &want);
 }
 
 #[test]
@@ -988,6 +1148,8 @@ fn refused(with: &[&str]) -> Option<Fault> {
 
 const BAD_RANGE: &str = "RECURRENCE-ID;RANGE=THISONLY@20240604T120000";
 const RECURS: &str = "RECURRENCE-ID@20240604T120000 RRULE:FREQ=DAILY";
+/// Neither in UTC nor with a TZID, so another basis than that of the June series.
+const FLOATING: &str = "DTSTART:20240604T210000";
 const BERLIN_KEY: &str = "RECURRENCE-ID;TZID=Europe/Berlin:20240604T120000";
 const MISSING_KEY: &str = "RECURRENCE-ID@20240310T023000";
 const BACKWARDS: &str =
@@ -1030,7 +1192,7 @@ fn building_step_5_has_an_order_within_an_override() {
     let missing = "20240310T023000";
     let repeated = "20241103T013000";
     // The basis of DTSTART and of DTEND before DTEND with DURATION.
-    let both = "DTEND;TZID=Europe/Berlin:20240604T150000 DURATION:PT1H";
+    let both = "DTEND:20240604T150000 DURATION:PT1H";
     assert_eq!(ask(both), Some(Fault::MixedTimeBases));
     // DTEND with DURATION before a label.
     let both = format!("DTSTART@{missing} DTEND@{repeated} DURATION:PT1H");
@@ -1041,8 +1203,9 @@ fn building_step_5_has_an_order_within_an_override() {
     // The label of DTEND before the comparison: March is before June.
     let backwards = format!("DTSTART@20240604T120000 DTEND@{missing}");
     assert_eq!(ask(&backwards), Some(Fault::MissingTime));
-    // An end that is not later than the start, or than the key.
-    assert_eq!(ask("DTEND@20240604T120000"), Some(Fault::Invalid));
+    // An end that is earlier than the start, or than the key.
+    assert_eq!(ask("DTEND@20240604T115959"), Some(Fault::Invalid));
+    assert_eq!(ask("DTEND@20240604T120000"), None);
     // The limit of a length, and one second less.
     assert_eq!(ask("DURATION:PT315537897600S"), Some(Fault::OutOfRange));
     assert_eq!(ask("DURATION:PT315537897599S"), None);
@@ -1055,7 +1218,9 @@ fn building_step_5_has_an_order_within_an_override() {
     assert_eq!(date("DURATION:PT24H"), Some(Fault::Invalid));
     assert_eq!(date("DURATION:P1D"), None);
     let same = "DTSTART;VALUE=DATE:20240605 DTEND;VALUE=DATE:20240605";
-    assert_eq!(date(same), Some(Fault::Invalid));
+    assert_eq!(date(same), None);
+    let earlier = "DTSTART;VALUE=DATE:20240605 DTEND;VALUE=DATE:20240604";
+    assert_eq!(date(earlier), Some(Fault::Invalid));
 }
 
 #[test]
@@ -1063,6 +1228,7 @@ fn dates_of_dropped_and_cancelled_overrides_are_not_read() {
     let key = "RECURRENCE-ID@20240604T120000";
     for fault in [
         "DTSTART;TZID=Europe/Berlin:20240604T210000",
+        FLOATING,
         "DTSTART@nonsense",
         "DTSTART@20240310T023000",
         "DTEND@20240604T130000 DURATION:PT1H",
@@ -1088,10 +1254,10 @@ fn dates_of_dropped_and_cancelled_overrides_are_not_read() {
 fn a_faulty_duration_comes_after_the_bases_and_before_the_rest() {
     let key = "RECURRENCE-ID@20240604T120000";
     let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
-    for value in ["P", "-PT1H", "PT0S", "P1W2D"] {
+    for value in ["P", "-PT1H", "PT", "P1W2D"] {
         let value = format!("DURATION:{value}");
         assert_eq!(ask(&value), Some(Fault::Invalid), "{value}");
-        let mixed = format!("DTSTART;TZID=Europe/Berlin:20240604T210000 {value}");
+        let mixed = format!("{FLOATING} {value}");
         assert_eq!(ask(&mixed), Some(Fault::MixedTimeBases), "{value}");
         let label = format!("DTSTART@20240310T023000 {value}");
         assert_eq!(ask(&label), Some(Fault::Invalid), "{value}");
@@ -1165,9 +1331,10 @@ fn the_order_of_the_faults_of_one_value() {
     let ask = |o: &str| refused(&[o]);
     let key = "RECURRENCE-ID@20240604T120000";
     let berlin = "DTSTART;TZID=Europe/Berlin:20240604T210000";
+    let floating = FLOATING;
     // DTSTART is read before DTEND.
     let mixed = Some(Fault::MixedTimeBases);
-    assert_eq!(ask(&format!("{key} {berlin} DTEND@20240604T2500")), mixed);
+    assert_eq!(ask(&format!("{key} {floating} DTEND@20240604T2500")), mixed);
     // The key is read in step 3.
     let invalid = Some(Fault::Invalid);
     let short = format!("RECURRENCE-ID@20240604T12 {berlin}");
@@ -1178,16 +1345,19 @@ fn the_order_of_the_faults_of_one_value() {
     assert_eq!(ask("RECURRENCE-ID;X-A=1;TZID=Europe/Berlin:x"), parameter);
     assert_eq!(ask(&format!("{key} DTSTART;X-A=1:x")), parameter);
     assert_eq!(ask("RECURRENCE-ID;TZID=Europe/Berlin:x"), invalid);
-    assert_eq!(ask(&format!("{key} {berlin} {berlin}")), mixed);
+    assert_eq!(ask(&format!("{key} {floating} {floating}")), mixed);
+    // The zone of a name comes with the basis, and so before a second occurrence too.
+    let missing = Some(Fault::MissingZone);
+    assert_eq!(ask(&format!("{key} {berlin} {berlin}")), missing);
     let twice = "DTSTART@20240604T150000 DTSTART@20240604T150000";
     assert_eq!(ask(&format!("{key} {twice}")), invalid);
-    let end = "DTEND;TZID=Europe/Berlin:20240604T230000";
+    let end = "DTEND:20240604T230000";
     assert_eq!(ask(&format!("{key} {twice} {end}")), invalid);
     // The key twice, in step 3 and before its label, also if it is cancelled.
     let twice = format!("{MISSING_KEY} {MISSING_KEY} STATUS:CANCELLED");
     assert_eq!(ask(&twice), invalid);
     // DURATION carries no parameter, and comes after DTEND.
-    assert_eq!(ask(&format!("{key} DURATION;X-A=1:PT0S")), parameter);
+    assert_eq!(ask(&format!("{key} DURATION;X-A=1:P")), parameter);
     assert_eq!(ask(&format!("{key} {end} DURATION;X-A=1:P")), mixed);
 }
 
@@ -1208,16 +1378,22 @@ fn faults_of_sequence_and_dtstamp_come_in_step_3() {
     assert_eq!(refused(&[&o]), None);
 }
 
-/// "A second STATUS in an override is `Invalid(Reason::Property)`, whatever the two values
-/// are", because "RFC 5545 §3.6.1 allows one".
+/// A second STATUS with another value is `Invalid(Reason::Property)`, and one with the same
+/// value changes nothing.
 #[test]
-fn an_override_with_two_statuses_is_invalid() {
+fn an_override_with_two_statuses() {
     let invalid = Some(Fault::Invalid);
     let values = ["CANCELLED", "CONFIRMED", "x"];
     for first in values {
         assert_eq!(refused(&[&format!("{JUNE_4} STATUS:{first}")]), None);
         for second in values {
             let o = format!("{JUNE_4} STATUS:{first} STATUS:{second}");
+            if first == second {
+                assert_eq!(refused(&[&o]), None, "{o}");
+                let lower = o.replace("STATUS:C", "STATUS;X-A=1:c");
+                assert_eq!(refused(&[&lower]), None, "{lower}");
+                continue;
+            }
             assert_eq!(refused(&[&o]), invalid, "{o}");
             // Step 3 comes before one of two equal keys is dropped.
             let kept = format!("{JUNE_4} SEQUENCE:1");
@@ -1226,7 +1402,7 @@ fn an_override_with_two_statuses_is_invalid() {
     }
     // After the label of the key and what comes before that, and before SEQUENCE and
     // DTSTAMP, whose faults here are no `Invalid`.
-    let twice = "STATUS:CANCELLED STATUS:CANCELLED";
+    let twice = "STATUS:CANCELLED STATUS:CONFIRMED";
     let ask = |o: &str| refused(&[&format!("{o} {twice}")]);
     assert_eq!(ask(MISSING_KEY), Some(Fault::MissingTime));
     assert_eq!(ask(RECURS), Some(Fault::Property));
@@ -1257,7 +1433,10 @@ fn a_faulty_repetition_has_the_fault_of_its_line() {
             (":20240604T190060Z", Some(Fault::LeapSecond)),
             // A sound form comes before the basis, which "is compared first", before the
             // repetition.
-            (";TZID=Europe/Berlin:20240604T210000", mixed),
+            (
+                ";TZID=Europe/Berlin:20240604T210000",
+                Some(Fault::MissingZone),
+            ),
             (":20240604T150000", mixed),
             // The example of the profile, and no fault but the repetition.
             (":2024", invalid),
@@ -1275,9 +1454,11 @@ fn a_faulty_repetition_has_the_fault_of_its_line() {
     // DTSTART is wholly before DTEND, and DTEND before DURATION.
     let start = "DTSTART@20240604T150000 DTSTART;X-A=1:x";
     assert_eq!(ask(&format!("DTEND:20240604T200060Z {start}")), parameter);
-    // Each DTEND has the basis of DTSTART: the second is in UTC and DTSTART in the zone.
-    let end = "DTSTART@20240604T130000 DTEND@20240604T140000 DTEND:20240604T190000Z";
+    // The basis of each DTEND is compared: the second is floating.
+    let end = "DTSTART@20240604T130000 DTEND@20240604T140000 DTEND:20240604T190000";
     assert_eq!(ask(end), mixed);
+    let end = "DTSTART@20240604T130000 DTEND@20240604T140000 DTEND:20240604T190000Z";
+    assert_eq!(ask(end), invalid);
     assert_eq!(ask("DURATION:PT1H DURATION;X-A=1:PT1H"), parameter);
     for second in ["PT1H", "x", "PT0S", "-PT1H", "PT315537897600S"] {
         assert_eq!(ask(&format!("DURATION:PT1H DURATION:{second}")), invalid);
@@ -1359,14 +1540,15 @@ fn a_faulty_second_sequence_has_the_fault_of_its_line() {
         (";X-A=1:1", Fault::Parameter),
         (":x", Fault::Invalid),
         (":-1", Fault::Invalid),
-        (":1", Fault::Invalid),
+        // Two values that differ are no fault of the line, and the next is DTSTAMP.
+        (":2", Fault::ExpectedUtc),
     ] {
         let twice = format!("SEQUENCE:1 SEQUENCE{second} DTSTAMP:x STATUS:CANCELLED");
         let o = format!("RECURRENCE-ID@20240604T120000 {twice}");
         assert_eq!(refused(&[&o]), Some(want), "{o}");
-        // The repetition is found on the second line. A third is not read.
+        // One value twice is no fault, so a third line is read.
         let o = o.replacen("SEQUENCE:1", "SEQUENCE:1 SEQUENCE:1", 1);
-        assert_eq!(refused(&[&o]), Some(Fault::Invalid), "{o}");
+        assert_eq!(refused(&[&o]), Some(want), "{o}");
     }
 }
 
@@ -1444,7 +1626,7 @@ fn parameters_compare_without_regard_to_case() {
     }
     // The text of a TZID is compared as it is written.
     let other = format!("{key} DTSTART;tzid=america/new_york:20240604T150000");
-    assert_eq!(refused(&[&other]), Some(Fault::MixedTimeBases));
+    assert_eq!(refused(&[&other]), Some(Fault::MissingZone));
     for value in ["value=date-time", "VALUE=Date-Time"] {
         each_dated_line(
             &format!(";{value}:20240604T190060Z"),
@@ -1525,9 +1707,9 @@ fn of_two_faulty_lines_the_first_has_the_fault() {
     let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
     let invalid = Some(Fault::Invalid);
     assert_eq!(ask("DTSTART:2024 DTSTART;X-A=1:1"), invalid);
-    assert_eq!(ask("DURATION:PT0S DURATION;X-A=1:PT1H"), invalid);
-    let berlin = "DTEND;TZID=Europe/Berlin:20240604T210000 DTEND;X-A=1:x";
-    assert_eq!(ask(berlin), Some(Fault::MixedTimeBases));
+    assert_eq!(ask("DURATION:P DURATION;X-A=1:PT1H"), invalid);
+    let floating = "DTEND:20240604T210000 DTEND;X-A=1:x";
+    assert_eq!(ask(floating), Some(Fault::MixedTimeBases));
 }
 
 /// "Parameters of STATUS are never looked at".
@@ -1700,7 +1882,7 @@ fn names_of_properties_and_cancelled_compare_without_regard_to_case() {
         ("dtstart:x", Fault::Invalid),
         ("Dtstart;X-A=1:x", Fault::Parameter),
         ("dtend:x", Fault::Invalid),
-        ("duration:PT0S", Fault::Invalid),
+        ("duration:P", Fault::Invalid),
         ("sequence:-1", Fault::Invalid),
         ("dtstamp:20240601T000000", Fault::ExpectedUtc),
         ("rrule:FREQ=DAILY", Fault::Property),
@@ -1712,7 +1894,7 @@ fn names_of_properties_and_cancelled_compare_without_regard_to_case() {
             "DTSTART@20240604T150000 dtstart@20240604T150000",
             Fault::Invalid,
         ),
-        ("STATUS:CONFIRMED status:CONFIRMED", Fault::Invalid),
+        ("STATUS:CONFIRMED status:CANCELLED", Fault::Invalid),
         ("recurrence-id@20240604T120000", Fault::Invalid),
     ] {
         let o = format!("{key} {line}");
@@ -1830,8 +2012,12 @@ fn without_a_master_the_first_tzid_stands_for_its_zone() {
     assert_eq!(built(&[ny, BERLIN_KEY], berlin), missing);
     // Every key is read before any DTSTART.
     let start = "RECURRENCE-ID:20240604T160000Z DTSTART;TZID=Europe/Berlin:20240604T210000";
-    assert_eq!(built(&[start, ny], new_york), mixed);
+    // So the DTSTART of the first override is in another zone, which is not given.
+    assert_eq!(built(&[start, ny], new_york), missing);
     assert_eq!(built(&[start, ny], berlin), missing);
+    // That of a range has to be in the zone of the series.
+    let range = start.replace("ID:", "ID;RANGE=THISANDFUTURE:");
+    assert_eq!(built(&[&range, ny], new_york), mixed);
     assert_eq!(built(&[start], new_york), missing);
     assert_eq!(built(&[start], berlin), None);
     // After a floating or DATE key a TZID never fits, whatever its zone.
@@ -2996,7 +3182,8 @@ fn a_master_with_utc_dates_or_periods_is_not_modelled() {
         assert_eq!(ask(&format!("{line} {zoned}")), unread, "{line}");
     }
     let mixed = Some(Fault::MixedTimeBases);
-    assert_eq!(ask(&format!("{zoned} DTEND:20240603T170000Z")), mixed);
+    assert_eq!(ask(&format!("{zoned} DTEND:20240603T170000Z")), None);
+    assert_eq!(ask(&format!("{zoned} DTEND:20240603T130000")), mixed);
     assert_eq!(ask(&format!("{zoned} RDATE:20240604T180000")), mixed);
     let utc = "DTSTART:20240603T160000Z RDATE:20240604T220000Z EXDATE:20240603T160000Z";
     assert_eq!(build(utc, &[], "UTC", PRE_TRANSITION).err(), None);
@@ -3276,23 +3463,25 @@ fn a_date_of_an_override_across_the_last_year_is_its_first_instant() {
     assert_eq!(all(&series), Err(out()));
 }
 
-/// "DTSTART and DTEND of one override are then too both in UTC or both in the zone.
-/// Otherwise the override is `Unsupported(Reason::MixedTimeBases)`, whatever the zone."
+/// "If some have a TZID and the others are in UTC, the series is in the zone of the first
+/// TZID". "Any other mixture is `Unsupported`".
 #[test]
-fn without_a_master_the_dates_of_an_override_share_a_basis_before_any_zone() {
+fn without_a_master_the_dates_of_an_override_give_its_zone() {
     let ask = |rest: &str| {
         let o = format!("RECURRENCE-ID:20240604T160000Z {rest}");
         alone(&[&o], "America/New_York").err()
     };
-    let mixed = Some(Fault::MixedTimeBases);
+    let missing = Some(Fault::MissingZone);
     let start = "DTSTART:20240604T190000Z";
-    assert_eq!(ask(&format!("{start} DTEND@20240604T163000")), mixed);
+    assert_eq!(ask(&format!("{start} DTEND@20240604T163000")), None);
     let unknown = "DTEND;TZID=Nowhere/Town:20240604T163000";
-    assert_eq!(ask(&format!("{start} {unknown}")), mixed);
+    assert_eq!(ask(&format!("{start} {unknown}")), missing);
     // Alone, that DTEND is the first value with a TZID.
-    assert_eq!(ask(unknown), Some(Fault::MissingZone));
+    assert_eq!(ask(unknown), missing);
     let zoned = "DTSTART;TZID=Nowhere/Town:20240604T150000 DTEND:20240604T203000Z";
-    assert_eq!(ask(zoned), Some(Fault::MissingZone));
+    assert_eq!(ask(zoned), missing);
+    let mixed = Some(Fault::MixedTimeBases);
+    assert_eq!(ask(&format!("{start} DTEND:20240604T163000")), mixed);
 }
 
 /// Daily at 02:30 from March 8, whose own instance is cancelled. The instances are

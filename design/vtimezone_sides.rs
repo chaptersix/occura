@@ -59,8 +59,9 @@ pub struct Row<Z> {
     pub line: usize,
     /// The items that meet the window, in the order (start, key).
     pub gives: Result<Vec<Item>, Place>,
-    /// The zone that a row without a fault takes from the file. Two would be two bases.
-    pub zone: Option<Z>,
+    /// The zones that a row without a fault takes from the file, by name: that of the series,
+    /// and that of each end or override in another one.
+    pub zones: Vec<Z>,
     /// Why this side can't run the row. `gives` then says nothing.
     pub waits: Option<&'static str>,
 }
@@ -136,38 +137,36 @@ pub fn model(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<Zone> {
     let objects: Vec<usize> = objects.map(|node| lines[node.begin].number).collect();
 
     let build = |row: &ical::Row| {
-        // The names for which the resolver gave the zone.
-        let resolved = RefCell::new(BTreeSet::new());
-        let zones = |name: &str| {
-            let zone = resolve(setting, name)?;
-            resolved.borrow_mut().insert(name.to_string());
-            Ok(zone)
-        };
+        // The names whose zone the file gave.
+        let defined = RefCell::new(BTreeSet::new());
+        let zones = |name: &str| resolve(setting, name);
         let context = ical::Context {
             zones: &zones,
             projection: projection.as_ref(),
             policy: policy(setting),
         };
-        let series = file.compile(row, mode, context).map_err(said)?;
+        let tell = |name: &str| {
+            defined.borrow_mut().insert(name.to_string());
+        };
+        let series = file.compile_and_tell(row, mode, context, &tell);
+        let series = series.map_err(said)?;
         // The fault of a query names no line, and no case states one.
         let items = series.items(window.1 - 1);
         let mut items = items.map_err(|fault| (name_of(fault), 0))?;
         items.retain(|i| i.start < window.1 && (i.start >= window.0 || i.end > window.0));
         let items = items.iter().map(|i| (i.key, i.start, i.end)).collect();
-        // A zoned series has asked for its zone. If not the resolver, the file gave it.
-        let zone = match &series.basis {
-            Some(ical::Basis::Zoned(name)) if !resolved.borrow().contains(name) => {
-                let defined = file.definition(row, name).expect("a definition");
-                Some(taken(defined.map_err(said)?))
-            }
-            _ => None,
-        };
-        Ok((items, zone))
+        let names = defined.into_inner();
+        let names = names.iter();
+        let zones = names.map(|name| {
+            let defined = file.definition(row, name).expect("a definition");
+            defined.map(taken).map_err(said)
+        });
+        Ok((items, zones.collect::<Result<Vec<_>, _>>()?))
     };
     let row = |row: &ical::Row| {
-        let (gives, zone) = match build(row) {
-            Ok((items, zone)) => (Ok(items), zone),
-            Err(fault) => (Err(fault), None),
+        let (gives, zones) = match build(row) {
+            Ok((items, zones)) => (Ok(items), zones),
+            Err(fault) => (Err(fault), vec![]),
         };
         Row {
             object: Some(objects.iter().filter(|&&begin| begin < row.line).count()),
@@ -180,7 +179,7 @@ pub fn model(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<Zone> {
             method: row.method.clone(),
             line: row.line,
             gives,
-            zone,
+            zones,
             waits: None,
         }
     };
@@ -210,12 +209,12 @@ pub fn evaluator(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<engine:
     let stream = Stream::read(octets).map_err(|fault| place_of(&fault))?;
     let row = |event: Event| {
         let mut waits = None;
-        let (gives, zone) = match evaluate(&event, mode, setting) {
-            Ok((items, zone)) => (Ok(items), zone),
-            Err(Stop::Fault(fault)) => (Err(fault), None),
+        let (gives, zones) = match evaluate(&event, mode, setting) {
+            Ok((items, zone)) => (Ok(items), zone.into_iter().collect()),
+            Err(Stop::Fault(fault)) => (Err(fault), vec![]),
             Err(Stop::Waits(reason)) => {
                 waits = Some(reason);
-                (Ok(vec![]), None)
+                (Ok(vec![]), vec![])
             }
         };
         Row {
@@ -230,7 +229,7 @@ pub fn evaluator(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<engine:
             method: event.method().map(String::from),
             line: event.line(),
             gives,
-            zone,
+            zones,
             waits,
         }
     };
@@ -281,6 +280,15 @@ fn evaluate(
         }
     }
     let here = |error: Error| Stop::Fault((format!("{error:?}"), event.line()));
+    // The zones of the ends of the event, by the text of the TZID.
+    let zone_of = |name: &str| {
+        let line = fragment.lines().find(|line| line.starts_with(name))?;
+        let parameter = line.split_once(";TZID=")?.1;
+        Some(parameter.split([';', ':']).next()?.to_string())
+    };
+    if zone_of("DTEND").is_some() && zone_of("DTEND") != zone_of("DTSTART") {
+        return Err(Stop::Waits("a fragment takes one zone here"));
+    }
     if !fragment.contains("DTSTART") {
         return Err(Stop::Waits("has no DTSTART"));
     }

@@ -153,8 +153,9 @@ fn a_utc_value_can_be_read_in_year_0() {
 #[test]
 fn other_mixtures_stay_refused() {
     for text in [
-        "DTSTART@20240603T120000 DTEND;TZID=Europe/Berlin:20240603T190000",
-        "DTSTART@20240603T120000 DTEND:20240603T170000Z",
+        "DTSTART@20240603T120000 DTEND:20240603T130000",
+        "DTSTART:20240603T120000 DTEND:20240603T170000Z",
+        "DTSTART:20240603T120000 DTEND;TZID=Europe/Berlin:20240603T190000",
         "DTSTART@20240603T120000 EXDATE;TZID=Europe/Berlin:20240604T180000",
         "DTSTART@20240603T120000 EXDATE:20240604T120000",
         "DTSTART@20240603T120000 EXDATE;VALUE=DATE:20240604",
@@ -183,12 +184,12 @@ fn a_z_on_a_line_with_a_zone_is_invalid() {
 }
 
 /// "A line has the fault if the basis of one of its values differs from that of any
-/// date before it". `DURATION:PT0S`, an Invalid line, shows which line is reported.
+/// date before it". `DURATION:P`, an Invalid line, shows which line is reported.
 #[test]
 fn the_line_with_another_basis() {
     let (utc, ny) = ("EXDATE:20240604T160000Z", "EXDATE@20240604T120000");
     let start = "DTSTART@20240603T120000";
-    let zero = "DURATION:PT0S";
+    let bad = "DURATION:P";
     for text in [
         format!("{utc} {start}"),
         format!("{utc} {ny} {start}"),
@@ -204,17 +205,16 @@ fn the_line_with_another_basis() {
             format!("{utc} {start}"),
             "RDATE;TZID=Europe/Berlin:20240604T180000",
         ),
-        (start.to_string(), "DTEND:20240603T170000Z"),
-        // It differs from the second line and not from the first.
-        (format!("{utc} {start}"), "DTEND:20240603T170000Z"),
+        (start.to_string(), "DTEND:20240603T130000"),
+        (format!("{utc} {start}"), "DTEND:20240603T130000"),
         (utc.to_string(), "DTSTART:20240603T120000"),
         (utc.to_string(), "DTSTART;VALUE=DATE:20240603"),
-        // DTSTART and DTEND in UTC are no exception.
+        // A DTSTART in UTC is no exception.
         ("DTSTART:20240603T160000Z".to_string(), ny),
-        ("DTEND:20240603T170000Z".to_string(), start),
+        ("DTEND:20240603T130000".to_string(), start),
     ] {
-        fails(&format!("{before} {line} {zero}"), Fault::MixedTimeBases);
-        fails(&format!("{before} {zero} {line}"), Fault::Invalid);
+        fails(&format!("{before} {line} {bad}"), Fault::MixedTimeBases);
+        fails(&format!("{before} {bad} {line}"), Fault::Invalid);
     }
     // "Without any DTSTART the first two lines are the fault of a missing DTSTART".
     fails(&format!("{utc} {ny}"), Fault::Invalid);
@@ -600,7 +600,7 @@ fn the_limit_of_a_period() {
     fails(&format!("{START} {rule}"), Fault::Unsynchronized);
     fails(&format!("{START} {rule} {long}"), Fault::OutOfRange);
     // It is no fault of its line.
-    fails(&format!("{long} {START} DURATION:PT0S"), Fault::Invalid);
+    fails(&format!("{long} {START} DURATION:P"), Fault::Invalid);
     fails(&format!("{long} {START} RRULE:FREQ=x"), Fault::Invalid);
     fails(long, Fault::Invalid);
     // "P3652058D is accepted, and its end is out of range only when it is reported."
@@ -1222,7 +1222,13 @@ impl Extended {
                 self.base.zone
             };
             let text = format!("DTSTART{parameters}:{start}\n{line}");
-            read(&text)?.compile(&zone(name), self.base.policy)?
+            let plan = read(&text)?.compile(&zone(name), self.base.policy)?;
+            // "So does a [period] of no length", which an event may have.
+            let read = |label: &str| zone(name).one(instant(label), self.base.policy);
+            if !end.starts_with('P') && read(start) == read(end) {
+                return Err(Fault::Invalid);
+            }
+            plan
         };
         Ok(Source::from(plan).occurrences(LAST + 1))
     }
