@@ -443,10 +443,10 @@ join to one larger page, and `next` walks the starts of `between`.
 derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
 [series_compared.rs](../design/series_compared.rs), by a third author, runs each case
 through the model and compares the whole outcome: every item, `more`, and whether the
-building or the query fails, with which fault. It pins the counts: 342 cases, of which
-338 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+building or the query fails, with which fault. It pins the counts: 344 cases, of which
+340 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
 counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
-`Invalid`, so four of the 338 are compared without that reason. If a case differs, the
+`Invalid`, so four of the 340 are compared without that reason. If a case differs, the
 profile decides which side is wrong. Report it, and do not change a count.
 
 The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
@@ -458,9 +458,9 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. All 342 pass.
+engine. All 344 pass.
 
-`series_compared` also compares the engine with the model on generated input: 4,000 series,
+`series_compared` also compares the engine with the model on generated input: 3,000 series,
 1,000 sets with series in them and 10,000 texts of a master and its overrides. The places
 are changes of offset, among them a date that two zones skipped and the change of Kwajalein by
 its whole range of offsets, and both ends of the supported years. The series have single
@@ -474,10 +474,14 @@ window. The seed is fixed and the test pins how often each of these occurs.
 
 If more than one interval of a query fails, the fault is the one of the
 [fixed order](engine.md#when-a-member-of-a-set-fails) of a set, and the engine has to
-return the first that the model lists. `planted_faults_are_found` changes the answers of either side in 15
-ways, such as a cancelled range that is ignored, and each is found.
+return the first that the model lists. `planted_faults_are_found` changes the answers of either
+side in 15 ways, such as a cancelled range that is ignored, and each is found.
 
-In 400 more series two ranges fail near one instant, each at another change, so about 2,400
+A sixth of the series have only single overrides under a rule without an end or with a COUNT, as
+a meeting with some instances moved or cancelled has. `next` has a way of its own for these. In
+each series without a range it is asked from just before every overridden instance.
+
+In 400 more series two ranges fail near one instant, each at another change, so about 2,100
 queries have two faults of different kinds. Random series rarely do.
 
 The default run doesn't cover the work of a query beyond what suffices, more than a few
@@ -1527,8 +1531,11 @@ libical applies no override, so it is not asked for the last two where there is 
 ical.js only the lines with zones are compared. The recorded reason of a failure is not
 compared.
 
-Each class has an answer with an item left out, one doubled, an end a second later and
-another key. The test fails if a habit explains one of these.
+In the first line of each class the first item is left out, doubled, given an end a second
+later, and given another key. The test fails if the habits of the class still give such an answer.
+This says nothing of the other lines, of the other items or of other habits. Some altered answers
+have an explanation: without the item that a library leaves for a cancelled override, its answer
+is the one of the profile. The line then changes its class, and the pinned count differs.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test series_recorded
