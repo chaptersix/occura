@@ -188,6 +188,8 @@ reasons! {
     #[cfg(feature = "ical")]
     IcalUid = "UID",
     #[cfg(feature = "ical")]
+    IcalSequence = "SEQUENCE",
+    #[cfg(feature = "ical")]
     IcalMaster = "two components without RECURRENCE-ID",
     #[cfg(feature = "ical")]
     IcalOffset = "UTC offset of a time zone definition",

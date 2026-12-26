@@ -234,6 +234,7 @@ fn local<'l>(cut: &mut Cut<'l, '_>) -> Result<&'l str, Error> {
     const TIMES: Reads = Reads {
         tzid: true,
         types: &["DATE-TIME"],
+        ..Reads::NONE
     };
     let (found, value) = cut.parameters(&TIMES)?;
     match found.tzid {
@@ -249,8 +250,8 @@ fn reading(value: &str) -> Result<i64, Error> {
 }
 fn offset(cut: &mut Cut<'_, '_>) -> Result<i32, Error> {
     let value = cut.value(&Reads {
-        tzid: false,
         types: &["UTC-OFFSET"],
+        ..Reads::NONE
     })?;
     let (negative, digits) = match value.as_bytes() {
         [b'+', digits @ ..] => (false, digits),
@@ -283,8 +284,8 @@ fn offset(cut: &mut Cut<'_, '_>) -> Result<i32, Error> {
 }
 fn rule(cut: &mut Cut<'_, '_>) -> Result<RRule, Error> {
     let value = cut.value(&Reads {
-        tzid: false,
         types: &["RECUR"],
+        ..Reads::NONE
     })?;
     let rule = RRule::parse(value)?;
     match rule.until() {

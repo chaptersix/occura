@@ -1287,7 +1287,18 @@ points = ["SeriesBuilder::build"]
 at = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
 past = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
 
-# The reader of calendar files does not build a series yet.
+[[limit]]
+id = "ical-overrides"
+doc = "docs/icalendar.md"
+phrase = "Overrides of one series | 65,536"
+constant = [
+    "src/recurrence/ical/event.rs::OVERRIDES: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["Event::compile"]
+at = "tests/ical.rs::overrides_at"
+past = "tests/ical.rs::overrides_past"
 
 [[limit]]
 id = "ical-text"
@@ -1389,6 +1400,11 @@ constant = [
 points = ["Stream::read"]
 at = "tests/ical_lines.rs::fragment_at"
 past = "tests/ical_lines.rs::fragment_past"
+
+[[limit.entry]]
+points = ["Event::compile"]
+at = "tests/ical.rs::fragment_with_the_name_of_the_zone_at"
+past = "tests/ical.rs::fragment_with_the_name_of_the_zone_past"
 
 [[limit]]
 id = "ical-observances"

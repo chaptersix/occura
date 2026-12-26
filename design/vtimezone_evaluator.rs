@@ -6,7 +6,7 @@
 //! VTIMEZONE" of docs/icalendar.md decides. Report it, and change neither. See
 //! "Calendar files" in docs/testing.md.
 //!
-//! The evaluator does not compile events yet. [`Row`]s are run by [`gives`], which
+//! `Event::compile` does not have the modes yet. [`Row`]s are run by [`gives`], which
 //! chooses between a definition and the resolver by the mode, compiles the one
 //! component of the event and queries it. [`WAITING`] lists the rows it cannot run.
 #[allow(dead_code)]
