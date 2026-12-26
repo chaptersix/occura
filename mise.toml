@@ -86,6 +86,8 @@ run = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
+  # A default run leaves this target out, and so does --tests.
+  "cargo clippy --manifest-path design/Cargo.toml --locked --test ical_sweep -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets --no-default-features -- -D warnings",
   "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
@@ -188,6 +190,7 @@ run = [
   "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
   "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical_sweep -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test zone_data -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --features tz-fat --test zone_data -- --include-ignored",
   # fixed_size_utc_sample checks fresh random rows. The file stays for replay.
@@ -229,6 +232,24 @@ run = [
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test vtimezone_recorded -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test temporal -- --include-ignored",
+]
+
+# The calendar corpora under LGPL or MPL, which are never committed. They go to
+# design/target/corpora, which git ignores, and the same sweep reads them. It
+# prints and pins counts and classes only: no name of a file and no content.
+# Not part of `verify`, and CI does not run it. See docs/performance.md.
+[tasks.corpora]
+description = "Fetch the calendar corpora that are not vendored and sweep them"
+env = { OCCURA_CORPORA = "{{ config_root }}/design/target/corpora" }
+run = [
+  "rm -rf design/target/corpora && mkdir -p design/target/corpora/icaljs design/target/corpora/libical design/target/corpora/recurring",
+  # MPL-2.0.
+  "git -C design/target/corpora/icaljs init -q && git -C design/target/corpora/icaljs fetch -q --depth 1 https://github.com/kewisch/ical.js e6b2e61930d819ff72a7e5b399d52c8b92131106 && git -C design/target/corpora/icaljs checkout -q FETCH_HEAD -- samples test/parser",
+  # LGPL-2.1 or MPL-2.0. zoneinfo/ is CC0, and the commit that of vendored.json.
+  "git -C design/target/corpora/libical init -q && git -C design/target/corpora/libical fetch -q --depth 1 https://github.com/libical/libical 47afbb3733dc62e5b2d824645dc7da280ec7e16c && git -C design/target/corpora/libical checkout -q FETCH_HEAD -- test-data/*.ics zoneinfo",
+  # LGPL-3.0.
+  "git -C design/target/corpora/recurring init -q && git -C design/target/corpora/recurring fetch -q --depth 1 https://github.com/niccokunzmann/python-recurring-ical-events 122bb847344698afd961c89462f936e0d0b0853e && git -C design/target/corpora/recurring checkout -q FETCH_HEAD -- recurring_ical_events/test/calendars",
+  "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical_sweep fetched_corpora -- --ignored --nocapture",
 ]
 
 [tasks.bench]
