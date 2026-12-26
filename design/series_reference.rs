@@ -118,6 +118,8 @@ enum Basis {
 pub struct Written {
     parameters: Vec<String>,
     value: String,
+    /// Whether its RANGE was taken out, so that another one is a repetition.
+    ranged: bool,
 }
 
 impl Written {
@@ -127,6 +129,9 @@ impl Written {
         let (mut zone, mut date) = (None, false);
         for parameter in &self.parameters {
             match parameter.split_once('=') {
+                // "A parameter with an empty value, quoted or not."
+                Some(("TZID", "" | "\"\"")) => return Err(Fault::Invalid),
+                Some(("RANGE", _)) if self.ranged => return Err(Fault::Invalid),
                 Some(("TZID", name)) => zone = Some(name.to_string()),
                 Some(("VALUE", "DATE")) => date = true,
                 Some(("VALUE", "DATE-TIME")) => {}
@@ -194,15 +199,19 @@ impl Written {
     }
 }
 
-/// "Faults of one value" of a date, up to its second occurrence.
-fn date(written: &[Written], bases: &mut Bases) -> Result<Option<(Basis, i64)>, Fault> {
-    let Some(first) = written.first() else {
-        return Ok(None);
-    };
-    let date = first.date()?;
-    bases.admit(&date.0)?;
-    once(written)?;
-    Ok(Some(date))
+/// The value of a property. A second line of it is a fault, but "the faults of a line come
+/// before repetition".
+fn single<T>(
+    written: &[Written],
+    mut read: impl FnMut(&Written) -> Result<T, Fault>,
+) -> Result<Option<T>, Fault> {
+    let mut value = None;
+    for line in written {
+        if value.replace(read(line)?).is_some() {
+            return Err(Fault::Invalid);
+        }
+    }
+    Ok(value)
 }
 
 fn once(written: &[Written]) -> Result<(), Fault> {
@@ -225,6 +234,8 @@ pub struct Override {
     pub sequence: Vec<Written>,
     pub stamp: Vec<Written>,
     pub cancelled: bool,
+    /// Whether it has a second STATUS.
+    pub restated: bool,
     /// Whether it has RRULE, RDATE, EXDATE or EXRULE.
     pub recurs: bool,
 }
@@ -239,6 +250,7 @@ impl Override {
             lines.entry(name).or_default().push(Written {
                 parameters: head.collect(),
                 value: value.into(),
+                ranged: false,
             });
         }
         let mut take = |name: &str| lines.remove(name).unwrap_or_default();
@@ -246,6 +258,7 @@ impl Override {
         let first = key.first_mut().ok_or(Fault::NotModelled)?;
         let ranges = |p: &String| p.starts_with("RANGE=");
         let range = first.parameters.iter().position(ranges);
+        first.ranged = range.is_some();
         let range = range.map(|at| first.parameters.remove(at)["RANGE=".len()..].to_string());
         let status = take("STATUS");
         let recurs = ["RRULE", "RDATE", "EXDATE", "EXRULE"].map(|name| !take(name).is_empty());
@@ -258,6 +271,7 @@ impl Override {
             sequence: take("SEQUENCE"),
             stamp: take("DTSTAMP"),
             cancelled: status.iter().any(|status| status.value == "CANCELLED"),
+            restated: status.len() > 1,
             recurs: recurs.contains(&true),
         })
     }
@@ -276,18 +290,14 @@ impl Override {
             }
         };
         once(&self.sequence)?;
-        let stamp = match self.stamp.first() {
-            None => None,
-            Some(first) => {
-                first.kind()?;
-                // A reader of UTC looks for the final Z before the form.
-                if !first.value.ends_with(['Z', 'z']) {
-                    return Err(Fault::ExpectedUtc);
-                }
-                Some(first.date()?.1)
+        let stamp = single(&self.stamp, |line| {
+            line.kind()?;
+            // A reader of UTC looks for the final Z before the form.
+            if !line.value.ends_with(['Z', 'z']) {
+                return Err(Fault::ExpectedUtc);
             }
-        };
-        once(&self.stamp)?;
+            Ok(line.date()?.1)
+        })?;
         Ok((sequence, stamp))
     }
 }
@@ -450,6 +460,7 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
     let start = Written {
         parameters: head.split(';').skip(1).map(String::from).collect(),
         value: value.into(),
+        ranged: false,
     };
     let basis = start.date()?.0;
     let ruled = master.fragment.lines().any(|l| l.starts_with("RRULE"));
@@ -521,8 +532,14 @@ impl Series {
             if o.recurs {
                 return Err(Fault::Property);
             }
-            let (basis, label) = date(&o.key, &mut bases)?.expect("an override has a key");
+            let (basis, label) = o.key[0].date()?;
+            bases.admit(&basis)?;
+            once(&o.key)?;
             keys.push((instant(label, &basis, zone, policy)?, label));
+            // "A second STATUS in an override is `Invalid(Reason::Property)`."
+            if o.restated {
+                return Err(Fault::Invalid);
+            }
             revisions.push(o.revision()?);
         }
         // 4. One of each key.
@@ -594,22 +611,24 @@ fn dates(
     zone: &Zone,
     policy: Policy,
 ) -> Result<(i64, Length), Fault> {
-    let start = date(&o.start, bases)?;
-    // "Both in UTC or both in the zone" is part of the basis of DTEND.
-    if let (Some((own, _)), Some(end)) = (&start, o.end.first()) {
-        let (basis, _) = end.date()?;
-        // Before any zone is asked for.
-        if basis != *own {
+    let start = single(&o.start, |line| {
+        let date = line.date()?;
+        bases.admit(&date.0)?;
+        Ok(date)
+    })?;
+    let end = single(&o.end, |line| {
+        let date = line.date()?;
+        // "Both in UTC or both in the zone" is part of the basis of DTEND, before any
+        // zone is asked for.
+        if start.as_ref().is_some_and(|(own, _)| *own != date.0) {
             return Err(Fault::MixedTimeBases);
         }
-        bases.admit(&basis)?;
-    }
-    let end = date(&o.end, bases)?;
-    let duration = match o.duration.first() {
-        Some(first) => Some(duration_reference::duration(first.plain()?)?),
-        None => None,
-    };
-    once(&o.duration)?;
+        bases.admit(&date.0)?;
+        Ok(date)
+    })?;
+    let duration = single(&o.duration, |line| {
+        Ok(duration_reference::duration(line.plain()?)?)
+    })?;
     if end.is_some() && duration.is_some() {
         return Err(Fault::Invalid);
     }
@@ -1145,7 +1164,8 @@ impl Series {
     }
 
     /// The first start of an item that `ask` wants, with the latest end of the items
-    /// that have it. T is that start, or the end of the window.
+    /// that have it. A query for starts reports no end, so there the start is the end. T
+    /// is that start, or the end of the window.
     fn first(&self, ask: &Ask) -> Asked<Option<(i64, i64)>> {
         let end = ask.window.to.ceil();
         let from = match ask.after {
@@ -1169,7 +1189,10 @@ impl Series {
             if until == end || (start.is_some() && self.stretches().iter().all(settled)) {
                 self.fails(ask, cutoff, &found)?;
                 let ends = wanted().filter(|(item, _)| Some(item.start) == start);
-                let latest = ends.map(|(item, _)| item.end).max();
+                let latest = match ask.lengths {
+                    true => ends.map(|(item, _)| item.end).max(),
+                    false => start,
+                };
                 return Ok(start.zip(latest));
             }
             span *= 4;
