@@ -197,7 +197,8 @@ impl Plan {
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and
     /// occurrences, and recompute them when it changes. The zone of a DTEND that
-    /// has its own is not among them: it changes only the length.
+    /// has its own is not among them: it changes only the length, so a stored page
+    /// or cursor of `overlapping` depends on it too.
     pub fn snapshot(&self) -> Option<&str> {
         self.0.zone.as_ref().map(Zone::version)
     }

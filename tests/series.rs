@@ -1001,6 +1001,10 @@ fn an_override_in_another_zone() {
     assert_eq!(items(with), expected);
     let without = build(builder(), &[&text]).map(|_| ());
     assert_eq!(without, Err(Error::MissingZone));
+    // The last one of a name is used.
+    let other = Zone::new("Europe/Berlin", "other", 0, &[]).unwrap();
+    let last = builder().with_zone(other).with_zone(berlin());
+    assert_eq!(items(build(last, &[&text]).unwrap()), expected);
     // The end alone, on a master in UTC as well.
     let end = "RECURRENCE-ID:20240604T160000Z\nDTEND;TZID=Europe/Berlin:20240604T190000";
     let utc = plan_by("DTSTART:20240603T160000Z\nRRULE:FREQ=DAILY", PRE_TRANSITION);
@@ -1020,6 +1024,65 @@ fn an_override_in_another_zone() {
     ] {
         let series = build(builder().with_zone(berlin()), &[text]);
         assert_eq!(series.map(|_| ()), mixed, "{text}");
+    }
+}
+
+/// "Those that start in the window or before it, by no more than the longest override
+/// lasts, are read".
+#[test]
+fn the_end_of_the_longest_override_in_another_zone() {
+    let tokyo = Zone::new("Asia/Tokyo", "hand", 9 * 3600, &[]).unwrap();
+    // 04:00 on June 5 in Tokyo is June 4 19:00Z. Five hours later it is midnight.
+    let text = fourth("DTSTART;TZID=Asia/Tokyo:20240605T040000\nDURATION:PT5H");
+    let builder = Series::builder(plan_by(JUNE, PRE_TRANSITION)).with_zone(tokyo);
+    let series = build(builder, &[&text]).unwrap();
+    let end = at("0605T0000");
+    let long = (at("0604T1600"), at("0604T1900"), end);
+    for (from, expected) in [
+        (at("0604T2300"), vec![long]),
+        (plus(end, -1), vec![long]),
+        (end, vec![]),
+    ] {
+        let page = series.overlapping(from..at("0605T0100"), limits(9));
+        assert_eq!(read(&page.unwrap()).0, expected, "{from}");
+    }
+}
+
+/// "Each is resolved in the zone that it names, with the policy of the series".
+#[test]
+fn the_policy_in_the_zone_of_an_override() {
+    // 02:30 on October 27 is in Berlin at 00:30Z and at 01:30Z, and once in New York.
+    let change = Transition {
+        at: at("1027T0100"),
+        offset: 3600,
+    };
+    let berlin = Zone::new("Europe/Berlin", "hand", 7200, &[change]).unwrap();
+    let master = "DTSTART;TZID=America/New_York:20241026T200000\nRRULE:FREQ=DAILY;COUNT=1";
+    let key = "RECURRENCE-ID:20241027T000000Z";
+    let midnight = at("1027T0000");
+    let (early, late) = (at("1027T0030"), at("1027T0130"));
+    let start = "DTSTART;TZID=Europe/Berlin:20241027T023000\nDURATION:PT1H";
+    let end = "DTEND;TZID=Europe/Berlin:20241027T023000";
+    let hour = |t| plus(t, HOUR);
+    for (overlap, text, expected) in [
+        (Overlap::Earlier, start, Ok((early, hour(early)))),
+        (Overlap::Later, start, Ok((late, hour(late)))),
+        (Overlap::Error, start, Err(Error::RepeatedTime)),
+        (Overlap::Earlier, end, Ok((midnight, early))),
+        (Overlap::Later, end, Ok((midnight, late))),
+        (Overlap::Error, end, Err(Error::RepeatedTime)),
+    ] {
+        let policy = Policy {
+            overlap,
+            ..PRE_TRANSITION
+        };
+        let builder = Series::builder(plan_by(master, policy)).with_zone(berlin.clone());
+        let found = build(builder, &[&format!("{key}\n{text}")]).map(|series| {
+            let page = series.overlapping(window("1026T0000", "1028T0000"), limits(9));
+            read(&page.unwrap()).0
+        });
+        let expected = expected.map(|(start, end)| vec![(midnight, start, end)]);
+        assert_eq!(found, expected, "{overlap:?} {text}");
     }
 }
 
