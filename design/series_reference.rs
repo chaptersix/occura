@@ -128,7 +128,8 @@ impl Written {
     fn kind(&self) -> Result<(Option<String>, bool), Fault> {
         let (mut zone, mut value, mut range) = (None, None, None);
         for parameter in &self.parameters {
-            let (name, text) = parameter.split_once('=').ok_or(Fault::NotModelled)?;
+            // "One without `=` is `Invalid(Parameter)`."
+            let (name, text) = parameter.split_once('=').ok_or(Fault::Invalid)?;
             // "A parameter with an empty value, quoted or not, is
             // `Invalid(EmptyParameter)` before its name is looked at."
             if ["", "\"\""].contains(&text) {
@@ -154,7 +155,26 @@ impl Written {
             }
         }
         let date = value.is_some_and(|value| value.eq_ignore_ascii_case("DATE"));
-        Ok((zone.map(String::from), date))
+        // "The quotes are not part of the zone name."
+        let quoted = |name: &str| Some(name.strip_prefix('"')?.strip_suffix('"')?.to_string());
+        let zone = zone.map(|name| quoted(name).unwrap_or_else(|| name.to_string()));
+        if zone.as_ref().is_some_and(|name| name.contains('"')) {
+            // The profile has no rule for other quotes.
+            return Err(Fault::NotModelled);
+        }
+        Ok((zone, date))
+    }
+
+    /// Whether RECURRENCE-ID has RANGE=THISANDFUTURE, or the fault of another value.
+    fn range(&self) -> Result<bool, Fault> {
+        let mut written = self.parameters.iter().filter_map(|p| p.split_once('='));
+        let range = written.find(|(name, _)| name.eq_ignore_ascii_case("RANGE"));
+        match range.map(|(_, value)| value) {
+            None => Ok(false),
+            Some("THISANDFUTURE") => Ok(true),
+            Some("THISANDPRIOR") => Err(Fault::Parameter),
+            Some(_) => Err(Fault::Invalid),
+        }
     }
 
     /// The basis and the label of a date: its parameters, then "a value that breaks
@@ -228,11 +248,19 @@ fn single<T>(
     Ok(value)
 }
 
-fn once(written: &[Written]) -> Result<(), Fault> {
-    match written.len() {
-        0 | 1 => Ok(()),
-        _ => Err(Fault::Invalid),
+/// The parts of a head at each `;` that is not in quotes, and the text after the first `:`
+/// that is not: a quoted TZID "can contain `:`, `;` or `,`".
+fn split(line: &str) -> Option<(Vec<String>, &str)> {
+    let (mut parts, mut quoted) = (vec![String::new()], false);
+    for (at, c) in line.char_indices() {
+        quoted ^= c == '"';
+        match c {
+            ':' if !quoted => return Some((parts, &line[at + 1..])),
+            ';' if !quoted => parts.push(String::new()),
+            _ => parts.last_mut().unwrap().push(c),
+        }
     }
+    None
 }
 
 /// A component with a RECURRENCE-ID. Each property holds every occurrence of it as
@@ -241,8 +269,6 @@ fn once(written: &[Written]) -> Result<(), Fault> {
 pub struct Override {
     /// RECURRENCE-ID. Never empty.
     pub key: Vec<Written>,
-    /// The value of the first RANGE of the key.
-    pub range: Option<String>,
     pub start: Vec<Written>,
     pub end: Vec<Written>,
     pub duration: Vec<Written>,
@@ -259,29 +285,24 @@ impl Override {
     pub fn read(text: &str) -> Result<Override, Fault> {
         let mut lines: BTreeMap<String, Vec<Written>> = BTreeMap::new();
         for line in text.lines() {
-            let (head, value) = line.split_once(':').ok_or(Fault::NotModelled)?;
-            let mut head = head.split(';').map(String::from);
-            let name = head.next().unwrap();
+            let (mut head, value) = split(line).ok_or(Fault::NotModelled)?;
+            let name = head.remove(0);
             let ranged = name == "RECURRENCE-ID";
             lines.entry(name).or_default().push(Written {
-                parameters: head.collect(),
+                parameters: head,
                 value: value.into(),
                 ranged,
             });
         }
         let mut take = |name: &str| lines.remove(name).unwrap_or_default();
         let key = take("RECURRENCE-ID");
-        let first = key.first().ok_or(Fault::NotModelled)?;
-        let range = first.parameters.iter().find_map(|parameter| {
-            let (name, value) = parameter.split_once('=')?;
-            name.eq_ignore_ascii_case("RANGE")
-                .then(|| value.to_string())
-        });
+        if key.is_empty() {
+            return Err(Fault::NotModelled);
+        }
         let status = take("STATUS");
         let recurs = ["RRULE", "RDATE", "EXDATE", "EXRULE"].map(|name| !take(name).is_empty());
         Ok(Override {
             key,
-            range,
             start: take("DTSTART"),
             end: take("DTEND"),
             duration: take("DURATION"),
@@ -532,22 +553,23 @@ impl Series {
             return Err(Fault::InputLimit);
         }
         // 3. RANGE, the properties and the key of each.
-        let (mut keys, mut revisions) = (Vec::new(), Vec::new());
+        let (mut keys, mut ranges, mut revisions) = (Vec::new(), Vec::new(), Vec::new());
         for o in overrides {
-            // "A reader of text first reports a fault in the parameters of the key's
-            // line, since RANGE is one of them."
-            o.key.first().expect("an override has a key").kind()?;
-            match o.range.as_deref() {
-                None | Some("THISANDFUTURE") => {}
-                Some("THISANDPRIOR") => return Err(Fault::Parameter),
-                Some(_) => return Err(Fault::Invalid),
-            }
-            if o.recurs {
-                return Err(Fault::Property);
-            }
-            let (basis, label) = o.key[0].date()?;
-            bases.admit(&basis)?;
-            once(&o.key)?;
+            let key = single(&o.key, |line| {
+                // "A reader of text first reports a fault in the parameters of the key's
+                // line, since RANGE is one of them."
+                line.kind()?;
+                let range = line.range()?;
+                // This belongs to the first line. The second is read after it.
+                if o.recurs {
+                    return Err(Fault::Property);
+                }
+                let (basis, label) = line.date()?;
+                bases.admit(&basis)?;
+                Ok((basis, label, range))
+            })?;
+            let (basis, label, range) = key.expect("an override has a key");
+            ranges.push(range);
             keys.push((instant(label, &basis, zone, policy)?, label));
             // "A second STATUS in an override is `Invalid(Reason::Property)`."
             if o.restated {
@@ -576,7 +598,7 @@ impl Series {
                 true => None,
                 false => Some(dates(o, (key, label), &mut bases, inherited, zone, policy)?),
             };
-            read.push((key, o.range.is_some(), dates));
+            read.push((key, ranges[at], dates));
         }
         let basis = bases.known.unwrap_or(Basis::Utc);
         // Values in UTC alone make a series in UTC, whatever zone is given.
