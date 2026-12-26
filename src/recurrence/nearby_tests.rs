@@ -414,7 +414,7 @@ impl Reached for Kept {
     fn spacing(&self) -> Option<i64> {
         Some(5400)
     }
-    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, _: &Retained<S>) {
+    fn reached<S: Instants, I>(&mut self, period: i64, used: i64, start: i64, _: &Retained<S, I>) {
         if self.0.last().is_none_or(|last| last.2 + 5400 <= start) {
             self.0.push((period, used, start));
         }

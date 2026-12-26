@@ -132,14 +132,14 @@ impl Plan {
         self.0.schedule.end = Some(Box::new(End::After(span)));
     }
     /// The written or attached length.
-    fn length(&self) -> Option<Span> {
+    pub(super) fn length(&self) -> Option<Span> {
         match self.0.schedule.end.as_deref() {
             Some(&End::After(span)) => Some(span),
             // `new` has resolved a DTEND.
             Some(End::At(_)) | None => None,
         }
     }
-    fn ends(&self) -> Ends<'_> {
+    pub(super) fn ends(&self) -> Ends<'_> {
         self.0.ends()
     }
     /// The version of the zone snapshot this plan was compiled with, or

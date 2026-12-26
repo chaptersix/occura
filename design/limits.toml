@@ -23,6 +23,8 @@ types = [    "Schedule",
     "Spec",
     "SpecPlan",
     "RecurrenceSet",
+    "Series",
+    "SeriesBuilder",
     "Context",
     "Cursor",
     "RRuleBuilder",
@@ -69,6 +71,10 @@ types = [    "Schedule",
 "Preview::requested" = "accessor of a value that was already checked"
 "Preview::mapping" = "accessor of a value that was already checked"
 "Plan::snapshot" = "accessor of a value that was already checked"
+"Series::snapshot" = "accessor of a value that was already checked"
+"Series::builder" = "stores its plan. SeriesBuilder::build checks everything"
+"Series::without_master" = "stores its arguments. SeriesBuilder::build checks everything"
+"SeriesBuilder::cancelled" = "sets a flag"
 "Cron::source" = "accessor of a value that was already checked"
 "Cron::comment" = "accessor of a value that was already checked"
 "Cron::zone_name" = "accessor of a value that was already checked"
@@ -312,6 +318,16 @@ points = [
 at = "tests/limits.rs::the_last_second_is_the_last_occurrence"
 past = "tests/limits.rs::the_last_second_is_the_last_occurrence"
 
+[[limit.entry]]
+points = [
+    "Series::next",
+    "Series::next_at_or_after",
+    "Series::matches",
+    "Series::between",
+]
+at = "tests/limits.rs::the_last_second_is_a_start_of_a_series"
+past = "tests/limits.rs::the_last_second_is_a_start_of_a_series"
+
 [[limit]]
 id = "local-image-range"
 doc = "docs/engine.md"
@@ -396,6 +412,11 @@ points = ["open"]
 at = "host/tests/spans.rs::faults_of_a_length"
 past = "host/tests/spans.rs::faults_of_a_length"
 
+[[limit.entry]]
+points = ["SeriesBuilder::build"]
+at = "tests/limits.rs::longest_duration_of_an_override"
+past = "tests/limits.rs::longest_duration_of_an_override"
+
 [[limit]]
 id = "period-most"
 doc = "docs/rfc5545.md"
@@ -458,6 +479,8 @@ points = [
     "SpecPlan::resume_overlapping",
     "RecurrenceSet::overlapping",
     "RecurrenceSet::resume_overlapping",
+    "Series::overlapping",
+    "Series::resume_overlapping",
 ]
 at = "tests/limits.rs::an_item_that_ends_at_the_last_second"
 past = "tests/limits.rs::an_item_that_ends_at_the_last_second"
@@ -495,6 +518,10 @@ points = [
     "RecurrenceSet::resume",
     "RecurrenceSet::overlapping",
     "RecurrenceSet::resume_overlapping",
+    "Series::between",
+    "Series::resume",
+    "Series::overlapping",
+    "Series::resume_overlapping",
 ]
 at = "tests/limits.rs::page_size_cap"
 past = "tests/limits.rs::page_size_cap"
@@ -533,6 +560,10 @@ points = [
     "RecurrenceSet::resume",
     "RecurrenceSet::overlapping",
     "RecurrenceSet::resume_overlapping",
+    "Series::between",
+    "Series::resume",
+    "Series::overlapping",
+    "Series::resume_overlapping",
 ]
 at = "tests/limits.rs::page_size_floor"
 past = "tests/limits.rs::page_size_floor"
@@ -598,6 +629,25 @@ past = "tests/limits.rs::work_budget_rule_plans"
 points = ["Context::compare_zone"]
 at = "tests/limits.rs::work_budget_compare_zone"
 past = "tests/limits.rs::work_budget_compare_zone"
+
+[[limit]]
+id = "work-series"
+doc = "docs/engine.md"
+phrase = "one for each override examined"
+
+[[limit.entry]]
+points = [
+    "Series::next",
+    "Series::next_at_or_after",
+    "Series::matches",
+    "Series::between",
+    "Series::resume",
+    "Series::overlapping",
+    "Series::resume_overlapping",
+    "Series::unmatched",
+]
+at = "tests/limits.rs::work_budget_series"
+past = "tests/limits.rs::work_budget_series"
 
 [[limit]]
 id = "work-cron-plans"
@@ -1191,8 +1241,53 @@ points = ["Rows::next", "Rows::due", "Rows::earliest", "Rows::least"]
 at = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 past = "host/src/batch/tests.rs::chunks_end_at_their_limits"
 
-# The overrides of one series, 65,536, are counted when the series is built,
-# which the reader does not do yet.
+[[limit]]
+id = "series-overrides"
+doc = "docs/rfc5545.md"
+phrase = "More than 65,536 overrides are `InputLimit`"
+constant = [
+    "src/recurrence/series.rs::MOST: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["SeriesBuilder::with_override", "SeriesBuilder::build"]
+at = "tests/limits.rs::overrides_of_a_series_at"
+past = "tests/limits.rs::overrides_of_a_series_past"
+
+[[limit]]
+id = "series-override-bytes"
+doc = "docs/rfc5545.md"
+phrase = "An override over 65,536 bytes is `InputLimit`"
+constant = [
+    "src/recurrence/series.rs::MOST_BYTES: usize = 65_536",
+]
+
+[[limit.entry]]
+points = ["SeriesBuilder::with_override", "SeriesBuilder::build"]
+at = "tests/limits.rs::override_bytes_at"
+past = "tests/limits.rs::override_bytes_past"
+
+[[limit]]
+id = "series-sequence"
+doc = "docs/rfc5545.md"
+phrase = "A SEQUENCE above 2,147,483,647 is `Invalid`"
+
+[[limit.entry]]
+points = ["SeriesBuilder::build"]
+at = "tests/limits.rs::greatest_sequence_of_an_override"
+past = "tests/limits.rs::greatest_sequence_of_an_override"
+
+[[limit]]
+id = "series-dates"
+doc = "docs/rfc5545.md"
+phrase = "otherwise an instant outside the supported years, as `OutOfRange`"
+
+[[limit.entry]]
+points = ["SeriesBuilder::build"]
+at = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
+past = "tests/limits.rs::a_date_of_an_override_at_the_last_second"
+
+# The reader of calendar files does not build a series yet.
 
 [[limit]]
 id = "ical-text"

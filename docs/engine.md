@@ -479,16 +479,16 @@ without a query cutoff.
 ## Occurrences that overlap a window
 
 `overlapping` gives a page of the occurrences that overlap a window, and
-`resume_overlapping` the page after it. `Plan`, `CronPlan`, `SpecPlan` and
-`RecurrenceSet` have both. They return [`Spans`](../src/recurrence/spans.rs), and
+`resume_overlapping` the page after it. `Plan`, `CronPlan`, `SpecPlan`,
+`RecurrenceSet` and `Series` have both. They return [`Spans`](../src/recurrence/spans.rs), and
 `Page` below stands for it. `end_of` gives the end of one occurrence from its
 start, and all other queries are about starts. A member of a set that does not
 override `Occurrences::spans` has only occurrences of length zero.
 [The tests](../tests/spans.rs) hold every example below. Lengths and ends are
 defined in [Event ends and durations](rfc5545.md#event-ends-and-durations). This
 section was the profile for
-[issue 55](https://github.com/chaptersix/occura/issues/55). The queries on a
-series are not implemented.
+[issue 55](https://github.com/chaptersix/occura/issues/55). [The queries on a
+series](#a-series-and-its-overrides) have a section of their own.
 
 ### Meaning
 
@@ -668,11 +668,15 @@ second starts at 09:00 and has zero length.
 
 ## A series and its overrides
 
-**Specified, not implemented.** This section is the profile for the queries on a
-series, a plan with overrides. [Overrides](rfc5545.md#overrides) defines the items
-of a series: a key, a start and an end each. The names `overlapping`, `unmatched`
-and the others stand for the queries and are not decided here. Rules are marked
-with their basis as in that section.
+**Implemented for single and cancelled overrides, not for ranges.** This section is
+the profile for the queries on a series, a plan with overrides. Everything it says
+about a range is specified and not implemented: [a series with one is
+refused](rfc5545.md#overrides). [Overrides](rfc5545.md#overrides) defines the items
+of a series: a key, a start and an end each. [`Series`](../src/recurrence/series.rs)
+has `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping`,
+`resume_overlapping` and `unmatched`, and is an `Occurrences`. Rules are marked with
+their basis as in that section. [The tests](../tests/series.rs) hold the examples
+without a range.
 
 ### The three rules
 
@@ -737,7 +741,8 @@ The cursor (c, k) continues with the items whose start is after c, and those tha
 start at c with a key after k. Starts and keys are compared as instants. It need not be an item of the series, and k can be
 any supported instant, before or after c. A start c at or after b is
 `Invalid(Reason::Cursor)`. (Choice) The alternative refuses a pair that is no item,
-which would cost a search for each page.
+which would cost a search for each page. This holds for a series without overrides too,
+so there it differs from its plan, which [refuses a key other than the start](#result).
 
 ### The search before the window
 
@@ -877,9 +882,10 @@ interval fails on nothing. An interval that is cut at s is not empty, also when 
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
 at DTSTART. If more than one interval fails, the fault
-that is reported is unspecified, and a comparison accepts any of them. Whether it gets
+that is reported is unspecified, and a comparison accepts any of them. Without a range
+there is only one interval, so that cannot happen yet. Whether the fault gets
 [the order of a set](#when-a-member-of-a-set-fails) is left to
-[the package that adds the series](https://github.com/chaptersix/occura/issues/152). A
+[the package that adds ranges](../design/calendar.md). A
 DST error comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,

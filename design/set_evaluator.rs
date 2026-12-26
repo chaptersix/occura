@@ -7,26 +7,11 @@ mod set_cases;
 use super::Queries;
 use occura::recurrence::temporal::{Calendar, Field, Range as Values, Spec};
 use occura::recurrence::{
-    Error, Gap, IanaZone, Instant, Next, Occurrences, Overlap, Reason, RecurrenceSet, Schedule,
-    Transition, Zone, PRE_TRANSITION,
+    Error, Gap, IanaZone, Instant, Next, Occurrences, Overlap, Plan, Reason, RecurrenceSet,
+    Schedule, Series, SeriesBuilder, Transition, Zone, PRE_TRANSITION,
 };
 use set_cases::{Ask, Case, Daily, Expect, Fault, Input, Member, Own, Policy, ALL, MADE_UP};
 use std::ops::Range;
-
-/// The evaluator has no series before package O4 of design/calendar.md, issue 152. That
-/// package removes this list.
-const SERIES: &[&str] = &[
-    "included-series-fails",
-    "excluded-series-fails-at-its-own-override",
-    "excluded-series-fails-beside-a-start",
-    "excluded-series-has-the-start",
-    "included-series-beside-a-failure",
-    "series-and-plan-fail",
-    "next-with-a-failing-series",
-    "overlap-with-a-failing-series",
-    "last-second-with-a-series",
-    "one-second-more-with-a-series",
-];
 
 fn at(text: &str) -> Instant {
     text.parse().unwrap()
@@ -122,8 +107,16 @@ fn calendar(&(hour, minute): &Daily) -> Calendar {
     daily.with(Field::Minute, &value(minute)).unwrap()
 }
 
-/// `None` if a member is a series.
-fn set(members: &[Member]) -> Option<RecurrenceSet> {
+fn plan(text: &str, name: &str, of: Policy) -> Plan {
+    let schedule = Schedule::parse(text).unwrap();
+    let plan = match schedule.compile() {
+        Err(Error::MissingZone) => schedule.compile_in(zone(name), policy(of)),
+        utc => utc,
+    };
+    plan.unwrap()
+}
+
+fn set(members: &[Member]) -> RecurrenceSet {
     let mut out = RecurrenceSet::new();
     for member in members {
         macro_rules! add {
@@ -135,16 +128,13 @@ fn set(members: &[Member]) -> Option<RecurrenceSet> {
             };
         }
         out = match member.input {
-            Input::Text(text, name, of) => {
-                let schedule = Schedule::parse(text).unwrap();
-                let plan = match schedule.compile() {
-                    Err(Error::MissingZone) => schedule.compile_in(zone(name), policy(of)),
-                    utc => utc,
-                };
-                add!(plan.unwrap())
+            Input::Text(text, name, of) => add!(plan(text, name, of)),
+            Input::Set(members) => add!(set(members)),
+            Input::Series(master, name, of, overrides) => {
+                let builder = Series::builder(plan(master, name, of));
+                let add = |builder: SeriesBuilder, text: &&str| builder.with_override(text);
+                add!(overrides.iter().fold(builder, add).build().unwrap())
             }
-            Input::Set(members) => add!(set(members)?),
-            Input::Series(..) => return None,
             Input::Spec(name, of, calendars, excluded) => {
                 let mut spec = Spec::new();
                 for of in calendars {
@@ -158,7 +148,7 @@ fn set(members: &[Member]) -> Option<RecurrenceSet> {
             Input::Own(own) => add!(Caller(own)),
         };
     }
-    Some(out)
+    out
 }
 
 /// The answer in the form of the table.
@@ -198,19 +188,12 @@ fn wrong(case: &Case, set: &RecurrenceSet) -> Option<String> {
 
 #[test]
 fn hand_cases_in_every_order() {
-    let (mut faults, mut left) = (vec![], vec![]);
+    let mut faults = vec![];
     for case in ALL.iter().flat_map(|part| part.iter()) {
         for order in set_cases::orders(case.members) {
-            match set(&order) {
-                Some(set) => {
-                    let wrong = wrong(case, &set);
-                    faults.extend(wrong.map(|wrong| format!("{wrong}\n  {order:?}")));
-                }
-                None if left.last() == Some(&case.name) => {}
-                None => left.push(case.name),
-            }
+            let wrong = wrong(case, &set(&order));
+            faults.extend(wrong.map(|wrong| format!("{wrong}\n  {order:?}")));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
-    assert_eq!(left, SERIES, "the cases that the evaluator cannot run");
 }

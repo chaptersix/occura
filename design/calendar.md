@@ -272,7 +272,7 @@ Two properties decide where a thing goes:
 **A. One crate, the reader behind a feature.** Chosen.
 
 ```rust
-use occura::recurrence::{ical, IanaZones, Length, Limits, Schedule, Series};
+use occura::recurrence::{ical, IanaZones, Limits, Schedule, Series};
 
 // Lengths and overlap need no file. Feature `recurrence`.
 let plan = Schedule::parse(
@@ -283,10 +283,11 @@ let plan = Schedule::parse(
 .compile_in(new_york, PRE_TRANSITION)?;
 let page = plan.overlapping(a..b, Limits::default())?; // start and end of each
 
-// An override, built by hand. The key is the original start.
-let series = Series::new(plan)
-    .replace(march_9, march_9_at_23, Length::exact(36_000))?
-    .cancel(march_12)?;
+// Overrides, each as the text of its component. The key is the original start.
+let series = Series::builder(plan)
+    .with_override("RECURRENCE-ID:20240310T030000Z\nDTSTART:20240310T040000Z\nDURATION:PT10H")
+    .with_override("RECURRENCE-ID:20240313T020000Z\nSTATUS:CANCELLED")
+    .build()?;
 let page = series.overlapping(a..b, Limits::default())?; // key, start, end
 
 // A file. Feature `ical`. The octets come from the caller.
@@ -298,6 +299,10 @@ for event in stream.events() {
     }
 }
 ```
+
+A series takes its overrides as text, because the profile orders the faults of text and
+checks the overrides that it drops too. Methods with typed values can be added beside
+`with_override`.
 
 **B. A second crate, `occura-ical`, in this repository.**
 
