@@ -1608,14 +1608,15 @@ product.
 
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
-* The time that a definition takes. The limit on the days bounds the days that can be searched and
-  not the time of one. A release build on one machine took 0.03 seconds for the definition of file C,
-  whose rules run to the year 9999, and 0.7 for the slowest one found, five yearly rules with
-  `BYDAY=53SU` in 764 octets. Of a yearly rule with BYMONTH and without BYSETPOS only those months are
-  searched. 10,000 events in the zone of file C took 0.04 seconds together with one `FileZones`.
-  This is a measurement and no promise.
-* A limit on all definitions of a file. 16 MiB hold about 20,000 of the slowest ones, which would take
-  hours. The caller has to stop.
+* The time that a definition takes. The limits on the periods and their days bound the units of
+  work, one for each period and one for each day that is tested. Of a month or a year only the days
+  that lists of up to 31 values can select are tested, so a rule such as `BYMONTH=3;BYDAY=2SU` costs
+  two units a year. A release build on one machine took 0.005 seconds for the definition of file C,
+  whose rules run to the year 9999, and 0.4 for the slowest one found, five yearly rules with
+  BYWEEKNO=53 and all seven days in BYDAY, in 904 octets with the event. 10,000 events in the zone of file C took 0.02 seconds together with one
+  `FileZones`. This is a measurement and no promise.
+* A limit on all definitions of a file. 16 MiB hold about 20,000 of the slowest ones, more than
+  two hours together. The caller has to stop.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a DATE
   as UNTIL on a zoned start, or a range whose DTSTART is in another zone. The vendored files of

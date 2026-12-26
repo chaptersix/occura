@@ -373,12 +373,12 @@ checksum = "sha256:d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba349
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
-  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/batch fuzz/corpus/calendar",
+  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/spans fuzz/corpus/batch fuzz/corpus/calendar",
   "cargo fuzz build",
   "cargo fuzz build batch --features host",
   "cargo fuzz build calendar --features host",
   "cargo fuzz run parse fuzz/corpus/parse fuzz/seeds/parse -- -runs=20000 -max_len=1024 {{ vars.fuzz_limits }}",
-  "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=12 {{ vars.fuzz_limits }}",
+  "cargo fuzz run model fuzz/corpus/model fuzz/seeds/model -- -runs=10000 -max_len=16 {{ vars.fuzz_limits }}",
   "cargo fuzz run cron fuzz/corpus/cron fuzz/seeds/cron -- -runs=200000 -max_len=256 {{ vars.fuzz_limits }}",
   '''
   pids=
@@ -388,6 +388,8 @@ run = [
     cargo fuzz run cursor fuzz/corpus/cursor fuzz/seeds/cursor -- -runs=25000 -max_len=256 {{ vars.fuzz_limits }} &
     pids="$pids $!"
   done
+  cargo fuzz run spans fuzz/corpus/spans fuzz/seeds/spans -- -runs=5000 -max_len=256 {{ vars.fuzz_limits }} &
+  pids="$pids $!"
   cargo fuzz run batch fuzz/corpus/batch fuzz/seeds/batch --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }} &
   pids="$pids $!"
   cargo fuzz run calendar fuzz/corpus/calendar fuzz/seeds/calendar --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }} &
