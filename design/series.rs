@@ -1208,6 +1208,149 @@ fn faults_of_sequence_and_dtstamp_come_in_step_3() {
     assert_eq!(refused(&[&o]), None);
 }
 
+/// "A second STATUS in an override is `Invalid(Reason::Property)`, whatever the two values
+/// are", because "RFC 5545 §3.6.1 allows one".
+#[test]
+fn an_override_with_two_statuses_is_invalid() {
+    let invalid = Some(Fault::Invalid);
+    let values = ["CANCELLED", "CONFIRMED", "x"];
+    for first in values {
+        assert_eq!(refused(&[&format!("{JUNE_4} STATUS:{first}")]), None);
+        for second in values {
+            let o = format!("{JUNE_4} STATUS:{first} STATUS:{second}");
+            assert_eq!(refused(&[&o]), invalid, "{o}");
+            // Step 3 comes before one of two equal keys is dropped.
+            let kept = format!("{JUNE_4} SEQUENCE:1");
+            assert_eq!(refused(&[&o, &kept]), invalid, "{o}");
+        }
+    }
+    // After the label of the key and what comes before that, and before SEQUENCE and
+    // DTSTAMP, whose faults here are no `Invalid`.
+    let twice = "STATUS:CANCELLED STATUS:CANCELLED";
+    let ask = |o: &str| refused(&[&format!("{o} {twice}")]);
+    assert_eq!(ask(MISSING_KEY), Some(Fault::MissingTime));
+    assert_eq!(ask(RECURS), Some(Fault::Property));
+    assert_eq!(ask(BERLIN_KEY), Some(Fault::MixedTimeBases));
+    assert_eq!(ask(&format!("{JUNE_4} SEQUENCE;X-A=1:1")), invalid);
+    assert_eq!(ask(&format!("{JUNE_4} DTSTAMP:x")), invalid);
+    // It is a fault of its override, before those of the next one and after those of the
+    // one before.
+    let twice = format!("{JUNE_4} {twice}");
+    assert_eq!(refused(&[&twice, BERLIN_KEY]), invalid);
+    let mixed = Some(Fault::MixedTimeBases);
+    assert_eq!(refused(&[BERLIN_KEY, &twice]), mixed);
+}
+
+/// "A second DTSTART, DTEND, DURATION, SEQUENCE or DTSTAMP that is itself faulty has the
+/// fault of its line, because the faults of a line come before repetition".
+#[test]
+fn a_faulty_repetition_has_the_fault_of_its_line() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    let mixed = Some(Fault::MixedTimeBases);
+    for name in ["DTSTART", "DTEND"] {
+        for (second, want) in [
+            (";X-A=1:20240604T190000Z", parameter),
+            (";VALUE=TIME:150000", Some(Fault::ValueType)),
+            (":20240604T190060Z", Some(Fault::LeapSecond)),
+            // A sound form comes before the basis, which "is compared first", before the
+            // repetition.
+            (";TZID=Europe/Berlin:20240604T210000", mixed),
+            (":20240604T150000", mixed),
+            // The example of the profile, and no fault but the repetition.
+            (":2024", invalid),
+            ("@20240604T150000", invalid),
+            // A label is resolved after the repetition.
+            ("@20240310T023000", invalid),
+        ] {
+            let twice = format!("{name}@20240604T150000 {name}{second}");
+            assert_eq!(ask(&twice), want, "{twice}");
+            // "The repetition" is found on the second line. A third is not read.
+            let thrice = format!("{name}@20240604T150000 {twice}");
+            assert_eq!(ask(&thrice), invalid, "{thrice}");
+        }
+    }
+    // DTSTART is wholly before DTEND, and DTEND before DURATION.
+    let start = "DTSTART@20240604T150000 DTSTART;X-A=1:x";
+    assert_eq!(ask(&format!("DTEND:20240604T200060Z {start}")), parameter);
+    // Each DTEND has the basis of DTSTART: the second is in UTC and DTSTART in the zone.
+    let end = "DTSTART@20240604T130000 DTEND@20240604T140000 DTEND:20240604T190000Z";
+    assert_eq!(ask(end), mixed);
+    assert_eq!(ask("DURATION:PT1H DURATION;X-A=1:PT1H"), parameter);
+    for second in ["PT1H", "x", "PT0S", "-PT1H", "PT315537897600S"] {
+        assert_eq!(ask(&format!("DURATION:PT1H DURATION:{second}")), invalid);
+    }
+    // DTSTAMP in step 3, so also in a cancelled override.
+    for (second, want) in [
+        (";X-A=1:20240601T000000Z", parameter),
+        (";VALUE=TEXT:x", Some(Fault::ValueType)),
+        (":20240601T000000", Some(Fault::ExpectedUtc)),
+        (":20240601T000060Z", Some(Fault::LeapSecond)),
+        (":20240631T000000Z", invalid),
+        (":20240601T000000Z", invalid),
+    ] {
+        let twice = format!("DTSTAMP:20240601T000000Z DTSTAMP{second} STATUS:CANCELLED");
+        assert_eq!(ask(&twice), want, "{twice}");
+    }
+    // Without a master the first DTSTART gives the zone that the second is compared with.
+    let start = |second: &str| {
+        let key = "RECURRENCE-ID:20240604T160000Z DTSTART:20240604T170000Z";
+        alone(&[&format!("{key} DTSTART{second}")], "America/New_York").err()
+    };
+    let berlin = ";TZID=Europe/Berlin:20240604T210000";
+    assert_eq!(start(berlin), Some(Fault::MissingZone));
+    assert_eq!(start("@20240604T150000"), invalid);
+}
+
+/// "A RECURRENCE-ID with RANGE given twice is `Invalid(Reason::DuplicateParameter)`, also if
+/// both values are the same." The model has no reason of an `Invalid`.
+#[test]
+fn a_repeated_range_is_invalid() {
+    let ask = |head: &str| refused(&[&format!("RECURRENCE-ID;{head}:20240604T160000Z")]);
+    let invalid = Some(Fault::Invalid);
+    let values = ["THISANDFUTURE", "THISANDPRIOR", "ALL"];
+    for first in values {
+        for second in values {
+            let twice = format!("RANGE={first};RANGE={second}");
+            assert_eq!(ask(&twice), invalid, "{twice}");
+            // From left to right, and all of them before a value of RANGE counts.
+            assert_eq!(ask(&format!("{twice};X-A=1")), invalid);
+            let other = Some(Fault::Parameter);
+            assert_eq!(ask(&format!("X-A=1;{twice}")), other);
+            let between = format!("RANGE={first};X-A=1;RANGE={second}");
+            assert_eq!(ask(&between), other);
+        }
+    }
+    // Another line has no RANGE at all.
+    let start = "RECURRENCE-ID@20240604T120000 DTSTART;RANGE=ALL;RANGE=ALL:x";
+    assert_eq!(refused(&[start]), Some(Fault::Parameter));
+}
+
+/// "A parameter with an empty value, quoted or not, is `Invalid(EmptyParameter)` before its
+/// name is looked at", and the parameters come before the value and its basis.
+#[test]
+fn an_empty_tzid_is_invalid() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let invalid = Some(Fault::Invalid);
+    for empty in ["TZID=", "TZID=\"\""] {
+        let line = format!(";{empty}:20240604T150000");
+        assert_eq!(refused(&[&format!("RECURRENCE-ID{line}")]), invalid);
+        for name in ["DTSTART", "DTEND", "DTSTAMP"] {
+            assert_eq!(refused(&[&format!("{key} {name}{line}")]), invalid);
+            // From left to right.
+            let o = format!("{key} {name};{empty};X-A=1:x");
+            assert_eq!(refused(&[&o]), invalid);
+            let o = format!("{key} {name};X-A=1;{empty}:x");
+            assert_eq!(refused(&[&o]), Some(Fault::Parameter));
+        }
+        // Without a master it is no zone that is missing.
+        let o = format!("RECURRENCE-ID{line}");
+        assert_eq!(alone(&[&o], "America/New_York").err(), invalid);
+    }
+}
+
 #[test]
 fn labels_at_the_edges_of_the_years() {
     let honolulu = |end: &str| {
@@ -1954,6 +2097,51 @@ fn a_series_with_an_end_that_cannot_be_reported() {
     let page = set.overlapping(day, None, 1).unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(set.overlapping(day, None, 2).err(), beyond);
+}
+
+/// "If that end cannot be reported, the page fails" is a rule of the overlap query. A query
+/// for starts reports no end, so it answers.
+#[test]
+fn queries_for_starts_report_no_end() {
+    // 02:30 in Berlin is 01:30Z in December. The occurrence of December 30 ends two days
+    // later, in the year 10000, and that of December 29 on December 31.
+    let daily = "DTSTART;TZID=Europe/Berlin:99991226T023000 DURATION:P2D RRULE:FREQ=DAILY";
+    let long = || build(daily, &[], "Europe/Berlin", PRE_TRANSITION).unwrap();
+    let quarters = || {
+        let text = "DTSTART:99991226T000000Z RRULE:FREQ=HOURLY;INTERVAL=6";
+        utc(text, &[])
+    };
+    let set = || Set::of(vec![(Side::Include, long()), (Side::Include, quarters())]);
+    let days = window("99991228T0000", "99991231T0000");
+    let day = |day: u32| ["0000", "0130", "0600", "1200", "1800"].map(|t| (day, t));
+    let start = |(day, time)| at(&format!("999912{day}T{time}"));
+    let want: Vec<i64> = (28..=30).flat_map(day).map(start).collect();
+    let page = |items: &[i64], more| Page {
+        items: items.to_vec(),
+        more,
+    };
+    assert_eq!(set().between(days, None, 99), Ok(page(&want, None)));
+    // The start is the last of a page, the lookahead, or after a cursor.
+    assert_eq!(want[11], at("99991230T0130"));
+    let ask = |after: Option<i64>, items| set().between(days, after, items);
+    assert_eq!(ask(None, 12), Ok(page(&want[..12], Some(want[11]))));
+    assert_eq!(ask(None, 11), Ok(page(&want[..11], Some(want[10]))));
+    assert_eq!(ask(Some(want[10]), 9), Ok(page(&want[11..], None)));
+    // A set in a set, and a set of the series alone.
+    let outer = Set::of(vec![(Side::Include, set().member())]);
+    assert_eq!(outer.between(days, None, 99), Ok(page(&want, None)));
+    let alone = Set::of(vec![(Side::Include, long())]);
+    let own = [want[1], want[6], want[11]];
+    assert_eq!(alone.between(days, None, 99), Ok(page(&own, None)));
+    // The end of an override is no different: December 30 moves to 04:00Z for two days.
+    let moved = "RECURRENCE-ID:99991230T013000Z DTSTART:99991230T040000Z DURATION:P2D";
+    let series = build(daily, &[moved], "Europe/Berlin", PRE_TRANSITION).unwrap();
+    let alone = Set::of(vec![(Side::Include, series)]);
+    let own = [want[1], want[6], at("99991230T0400")];
+    assert_eq!(alone.between(days, None, 99), Ok(page(&own, None)));
+    // The overlap query does report the end.
+    let beyond = Err(vec![Fault::OutOfRange]);
+    assert_eq!(set().overlapping(days, None, 99), beyond);
 }
 
 /// "If more than one interval fails, the fault that is reported is unspecified", and in a
