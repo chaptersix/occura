@@ -1056,17 +1056,18 @@ fn fragment(properties: &[Property]) -> Result<Fragment, Fault> {
         let tzid = cut.tzid.as_deref();
         match name.as_str() {
             "DTSTART" | "DTEND" => {
-                let when = cut.when()?;
-                compare(&when, false)?;
-                let slot = match name.as_str() {
-                    "DTSTART" => &mut start,
-                    _ => &mut dtend,
+                let (slot, twice) = match name.as_str() {
+                    "DTSTART" => (&mut start, Some("DuplicateStart")),
+                    _ => (&mut dtend, None),
                 };
-                if slot.replace(when).is_some() {
-                    return Err(Invalid(match name.as_str() {
-                        "DTSTART" => Some("DuplicateStart"),
-                        _ => None,
-                    }));
+                // "Each finished before the next: its form, its basis, and then whether it is
+                // a repetition."
+                for text in cut.value.split(',') {
+                    let when = when(text, tzid, cut.date())?;
+                    compare(&when, false)?;
+                    if slot.replace(when).is_some() {
+                        return Err(Invalid(twice));
+                    }
                 }
             }
             "DURATION" => {
