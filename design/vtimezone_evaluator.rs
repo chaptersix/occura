@@ -179,37 +179,6 @@ fn check_zone(zone: &Zone, defined: &Defined) {
     }
 }
 
-/// The cases whose expected answer follows #241, while the reader still refuses an end or an
-/// override in another zone: the row and the line of `Unsupported(MixedTimeBases)`. The list
-/// is strict: a case in it that agrees fails [`every_case`], as does one that differs and is
-/// not in it. Step 2 removes it and [`waits`].
-const WAITS_FOR_STEP_2_OF_241: [(&str, usize, usize); 4] = [
-    ("end-in-a-faulty-definition", 17, 17),
-    ("end-in-the-zone-of-a-definition", 17, 17),
-    ("override-in-the-zone-of-a-definition", 17, 24),
-    ("two-definitions-of-one-zone-are-two-bases", 30, 30),
-];
-
-/// Whether a case waits and the reader still refuses it as before.
-fn waits(case: &Case) -> bool {
-    let mut list = WAITS_FOR_STEP_2_OF_241.iter();
-    let name = case.case.name;
-    let Some(&(_, line, at_line)) = list.find(|entry| entry.0 == name) else {
-        return false;
-    };
-    let octets = octets(&case.case);
-    let stream = Stream::read(&octets).unwrap();
-    let event = stream.events().find(|event| event.line() == line).unwrap();
-    let resolver = |name: &str| resolve(&case.case.setting, name);
-    let mut zones = FileZones::new(ical::Mode::Always, &resolver);
-    let old = Err(("Unsupported(MixedTimeBases)".into(), at_line));
-    let found = gives(&event, &mut zones, &case.case.setting);
-    assert_eq!(found, old, "{name} waits for step 2 of #241");
-    let agrees = std::panic::catch_unwind(|| check(case)).is_ok();
-    assert!(!agrees, "{name} no longer waits for step 2 of #241");
-    true
-}
-
 /// How many rows and zones a case has compared.
 fn check(case: &Case) -> [usize; 3] {
     let octets = octets(&case.case);
@@ -264,7 +233,7 @@ fn check(case: &Case) -> [usize; 3] {
 fn every_case() {
     let all: Vec<&Case> = ALL.iter().copied().flatten().collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let total = std::sync::Mutex::new((Vec::new(), [0; 3], 0));
+    let total = std::sync::Mutex::new((Vec::new(), [0; 3]));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -272,26 +241,21 @@ fn every_case() {
                 while let Some(case) =
                     all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
-                    let result = std::panic::catch_unwind(|| match waits(case) {
-                        true => None,
-                        false => Some(check(case)),
-                    });
+                    let result = std::panic::catch_unwind(|| check(case));
                     let mut total = total.lock().unwrap();
                     match result {
-                        Ok(None) => total.2 += 1,
-                        Ok(Some(counts)) => (0..3).for_each(|i| total.1[i] += counts[i]),
+                        Ok(counts) => (0..3).for_each(|i| total.1[i] += counts[i]),
                         Err(_) => total.0.push(case.case.name),
                     }
                 }
             });
         }
     });
-    let (mut failed, compared, waiting) = total.into_inner().unwrap();
+    let (mut failed, compared) = total.into_inner().unwrap();
     failed.sort_unstable();
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     assert_eq!(all.len(), 208);
-    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241.len());
-    // Rows with items, rows with a fault, and zones, without the cases that wait.
+    // Rows with items, rows with a fault, and zones.
     assert_eq!(compared, [141, 183, 122]);
 }
 

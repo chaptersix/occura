@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0a8340768757a9e25206bcc7e29da8e63af3d7643d4b20187ec2cfbd28f20438 # shrinks to "DTSTART;VALUE=DATE:20240309\nDTEND;VALUE=DATE:20240309"
+cc e4f0badedbcba74096b1201218a498d0cb00a10b42e438a3377024166d80c102 # shrinks to (Generated { text: "DTSTART;VALUE=DATE:20240310\nDTEND;VALUE=DATE:20240310", zone: "UTC", policy: Policy { gap: Forward, fold: Earlier }, near: 1710054000 }, None, [(0, 0), (0, 0), (0, 0), (0, 0)])
+cc 61e2ede1a02a7f99a1132f5d247b2532a9e769993b3dcf163c7f4a3c62f6fd56 # shrinks to (Generated { text: "DTSTART:20240310T070000Z\nRRULE:FREQ=DAILY", zone: "UTC", policy: Policy { gap: Forward, fold: Earlier }, near: 1710054000 }, None, Some((-900, 0)), [Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }, Shape { from: (0, 0), to: (0, 0), beside: None, until: None, items: 1, after: None }])
