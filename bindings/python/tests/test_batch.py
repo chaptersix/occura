@@ -56,7 +56,50 @@ def single(row, call):
         return error.status, error.reason, None
 
 
-class Equality(unittest.TestCase):
+def difference(got, want):
+    """The first difference of two long results, or None. `assertEqual` takes
+    minutes to describe that of 240,000 elements."""
+    if got == want:
+        return None
+    if type(got) is not type(want) or not isinstance(got, (list, tuple, dict)):
+        return f"{got!r:.200} is not {want!r:.200}"
+    if isinstance(got, dict):
+        if got.keys() != want.keys():
+            return f"has {list(got)}, not {list(want)}"
+        pairs = [(name, got[name], want[name]) for name in got]
+    else:
+        pairs = zip(range(len(got)), got, want)
+    for place, one, other in pairs:
+        if one != other:
+            return f"[{place!r}] {difference(one, other)}"
+    return f"has {len(got)} elements, not {len(want)}"
+
+
+class Long(unittest.TestCase):
+    def assertSame(self, got, want):
+        found = difference(got, want)
+        if found is not None:
+            self.fail(found)
+
+
+class Difference(Long):
+    def test_the_first_is_reported(self):
+        want = list(range(240_000))
+        self.assertSame(list(want), want)
+        got = list(want)
+        got[200_000] = got[239_999] = -1
+        for one, other, text in (
+            (got, want, r"\[200000\] -1 is not 200000"),
+            (want[:9], want, "has 9 elements, not 240000"),
+            (({"a": want, "b": got}, 1), ({"a": want, "b": want}, 1), r"\[0\] \['b'\] \[200000\]"),
+            ({"a": 1}, {"b": 1}, "has"),
+            ([0], (0,), "is not"),
+        ):
+            with self.assertRaisesRegex(AssertionError, text):
+                self.assertSame(one, other)
+
+
+class Equality(Long):
     """A batch gives what the single call gives, row by row."""
 
     @classmethod
@@ -121,11 +164,11 @@ class Equality(unittest.TestCase):
             got = rows.next(AFTER, threads=threads)
             # AFTER is a full hour.
             want = [AFTER + (i % 60 or 60) * 60 for i in range(count)]
-            self.assertEqual(got.unix.tolist(), want)
+            self.assertSame(got.unix.tolist(), want)
             got = rows.due(AFTER, AFTER + 6 * 3_600, 6, threads=threads)
             want = [AFTER + i % 60 * 60 + h * 3_600 for i in range(count) for h in range(6)]
-            self.assertEqual(got.unix.tolist(), want)
-            self.assertEqual(got.row.tolist(), [i for i in range(count) for _ in range(6)])
+            self.assertSame(got.unix.tolist(), want)
+            self.assertSame(got.row.tolist(), [i for i in range(count) for _ in range(6)])
 
 
 def with_lengths(rows, seed=9):
@@ -135,7 +178,7 @@ def with_lengths(rows, seed=9):
     return [(*row, pick.choice(lengths)) for row in rows]
 
 
-class Lengths(unittest.TestCase):
+class Lengths(Long):
     """`spans` gives what `overlapping` gives, row by row."""
 
     @classmethod
@@ -249,10 +292,10 @@ class Lengths(unittest.TestCase):
         starts = [AFTER + i % 60 * 60 + h * 3_600 for i in range(count) for h in range(6)]
         for threads in (1, 4):
             got = rows.spans(AFTER, AFTER + 6 * 3_600, 6, threads=threads)
-            self.assertEqual(got.start.tolist(), starts)
-            self.assertEqual(got.key.tolist(), starts)
-            self.assertEqual(got.end.tolist(), [t + 60 for t in starts])
-            self.assertEqual(got.row.tolist(), [i for i in range(count) for _ in range(6)])
+            self.assertSame(got.start.tolist(), starts)
+            self.assertSame(got.key.tolist(), starts)
+            self.assertSame(got.end.tolist(), [t + 60 for t in starts])
+            self.assertSame(got.row.tolist(), [i for i in range(count) for _ in range(6)])
 
     def test_the_length_column(self):
         text = ["0 9 * * *"] * 2
@@ -293,7 +336,7 @@ def lists(result):
     return {k: v if k == "best" else v.tolist() for k, v in out.items()}, resume
 
 
-class Parts(unittest.TestCase):
+class Parts(Long):
     """Calls with a limit, over parts of the rows, and the reductions."""
 
     count = 40_000
@@ -332,7 +375,7 @@ class Parts(unittest.TestCase):
             self.assertIsNone(want[1])
             for call in calls:
                 for threads in (1, 2, 4):
-                    self.assertEqual(lists(call(every, None, threads=threads)), want)
+                    self.assertSame(lists(call(every, None, threads=threads)), want)
 
     def test_the_reductions_against_sorted(self):
         """The expected results come from `next` and plain Python."""
@@ -343,7 +386,7 @@ class Parts(unittest.TestCase):
             for most in (0, 1, 300, len(found), len(found) + 9, 2**62):
                 best = source.earliest(AFTER, most, threads=3).best
                 want = sorted(found)[:most]
-                self.assertEqual(list(zip(best.unix, best.row, strict=True)), want)
+                self.assertSame(list(zip(best.unix, best.row, strict=True)), want)
                 self.assertEqual(len(best), len(want))
             least = {}
             for entry in sorted(found, reverse=True):
@@ -351,7 +394,7 @@ class Parts(unittest.TestCase):
             want = [least.get(g, (0, -1)) for g in range(self.groups)]
             self.assertEqual(want[-1], (0, -1))
             best = source.least(AFTER, self.group, self.groups, threads=3).best
-            self.assertEqual(list(zip(best.unix, best.row, strict=True)), want)
+            self.assertSame(list(zip(best.unix, best.row, strict=True)), want)
 
     def continued(self, call, first, options):
         """Call until the end and join the parts."""
@@ -363,7 +406,7 @@ class Parts(unittest.TestCase):
             for name in ("status", "reason"):
                 self.assertEqual(len(columns[name]), self.count - first)
             rest = columns["status"][done:]
-            self.assertEqual(rest, [12] * len(rest))
+            self.assertSame(rest, [12] * len(rest))
             for name in ("reason", "more", "unix"):
                 if name in columns and not (name == "unix" and "row" in columns):
                     self.assertFalse(any(columns[name][done:]), name)
@@ -385,7 +428,7 @@ class Parts(unittest.TestCase):
                         got, parts = self.continued(call, 0, {**limit, "threads": threads})
                         rows = limit["call_effort"] // 100_000
                         self.assertEqual(parts, -(-self.count // rows))
-                        self.assertEqual(got, want)
+                        self.assertSame(got, want)
 
     def test_pairs_that_do_not_fit(self):
         for source in self.sources:
@@ -403,10 +446,10 @@ class Parts(unittest.TestCase):
                     options = {"max_pairs": most, "threads": threads}
                     got, _ = self.continued(call, first, options)
                     at = [i for i, row in enumerate(rows) if row in extent]
-                    self.assertEqual(got["row"], [rows[i] for i in at])
-                    self.assertEqual(got["unix"], [want["unix"][i] for i in at])
+                    self.assertSame(got["row"], [rows[i] for i in at])
+                    self.assertSame(got["unix"], [want["unix"][i] for i in at])
                     for name in ("status", "reason", "more"):
-                        self.assertEqual(got[name], want[name][first:])
+                        self.assertSame(got[name], want[name][first:])
                     # One call stops at the first row that does not fit.
                     one = source.due(AFTER, AFTER + DAY, 3, rows=extent, **options)
                     self.assertLessEqual(len(one.row), most)
@@ -430,7 +473,7 @@ class Parts(unittest.TestCase):
                     got = source.due(0, DAY, most, max_pairs=limit, threads=threads)
                     self.assertEqual(got.resume, done if done < len(rows) else None)
                     for name in ("row", "unix"):
-                        self.assertEqual(getattr(got, name).tolist(), want[name][: ends[done - 1]])
+                        self.assertSame(getattr(got, name).tolist(), want[name][: ends[done - 1]])
                     rest = [12] * (len(rows) - done)
                     self.assertEqual(got.status.tolist(), want["status"][:done] + rest)
 
@@ -677,7 +720,15 @@ class Lock(unittest.TestCase):
         rows = occura.Rows("rrule-fragment", slow(1_000), zone="America/New_York")
         many = occura.Rows("rrule-fragment", slow(86_400) * 3, zone="America/New_York")
         kept = rows.open()
-        calls = [lambda: rows.next(AFTER), lambda: kept.next(AFTER), many.open]
+        event = "BEGIN:VEVENT\nUID:{}\nDTSTART:20240101T000000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n"
+        events = "".join(map(event.format, range(60_000)))
+        file = f"BEGIN:VCALENDAR\n{events}END:VCALENDAR\n".encode()
+        calls = [
+            lambda: rows.next(AFTER),
+            lambda: kept.next(AFTER),
+            many.open,
+            lambda: occura.open_calendar(file),
+        ]
         for work in calls:
             times = []
 
@@ -724,11 +775,11 @@ class Lock(unittest.TestCase):
             # One block of rows that all use up their effort, which takes more
             # than a minute. The host gets 4 of them at a time.
             batch = occura.Rows("cron-vixie", ["* * * * *", "*/1 * * * *"] * 8_000).open()
-            for threads in (1, 2):
+            for call, threads in itertools.product((batch.due, batch.spans), (1, 2)):
                 begin = time.perf_counter()
                 signal.setitimer(signal.ITIMER_REAL, 0.05)
                 with self.assertRaises(Stop):
-                    batch.due(0, 40 * DAY, 60_000, threads=threads)
+                    call(0, 40 * DAY, 60_000, threads=threads)
                 self.assertLess(time.perf_counter() - begin, 5)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)

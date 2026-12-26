@@ -59,7 +59,8 @@ impl From<Stop> for CalendarStop {
 /// Read a calendar file, a stream of one or more iCalendar objects.
 ///
 /// * `text` is the octets of the file, as they are. A line that is not UTF-8 is a
-///   fault of that line, mostly of one row, and not of the whole text.
+///   fault of its row inside an event, a to-do or a journal entry. Anywhere else,
+///   such as directly in the calendar object, it fails the call.
 /// * `zone` is an exact IANA name: the zone of times without a TZID and of
 ///   dates. A row that has them is [`MissingZone`](crate::Status::MissingZone)
 ///   without it. Unlike in [`open`](crate::open), it can be given for any text.
@@ -176,6 +177,11 @@ impl Calendar {
     /// The rows, for the calls that a [`Batch`] has.
     pub fn batch(&self) -> &Batch {
         &self.batch
+    }
+
+    /// The rows, without a copy. What the other calls say about them is gone.
+    pub fn into_batch(self) -> Batch {
+        self.batch
     }
 
     /// The name of the component: `VEVENT`, `VTODO` or `VJOURNAL`. `None` past

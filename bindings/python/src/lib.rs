@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod batch;
+mod calendar;
 mod columns;
 mod error;
 mod instant;
@@ -61,12 +62,14 @@ fn versions(py: Python<'_>) -> PyResult<Versions> {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(versions, module)?)?;
     module.add_function(wrap_pyfunction!(schedule::open, module)?)?;
+    module.add_function(wrap_pyfunction!(calendar::open_calendar, module)?)?;
     module.add_class::<Versions>()?;
     module.add_class::<schedule::Schedule>()?;
     module.add_class::<schedule::Page>()?;
     module.add_class::<schedule::Spans>()?;
     module.add_class::<batch::Rows>()?;
     module.add_class::<batch::Batch>()?;
+    module.add_class::<calendar::Calendar>()?;
     module.add_class::<batch::Answers>()?;
     module.add_class::<batch::Reduced>()?;
     module.add_class::<batch::Best>()?;

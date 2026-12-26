@@ -59,7 +59,16 @@ def batch(source, query, best):
         "call_effort": query.pop("call_effort"),
         "rows": range(first, end),
     }
-    if kind == "due":
+    if kind == "spans":
+        got = source.spans(max_entries=query.pop("room"), **query, **options)
+        items = [[] for _ in range(end - first)]
+        for row, *item in zip(got.row, got.key, got.start, got.end, strict=True):
+            items[row - first].append(item)
+        values = [
+            {"items": page, "more": [page[-1][1], page[-1][0]] if more else None}
+            for page, more in zip(items, got.more, strict=True)
+        ]
+    elif kind == "due":
         got = source.due(max_pairs=query.pop("room"), **query, **options)
         items = [[] for _ in range(end - first)]
         for row, unix in zip(got.row, got.unix, strict=True):
@@ -87,6 +96,58 @@ def batch(source, query, best):
     return rows, got.resume, found, best
 
 
+def files(given):
+    """Every form of a calendar file that `open_calendar` takes."""
+    given = dict(given)
+    zone, policy = given.pop("zone"), given.pop("policy")
+    ((member, value),) = given.items()
+    if member == "text":
+        texts = [value, value.encode()]
+    elif member == "octets":
+        texts = [bytes.fromhex(value)]
+    else:
+        raise AssertionError(f"unknown member {member}")
+    return texts, zone, policy
+
+
+def opened(text, zone, policy):
+    """The calendar and what the file says of it, but each reason."""
+    try:
+        calendar = occura.open_calendar(text, zone=zone, policy=policy)
+    except occura.OccuraError as error:
+        return None, {"status": error.status, "reason": error.reason, "line": error.line}
+    # Without effort a call says nothing but the fault of a row.
+    states = calendar.next(0, effort=0)
+    columns = zip(
+        states.status,
+        states.reason,
+        calendar.kind,
+        calendar.uid,
+        calendar.method,
+        calendar.line,
+        calendar.fault_line,
+        strict=True,
+    )
+    rows = [
+        {
+            "status": status if fault_line else 0,
+            "reason": reason if fault_line else 0,
+            "type": kind,
+            "uid": uid,
+            "method": method,
+            "line": line,
+            "fault_line": fault_line or None,
+        }
+        for status, reason, kind, uid, method, line, fault_line in columns
+    ]
+    return calendar, {"status": 0, "reason": 0, "rows": rows}
+
+
+def without_reason(got, want):
+    """`got`, with a reason only if the file states one."""
+    return {k: v for k, v in got.items() if k != "reason" or k in want}
+
+
 class Conformance(unittest.TestCase):
     def check(self, file, cases):
         """Run single calls and compare every member of each expectation."""
@@ -110,7 +171,7 @@ class Conformance(unittest.TestCase):
                 self.assertIs(type(value), type(expect.get("value")), message)
 
     def test_every_list_is_known(self):
-        """A new list needs a runner here. `calendars` has none yet."""
+        """A new list needs a runner here."""
         file = json.loads(FILE.read_text(encoding="utf-8"))
         known = {"version", "tzdb", "cases", "batches", "spans", "calendars"}
         self.assertEqual(file.keys(), known)
@@ -123,21 +184,53 @@ class Conformance(unittest.TestCase):
             names = ("format", "text", "start", "zone", "policy", "length")
             columns = occura.Rows(*(column(case["rows"], name) for name in names))
             for source in (columns, columns.open()):
-                best = None
-                for i, call in enumerate(case["calls"]):
-                    expect = call["expect"]
-                    self.assertLessEqual(expect.keys(), {"rows", "resume", "best"})
-                    rows, resume, found, best = batch(source, call["query"], best)
-                    with self.subTest(case["name"], call=i):
-                        self.assertEqual(resume, expect["resume"])
-                        self.assertEqual(found, expect.get("best"))
-                        self.assertEqual(len(rows), len(expect["rows"]))
-                    for row, (one, want) in enumerate(zip(rows, expect["rows"])):
-                        status, reason, value = one
-                        with self.subTest(case["name"], call=i, row=row):
-                            self.assertEqual(status, want["status"])
-                            self.assertEqual(value, want.get("value"))
-                            self.assertEqual(reason, want.get("reason", reason))
+                self.check_calls(case, source)
+
+    def check_calls(self, case, source):
+        """Make the calls of a case in order."""
+        best = None
+        for i, call in enumerate(case["calls"]):
+            expect = call["expect"]
+            self.assertLessEqual(expect.keys(), {"rows", "resume", "best"})
+            rows, resume, found, best = batch(source, call["query"], best)
+            with self.subTest(case["name"], call=i):
+                self.assertEqual(resume, expect["resume"])
+                self.assertEqual(found, expect.get("best"))
+                self.assertEqual(len(rows), len(expect["rows"]))
+            for row, (one, want) in enumerate(zip(rows, expect["rows"])):
+                status, reason, value = one
+                with self.subTest(case["name"], call=i, row=row):
+                    self.assertEqual(status, want["status"])
+                    self.assertEqual(value, want.get("value"))
+                    self.assertEqual(reason, want.get("reason", reason))
+
+    def test_every_calendar(self):
+        """The `calendars` list: `open_calendar` and calls over its rows."""
+        file = json.loads(FILE.read_text(encoding="utf-8"))
+        running = occura.versions().tzdb
+        self.assertGreater(len(file["calendars"]), 0)
+        for case in file["calendars"]:
+            self.assertEqual(
+                case.keys(), {"name", "source", "why", "open", "expect", "calls"}
+            )
+            texts, zone, policy = files(case["open"])
+            for text in texts:
+                with self.subTest(case["name"], form=type(text)):
+                    message = f"file tzdb {file['tzdb']}, running {running}"
+                    calendar, got = opened(text, zone, policy)
+                    want = case["expect"]
+                    got = without_reason(got, want)
+                    if "rows" in got and "rows" in want:
+                        pairs = zip(got["rows"], want["rows"])
+                        # A row too many stays in `got`, and so is reported.
+                        got["rows"][: len(want["rows"])] = [
+                            without_reason(*pair) for pair in pairs
+                        ]
+                    self.assertEqual(got, want, message)
+                    if calendar is not None:
+                        self.check_calls(case, calendar)
+                    else:
+                        self.assertEqual(case["calls"], [])
 
     def test_spans(self):
         """The `spans` list: lengths, `overlapping`, `resume_overlapping` and
