@@ -411,6 +411,37 @@ struct Parameters {
     period: bool,
 }
 
+/// A TZID without the two quotes around it, which "are not part of the zone name".
+pub fn unquoted(text: &str) -> &str {
+    let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+    inside.unwrap_or(text)
+}
+
+/// The parts of a head at each `;`, and the text after the first `:`. "A `:` or `;` between
+/// quotes separates nothing. A line is malformed, Invalid(Reason::ContentLine), if it has no
+/// `:` outside quotes or nothing before the first `:` or `;`". An empty line or a folded one
+/// is not modelled.
+pub fn split(line: &str) -> Result<(Vec<&str>, &str), Fault> {
+    let (mut parts, mut from, mut quoted) = (Vec::new(), 0, false);
+    for (at, c) in line.char_indices() {
+        quoted ^= c == '"';
+        if !quoted && matches!(c, ';' | ':') {
+            parts.push(&line[from..at]);
+            from = at + 1;
+        }
+        if !quoted && c == ':' {
+            return match parts[0] {
+                "" => Err(Fault::Invalid),
+                _ => Ok((parts, &line[from..])),
+            };
+        }
+    }
+    match line.is_empty() || line.starts_with([' ', '\t']) {
+        true => Err(Fault::NotModelled),
+        false => Err(Fault::Invalid),
+    }
+}
+
 /// "The parameters of these four lines are read from left to right, and all of them
 /// before the value. Each has its own fault where it is read".
 fn parameters(property: &str, list: &[&str]) -> Result<Parameters, Fault> {
@@ -432,13 +463,17 @@ fn parameters(property: &str, list: &[&str]) -> Result<Parameters, Fault> {
             return Err(Fault::Invalid);
         }
         if !name.eq_ignore_ascii_case("VALUE") {
+            // "A TZID with a quote other than the two around it is
+            // Invalid(ParameterQuotes)."
+            if unquoted(text).contains('"') {
+                return Err(Fault::Invalid);
+            }
             continue;
         }
         match &*text.to_ascii_uppercase() {
             "DATE" | "DATE-TIME" => {}
             "PERIOD" if property == "RDATE" => {}
-            // This model does not take the quotes off a value.
-            quoted if quoted.contains('"') => return Err(Fault::NotModelled),
+            // "A quoted value of VALUE names no value type".
             _ => return Err(Fault::ValueType),
         }
     }
@@ -450,7 +485,7 @@ fn parameters(property: &str, list: &[&str]) -> Result<Parameters, Fault> {
         return Err(Fault::Invalid);
     }
     Ok(Parameters {
-        zone: zone.map(String::from),
+        zone: zone.map(|text| unquoted(text).to_string()),
         date,
         period,
     })
@@ -496,19 +531,13 @@ impl Seen {
     }
 }
 
-/// The values of a line without periods, "read from left to right, each with its form
-/// first and then its basis". That holds for a list in DTSTART or DTEND too, "before it
-/// is refused as a list".
-fn dates(
-    line: &Parameters,
-    value: &str,
-    listed: bool,
-    seen: &mut Seen,
-) -> Result<Vec<Dated>, Fault> {
+/// The values of an RDATE or EXDATE without periods, "read from left to right, each with its
+/// form first and then its basis".
+fn dates(line: &Parameters, value: &str, seen: &mut Seen) -> Result<Vec<Dated>, Fault> {
     let one = |item: &str| {
         let (label, basis) = line.when(item)?;
         let utc = basis == Basis::Utc;
-        seen.add(basis, listed)?;
+        seen.add(basis, true)?;
         Ok(Dated {
             label,
             utc,
@@ -664,10 +693,8 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
     // Faults of one line, a repeated property and a different basis come first,
     // in line order.
     for line in text.lines() {
-        let (head, value) = line.split_once(':').ok_or(Fault::NotModelled)?;
-        let mut head = head.split(';');
-        let name = head.next().unwrap();
-        let list: Vec<&str> = head.collect();
+        let (mut list, value) = split(line)?;
+        let name = list.remove(0);
         match name {
             "DURATION" => {
                 if !list.is_empty() {
@@ -685,30 +712,34 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
                     return Err(Fault::NotModelled);
                 }
             }
-            "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => {
+            "RDATE" | "EXDATE" => {
                 let line = parameters(name, &list)?;
-                let listed = matches!(name, "RDATE" | "EXDATE");
                 let values = match line.period {
                     true => periods(&line, value, &mut seen)?,
-                    false => dates(&line, value, listed, &mut seen)?,
+                    false => dates(&line, value, &mut seen)?,
                 };
+                match name {
+                    "RDATE" => additions.extend(values),
+                    _ => exclusions.extend(values),
+                }
+            }
+            "DTSTART" | "DTEND" => {
+                let line = parameters(name, &list)?;
                 let slot = match name {
-                    "RDATE" => {
-                        additions.extend(values);
-                        continue;
-                    }
-                    "EXDATE" => {
-                        exclusions.extend(values);
-                        continue;
-                    }
                     "DTSTART" => &mut start,
                     _ => &mut dtend,
                 };
-                if values.len() != 1 || slot.replace(values[0].label).is_some() {
-                    return Err(Fault::Invalid);
+                // "Each finished before the next: its form, its basis, and then whether it is
+                // a repetition."
+                for item in value.split(',') {
+                    let (label, own) = line.when(item)?;
+                    seen.add(own.clone(), false)?;
+                    if slot.replace(label).is_some() {
+                        return Err(Fault::Invalid);
+                    }
+                    // An RDATE in UTC says nothing about the basis of the start.
+                    basis = Some(own);
                 }
-                // An RDATE in UTC says nothing about the basis of the start.
-                basis = seen.0.last().map(|date| date.0.clone());
             }
             _ => return Err(Fault::NotModelled),
         }
