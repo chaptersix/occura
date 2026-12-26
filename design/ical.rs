@@ -5857,6 +5857,40 @@ mod compared {
         }
     }
 
+    /// Found by the seeds 44444 and 99999. 02:00 is missing in New York on March 9, 2025, and
+    /// the policy for a gap is Error. The only instance before the cancelled range is that of
+    /// March 9, 2024 at 07:00Z. No interval reaches the missing label, since "the interval
+    /// before the first range ends before the key of that range". With the key a day after the
+    /// label the interval holds it.
+    #[test]
+    fn a_missing_label_after_a_cancelled_range() {
+        let start = instant("20240309T070000Z");
+        let one = Ok(vec![(start, start, start)]);
+        let missing = Err(("MissingTime".to_string(), 0));
+        for (key, expected) in [("20240311T160000Z", one), ("20250310T160000Z", missing)] {
+            let text = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                 DTSTART;TZID=America/New_York:20240309T020000\r\nRRULE:FREQ=MONTHLY\r\n\
+                 END:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                 RECURRENCE-ID;RANGE=THISANDFUTURE:{key}\r\nSTATUS:CANCELLED\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            let given = Given {
+                setting: cases::Setting {
+                    gap: cases::Gap::Error,
+                    ..cases::IANA
+                },
+                other: None,
+                defined: false,
+                window: (instant("20240301T000000Z"), instant("20250601T000000Z")),
+            };
+            for side in [model, reader] {
+                let rows = side(text.as_bytes(), &given).unwrap();
+                assert_eq!(rows[0].gives, expected, "{key}");
+            }
+        }
+    }
+
     /// The nearest files on which both sides give what the profile says.
     #[test]
     fn beside_the_known_differences() {

@@ -1526,7 +1526,8 @@ impl Series {
     /// `docs/engine.md` end before a cutoff, so without ranges a cutoff c is
     /// `through` = c - 1: c is b for a window that ends at b, and t for `matches` at a
     /// start t. A label that a policy rejects fails the call if its first projection is
-    /// at `through` or before. A query has a lower bound too, and an uncounted rule does
+    /// at `through` or before, and before the key of a cancelled range that is the last one.
+    /// A query has a lower bound too, and an uncounted rule does
     /// not fail it for a label whose last projection is before that bound. This call has
     /// none. The cutoffs of the single sources of a series, or of the members of a set,
     /// are not modelled.
@@ -1555,6 +1556,12 @@ impl Series {
                 },
             });
         }
+        // "The interval before the first range ends before the key of that range", and that of
+        // a range before the key of the next one. No instance under a cancelled range is an
+        // item, so none is searched from the key of the last range on if it is cancelled.
+        let last = self.overrides.iter().filter(|o| o.range);
+        let last = last.max_by_key(|o| o.key).filter(|o| o.cancelled);
+        let through = last.map_or(through, |o| through.min(o.key - 1));
         let instances = match &self.master {
             Some(master) => master.instances(clock, through)?,
             None => BTreeSet::new(),
