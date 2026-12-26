@@ -108,7 +108,7 @@ fn utc() -> Zone {
 /// implements. `MissingZone` of `icalendar/calendars-america_new_york` and of
 /// `icalendar/calendars-issue_722_timezone_transition_ambiguity` is a TZID that
 /// only the file's own VTIMEZONE defines. It moves only if issue 208 changes
-/// the reading that this test asks for. Of the fetched files, one row has the
+/// the reading that this test asks for. Of the fetched files, ten rows have the
 /// first reason and two have the second.
 #[rustfmt::skip]
 const VENDORED: &[(&str, &str)] = &[
@@ -283,6 +283,12 @@ const FETCHED: &[(&str, usize, &str)] = &[
         Unsupported(Parameter) 1, Unsupported(Property) 1, Unsynchronized 2, no rows 1793, \
         series 67, stream Invalid(ContentLine) 4, stream Invalid(IcalStructure) 12, \
         stream Unsupported(IcalVersion) 2"),
+    ("recurring", 106, "Invalid(ContentLine) 1, Invalid(DateTimeSyntax) 36, \
+        Invalid(EndNotLater) 4, Invalid(IcalMaster) 6, Invalid(IcalUid) 19, \
+        Invalid(MissingStart) 1, Invalid(UntilType) 5, Invalid(ZeroLength) 1, \
+        Unsupported(MixedTimeBases) 2, Unsupported(MultipleRules) 2, Unsupported(Parameter) 9, \
+        Unsupported(Property) 4, Unsupported(RulePart) 1, no rows 1, series 888, \
+        stream Invalid(IcalStructure) 1"),
 ];
 
 /// Reads the corpora that `mise run corpora` puts in `OCCURA_CORPORA`. Without

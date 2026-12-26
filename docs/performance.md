@@ -785,8 +785,9 @@ committed**, and the test prints and pins counts and classes only.
 |---|---|---|---:|
 | `icaljs` | `samples` and `test/parser` of kewisch/ical.js | MPL-2.0 | 49 |
 | `libical` | `test-data` and `zoneinfo` of libical/libical | LGPL-2.1 or MPL-2.0; `zoneinfo` CC0-1.0 | 1,825 |
+| `recurring` | `recurring_ical_events/test/calendars` of niccokunzmann/python-recurring-ical-events | LGPL-3.0 | 106 |
 
 Not fetched, of the sources that [the plan](../design/calendar.md#public-corpora)
-names: the calendars of recurring-ical-events (LGPL-3.0), the `test_recur.js`
-of Thunderbird, whose calendars are strings in a script, and the rule and
-RSCALE vectors of libical, which are not calendar files.
+names: the `test_recur.js` of Thunderbird, whose calendars are strings in a
+script, and the rule and RSCALE vectors of libical, which are not calendar
+files.
