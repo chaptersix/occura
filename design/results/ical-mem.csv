@@ -1,0 +1,6 @@
+case,allocations,allocated_bytes,retained_heap_bytes,inline_bytes
+ical_read,26,1696,760,72
+ical_compile,34,1272,290,560
+ical_next,0,0,0,16
+ical_compile_override,111,7421,289,560
+ical_next_override,2,200,0,16

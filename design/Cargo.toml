@@ -200,3 +200,7 @@ debug-assertions = true
 [[test]]
 name = "vendor"
 path = "vendor.rs"
+
+[[test]]
+name = "ical_sweep"
+path = "ical_sweep.rs"
