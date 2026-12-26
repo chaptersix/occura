@@ -97,6 +97,11 @@ which a query returns `BudgetExceeded`.
   A step of a set charges a unit for each member it asks before it asks the first, and
   each member then has the same budget. If several members fail in one step, the
   fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.
+- With `Gap::Error` or `Overlap::Error`, `next` on a Temporal spec fails with `MissingTime`
+  or `RepeatedTime` for a label that the policy rejects and that projects first to an
+  excluded start in the last second of the bounds. It gave `Exhausted`. A `RecurrenceSet` with such a spec fails too, also where that second is the
+  last of the window. After an excluded start there, a spec with an error policy asks each
+  calendar and cron string once more, so such a query can need more work (#215).
 - Cron and Temporal queries in a zone can need less work. A search no longer
   goes through every label between the offsets on the two sides of a change, or
   through a day of labels after an answer that is days away. No answer or error
@@ -189,13 +194,13 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
-- Optional feature `ical`, the first part of a reader of calendar files.
+- Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
-  first fault that shows in those lines. It does not evaluate their dates and
-  rules yet. `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
-  file defines for a name, and refuses a definition whose periods have more than
-  16,000,000 days. `Zones` resolves a TZID to a zone, with an
+  first fault that shows in those lines. `ical::Event::compile` gives the
+  `Series` of an event, or its first fault with the line.
+  `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the file defines for
+  a name, and refuses a definition whose periods have more than 16,000,000 days. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. An object
   without a VERSION line is read as version 2.0 (#220). See
   [the profile](docs/icalendar.md).

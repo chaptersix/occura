@@ -153,9 +153,6 @@ fn in_the_last_second() -> impl Strategy<Value = Faulty> {
 
 type Tally = Mutex<BTreeMap<String, usize>>;
 
-/// The questions on which the evaluator differs until #215 changes it.
-const WAITS: &str = "next, after an excluded start in the last second,";
-
 fn check(c: &Faulty, tally: &Tally) {
     let count = |what: &str, failed: bool| {
         let outcome = if failed { "fails" } else { "answers" };
@@ -175,17 +172,6 @@ fn check(c: &Faulty, tally: &Tally) {
     };
     let range = c.near - 3 * DAY..c.near + 3 * DAY;
     let model = r::Queries::new(&c.spec, Some(c.zone), Some(c.policy), range);
-    let last = c.spec.end.unwrap();
-    // The last second of the bounds has a start, which every calendar with a rejected label
-    // there has too, and it is excluded.
-    let excluded_last = || {
-        let candidates = RefSpec {
-            excludes: vec![],
-            ..c.spec.clone()
-        };
-        let found = || r::next(&candidates, Some(c.zone), Some(c.policy), last - 1);
-        model.matches(last) == Ok(false) && found() == Ok(Some(last))
-    };
     for t in c.instants.iter().map(|t| c.near + t) {
         let got = plan.matches(inst(t), WORK).map_err(fault);
         assert_eq!(
@@ -202,19 +188,8 @@ fn check(c: &Faulty, tally: &Tally) {
                 _ => None,
             });
         let want = r::next(&c.spec, Some(c.zone), Some(c.policy), t);
-        // "If `next` returns no start, its cutoff is the end of the bounds, also after an
-        // excluded start in their last second." The evaluator searches nothing after that
-        // start until #215 changes it. Nothing else may decide the fault: the bounds
-        // without their last second have no start and no fault after `t`.
-        let nothing_before = || model.between(t + 1..last, None, 1) == Ok((vec![], None));
-        let missing = want == Err(RefFault::MissingTime);
-        if t < last && missing && nothing_before() && excluded_last() {
-            assert_eq!(got, Ok(None), "next after {t} waits for #215 no longer");
-            count(WAITS, false);
-        } else {
-            assert_eq!(got, want, "next after {t}: occura, then the model");
-            count("next", got.is_err());
-        }
+        assert_eq!(got, want, "next after {t}: occura, then the model");
+        count("next", got.is_err());
     }
     for &(a, b, after, items) in &c.windows {
         let w = c.near + a.min(b)..c.near + a.max(b) + 1;
@@ -287,7 +262,8 @@ fn rejected_labels_agree() {
     assert_eq!(tally, BTreeMap::from(pinned));
 }
 
-/// The questions that wait for #215 are counted here. `rejected_labels_agree` has none.
+/// Bounds and windows that end at an excluded start to which a rejected label projects first,
+/// or a second beside it. `rejected_labels_agree` meets none.
 #[test]
 fn exclusions_in_the_last_second_agree() {
     let tally = Tally::default();
@@ -305,11 +281,7 @@ fn exclusions_in_the_last_second_agree() {
         ("matches answers", 11_367),
         ("matches fails", 633),
         ("next answers", 6_590),
-        ("next fails", 3_958),
-        (
-            "next, after an excluded start in the last second, answers",
-            1_452,
-        ),
+        ("next fails", 5_410),
         ("overlapping answers", 4_385),
         ("overlapping fails", 4_615),
     ];
@@ -389,16 +361,16 @@ fn a_label_at_a_start_in_the_last_second() {
     });
 }
 
-/// The smallest question that waits for #215, the example of docs/temporal.md. With bounds
-/// that end one second later the evaluator fails as the model does.
+/// "If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+/// start in their last second." The example of docs/temporal.md, and bounds that end one
+/// second later.
 #[test]
 fn next_after_an_excluded_start_in_the_last_second() {
     let errors = Some((RefGap::Error, RefOverlap::Error));
     let start = at("2011-12-30T09:00:00Z");
     let mut excluded = daily_at(23, 0);
     (excluded.month, excluded.day_of_month) = (one(12), one(29));
-    let missing = Err(RefFault::MissingTime);
-    for (end, evaluator) in [(start, Ok(Next::Exhausted)), (start + 1, missing)] {
+    for end in [start, start + 1] {
         let spec = RefSpec {
             excludes: vec![excluded.clone()],
             end: Some(end),
@@ -411,7 +383,7 @@ fn next_after_an_excluded_start_in_the_last_second() {
         if !model_only() {
             with_plan(&spec, APIA, errors, |plan| {
                 let got = plan.next(inst(start - 1), WORK).map_err(fault);
-                assert_eq!(got, evaluator, "bounds to {end}");
+                assert_eq!(got, Err(RefFault::MissingTime), "bounds to {end}");
             });
         }
     }

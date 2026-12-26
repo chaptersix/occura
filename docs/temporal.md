@@ -370,7 +370,10 @@ an included calendar fails only for a label that counts by the starts of the who
 as [the rule for a plan](engine.md#when-a-dst-error-affects-a-query) says:
 
 * `matches` at a start of one calendar does not fail for a rejected label of another
-  included calendar whose first projection is that start. In a set of two plans it does.
+  included calendar whose first projection is that start.
+  The same holds if an exclusion calendar removes that start: `matches` is then false, as in
+  a set of this plan and its exclusions. A plan of an RRULE with an EXDATE there fails.
+  A set of two plans fails there, unless the plan of that label has the start too.
 * A page of the overlap query does not fail for a label after its lookahead, although the
   calendar of that label has no earlier start. If the page meets several rejected labels,
   the one with the earliest first projection gives the fault, [as for every
@@ -400,6 +403,10 @@ without December 29 at 23:00, and `end_time` 2011-12-30T09:00:00Z. `next` after
 2011-12-30T08:59:59Z finds the start 09:00:00Z, which is excluded and is the last second of
 the bounds. The missing 23:00 of December 30 projects first to 09:00:00Z, before the end of
 that second, and last to 09:00:00Z on December 31. So `next` fails with `MissingTime`.
+
+To find such a label, `next` asks each calendar and cron string once more after an excluded
+start in that second, if the policy has an `Error`. So does the search that a set makes of
+a spec, for the last second of its window too. Each of these queries costs work as any other.
 
 The heap that a page query uses is proportional to the page size, plus a
 few words for each interval. It does not grow with the page size times the

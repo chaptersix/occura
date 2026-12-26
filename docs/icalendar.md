@@ -1,12 +1,10 @@
 # Reading calendar files
 
 **Specified, implemented in part.** The feature `ical` of the development version
-reads content lines, parameters and components, groups the components of a series
-and reports the faults that show in them. It does not build a series yet: steps 3
-and 4 of [the faults of a row](#faults-of-a-row) are missing, except for the size
-of the fragment. `Event::defined_zone` gives [the zone of a definition](#zones-from-a-vtimezone), but
-the modes that choose between a definition and a resolver are missing. No
-released version reads a calendar file.
+reads the octets of a file with `Stream::read` and builds the series of a row with
+`Event::compile`. `Event::defined_zone` gives
+[the zone of a definition](#zones-from-a-vtimezone), but the modes that choose between
+a definition and a resolver are missing. No released version reads a calendar file.
 
 This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
@@ -1491,7 +1489,9 @@ four octets for each octet of the input, also for one line of 16 MiB, for 100,00
 lines and for a stream one over a limit. It keeps its own stack and does not recurse.
 
 Compiling a row does what [building a series](rfc5545.md#building-a-series) does. It does not
-enumerate the master. With a definition it also expands the rules of the observances, which the
+enumerate the master. It is linear too: it examines, or hands to the constructors of a plan and of
+a series, at most twelve octets for each octet of the components, as long as the zone has a name of
+usual length. The resolver is asked at most once for a row. With a definition it also expands the rules of the observances, which the
 limits on [weighted periods, their days and onsets](#limits-of-a-definition) bound. Whether rows share that
 work is not specified, and no answer depends on it. The queries, their budget and their errors are
 those of [a series](engine.md#a-series-and-its-overrides).

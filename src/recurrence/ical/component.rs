@@ -13,7 +13,7 @@ const TEXT: usize = 16_777_216;
 const NESTING: usize = 8;
 const ROWS: usize = 65_536;
 pub(super) const PROPERTIES: usize = 4_096;
-const FRAGMENT: usize = 65_536;
+pub(super) const FRAGMENT: usize = 65_536;
 
 pub(super) const CONTENT: Error = Error::Invalid(Reason::ContentLine);
 const STRUCTURE: Error = Error::Invalid(Reason::IcalStructure);
@@ -30,21 +30,29 @@ const VERSION: u128 = key("VERSION");
 const CALSCALE: u128 = key("CALSCALE");
 const METHOD: u128 = key("METHOD");
 const UID: u128 = key("UID");
-const STATUS: u128 = key("STATUS");
-const RECURRENCE_ID: u128 = key("RECURRENCE-ID");
-const DTSTART: u128 = key("DTSTART");
-const DTEND: u128 = key("DTEND");
-const DUE: u128 = key("DUE");
-const DURATION: u128 = key("DURATION");
-const RRULE: u128 = key("RRULE");
-const RDATE: u128 = key("RDATE");
-const EXDATE: u128 = key("EXDATE");
-const EXRULE: u128 = key("EXRULE");
+pub(super) const STATUS: u128 = key("STATUS");
+pub(super) const SEQUENCE: u128 = key("SEQUENCE");
+pub(super) const DTSTAMP: u128 = key("DTSTAMP");
+pub(super) const RECURRENCE_ID: u128 = key("RECURRENCE-ID");
+pub(super) const DTSTART: u128 = key("DTSTART");
+pub(super) const DTEND: u128 = key("DTEND");
+pub(super) const DUE: u128 = key("DUE");
+pub(super) const DURATION: u128 = key("DURATION");
+pub(super) const RRULE: u128 = key("RRULE");
+pub(super) const RDATE: u128 = key("RDATE");
+pub(super) const EXDATE: u128 = key("EXDATE");
+pub(super) const EXRULE: u128 = key("EXRULE");
 
 /// What a property of TEXT reads.
 pub(super) const WORDS: Reads = Reads {
-    tzid: false,
     types: &["TEXT"],
+    ..Reads::NONE
+};
+/// What a property with one date reads.
+pub(super) const DATES: Reads = Reads {
+    tzid: true,
+    types: &["DATE-TIME", "DATE"],
+    ..Reads::NONE
 };
 
 /// The stream, or its fault, and the number of octets examined.
@@ -430,32 +438,50 @@ impl Object {
 }
 
 /// A property that is part of the fragment of a master.
-struct Timed {
-    /// The length of its name there.
-    name: usize,
-    reads: Reads,
+pub(super) struct Timed {
+    /// Its name there.
+    pub name: &'static str,
+    pub reads: Reads,
 }
 
 /// `None` for any other property.
-fn timed(key: u128) -> Option<Timed> {
+pub(super) fn timed(key: u128) -> Option<Timed> {
     let dates = |name, types| {
-        let reads = Reads { tzid: true, types };
+        let reads = Reads { types, ..DATES };
         Some(Timed { name, reads })
     };
     let other = |name, types| {
-        let reads = Reads { tzid: false, types };
+        let reads = Reads {
+            types,
+            ..Reads::NONE
+        };
         Some(Timed { name, reads })
     };
     match key {
-        DTSTART => dates(7, &["DATE-TIME", "DATE"]),
-        // DUE is written as DTEND.
-        DTEND | DUE => dates(5, &["DATE-TIME", "DATE"]),
-        RDATE => dates(5, &["DATE-TIME", "DATE", "PERIOD"]),
-        EXDATE => dates(6, &["DATE-TIME", "DATE"]),
-        DURATION => other(8, &["DURATION"]),
-        RRULE => other(5, &["RECUR"]),
+        DTSTART => dates("DTSTART", DATES.types),
+        DTEND | DUE => dates("DTEND", DATES.types),
+        RDATE => dates("RDATE", &["DATE-TIME", "DATE", "PERIOD"]),
+        EXDATE => dates("EXDATE", DATES.types),
+        DURATION => other("DURATION", &["DURATION"]),
+        RRULE => other("RRULE", &["RECUR"]),
         _ => None,
     }
+}
+
+/// Whether a component can have a property that is read.
+pub(super) fn allowed(kind: Kind, key: u128) -> bool {
+    match key {
+        DTEND => kind == Kind::Event,
+        DUE => kind == Kind::Todo,
+        DURATION => kind != Kind::Journal,
+        _ => true,
+    }
+}
+
+/// Whether a STATUS line says so.
+pub(super) fn cancelled(cut: &mut Cut<'_, '_>) -> Result<bool, Error> {
+    let value = cut.value(&WORDS)?;
+    Ok(value.eq_ignore_ascii_case("CANCELLED"))
 }
 
 impl Draft<'_> {
@@ -539,17 +565,11 @@ impl Draft<'_> {
         if cut.head.control {
             return Err(CONTENT);
         }
-        let allowed = match cut.name.key {
-            DTEND => self.kind == Kind::Event,
-            DUE => self.kind == Kind::Todo,
-            DURATION => self.kind != Kind::Journal,
-            _ => true,
-        };
-        if !allowed {
+        if !allowed(self.kind, cut.name.key) {
             return Err(Error::Invalid(Reason::Property));
         }
         let (found, value) = cut.parameters(&timed.reads)?;
-        self.add(timed.name);
+        self.add(timed.name.len());
         // The parameters of a DURATION or an RRULE are left out.
         if timed.reads.tzid {
             if let Some(kind) = &found.value {
@@ -572,6 +592,14 @@ impl Draft<'_> {
 }
 
 impl Row<'_> {
+    /// Whether it has a master, and that one is undated. `method`: its object
+    /// has one.
+    pub(super) fn undated(&self, method: bool) -> bool {
+        let mut components = self.components.iter();
+        let master = components.find(|component| !component.overriding);
+        let other = method || self.kind != Kind::Event;
+        other && master.is_some_and(|master| !master.dated)
+    }
     /// The first fault of steps 1 and 2 of the profile, and of step 3 the size
     /// of the fragment, which is the first there. `method`: its object has one.
     fn first_fault(&self, method: bool) -> Option<Fault> {
@@ -585,8 +613,7 @@ impl Row<'_> {
             let error = Error::Invalid(Reason::IcalMaster);
             return Some(Fault::new(error, second.line));
         }
-        let undated = !master.dated && (method || self.kind != Kind::Event);
-        let over = !undated && master.fragment > FRAGMENT;
+        let over = !self.undated(method) && master.fragment > FRAGMENT;
         over.then(|| Fault::new(Error::InputLimit, master.line))
     }
 }

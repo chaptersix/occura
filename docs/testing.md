@@ -1036,16 +1036,21 @@ Each such page has to fail in the model too when it is longer:
 None of those questions meets an excluded start in the last second of the bounds with a
 rejected label that projects first to it. 3,000 more specs aim at that: their bounds and
 windows end at that start or a second beside it. There
-[`next` has to fail](temporal.md#queries-and-work), and the evaluator finds nothing until
-[issue 215](https://github.com/chaptersix/occura/issues/215) changes it. That is 1,452 of
-12,000 questions to `next`, each with `MissingTime` in the model. They are a counted class:
-such a question fails the test if the evaluator agrees, and any other one if it differs.
-`next_after_an_excluded_start_in_the_last_second` is the smallest. The pages of these specs
-differ only by a label after the lookahead, in 258 of 9,000.
+[`next` has to fail](temporal.md#queries-and-work), and the evaluator and the model agree in
+all 12,000 questions to `next`. Until
+[issue 215](https://github.com/chaptersix/occura/issues/215) the evaluator found nothing in
+1,452 of them. `next_after_an_excluded_start_in_the_last_second` is the smallest. The pages of
+these specs differ only by a label after the lookahead, in 258 of 9,000.
+[Hand-derived cases](../tests/day_changes.rs) ask the same of a set with such a spec, in every
+order of its members, and have a label that projects first to the second after the bounds,
+which fails nothing.
 
-A repeated label cannot meet an excluded start in this way. The clock shows that label at its
-first projection, so only an exclusion calendar with the same label could have the start, and
-such a calendar fails there itself.
+Under the policies of this comparison only a missing label meets an excluded start in this
+way. The clock shows a repeated label at its first projection, so an exclusion calendar has
+that start by the same label, and fails there itself. A policy that shifts missing labels
+gives another way: the exclusion can have the start by a label that it moves there.
+`next_fails_for_a_repeated_label_at_an_excluded_start` in
+[day_changes.rs](../tests/day_changes.rs) is such a case, in a zone of the caller.
 
 A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
 projects first to a start in the last second of the window, or of the bounds of the spec,
@@ -1157,7 +1162,7 @@ from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
 `enumeration.rs`.
 
 [ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
-exists yet. The tests are of these kinds:
+exists yet. [The hand-derived files](#the-hand-derived-files-and-the-reader) test the reader. The tests are of these kinds:
 
 * Every example of the document but those of file C, one test for each. Another test
   compares the inputs and the outcomes with the tables of the document, so a changed
@@ -1230,7 +1235,7 @@ comparison fails if one is added.
 
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
 `Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
-the 325 rows. The evaluator does not build a series from a row yet, so the test chooses the zone by
+the 325 rows. The evaluator does not have the modes yet, so the test chooses the zone by
 the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
 or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
 case differs, report it as above. Two properties are over generated definitions:
@@ -1250,6 +1255,27 @@ schedules in UTC. They come from `RRule::readings`, which is no documented API, 
 [ical_outside.rs](../design/ical_outside.rs).
 The cases and the properties of the evaluator take about 11 seconds of the design tests on four
 cores.
+
+### The hand-derived files and the reader
+
+[ical_evaluator.rs](../design/ical_evaluator.rs) runs the reader without the model. It has two
+sources of answers:
+
+* The 412 cases of `design/corpus/written/cases.rs`, derived by hand by an author who did not
+  see the reader, from the octets to the answers of the queries. It compares the fault of a stream, and for
+  each row its kind, UID, METHOD and line with its items, or its fault with class, reason and line. A row without
+  occurrences has to be `KnownEmpty`, and a query for starts has to give each start once. The number of rows of
+  each kind is pinned. The object of a row is not compared, since the reader does not give it.
+* The 189 examples of files A and B in docs/icalendar.md, read from its tables. Words of an outcome that
+  the test does not know fail it. The examples of file C need the modes for zones, and those
+  of the table of limits are in `tests/ical_lines.rs` and `tests/ical.rs`.
+
+If a case differs, the profile decides which side is
+wrong. Report it, and do not change a case or a count.
+
+`tests/ical.rs` has the choices of a caller, the order of the faults of an override and the limits, derived by
+hand. The unit tests of `src/recurrence/ical` count the octets that reading and compiling
+examine, for files that are built to cost much.
 
 ### The zones of the model and the evaluator
 

@@ -1475,3 +1475,35 @@ fn excluding_every_second_near_a_change_is_cheap() {
         }
     }
 }
+
+/// After an excluded start in the last second, `next` asks each calendar once more under an
+/// error policy, for one unit and what the calendar spends. Under another policy it asks nothing.
+#[test]
+fn work_after_an_excluded_start_in_the_last_second() {
+    let zone = fixed(0);
+    let strict = Policy {
+        gap: Gap::Error,
+        ..LITERAL_CLOCK
+    };
+    let least = |calendars: usize, end: i64, policy| {
+        let mut spec = Spec::new().ending(unix(end));
+        for _ in 0..calendars {
+            spec = spec.calendar(clock(1, 0)).unwrap();
+        }
+        let spec = spec.exclude(clock(1, 0)).unwrap();
+        let plan = spec.compile_in(zone.clone(), Some(policy)).unwrap();
+        let answers = |&work: &usize| plan.next(unix(3_599), work) == Ok(Next::Exhausted);
+        let least = (0..1_000).find(answers).unwrap();
+        assert!((least..1_000).all(|work| answers(&work)));
+        least
+    };
+    // One unit for each calendar and one for the exclusion. Each of them then needs two, for
+    // the day and its clock.
+    for calendars in 1..=3 {
+        assert_eq!(least(calendars, 3_600, LITERAL_CLOCK), calendars + 3);
+        assert_eq!(least(calendars, 3_600, strict), 2 * calendars + 3);
+        // As much as the search that bounds of one second more need.
+        assert_eq!(least(calendars, 3_601, LITERAL_CLOCK), 2 * calendars + 3);
+        assert_eq!(least(calendars, 3_601, strict), 2 * calendars + 3);
+    }
+}
