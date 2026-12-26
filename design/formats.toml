@@ -50,7 +50,7 @@ source = [
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
 model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs", "design/series_reference.rs"]
-tests = ["reference", "properties", "cursor", "durations", "series", "series_compared", "series_evaluator"]
+tests = ["reference", "properties", "cursor", "durations", "series", "series_compared", "series_evaluator", "series_recorded"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
 fuzz = ["parse", "model", "cursor", "spans"]
