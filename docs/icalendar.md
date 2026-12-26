@@ -1659,5 +1659,5 @@ product.
 * Text that is not UTF-8. The caller converts it.
 * A caller that holds text and not octets. A file with a fold inside a UTF-8 sequence cannot be
   given to it as text, and its document has to say so.
-* No fuzz target or proof exists for this page yet. `design/formats.toml` names the package that
-  brings each.
+* No proof exists for this page yet. `design/formats.toml` names the package that
+  brings it. Its [fuzz targets](testing.md#fuzzing) sample inputs.

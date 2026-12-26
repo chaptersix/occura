@@ -28,6 +28,12 @@ jobs:
             options: -len_control=0
           - target: spans
             max_len: 256
+          - target: ical
+            max_len: 4096
+          # A short input chooses a file without much in it.
+          - target: ical_events
+            max_len: 384
+            options: -len_control=0
           # Slow inputs, so do not begin with short ones.
           - target: batch
             max_len: 512

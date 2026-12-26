@@ -769,8 +769,8 @@ choice of `zones` has a file that opens.
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
 installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, series,
-spans, batch and calendar targets run side by side, the first two in two
-halves, so their output is mixed. For each target,
+spans, batch, calendar, `ical` and `ical_events` targets run side by side, the first
+two in two halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
@@ -819,7 +819,32 @@ the queries of each series. Its code is in [fuzz/calendar.rs](../fuzz/calendar.r
 with a test of its seeds too. These two targets need `--features host`, after
 their paths and before `--`, because the host crate turns on the `iana` feature
 that the others run without. The scheduled run of `batch` starts with long inputs:
-short ones reach little. Every run limits memory to 1,024 MiB in all and 256
+short ones reach little.
+
+Two targets fuzz [the reader of calendar files](icalendar.md). `ical` gives it
+any octets. It checks that nothing panics, that it examines
+[at most four octets for each](icalendar.md#queries-and-work), that no component
+is nested deeper than the limit, that compiling asks the resolver once at most for each TZID,
+and that queries of a series give bounded pages. It asks each event for the zone
+of a TZID of the file. Its seeds are calendar files written by hand, among them
+the inputs on which [other libraries failed](icalendar.md#observed-product-behaviour),
+and `tests/limits.rs` bounds the octets examined for each. Only the reader's
+parent module sees that count, so the target compiles the reader from its
+sources. The bound on [compiling](icalendar.md#queries-and-work) is not checked
+here.
+
+`ical_events` chooses a tree of components with its input, writes it as a file
+and compares the reader with [its models](#calendar-files): the fault of the
+stream, the rows, their lines, the items of each series or its fault, and the
+zone of each definition. The tree has no rule in seconds or minutes, and one in
+hours has a COUNT, since the model needs much time and memory for them.
+Each file is compiled in one of the three
+[modes for its zones](icalendar.md#zones-from-a-vtimezone), as `ical` does too.
+It starts with long inputs too. `OCCURA_PRINT=1` with a saved input prints its file.
+
+The slowest inputs found for both are definitions with rules without an end,
+which [the limits of a definition](icalendar.md#limits-of-a-definition) bound.
+Every run limits memory to 1,024 MiB in all and 256
 MiB in one allocation. The workflow uses AddressSanitizer and bounded smoke
 runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
 TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
