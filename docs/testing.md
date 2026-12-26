@@ -30,7 +30,7 @@ included.
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
-| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` against stand-in types, in seconds. It proves nothing |
+| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` and `design/collector.rs` against stand-in types, in seconds. It proves nothing |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |

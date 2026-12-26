@@ -3237,8 +3237,10 @@ and does not follow later changes: the list above says what is not proved now.
 A pull request runs no harness. `mise run kani-types`, a part of `verify`, only
 compiles the harnesses in `src/`, without a flag and with each of the four
 flags. It uses [stand-in types](../design/kani_types/kani.rs) for Kani and
-proves nothing: no assertion, bound, stub or witness is checked. It does not
-compile the standalone harnesses in `design/`, such as `collector.rs`.
+proves nothing: no assertion, bound, stub or witness is checked. It also
+compiles `design/collector.rs` with the current `query.rs`, except for its ranked
+model, which takes a part of `period.rs`. It does not compile the other standalone
+harnesses in `design/`.
 
 ### What a verification build changes
 

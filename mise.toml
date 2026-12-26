@@ -354,7 +354,7 @@ checksum = "sha256:a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7
 # proves nothing and needs no Kani, only the nightly of its bundle, on which
 # the harnesses use library features.
 [tasks.kani-types]
-description = "Type-check the Kani harnesses in src/, which proves nothing"
+description = "Type-check the Kani harnesses in src/ and collector.rs, which proves nothing"
 shell = "bash -euc"
 run = """
 types=$PWD/design/target/kani-types
@@ -364,6 +364,15 @@ rustc --edition 2021 --crate-type rlib --extern kani_macros="$(ls "$types"/libka
 for flag in '' occura_loop occura_partition occura_small_set occura_rank; do
   echo "cfg(kani) $flag"
   RUSTFLAGS="-A warnings --cfg kani ${flag:+--cfg $flag} -L $types --extern kani=$types/libkani.rlib" cargo check --quiet --locked --lib --target-dir "$types/crate"
+done
+# design/kani.rs compiles these with a part of period.rs too, for its ranked model.
+collector="$types/collector"
+mkdir -p "$collector"
+cp design/collector.rs src/recurrence/{zone,resolution,reason}.rs "$collector"
+cp src/recurrence/query_set.rs "$collector/collections.rs"
+for model in '' '--cfg collector_page_model' '--cfg collector_explicit_model' '--cfg collector_explicit_model --cfg collector_page_model'; do
+  echo "collector.rs $model"
+  OCCURA_QUERY=$PWD/src/recurrence/query.rs rustc --edition 2021 --crate-type lib --emit metadata -A warnings --cfg kani $model -L "$types" --extern kani="$types/libkani.rlib" --out-dir "$collector" "$collector/collector.rs"
 done
 """
 

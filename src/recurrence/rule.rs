@@ -937,6 +937,8 @@ fn rule_bind() {
         _ => Basis::Date,
     };
     let stop: i64 = kani::any();
+    // The parser and the builder give an UNTIL within the years 1 to 9999.
+    kani::assume((0..super::calendar::END).contains(&stop));
     let mut r = RRule::plain_grid(
         [Secondly, Minutely, Hourly, Daily, Weekly, Monthly, Yearly][usize::from(frequency)],
         1,
