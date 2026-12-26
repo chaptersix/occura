@@ -282,16 +282,18 @@ instances. A component without a UID has a row of its own.
 | `uid(row)` | The decoded UID, or nothing for a row without one that can be read |
 | `method(row)` | The METHOD of the row's calendar object as written, or nothing |
 | `line(row)` | The line where the first component of the row begins, from 1 |
+| `fault_line(row)` | The line that [the fault](icalendar.md#faults-of-a-row) of the row names, or nothing for a row that opened |
 
-The last four have no value past the last row. A row with a METHOD is
+The last five have no value past the last row. A row with a METHOD is
 [a message](icalendar.md#method) about an event and not a stored event. It is
 opened as any other.
 
 The arguments differ from those of [`open`](#opening-a-schedule):
 
-* **Text.** A stream of one or more calendar objects. It is text and not octets, so
-  a file with [a fold inside a character](icalendar.md#content-lines) has to be
-  unfolded before.
+* **Text.** The octets of a stream of one or more calendar objects. Pass a file as it
+  is, without decoding it: a [fold can lie inside a
+  character](icalendar.md#content-lines), and a line that is not UTF-8 is mostly a
+  fault of one row. A binding that has a string passes its UTF-8.
 * **Zone.** The zone of times without a TZID and of dates, or none. It has no part
   in any other event, so it can be given for every file. A TZID is resolved by its
   exact name in the bundled data, which `open` never does by itself. A VTIMEZONE of
@@ -307,6 +309,10 @@ The arguments differ from those of [`open`](#opening-a-schedule):
    event needs a zone.
 3. Each event is opened. [A fault of a row](icalendar.md#faults-of-a-row) is the
    status of that row and never fails the call or another row.
+
+If the call fails, it gives the line of the fault beside the status and the reason.
+There is none if the fault is not in the file: an unknown zone, or a name of a policy
+that does not exist. In Rust that is `CalendarStop`.
 
 A file without events has no rows, which is not a fault. Each zone is loaded once.
 
@@ -328,8 +334,7 @@ schedule in these points:
 
 For both, an instant out of range comes first.
 
-There is no call yet for the changed instances that no rule contains, and none
-for the line of a fault.
+There is no call yet for the changed instances that no rule contains.
 
 ## Versions
 

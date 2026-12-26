@@ -590,7 +590,7 @@ next free number, wherever it stands in the engine's enum.
 
 [The calendar tests](../host/tests/calendar.rs) hold each limit that a file can
 reach through `open_calendar`, the calls of a row, the order of the faults and every
-reason that a file can give. Unit tests in
+reason that a file can give, files that are not UTF-8 and the lines of faults. Unit tests in
 [calendar.rs](../host/src/calendar.rs) count the zones that are loaded and the copies
 of a METHOD. The crate is also linted and its unit tests run without its feature
 `ical`, as the WebAssembly module takes it.
@@ -720,9 +720,9 @@ yet, and their tests name it as known.
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, `zone` and `policy`. `null` is an absent argument |
-| `expect` | The `status` of the call, the `reason` if the documents fix it, and for status 0 the `rows` |
-| `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method` and `line`. `null` is an absent value |
+| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument |
+| `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
+| `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |
 
 A call can also be `spans`, with the members of `due`. The `value` of a row is a page

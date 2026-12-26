@@ -184,8 +184,8 @@ fn order_of_the_faults() {
 #[test]
 fn octets_that_are_no_text() {
     let latin = b().after(5, [b"SUMMARY:Caf\xe9"]);
-    let latin = latin.after(16, ["BEGIN:VEVENT", "UID:b", "DTSTART:20240603T160000Z"]);
-    let calendar = read(&latin.after(16, ["END:VEVENT"])).unwrap();
+    let latin = latin.after(10, ["BEGIN:VEVENT", "UID:b", "DTSTART:20240603T160000Z"]);
+    let calendar = read(&latin.after(10, ["END:VEVENT"])).unwrap();
     let first = codes(calendar.batch().get(0).unwrap());
     assert_eq!(first, invalid(Reason::ContentLine));
     assert_eq!(calendar.fault_line(0), Some(6));
@@ -218,9 +218,13 @@ fn where_a_fault_is() {
         row(a().set(9, "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5")),
         Some(4)
     );
-    assert_eq!(row(b().after(15, ["RRULE:FREQ=DAILY"])), Some(11));
-    let start = "DTSTART;TZID=America/New_York:2024";
-    assert_eq!(row(b().set(14, start)), Some(14));
+    // The override has lines 11 to 16.
+    let mut ruled = OVERRIDE.to_vec();
+    ruled.insert(5, "RRULE:FREQ=DAILY");
+    assert_eq!(row(a().after(10, ruled)), Some(11));
+    let mut short = OVERRIDE;
+    short[3] = "DTSTART;TZID=America/New_York:2024";
+    assert_eq!(row(a().after(10, short)), Some(14));
     assert_eq!(read(&a()).unwrap().fault_line(1), None);
 }
 

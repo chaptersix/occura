@@ -199,7 +199,7 @@ which a query returns `BudgetExceeded`.
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
 - `open_calendar` in the host API opens a calendar file as a batch with one row for
-  each event, with its type, UID, METHOD and line. Rows can be moved instances, so
+  each event, with its type, UID, METHOD, line and the line of its fault. Rows can be moved instances, so
   the key of an item can differ from its start. It is behind the default feature
   `ical` of the host crate. New reason codes are 7 and 249 to 259
   ([the contract](docs/host.md#calendars), #204).

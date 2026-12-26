@@ -55,6 +55,7 @@ types = [    "Schedule",
 "Calendar::uid" = "gives none past the last row"
 "Calendar::method" = "gives none past the last row"
 "Calendar::line" = "gives none past the last row"
+"Calendar::fault_line" = "gives none past the last row"
 "Handle::matches" = "passes its arguments to the engine, whose limits it has"
 "Handle::previous" = "passes its arguments to the engine, whose limits it has"
 "Handle::next" = "passes its arguments to the engine, whose limits it has"

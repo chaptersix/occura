@@ -1,6 +1,6 @@
 use crate::{Batch, Handle, NamedPolicy, Stop};
 use alloc::{borrow::ToOwned, collections::BTreeMap, string::String, vec::Vec};
-use core::cell::RefCell;
+use core::{cell::RefCell, fmt};
 use occura::recurrence::ical::{Fault, Kind, Stream};
 use occura::recurrence::{Error, IanaZone, Zone, PRE_TRANSITION};
 
@@ -24,10 +24,41 @@ struct Row {
     /// be long.
     method: Option<usize>,
     line: usize,
+    /// The line of its fault.
+    fault: Option<usize>,
+}
+
+/// Why a calendar file could not be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct CalendarStop {
+    /// The status and its reason.
+    pub stop: Stop,
+    /// The number of the line that has the fault, from 1. `None` if the fault is
+    /// not in the file, as for an unknown zone.
+    pub line: Option<usize>,
+}
+
+impl fmt::Display for CalendarStop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(line) = self.line {
+            write!(f, "line {line}: ")?;
+        }
+        self.stop.fmt(f)
+    }
+}
+impl core::error::Error for CalendarStop {}
+
+/// For a policy that is given by its name.
+impl From<Stop> for CalendarStop {
+    fn from(stop: Stop) -> Self {
+        Self { stop, line: None }
+    }
 }
 
 /// Read a calendar file, a stream of one or more iCalendar objects.
 ///
+/// * `text` is the octets of the file. Only a line that is not UTF-8 is a fault.
 /// * `zone` is an exact IANA name: the zone of times without a TZID and of
 ///   dates. A row that has them is [`MissingZone`](crate::Status::MissingZone)
 ///   without it. Unlike in [`open`](crate::open), it can be given for any text.
@@ -39,7 +70,7 @@ struct Row {
 /// ```
 /// use occura_host::{open_calendar, Status};
 ///
-/// let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+/// let text = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
 ///     BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTART:20240603T160000Z\r\n\
 ///     RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
 ///     BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTART:20240631\r\nEND:VEVENT\r\n\
@@ -52,7 +83,8 @@ struct Row {
 /// assert_eq!(stop.status, Status::Invalid);
 /// assert_eq!(calendar.uid(1), Some("b@example.com"));
 /// assert_eq!(calendar.line(1), Some(8));
-/// # Ok::<(), occura_host::Stop>(())
+/// assert_eq!(calendar.fault_line(1), Some(8));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Errors
@@ -61,22 +93,25 @@ struct Row {
 /// bundled data does not have. A fault inside an event is the status of its row
 /// and never an error here.
 pub fn open_calendar(
-    text: &str,
+    text: &[u8],
     zone: Option<&str>,
     policy: Option<NamedPolicy>,
-) -> Result<Calendar, Stop> {
+) -> Result<Calendar, CalendarStop> {
     read(text, zone, policy, &IanaZone::load)
 }
 
 /// [`open_calendar`], with the zones from `load`, which is asked once for each
 /// name that it knows.
 fn read(
-    text: &str,
+    text: &[u8],
     zone: Option<&str>,
     policy: Option<NamedPolicy>,
     load: &dyn Fn(&str) -> Result<IanaZone, Error>,
-) -> Result<Calendar, Stop> {
-    let stream = Stream::read(text.as_bytes()).map_err(stop)?;
+) -> Result<Calendar, CalendarStop> {
+    let stream = Stream::read(text).map_err(|fault| CalendarStop {
+        stop: stop(&fault),
+        line: Some(fault.line()),
+    })?;
     let policy = policy.map_or(PRE_TRANSITION, NamedPolicy::policy);
     // Only bundled names enter, so the size is bounded.
     let loaded = RefCell::new(BTreeMap::<String, Zone>::new());
@@ -89,7 +124,7 @@ fn read(
         loaded.borrow_mut().insert(name.to_owned(), zone.clone());
         Ok(zone)
     };
-    let projection = zone.map(zones).transpose()?;
+    let projection = zone.map(zones).transpose().map_err(Stop::from)?;
 
     let events = stream.events();
     let mut handles = Vec::with_capacity(events.len());
@@ -105,14 +140,15 @@ fn read(
             }
             methods.len() - 1
         });
+        let series = event.compile(&zones, projection.as_ref(), policy);
         rows.push(Row {
             kind: name(event.kind()),
             uid: event.uid().map(ToOwned::to_owned),
             method,
             line: event.line(),
+            fault: series.as_ref().err().map(Fault::line),
         });
-        let series = event.compile(&zones, projection.as_ref(), policy);
-        handles.push(series.map(Handle::series).map_err(stop));
+        handles.push(series.map(Handle::series).map_err(|fault| stop(&fault)));
     }
     Ok(Calendar {
         batch: Batch::of(handles),
@@ -121,7 +157,7 @@ fn read(
     })
 }
 
-fn stop(fault: Fault) -> Stop {
+fn stop(fault: &Fault) -> Stop {
     fault.error().clone().into()
 }
 
@@ -166,6 +202,12 @@ impl Calendar {
     pub fn line(&self, row: usize) -> Option<usize> {
         Some(self.rows.get(row)?.line)
     }
+
+    /// The number of the line that the fault of a row names, from 1. `None` for a
+    /// row that opened and past the last row.
+    pub fn fault_line(&self, row: usize) -> Option<usize> {
+        self.rows.get(row)?.fault
+    }
 }
 
 #[cfg(test)]
@@ -197,7 +239,7 @@ mod tests {
         };
         let names = ["America/New_York", "Asia/Tokyo", "Mars/Olympus"].repeat(50);
         let text = file(&[("PUBLISH", &names), ("PUBLISH", &names)]);
-        let calendar = read(&text, Some("Asia/Tokyo"), None, &load).unwrap();
+        let calendar = read(text.as_bytes(), Some("Asia/Tokyo"), None, &load).unwrap();
         let opened = (0..300).filter(|&i| calendar.batch().get(i).unwrap().is_ok());
         assert_eq!((calendar.batch().len(), opened.count()), (300, 200));
         // An unknown name is asked for again. Refusing it reads no zone.
@@ -211,7 +253,7 @@ mod tests {
     fn rows_of_an_object_share_its_method() {
         let zones = ["Asia/Tokyo"; 100];
         let text = file(&[("REQUEST", &zones), ("REPLY", &zones), ("REPLY", &zones)]);
-        let calendar = open_calendar(&text, None, None).unwrap();
+        let calendar = open_calendar(text.as_bytes(), None, None).unwrap();
         assert_eq!(calendar.methods, ["REQUEST", "REPLY", "REPLY"]);
         let of = |row| calendar.method(row);
         assert_eq!((of(0), of(99)), (Some("REQUEST"), Some("REQUEST")));
