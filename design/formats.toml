@@ -124,7 +124,7 @@ model = ["design/ical_reference.rs", "design/vtimezone_reference.rs"]
 tests = ["ical", "ical_evaluator", "vtimezone", "vtimezone_compared", "vtimezone_evaluator", "vtimezone_recorded"]
 sweep = ["ical_sweep"]
 upstream = { missing = "package R8 compares the files that package R7 records" }
-fuzz = { missing = "package R9 adds the two fuzz targets and their seeds" }
+fuzz = ["ical", "ical_events"]
 bench = ["ical_"]
 proofs = { missing = "package R12 proves that content lines are read in one way" }
 testing = "Calendar files"

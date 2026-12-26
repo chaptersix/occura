@@ -370,7 +370,7 @@ checksum = "sha256:d0422caade520530e76c1c558da47daebaa8e1203d6b7ff10ad7d6faba349
 [tasks.fuzz]
 description = "Bounded fuzz runs from the reviewed seeds"
 run = [
-  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/batch fuzz/corpus/calendar",
+  "mkdir -p fuzz/corpus/parse fuzz/corpus/model fuzz/corpus/cron fuzz/corpus/temporal fuzz/corpus/cursor fuzz/corpus/batch fuzz/corpus/calendar fuzz/corpus/ical fuzz/corpus/ical_events",
   "cargo fuzz build",
   "cargo fuzz build batch --features host",
   "cargo fuzz build calendar --features host",
@@ -388,6 +388,11 @@ run = [
   cargo fuzz run batch fuzz/corpus/batch fuzz/seeds/batch --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }} &
   pids="$pids $!"
   cargo fuzz run calendar fuzz/corpus/calendar fuzz/seeds/calendar --features host -- -runs=10000 -max_len=512 {{ vars.fuzz_limits }} &
+  pids="$pids $!"
+  cargo fuzz run ical fuzz/corpus/ical fuzz/seeds/ical -- -runs=10000 -max_len=1024 {{ vars.fuzz_limits }} &
+  pids="$pids $!"
+  # Long inputs from the start: a short one chooses a file without much in it.
+  cargo fuzz run ical_events fuzz/corpus/ical_events fuzz/seeds/ical_events -- -runs=5000 -max_len=256 -len_control=0 {{ vars.fuzz_limits }} &
   pids="$pids $!"
   failed=0
   for pid in $pids; do wait "$pid" || failed=1; done
