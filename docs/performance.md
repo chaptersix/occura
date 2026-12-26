@@ -742,3 +742,55 @@ The times are of a build before the last changes to the binding. The kept batch
 The module has 606,938 bytes, or 212,139 after Node's `gzipSync` at level 9.
 In an earlier build, an `opt-level` of `s` saved 5% of the latter and made
 these calls 1.2 to 2.3 times as slow.
+
+## Calendar files
+
+The `ical_` rows of [the workloads](../design/performance.rs) read one file of
+29 lines that was written for them: a weekly meeting with an excluded date and
+a daily one with a moved instance. The zone is loaded before the rows.
+[Timings](../design/results/ical-time.csv) and
+[allocations](../design/results/ical-mem.csv) on Linux x86-64, Intel Xeon at
+2.10 GHz, a shared VM with four CPUs, rustc 1.101.0, optimized bench profile.
+The timings are of the reader before RANGE=THISANDFUTURE was added
+([#198](https://github.com/chaptersix/occura/issues/198)), and the allocations
+of the reader with it.
+
+| Row | What it does | p50 | Allocations |
+|---|---|---:|---:|
+| `ical_read` | `Stream::read` of the file | 3.0 µs | 26 |
+| `ical_compile` | `Event::compile` of the weekly event | 2.4 µs | 34 |
+| `ical_next` | `next` of that series | 0.33 µs | 0, asserted |
+| `ical_compile_override` | `Event::compile` of the daily event and its override | 7.6 µs | 101 |
+| `ical_next_override` | `next` of that series | 0.36 µs | 2, 200 bytes |
+
+A series without an override answers `next` as its plan does, so nothing is
+allocated. One with an override collects its answer.
+
+### Sweep of the corpora
+
+[ical_sweep.rs](../design/ical_sweep.rs) reads every file of a corpus, compiles
+every event and pins the class of each result: a series, the error, or a fault
+of the whole stream. It also asserts the reader's bound of four octets examined
+for each octet of input. Compiling has a bound of its own, which the sweep does
+not check, since its counter is not visible outside the reader. TZIDs are those
+of the bundled data, floating times and dates are read in UTC, and no VTIMEZONE
+is used. No instant is compared, so a series with wrong items passes.
+
+The vendored files run in `mise run sweeps`. In CI that adds about 3 seconds to
+the `sweep-fixed` job, nearly all of it to build the target.
+
+`mise run corpora` fetches calendar files under LGPL or MPL, at pinned commits,
+into `design/target/corpora`, which git ignores, and runs the same steps on
+them. It is not part of `mise run verify`. **Nothing from these files is
+committed**, and the test prints and pins counts and classes only.
+
+| Folder | Source | Licence | Files read |
+|---|---|---|---:|
+| `icaljs` | `samples` and `test/parser` of kewisch/ical.js | MPL-2.0 | 49 |
+| `libical` | `test-data` and `zoneinfo` of libical/libical | LGPL-2.1 or MPL-2.0; `zoneinfo` CC0-1.0 | 1,825 |
+| `recurring` | `recurring_ical_events/test/calendars` of niccokunzmann/python-recurring-ical-events | LGPL-3.0 | 106 |
+
+Not fetched, of the sources that [the plan](../design/calendar.md#public-corpora)
+names: the `test_recur.js` of Thunderbird, whose calendars are strings in a
+script, and the rule and RSCALE vectors of libical, which are not calendar
+files.
