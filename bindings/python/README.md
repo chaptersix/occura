@@ -224,11 +224,16 @@ for signals.
 
 ## Calendar files
 
-`open_calendar(text, zone=None, policy=None)` reads an iCalendar file. Each
+`open_calendar(text, zone=None, policy=None, zones="bundled")` reads an iCalendar file. Each
 event is one row, with its moved and cancelled instances, and so is each to-do
 and journal entry. The result is a `Calendar`, which is a `Batch` with columns
 that say what each row is. [The host document](../../docs/host.md#calendars) has
 the meaning of a row, of `zone` and of `policy`.
+
+A TZID names a zone of the bundled data. With `zones="unknown"` the file's own
+definition is used for a name that the bundled data does not have, such as that of a
+Windows zone, and with `zones="file"` for every name that the file defines. [Which one to
+choose](../../docs/host.md#where-zones-come-from) depends on the file.
 
 ```python
 >>> file = b"""BEGIN:VCALENDAR
@@ -294,7 +299,7 @@ wrong@example.com 15 invalid
 ```
 
 A fault of the whole file, such as one that was cut short, raises the exception
-of its status, with the line in `line`. So does an unknown `zone` or `policy`,
+of its status, with the line in `line`. So does an unknown `zone`, `policy` or `zones`,
 where `line` is None:
 
 ```python

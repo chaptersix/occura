@@ -1,7 +1,7 @@
 use crate::batch::Batch;
 use crate::columns::{array, string};
 use crate::error::{raise, raise_in_file};
-use occura_host::NamedPolicy;
+use occura_host::{NamedPolicy, ZoneSource};
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -47,20 +47,23 @@ fn octets<'a>(text: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, [u8]>> {
 
 /// Read a calendar file, of which each event is one row. `text` is its octets
 /// or a `str`, which is read as its UTF-8. `zone` is that of times without a
-/// TZID and of dates. A fault inside an event is the status of its row. Any
+/// TZID and of dates. `zones` says where the zone of a TZID comes from:
+/// `bundled`, `unknown` or `file`. A fault inside an event is the status of its row. Any
 /// other is raised, with its line in `line`.
 #[pyfunction]
-#[pyo3(signature = (text, zone=None, policy=None))]
+#[pyo3(signature = (text, zone=None, policy=None, zones="bundled"))]
 pub fn open_calendar<'py>(
     py: Python<'py>,
     text: &Bound<'py, PyAny>,
     zone: Option<&str>,
     policy: Option<&str>,
+    zones: &str,
 ) -> PyResult<Bound<'py, Calendar>> {
     let text = octets(text)?;
     let policy = policy.map(NamedPolicy::from_name).transpose();
     let policy = policy.map_err(|stop| raise(py, stop))?;
-    let read = py.detach(|| occura_host::open_calendar(&text, zone, policy));
+    let zones = ZoneSource::from_name(zones).map_err(|stop| raise(py, stop))?;
+    let read = py.detach(|| occura_host::open_calendar(&text, zone, policy, Some(zones)));
     let calendar = read.map_err(|stop| raise_in_file(py, stop))?;
 
     let rows = 0..calendar.batch().len();

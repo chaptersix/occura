@@ -754,7 +754,7 @@ this list, and passes each `text` both as `str` and as `bytes`. The second
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
+| `open` | `text`, whose UTF-8 is the file, `zone`, `policy` and `zones`. `null` is an absent argument, and so is `zones` if the case does not have it: the call then takes its default, `bundled`. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
 | `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
 | `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |
@@ -764,7 +764,8 @@ as in the list `spans`: the entries that the call wrote for it as
 `[key, start, end]`, and `more` as `[start, key]` of the last one if the row has more.
 
 The files are written by hand for the cases. Do not add one from anywhere else. The
-test checks that each status is one of a file, of a row or of a call.
+test checks that each status is one of a file, of a row or of a call, and that each
+choice of `zones` has a file that opens.
 
 ## Fuzzing
 
@@ -814,7 +815,7 @@ that opens and queries one row at a time, also for ranges, limits and slices
 that do not fit, and joins calls that were cut short. The code is in
 [fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
 each seed still reaches what its name says. Write the seeds again if a change
-to the encoding breaks it. The calendar target builds a file of up to 32 components
+to the encoding breaks it. The calendar target builds a file of up to 32 components, some after a VTIMEZONE,
 and compares `open_calendar` with the reader, row by row, and the batch calls with
 the queries of each series. Its code is in [fuzz/calendar.rs](../fuzz/calendar.rs),
 with a test of its seeds too. These two targets need `--features host`, after

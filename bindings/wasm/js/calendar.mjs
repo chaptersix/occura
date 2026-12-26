@@ -42,7 +42,7 @@ test("every one of the calendars of host/conformance.json", () => {
   assert(file.calendars?.length > 0, "the file has no calendars");
   for (const { name, open, expect, calls } of file.calendars) {
     const text = source(open);
-    const options = { zone: open.zone, policy: open.policy };
+    const options = { zone: open.zone, policy: open.policy, zones: open.zones };
     if (expect.status !== 0) {
       const error = thrown(() => occura.openCalendar(text, options));
       assert(error instanceof CalendarError, `${name}: ${error}`);
@@ -141,6 +141,35 @@ test("a calendar error says why and where", () => {
   assert.deepEqual([zone.line, zone.message], [null, "missing-zone"]);
 });
 
+test("where the zone of a TZID comes from", () => {
+  // 12:00 in New York is 16:00Z, and 11:00Z at the +0100 of the file.
+  const file = (name, offset = "+0100") => object(
+    "BEGIN:VTIMEZONE", `TZID:${name}`, "BEGIN:STANDARD", "DTSTART:20240101T000000",
+    "TZOFFSETFROM:+0100", `TZOFFSETTO:${offset}`, "END:STANDARD", "END:VTIMEZONE",
+    ...event("a", `DTSTART;TZID=${name}:20240603T120000`),
+  );
+  const newYork = NINE + 7n * 3600n, own = NINE + 2n * 3600n;
+  const next = (name, zones) => {
+    const calendar = occura.openCalendar(file(name), { zones });
+    const { status, unix } = calendar.next(0n);
+    calendar.close();
+    return status[0] === 0 ? unix[0] : status[0];
+  };
+  for (const [zones, known, unknown] of [
+    [undefined, newYork, Status["missing-zone"]], [null, newYork, Status["missing-zone"]],
+    ["bundled", newYork, Status["missing-zone"]], ["unknown", newYork, own], ["file", own, own],
+  ]) {
+    assert.deepEqual([next("America/New_York", zones), next("Depot", zones)], [known, unknown]);
+  }
+  // TZOFFSETTO is line 8 and the event begins in line 11.
+  const faulty = occura.openCalendar(file("Depot", "+01"), { zones: "file" });
+  assert.deepEqual([faulty.faultLine(0), faulty.line(0)], [8, 11]);
+  assert.deepEqual(outcome(() => faulty.row(0)), { status: Status.invalid, reason: 256 });
+  faulty.close();
+  const error = thrown(() => occura.openCalendar(object(), { zones: "always" }));
+  assert.deepEqual([error.status, error.reason, error.line], [Status.unsupported, 8, null]);
+});
+
 test("a row past the end is a status, and a closed calendar too", () => {
   const calendar = occura.openCalendar(object(...event("a", AT_NINE)));
   const row = calendar.row(0);
@@ -235,14 +264,17 @@ test("wrong arguments of the exports are statuses", async () => {
   const text = put(octets(object(...event("abc", AT_NINE))));
   const bad = put([0xff]);
   const none = [0, 0];
-  const open = (...parts) => raw.occura_calendar_open(...parts.flat(), out);
-  assert.equal(raw.occura_calendar_open(...text, ...none, ...none, 0), Status["bad-buffer"]);
+  const open = (text, zone, policy, zones = none) =>
+    raw.occura_calendar_open(...text, ...zone, ...policy, ...zones, out);
+  assert.equal(raw.occura_calendar_open(...text, ...none, ...none, ...none, 0), Status["bad-buffer"]);
   assert.equal(open(none, none, none), Status["bad-buffer"]);
   assert.equal(open([text[0], text[1] + 1], none, none), Status["bad-buffer"]);
   assert.equal(open([text[0], 2 ** 32 - 1], none, none), Status["bad-buffer"]);
   assert.equal(open(text, [0, 1], none), Status["bad-buffer"]);
   assert.equal(open(text, bad, none), Status["invalid-utf8"]);
   assert.equal(open(text, none, bad), Status["invalid-utf8"]);
+  assert.equal(open(text, none, none, bad), Status["invalid-utf8"]);
+  assert.equal(open(text, none, none, [0, 1]), Status["bad-buffer"]);
   assert.deepEqual(record(), { value: 0n, reason: 0, count: 0 });
   // Text of no octets is a file without an object, whose fault is on line 1.
   assert.equal(open([text[0], 0], none, none), Status.invalid);

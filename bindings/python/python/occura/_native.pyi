@@ -67,6 +67,7 @@ def open_calendar(
     text: str | Buffer,
     zone: str | None = None,
     policy: str | None = None,
+    zones: str = "bundled",
 ) -> Calendar: ...
 
 @final

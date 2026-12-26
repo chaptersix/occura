@@ -355,8 +355,9 @@ pub enum Mode {
 /// An ordinary definition takes milliseconds to build. One of a few lines can take
 /// a good part of a second, or a megabyte to keep. A file can hold thousands of
 /// them, and each call of [`compile_with`](Event::compile_with) builds one at most.
-/// For files that are not trusted, bound the time and the number of calls, and take
-/// a new `FileZones` now and then to free the memory.
+/// For files that are not trusted, set [an allowance](Self::with_allowance). Or bound
+/// the time and the number of calls, and take a new `FileZones` now and then to free
+/// the memory.
 ///
 /// ```
 /// use occura::recurrence::ical::{FileZones, Mode, Stream};
@@ -387,16 +388,35 @@ pub struct FileZones<'a> {
     /// Those of a calendar object, by the address of its definitions. They are
     /// borrowed as long as this is, so no others can take their place.
     objects: BTreeMap<*const vtimezone::Definition<'a>, vtimezone::Defined<'a>>,
+    built: vtimezone::Built<'a>,
     work: vtimezone::Work,
 }
 
 impl<'a> FileZones<'a> {
+    /// Without a bound on the work of all definitions together.
     pub fn new(mode: Mode, zones: &'a dyn Zones) -> Self {
+        Self::with_allowance(mode, zones, u64::MAX)
+    }
+    /// With a bound on the work of all definitions together, in the units that
+    /// `docs/icalendar.md` defines. One takes about 10 nanoseconds. A definition
+    /// with two yearly rules that have no end takes some 470,000 units, and one
+    /// that makes `n` changes of offset at least 14 `n`, which bounds the memory.
+    ///
+    /// A definition that needs more than what is left has no zone, and takes what
+    /// is left. It is [`Error::InputLimit`] at its BEGIN line for every event that
+    /// asks for it, and so is each one that an event asks for later. Zones that
+    /// were built before are still given, also for a definition with the same
+    /// octets in another object, and events that need none are not affected.
+    ///
+    /// Work is counted and no clock is read, so the same events in the same order
+    /// have the same answers. In another order they can have others.
+    pub fn with_allowance(mode: Mode, zones: &'a dyn Zones, units: u64) -> Self {
         Self {
             mode,
             zones,
             objects: BTreeMap::new(),
-            work: vtimezone::Work::default(),
+            built: BTreeMap::new(),
+            work: vtimezone::Work::new(units.try_into().unwrap_or(i64::MAX)),
         }
     }
     /// The zone of a name for an event of the object with these definitions. An
@@ -434,7 +454,7 @@ impl<'a> FileZones<'a> {
         let object = self.objects.entry(definitions.as_ptr());
         object
             .or_insert_with(|| vtimezone::Defined::new(definitions, work))
-            .zone(name, work)
+            .zone(name, &mut self.built, work)
     }
 }
 

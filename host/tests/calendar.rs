@@ -9,6 +9,7 @@ use file::File;
 use occura::recurrence::{Instant, Reason};
 use occura_host::{
     open_calendar, Calendar, CalendarStop, Detail, NamedPolicy, Occurrence, Status, Stop,
+    ZoneSource,
 };
 
 const EFFORT: u32 = 100_000;
@@ -42,7 +43,7 @@ fn b() -> File {
     a().after(10, OVERRIDE)
 }
 fn read(file: &File) -> Result<Calendar, Stop> {
-    open_calendar(&file.octets(), None, None).map_err(|e| e.stop)
+    open_calendar(&file.octets(), None, None, None).map_err(|e| e.stop)
 }
 fn at(text: &str) -> i64 {
     text.parse::<Instant>().unwrap().unix_seconds()
@@ -166,7 +167,7 @@ fn which_component_a_row_is() {
 #[test]
 fn order_of_the_faults() {
     let open = |file: &File, zone| {
-        codes(open_calendar(&file.octets(), Some(zone), None).map_err(|e| e.stop))
+        codes(open_calendar(&file.octets(), Some(zone), None, None).map_err(|e| e.stop))
     };
     let cut = invalid(Reason::IcalStructure);
     assert_eq!(open(&a().cut([11]), "Mars/Olympus"), cut);
@@ -212,7 +213,7 @@ fn the_rows_without_the_calendar() {
 #[test]
 fn where_a_fault_is() {
     let file = |file: &File, zone| {
-        let stop = open_calendar(&file.octets(), zone, None).unwrap_err();
+        let stop = open_calendar(&file.octets(), zone, None, None).unwrap_err();
         (stop.stop.status, stop.line)
     };
     assert_eq!(file(&nested(7), None), (Status::InputLimit, Some(16)));
@@ -242,7 +243,7 @@ fn where_a_fault_is() {
 #[test]
 fn a_stop_of_a_file_as_text() {
     let stop = |file: &File, zone| -> CalendarStop {
-        open_calendar(&file.octets(), zone, None).unwrap_err()
+        open_calendar(&file.octets(), zone, None, None).unwrap_err()
     };
     let version = stop(&a().set(2, "VERSION:1.0"), None);
     assert_eq!(version.to_string(), "line 2: unsupported: VERSION");
@@ -254,7 +255,7 @@ fn a_stop_of_a_file_as_text() {
 #[test]
 fn the_zone_is_for_events_without_one() {
     let start = |file: &File, zone| {
-        let calendar = open_calendar(&file.octets(), zone, None).unwrap();
+        let calendar = open_calendar(&file.octets(), zone, None, None).unwrap();
         let handle = calendar.batch().get(0).unwrap();
         handle.and_then(|h| h.next(at("20240601T000000Z"), EFFORT))
     };
@@ -275,33 +276,300 @@ fn the_zone_is_for_events_without_one() {
     }
 }
 
-/// `VTIMEZONE` is not used, whether the bundled data has the name or not.
-#[test]
-fn zones_are_those_of_the_bundled_data() {
-    let defines = |name: &str| {
-        let id = format!("TZID:{name}");
-        let start = format!("DTSTART;TZID={name}:20240603T120000");
-        let zone = [
-            "BEGIN:VTIMEZONE",
-            &id,
-            "BEGIN:STANDARD",
-            "DTSTART:20240101T000000",
-            "TZOFFSETFROM:+0100",
-            "TZOFFSETTO:+0100",
-            "END:STANDARD",
-            "END:VTIMEZONE",
-        ];
-        a().after(3, zone).set(7, start).cut([8, 9])
-    };
-    assert_eq!(only(&defines("Depot")), NO_ZONE);
-    let calendar = read(&defines("America/New_York")).unwrap();
-    let handle = calendar.batch().get(0).unwrap().unwrap();
-    let next = handle.next(at("20240601T000000Z"), EFFORT);
-    assert_eq!(next, Ok(at("20240603T160000Z")));
+/// A definition with one observance from 2024 on, lines 1 to 8.
+fn defines(name: &str, offset: &str) -> [String; 8] {
+    [
+        "BEGIN:VTIMEZONE".into(),
+        format!("TZID:{name}"),
+        "BEGIN:STANDARD".into(),
+        "DTSTART:20240101T000000".into(),
+        "TZOFFSETFROM:+0100".into(),
+        format!("TZOFFSETTO:{offset}"),
+        "END:STANDARD".into(),
+        "END:VTIMEZONE".into(),
+    ]
+}
+/// File A with these lines from line 4 on, and one event in the zone, at noon on
+/// June 3.
+fn asks(name: &str, definitions: &[String]) -> File {
+    let start = format!("DTSTART;TZID={name}:20240603T120000");
+    let file = a().set(7, start).cut([8, 9]);
+    file.after(3, definitions)
+}
+fn defined(name: &str, offset: &str) -> File {
+    asks(name, &defines(name, offset))
+}
+fn with_zones(file: &File, zones: Option<ZoneSource>) -> Calendar {
+    open_calendar(&file.octets(), None, None, zones).unwrap()
 }
 
-/// The reasons that only a calendar file has and that a file can give while
-/// zones come from the bundled data. The other four are those of a VTIMEZONE.
+/// America/New_York is four hours before UTC in June, and one after it by the file.
+#[test]
+fn where_the_zone_of_a_name_comes_from() {
+    let start = |name: &str, zones| {
+        let calendar = with_zones(&defined(name, "+0100"), zones);
+        let handle = calendar.batch().get(0).unwrap();
+        handle.and_then(|h| h.next(at("20240601T000000Z"), EFFORT))
+    };
+    let (new_york, file) = (at("20240603T160000Z"), at("20240603T110000Z"));
+    let known = |zones| start("America/New_York", zones);
+    let depot = |zones| start("Depot", zones);
+    for zones in [None, Some(ZoneSource::Bundled)] {
+        assert_eq!(known(zones), Ok(new_york));
+        assert_eq!(codes(depot(zones)), NO_ZONE);
+    }
+    assert_eq!(known(Some(ZoneSource::Unknown)), Ok(new_york));
+    assert_eq!(depot(Some(ZoneSource::Unknown)), Ok(file));
+    assert_eq!(known(Some(ZoneSource::File)), Ok(file));
+    assert_eq!(depot(Some(ZoneSource::File)), Ok(file));
+    // Without a definition the bundled zone is used in every case.
+    let calendar = with_zones(&a(), Some(ZoneSource::File));
+    let handle = calendar.batch().get(0).unwrap().unwrap();
+    assert_eq!(handle.next(at("20240601T000000Z"), EFFORT), Ok(new_york));
+}
+
+#[test]
+fn names_of_the_choices() {
+    let names: Vec<_> = ZoneSource::ALL.iter().map(|zones| zones.name()).collect();
+    assert_eq!(names, ["bundled", "unknown", "file"]);
+    for &zones in ZoneSource::ALL {
+        assert_eq!(ZoneSource::from_name(zones.name()), Ok(zones));
+    }
+    assert_eq!(ZoneSource::default(), ZoneSource::Bundled);
+    for wrong in ["", "Bundled", "always", " file"] {
+        let stop = ZoneSource::from_name(wrong).unwrap_err();
+        assert_eq!(
+            (stop.status, stop.detail),
+            (Status::Unsupported, Detail::UnknownZones)
+        );
+    }
+}
+
+/// A floating time takes the zone of the call, and the zone of the call is always
+/// a bundled one.
+#[test]
+fn a_definition_is_no_projection_zone() {
+    let definition = defines("America/New_York", "+0100");
+    let floating = a().set(7, "DTSTART:20240603T120000").cut([8, 9]);
+    let floating = floating.after(3, &definition);
+    for &zones in ZoneSource::ALL {
+        let calendar = open_calendar(&floating.octets(), NEW_YORK, None, Some(zones)).unwrap();
+        let handle = calendar.batch().get(0).unwrap().unwrap();
+        let next = handle.next(at("20240601T000000Z"), EFFORT);
+        assert_eq!(next, Ok(at("20240603T160000Z")));
+        let depot = defined("Depot", "+0100").octets();
+        let stop = open_calendar(&depot, Some("Depot"), None, Some(zones)).unwrap_err();
+        assert_eq!((stop.stop.status, stop.line), (Status::MissingZone, None));
+    }
+}
+
+/// Of a definition, and every row that asks for it has it.
+#[test]
+fn faults_of_a_definition() {
+    let row = |file: File, zones| {
+        let calendar = with_zones(&file, Some(zones));
+        let row = codes(calendar.batch().get(0).unwrap());
+        (row, calendar.fault_line(0))
+    };
+    let bad = || defined("Depot", "+01");
+    // The event begins in line 12, and TZOFFSETTO is line 9.
+    let offset = (invalid(Reason::IcalOffset), Some(9));
+    assert_eq!(row(bad(), ZoneSource::Unknown), offset);
+    assert_eq!(row(bad(), ZoneSource::File), offset);
+    assert_eq!(row(bad(), ZoneSource::Bundled), (NO_ZONE, Some(12)));
+    let good = defines("Depot", "+0100");
+    let mut late = good.clone();
+    late[3] += "Z";
+    let onset = (invalid(Reason::IcalOnset), Some(7));
+    assert_eq!(row(asks("Depot", &late), ZoneSource::File), onset);
+    let empty = [&good[..2], &good[7..]].concat();
+    let observance = (invalid(Reason::IcalObservance), Some(4));
+    assert_eq!(row(asks("Depot", &empty), ZoneSource::File), observance);
+    let twice = [good, defines("Depot", "+0200")].concat();
+    let conflict = (invalid(Reason::IcalConflict), Some(12));
+    assert_eq!(row(asks("Depot", &twice), ZoneSource::File), conflict);
+}
+
+/// Each object with the same definition first. An object has 9 lines without
+/// definitions, and so object 2 begins in line 18.
+#[test]
+fn a_definition_in_two_objects() {
+    let rows = |objects: [File; 2]| {
+        let text = objects.map(|object| object.octets()).concat();
+        let calendar = open_calendar(&text, None, None, Some(ZoneSource::File)).unwrap();
+        assert_eq!(calendar.batch().len(), 2);
+        [0, 1].map(|row| {
+            let state = codes(calendar.batch().get(row).unwrap());
+            (state, calendar.fault_line(row))
+        })
+    };
+    // TZOFFSETTO is line 9 of each object.
+    let bad = || defined("Depot", "+02");
+    let offset = |line| (invalid(Reason::IcalOffset), Some(line));
+    assert_eq!(rows([bad(), bad()]), [offset(9), offset(17 + 9)]);
+    // The other definition of object 2 begins in its line 12.
+    let good = defines("Depot", "+0100");
+    let two = [good.clone(), defines("Depot", "+0200")].concat();
+    let conflict = (invalid(Reason::IcalConflict), Some(17 + 12));
+    let objects = [asks("Depot", &good), asks("Depot", &two)];
+    assert_eq!(rows(objects), [(OPENED, None), conflict]);
+}
+
+// The limits of one definition, by its lines, and only if definitions are used.
+
+/// An observance that changes no offset, from 1970 on.
+fn from_1970(rule: &str) -> Vec<String> {
+    let mut lines = defines("Depot", "+0100").to_vec();
+    lines[3] = "DTSTART:19700101T000000".into();
+    lines.insert(6, rule.into());
+    lines
+}
+/// At the BEGIN line of the definition, if it is past the limit.
+#[track_caller]
+fn definition(lines: &[String], status: (Status, Detail), line: Option<usize>) {
+    let file = asks("Depot", lines);
+    let calendar = with_zones(&file, Some(ZoneSource::Unknown));
+    let found = codes(calendar.batch().get(0).unwrap());
+    assert_eq!((found, calendar.fault_line(0)), (status, line));
+    assert_eq!(only(&file), NO_ZONE);
+}
+
+fn observances(n: usize) -> Vec<String> {
+    let lines = defines("Depot", "+0100");
+    let all = (0..n).flat_map(|_| lines[2..7].to_vec());
+    let head = lines[..2].iter().cloned();
+    head.chain(all).chain([lines[7].clone()]).collect()
+}
+#[test]
+fn observances_at() {
+    definition(&observances(1024), OPENED, None);
+}
+/// The line is that of the last observance: 5 for each of the 1,024 before it, and 5
+/// before the first.
+#[test]
+fn observances_past() {
+    definition(&observances(1025), LIMIT, Some(5 * 1024 + 6));
+}
+
+/// docs/icalendar.md counts the days of these rules from January 1, 1970.
+fn daily(parts: &str, until: u32) -> Vec<String> {
+    from_1970(&format!("RRULE:FREQ=DAILY;{parts}UNTIL={until}T000000Z"))
+}
+#[test]
+fn periods_at() {
+    definition(&daily("BYMONTH=1;BYMONTHDAY=1;", 47_071_128), OPENED, None);
+}
+#[test]
+fn periods_past() {
+    let past = daily("BYMONTH=1;BYMONTHDAY=1;", 47_071_129);
+    definition(&past, LIMIT, Some(4));
+}
+#[test]
+fn onsets_at() {
+    definition(&daily("", 21_490_606), OPENED, None);
+}
+#[test]
+fn onsets_past() {
+    definition(&daily("", 21_490_607), LIMIT, Some(4));
+}
+
+/// Yearly rules from January 1, 1601: five through 9999, of 8,399 years, and one
+/// through 3320, of 1,720. That makes 43,715 years, each counted as 366 days, which
+/// are 15,999,690. A daily one takes the other 310, through November 6.
+fn period_days(until: u32) -> Vec<String> {
+    let forever = ["FREQ=YEARLY"; 5].map(String::from);
+    let ends = [
+        "FREQ=YEARLY;UNTIL=33200101T000000Z".into(),
+        format!("FREQ=DAILY;UNTIL={until}T000000Z"),
+    ];
+    let lines = defines("Depot", "+0100");
+    let observance = |rule: &String| {
+        let mut lines = lines[2..7].to_vec();
+        lines[1] = "DTSTART:16010101T000000".into();
+        lines.insert(4, format!("RRULE:{rule}"));
+        lines
+    };
+    let rules = forever.iter().chain(&ends).flat_map(observance);
+    let head = lines[..2].iter().cloned();
+    head.chain(rules).chain([lines[7].clone()]).collect()
+}
+#[test]
+fn period_days_at() {
+    definition(&period_days(16_011_106), OPENED, None);
+}
+#[test]
+fn period_days_past() {
+    definition(&period_days(16_011_107), LIMIT, Some(4));
+}
+
+// The work of all definitions of a file. docs/host.md promises that 100 of the
+// ordinary kind fit.
+
+/// `n` objects, each with an event and a definition with two yearly rules from
+/// 1601 on, as Outlook writes them. Their names differ, or are all the same. Then
+/// one with an event in UTC. A definition has 14 lines from the third line of its
+/// object, which has 22.
+fn ordinary(n: usize, same: bool) -> Vec<u8> {
+    let observance = |kind: &str, month, day, from, to| {
+        format!(
+            "BEGIN:{kind}\nDTSTART:1601{month:02}01T020000\nTZOFFSETFROM:{from}\n\
+             TZOFFSETTO:{to}\nRRULE:FREQ=YEARLY;BYMONTH={month};BYDAY={day}\nEND:{kind}\n"
+        )
+    };
+    let rules = observance("STANDARD", 11, "1SU", "-0400", "-0500")
+        + &observance("DAYLIGHT", 3, "2SU", "-0500", "-0400");
+    let object = |i: usize| {
+        let name = if same { 0 } else { i };
+        format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTIMEZONE\nTZID:Zone {name}\n{rules}\
+             END:VTIMEZONE\nBEGIN:VEVENT\nUID:{i}\nDTSTART;TZID=Zone {name}:20240603T120000\n\
+             END:VEVENT\nEND:VCALENDAR\n"
+        )
+    };
+    let utc = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:utc\n\
+               DTSTART:20240603T160000Z\nEND:VEVENT\nEND:VCALENDAR\n";
+    ((0..n).map(object).collect::<String>() + utc).into()
+}
+
+#[test]
+fn definitions_at() {
+    let file = ordinary(100, false);
+    let calendar = open_calendar(&file, None, None, Some(ZoneSource::File)).unwrap();
+    assert_eq!(calendar.batch().len(), 101);
+    for row in 0..101 {
+        let handle = calendar.batch().get(row).unwrap().unwrap();
+        let next = handle.next(at("20240601T000000Z"), EFFORT);
+        assert_eq!(next, Ok(at("20240603T160000Z")));
+    }
+}
+
+/// The first rows are open, all after them have the limit with the line of their
+/// own definition, and the event in UTC is not affected.
+#[test]
+fn definitions_past() {
+    let open = |n, same| {
+        let file = ordinary(n, same);
+        open_calendar(&file, None, None, Some(ZoneSource::Unknown)).unwrap()
+    };
+    let calendar = open(1000, false);
+    let state = |row| codes(calendar.batch().get(row).unwrap());
+    let good = (0..1000).take_while(|&row| state(row) == OPENED).count();
+    assert!((100..1000).contains(&good), "{good}");
+    for row in good..1000 {
+        assert_eq!(
+            (state(row), calendar.fault_line(row)),
+            (LIMIT, Some(22 * row + 3))
+        );
+    }
+    assert_eq!(state(1000), OPENED);
+    // The same definition in each object is built once.
+    let calendar = open(1000, true);
+    let all = (0..1001).map(|row| codes(calendar.batch().get(row).unwrap()));
+    assert!(all.eq([OPENED; 1001]));
+}
+
+/// The reasons that only a calendar file has, but for the four of a VTIMEZONE,
+/// which `faults_of_a_definition` has.
 #[test]
 fn reasons_of_the_reader() {
     let stream = |file: File| codes(read(&file));
@@ -345,7 +613,7 @@ fn a_policy_is_for_every_row() {
     let file = a().cut(4..=10).after(3, events("UID:a").iter());
     let file = file.after(3, events("UID:b").iter()).octets();
     let first = |policy, row| {
-        let calendar = open_calendar(&file, None, policy).unwrap();
+        let calendar = open_calendar(&file, None, policy, None).unwrap();
         let handle = calendar.batch().get(row).unwrap();
         codes(handle.and_then(|h| h.next(at("20240310T072959Z"), EFFORT)))
     };
@@ -365,7 +633,7 @@ fn a_calendar_outlives_its_text_and_crosses_threads() {
     }
     let calendar = {
         let text = a().octets();
-        shared(open_calendar(&text, None, None).unwrap())
+        shared(open_calendar(&text, None, None, None).unwrap())
     };
     let start = std::thread::spawn(move || {
         let handle = calendar.batch().get(0).unwrap().unwrap();
@@ -387,12 +655,12 @@ fn padded(octets: usize) -> Vec<u8> {
 }
 #[test]
 fn text_at() {
-    let calendar = open_calendar(&padded(16_777_216), None, None).unwrap();
+    let calendar = open_calendar(&padded(16_777_216), None, None, None).unwrap();
     assert_eq!(codes(calendar.batch().get(0).unwrap()), OPENED);
 }
 #[test]
 fn text_past() {
-    let calendar = open_calendar(&padded(16_777_217), None, None);
+    let calendar = open_calendar(&padded(16_777_217), None, None, None);
     assert_eq!(codes(calendar.map_err(|e| e.stop)), LIMIT);
 }
 

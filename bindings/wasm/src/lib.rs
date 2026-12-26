@@ -260,9 +260,11 @@ exports! { m:
         text: usize, text_len: usize,
         zone: usize, zone_len: usize,
         policy: usize, policy_len: usize,
+        zones: usize, zones_len: usize,
         out: usize,
     ) -> u32 {
-        m.calendar_open((text, text_len), (zone, zone_len), (policy, policy_len), out)
+        let (policy, zones) = ((policy, policy_len), (zones, zones_len));
+        m.calendar_open((text, text_len), (zone, zone_len), policy, zones, out)
     }
 
     /// [`Module::calendar_text`] for the type of the component.

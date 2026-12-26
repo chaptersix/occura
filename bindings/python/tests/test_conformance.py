@@ -99,7 +99,9 @@ def batch(source, query, best):
 def files(given):
     """Every form of a calendar file that `open_calendar` takes."""
     given = dict(given)
-    zone, policy = given.pop("zone"), given.pop("policy")
+    options = {name: given.pop(name) for name in ("zone", "policy")}
+    if "zones" in given:
+        options["zones"] = given.pop("zones")
     ((member, value),) = given.items()
     if member == "text":
         texts = [value, value.encode()]
@@ -107,13 +109,13 @@ def files(given):
         texts = [bytes.fromhex(value)]
     else:
         raise AssertionError(f"unknown member {member}")
-    return texts, zone, policy
+    return texts, options
 
 
-def opened(text, zone, policy):
+def opened(text, options):
     """The calendar and what the file says of it, but each reason."""
     try:
-        calendar = occura.open_calendar(text, zone=zone, policy=policy)
+        calendar = occura.open_calendar(text, **options)
     except occura.OccuraError as error:
         return None, {"status": error.status, "reason": error.reason, "line": error.line}
     # Without effort a call says nothing but the fault of a row.
@@ -213,11 +215,11 @@ class Conformance(unittest.TestCase):
             self.assertEqual(
                 case.keys(), {"name", "source", "why", "open", "expect", "calls"}
             )
-            texts, zone, policy = files(case["open"])
+            texts, options = files(case["open"])
             for text in texts:
                 with self.subTest(case["name"], form=type(text)):
                     message = f"file tzdb {file['tzdb']}, running {running}"
-                    calendar, got = opened(text, zone, policy)
+                    calendar, got = opened(text, options)
                     want = case["expect"]
                     got = without_reason(got, want)
                     if "rows" in got and "rows" in want:

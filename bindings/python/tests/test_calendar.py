@@ -102,6 +102,57 @@ class Forms(unittest.TestCase):
         self.assertEqual(calendar.next(0).unix.tolist(), [FIRST])
 
 
+class Zones(unittest.TestCase):
+    """12:00 in New York is 16:00Z, and 11:00Z at the +0100 of the file."""
+
+    def file(self, name, offset="+0100"):
+        return wrapped(
+            "BEGIN:VTIMEZONE",
+            f"TZID:{name}",
+            "BEGIN:STANDARD",
+            "DTSTART:20240101T000000",
+            "TZOFFSETFROM:+0100",
+            f"TZOFFSETTO:{offset}",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            *event("a", f"DTSTART;TZID={name}:20240603T120000"),
+        )
+
+    def test_each_choice(self):
+        new_york, file = ([0], [FIRST]), ([0], [FIRST - 5 * 3600])
+        def answer(name, *zones, **named):
+            states = occura.open_calendar(self.file(name), *zones, **named).next(0)
+            return states.status.tolist(), states.unix.tolist()
+
+        missing = [5], [0]
+        for zones, known, unknown in (
+            ({}, new_york, missing),
+            ({"zones": "bundled"}, new_york, missing),
+            ({"zones": "unknown"}, new_york, file),
+            ({"zones": "file"}, file, file),
+        ):
+            with self.subTest(zones):
+                self.assertEqual(answer("America/New_York", **zones), known)
+                self.assertEqual(answer("Depot", **zones), unknown)
+        # In the order of the other arguments.
+        self.assertEqual(answer("Depot", None, None, "file"), file)
+
+    def test_a_fault_names_the_definition(self):
+        calendar = occura.open_calendar(self.file("Depot", "+01"), zones="file")
+        # TZOFFSETTO is line 7 and the event begins in line 10.
+        self.assertEqual(calendar.fault_line.tolist(), [7])
+        self.assertEqual(calendar.line.tolist(), [10])
+        self.assertEqual(calendar.next(0).reason.tolist(), [256])
+
+    def test_other_values(self):
+        for wrong in ("", "Bundled", "always"):
+            with self.assertRaises(occura.Unsupported) as caught:
+                occura.open_calendar(joined(A), zones=wrong)
+            self.assertEqual((caught.exception.reason, caught.exception.line), (8, None))
+        with self.assertRaises(TypeError):
+            occura.open_calendar(joined(A), zones=None)
+
+
 class Rows(unittest.TestCase):
     def test_columns(self):
         calendar = occura.open_calendar(
