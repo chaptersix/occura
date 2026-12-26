@@ -21,6 +21,8 @@
 extern crate alloc;
 
 mod batch;
+#[cfg(feature = "ical")]
+mod calendar;
 mod format;
 mod handle;
 mod status;
@@ -28,6 +30,8 @@ mod status;
 pub use batch::{
     After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW,
 };
+#[cfg(feature = "ical")]
+pub use calendar::{open_calendar, Calendar};
 pub use format::{versions, Format, NamedPolicy, Versions};
 pub use handle::{open, Handle, Occurrence, Page, Spans};
 pub use status::{Detail, Status, Stop};

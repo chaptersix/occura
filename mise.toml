@@ -87,6 +87,7 @@ run = [
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
+  "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets --no-default-features -- -D warnings",
   "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets -- -D warnings",
 ]
@@ -107,6 +108,7 @@ run = "cargo test --manifest-path design/Cargo.toml --locked"
 description = "The host API crate: status codes, dispatch, documented tables and the example"
 run = [
   "cargo test --manifest-path host/Cargo.toml --locked",
+  "cargo test --manifest-path host/Cargo.toml --locked --no-default-features --lib",
   "cargo run --manifest-path host/Cargo.toml --locked --example stored_index",
 ]
 

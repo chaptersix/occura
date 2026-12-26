@@ -368,8 +368,8 @@ These rules hold for each step:
    reported is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime`,
    `OutOfRange`. Any other fault comes after these, by
    [its status code](host.md#status-codes), and two with one status by
-   [the reason code](host.md#reason-codes). A reason without a code, as those of the
-   feature `ical`, follows every coded one, in the order in which
+   [the reason code](host.md#reason-codes). A reason without a code
+   follows every coded one, in the order in which
    [`Reason`](../src/recurrence/reason.rs) declares them. The instants of the faults do not matter.
 5. **The earliest failing step gives the fault.** The query ends there, whatever a
    later step would report.

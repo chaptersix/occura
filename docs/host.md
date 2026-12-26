@@ -19,6 +19,7 @@ selects the parser and translates the result.
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
 | `versions()` | The versions below. It cannot fail |
+| `open_calendar(text, zone, policy)` | The events of [a calendar file](#calendars), one per row |
 
 The same schedules can be queried [many at a time](#batches).
 
@@ -143,13 +144,14 @@ The answer is every occurrence that starts in the window and every one that is
 in progress at its start, so an item can start before the window. An end is
 exclusive, equals the start for a length of zero and can be out of order. The
 key names an occurrence within its schedule and equals the start for every
-format here.
+format here. In a row of [a calendar](#calendars) it can differ.
 
 `max_items` and the window are as for [pages](#pages). A page is `ok` even if
 it has no items. Its cursor is the start and the key of its last item, and is
 present only if another occurrence overlaps the window. The cursor can lie
 before the window. One whose start is at or after `end`, or whose two values
-differ, is `invalid` with the reason `Cursor`.
+differ, is `invalid` with the reason `Cursor`. In a row of a calendar the two can
+differ.
 
 An item that ends after year 9999 fails the page with `out-of-range`.
 
@@ -265,6 +267,65 @@ result or what is taken from `call`.
 
 [Measurements](performance.md#batches) at a million rows compare the two.
 
+## Calendars
+
+`open_calendar(text, zone, policy)` reads a calendar file by
+[its profile](icalendar.md). Its value is a `Calendar`: a [batch](#batches) with one
+row for each calendar object, component type and UID, in the order in which the
+first component of each begins. A row is an event with its changed and cancelled
+instances. A component without a UID has a row of its own.
+
+| Call | Value |
+|---|---|
+| `batch()` | The rows as a `Batch`, for every call that one has |
+| `kind(row)` | `VEVENT`, `VTODO` or `VJOURNAL` |
+| `uid(row)` | The decoded UID, or nothing for a row without one that can be read |
+| `method(row)` | The METHOD of the row's calendar object as written, or nothing |
+| `line(row)` | The line where the first component of the row begins, from 1 |
+
+The last four have no value past the last row. A row with a METHOD is
+[a message](icalendar.md#method) about an event and not a stored event. It is
+opened as any other.
+
+The arguments differ from those of [`open`](#opening-a-schedule):
+
+* **Text.** A stream of one or more calendar objects. It is text and not octets, so
+  a file with [a fold inside a character](icalendar.md#content-lines) has to be
+  unfolded before.
+* **Zone.** The zone of times without a TZID and of dates, or none. It has no part
+  in any other event, so it can be given for every file. A TZID is resolved by its
+  exact name in the bundled data, which `open` never does by itself. A VTIMEZONE of
+  the file is not used.
+* **Policy.** One for every row. None is `pre-transition`.
+* There is no format and no length. The length of an event comes from its file.
+
+`open_calendar` works in these steps:
+
+1. The faults [of the stream](icalendar.md#faults-of-the-stream) and its
+   [limits](icalendar.md#limits) fail the call.
+2. The zone is loaded. An unknown name is `missing-zone` for the call, even if no
+   event needs a zone.
+3. Each event is opened. [A fault of a row](icalendar.md#faults-of-a-row) is the
+   status of that row and never fails the call or another row.
+
+A file without events has no rows, which is not a fault. Each zone is loaded once.
+
+**Calls.** A handle of a row, from `Batch::get`, and the calls of a batch follow
+[the queries on a series](engine.md#queries-for-starts). They differ from those on a
+schedule in these points:
+
+* An item of `overlapping` or `spans` whose instance was moved has the start before
+  the move as its key. The key and the start of a cursor can differ too, so pass on
+  both. Two items can have one start.
+* `end_of` is `unsupported` with the reason `EndQuery`, since two items with one
+  start can have different ends. `overlapping` gives them.
+* `previous` is `unsupported` with the reason `PreviousQuery`, as for RRULE.
+
+For both, an instant out of range comes first.
+
+There is no call yet for the changed instances that no rule contains, and none
+for the line of a fault.
+
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
@@ -281,13 +342,13 @@ must pass on a number that it does not know. Names are stable as well.
 | Code | Name | Meaning |
 |---|---|---|
 | 0 | `ok` | The call has a value: a handle, an instant, a truth value or a page |
-| 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor in range: none were given, or each was excluded or skipped in a gap |
+| 1 | `known-empty` | `next` only. The schedule has no rule and holds no dates at all, whatever the cursor in range: none were given, or each was excluded or skipped in a gap. For a row of a calendar, [the contract](engine.md#queries-for-starts) says when |
 | 2 | `exhausted` | `next` and `previous` only. For `next`, no later occurrence through year 9999, and not `known-empty`. This is the answer after the last date of a schedule without a rule. For `previous`, no earlier occurrence from year 1 |
 | 3 | `invalid` | The input breaks the grammar or a range. See the reason |
-| 4 | `unsupported` | The input, or `previous` for its format, is outside the supported subset. See the reason |
+| 4 | `unsupported` | The input, or `previous` or `end_of` for its format, is outside the supported subset. See the reason |
 | 5 | `missing-zone` | The zone is absent, unknown or not the one that the text needs |
 | 6 | `out-of-range` | An instant or local time is outside years 1 through 9999 |
-| 7 | `input-limit` | The text or `max_items` is over its limit |
+| 7 | `input-limit` | The text, a part of a calendar file or `max_items` is over its limit |
 | 8 | `budget-exceeded` | The effort limit ran out |
 | 9 | `unsynchronized` | DTSTART is not an instance of its rule |
 | 10 | `missing-time` | A local time falls in a gap and the policy rejects it |
@@ -312,6 +373,11 @@ that range. The status differs: `unsupported` for `cron-quartz` and `invalid`
 for `cron-eventbridge`. The other fields of these formats use `CronValueRange`,
 and so does the year of `cron-temporal`, whose range is 2000–2100.
 
+`EndQuery` and the reasons that start with `Ical` exist only with the feature
+`ical` of the crate, which is on by default and adds `open_calendar`. The
+[WebAssembly module](wasm.md) is built without it. Numbers 256 to 259 are for a
+VTIMEZONE, so no call gives them yet.
+
 | Code | Reason | Text |
 |---|---|---|
 | 0 | `None` | |
@@ -321,6 +387,7 @@ and so does the year of `cron-temporal`, whose range is 2000–2100.
 | 4 | `UnexpectedStart` | start with a format that takes none |
 | 5 | `BatchShape` | batch columns, outputs or row range do not fit |
 | 6 | `PreviousQuery` | previous occurrence of an RRULE format |
+| 7 | `EndQuery` | end of an occurrence of a calendar file by its start |
 | 100 | `Cursor` | cursor |
 | 101 | `CursorVersion` | cursor format version |
 | 102 | `CursorSchedule` | cursor from another schedule |
@@ -470,3 +537,14 @@ and so does the year of `cron-temporal`, whose range is 2000–2100.
 | 246 | `ZeroLength` | length of zero |
 | 247 | `DateLength` | DATE with a length in hours, minutes or seconds |
 | 248 | `ExistingLength` | plan with a length already |
+| 249 | `IcalStructure` | BEGIN and END do not nest, or a line outside every calendar |
+| 250 | `IcalVersion` | VERSION |
+| 251 | `IcalScale` | CALSCALE |
+| 252 | `IcalRepeated` | repeated property |
+| 253 | `IcalUid` | UID |
+| 254 | `IcalSequence` | SEQUENCE |
+| 255 | `IcalMaster` | two components without RECURRENCE-ID |
+| 256 | `IcalOffset` | UTC offset of a time zone definition |
+| 257 | `IcalOnset` | local time of a time zone definition |
+| 258 | `IcalObservance` | time zone definition without an observance or an onset |
+| 259 | `IcalConflict` | time zone definitions that contradict each other |
