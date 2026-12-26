@@ -8,6 +8,7 @@
 //! The reader bounds the periods of a definition before it asks.
 use super::calendar::{date, DAY};
 use super::period::{Grid, Product};
+use super::rule::Freq::Yearly;
 use super::{LocalDateTime, RRule};
 
 impl RRule {
@@ -45,7 +46,8 @@ impl RRule {
     /// # Cost
     ///
     /// Each step examines the periods up to the next reading and keeps the
-    /// days of one period, at most 366, and the positions that BYSETPOS lists. It
+    /// days of one period, at most 366, and of a yearly rule with BYMONTH and
+    /// without BYSETPOS only the days of those months, and the positions that BYSETPOS lists. It
     /// does not walk through the readings before `start`. No budget bounds a step: a rule that
     /// selects nothing examines every period through `end`, which for a SECONDLY
     /// rule is every second. Choose `end` with that in mind.
@@ -58,11 +60,23 @@ impl RRule {
         let (LocalDateTime(seed), LocalDateTime(end)) = (start, end);
         let grid = Grid::new(self, seed);
         let anchor = date(seed / DAY);
+        // The rules of real zones are yearly and name a month. BYMONTH only
+        // filters the days of a year, so the other months need no search. A
+        // position counts in the whole year.
+        let named = self.freq == Yearly && !self.months.is_empty() && self.positions.is_empty();
+        let months = move |month: &u8| match named {
+            true => self.months.contains(&(*month as i8)),
+            false => *month == 1,
+        };
         (0..)
             .map_while(move |i| grid.period(i).filter(|period| period.start <= end))
+            .flat_map(move |period| {
+                let part = move |month| if named { period.only(month) } else { period };
+                (1..=12).filter(months).map(part)
+            })
             .filter_map(move |period| {
                 let product = self.product(seed, anchor, period)?;
-                // Only the first period begins before the start. It can have a
+                // Only the first year begins before the start. It can have a
                 // year of seconds there, so search for the place of the start.
                 let first = match period.start < seed {
                     true => at_or_after(&product, seed),

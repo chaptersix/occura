@@ -87,6 +87,22 @@ fn check(input: &[u8]) {
     };
     assert!(stream.events().len() <= 65_536);
     let names = names(input);
+    let asked = Cell::new(0);
+    let resolver = |name: &str| {
+        asked.set(asked.get() + 1);
+        match name.len() % 3 {
+            0 => Err(Error::MissingZone),
+            1 => zone(name),
+            _ => zone("Alias/Zone"),
+        }
+    };
+    // One mode for a file, and one memory of its definitions.
+    let mode = [
+        ical::Mode::ResolverOnly,
+        ical::Mode::UnknownNames,
+        ical::Mode::Always,
+    ][input.len() % 3];
+    let mut zones = ical::FileZones::new(mode, &resolver);
     let mut given = 0;
     let mut previous = 0;
     for (place, event) in stream.events().enumerate() {
@@ -121,19 +137,10 @@ fn check(input: &[u8]) {
         if place >= EVENTS {
             continue;
         }
-        let asked = Cell::new(0);
-        let resolver = |name: &str| {
-            asked.set(asked.get() + 1);
-            match name.len() % 3 {
-                0 => Err(Error::MissingZone),
-                1 => zone(name),
-                _ => zone("Alias/Zone"),
-            }
-        };
         let projection = zone("Projected/Zone").unwrap();
         for projection in [None, Some(&projection)] {
             asked.set(0);
-            match event.compile(&resolver, projection, PRE_TRANSITION) {
+            match event.compile_with(&mut zones, projection, PRE_TRANSITION) {
                 Ok(series) => query(&series),
                 Err(fault) => assert!((1..=lines).contains(&fault.line())),
             }

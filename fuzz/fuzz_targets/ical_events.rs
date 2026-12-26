@@ -6,14 +6,14 @@
 //! The model is slow and needs much memory for rules in seconds or minutes, so
 //! the tree has none: see [`RULES`].
 //!
-//! The zones from a VTIMEZONE in the three modes are not implemented. Each
-//! definition is compared alone, and rows are compiled with the resolver.
+//! Rows are compiled in one of the three modes for the zones of a file, and
+//! each definition is also compared alone.
 //!
 //! `OCCURA_PRINT=1` prints the file of each input, to replay a failure.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use occura::recurrence::ical;
+use occura::recurrence::ical::{self, FileZones, Mode};
 use occura::recurrence::{
     Error, Gap, Instant, Limits, Overlap, Policy, Transition, Zone, PRE_TRANSITION,
 };
@@ -331,7 +331,7 @@ fn definition(input: &mut Choices, lines: &mut Vec<String>) {
     lines.push("BEGIN:VTIMEZONE".into());
     lines.push(format!(
         "TZID:{}",
-        input.of(&["Depot", "Depot", "Test/Zone", "a^b"])
+        input.of(&["Depot", "No/Zone", "Test/Zone", "a^b"])
     ));
     for _ in 0..1 + input.below(3) {
         let kind = input.of(&["STANDARD", "DAYLIGHT"]);
@@ -514,7 +514,23 @@ fn clocks() -> &'static Clocks {
 
 const WINDOW: (&str, &str) = ("20240602T000000Z", "20240801T000000Z");
 
-fn compare_series(row: &model::Row, event: &ical::Event, project: bool, variant: usize) {
+/// The reader's side of the resolver.
+fn resolver(name: &str) -> Result<Zone, Error> {
+    match name {
+        "Test/Zone" | "Alias/Zone" => Ok(clocks().reader.clone()),
+        _ => Err(Error::MissingZone),
+    }
+}
+
+fn compare_series<'a>(
+    file: &reference::File,
+    row: &model::Row,
+    event: &ical::Event<'a>,
+    project: bool,
+    variant: usize,
+    mode: Mode,
+    file_zones: &mut FileZones<'a>,
+) {
     let zones = clocks();
     let (model_gap, model_fold, gap, overlap) = [
         (
@@ -548,17 +564,19 @@ fn compare_series(row: &model::Row, event: &ical::Event, project: bool, variant:
             fold: model_fold,
         },
     };
-    let resolve = |name: &str| match name {
-        "Test/Zone" | "Alias/Zone" => Ok(zones.reader.clone()),
-        _ => Err(Error::MissingZone),
-    };
     let policy = Policy {
         gap,
         overlap,
         ..PRE_TRANSITION
     };
-    let expected = row.compile(context);
-    let found = event.compile(&resolve, project.then_some(&zones.projecting), policy);
+    let model_mode = match mode {
+        Mode::ResolverOnly => reference::Mode::ResolverOnly,
+        Mode::UnknownNames => reference::Mode::UnknownNames,
+        Mode::Always => reference::Mode::Always,
+        _ => unreachable!("a fourth mode"),
+    };
+    let expected = file.compile(row, model_mode, context);
+    let found = event.compile_with(file_zones, project.then_some(&zones.projecting), policy);
     let (series, found) = match (expected, found) {
         (Ok(series), Ok(found)) => (series, found),
         (Err(model), Err(reader)) => {
@@ -644,7 +662,7 @@ fn compare_zone(file: &reference::File, row: &model::Row, event: &ical::Event, n
     }
 }
 
-fn check(octets: &[u8], project: bool, variant: usize) {
+fn check(octets: &[u8], project: bool, variant: usize, mode: Mode) {
     let expected = reference::File::read(octets).map_err(said);
     let found = ical::Stream::read(octets);
     let (file, stream) = match (expected, found) {
@@ -658,6 +676,7 @@ fn check(octets: &[u8], project: bool, variant: usize) {
     let rows: Vec<_> = file.rows.iter().map(|row| row.line).collect();
     assert_eq!(rows, lines, "the lines of the rows");
     let mut defined = false;
+    let mut file_zones = FileZones::new(mode, &resolver);
     for (row, event) in file.rows.iter().zip(stream.events()) {
         let kind = match row.kind {
             model::Kind::Event => ical::Kind::Event,
@@ -680,11 +699,11 @@ fn check(octets: &[u8], project: bool, variant: usize) {
             });
             assert_eq!(model, reader, "row {}: its lines", row.line);
         }
-        compare_series(row, &event, project, variant);
+        compare_series(&file, row, &event, project, variant, mode, &mut file_zones);
         // The definitions of an object are the same for all its rows.
         if !defined {
             defined = true;
-            for name in ["Depot", "Test/Zone", "a^b"] {
+            for name in ["Depot", "No/Zone", "Test/Zone", "a^b"] {
                 compare_zone(&file, row, &event, name);
             }
         }
@@ -694,14 +713,17 @@ fn check(octets: &[u8], project: bool, variant: usize) {
 fuzz_target!(|input: &[u8]| {
     let mut choices = Choices(input.iter());
     let project = choices.below(4) != 3;
-    let variant = [0, 0, 1, 2][choices.below(4)];
+    // One choice for the policy and the mode.
+    let both = choices.below(12);
+    let variant = [0, 0, 1, 2][both % 4];
+    let mode = [Mode::ResolverOnly, Mode::UnknownNames, Mode::Always][both / 4];
     let octets = file(&mut choices);
     static PRINT: OnceLock<bool> = OnceLock::new();
     if *PRINT.get_or_init(|| std::env::var_os("OCCURA_PRINT").is_some()) {
         eprintln!(
-            "project {project}, policy {variant}\n{}",
+            "project {project}, policy {variant}, mode {mode:?}\n{}",
             String::from_utf8_lossy(&octets)
         );
     }
-    check(&octets, project, variant);
+    check(&octets, project, variant, mode);
 });

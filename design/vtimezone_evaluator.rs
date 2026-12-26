@@ -6,9 +6,9 @@
 //! VTIMEZONE" of docs/icalendar.md decides. Report it, and change neither. See
 //! "Calendar files" in docs/testing.md.
 //!
-//! `Event::compile` does not have the modes yet. [`Row`]s are run by [`gives`], which
-//! chooses between a definition and the resolver by the mode, compiles the one
-//! component of the event and queries it. [`WAITING`] lists the rows it cannot run.
+//! Every row is compiled by `Event::compile_with` in the mode of its case, with one
+//! `FileZones` for the rows of a file. The zones that a case states are those of
+//! `Event::defined_zone`.
 #[allow(dead_code)]
 #[path = "corpus/written/cases.rs"]
 mod cases;
@@ -19,10 +19,10 @@ mod kit;
 mod vtimezone_cases;
 
 use cases::{Answer, Expect, Gives, Kind, Part, Row, Setting, Source};
-use occura::recurrence::ical::{self, Event, Stream};
+use occura::recurrence::ical::{self, Event, FileZones, Stream};
 use occura::recurrence::{
-    Basis, Context, Error, Gap, IanaZone, Instant, Limits, LocalDateTime, LocalMapping, Overlap,
-    Profile, RRule, Schedule, Zone,
+    Error, Gap, IanaZones, Instant, Limits, LocalDateTime, LocalMapping, Overlap, Policy, RRule,
+    Zone, Zones, PRE_TRANSITION,
 };
 use proptest::prelude::*;
 use proptest::string::string_regex;
@@ -32,32 +32,6 @@ use vtimezone_cases::{Case, Defined, Mode, Rest, ALL};
 
 const FIRST: i64 = -62_135_596_800;
 const LAST: i64 = 253_402_300_799;
-
-/// The rows that need the events of package Z4 part 2, by the file and the line of
-/// the row, with the reason. Their definitions are compared all the same.
-const WAITING: [(&str, usize, &str); 5] = [
-    (
-        "end-across-a-change-of-a-definition",
-        35,
-        "DUE is no property of a fragment",
-    ),
-    (
-        "fault-of-an-override-before-the-definition",
-        12,
-        "has an override",
-    ),
-    (
-        "faulty-definition-that-an-override-asks-for",
-        12,
-        "has overrides",
-    ),
-    ("override-in-a-zone-of-a-definition", 17, "has an override"),
-    (
-        "override-that-asks-for-the-definition",
-        17,
-        "has an override",
-    ),
-];
 
 // ---------------------------------------------------------------- the cases
 
@@ -96,90 +70,44 @@ fn at(fault: &ical::Fault) -> Fault {
     (named(fault.error()), fault.line())
 }
 
-/// The zone of a name for a row, by the mode and the setting of its case.
-fn zone(event: &Event<'_>, name: &str, mode: Mode, setting: &Setting) -> Result<Zone, Fault> {
-    let here = |error: String| (error, event.line());
-    let resolve = || match setting.names.iter().find(|known| known.0 == name) {
+/// What the resolver of a case answers.
+fn resolve(setting: &Setting, name: &str) -> Result<Zone, Error> {
+    match setting.names.iter().find(|known| known.0 == name) {
         // A resolver may answer a name with the zone of another name.
         Some(&(_, Answer::Zone(other))) => {
             assert_eq!(other, "Asia/Tokyo");
-            Ok(Zone::new(name, "resolver", 32_400, &[]).unwrap())
+            Zone::new(name, "resolver", 32_400, &[])
         }
-        Some(&(_, Answer::Fails(fault))) => Err(expected(fault)),
-        None => IanaZone::load(name)
-            .map(|zone| zone.as_zone())
-            .map_err(|error| named(&error)),
-    };
-    let defined = || event.defined_zone(name).map_err(|fault| at(&fault));
-    match mode {
-        Mode::ResolverOnly => resolve().map_err(here),
-        Mode::UnknownNames => match resolve() {
-            Err(error) if error == "MissingZone" => defined()?.ok_or_else(|| here(error)),
-            answer => answer.map_err(here),
-        },
-        Mode::Always => match defined()? {
-            Some(zone) => Ok(zone),
-            None => resolve().map_err(here),
-        },
+        Some(&(_, Answer::Fails(cases::Fault::OutOfRange))) => Err(Error::OutOfRange),
+        Some(&(_, Answer::Fails(other))) => panic!("no case has {other:?} here"),
+        None => IanaZones.zone(name),
     }
 }
 
-/// The items of an event in the window of the case, or its fault. The event has one
-/// component, which is a master.
-fn gives(event: &Event<'_>, mode: Mode, setting: &Setting) -> Result<Vec<Item3>, Fault> {
-    if let Some(fault) = event.fault() {
-        return Err(at(fault));
-    }
-    let mut components = event.components();
-    let master = components.next().unwrap();
-    assert!(components.next().is_none(), "an override");
-    let mut fragment = String::new();
-    let mut open = 0;
-    for line in master.lines().unwrap() {
-        let name = line.text().split([':', ';']).next().unwrap().to_uppercase();
-        match name.as_str() {
-            "BEGIN" => open += 1,
-            "END" => open -= 1,
-            "DTSTART" | "DTEND" | "DURATION" | "RRULE" | "RDATE" | "EXDATE" if open == 1 => {
-                // `^^` is the one escape that a TZID of these files has.
-                fragment += &line.text().replace("^^", "^");
-                fragment += "\r\n";
-            }
-            "RECURRENCE-ID" | "DUE" | "EXRULE" if open == 1 => panic!("{name}"),
-            _ => {}
-        }
-    }
-    let here = |error: Error| (named(&error), event.line());
-    let schedule = Schedule::parse(&fragment).map_err(here)?;
-    let zone = match schedule.basis() {
-        Basis::Utc => None,
-        Basis::Zoned(name) => Some(zone(event, name, mode, setting)?),
-        Basis::Floating | Basis::Date => {
-            let name = setting.projection.expect("a projection zone");
-            Some(IanaZone::load(name).unwrap().as_zone())
-        }
+/// The items of an event in the window of the case, or its fault.
+fn gives<'a>(
+    event: &Event<'a>,
+    zones: &mut FileZones<'a>,
+    setting: &Setting,
+) -> Result<Vec<Item3>, Fault> {
+    let projection = setting.projection.map(|name| IanaZones.zone(name).unwrap());
+    let policy = Policy {
+        gap: match setting.gap {
+            cases::Gap::Default => PRE_TRANSITION.gap,
+            cases::Gap::Skip => Gap::Skip,
+            cases::Gap::Error => Gap::Error,
+        },
+        overlap: match setting.overlap {
+            cases::Overlap::Default => PRE_TRANSITION.overlap,
+            cases::Overlap::Later => Overlap::Later,
+            cases::Overlap::Both => Overlap::Both,
+        },
+        ..PRE_TRANSITION
     };
-    let plan = match zone {
-        None => schedule.compile(),
-        Some(zone) => {
-            let mut context = Context::new(zone, Profile::Rfc5545V1);
-            context = match setting.gap {
-                cases::Gap::Default => context,
-                cases::Gap::Skip => context.with_gap(Gap::Skip),
-                cases::Gap::Error => context.with_gap(Gap::Error),
-            };
-            context = match setting.overlap {
-                cases::Overlap::Default => context,
-                cases::Overlap::Later => context.with_overlap(Overlap::Later),
-                cases::Overlap::Both => context.with_overlap(Overlap::Both),
-            };
-            context.compile(&schedule)
-        }
-    };
+    let series = event.compile_with(zones, projection.as_ref(), policy);
+    let series = series.map_err(|fault| at(&fault))?;
     let window = instant(setting.window.0)..instant(setting.window.1);
-    let page = plan
-        .and_then(|plan| plan.overlapping(window, Limits::default()))
-        .map_err(here)?;
+    let page = series.overlapping(window, Limits::default()).unwrap();
     assert_eq!(page.more(), None);
     let items = page.items().iter();
     Ok(items
@@ -266,21 +194,16 @@ fn check(case: &Case) -> [usize; 3] {
     let stream = stream.unwrap();
     assert_eq!(stream.events().len(), rows.len());
     let mut compared = [0; 3];
+    let mode = match case.mode {
+        Mode::ResolverOnly => ical::Mode::ResolverOnly,
+        Mode::UnknownNames => ical::Mode::UnknownNames,
+        Mode::Always => ical::Mode::Always,
+    };
+    let resolver = |name: &str| resolve(&case.case.setting, name);
+    let mut zones = FileZones::new(mode, &resolver);
     for row in rows {
         let event = event(&stream, row);
-        let waiting =
-            |entry: &&(&str, usize, &str)| (entry.0, entry.1) == (case.case.name, row.line);
-        if WAITING.iter().any(|entry| waiting(&entry)) {
-            // Of a fault in a definition the zone alone can tell.
-            if let Gives::Fails((fault, line, _)) = row.gives {
-                if line < row.line {
-                    let found = event.defined_zone("Depot").unwrap_err();
-                    assert_eq!(at(&found), (expected(fault), line));
-                }
-            }
-            continue;
-        }
-        let found = gives(&event, case.mode, &case.case.setting);
+        let found = gives(&event, &mut zones, &case.case.setting);
         match row.gives {
             Gives::Items(items) => {
                 let items = items
@@ -333,23 +256,7 @@ fn every_case() {
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     assert_eq!(all.len(), 205);
     // Rows with items, rows with a fault, and zones.
-    assert_eq!(compared, [138, 182, 122]);
-}
-
-/// Each waiting row is in the table, and needs what its reason says.
-#[test]
-fn the_waiting_rows_exist() {
-    for (name, line, _) in WAITING {
-        let mut cases = ALL.iter().copied().flatten();
-        let case = cases.find(|case| case.case.name == name).unwrap();
-        let Expect::Rows(rows) = case.case.expect else {
-            panic!("{name} has no rows")
-        };
-        assert!(rows.iter().any(|row| row.line == line), "{name}");
-        let octets = octets(&case.case);
-        let text = String::from_utf8(octets).unwrap();
-        assert!(text.contains("\nRECURRENCE-ID") || text.contains("\nDUE"));
-    }
+    assert_eq!(compared, [141, 184, 122]);
 }
 
 // ---------------------------------------------------------------- properties

@@ -1,9 +1,7 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use occura::recurrence::cron::{Cron, Dialect};
-use occura::recurrence::temporal::{
-    Calendar, CronString, Field, Interval, Range, Spec, SpecPlan,
-};
+use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec, SpecPlan};
 use occura::recurrence::*;
 
 const WORK: usize = 2_000;
