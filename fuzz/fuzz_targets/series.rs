@@ -577,6 +577,8 @@ fn end(bytes: &mut Bytes, basis: Basis, label: i64) -> Option<String> {
     let length = i64::from(bytes.next());
     match (choice, basis) {
         (0 | 1, _) => None,
+        // More than 8,213 years, so past the last one from 2024.
+        (2, _) if length >= 240 => Some("DURATION:P3000000D".into()),
         (2, _) => Some(format!("DURATION:P{}D", 1 + length % 4)),
         (3 | 4, Basis::Date) => Some(line("DTEND", basis, label + DAY * (1 + length % 4))),
         (_, Basis::Date) => Some(format!("DURATION:P{}W", 1 + length % 2)),

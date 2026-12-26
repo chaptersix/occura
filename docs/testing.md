@@ -804,9 +804,10 @@ series in it. The answers are equal, and a fault is one that the model allows. I
 checks that joined pages equal one call and that more `work` never changes an answer. Its
 seeds, `fuzz/seeds/series/cases-*`, ask every case of
 [series_cases.rs](../design/series_cases.rs), which a test in
-[series_table.rs](../design/series_table.rs) checks. Two more hold what random bytes
+[series_table.rs](../design/series_table.rs) checks. Four more hold what random bytes
 rarely reach: `lookahead-behind-a-rejected-label`, where two sources fail in different
-ways, and `cursor-key-before-the-start`. A change to the encoding needs new ones. Its runs
+ways, `cursor-key-before-the-start`, `equal-starts-in-a-set` and
+`end-past-the-last-year`, with a rejected label behind that item. A change to the encoding needs new ones. Its runs
 start with long inputs, because short ones reach little. The cases with thousands of
 overrides made by a rule, and the questions of the cases on a set, are left to
 [series_evaluator.rs](../design/series_evaluator.rs). The work is not compared, because

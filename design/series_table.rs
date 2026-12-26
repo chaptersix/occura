@@ -356,7 +356,6 @@ fn cases_are_well_formed() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// The two lists hold no case that would pass without them.
 /// A seed of `fuzz/fuzz_targets/series.rs` is 3, the index of its first case in two
 /// bytes and the number of cases after that one.
 #[test]
@@ -379,6 +378,7 @@ fn the_seeds_of_the_fuzz_target_hold_every_case() {
     assert_eq!(asked, all);
 }
 
+/// The two lists hold no case that would pass without them.
 #[test]
 fn exceptions_are_needed() {
     for name in MALFORMED {
