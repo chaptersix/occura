@@ -17,18 +17,6 @@ pub(super) struct Period {
     end: i64,
 }
 
-#[cfg(feature = "ical")]
-impl Period {
-    /// A month of a period that is one year.
-    pub fn only(self, month: u8) -> Self {
-        let first = self::month(self.start / DAY) + i64::from(month) - 1;
-        Self {
-            start: month_start(first),
-            end: month_start(first + 1),
-        }
-    }
-}
-
 // A fixed-size period counts seconds. Monthly and yearly rules count months.
 pub(super) struct Grid {
     base: i64,
@@ -286,6 +274,24 @@ impl RRule {
             .is_some_and(|p| p.contains(seed))
     }
     pub(super) fn product(&self, seed: i64, anchor: Date, p: Period) -> Option<Product<'_>> {
+        self.product_of(seed, p, || self.dates(anchor, p))
+    }
+    /// The days that the date parts select, by a test of each.
+    #[inline]
+    pub(super) fn dates(&self, anchor: Date, p: Period) -> Vec<i64> {
+        (p.start / DAY..=(p.end - 1) / DAY)
+            .filter(|&d| self.selects(anchor, date(d)))
+            .collect()
+    }
+    /// The product of the period with its days, which are asked for only if the
+    /// clock parts select something.
+    #[inline]
+    pub(super) fn product_of(
+        &self,
+        seed: i64,
+        p: Period,
+        days: impl FnOnce() -> Vec<i64>,
+    ) -> Option<Product<'_>> {
         super::query::effort::spend();
         let part = |unit, radix| ((seed / unit) % radix) as u8;
         let now = |unit, radix| ((p.start / unit) % radix) as u8;
@@ -307,9 +313,7 @@ impl RRule {
             now(1, 60),
             self.freq != Secondly,
         )?;
-        let days: Vec<_> = (p.start / DAY..=(p.end - 1) / DAY)
-            .filter(|&d| self.selects(anchor, date(d)))
-            .collect();
+        let days = days();
         let size = days.len() * hours.len() * minutes.len() * seconds.len();
         if size == 0 {
             return None;
