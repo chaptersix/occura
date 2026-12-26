@@ -311,6 +311,32 @@ fn zones_with_other_names() {
     assert_eq!(series.map(|_| ()), Err((Invalid(Reason::Tzid), 4)));
 }
 
+/// The closure gives the bundled zone for one TZID, and the file defines the other,
+/// whose name is that of the bundled zone.
+#[test]
+fn a_definition_and_an_alias_with_one_name() {
+    let text = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VTIMEZONE\nTZID:America/New_York\n\
+        BEGIN:STANDARD\nDTSTART:20231105T020000\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\n\
+        END:STANDARD\nEND:VTIMEZONE\nBEGIN:VEVENT\nUID:a@example.com\n\
+        DTSTART;TZID=America/New_York:20240103T120000\n\
+        DTEND;TZID=Eastern Standard Time:20240103T130000\nEND:VEVENT\nEND:VCALENDAR\n";
+    let alias = |name: &str| {
+        IanaZones.zone(match name {
+            "Eastern Standard Time" => "America/New_York",
+            name => name,
+        })
+    };
+    let stream = Stream::read(text.as_bytes()).unwrap();
+    let event = stream.events().next().unwrap();
+    let compile = |mode| {
+        let series = event.compile_with(&mut FileZones::new(mode, &alias), None, PRE_TRANSITION);
+        series.map(|_| ()).map_err(pair)
+    };
+    assert_eq!(compile(Mode::ResolverOnly), Ok(()));
+    assert_eq!(compile(Mode::UnknownNames), Ok(()));
+    assert_eq!(compile(Mode::Always), Err((Invalid(Reason::Tzid), 11)));
+}
+
 /// A master in UTC gives its overrides the policy of the caller.
 #[test]
 fn the_policy_of_an_override_of_a_master_in_utc() {

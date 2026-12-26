@@ -116,6 +116,8 @@ struct Table {
     version: Box<str>,
     initial: i32,
     changes: Box<[Transition]>,
+    /// The greatest offset less the least one, over the supported instants.
+    width: i64,
 }
 impl Zone {
     /// Build a snapshot from caller-supplied transitions, for example to use
@@ -152,12 +154,19 @@ impl Zone {
         changes: &[Transition],
     ) -> Result<Self, Error> {
         let (min, max) = Self::validate(name, version, initial, changes)?;
+        // Found once, since a query can ask for it for each range or member.
+        let (least, greatest) = match changes.split_first() {
+            // No supported instant has the initial offset.
+            Some((first, rest)) if first.at.0 == 0 => offset_range(first.offset, rest),
+            _ => (min, max),
+        };
         Ok(Self {
             source: Source::Table(Shared::new(Table {
                 name: name.into(),
                 version: version.into(),
                 initial,
                 changes: changes.into(),
+                width: greatest - least,
             })),
             min,
             max,
@@ -299,21 +308,14 @@ impl Zone {
     }
     /// The greatest offset less the least one, over the supported instants.
     pub(super) fn offset_width(&self) -> i64 {
-        let (min, max) = match &self.source {
+        match &self.source {
             #[cfg(feature = "iana")]
-            Source::Iana(zone) => {
-                return zone.width.get(|| {
-                    let (min, max) = zone.offset_range();
-                    max - min
-                })
-            }
-            Source::Table(table) => match table.changes.split_first() {
-                // No supported instant has the initial offset.
-                Some((first, rest)) if first.at.0 == 0 => offset_range(first.offset, rest),
-                _ => (self.min, self.max),
-            },
-        };
-        max - min
+            Source::Iana(zone) => zone.width.get(|| {
+                let (min, max) = zone.offset_range();
+                max - min
+            }),
+            Source::Table(table) => table.width,
+        }
     }
     /// The local reading at an instant, which can leave the civil range.
     pub(super) fn reading(&self, t: i64) -> Result<i64, Error> {
@@ -1228,10 +1230,12 @@ impl Zone {
             version,
             initial,
             changes,
+            width,
         } = &**table;
         *min == other.min
             && *max == other.max
             && *initial == theirs.initial
+            && *width == theirs.width
             && *name == theirs.name
             && *version == theirs.version
             && changes.len() == theirs.changes.len()

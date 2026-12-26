@@ -293,7 +293,8 @@ impl<'a> Event<'a> {
     /// * [`Error::Unsupported`] with [`Reason::Parameter`] for an override with
     ///   `RANGE=THISANDPRIOR`, which RFC 5545 deprecates
     /// * [`Error::Invalid`] with [`Reason::Tzid`] for a zone from `zones` whose
-    ///   name has a quote or a control character other than HTAB
+    ///   name has a quote or a control character other than HTAB, or that has
+    ///   the name of another zone of the event but not its version
     /// * [`Error::InputLimit`] for more than 65,536 overrides, or if the
     ///   recurrence properties of the master, or the times of one override, take
     ///   more than 65,536 octets with the name of the zone in the place of the
