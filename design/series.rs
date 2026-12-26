@@ -1569,6 +1569,185 @@ fn a_quoted_tzid_is_the_zone_without_the_quotes() {
     each_dated_line(";VALUE=\"DATE\":20240604", Some(Fault::ValueType));
 }
 
+/// The fault of reading or building the June series with one override, given line by line.
+fn refused_text(override_lines: &str) -> Option<Fault> {
+    let new_york = zone("America/New_York");
+    let build = |o| Series::build(Some(master(JUNE)), &[o], &new_york, STRICT);
+    Override::read(override_lines).and_then(build).err()
+}
+
+/// "A `:` or `;` between quotes separates nothing. A line is malformed [...] if it has no
+/// `:` outside quotes or nothing before the first `:` or `;`".
+#[test]
+fn an_override_with_an_open_quote_is_invalid() {
+    let open = [
+        ";TZID=\"America/New_York:20240604T120000",
+        ";X-A=a\"b:20240604T120000",
+        // Three quotes, of which the last one opens. X-A alone would be `Unsupported`.
+        ";X-A=\"a\"\":20240604T120000",
+        ";VALUE=TIME;TZID=\"America/New_York:20240604T120000",
+    ];
+    for line in open {
+        each_dated_text(line, Some(Fault::Invalid));
+    }
+    // A quote in a value opens nothing: the value has no such form.
+    each_dated_text(":\"20240604T120000Z", Some(Fault::Invalid));
+}
+
+/// `each_dated_line` for lines that `Override::read` can refuse.
+#[track_caller]
+fn each_dated_text(line: &str, want: Option<Fault>) {
+    let key = "RECURRENCE-ID;TZID=America/New_York:20240604T120000";
+    let key_line = format!("RECURRENCE-ID{line}");
+    assert_eq!(refused_text(&key_line), want, "{line}");
+    for name in ["DTSTART", "DTEND", "DTSTAMP"] {
+        let o = format!("{key}\n{name}{line}");
+        assert_eq!(refused_text(&o), want, "{o}");
+    }
+}
+
+/// "A malformed line is `Invalid(Reason::ContentLine)`, whatever its property, so also a
+/// SUMMARY and also in an override that is cancelled or dropped. [...] It comes after the
+/// faults of the overrides before it."
+#[test]
+fn a_malformed_line_of_an_override() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    for line in [
+        "DTSTART",
+        "DTSTART;TZID=\"America/New_York:20240604T120000",
+        ":x",
+        ";A=1:x",
+        "SUMMARY",
+        "SUMMARY;X-A=\"a:b",
+        "STATUS",
+        "SEQUENCE;X-A=\"a:1",
+    ] {
+        let invalid = Some(Fault::Invalid);
+        let o = format!("{key} {line}");
+        assert_eq!(refused(&[&o]), invalid, "{o}");
+        // The line of the key can be the malformed one.
+        assert_eq!(refused(&[line]), invalid, "{line}");
+        assert_eq!(refused(&[&format!("{o} STATUS:CANCELLED")]), invalid);
+        // The second one is kept, as it has the greater SEQUENCE.
+        let later = format!("{key} SEQUENCE:1");
+        assert_eq!(refused(&[&o, &later]), invalid);
+        // Before the other faults of the override, in whatever order the lines are.
+        for other in [
+            "RECURRENCE-ID;X-A=1:x",
+            "RECURRENCE-ID;RANGE=THISANDPRIOR@20240604T120000",
+            "RECURRENCE-ID@20240604T120000 RRULE:FREQ=DAILY",
+            "RECURRENCE-ID:20240604T120060Z",
+            BERLIN_KEY,
+            MISSING_KEY,
+        ] {
+            assert!(![None, invalid].contains(&refused(&[other])), "{other}");
+            assert_eq!(refused(&[&format!("{other} {line}")]), invalid);
+            // After a fault of an earlier override, and before one of a later one.
+            assert_eq!(refused(&[other, &o]), refused(&[other]));
+            assert_eq!(refused(&[&o, other]), invalid);
+        }
+        // Step 5 of an earlier override comes after it, and the master before it.
+        let forbidden = format!("{key} DTSTART;X-A=1:x");
+        assert_eq!(refused(&[&forbidden]), Some(Fault::Parameter));
+        let next = format!("RECURRENCE-ID@20240605T120000 {line}");
+        assert_eq!(refused(&[&forbidden, &next]), invalid);
+        let master = format!("{JUNE} EXDATE;X-A=1:x");
+        let built = build(&master, &[&o], "America/New_York", STRICT);
+        assert_eq!(built.err(), Some(Fault::Parameter));
+        assert_eq!(alone(&[&o], "America/New_York").err(), invalid);
+    }
+    // In an override a list is a fault of the form.
+    let list = format!("{key} DTSTART:20240604T190000Z,20240604T190060Z");
+    assert_eq!(refused(&[&list]), Some(Fault::Invalid));
+}
+
+/// "A TZID with a quote other than the two around it is `Invalid(ParameterQuotes)`. Quotes
+/// in another parameter are not judged."
+#[test]
+fn other_quotes_in_a_tzid_are_invalid() {
+    for tzid in [
+        "\"America\"/New_York",
+        "America\"/New\"_York",
+        "\"\"America/New_York\"\"",
+        "\"America/\"\"New_York\"",
+        "\"\"\"\"",
+    ] {
+        each_dated_text(
+            &format!(";TZID={tzid}:20240604T120000"),
+            Some(Fault::Invalid),
+        );
+        // "Each has its own fault where it is read", from left to right.
+        let line = format!(";TZID={tzid};X-A=1:20240604T120000");
+        each_dated_text(&line, Some(Fault::Invalid));
+        let line = format!(";X-A=1;TZID={tzid}:20240604T120000");
+        each_dated_text(&line, Some(Fault::Parameter));
+    }
+    // The `:` in quotes is no end of the line, so X-A is read, and refused by its name.
+    for quoted in ["a\"b\"", "a\"b:c;d\"", "\"a\"b"] {
+        let line = format!(";X-A={quoted}:20240604T120000");
+        each_dated_text(&line, Some(Fault::Parameter));
+    }
+}
+
+/// "The names of properties and the value `CANCELLED` compare without regard to case."
+#[test]
+fn names_of_properties_and_cancelled_compare_without_regard_to_case() {
+    let moved = ["0604T1600: 0604T1900-0604T2030"];
+    let names = "recurrence-id@20240604T120000 DtStart@20240604T150000 dtend@20240604T163000";
+    june(&ny(JUNE, &[names]), &[4], &moved);
+    let key = "RECURRENCE-ID@20240604T120000";
+    for (line, want) in [
+        ("dtstart:x", Fault::Invalid),
+        ("Dtstart;X-A=1:x", Fault::Parameter),
+        ("dtend:x", Fault::Invalid),
+        ("duration:PT0S", Fault::Invalid),
+        ("sequence:-1", Fault::Invalid),
+        ("dtstamp:20240601T000000", Fault::ExpectedUtc),
+        ("rrule:FREQ=DAILY", Fault::Property),
+        ("rdate:x", Fault::Property),
+        ("exDate:x", Fault::Property),
+        ("exrule:x", Fault::Property),
+        // Two lines of one property.
+        (
+            "DTSTART@20240604T150000 dtstart@20240604T150000",
+            Fault::Invalid,
+        ),
+        ("STATUS:CONFIRMED status:CONFIRMED", Fault::Invalid),
+        ("recurrence-id@20240604T120000", Fault::Invalid),
+    ] {
+        let o = format!("{key} {line}");
+        assert_eq!(refused(&[&o]), Some(want), "{o}");
+    }
+    let range = "recurrence-id;RANGE=THISANDFUTURE@20240607T120000 dtstart@20240607T150000 dtend@20240607T160000";
+    june(
+        &ny(JUNE, &[range]),
+        &[7],
+        &["0607T1600: 0607T1900-0607T2000"],
+    );
+    for status in [
+        "STATUS:cancelled",
+        "status:CANCELLED",
+        "Status;X-A=1:Cancelled",
+    ] {
+        june(&ny(JUNE, &[&format!("{JUNE_4} {status}")]), &[4], &[]);
+    }
+    // Any other STATUS has no effect.
+    for status in ["STATUS:canceled", "STATUS:cancelled-"] {
+        june(&ny(JUNE, &[&format!("{JUNE_4} {status}")]), &[4], &moved);
+    }
+}
+
+/// "The quotes are not part of the zone name", in a master too.
+#[test]
+fn a_master_with_a_quoted_tzid_has_the_zone_without_the_quotes() {
+    let quoted = JUNE.replace('@', ";TZID=\"America/New_York\":");
+    let moved = ["0604T1600: 0604T1900-0604T2030"];
+    // The key has the TZID without quotes, which is one basis.
+    june(&ny(&quoted, &[JUNE_4]), &[4], &moved);
+    let o = JUNE_4.replace('@', ";TZID=\"America/New_York\":");
+    june(&ny(&quoted, &[&o]), &[4], &moved);
+}
+
 /// "One without `=` is `Invalid(Parameter)`", also "an empty parameter".
 #[test]
 fn a_parameter_without_a_value_is_invalid() {

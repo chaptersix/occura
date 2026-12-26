@@ -722,9 +722,9 @@ fn the_first_fault_of_a_plain_list() {
     }
 }
 
-/// "A list in DTSTART or DTEND is read value by value before it is refused as a list, so
-/// two bases in it are Unsupported(Reason::MixedTimeBases). [...] With one basis [...]
-/// the list is Invalid".
+/// "The values of a list in DTSTART or DTEND are read from left to right, each finished
+/// before the next: its form, its basis, and then whether it is a repetition. [...] With one
+/// basis [...] the list is Invalid".
 #[test]
 fn a_list_where_one_date_belongs() {
     let (floating, utc) = ("20240604T120000", "20240604T160000Z");
@@ -740,6 +740,20 @@ fn a_list_where_one_date_belongs() {
             Fault::LeapSecond,
         );
         fails(&format!("{before}{utc},20240605T160000Z"), Fault::Invalid);
+        // The second value is "the last one read".
+        for third in [floating, "20240605T160060Z"] {
+            let list = format!("{before}{utc},20240605T160000Z,{third}");
+            fails(&list, Fault::Invalid);
+        }
+    }
+    // "On whichever line it stands", and its basis before the repetition.
+    let end = format!("DTSTART:20240603T160000Z DTEND:{utc}");
+    for (second, want) in [
+        ("20240604T160000Z,20240605T160000", Fault::Invalid),
+        ("20240604T160000,20240605T160000Z", Fault::MixedTimeBases),
+        ("20240604T160060Z,20240605T160000Z", Fault::LeapSecond),
+    ] {
+        fails(&format!("{end} DTEND:{second}"), want);
     }
     fails(&format!("DTSTART:{floating},{utc}"), Fault::MixedTimeBases);
     fails("DTSTART:20240604T120000,20240605T120000", Fault::Invalid);
@@ -867,6 +881,89 @@ fn a_parameter_without_a_value() {
         "RRULE;X-A:FREQ=DAILY",
     ] {
         fails(&format!("{START} {line}"), Fault::Parameter);
+    }
+}
+
+/// "accepts a quoted TZID, which can contain `:`, `;` or `,`. The quotes are not part of the
+/// zone name."
+#[test]
+fn a_quoted_tzid_is_the_zone_without_the_quotes() {
+    let quoted = |text: &str| text.replace('@', ";TZID=\"America/New_York\":");
+    // 12:00 is 17:00Z on March 9 and 16:00Z from March 10.
+    let noons = "0309T1700 0310T1600 0311T1600";
+    same(&quoted(NOONS), DEFAULT, noons);
+    // Lines with and without quotes have one basis.
+    let without = quoted("EXDATE@20240310T120000");
+    same(
+        &format!("{NOONS} {without}"),
+        DEFAULT,
+        "0309T1700 0311T1600",
+    );
+    let end = format!(
+        "{} DTEND@20240309T123000",
+        quoted("DTSTART@20240309T120000")
+    );
+    same(&end, DEFAULT, "0309T1700-0309T1730");
+}
+
+/// "A line is malformed, Invalid(Reason::ContentLine), if it has no `:` outside quotes or
+/// nothing before the first `:` or `;` [...] reported in line order and before an unknown
+/// name is."
+#[test]
+fn a_malformed_line() {
+    for line in [
+        "DTSTART",
+        "DTSTART;TZID=\"America/New_York:20240604T120000",
+        ":x",
+        ";A=1:x",
+        ";A=1",
+        "SUMMARY",
+        "SUMMARY;X-A=\"a:b",
+        "RRULE",
+        "RRULE;X-A=\"a:FREQ=DAILY",
+        "DURATION;X-A=\"a:PT1H",
+    ] {
+        fails(line, Fault::Invalid);
+        fails(&format!("{START} {line}"), Fault::Invalid);
+        // A line before it has its own fault first.
+        let earlier = format!("{START} EXDATE;X-A=1:x {line}");
+        fails(&earlier, Fault::Parameter);
+        fails(&format!("{START} {line} EXDATE;X-A=1:x"), Fault::Invalid);
+    }
+}
+
+/// "A quoted value of VALUE names no value type and is Unsupported(Reason::ValueType)."
+#[test]
+fn a_quoted_value_of_value() {
+    for line in [
+        "DTSTART;VALUE=\"DATE\":20240604",
+        "DTSTART:20240603T160000Z DTEND;VALUE=\"DATE-TIME\":20240604T160000Z",
+        "DTSTART:20240603T160000Z RDATE;VALUE=\"PERIOD\":20240604T160000Z/PT1H",
+        "DTSTART:20240603T160000Z EXDATE;VALUE=\"date\";VALUE=DATE:x",
+    ] {
+        fails(line, Fault::ValueType);
+    }
+    fails("DTSTART;VALUE=\"\":20240604T160000Z", Fault::Invalid);
+}
+
+/// "A TZID with a quote other than the two around it is `Invalid(ParameterQuotes)`. Quotes in
+/// another parameter are not judged."
+#[test]
+fn quotes_in_other_places() {
+    for name in ["DTEND", "RDATE", "EXDATE"] {
+        for (list, want) in [
+            ("TZID=\"America/New_York", Fault::Invalid),
+            ("X-A=a\"b", Fault::Invalid),
+            ("VALUE=TEXT;X-A=\"", Fault::Invalid),
+            ("TZID=\"America\"/New_York", Fault::Invalid),
+            ("TZID=America\"/New\"_York", Fault::Invalid),
+            ("TZID=\"America\"/New_York;X-A=1", Fault::Invalid),
+            ("X-A=1;TZID=\"America\"/New_York", Fault::Parameter),
+            ("X-A=a\"b\"", Fault::Parameter),
+            ("X-A=\"b:c;d\"", Fault::Parameter),
+        ] {
+            fails(&format!("{START} {name};{list}:20240604T120000"), want);
+        }
     }
 }
 
