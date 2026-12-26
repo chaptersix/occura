@@ -2344,7 +2344,7 @@
       "why": "File B: June 3, 5, 6 and 7 from 16:00Z to 17:00Z, and June 4 from 19:00Z to 20:30Z. The key of the moved item is its original start.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nRECURRENCE-ID;TZID=America/New_York:20240604T120000\r\nDTSTART;TZID=America/New_York:20240604T150000\r\nDTEND;TZID=America/New_York:20240604T163000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a@example.com", "method": null, "line": 4}
+        {"status": 0, "type": "VEVENT", "uid": "a@example.com", "method": null, "line": 4, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2380,7 +2380,7 @@
       "why": "June 4 is moved to June 5 at noon, for two hours. Both items of June 5 start at 16:00Z, in the order of their keys, and the cursor is the start and the key of the last item.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nRECURRENCE-ID;TZID=America/New_York:20240604T120000\r\nDTSTART;TZID=America/New_York:20240605T120000\r\nDURATION:PT2H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a@example.com", "method": null, "line": 3}
+        {"status": 0, "type": "VEVENT", "uid": "a@example.com", "method": null, "line": 3, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2406,10 +2406,10 @@
       "why": "A row does not affect the others. Two of the four events fail, and each call answers for the other two. The third call may attempt two rows and the fourth takes the rest.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240603T090000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20240603T100000Z\r\nRRULE:FREQ=OFTEN\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Nowhere/Town:20240603T120000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3},
-        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "b", "method": null, "line": 8},
-        {"status": 5, "type": "VEVENT", "uid": "c", "method": null, "line": 13},
-        {"status": 0, "type": "VEVENT", "uid": "d", "method": null, "line": 17}
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
+        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "b", "method": null, "line": 8, "fault_line": 8},
+        {"status": 5, "type": "VEVENT", "uid": "c", "method": null, "line": 13, "fault_line": 13},
+        {"status": 0, "type": "VEVENT", "uid": "d", "method": null, "line": 17, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2440,10 +2440,10 @@
       "why": "The rows a and b are one group, and c and d the other. The failing rows are in neither result.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240603T090000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20240603T100000Z\r\nRRULE:FREQ=OFTEN\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Nowhere/Town:20240603T120000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3},
-        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "b", "method": null, "line": 8},
-        {"status": 5, "type": "VEVENT", "uid": "c", "method": null, "line": 13},
-        {"status": 0, "type": "VEVENT", "uid": "d", "method": null, "line": 17}
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
+        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "b", "method": null, "line": 8, "fault_line": 8},
+        {"status": 5, "type": "VEVENT", "uid": "c", "method": null, "line": 13, "fault_line": 13},
+        {"status": 0, "type": "VEVENT", "uid": "d", "method": null, "line": 17, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2459,19 +2459,19 @@
       "why": "Under reject, one row for each status of open and of a query. 23:59:59 on the last day is in year 10000 in UTC, and June 3, 2024 is a Monday. 02:30 on March 10 does not exist in New York and 01:30 on November 3 occurs twice. The last call allows no work.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:empty\r\nDUE:20240603T170000Z\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:over\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:invalid\r\nDTSTART:20240603T090000Z\r\nRRULE:FREQ=OFTEN\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:unsupported\r\nDTSTART:20240603T090000Z\r\nEXRULE:FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:floating\r\nDTSTART:20240603T120000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:late\r\nDTSTART;TZID=America/New_York:99991231T235959\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:wide\r\nDTSTART;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1;X-A=1:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:tuesdays\r\nDTSTART:20240603T090000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=TU\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:gap\r\nDTSTART;TZID=America/New_York:20240310T023000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:overlap\r\nDTSTART;TZID=America/New_York:20241103T013000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:into-the-gap\r\nDTSTART;TZID=America/New_York:20240309T023000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:into-the-overlap\r\nDTSTART;TZID=America/New_York:20241102T013000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:good\r\nDTSTART:20240605T090000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": "reject"},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VTODO", "uid": "empty", "method": null, "line": 3},
-        {"status": 0, "type": "VEVENT", "uid": "over", "method": null, "line": 7},
-        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "invalid", "method": null, "line": 11},
-        {"status": 4, "reason": 122, "type": "VEVENT", "uid": "unsupported", "method": null, "line": 16},
-        {"status": 5, "type": "VEVENT", "uid": "floating", "method": null, "line": 21},
-        {"status": 6, "type": "VEVENT", "uid": "late", "method": null, "line": 25},
-        {"status": 7, "type": "VEVENT", "uid": "wide", "method": null, "line": 29},
-        {"status": 9, "type": "VEVENT", "uid": "tuesdays", "method": null, "line": 33},
-        {"status": 10, "type": "VEVENT", "uid": "gap", "method": null, "line": 38},
-        {"status": 11, "type": "VEVENT", "uid": "overlap", "method": null, "line": 42},
-        {"status": 0, "type": "VEVENT", "uid": "into-the-gap", "method": null, "line": 46},
-        {"status": 0, "type": "VEVENT", "uid": "into-the-overlap", "method": null, "line": 51},
-        {"status": 0, "type": "VEVENT", "uid": "good", "method": null, "line": 56}
+        {"status": 0, "type": "VTODO", "uid": "empty", "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "over", "method": null, "line": 7, "fault_line": null},
+        {"status": 3, "reason": 138, "type": "VEVENT", "uid": "invalid", "method": null, "line": 11, "fault_line": 11},
+        {"status": 4, "reason": 122, "type": "VEVENT", "uid": "unsupported", "method": null, "line": 16, "fault_line": 16},
+        {"status": 5, "type": "VEVENT", "uid": "floating", "method": null, "line": 21, "fault_line": 21},
+        {"status": 6, "type": "VEVENT", "uid": "late", "method": null, "line": 25, "fault_line": 25},
+        {"status": 7, "type": "VEVENT", "uid": "wide", "method": null, "line": 29, "fault_line": 31},
+        {"status": 9, "type": "VEVENT", "uid": "tuesdays", "method": null, "line": 33, "fault_line": 33},
+        {"status": 10, "type": "VEVENT", "uid": "gap", "method": null, "line": 38, "fault_line": 38},
+        {"status": 11, "type": "VEVENT", "uid": "overlap", "method": null, "line": 42, "fault_line": 42},
+        {"status": 0, "type": "VEVENT", "uid": "into-the-gap", "method": null, "line": 46, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "into-the-overlap", "method": null, "line": 51, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "good", "method": null, "line": 56, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2492,8 +2492,8 @@
       "why": "A cancelled event is known to be empty. One whose only instance is cancelled is exhausted, for every cursor.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:all\r\nDTSTART:20240603T160000Z\r\nRRULE:FREQ=DAILY\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:one\r\nDTSTART:20240603T160000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:20240603T160000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "all", "method": null, "line": 3},
-        {"status": 0, "type": "VEVENT", "uid": "one", "method": null, "line": 9}
+        {"status": 0, "type": "VEVENT", "uid": "all", "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "one", "method": null, "line": 9, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2509,10 +2509,10 @@
       "why": "The zone is that of floating and DATE events. 12:00 in New York is 16:00Z, and the day of June 3 begins at 04:00Z. An event in UTC or with a TZID does not use it: 12:00 in London is 11:00Z.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:floating\r\nDTSTART:20240603T120000\r\nDURATION:PT1H\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:day\r\nDTSTART;VALUE=DATE:20240603\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:utc\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:london\r\nDTSTART;TZID=Europe/London:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": "America/New_York", "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "floating", "method": null, "line": 3},
-        {"status": 0, "type": "VEVENT", "uid": "day", "method": null, "line": 8},
-        {"status": 0, "type": "VEVENT", "uid": "utc", "method": null, "line": 12},
-        {"status": 0, "type": "VEVENT", "uid": "london", "method": null, "line": 16}
+        {"status": 0, "type": "VEVENT", "uid": "floating", "method": null, "line": 3, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "day", "method": null, "line": 8, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "utc", "method": null, "line": 12, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "london", "method": null, "line": 16, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2528,7 +2528,7 @@
       "why": "The default is PRE_TRANSITION: 02:30 on March 10 is read with the offset before the change, 07:30Z.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240309T023000\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3}
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2544,7 +2544,7 @@
       "why": "Under literal-clock 02:30 on March 10 is skipped and spends no COUNT. March 11 is in UTC-4.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240309T023000\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": "literal-clock"},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3}
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2560,12 +2560,12 @@
       "why": "One row for each object, type and UID, by the line of its first component. The event without a UID is a row of its own. METHOD belongs to the second object, and a UID is decoded. The day of the journal entry has no zone.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20240603T090000Z\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:a\r\nDTSTART:20240603T160000Z\r\nDUE:20240603T170000Z\r\nEND:VTODO\r\nBEGIN:VJOURNAL\r\nUID:a\r\nDTSTART;VALUE=DATE:20240603\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240604T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\\,b\r\nDTSTART:20240605T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
       "expect": {"status": 0, "rows": [
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3},
-        {"status": 3, "reason": 253, "type": "VEVENT", "uid": null, "method": null, "line": 7},
-        {"status": 0, "type": "VTODO", "uid": "a", "method": null, "line": 10},
-        {"status": 5, "type": "VJOURNAL", "uid": "a", "method": null, "line": 15},
-        {"status": 0, "type": "VEVENT", "uid": "a", "method": "REQUEST", "line": 23},
-        {"status": 0, "type": "VEVENT", "uid": "a,b", "method": "REQUEST", "line": 27}
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 3, "fault_line": null},
+        {"status": 3, "reason": 253, "type": "VEVENT", "uid": null, "method": null, "line": 7, "fault_line": 7},
+        {"status": 0, "type": "VTODO", "uid": "a", "method": null, "line": 10, "fault_line": null},
+        {"status": 5, "type": "VJOURNAL", "uid": "a", "method": null, "line": 15, "fault_line": 15},
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": "REQUEST", "line": 23, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "a,b", "method": "REQUEST", "line": 27, "fault_line": null}
       ]},
       "calls": [
         {
@@ -2586,17 +2586,17 @@
     {
       "name": "calendar-of-nothing",
       "source": "docs/icalendar.md#components-and-nesting",
-      "why": "An empty text has no object.",
+      "why": "An empty text has no object, which names line 1.",
       "open": {"text": "", "zone": null, "policy": null},
-      "expect": {"status": 3, "reason": 249},
+      "expect": {"status": 3, "reason": 249, "line": 1},
       "calls": []
     },
     {
       "name": "calendar-cut-short",
       "source": "docs/icalendar.md#choices",
-      "why": "The object is still open at the end, so no row is given. (Choice 17)",
+      "why": "The object is still open at the end, so no row is given. (Choice 17) The fault names its BEGIN line.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\n", "zone": null, "policy": null},
-      "expect": {"status": 3, "reason": 249},
+      "expect": {"status": 3, "reason": 249, "line": 1},
       "calls": []
     },
     {
@@ -2604,7 +2604,7 @@
       "source": "docs/icalendar.md#calendar-objects",
       "why": "VERSION is not 2.0.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:1.0\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
-      "expect": {"status": 4, "reason": 250},
+      "expect": {"status": 4, "reason": 250, "line": 2},
       "calls": []
     },
     {
@@ -2612,7 +2612,7 @@
       "source": "docs/icalendar.md#limits",
       "why": "VCALENDAR, VEVENT and seven more are nine open components.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nBEGIN:X-1\r\nBEGIN:X-2\r\nBEGIN:X-3\r\nBEGIN:X-4\r\nBEGIN:X-5\r\nBEGIN:X-6\r\nBEGIN:X-7\r\nEND:X-7\r\nEND:X-6\r\nEND:X-5\r\nEND:X-4\r\nEND:X-3\r\nEND:X-2\r\nEND:X-1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null},
-      "expect": {"status": 7},
+      "expect": {"status": 7, "line": 10},
       "calls": []
     },
     {
@@ -2620,7 +2620,7 @@
       "source": "docs/host.md#calendars",
       "why": "The zone is loaded even if no event needs it.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": "Mars/Olympus", "policy": null},
-      "expect": {"status": 5},
+      "expect": {"status": 5, "line": null},
       "calls": []
     },
     {
@@ -2628,7 +2628,7 @@
       "source": "docs/host.md#opening-a-schedule",
       "why": "No policy has this name.",
       "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTAMP:20240601T000000Z\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nDTEND;TZID=America/New_York:20240603T130000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": "sometimes"},
-      "expect": {"status": 4, "reason": 3},
+      "expect": {"status": 4, "reason": 3, "line": null},
       "calls": []
     }
   ]

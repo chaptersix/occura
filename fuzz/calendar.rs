@@ -8,8 +8,8 @@ use occura::recurrence::{
     SubDaily, Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use occura_host::{
-    open_calendar, After, Answers, Batch, Calendar, Detail, Due, Effort, Entries, Handle,
-    NamedPolicy, Occurrence, Status, Stop,
+    open_calendar, After, Answers, Batch, Calendar, CalendarStop, Detail, Due, Effort, Entries,
+    Handle, NamedPolicy, Occurrence, Status, Stop,
 };
 use std::collections::BTreeSet;
 
@@ -102,7 +102,7 @@ impl Bytes<'_> {
 }
 
 /// Up to three calendar objects of up to ten components.
-fn file(bytes: &mut Bytes<'_>) -> String {
+fn file(bytes: &mut Bytes<'_>) -> Vec<u8> {
     let mut lines = vec![];
     for _ in 0..1 + bytes.next() % 3 {
         lines.extend(["BEGIN:VCALENDAR".into(), "VERSION:2.0".into()]);
@@ -138,7 +138,7 @@ fn file(bytes: &mut Bytes<'_>) -> String {
         text[from..to].copy_from_slice(&bytes.0[..to - from]);
         bytes.0 = &bytes.0[to - from..];
     }
-    String::from_utf8_lossy(&text).into_owned()
+    text
 }
 
 /// What a seed reached.
@@ -341,8 +341,8 @@ fn resolution(policy: Option<NamedPolicy>) -> Policy {
     }
 }
 
-/// Every series, or the fault of its row.
-type Model = Vec<Result<Series, Stop>>;
+/// Every series, or the fault of its row with its line.
+type Model = Vec<Result<Series, (Stop, usize)>>;
 
 fn model(stream: &Stream<'_>, zone: Option<&str>, policy: Policy) -> Result<Model, Stop> {
     let zone = zone.map(IanaZone::load).transpose();
@@ -350,7 +350,7 @@ fn model(stream: &Stream<'_>, zone: Option<&str>, policy: Policy) -> Result<Mode
     let zone: Option<Zone> = zone.map(|zone| zone.as_zone());
     let series = stream.events().map(|event| {
         let series = event.compile(&IanaZones, zone.as_ref(), policy);
-        series.map_err(|fault| stop(fault.error()))
+        series.map_err(|fault| (stop(fault.error()), fault.line()))
     });
     Ok(series.collect())
 }
@@ -396,18 +396,20 @@ pub fn run(data: &[u8]) -> Reached {
 
     let mut seen = Reached::default();
     let opened = open_calendar(&text, zone, policy);
-    seen.file = Status::of(&opened).code();
-    let stream = match Stream::read(text.as_bytes()) {
+    seen.file = opened.as_ref().err().map_or(0, |e| e.stop.status.code());
+    let refused = |opened: Result<Calendar, CalendarStop>| opened.err().map(|e| (e.stop, e.line));
+    let stream = match Stream::read(&text) {
         Ok(stream) => stream,
         Err(fault) => {
-            assert_eq!(opened.err(), Some(stop(fault.error())));
+            let want = (stop(fault.error()), Some(fault.line()));
+            assert_eq!(refused(opened), Some(want));
             return seen;
         }
     };
     let rows = match model(&stream, zone, resolution(policy)) {
         Ok(rows) => rows,
         Err(stop) => {
-            assert_eq!(opened.err(), Some(stop));
+            assert_eq!(refused(opened), Some((stop, None)));
             return seen;
         }
     };
@@ -415,7 +417,9 @@ pub fn run(data: &[u8]) -> Reached {
     check_rows(&stream, &calendar, &mut seen);
     for (row, want) in rows.iter().enumerate() {
         let got = calendar.batch().get(row).unwrap();
-        assert_eq!(got.err(), want.as_ref().err().copied());
+        let fault = got.err().zip(calendar.fault_line(row));
+        assert_eq!(fault, want.as_ref().err().copied());
+        assert_eq!(got.is_ok(), calendar.fault_line(row).is_none());
         seen.rows.push(Status::of(&got).code());
         if let (Ok(series), Ok(handle)) = (want, got) {
             check(series, handle, &queries, &mut seen);

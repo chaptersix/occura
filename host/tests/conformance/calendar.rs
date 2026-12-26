@@ -30,6 +30,8 @@ struct Expect {
     status: u32,
     /// Absent if the documents do not fix it.
     reason: Option<u32>,
+    /// The line of the fault, if the file has it. Absent for status 0.
+    line: Option<usize>,
     /// Present for status 0 alone.
     rows: Option<Vec<Row>>,
 }
@@ -47,10 +49,16 @@ struct Row {
     #[serde(deserialize_with = "present")]
     method: Option<String>,
     line: usize,
+    #[serde(deserialize_with = "present")]
+    fault_line: Option<usize>,
 }
 
 /// Without this, serde reads a missing member as `null`.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
     Option::deserialize(d)
 }
 
@@ -59,12 +67,17 @@ mod run {
     use super::super::batch::{altered, differs, readable_calls, Query, Source};
     use super::super::load;
     use super::*;
-    use occura_host::{open_calendar, versions, Calendar, NamedPolicy, Status, Stop};
+    use occura_host::Status;
+    use occura_host::{open_calendar, versions, Calendar, CalendarStop, NamedPolicy};
     use std::collections::BTreeSet;
 
-    fn open(open: &Open) -> Result<Calendar, Stop> {
+    fn open(open: &Open) -> Result<Calendar, CalendarStop> {
         let policy = open.policy.as_deref().map(NamedPolicy::from_name);
-        open_calendar(&open.text, open.zone.as_deref(), policy.transpose()?)
+        open_calendar(
+            open.text.as_bytes(),
+            open.zone.as_deref(),
+            policy.transpose()?,
+        )
     }
 
     fn rows(calendar: &Calendar) -> Vec<Row> {
@@ -77,6 +90,7 @@ mod run {
                 uid: calendar.uid(i).map(String::from),
                 method: calendar.method(i).map(String::from),
                 line: calendar.line(i).unwrap(),
+                fault_line: calendar.fault_line(i),
             }
         };
         (0..calendar.batch().len()).map(row).collect()
@@ -85,8 +99,9 @@ mod run {
     fn mismatch(case: &Case, written_for: &str, running: &str) -> Option<String> {
         let opened = open(&case.open);
         let mut got = Expect {
-            status: Status::of(&opened).code(),
-            reason: Some(opened.as_ref().err().map_or(0, |stop| stop.detail.code())),
+            status: opened.as_ref().err().map_or(0, |e| e.stop.status.code()),
+            reason: Some(opened.as_ref().err().map_or(0, |e| e.stop.detail.code())),
+            line: opened.as_ref().err().and_then(|e| e.line),
             rows: opened.as_ref().ok().map(rows),
         };
         // A reason is compared only where the file states one.
@@ -128,6 +143,7 @@ mod run {
             all.push(changed);
         };
         change(&|e| e.status += 1);
+        change(&|e| e.line = Some(e.line.map_or(1, |line| line + 1)));
         if expect.reason.is_some() {
             change(&|e| e.reason = e.reason.map(|r| r + 1));
         }
@@ -150,6 +166,7 @@ mod run {
             change(&|r| r.method = r.method.is_none().then(String::new));
             change(&|r| r.method = Some("OTHER".into()));
             change(&|r| r.line += 1);
+            change(&|r| r.fault_line = Some(r.fault_line.map_or(1, |line| line + 1)));
         }
         all
     }

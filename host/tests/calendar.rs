@@ -7,7 +7,9 @@ mod file;
 
 use file::File;
 use occura::recurrence::{Instant, Reason};
-use occura_host::{open_calendar, Calendar, Detail, NamedPolicy, Occurrence, Status, Stop};
+use occura_host::{
+    open_calendar, Calendar, CalendarStop, Detail, NamedPolicy, Occurrence, Status, Stop,
+};
 
 const EFFORT: u32 = 100_000;
 const NEW_YORK: Option<&str> = Some("America/New_York");
@@ -39,11 +41,8 @@ fn a() -> File {
 fn b() -> File {
     a().after(10, OVERRIDE)
 }
-fn text(file: &File) -> String {
-    String::from_utf8(file.octets()).unwrap()
-}
 fn read(file: &File) -> Result<Calendar, Stop> {
-    open_calendar(&text(file), None, None)
+    open_calendar(&file.octets(), None, None).map_err(|e| e.stop)
 }
 fn at(text: &str) -> i64 {
     text.parse::<Instant>().unwrap().unix_seconds()
@@ -166,7 +165,9 @@ fn which_component_a_row_is() {
 /// the call.
 #[test]
 fn order_of_the_faults() {
-    let open = |file: &File, zone| codes(open_calendar(&text(file), Some(zone), None));
+    let open = |file: &File, zone| {
+        codes(open_calendar(&file.octets(), Some(zone), None).map_err(|e| e.stop))
+    };
     let cut = invalid(Reason::IcalStructure);
     assert_eq!(open(&a().cut([11]), "Mars/Olympus"), cut);
     let bad = a().set(9, "RRULE:FREQ=OFTEN");
@@ -178,11 +179,67 @@ fn order_of_the_faults() {
     }
 }
 
+/// A file with an encoding other than UTF-8 loses only the events that have such
+/// a line, and a fold can lie inside a character.
+#[test]
+fn octets_that_are_no_text() {
+    let latin = b().after(5, [b"SUMMARY:Caf\xe9"]);
+    let latin = latin.after(16, ["BEGIN:VEVENT", "UID:b", "DTSTART:20240603T160000Z"]);
+    let calendar = read(&latin.after(16, ["END:VEVENT"])).unwrap();
+    let first = codes(calendar.batch().get(0).unwrap());
+    assert_eq!(first, invalid(Reason::ContentLine));
+    assert_eq!(calendar.fault_line(0), Some(6));
+    assert_eq!(codes(calendar.batch().get(1).unwrap()), OPENED);
+
+    let folded = a().set(5, b"UID:caf\xc3\r\n \xa9");
+    let calendar = read(&folded).unwrap();
+    assert_eq!(calendar.uid(0), Some("caf\u{e9}"));
+    assert_eq!(codes(calendar.batch().get(0).unwrap()), OPENED);
+}
+
+/// The lines that docs/icalendar.md gives for these inputs.
+#[test]
+fn where_a_fault_is() {
+    let file = |file: &File, zone| {
+        let stop = open_calendar(&file.octets(), zone, None).unwrap_err();
+        (stop.stop.status, stop.line)
+    };
+    assert_eq!(file(&nested(7), None), (Status::InputLimit, Some(16)));
+    let cut = a().cut([11]);
+    assert_eq!(file(&cut, None), (Status::Invalid, Some(1)));
+    // No line of the file has this zone.
+    let zone = Some("Mars/Olympus");
+    assert_eq!(file(&a(), zone), (Status::MissingZone, None));
+
+    let row = |file: File| read(&file).unwrap().fault_line(0);
+    assert_eq!(row(a()), None);
+    assert_eq!(row(a().set(5, "UID:")), Some(5));
+    assert_eq!(
+        row(a().set(9, "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=5")),
+        Some(4)
+    );
+    assert_eq!(row(b().after(15, ["RRULE:FREQ=DAILY"])), Some(11));
+    let start = "DTSTART;TZID=America/New_York:2024";
+    assert_eq!(row(b().set(14, start)), Some(14));
+    assert_eq!(read(&a()).unwrap().fault_line(1), None);
+}
+
+#[test]
+fn a_stop_of_a_file_as_text() {
+    let stop = |file: &File, zone| -> CalendarStop {
+        open_calendar(&file.octets(), zone, None).unwrap_err()
+    };
+    let version = stop(&a().set(2, "VERSION:1.0"), None);
+    assert_eq!(version.to_string(), "line 2: unsupported: VERSION");
+    let zone = stop(&a(), Some("Mars/Olympus"));
+    assert_eq!(zone.to_string(), "missing-zone");
+}
+
 /// Unlike `open`, whose zone has to be that of the text.
 #[test]
 fn the_zone_is_for_events_without_one() {
     let start = |file: &File, zone| {
-        let calendar = open_calendar(&text(file), zone, None).unwrap();
+        let calendar = open_calendar(&file.octets(), zone, None).unwrap();
         let handle = calendar.batch().get(0).unwrap();
         handle.and_then(|h| h.next(at("20240601T000000Z"), EFFORT))
     };
@@ -271,7 +328,7 @@ fn a_policy_is_for_every_row() {
     let gap = "DTSTART;TZID=America/New_York:20240310T023000";
     let events = |uid| ["BEGIN:VEVENT", uid, gap, "END:VEVENT"];
     let file = a().cut(4..=10).after(3, events("UID:a").iter());
-    let file = text(&file.after(3, events("UID:b").iter()));
+    let file = file.after(3, events("UID:b").iter()).octets();
     let first = |policy, row| {
         let calendar = open_calendar(&file, None, policy).unwrap();
         let handle = calendar.batch().get(row).unwrap();
@@ -292,7 +349,7 @@ fn a_calendar_outlives_its_text_and_crosses_threads() {
         value
     }
     let calendar = {
-        let text = text(&a());
+        let text = a().octets();
         shared(open_calendar(&text, None, None).unwrap())
     };
     let start = std::thread::spawn(move || {
@@ -308,9 +365,9 @@ fn a_calendar_outlives_its_text_and_crosses_threads() {
 // with the same files.
 
 /// Line ends up to so many octets.
-fn padded(octets: usize) -> String {
-    let mut text = text(&a());
-    text.extend((text.len()..octets).map(|_| '\n'));
+fn padded(octets: usize) -> Vec<u8> {
+    let mut text = a().octets();
+    text.resize(octets, b'\n');
     text
 }
 #[test]
@@ -321,10 +378,7 @@ fn text_at() {
 #[test]
 fn text_past() {
     let calendar = open_calendar(&padded(16_777_217), None, None);
-    assert_eq!(codes(calendar), LIMIT);
-    // Octets count, and not characters. `é` has two.
-    let wide = "é".repeat(8_388_609);
-    assert_eq!(codes(open_calendar(&wide, None, None)), LIMIT);
+    assert_eq!(codes(calendar.map_err(|e| e.stop)), LIMIT);
 }
 
 fn nested(n: usize) -> File {
