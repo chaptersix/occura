@@ -427,7 +427,7 @@ PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 ### Series
 
 `Series` has [overrides](rfc5545.md#overrides) and
-[the queries on a series](engine.md#a-series-and-its-overrides).
+[the queries on a series](engine.md#a-series-and-its-overrides), ranges included.
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -458,7 +458,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. All 344 pass.
+engine. All 344 pass. The [series fuzz target](#fuzzing) also compares the engine with
+the model, on these cases and on series made from bytes.
 
 `series_compared` also compares the engine with the model on generated input: 3,000 series,
 1,000 sets with series in them and 10,000 texts of a master and its overrides. The places
@@ -768,9 +769,9 @@ test checks that each status is one of a file, of a row or of a call.
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans,
-batch, calendar, `ical` and `ical_events` targets run side by side, the first two
-in two halves, so their output is mixed. For each target,
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, series,
+spans, batch, calendar, `ical` and `ical_events` targets run side by side, the first
+two in two halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
@@ -850,6 +851,24 @@ runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
 TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
 Fuzzing samples inputs and does not establish correctness over the full
 domain.
+
+The series target is for [a master with overrides](engine.md#a-series-and-its-overrides),
+ranges included. It builds one from bytes near the changes of a made-up zone, or takes a
+hand-derived case by its index, and asks the engine and [the independent model](#series)
+the same questions: building, pages of items and of starts with their cursors, a cursor
+that is no item, `next`, `matches`, `unmatched` and the overlap query on a set with the
+series in it. The answers are equal, and a fault is one that the model allows. It also
+checks that joined pages equal one call and that more `work` never changes an answer. Its
+seeds, `fuzz/seeds/series/cases-*`, ask every case of
+[series_cases.rs](../design/series_cases.rs), which a test in
+[series_table.rs](../design/series_table.rs) checks. Four more hold what random bytes
+rarely reach: `lookahead-behind-a-rejected-label`, where two sources fail in different
+ways, `cursor-key-before-the-start`, `equal-starts-in-a-set` and
+`end-past-the-last-year`, with a rejected label behind that item. A change to the encoding needs new ones. Its runs
+start with long inputs, because short ones reach little. The cases with thousands of
+overrides made by a rule, and the questions of the cases on a set, are left to
+[series_evaluator.rs](../design/series_evaluator.rs). The work is not compared, because
+the model counts none.
 
 ## Mutation testing
 

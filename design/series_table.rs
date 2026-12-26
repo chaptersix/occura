@@ -356,6 +356,28 @@ fn cases_are_well_formed() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// A seed of `fuzz/fuzz_targets/series.rs` is 3, the index of its first case in two
+/// bytes and the number of cases after that one.
+#[test]
+fn the_seeds_of_the_fuzz_target_hold_every_case() {
+    let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../fuzz/seeds/series");
+    let mut asked = BTreeSet::new();
+    for entry in std::fs::read_dir(seeds).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_str().unwrap().contains("cases-") {
+            continue;
+        }
+        let Ok([3, low, high, more @ 0..16]) = <[u8; 4]>::try_from(std::fs::read(&path).unwrap())
+        else {
+            panic!("{} is no run of cases", path.display());
+        };
+        let first = usize::from(u16::from_le_bytes([low, high]));
+        asked.extend(first..=first + usize::from(more));
+    }
+    let all: BTreeSet<_> = (0..cases().count()).collect();
+    assert_eq!(asked, all);
+}
+
 /// The two lists hold no case that would pass without them.
 #[test]
 fn exceptions_are_needed() {
