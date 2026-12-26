@@ -709,7 +709,7 @@ fn faults_of_the_text() {
         ),
         (
             "DURATION:-PT1H\nDURATION:PT1H",
-            Invalid(Reason::DuplicateDuration),
+            Invalid(Reason::NegativeDuration),
         ),
         ("DURATION:-PT1H", Invalid(Reason::NegativeDuration)),
         ("DURATION:PT0S", Invalid(Reason::ZeroLength)),
@@ -741,6 +741,149 @@ fn faults_of_the_text() {
     let twice = "RECURRENCE-ID;RANGE=THISANDFUTURE;RANGE=THISANDFUTURE:20240604T160000Z";
     refused(&[twice], Invalid(Reason::DuplicateParameter));
     refused(&["RECURRENCE-ID;RANGE=ALL:x"], Invalid(Reason::Parameter));
+}
+
+/// "Repetition": the lines of one property are read in the order given, and each is
+/// finished before the next. A repetition is found at the second line, after the faults
+/// of that line.
+#[test]
+fn each_line_is_finished_before_the_next() {
+    use Error::{Invalid, Unsupported};
+    let parameter = Unsupported(Reason::Parameter);
+    let mixed = Unsupported(Reason::MixedTimeBases);
+    let syntax = Invalid(Reason::DateTimeSyntax);
+    let key = "RECURRENCE-ID:20240604T160000Z";
+    let good = "20240604T190000Z";
+    let berlin = ";TZID=Europe/Berlin:20240604T210000";
+    for (name, twice) in [
+        ("DTSTART", Reason::DuplicateStart),
+        ("DTEND", Reason::DuplicateEnd),
+    ] {
+        for (first, second, error) in [
+            // The first line's value and basis come before the second's parameters.
+            (":2024", ";X-A=1:1", syntax.clone()),
+            (berlin, ";X-A=1:1", mixed.clone()),
+            (berlin, ":2024", mixed.clone()),
+            (":20240604T190000Z", berlin, mixed.clone()),
+            (":20240604T190000Z", ":20240604T190000Z", Invalid(twice)),
+        ] {
+            refused(&[&format!("{key}\n{name}{first}\n{name}{second}")], error);
+        }
+        let third = format!("{key}\n{name}:{good}\n{name}:{good}\n{name};X-A=1:1");
+        refused(&[&third], Invalid(twice));
+    }
+    let negative = Invalid(Reason::NegativeDuration);
+    for (lines, error) in [
+        (
+            "DURATION:1H\nDURATION;X=1:PT1H",
+            Invalid(Reason::DurationSyntax),
+        ),
+        ("DURATION:-PT1H\nDURATION:1H", negative.clone()),
+        ("DURATION:PT1H\nDURATION:-PT1H", negative),
+        ("DURATION:PT1H\nDURATION:PT0S", Invalid(Reason::ZeroLength)),
+        (
+            "DURATION:PT1H\nDURATION:PT1H\nDURATION:1H",
+            Invalid(Reason::DuplicateDuration),
+        ),
+        ("SEQUENCE:x\nSEQUENCE;X=1:1", Invalid(Reason::Property)),
+        (
+            "SEQUENCE:1\nSEQUENCE:1\nSEQUENCE;X=1:1",
+            Invalid(Reason::Property),
+        ),
+        ("DTSTAMP:2024\nDTSTAMP;X=1:1", syntax.clone()),
+        (
+            "DTSTAMP:20240601T000000\nDTSTAMP:2024",
+            Unsupported(Reason::ExpectedUtc),
+        ),
+        (
+            "DTSTAMP:20240601T000000Z\nDTSTAMP:20240601T000000",
+            Unsupported(Reason::ExpectedUtc),
+        ),
+    ] {
+        refused(&[&format!("{key}\n{lines}")], error);
+    }
+
+    // The key: the first line, its RANGE and the check for RRULE come before the second.
+    let rule = "RRULE:FREQ=DAILY";
+    let property = Unsupported(Reason::Property);
+    for (first, second, error) in [
+        (
+            ":20240604T160000Z",
+            ";X-A=1:20240604T160000Z",
+            parameter.clone(),
+        ),
+        (
+            ":20240604T160000Z",
+            ";RANGE=ALL:1",
+            Invalid(Reason::Parameter),
+        ),
+        (
+            ":20240604T160000Z",
+            ";RANGE=THISANDPRIOR:1",
+            parameter.clone(),
+        ),
+        (":20240604T160000Z", ":2024", syntax.clone()),
+        (":20240604T160000Z", berlin, mixed.clone()),
+        (
+            ":20240604T160000Z",
+            ":20240604T160000Z",
+            Invalid(Reason::Property),
+        ),
+        (
+            ";RANGE=THISANDFUTURE:20240604T160000Z",
+            ";RANGE=THISANDFUTURE:20240604T160000Z",
+            Invalid(Reason::Property),
+        ),
+        (":2024", ";X-A=1:1", syntax),
+        (berlin, ";X-A=1:1", mixed),
+        (";RANGE=ALL:1", ";X-A=1:1", Invalid(Reason::Parameter)),
+    ] {
+        let lines = format!("RECURRENCE-ID{first}\nRECURRENCE-ID{second}");
+        refused(&[&lines], error);
+    }
+    refused(
+        &[&format!("{key}\nRECURRENCE-ID;X-A=1:1\n{rule}")],
+        property.clone(),
+    );
+    refused(&[&format!("RECURRENCE-ID:2024\n{rule}")], property);
+    refused(&[&format!("RECURRENCE-ID;X-A=1:1\n{rule}")], parameter);
+
+    // Without a master the zone of a second line is not the one given.
+    for name in ["RECURRENCE-ID", "DTSTART", "DTEND"] {
+        let first = if name == "RECURRENCE-ID" {
+            ""
+        } else {
+            "RECURRENCE-ID:20240604T160000Z\n"
+        };
+        let text = format!("{first}{name}:{good}\n{name}{berlin}");
+        let builder = Series::without_master(Some(new_york()), PRE_TRANSITION);
+        let got = build(builder, &[&text]).map(|_| ());
+        assert_eq!(got, Err(Error::MissingZone), "{text}");
+    }
+}
+
+/// "RANGE" and "SEQUENCE and DTSTAMP" of the profile: which parameters are read.
+#[test]
+fn the_parameters_of_an_override() {
+    let cancelled = [JUNE_3, JUNE_5, JUNE_6, JUNE_7];
+    june_has(&[&fourth("STATUS;X-A=1:CANCELLED")], &cancelled);
+    june_has(&[&fourth("STATUS;:CANCELLED")], &cancelled);
+    let range = "RECURRENCE-ID;RANGE=thisandfuture:20240604T160000Z\nSTATUS:CANCELLED";
+    june_has(&[range], &[JUNE_3]);
+    let quoted = "RECURRENCE-ID;RANGE=\"THISANDFUTURE\":20240604T160000Z";
+    refused(&[quoted], Error::Invalid(Reason::Parameter));
+    let parameter = Error::Unsupported(Reason::Parameter);
+    for parameters in [";X=1", ";X=", ";X", ";", ";TZID=America/New_York"] {
+        for property in ["SEQUENCE", "DURATION"] {
+            let value = if property == "SEQUENCE" { "1" } else { "PT1H" };
+            let line = format!("{property}{parameters}:{value}");
+            refused(&[&fourth(&line)], parameter.clone());
+        }
+    }
+    let stamp = |parameters| fourth(&format!("DTSTAMP{parameters}:20240601T000000Z"));
+    refused(&[&stamp(";X=1")], parameter);
+    refused(&[&stamp(";X=")], Error::Invalid(Reason::EmptyParameter));
+    refused(&[&stamp(";X")], Error::Invalid(Reason::Parameter));
 }
 
 /// The value of RANGE that RFC 5545 deprecates.
