@@ -1351,6 +1351,128 @@ fn an_empty_tzid_is_invalid() {
     }
 }
 
+/// "A second DTSTART, DTEND, DURATION, SEQUENCE or DTSTAMP that is itself faulty has the
+/// fault of its line". In step 3, so also in a cancelled override and before DTSTAMP.
+#[test]
+fn a_faulty_second_sequence_has_the_fault_of_its_line() {
+    for (second, want) in [
+        (";X-A=1:1", Fault::Parameter),
+        (":x", Fault::Invalid),
+        (":-1", Fault::Invalid),
+        (":1", Fault::Invalid),
+    ] {
+        let twice = format!("SEQUENCE:1 SEQUENCE{second} DTSTAMP:x STATUS:CANCELLED");
+        let o = format!("RECURRENCE-ID@20240604T120000 {twice}");
+        assert_eq!(refused(&[&o]), Some(want), "{o}");
+        // The repetition is found on the second line. A third is not read.
+        let o = o.replacen("SEQUENCE:1", "SEQUENCE:1 SEQUENCE:1", 1);
+        assert_eq!(refused(&[&o]), Some(Fault::Invalid), "{o}");
+    }
+}
+
+/// The four lines whose parameters an override reads as a fragment reads those of DTSTART.
+/// `line` is what follows the name.
+#[track_caller]
+fn each_dated_line(line: &str, want: Option<Fault>) {
+    assert_eq!(refused(&[&format!("RECURRENCE-ID{line}")]), want, "{line}");
+    for name in ["DTSTART", "DTEND", "DTSTAMP"] {
+        let o = format!("RECURRENCE-ID@20240604T120000 {name}{line}");
+        assert_eq!(refused(&[&o]), want, "{o}");
+    }
+}
+
+/// "A name written a second time is `Invalid(DuplicateParameter)`, whatever its value", and
+/// each parameter "has its own fault where it is read", from left to right.
+#[test]
+fn a_repeated_parameter_is_invalid() {
+    let invalid = Some(Fault::Invalid);
+    let ny = "TZID=America/New_York";
+    for line in [
+        // Both are equal, and the value is sound.
+        format!(";{ny};{ny}:20240604T150000"),
+        format!(";TZID=Europe/Berlin;{ny}:20240604T150000"),
+        ";VALUE=DATE-TIME;VALUE=DATE-TIME:20240604T190000Z".into(),
+        // "Whatever its value": the second one is not looked at.
+        ";VALUE=DATE;VALUE=PERIOD:20240604".into(),
+        // Before a later parameter and before the value.
+        format!(";{ny};{ny};X-A=1:x"),
+        ";VALUE=DATE;VALUE=DATE;X-A=1:x".into(),
+    ] {
+        each_dated_line(&line, invalid);
+    }
+    // The rows of the table that have another fault first.
+    each_dated_line(";VALUE=PERIOD;VALUE=PERIOD:x", Some(Fault::ValueType));
+    each_dated_line(&format!(";{ny};X-A=1;{ny}:x"), Some(Fault::Parameter));
+}
+
+/// "A parameter with an empty value, quoted or not, is `Invalid(EmptyParameter)` before its
+/// name is looked at".
+#[test]
+fn an_empty_parameter_is_invalid_whatever_its_name() {
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    for empty in ["X-A=", "VALUE=", "RANGE=", "="] {
+        for quotes in ["", "\"\""] {
+            each_dated_line(&format!(";{empty}{quotes}:20240604T190000Z"), invalid);
+            each_dated_line(&format!(";{empty}{quotes};X-B=1:x"), invalid);
+            each_dated_line(&format!(";X-B=1;{empty}{quotes}:x"), parameter);
+        }
+    }
+    // A repetition whose second value is empty is Invalid for either.
+    each_dated_line(";VALUE=DATE;VALUE=:x", invalid);
+    // An empty name is another name than TZID and VALUE.
+    each_dated_line(";=x:x", parameter);
+}
+
+/// "The name of a parameter and the value of VALUE compare without regard to case, so
+/// `tzid=America/New_York;TZID=America/New_York` is a repetition."
+#[test]
+fn parameters_compare_without_regard_to_case() {
+    let zone = "America/New_York";
+    let key = "RECURRENCE-ID@20240604T120000";
+    for tzid in ["tzid", "Tzid"] {
+        let o = format!(
+            "RECURRENCE-ID;{tzid}={zone}:20240604T120000 DTSTART;{tzid}={zone}:20240604T150000 \
+             DTEND;{tzid}={zone}:20240604T163000"
+        );
+        let moved = ["0604T1600: 0604T1900-0604T2030"];
+        june(&ny(JUNE, &[&o]), &[4], &moved);
+        each_dated_line(
+            &format!(";{tzid}={zone};TZID={zone}:x"),
+            Some(Fault::Invalid),
+        );
+    }
+    // The text of a TZID is compared as it is written.
+    let other = format!("{key} DTSTART;tzid=america/new_york:20240604T150000");
+    assert_eq!(refused(&[&other]), Some(Fault::MixedTimeBases));
+    for value in ["value=date-time", "VALUE=Date-Time"] {
+        each_dated_line(
+            &format!(";{value}:20240604T190060Z"),
+            Some(Fault::LeapSecond),
+        );
+        let stamped = format!("{key} DTSTAMP;{value}:20240601T000000Z");
+        assert_eq!(refused(&[&stamped]), None);
+    }
+    each_dated_line(";value=time:x", Some(Fault::ValueType));
+    // A DATE in a zoned series, and with a TZID.
+    let date = format!("{key} DTSTART;value=date:20240604");
+    assert_eq!(refused(&[&date]), Some(Fault::MixedTimeBases));
+    let both = format!("{key} DTSTART;value=date;tzid={zone}:20240604");
+    assert_eq!(refused(&[&both]), Some(Fault::Invalid));
+    // RANGE is a name too. The range moves June 4 to 7 by an hour.
+    let range = "RECURRENCE-ID;range=THISANDFUTURE@20240604T120000 DTSTART@20240604T130000";
+    let moved = [4, 5, 6, 7].map(|d| format!("060{d}T1600: 060{d}T1700-060{d}T1700"));
+    june(
+        &ny(JUNE, &[range]),
+        &[4, 5, 6, 7],
+        &moved.each_ref().map(|item| &item[..]),
+    );
+    let range = |head: &str| refused(&[&format!("RECURRENCE-ID;{head}:20240604T160000Z")]);
+    let parameter = Some(Fault::Parameter);
+    assert_eq!(range("range=THISANDPRIOR"), parameter);
+    assert_eq!(range("range=ALL;Range=ALL"), Some(Fault::Invalid));
+}
+
 #[test]
 fn labels_at_the_edges_of_the_years() {
     let honolulu = |end: &str| {
