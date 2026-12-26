@@ -477,9 +477,11 @@ If more than one interval of a query fails, the fault is the one of the
 return the first that the model lists. `planted_faults_are_found` changes the answers of either side in 15
 ways, such as a cancelled range that is ignored, and each is found.
 
-The default run has few cases of two faults: about 80 queries. It doesn't cover the work of
-a query beyond what suffices, more than a few overrides, or masters other than daily, weekly,
-hourly and half-hourly rules. `mise run fresh-properties` runs more cases from a new seed.
+In 400 more series two ranges fail near one instant, each at another change, so about 2,400
+queries have two faults of different kinds. Random series rarely do.
+
+The default run doesn't cover the work of a query beyond what suffices, more than a few
+overrides, or masters other than daily, weekly, hourly and half-hourly rules. `mise run fresh-properties` runs more cases from a new seed.
 
 The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
 [series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
