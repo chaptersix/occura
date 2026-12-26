@@ -439,6 +439,7 @@ fn every_zone_that_a_row_takes() {
 /// Every case through both sides, with each name of a definition or a date. A case that is
 /// added changes the numbers. Look at what moved.
 #[test]
+#[ignore = "every name of every row of every case, run by mise run fresh-properties"]
 fn both_sides_agree_on_every_case() {
     let cases = cases();
     let answered: Vec<_> = cases.iter().zip(answers()).collect();
@@ -473,6 +474,14 @@ fn both_sides_agree_on_every_case() {
         differences: vec![],
     };
     assert_eq!(sum, expected);
+}
+
+// ---------------------------------------------------------------- generated files
+
+#[test]
+#[ignore = "500 files and their pinned counts, run by mise run fresh-properties"]
+fn every_generated_definition() {
+    generated::every_file();
 }
 
 fn case(name: &str) -> Case {
