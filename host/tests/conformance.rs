@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 #[path = "conformance/batch.rs"]
 mod batch;
+#[path = "conformance/calendar.rs"]
+mod calendar;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +24,8 @@ struct File {
     /// Single calls of `overlapping`, `resume_overlapping` and `end_of`, and
     /// lengths that `open` refuses.
     spans: Vec<Case>,
+    /// Calendar files, with batch calls over their rows.
+    calendars: Vec<calendar::Case>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -446,8 +450,10 @@ fn spans_coverage() {
         .chain(&file.spans)
         .map(|c| c.name.as_str())
         .chain(file.batches.iter().map(|c| c.name.as_str()))
+        .chain(file.calendars.iter().map(|c| c.name.as_str()))
         .collect();
-    let all = file.cases.len() + file.spans.len() + file.batches.len();
+    let lists = [file.cases.len(), file.spans.len(), file.batches.len()];
+    let all = lists.iter().sum::<usize>() + file.calendars.len();
     assert_eq!(names.len(), all, "a name is used twice");
     for case in &file.cases {
         assert!(case.open.length.is_none(), "{}", case.name);
@@ -494,7 +500,9 @@ fn sources_exist() {
     let single = file.cases.into_iter().chain(file.spans);
     let single = single.map(|c| (c.name, c.source, c.why));
     let batches = file.batches.into_iter().map(|c| (c.name, c.source, c.why));
-    for (name, source, why) in single.chain(batches) {
+    let calendars = file.calendars.into_iter();
+    let calendars = calendars.map(|c| (c.name, c.source, c.why));
+    for (name, source, why) in single.chain(batches).chain(calendars) {
         assert!(!why.is_empty(), "{name}");
         let (path, anchor) = source.split_once('#').expect(&name);
         let text = std::fs::read_to_string(format!("{root}/{path}")).expect(path);

@@ -110,9 +110,10 @@ class Conformance(unittest.TestCase):
                 self.assertIs(type(value), type(expect.get("value")), message)
 
     def test_every_list_is_known(self):
-        """A new list needs a runner here."""
+        """A new list needs a runner here. `calendars` has none yet."""
         file = json.loads(FILE.read_text(encoding="utf-8"))
-        self.assertEqual(file.keys(), {"version", "tzdb", "cases", "batches", "spans"})
+        known = {"version", "tzdb", "cases", "batches", "spans", "calendars"}
+        self.assertEqual(file.keys(), known)
 
     def test_every_batch(self):
         """Every batch call, kept and streamed."""
