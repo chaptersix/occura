@@ -1,8 +1,12 @@
-use crate::{Batch, Handle, NamedPolicy, Stop};
+use crate::{Batch, Detail, Handle, NamedPolicy, Status, Stop};
 use alloc::{borrow::ToOwned, collections::BTreeMap, string::String, vec::Vec};
 use core::{cell::RefCell, fmt};
-use occura::recurrence::ical::{Fault, Kind, Stream};
+use occura::recurrence::ical::{Fault, FileZones, Kind, Mode, Stream};
 use occura::recurrence::{Error, IanaZone, Zone, PRE_TRANSITION};
+
+/// The work of all zone definitions of a file, in the units of docs/icalendar.md.
+/// Each takes about 10 nanoseconds, so one call builds zones for about a second.
+const DEFINITIONS: u64 = 100_000_000;
 
 /// The events, to-dos and journal entries of a calendar file, one per row, in
 /// the order in which the first component of each begins.
@@ -49,7 +53,53 @@ impl fmt::Display for CalendarStop {
 }
 impl core::error::Error for CalendarStop {}
 
-/// For a policy that is given by its name.
+/// Where the zone of a TZID comes from. Names are stable identifiers for
+/// bindings. A definition is a VTIMEZONE in the calendar object of the event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ZoneSource {
+    /// The bundled data. No definition is used.
+    #[default]
+    Bundled,
+    /// The bundled data, and the definition for a name that it does not have.
+    Unknown,
+    /// The definition, and the bundled data for a name without one.
+    File,
+}
+
+impl ZoneSource {
+    /// Every choice.
+    pub const ALL: &'static [Self] = &[Self::Bundled, Self::Unknown, Self::File];
+
+    /// The stable name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bundled => "bundled",
+            Self::Unknown => "unknown",
+            Self::File => "file",
+        }
+    }
+
+    /// The choice with exactly this name.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::Unsupported`] with [`Detail::UnknownZones`].
+    pub fn from_name(name: &str) -> Result<Self, Stop> {
+        let found = Self::ALL.iter().copied().find(|z| z.name() == name);
+        found.ok_or(Stop::new(Status::Unsupported, Detail::UnknownZones))
+    }
+
+    const fn mode(self) -> Mode {
+        match self {
+            Self::Bundled => Mode::ResolverOnly,
+            Self::Unknown => Mode::UnknownNames,
+            Self::File => Mode::Always,
+        }
+    }
+}
+
+/// For a policy or a choice of zones that is given by its name.
 impl From<Stop> for CalendarStop {
     fn from(stop: Stop) -> Self {
         Self { stop, line: None }
@@ -64,10 +114,13 @@ impl From<Stop> for CalendarStop {
 /// * `zone` is an exact IANA name: the zone of times without a TZID and of
 ///   dates. A row that has them is [`MissingZone`](crate::Status::MissingZone)
 ///   without it. Unlike in [`open`](crate::open), it can be given for any text.
-///   The zone of a TZID is the bundled one with that name. A VTIMEZONE of the
-///   file is not used.
+///   It is never one that the file defines.
 /// * `policy` resolves local times at offset changes, in every row. `None` is
 ///   [`NamedPolicy::PreTransition`].
+/// * `zones` says where the zone of a TZID comes from. `None` is
+///   [`ZoneSource::Bundled`]. The definitions of a file take at most 100,000,000
+///   units of work together, those of some 200 ordinary ones. A row that asks for
+///   one that needs more than is left is [`InputLimit`](crate::Status::InputLimit).
 ///
 /// ```
 /// use occura_host::{open_calendar, Status};
@@ -77,7 +130,7 @@ impl From<Stop> for CalendarStop {
 ///     RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n\
 ///     BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTART:20240631\r\nEND:VEVENT\r\n\
 ///     END:VCALENDAR\r\n";
-/// let calendar = open_calendar(text, None, None)?;
+/// let calendar = open_calendar(text, None, None, None)?;
 /// let daily = calendar.batch().get(0).unwrap()?;
 /// assert_eq!(daily.next(1_717_430_400, 1_000), Ok(1_717_516_800));
 /// // The other row has a fault, and does not affect the first.
@@ -98,8 +151,10 @@ pub fn open_calendar(
     text: &[u8],
     zone: Option<&str>,
     policy: Option<NamedPolicy>,
+    zones: Option<ZoneSource>,
 ) -> Result<Calendar, CalendarStop> {
-    read(text, zone, policy, &IanaZone::load)
+    let zones = zones.unwrap_or_default();
+    read(text, zone, policy, zones, &IanaZone::load)
 }
 
 /// [`open_calendar`], with the zones from `load`, which is asked once for each
@@ -108,6 +163,7 @@ fn read(
     text: &[u8],
     zone: Option<&str>,
     policy: Option<NamedPolicy>,
+    source: ZoneSource,
     load: &dyn Fn(&str) -> Result<IanaZone, Error>,
 ) -> Result<Calendar, CalendarStop> {
     let stream = Stream::read(text).map_err(|fault| CalendarStop {
@@ -117,7 +173,7 @@ fn read(
     let policy = policy.map_or(PRE_TRANSITION, NamedPolicy::policy);
     // Only bundled names enter, so the size is bounded.
     let loaded = RefCell::new(BTreeMap::<String, Zone>::new());
-    let zones = |name: &str| -> Result<Zone, Error> {
+    let bundled = |name: &str| -> Result<Zone, Error> {
         let known = loaded.borrow().get(name).cloned();
         if let Some(zone) = known {
             return Ok(zone);
@@ -126,8 +182,9 @@ fn read(
         loaded.borrow_mut().insert(name.to_owned(), zone.clone());
         Ok(zone)
     };
-    let projection = zone.map(zones).transpose().map_err(Stop::from)?;
+    let projection = zone.map(bundled).transpose().map_err(Stop::from)?;
 
+    let mut zones = FileZones::with_allowance(source.mode(), &bundled, DEFINITIONS);
     let events = stream.events();
     let mut handles = Vec::with_capacity(events.len());
     let mut rows = Vec::with_capacity(events.len());
@@ -142,7 +199,7 @@ fn read(
             }
             methods.len() - 1
         });
-        let series = event.compile(&zones, projection.as_ref(), policy);
+        let series = event.compile_with(&mut zones, projection.as_ref(), policy);
         rows.push(Row {
             kind: name(event.kind()),
             uid: event.uid().map(ToOwned::to_owned),
@@ -246,7 +303,14 @@ mod tests {
         };
         let names = ["America/New_York", "Asia/Tokyo", "Mars/Olympus"].repeat(50);
         let text = file(&[("PUBLISH", &names), ("PUBLISH", &names)]);
-        let calendar = read(text.as_bytes(), Some("Asia/Tokyo"), None, &load).unwrap();
+        let calendar = read(
+            text.as_bytes(),
+            Some("Asia/Tokyo"),
+            None,
+            ZoneSource::Bundled,
+            &load,
+        )
+        .unwrap();
         let opened = (0..300).filter(|&i| calendar.batch().get(i).unwrap().is_ok());
         assert_eq!((calendar.batch().len(), opened.count()), (300, 200));
         // An unknown name is asked for again. Refusing it reads no zone.
@@ -260,7 +324,7 @@ mod tests {
     fn rows_of_an_object_share_its_method() {
         let zones = ["Asia/Tokyo"; 100];
         let text = file(&[("REQUEST", &zones), ("REPLY", &zones), ("REPLY", &zones)]);
-        let calendar = open_calendar(text.as_bytes(), None, None).unwrap();
+        let calendar = open_calendar(text.as_bytes(), None, None, None).unwrap();
         assert_eq!(calendar.methods, ["REQUEST", "REPLY", "REPLY"]);
         let of = |row| calendar.method(row);
         assert_eq!((of(0), of(99)), (Some("REQUEST"), Some("REQUEST")));

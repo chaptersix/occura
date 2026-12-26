@@ -19,7 +19,7 @@ selects the parser and translates the result.
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
 | `versions()` | The versions below. It cannot fail |
-| `open_calendar(text, zone, policy)` | The events of [a calendar file](#calendars), one per row |
+| `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
 
 The same schedules can be queried [many at a time](#batches).
 
@@ -269,7 +269,7 @@ result or what is taken from `call`.
 
 ## Calendars
 
-`open_calendar(text, zone, policy)` reads a calendar file by
+`open_calendar(text, zone, policy, zones)` reads a calendar file by
 [its profile](icalendar.md). Its value is a `Calendar`: a [batch](#batches) with one
 row for each calendar object, component type and UID, in the order in which the
 first component of each begins. A row is an event with its changed and cancelled
@@ -295,10 +295,12 @@ The arguments differ from those of [`open`](#opening-a-schedule):
   character](icalendar.md#content-lines), and a line that is not UTF-8 is mostly a
   fault of one row. A binding that has a string passes its UTF-8.
 * **Zone.** The zone of times without a TZID and of dates, or none. It has no part
-  in any other event, so it can be given for every file. A TZID is resolved by its
-  exact name in the bundled data, which `open` never does by itself. A VTIMEZONE of
-  the file is not used.
+  in any other event, so it can be given for every file. It is always a bundled one,
+  and never one that the file defines.
 * **Policy.** One for every row. None is `pre-transition`.
+* **Zones.** [Where the zone of a TZID comes from](#where-zones-come-from): `bundled`,
+  `unknown` or `file`. None is `bundled`. Another name is `unsupported` with the reason
+  `UnknownZones`.
 * There is no format and no length. The length of an event comes from its file.
 
 `open_calendar` works in these steps:
@@ -312,7 +314,7 @@ The arguments differ from those of [`open`](#opening-a-schedule):
 
 If the call fails, it gives the line of the fault beside the status and the reason.
 There is none if the fault is not in the file: an unknown zone, or a name of a policy
-that does not exist. In Rust that is `CalendarStop`.
+or of a choice of zones that does not exist. In Rust that is `CalendarStop`.
 
 A file without events has no rows, which is not a fault. Each zone is loaded once.
 
@@ -320,6 +322,35 @@ One call opens every row. It takes no `effort`, since [compiling is not
 charged](#effort). For a rule it [searches the one period that holds
 DTSTART](icalendar.md#queries-and-work), so many short events with yearly rules take
 the longest for their size. To bound the time, limit the size of the text.
+
+### Where zones come from
+
+A TZID is resolved by its exact name, which `open` never does by itself. A calendar
+object can define names of its own, each by a [VTIMEZONE](icalendar.md#zones-from-a-vtimezone).
+`zones` says when such a definition is used. It serves the events of its own object only.
+
+| Zones | The zone of a TZID | Choose it for |
+|---|---|---|
+| `bundled` | The bundled one. No definition is used | Files whose names are IANA names. A row with any other name is `missing-zone` |
+| `unknown` | The bundled one. For a name that the bundled data does not have, the definition | Files that also have names of their own, such as those of Windows zones |
+| `file` | The definition. For a name without one, the bundled one | Files whose offsets you trust more than the bundled data. A definition often covers only the years of its file, and its last offset or rule goes on after them |
+
+* A fault in a definition is the status of each row that asks for it, and `fault_line`
+  is a line of the definition, not of the event. It can come before `line`. A definition
+  that no row asks for has no effect, whatever is in it.
+* `versions()` does not describe an answer that used a definition. The version of the IANA
+  data can change without a change of that answer, and the file can change without a
+  change of the version. Keep the file, or a hash of it, beside such an answer.
+* All definitions of one call can take at most 100,000,000
+  [units of work](icalendar.md#the-allowance-of-a-file), about a second. That is enough
+  for at least 100 different definitions with two yearly rules each, and in fact for some
+  200. Equal ones of several objects, with the same octets, count once. A row whose
+  definition needs more than is left is `input-limit`, with the BEGIN line of the
+  definition as its `fault_line`, and so is each later row that asks for a definition that was
+  not used before. Whether a row has this fault depends on the rows before it. Split such a
+  file by its calendar objects. The limit is not an argument.
+
+### Calls on rows
 
 **Calls.** A handle of a row, from `Batch::get`, and the calls of a batch follow
 [the queries on a series](engine.md#queries-for-starts). They differ from those on a
@@ -383,10 +414,10 @@ that range. The status differs: `unsupported` for `cron-quartz` and `invalid`
 for `cron-eventbridge`. The other fields of these formats use `CronValueRange`,
 and so does the year of `cron-temporal`, whose range is 2000–2100.
 
-`EndQuery` and the reasons that start with `Ical` exist only with the feature
+`EndQuery`, `UnknownZones` and the reasons that start with `Ical` exist only with the feature
 `ical` of the crate, which is on by default and adds `open_calendar`. Of the
 [WebAssembly modules](wasm.md), only `occura_calendar.wasm` is built with it. Numbers 256 to 259 are for a
-VTIMEZONE, so no call gives them yet.
+VTIMEZONE, so no call gives them with the zones `bundled`.
 
 | Code | Reason | Text |
 |---|---|---|
@@ -398,6 +429,7 @@ VTIMEZONE, so no call gives them yet.
 | 5 | `BatchShape` | batch columns, outputs or row range do not fit |
 | 6 | `PreviousQuery` | previous occurrence of an RRULE format |
 | 7 | `EndQuery` | end of an occurrence of a calendar file by its start |
+| 8 | `UnknownZones` | unknown name for the choice of zones |
 | 100 | `Cursor` | cursor |
 | 101 | `CursorVersion` | cursor format version |
 | 102 | `CursorSchedule` | cursor from another schedule |

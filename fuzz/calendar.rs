@@ -2,14 +2,14 @@
 //! docs/host.md: it compiles one event at a time and queries its series, and knows
 //! nothing of batches, of kept zones or of shared text. host/tests/calendar_seeds.rs
 //! runs the seeds.
-use occura::recurrence::ical::{Kind, Stream};
+use occura::recurrence::ical::{FileZones, Kind, Mode, Stream};
 use occura::recurrence::{
     Error, Gap, IanaZone, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Spans,
     SubDaily, Zone, LITERAL_CLOCK, PRE_TRANSITION,
 };
 use occura_host::{
     open_calendar, After, Answers, Batch, Calendar, CalendarStop, Detail, Due, Effort, Entries,
-    Handle, NamedPolicy, Occurrence, Status, Stop,
+    Handle, NamedPolicy, Occurrence, Status, Stop, ZoneSource,
 };
 use std::collections::BTreeSet;
 
@@ -66,6 +66,17 @@ const EXTRAS: [&str; 7] = [
     "SUMMARY:one\r\n  two",
     "BEGIN:VALARM\r\nEND:VALARM",
 ];
+/// For a VTIMEZONE: a name and the lines in it. Two differ from another one of the
+/// name, one has a fault, and one has a name that the bundled data knows.
+const DEFINITIONS: [(&str, &str); 6] = [
+    ("Depot", STANDARD),
+    ("America/New_York", STANDARD),
+    ("Depot", "BEGIN:DAYLIGHT\r\nDTSTART:20070311T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20071104T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD"),
+    ("Depot", "BEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+01\r\nEND:STANDARD"),
+    ("Depot", "BEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:-0300\r\nTZOFFSETTO:-0300\r\nEND:STANDARD"),
+    ("Annex", STANDARD),
+];
+const STANDARD: &str = "BEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD";
 const ZONES: [Option<&str>; 5] = [
     None,
     Some("America/New_York"),
@@ -108,7 +119,13 @@ fn file(bytes: &mut Bytes<'_>) -> Vec<u8> {
         lines.extend(["BEGIN:VCALENDAR".into(), "VERSION:2.0".into()]);
         lines.push(bytes.of(&METHODS).to_string());
         for _ in 0..bytes.next() % 11 {
-            let kind = bytes.of(&KINDS);
+            let choice = bytes.next();
+            let kind = KINDS[choice % KINDS.len()];
+            // Often a definition before the component, from the rest of the octet.
+            if let Some((name, inside)) = DEFINITIONS.get((choice / KINDS.len()).wrapping_sub(1)) {
+                lines.push(format!("BEGIN:VTIMEZONE\r\nTZID:{name}\r\n{inside}"));
+                lines.push("END:VTIMEZONE".into());
+            }
             lines.push(format!("BEGIN:{kind}"));
             for all in [&UIDS[..], &IDS, &STARTS, &ENDS, &RULES, &EXTRAS] {
                 lines.push(bytes.of(all).to_string());
@@ -344,12 +361,29 @@ fn resolution(policy: Option<NamedPolicy>) -> Policy {
 /// Every series, or the fault of its row with its line.
 type Model = Vec<Result<Series, (Stop, usize)>>;
 
-fn model(stream: &Stream<'_>, zone: Option<&str>, policy: Policy) -> Result<Model, Stop> {
+/// The table of docs/host.md, by the modes of docs/icalendar.md.
+fn mode(zones: Option<ZoneSource>) -> Mode {
+    match zones {
+        None | Some(ZoneSource::Bundled) => Mode::ResolverOnly,
+        Some(ZoneSource::Unknown) => Mode::UnknownNames,
+        Some(ZoneSource::File) => Mode::Always,
+        Some(zones) => panic!("{zones:?}: say here what it does"),
+    }
+}
+
+fn model(
+    stream: &Stream<'_>,
+    zone: Option<&str>,
+    policy: Policy,
+    mode: Mode,
+) -> Result<Model, Stop> {
     let zone = zone.map(IanaZone::load).transpose();
     let zone = zone.map_err(|error| stop(&error))?;
     let zone: Option<Zone> = zone.map(|zone| zone.as_zone());
     let series = stream.events().map(|event| {
-        let series = event.compile(&IanaZones, zone.as_ref(), policy);
+        // One for each event, so that nothing is kept from another.
+        let mut zones = FileZones::new(mode, &IanaZones);
+        let series = event.compile_with(&mut zones, zone.as_ref(), policy);
         series.map_err(|fault| (stop(fault.error()), fault.line()))
     });
     Ok(series.collect())
@@ -382,8 +416,11 @@ fn check_rows(stream: &Stream<'_>, calendar: &Calendar, seen: &mut Reached) {
 pub fn run(data: &[u8]) -> Reached {
     let mut bytes = Bytes(data);
     let zone = bytes.of(&ZONES);
-    let choice = bytes.next() % (NamedPolicy::ALL.len() + 1);
-    let policy = NamedPolicy::ALL.get(choice.wrapping_sub(1)).copied();
+    let octet = bytes.next();
+    let policies = NamedPolicy::ALL.len() + 1;
+    let policy = NamedPolicy::ALL.get((octet % policies).wrapping_sub(1));
+    let zones = ZoneSource::ALL.get((octet / policies % 4).wrapping_sub(1));
+    let (policy, zones) = (policy.copied(), zones.copied());
     let after = bytes.time();
     let start = bytes.time();
     let queries = Queries {
@@ -395,7 +432,7 @@ pub fn run(data: &[u8]) -> Reached {
     let text = file(&mut bytes);
 
     let mut seen = Reached::default();
-    let opened = open_calendar(&text, zone, policy);
+    let opened = open_calendar(&text, zone, policy, zones);
     seen.file = opened.as_ref().err().map_or(0, |e| e.stop.status.code());
     let refused = |opened: Result<Calendar, CalendarStop>| opened.err().map(|e| (e.stop, e.line));
     let stream = match Stream::read(&text) {
@@ -406,7 +443,7 @@ pub fn run(data: &[u8]) -> Reached {
             return seen;
         }
     };
-    let rows = match model(&stream, zone, resolution(policy)) {
+    let rows = match model(&stream, zone, resolution(policy), mode(zones)) {
         Ok(rows) => rows,
         Err(stop) => {
             assert_eq!(refused(opened), Some((stop, None)));

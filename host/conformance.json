@@ -2686,6 +2686,145 @@
       "open": {"octets": "424547494e3a5643414c454e4441520d0a56455253494f4e3a322e300d0a582d57522d43414c4e414d453a436166e90d0a424547494e3a564556454e540d0a5549443a610d0a445453544152543a3230323430363033543039303030305a0d0a454e443a564556454e540d0a454e443a5643414c454e4441520d0a", "zone": null, "policy": null},
       "expect": {"status": 3, "reason": 121, "line": 3},
       "calls": []
+    },
+    {
+      "name": "calendar-zones-bundled",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "The file defines America/New_York with the offset +0100. The definition is not used, and 12:00 in New York is 16:00Z.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "bundled"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 11, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1717372800, "end": 1717459200, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717430400], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240604T000000Z", "rows": [{"items": ["20240603T160000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-zones-unknown-with-a-bundled-name",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "The same file. The bundled data knows the name, so the definition is not used here either.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "unknown"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 11, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1717372800, "end": 1717459200, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717430400], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240604T000000Z", "rows": [{"items": ["20240603T160000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-zones-file",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "The same file. 12:00 at the offset +0100 of the definition is 11:00Z.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "file"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 11, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1717372800, "end": 1717459200, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717412400], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240604T000000Z", "rows": [{"items": ["20240603T110000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-zones-bundled-without-the-name",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "Only the file knows the name Depot. The definition is not used, and the fault names the event.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20240331T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Depot:20240330T120000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "bundled"},
+      "expect": {"status": 0, "rows": [
+        {"status": 5, "type": "VEVENT", "uid": "a", "method": null, "line": 16, "fault_line": 16}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1711756800, "end": 1712102400, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 5}], "resume": null},
+          "utc": {"start": "20240330T000000Z", "end": "20240403T000000Z", "rows": [null]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-zones-unknown",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "The bundled data does not know the name, so the definition is used. Its offset is +0100, and +0200 from 02:00 on March 31.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20240331T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Depot:20240330T120000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "unknown"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 16, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1711756800, "end": 1712102400, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1711796400, 1711879200, 1711965600], "more": null}}], "resume": null},
+          "utc": {"start": "20240330T000000Z", "end": "20240403T000000Z", "rows": [{"items": ["20240330T110000Z", "20240331T100000Z", "20240401T100000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-zones-file-with-an-unknown-name",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "The same file with the same answers: the definition is used here too.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20240331T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Depot:20240330T120000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "file"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 16, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 1, "start": 1711756800, "end": 1712102400, "max_items": 4, "room": 4, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1711796400, 1711879200, 1711965600], "more": null}}], "resume": null},
+          "utc": {"start": "20240330T000000Z", "end": "20240403T000000Z", "rows": [{"items": ["20240330T110000Z", "20240331T100000Z", "20240401T100000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-fault-in-a-definition",
+      "source": "docs/icalendar.md#reading-a-definition",
+      "why": "Line 8, in the definition of Depot, has an offset without minutes. Both events that ask for Depot have this fault with this line, and the event in UTC does not. No event asks for Annex, so the fault in its definition has no effect.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+01\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VTIMEZONE\r\nTZID:Annex\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+01\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Depot:20240603T120000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20240603T160000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:c\r\nDTSTART;TZID=Depot:20240604T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "unknown"},
+      "expect": {"status": 0, "rows": [
+        {"status": 3, "reason": 256, "type": "VEVENT", "uid": "a", "method": null, "line": 19, "fault_line": 8},
+        {"status": 0, "type": "VEVENT", "uid": "b", "method": null, "line": 23, "fault_line": null},
+        {"status": 3, "reason": 256, "type": "VEVENT", "uid": "c", "method": null, "line": 27, "fault_line": 8}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 3, "start": 1717372800, "end": 1717459200, "max_items": 4, "room": 12, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 3, "reason": 256}, {"status": 0, "value": {"items": [1717430400], "more": null}}, {"status": 3, "reason": 256}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240604T000000Z", "rows": [null, {"items": ["20240603T160000Z"], "more": null}, null]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-one-name-in-two-objects",
+      "source": "docs/icalendar.md#when-a-definition-is-used",
+      "why": "A definition serves its own object. 12:00 is 11:00Z at +0100 in the first and 15:00Z at -0300 in the second.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Depot:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\nBEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20240101T000000\r\nTZOFFSETFROM:-0300\r\nTZOFFSETTO:-0300\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART;TZID=Depot:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "unknown"},
+      "expect": {"status": 0, "rows": [
+        {"status": 0, "type": "VEVENT", "uid": "a", "method": null, "line": 11, "fault_line": null},
+        {"status": 0, "type": "VEVENT", "uid": "b", "method": null, "line": 26, "fault_line": null}
+      ]},
+      "calls": [
+        {
+          "query": {"call": "due", "from": 0, "to": 2, "start": 1717372800, "end": 1717459200, "max_items": 4, "room": 8, "row_effort": 100000, "call_effort": 10000000},
+          "expect": {"rows": [{"status": 0, "value": {"items": [1717412400], "more": null}}, {"status": 0, "value": {"items": [1717426800], "more": null}}], "resume": null},
+          "utc": {"start": "20240603T000000Z", "end": "20240604T000000Z", "rows": [{"items": ["20240603T110000Z"], "more": null}, {"items": ["20240603T150000Z"], "more": null}]}
+        }
+      ]
+    },
+    {
+      "name": "calendar-under-an-unknown-choice-of-zones",
+      "source": "docs/host.md#calendars",
+      "why": "No choice of zones has this name.",
+      "open": {"text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n", "zone": null, "policy": null, "zones": "always"},
+      "expect": {"status": 4, "reason": 8, "line": null},
+      "calls": []
     }
   ]
 }

@@ -10,13 +10,25 @@ use super::component::{Cut, CONTENT, PROPERTIES, REPEATED, WORDS};
 use super::lines::{decoded, key, Lexer, Name, Reads, BEGIN};
 use super::uids::{Texts, Uids};
 use super::{Error, Fault, Reason};
-use alloc::{format, string::String, vec, vec::Vec};
-use core::{fmt, mem};
+use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
+use core::{cell::Cell, fmt, mem};
 
 const OBSERVANCES: usize = 1_024;
 const ONSETS: usize = 65_536;
 const PERIODS: i64 = 1_000_000;
 const PERIOD_DAYS: i64 = 16_000_000;
+
+/// Units of work, each about 10 nanoseconds, for all that a definition costs
+/// beside the search for the days of its rules. That is priced where it is done.
+/// The prices were fitted to measured times, and a count that is too low makes a
+/// file slow. So many octets that are examined make one unit.
+const OCTETS_OF_UNIT: i64 = 4;
+const DEFINITION: i64 = 40;
+const OBSERVED: i64 = 40;
+/// A clock reading, from a rule or an RDATE.
+const READING: i64 = 5;
+/// It also stands for the 16 octets that the zone keeps for it.
+const CHANGE: i64 = 14;
 
 /// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
 const FIRST: i64 = -62_135_596_800;
@@ -49,8 +61,10 @@ pub(super) struct Definition<'a> {
 }
 
 /// What reading and building cost.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Work {
+    /// The units that definitions may still take. Below 0 once one needed more.
+    pub left: i64,
     /// Those examined, as in reading, and those of the values handed to a
     /// constructor.
     pub octets: usize,
@@ -59,7 +73,28 @@ pub(super) struct Work {
     pub days: i64,
 }
 
+impl Default for Work {
+    fn default() -> Self {
+        Self::new(i64::MAX)
+    }
+}
+
 impl Work {
+    pub(super) fn new(left: i64) -> Self {
+        Self {
+            left,
+            octets: 0,
+            days: 0,
+        }
+    }
+    /// An error if there was too little left, and in every call after that.
+    fn spend(&mut self, units: i64) -> Result<(), Error> {
+        self.left = self.left.saturating_sub(units);
+        if self.left < 0 {
+            return Err(Error::InputLimit);
+        }
+        Ok(())
+    }
     fn add(&mut self, octets: usize) {
         self.octets = self.octets.saturating_add(octets);
     }
@@ -80,15 +115,26 @@ fn build(named: &[&Definition<'_>], name: &str, work: &mut Work) -> Result<Optio
     let Some((first, others)) = named.split_first() else {
         return Ok(None);
     };
-    let observances = first.read(work)?;
-    for other in others {
-        if other.read(work)? != observances {
-            return Err(Fault::new(CONFLICT, other.line));
-        }
+    let here = |error| Fault::new(error, first.line);
+    // Nothing is read then.
+    if work.left <= 0 {
+        return Err(here(Error::InputLimit));
     }
+    let before = work.octets;
+    let observances = first.read(work).and_then(|observances| {
+        for other in others {
+            if other.read(work)? != observances {
+                return Err(Fault::new(CONFLICT, other.line));
+            }
+        }
+        Ok(observances)
+    });
+    let read = size(work.octets.saturating_sub(before));
+    let spent = work.spend(read.div_euclid(OCTETS_OF_UNIT).saturating_add(DEFINITION));
+    let observances = observances?;
+    spent.map_err(here)?;
     let zone = table(name, &observances, work);
-    zone.map(Some)
-        .map_err(|error| Fault::new(error, first.line))
+    zone.map(Some).map_err(here)
 }
 
 // ---- the zones of an object ----
@@ -100,6 +146,10 @@ pub(super) struct Defined<'a> {
     names: Uids,
     named: Vec<Named<'a>>,
 }
+
+/// The zones of the definitions that are the only ones of their name in their
+/// object, by their octets, which hold the name.
+pub(super) type Built<'a> = BTreeMap<&'a [u8], Zone>;
 
 #[derive(Debug)]
 struct Named<'a> {
@@ -138,17 +188,32 @@ impl<'a> Defined<'a> {
         }
         Self { names, named: all }
     }
-    /// Builds the zone of a name when it is first asked for.
-    pub(super) fn zone(&mut self, name: &str, work: &mut Work) -> Result<Option<Zone>, Fault> {
+    /// Builds the zone of a name when it is first asked for, or takes that of a
+    /// definition with the same octets, which another object can have. A fault is
+    /// not taken over, since it names a line.
+    pub(super) fn zone(
+        &mut self,
+        name: &str,
+        built: &mut Built<'a>,
+        work: &mut Work,
+    ) -> Result<Option<Zone>, Fault> {
         let probe = self.names.probe_decoded(self.named.as_slice(), name);
         work.add(probe.examined);
         let place = self.names.row(&probe);
         let Some(named) = place.and_then(|place| self.named.get_mut(place)) else {
             return Ok(None);
         };
-        let zone = named
-            .zone
-            .get_or_insert_with(|| build(&named.definitions, name, work));
+        let zone = named.zone.get_or_insert_with(|| {
+            let &[only] = named.definitions.as_slice() else {
+                return build(&named.definitions, name, work);
+            };
+            if let Some(zone) = built.get(only.octets) {
+                return Ok(Some(zone.clone()));
+            }
+            let zone = build(&[only], name, work)?;
+            built.extend(zone.clone().map(|zone| (only.octets, zone)));
+            Ok(zone)
+        });
         zone.clone()
     }
 }
@@ -440,10 +505,11 @@ impl Observance {
         Ok(Some((rule, steps.saturating_add(1))))
     }
     /// Its onsets, sorted, if they are not too many.
-    fn onsets(&self) -> Result<Vec<i64>, Error> {
+    fn onsets(&self, work: &mut Work) -> Result<Vec<i64>, Error> {
         let from = i64::from(self.from);
         // No label after this one is an instant of the supported years.
         let last = LAST.saturating_add(from);
+        work.spend(size(self.dates.len()).saturating_mul(READING))?;
         let mut labels = self.dates.clone();
         match &self.rule {
             None => labels.push(self.start),
@@ -453,12 +519,24 @@ impl Observance {
                     let count = rule.count().and_then(|count| usize::try_from(count).ok());
                     // One past the limit is enough to know.
                     let most = count.unwrap_or(usize::MAX).min(ONSETS.saturating_add(1));
-                    for label in rule.readings(clock(self.start)?, clock(last)?).take(most) {
+                    let (start, last) = (clock(self.start)?, clock(last)?);
+                    // The search spends while a reading is taken, so both share it.
+                    let left = Cell::from_mut(&mut work.left);
+                    let spend = |units| {
+                        left.set(left.get().saturating_sub(units));
+                        left.get() >= 0
+                    };
+                    for label in rule.readings_counted(start, last, spend).take(most) {
+                        if !spend(READING) {
+                            break;
+                        }
                         labels.push(seconds(label)?);
                     }
                 }
             }
         }
+        // The search ended early if too little was left.
+        work.spend(0)?;
         labels.retain(|&label| label <= last);
         labels.sort_unstable();
         labels.dedup();
@@ -496,13 +574,15 @@ fn length(rule: &RRule) -> i64 {
         _ => 1,
     }
 }
+fn size(len: usize) -> i64 {
+    i64::try_from(len).unwrap_or(i64::MAX)
+}
 /// A bound on the labels in one period, if BYSETPOS needs all of them.
 fn weight(rule: &RRule) -> i64 {
     if rule.by_set_pos().is_empty() {
         return 1;
     }
     // Lists are short: each value is there once.
-    let size = |len: usize| i64::try_from(len).unwrap_or(i64::MAX);
     let days = match (rule.frequency(), size(rule.by_month().len())) {
         (Frequency::Yearly, 0) => 366,
         (Frequency::Yearly, months) => months.saturating_mul(31),
@@ -535,7 +615,8 @@ fn table(name: &str, observances: &[Observance], work: &mut Work) -> Result<Zone
     // Each with the place of its observance.
     let mut onsets = Vec::new();
     for (place, observance) in observances.iter().enumerate() {
-        let found = observance.onsets()?;
+        work.spend(OBSERVED)?;
+        let found = observance.onsets(work)?;
         if onsets.len().saturating_add(found.len()) > ONSETS {
             return Err(Error::InputLimit);
         }
@@ -564,6 +645,7 @@ fn table(name: &str, observances: &[Observance], work: &mut Work) -> Result<Zone
             initial = offset;
         }
     }
+    work.spend(size(changes.len()).saturating_mul(CHANGE))?;
     Zone::new(name, &version(initial, &changes), initial, &changes)
 }
 

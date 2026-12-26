@@ -30,6 +30,11 @@ fn reaches(name: &str, seed: &Reached) -> bool {
         "cut-short" => seed.file == Status::Invalid.code(),
         "unknown-zone" => seed.file == Status::MissingZone.code(),
         "raw-text" => seed.file == Status::Ok.code() && rows(&[Status::Ok, Status::Invalid]),
+        // Two objects define one name. The definition of the second has a fault.
+        "definitions" => {
+            let [first, second] = [Status::Ok, Status::Invalid].map(Status::code);
+            seed.rows == [first, second, first] && queries(&[Status::Ok])
+        }
         _ => panic!("{name}: say here what this seed reaches"),
     }
 }
@@ -49,5 +54,5 @@ fn each_seed_reaches_what_its_name_says() {
         names.insert(name);
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), 11);
 }

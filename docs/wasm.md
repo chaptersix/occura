@@ -10,8 +10,8 @@ There are two modules. Load the first unless you open calendar files:
 
 | Module | Wrapper | Has | Bytes | With gzip |
 |---|---|---|---|---|
-| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 651,903 | 227,629 |
-| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 886,635 | 310,275 |
+| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 651,903 | 227,630 |
+| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 894,960 | 314,346 |
 
 ```sh
 mise run wasm        # build, test in Node, check the sizes
@@ -153,7 +153,8 @@ calendar.close();
 damage it. A string is encoded as UTF-8.
 
 **Options.** `zone` is that of times without a TZID and of dates, and can be given
-for any file. `policy` is one for every row.
+for any file. `policy` is one for every row. `zones` says [where the zone of a TZID comes
+from](host.md#where-zones-come-from): `bundled`, the default, `unknown` or `file`.
 
 **Rows.** The value is a `Calendar`: a `Batch` with a row for each event, with
 every call of one. `kind`, `uid`, `method`, `line` and `faultLine` give
@@ -259,7 +260,7 @@ Unless the status is 0, nothing but the record is written.
 
 | Export | Record |
 |---|---|
-| `occura_calendar_open(text, text_len, zone, zone_len, policy, policy_len, out)` | `value`: the handle of a batch. `count`: its rows. If the call fails, `value` is the line of the fault, or 0 if it is not in the file |
+| `occura_calendar_open(text, text_len, zone, zone_len, policy, policy_len, zones, zones_len, out)` | `value`: the handle of a batch. `count`: its rows. If the call fails, `value` is the line of the fault, or 0 if it is not in the file |
 | `occura_calendar_kind(handle, row, text, room, out)` | `count` bytes at `text`: `VEVENT`, `VTODO` or `VJOURNAL`. `value`: 1 |
 | `occura_calendar_uid(handle, row, text, room, out)` | `count` bytes at `text`. `value`: 0 if the row has no UID that can be read, else 1 |
 | `occura_calendar_method(handle, row, text, room, out)` | The same for the METHOD |

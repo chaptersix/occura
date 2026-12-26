@@ -1,6 +1,6 @@
 //! The calls for calendar files. They exist with the feature `calendar`.
 use super::{Batch, Module, NamedPolicy, Object, Own, Problem, Record, Rows, Text, SHAPE};
-use occura_host::{open_calendar, Calendar, CalendarStop};
+use occura_host::{open_calendar, Calendar, CalendarStop, ZoneSource};
 use std::{collections::BTreeMap, ops::Deref, rc::Rc};
 
 /// What the handle of a batch keeps: the rows of the caller or of a file.
@@ -31,10 +31,17 @@ impl Module {
     ///
     /// If the call fails, the value is the line of the fault, or 0 if the fault
     /// is not in the file.
-    pub fn calendar_open(&mut self, octets: Text, zone: Text, policy: Text, out: usize) -> u32 {
+    pub fn calendar_open(
+        &mut self,
+        octets: Text,
+        zone: Text,
+        policy: Text,
+        zones: Text,
+        out: usize,
+    ) -> u32 {
         self.call(out, |m| {
             let plain = |problem| (problem, Record::default());
-            let calendar = m.calendar(octets, zone, policy).map_err(plain)?;
+            let calendar = m.calendar(octets, zone, policy, zones).map_err(plain)?;
             let calendar = calendar.map_err(|CalendarStop { stop, line, .. }| {
                 (stop.into(), Record::value(line.unwrap_or(0) as i64))
             })?;
@@ -49,6 +56,7 @@ impl Module {
         (address, len): Text,
         zone: Text,
         policy: Text,
+        zones: Text,
     ) -> Result<Result<Calendar, CalendarStop>, Problem> {
         if address == 0 {
             return Err(Problem::Own(Own::BadBuffer));
@@ -56,8 +64,10 @@ impl Module {
         let octets = self.memory.read(address, len)?;
         let zone = self.optional(zone)?;
         let policy = self.optional(policy)?;
+        let zones = self.optional(zones)?;
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
-        Ok(open_calendar(octets, zone, policy))
+        let zones = zones.map(ZoneSource::from_name).transpose()?;
+        Ok(open_calendar(octets, zone, policy, zones))
     }
 
     /// A line of a row. The count is 0 if it has none, and else 1 with the line

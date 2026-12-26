@@ -26,18 +26,20 @@ const FAULTS_OF_A_RULE: &str = "The faults of a rule";
 const OCTETS: &str = include_str!("corpus/written/octets.txt");
 const ZONE_OCTETS: &str = include_str!("corpus/written/zones/octets.txt");
 
-/// Sections that state no rule of their own. "Choices" is read by number.
-const WITHOUT_RULES: [&str; 6] = [
+/// Sections that state no rule of their own. "Choices" is read by number. No case
+/// has an allowance: see the unit tests of src/recurrence/ical and host/tests.
+const WITHOUT_RULES: [&str; 7] = [
     "Reading calendar files",
     "Notation of the examples",
     "Choices",
     "Examples of rows",
+    "The allowance of a file",
     "Observed product behaviour",
     "Not covered",
 ];
 
 /// Words of each rule without a case, and why it has none.
-const WITHOUT_CASE: [(&str, &str); 18] = [
+const WITHOUT_CASE: [(&str, &str); 19] = [
     ("*Read* means that the value is used", "defines words"),
     ("E is VEVENT, T is VTODO", "defines words"),
     ("**Writing a file, scheduling messages", "no input is read"),
@@ -78,6 +80,10 @@ const WITHOUT_CASE: [(&str, &str); 18] = [
     ),
     (
         "With a definition it also reads the lines",
+        "about work. See the unit tests of src/recurrence/ical",
+    ),
+    (
+        "The limits are those of one definition",
         "about work. See the unit tests of src/recurrence/ical",
     ),
     (

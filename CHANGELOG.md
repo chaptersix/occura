@@ -211,6 +211,12 @@ which a query returns `BudgetExceeded`.
   and `openCalendar`, which opens a calendar file as a batch with a row for each event.
   Its wrapper is `calendar.js`. The first module is unchanged
   ([the contract](docs/wasm.md#calendar-files), #207).
+- `open_calendar` in the host API and in both bindings takes `zones`: `bundled`, the default
+  and the former behaviour, `unknown` or `file`. The last two use the VTIMEZONE components of the
+  file. In Rust it is a fourth argument, `None` for the default, and the export
+  `occura_calendar_open` takes two more numbers. The work of all definitions of a file is bounded,
+  for the engine by the new `FileZones::with_allowance`
+  ([the contract](docs/host.md#where-zones-come-from), #209).
 - Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
