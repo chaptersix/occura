@@ -4,7 +4,7 @@
 //!
 //! No model has a part here. If a case and the reader differ, docs/icalendar.md
 //! decides. Report it, and change neither. See "Calendar files" in
-//! docs/testing.md. [`WAITING`] lists the rows that the reader cannot give yet.
+//! docs/testing.md.
 //!
 //! The examples of the profile for its files A and B are read from its tables and
 //! run too, so that none is left out. Those of file C need the modes for zones from
@@ -20,18 +20,12 @@ use cases::{Answer, Case, Expect, Gives, Kind, Part, Row, Setting, Source, ALL, 
 use file::File;
 use occura::recurrence::ical::{self, Event, Stream};
 use occura::recurrence::{
-    Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Reason, Series, Zone, Zones,
+    Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
     PRE_TRANSITION,
 };
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-
-/// The rows with RANGE=THISANDFUTURE, by the file and the line of the row. A
-/// series does not take such an override yet, which package O5 adds. Each has to
-/// fail with that error, so a row that works has to leave this list.
-const WAITING: [(&str, usize); 2] = [("quoted-parameters", 4), ("range-this-and-future", 4)];
-const WAITS: Error = Error::Unsupported(Reason::Parameter);
 
 fn octets(case: &Case) -> Vec<u8> {
     let Source::Described(parts, length) = case.source else {
@@ -121,7 +115,7 @@ fn items(series: &Series, setting: &Setting, expected: &[cases::Item]) {
     }
 }
 
-fn check_row(name: &str, event: &Event<'_>, row: &Row, setting: &Setting, counts: &mut [usize; 4]) {
+fn check_row(event: &Event<'_>, row: &Row, setting: &Setting, counts: &mut [usize; 3]) {
     let kind = match row.kind {
         Kind::Event => ical::Kind::Event,
         Kind::Todo => ical::Kind::Todo,
@@ -132,12 +126,6 @@ fn check_row(name: &str, event: &Event<'_>, row: &Row, setting: &Setting, counts
         (kind, row.uid, row.method, row.line)
     );
     let found = compile(event, setting);
-    if WAITING.contains(&(name, row.line)) {
-        let fault = found.expect_err("this row works: take it out of WAITING");
-        assert_eq!((fault.error(), fault.line()), (&WAITS, 11));
-        counts[3] += 1;
-        return;
-    }
     match row.gives {
         Gives::Items(expected) => {
             items(&found.unwrap(), setting, expected);
@@ -157,9 +145,9 @@ fn check_row(name: &str, event: &Event<'_>, row: &Row, setting: &Setting, counts
     }
 }
 
-/// How many rows have items, have none, have a fault and wait.
-fn check(case: &Case) -> [usize; 4] {
-    let mut counts = [0; 4];
+/// How many rows have items, have none and have a fault.
+fn check(case: &Case) -> [usize; 3] {
+    let mut counts = [0; 3];
     let octets = octets(case);
     let stream = Stream::read(&octets);
     let (missing, first, rows) = match case.expect {
@@ -184,10 +172,10 @@ fn check(case: &Case) -> [usize; 4] {
             line,
             gives,
         };
-        check_row(case.name, &event, &row, &case.setting, &mut counts);
+        check_row(&event, &row, &case.setting, &mut counts);
     }
     for (event, row) in events.zip(rows) {
-        check_row(case.name, &event, row, &case.setting, &mut counts);
+        check_row(&event, row, &case.setting, &mut counts);
     }
     counts
 }
@@ -196,7 +184,7 @@ fn check(case: &Case) -> [usize; 4] {
 fn every_case() {
     let all: Vec<&Case> = ALL.iter().copied().flatten().collect();
     let next = AtomicUsize::new(0);
-    let total = Mutex::new((Vec::new(), [0; 4]));
+    let total = Mutex::new((Vec::new(), [0; 3]));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -205,7 +193,7 @@ fn every_case() {
                     let result = catch_unwind(|| check(case));
                     let mut total = total.lock().unwrap();
                     match result {
-                        Ok(counts) => (0..4).for_each(|i| total.1[i] += counts[i]),
+                        Ok(counts) => (0..3).for_each(|i| total.1[i] += counts[i]),
                         Err(_) => total.0.push(case.name),
                     }
                 }
@@ -220,8 +208,8 @@ fn every_case() {
     assert_eq!(compared, ROWS);
 }
 const CASES: usize = 412;
-/// Rows with items, without any, with a fault and those of [`WAITING`].
-const ROWS: [usize; 4] = [135, 8, 131_296, WAITING.len()];
+/// Rows with items, without any and with a fault.
+const ROWS: [usize; 3] = [137, 8, 131_296];
 
 #[test]
 fn the_lines_that_a_caller_reads() {

@@ -365,6 +365,13 @@ impl<S: Instants> Plan<S> {
     pub(super) fn known_empty(&self) -> bool {
         self.schedule.rule.is_none() && self.extra.is_empty()
     }
+    /// Whether no label of the rule can fail a query. False is not a proof.
+    pub(super) fn unfailing(&self) -> bool {
+        match (&self.schedule.rule, self.schedule.start) {
+            (Some(_), Some(seed)) => total(self, seed),
+            _ => true,
+        }
+    }
     /// The first occurrence from `lo` on by one computation, where the zone has
     /// at most one change near `lo` and the rule is plain and alone.
     #[cfg(feature = "iana")]
@@ -516,19 +523,28 @@ impl<S: Instants> Plan<S> {
         self.gather(&mut search, &mut work)?;
         Ok(search.items)
     }
-    /// The same for any collection. What it leaves of `work` is there after it.
+    /// The same for any collection. What it leaves of `work` is there after it, also
+    /// if a rejected label ends it.
     pub(super) fn gather<I: Collect>(
         &self,
         search: &mut Search<I>,
         work: &mut usize,
     ) -> Result<(), Error> {
-        let window = search.least..search.stop();
         let mut budget = Budget(*work);
-        self.settle(i64::MIN, &mut budget, search)?;
-        let mut out = Retained::Spans(&mut *search);
-        self.generate((0, 0), &mut (), window.clone(), 0, &mut budget, &mut out)?;
-        self.settle(window.end, &mut budget, search)?;
+        let found = self.gather_in(search.least..search.stop(), search, &mut budget);
         *work = budget.0;
+        found
+    }
+    fn gather_in<I: Collect>(
+        &self,
+        window: Range<i64>,
+        search: &mut Search<I>,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        self.settle(i64::MIN, budget, search)?;
+        let mut out = Retained::Spans(&mut *search);
+        self.generate((0, 0), &mut (), window.clone(), 0, budget, &mut out)?;
+        self.settle(window.end, budget, search)?;
         Ok(())
     }
     /// Take the starts of a search for spans up to its cutoff `known`. Read an
@@ -543,7 +559,9 @@ impl<S: Instants> Plan<S> {
     ) -> Result<bool, Error> {
         while search.items.missing() > 0 {
             while let Some(from) = search.unread() {
-                let next = self.extra.range(from..search.stop()).next().copied();
+                // The end can have come nearer than the last date.
+                let window = from..search.stop().max(from);
+                let next = self.extra.range(window).next().copied();
                 if next.is_some() {
                     budget.charge()?;
                     effort::end();
@@ -598,7 +616,7 @@ impl<S: Instants> Plan<S> {
             let upper = out.cutoff(cap, stop);
             if used >= limit || steps.at(index) >= upper {
                 if let Retained::Spans(search) = out {
-                    if self.settle(upper, budget, search)? && upper < stop {
+                    if self.settle(upper, budget, search)? && upper < stop.min(search.stop()) {
                         continue;
                     }
                 }
@@ -1064,7 +1082,7 @@ impl<'a, N: Nearby, S: Instants> Scan<'a, N, S> {
             if !self.ended(label, used, upper) && label < self.past(upper) {
                 return Ok(Some(self.stop));
             }
-            if !self.plan.settle(upper, budget, search)? || upper >= self.stop {
+            if !self.plan.settle(upper, budget, search)? || upper >= self.stop.min(search.stop()) {
                 return Ok(None);
             }
         }

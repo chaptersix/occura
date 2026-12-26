@@ -157,6 +157,16 @@ impl Items {
 pub(super) trait Collect {
     /// How many more starts can be wanted. None ends the search.
     fn missing(&self) -> usize;
+    /// No start from here on is wanted. It can decrease with each start taken, but
+    /// not below the instant after it.
+    fn limit(&self) -> i64 {
+        i64::MAX
+    }
+    /// The search has come to the rejected label that has this first projection. It
+    /// ends with an error, and goes on as if that label did not exist without one.
+    fn fail(&mut self, _first: i64, error: Error) -> Result<(), Error> {
+        Err(error)
+    }
     /// Look at the next start of the search, for one unit if its end is
     /// computed. False if it is no item.
     fn take(
@@ -243,8 +253,9 @@ impl<I: Collect> Search<I> {
             from: least,
         }
     }
+    /// The end of the search, as far as it is known.
     pub fn stop(&self) -> i64 {
-        self.view.stop()
+        self.view.stop().min(self.items.limit())
     }
     /// Report a start in the window of the search, more than once if need be.
     pub fn insert(&mut self, start: i64) {
@@ -274,7 +285,7 @@ impl<I: Collect> Search<I> {
     pub fn cutoff(&self) -> i64 {
         let last = match self.pending.last() {
             // More than are missing, if a collection had items of its own.
-            Some(&t) if self.pending.len() >= self.items.missing() => t,
+            Some(&t) if self.pending.len() >= self.items.missing() => t.min(self.stop()),
             _ => self.stop(),
         };
         let fault = self.fault.as_ref().map_or(last, |&(t, _)| t + 1);
@@ -283,15 +294,17 @@ impl<I: Collect> Search<I> {
     /// The next start up to the cutoff `known`, where all starts and rejected
     /// labels before `known` have been reported.
     pub fn next(&mut self, known: i64) -> Result<Option<i64>, Error> {
-        let next = self.pending.first().copied().unwrap_or(i64::MAX);
-        let fault = self.fault.as_ref().map_or(i64::MAX, |&(t, _)| t);
-        if next <= fault.min(known) {
-            self.last = next;
-            return Ok(self.pending.pop_first());
-        }
-        match self.fault.take_if(|&mut (t, _)| t < known) {
-            Some((_, error)) => Err(error),
-            None => Ok(None),
+        loop {
+            let next = self.pending.first().copied().unwrap_or(i64::MAX);
+            let fault = self.fault.as_ref().map_or(i64::MAX, |&(t, _)| t);
+            if next <= fault.min(known) {
+                self.last = next;
+                return Ok(self.pending.pop_first());
+            }
+            match self.fault.take_if(|&mut (t, _)| t < known) {
+                Some((first, error)) => self.items.fail(first, error)?,
+                None => return Ok(None),
+            }
         }
     }
     /// Look at the next start and compute its end, for one unit. False if no
