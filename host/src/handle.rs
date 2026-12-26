@@ -112,7 +112,7 @@ pub(crate) fn open_in<'z>(
     let policy = policy.map(NamedPolicy::policy);
     if let Some(dialect) = format.dialect() {
         let cron = Cron::parse(dialect, text)?;
-        let length = length.map(str::parse::<Length>).transpose()?;
+        let length = length.map(positive).transpose()?;
         let mut plan = match zone.map(load).transpose()? {
             Some(zone) => cron.compile_in(zone.as_zone(), policy),
             None => cron.compile(),
@@ -127,7 +127,7 @@ pub(crate) fn open_in<'z>(
     } else {
         Schedule::parse(text)?
     };
-    let length = length.map(str::parse::<Length>).transpose()?;
+    let length = length.map(positive).transpose()?;
     let mut plan = match zone.map(load).transpose()? {
         Some(zone) => schedule.compile_in(zone.as_zone(), policy.unwrap_or(PRE_TRANSITION)),
         None => schedule.compile(),
@@ -136,6 +136,14 @@ pub(crate) fn open_in<'z>(
         plan = plan.lasting(length)?;
     }
     Ok(Handle(Query::Rule(Box::new(plan))))
+}
+
+/// A length that can be attached: a DURATION line can also write zero.
+fn positive(text: &str) -> Result<Length, Error> {
+    match text.parse()? {
+        zero if zero == Length::exact(0) => Err(Error::Invalid(Reason::ZeroLength)),
+        length => Ok(length),
+    }
 }
 
 fn rule_value(text: &str, start: Option<&str>, zone: Option<&str>) -> Result<Schedule, Error> {
