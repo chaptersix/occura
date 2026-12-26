@@ -1579,6 +1579,37 @@ fn a_parameter_without_a_value_is_invalid() {
     }
 }
 
+/// "The value compares without regard to case, as that of VALUE does [...] A quoted value is
+/// another value and `Invalid(Reason::Parameter)`."
+#[test]
+fn the_value_of_range_compares_without_regard_to_case() {
+    let ask = |value: &str| refused(&[&format!("RECURRENCE-ID;RANGE={value}@20240604T120000")]);
+    for value in ["thisandfuture", "ThisAndFuture"] {
+        assert_eq!(ask(value), None);
+        // It is a range: June 4 to 7 move by an hour.
+        let o = format!("RECURRENCE-ID;RANGE={value}@20240604T120000 DTSTART@20240604T130000");
+        let moved = [4, 5, 6, 7].map(|d| format!("060{d}T1600: 060{d}T1700-060{d}T1700"));
+        let moved = moved.each_ref().map(|item| &item[..]);
+        june(&ny(JUNE, &[&o]), &[4, 5, 6, 7], &moved);
+    }
+    assert_eq!(ask("thisandprior"), Some(Fault::Parameter));
+    for value in ["all", "\"THISANDFUTURE\"", "\"THISANDPRIOR\""] {
+        assert_eq!(ask(value), Some(Fault::Invalid), "{value}");
+    }
+}
+
+/// "SEQUENCE takes no parameter. Any parameter is `Unsupported(Reason::Parameter)`, also an
+/// empty or malformed one, as for DURATION."
+#[test]
+fn sequence_and_duration_take_no_parameter() {
+    for parameter in ["X-A=1", "X-A=", "X-A", "", "TZID=\"\"", "VALUE=INTEGER"] {
+        for line in ["SEQUENCE;P:x", "DURATION;P:x"] {
+            let o = format!("RECURRENCE-ID@20240604T120000 {line}").replace('P', parameter);
+            assert_eq!(refused(&[&o]), Some(Fault::Parameter), "{o}");
+        }
+    }
+}
+
 #[test]
 fn labels_at_the_edges_of_the_years() {
     let honolulu = |end: &str| {
