@@ -93,7 +93,13 @@ pub struct Schedule {
 /// Read one date of a line, as its parameters and its form say.
 fn date(item: &str, is_date: bool, tz: Option<&str>) -> Result<(Basis, i64), Error> {
     Ok(match (is_date, tz, item.ends_with(['Z', 'z'])) {
-        (true, None, false) => (Basis::Date, calendar::parse_date(item)?),
+        // `Until::parse` has another fault for this, since a time can follow.
+        (true, None, false) => match calendar::parse_date(item) {
+            Err(Error::Invalid(Reason::DateTimeSyntax)) => {
+                return Err(Error::Invalid(Reason::DateSyntax))
+            }
+            day => (Basis::Date, day?),
+        },
         (false, Some(id), false) => (Basis::Zoned(id.into()), calendar::parse_local(item)?),
         (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
         (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
