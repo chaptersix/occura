@@ -822,6 +822,10 @@ supply a closure. `IanaZones` answers the names of the bundled data, spelled exa
   the place of a `MissingZone`, because its name is written into the fragment and the overrides.
   HTAB is allowed. The projection zone's name is never written and isn't checked. No RFC says this:
   it is Occura's own rule. The alternative is `MissingZone`, as if the resolver had no such zone.
+* Two TZIDs of one row whose zones have the same own name but different versions are
+  `Invalid(Tzid)`, because the fragment and the overrides tell zones apart by name. A closure
+  that maps names can cause it beside a definition of the file. The alternative is to take one
+  of the two zones, which can give a wrong time.
 * A VTIMEZONE is not consulted, whether the name is known or not. That is the default mode, and
   [two others](#zones-from-a-vtimezone) use definitions. §3.2.19 says that one
   "MUST be specified" for each TZID. Its absence is no fault. (Choice 35)
