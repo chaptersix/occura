@@ -427,7 +427,7 @@ PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 ### Series
 
 `Series` has [overrides](rfc5545.md#overrides) and
-[the queries on a series](engine.md#a-series-and-its-overrides) without ranges.
+[the queries on a series](engine.md#a-series-and-its-overrides), ranges included.
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -443,10 +443,10 @@ join to one larger page, and `next` walks the starts of `between`.
 derived by hand, and [series_table.rs](../design/series_table.rs) checks its form.
 [series_compared.rs](../design/series_compared.rs), by a third author, runs each case
 through the model and compares the whole outcome: every item, `more`, and whether the
-building or the query fails, with which fault. It pins the counts: 342 cases, of which
-338 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
+building or the query fails, with which fault. It pins the counts: 344 cases, of which
+340 agree and 4 cannot be compared, because they expect `BudgetExceeded` and the model
 counts no work. The model does not tell `Invalid(Reason::Parameter)` from another
-`Invalid`, so four of the 338 are compared without that reason. If a case differs, the
+`Invalid`, so four of the 340 are compared without that reason. If a case differs, the
 profile decides which side is wrong. Report it, and do not change a count.
 
 The model takes a parameter of DTSTAMP for a fault, where a reader of files skips it
@@ -458,7 +458,35 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 ```
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
-engine. All 342 pass. The engine and the model are not compared with each other yet.
+engine. All 344 pass. The [series fuzz target](#fuzzing) also compares the engine with
+the model, on these cases and on series made from bytes.
+
+`series_compared` also compares the engine with the model on generated input: 3,000 series,
+1,000 sets with series in them and 10,000 texts of a master and its overrides. The places
+are changes of offset, among them a date that two zones skipped and the change of Kwajalein by
+its whole range of offsets, and both ends of the supported years. The series have single
+overrides, ranges, singles in a range, cancelled ones and a cancelled master, two overrides
+of a key, keys that are no instance, no master, EXDATE, RDATE and lengths of each kind, under
+all 25 policies. Each is asked every query, with pages, the resumed queries with cursors that
+belong to an item and that do not, and budgets that just suffice or do not. A
+part of the series reaches from one change to another under Error policies, so that two
+sources of a query fail at once. Another part of the cursors is in the last second of a
+window. The seed is fixed and the test pins how often each of these occurs.
+
+If more than one interval of a query fails, the fault is the one of the
+[fixed order](engine.md#when-a-member-of-a-set-fails) of a set, and the engine has to
+return the first that the model lists. `planted_faults_are_found` changes the answers of either
+side in 15 ways, such as a cancelled range that is ignored, and each is found.
+
+A sixth of the series have only single overrides under a rule without an end or with a COUNT, as
+a meeting with some instances moved or cancelled has. `next` has a way of its own for these. In
+each series without a range it is asked from just before every overridden instance.
+
+In 400 more series two ranges fail near one instant, each at another change, so about 2,100
+queries have two faults of different kinds. Random series rarely do.
+
+The default run doesn't cover the work of a query beyond what suffices, more than a few
+overrides, or masters other than daily, weekly, hourly and half-hourly rules. `mise run fresh-properties` runs more cases from a new seed.
 
 The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
 [series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
@@ -481,7 +509,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series_evaluator
 seed](#fresh-seeds).
 
 A failed query on a series returns every fault that it may report, since the profile leaves
-the choice between its intervals open. Accept any of them. A set is
+the choice between its intervals open for the caller of the model. The first is the one
+that the engine reports. A set is
 [that of the model of event ends](#sets-in-the-model), with the series as members, so it
 returns several only if a series in it may choose.
 
@@ -741,8 +770,8 @@ choice of `zones` has a file that opens.
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans,
-batch and calendar targets run side by side, the first two in two
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, series,
+spans, batch and calendar targets run side by side, the first two in two
 halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
@@ -798,6 +827,24 @@ runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
 TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
 Fuzzing samples inputs and does not establish correctness over the full
 domain.
+
+The series target is for [a master with overrides](engine.md#a-series-and-its-overrides),
+ranges included. It builds one from bytes near the changes of a made-up zone, or takes a
+hand-derived case by its index, and asks the engine and [the independent model](#series)
+the same questions: building, pages of items and of starts with their cursors, a cursor
+that is no item, `next`, `matches`, `unmatched` and the overlap query on a set with the
+series in it. The answers are equal, and a fault is one that the model allows. It also
+checks that joined pages equal one call and that more `work` never changes an answer. Its
+seeds, `fuzz/seeds/series/cases-*`, ask every case of
+[series_cases.rs](../design/series_cases.rs), which a test in
+[series_table.rs](../design/series_table.rs) checks. Four more hold what random bytes
+rarely reach: `lookahead-behind-a-rejected-label`, where two sources fail in different
+ways, `cursor-key-before-the-start`, `equal-starts-in-a-set` and
+`end-past-the-last-year`, with a rejected label behind that item. A change to the encoding needs new ones. Its runs
+start with long inputs, because short ones reach little. The cases with thousands of
+overrides made by a rule, and the questions of the cases on a set, are left to
+[series_evaluator.rs](../design/series_evaluator.rs). The work is not compared, because
+the model counts none.
 
 ## Mutation testing
 
@@ -1367,8 +1414,8 @@ They also show that a definition is built once for all events that ask for it, o
 
 ### The zones of the model and the evaluator
 
-[vtimezone_sides.rs](../design/vtimezone_sides.rs) asks the model and the evaluator for the zone
-of one name, by an author who wrote neither. Both give the same answer if
+[vtimezone_sides.rs](../design/vtimezone_sides.rs) runs the model and the evaluator, by an author who
+wrote neither. Asked for the zone of one name, both give the same answer if
 
 * both give a zone, or both refuse with the same reason and line, or both find no definition,
 * the versions are equal, and so the tables, whose hash the version is,
@@ -1377,9 +1424,8 @@ of one name, by an author who wrote neither. Both give the same answer if
 
 [vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
 first is every hand-derived case, with every name in its file and not only the names that its rows
-use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
-part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
-that a row takes is compared by its version there, and another ignored test asks for its offsets.
+use. Every row is compared with the model too, through `Event::compile_with` in the mode of its case.
+A zone that a row takes is compared by its version there, and another ignored test asks for its offsets.
 Both are ignored: `mise run fresh-properties` runs them. By default the model alone runs the cases
 here, against all that they state, and
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the evaluator against the same
@@ -1428,6 +1474,45 @@ cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_evaluator
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
 seed](#fresh-seeds).
 
+### Whole files with their own zones
+
+[vtimezone_files.rs](../design/vtimezone_files.rs) compares what the events of a file give, in each
+of the three modes. It draws batches of one to three files, and the evaluator has one `FileZones` for
+all the events of a batch. Both sides have to agree on the head of every row, on its items in 2024
+and 2025 or its fault with the line, and on the version of the zone that it takes from the file. The
+text is invented. A batch has
+
+* definitions as Outlook, Google, Apple and libical write them, some with a flaw that real files
+  have, equal twice or in conflict, before or behind the events,
+* names with a path, a comma or a colon, names that the resolver knows with other offsets, one that
+  it gives another zone for and one that it fails with another error. The names of a batch are few, so
+  its objects and files define one name differently, or leave it undefined,
+* events, to-dos and journal entries around the changes of the offset, in a zone, in UTC, floating or
+  all-day, with overrides and THISANDFUTURE ranges, and with ends, overrides and date lists in UTC or
+  in another zone.
+
+The 1,000 batches of the fixed seed have 8,274 rows, each compared in the three modes. 1,186 have items
+in a zone of their file for unknown names, and 1,949 if it always counts. The count of each answer is
+pinned, and so is how often each kind of definition, name and override has a part in such items. By
+default 25 batches are compared. The test of all is ignored, and `mise run fresh-properties` runs it
+from a new seed and from the fixed one. One more test has two files that define a name differently,
+with answers derived by hand.
+
+`planted_faults_are_found` puts a stand-in in the place of `FileZones`, made of `Event::compile` and
+`Event::defined_zone`. It agrees with the model. With each of nine faults it does not, in every mode
+that the fault concerns: a definition taken from another object or from another file, the mode ignored
+from the second object on, the resolver preferred in *always*, a fault that later events don't get, a
+fault replaced by the resolver, any error of the resolver taken for an unknown name, a fault that names the
+line of the row, and a floating time in a zone of the file.
+
+Not covered: that a definition or its fault is built only once, which no answer shows. The unit tests of
+`src/recurrence/ical` count the work.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared files::
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared every_generated_file -- --ignored
+```
+
 ## Recorded iCalendar series
 
 [comparisons/ical](../design/comparisons/ical/README.md) gives series with
@@ -1474,7 +1559,48 @@ libical applies no override, so its lines of a series hold the instances of the
 master alone.
 
 The lines hold no expected value. CI compiles and runs none of the recorders. The
-lines of the files and of the zones are compared as follows. No check reads those of the series yet.
+lines of the series, of the files and of the zones are compared as follows.
+
+### Recorded series
+
+[series_recorded.rs](../design/series_recorded.rs) compares the recorded series with the model,
+and the evaluator with the model on the same 893 inputs. An answer of a library has to be the
+list of the profile, or the list that a few named habits of the library make of the same input,
+to the second. ical-rs, for one, has no effect for STATUS:CANCELLED, and ical4j applies a range
+to one instance. The habits are inferred from the recorded answers, not read in the source of the
+libraries. An answer that no habits give is pinned by its name, with the reason. Do not widen a
+habit.
+
+| Library | As the profile | By its habits | Otherwise | Not compared |
+|---|---|---|---|---|
+| ical-rs | 622 | 197 | 10 | 73 |
+| ical4j | 435 | 389 | 5 | 73 |
+| ical.js | 467 | 198 | 8 | 229 |
+| libical | 41 | 740 | 9 | 112 |
+
+These are pinned:
+
+* the number of lines for each combination of habits, and what the profile and the library
+  have that the other has not, for one example of each habit and for each line of "otherwise",
+* the cases that are not compared, by name, with the reason: the profile refuses the input, the
+  library failed or cannot be asked, or the case has more than 50 overrides,
+* the inputs to which every library gives one answer and the profile another or none,
+* a case for each Choice of [the profile](rfc5545.md#decisions-on-overrides) with the four
+  answers. The comment there names the Choices on which the libraries do not split.
+
+libical applies no override, so it is not asked for the last two where there is one. Of
+ical.js only the lines with zones are compared. The recorded reason of a failure is not
+compared.
+
+In the first line of each class the first item is left out, doubled, given an end a second
+later, and given another key. The test fails if the habits of the class still give such an answer.
+This says nothing of the other lines, of the other items or of other habits. Some altered answers
+have an explanation: without the item that a library leaves for a cancelled override, its answer
+is the one of the profile. The line then changes its class, and the pinned count differs.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test series_recorded
+```
 
 ### Recorded files
 

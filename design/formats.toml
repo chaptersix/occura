@@ -50,11 +50,11 @@ source = [
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
 model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs", "design/series_reference.rs"]
-tests = ["reference", "properties", "cursor", "durations", "series", "series_compared", "series_evaluator"]
+tests = ["reference", "properties", "cursor", "durations", "series", "series_compared", "series_evaluator", "series_recorded"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
-fuzz = ["parse", "model", "cursor", "spans"]
-bench = ["next_", "count_", "spans_"]
+fuzz = ["parse", "model", "cursor", "series", "spans"]
+bench = ["next_", "count_", "series_", "spans_"]
 proofs = ["RuleDecoder", "RankedWindow", "Collector", "Spans"]
 testing = "Local commands"
 verification = "From candidate periods to query results"
@@ -115,8 +115,7 @@ queries = "Queries and work"
 differences = "Differences from the server"
 not_covered = "Not covered"
 
-# Specified and not implemented. Each waiver names the package of
-# design/calendar.md that removes it.
+# Each waiver names the package of design/calendar.md that removes it.
 [ical]
 source = "src/recurrence/ical"
 profile = "docs/icalendar.md"

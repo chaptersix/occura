@@ -253,5 +253,5 @@ fn the_evaluator_agrees_with_every_case() {
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n"));
-    assert_eq!(run, 342);
+    assert_eq!(run, 344);
 }
