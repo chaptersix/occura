@@ -158,6 +158,10 @@ name = "series_compared"
 path = "series_compared.rs"
 
 [[test]]
+name = "series_recorded"
+path = "series_recorded.rs"
+
+[[test]]
 name = "ical"
 path = "ical.rs"
 
