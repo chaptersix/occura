@@ -33,11 +33,12 @@
 )]
 // Everything outside this directory is named through `super`, and only what is
 // public there: design/ical_outside.rs compiles these files as another crate.
-use super::{Error, Reason, Zone};
+use super::{Error, Policy, Reason, Series, Zone, Zones};
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
 mod component;
+mod event;
 mod lines;
 #[cfg(test)]
 mod tests;
@@ -234,6 +235,15 @@ impl<'a> Event<'a> {
     /// the first.
     pub fn defined_zone(&self, tzid: &str) -> Result<Option<Zone>, Fault> {
         vtimezone::zone(self.definitions, tzid)
+    }
+    /// The series of this event.
+    pub fn compile(
+        &self,
+        zones: &dyn Zones,
+        projection: Option<&Zone>,
+        policy: Policy,
+    ) -> Result<Series, Fault> {
+        event::compile(self, zones, projection, policy).0
     }
     /// The components in the order of the stream.
     pub fn components(&self) -> impl ExactSizeIterator<Item = &'a Component<'a>> {
