@@ -105,6 +105,10 @@ pub enum Detail {
     BatchShape,
     /// The previous occurrence is defined for the cron formats only.
     PreviousQuery,
+    /// The end of an occurrence by its start, which a row of a calendar file does
+    /// not have.
+    #[cfg(feature = "ical")]
+    EndQuery,
     /// The engine's reason.
     Engine(Reason),
 }
@@ -120,6 +124,8 @@ impl Detail {
             Self::UnexpectedStart => 4,
             Self::BatchShape => 5,
             Self::PreviousQuery => 6,
+            #[cfg(feature = "ical")]
+            Self::EndQuery => 7,
             Self::Engine(reason) => reason_code(reason).unwrap_or(1),
         }
     }
@@ -135,6 +141,8 @@ impl fmt::Display for Detail {
             Self::UnexpectedStart => f.write_str("start with a format that takes none"),
             Self::BatchShape => f.write_str("batch columns, outputs or row range do not fit"),
             Self::PreviousQuery => f.write_str("previous occurrence of an RRULE format"),
+            #[cfg(feature = "ical")]
+            Self::EndQuery => f.write_str("end of an occurrence of a calendar file by its start"),
             Self::Engine(reason) => reason.fmt(f),
         }
     }
@@ -192,16 +200,16 @@ impl From<Error> for Stop {
 }
 
 macro_rules! reason_codes {
-    ($($code:literal = $name:ident,)*) => {
+    ($($(#[$when:meta])* $code:literal = $name:ident,)*) => {
         fn reason_code(reason: Reason) -> Option<u32> {
             match reason {
-                $(Reason::$name => Some($code),)*
+                $($(#[$when])* Reason::$name => Some($code),)*
                 // Reason is non-exhaustive. A test finds one missing here.
                 _ => None,
             }
         }
         #[cfg(test)]
-        const REASONS: &[(u32, Reason)] = &[$(($code, Reason::$name),)*];
+        const REASONS: &[(u32, Reason)] = &[$($(#[$when])* ($code, Reason::$name),)*];
     };
 }
 
@@ -356,6 +364,28 @@ reason_codes! {
     246 = ZeroLength,
     247 = DateLength,
     248 = ExistingLength,
+    #[cfg(feature = "ical")]
+    249 = IcalStructure,
+    #[cfg(feature = "ical")]
+    250 = IcalVersion,
+    #[cfg(feature = "ical")]
+    251 = IcalScale,
+    #[cfg(feature = "ical")]
+    252 = IcalRepeated,
+    #[cfg(feature = "ical")]
+    253 = IcalUid,
+    #[cfg(feature = "ical")]
+    254 = IcalSequence,
+    #[cfg(feature = "ical")]
+    255 = IcalMaster,
+    #[cfg(feature = "ical")]
+    256 = IcalOffset,
+    #[cfg(feature = "ical")]
+    257 = IcalOnset,
+    #[cfg(feature = "ical")]
+    258 = IcalObservance,
+    #[cfg(feature = "ical")]
+    259 = IcalConflict,
 }
 
 #[cfg(test)]
@@ -397,9 +427,13 @@ mod tests {
 
     #[test]
     fn documented_reason_codes() {
-        let documented: Vec<(u32, String)> = rows("## Reason codes")
+        let documented = rows("## Reason codes");
+        let documented = documented
             .iter()
-            .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`').into()))
+            .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`').into()));
+        let calendar = |name: &str| name.starts_with("Ical") || name == "EndQuery";
+        let documented: Vec<(u32, String)> = documented
+            .filter(|(_, name): &(u32, String)| cfg!(feature = "ical") || !calendar(name))
             .collect();
         let own = [
             Detail::None,
@@ -409,6 +443,8 @@ mod tests {
             Detail::UnexpectedStart,
             Detail::BatchShape,
             Detail::PreviousQuery,
+            #[cfg(feature = "ical")]
+            Detail::EndQuery,
         ];
         let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
         let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));
@@ -425,8 +461,7 @@ mod tests {
         let source = include_str!("../../src/recurrence/reason.rs");
         let list = source.split_once("\nreasons! {\n").unwrap().1;
         // The reasons of the calendar reader do not exist without its feature.
-        // They need codes as soon as this crate names that feature.
-        let calendar = include_str!("../Cargo.toml").contains("ical");
+        let calendar = cfg!(feature = "ical");
         let mut names = BTreeSet::new();
         let mut absent = false;
         for line in list.lines().map(str::trim) {

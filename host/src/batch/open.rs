@@ -195,3 +195,20 @@ fn hash(&(text, format, start, zone, policy, length): &Key<'_>) -> u64 {
         })
     })
 }
+
+// At the end of the file, so that the lines above keep their numbers. The
+// WebAssembly module contains them, and goes without this feature.
+#[cfg(feature = "ical")]
+impl Batch {
+    /// A row for each handle.
+    pub(crate) fn of(handles: Vec<Result<Handle, Stop>>) -> Self {
+        let entry = |handle| Entry {
+            handle,
+            shared: false,
+        };
+        Self {
+            rows: (0..handles.len()).collect(),
+            entries: handles.into_iter().map(entry).collect(),
+        }
+    }
+}
