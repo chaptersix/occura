@@ -390,6 +390,31 @@ fn faults_of_a_definition() {
     assert_eq!(row(asks("Depot", &twice), ZoneSource::File), conflict);
 }
 
+/// Each object with the same definition first. An object has 9 lines without
+/// definitions, and so object 2 begins in line 18.
+#[test]
+fn a_definition_in_two_objects() {
+    let rows = |objects: [File; 2]| {
+        let text = objects.map(|object| object.octets()).concat();
+        let calendar = open_calendar(&text, None, None, Some(ZoneSource::File)).unwrap();
+        assert_eq!(calendar.batch().len(), 2);
+        [0, 1].map(|row| {
+            let state = codes(calendar.batch().get(row).unwrap());
+            (state, calendar.fault_line(row))
+        })
+    };
+    // TZOFFSETTO is line 9 of each object.
+    let bad = || defined("Depot", "+02");
+    let offset = |line| (invalid(Reason::IcalOffset), Some(line));
+    assert_eq!(rows([bad(), bad()]), [offset(9), offset(17 + 9)]);
+    // The other definition of object 2 begins in its line 12.
+    let good = defines("Depot", "+0100");
+    let two = [good.clone(), defines("Depot", "+0200")].concat();
+    let conflict = (invalid(Reason::IcalConflict), Some(17 + 12));
+    let objects = [asks("Depot", &good), asks("Depot", &two)];
+    assert_eq!(rows(objects), [(OPENED, None), conflict]);
+}
+
 // The limits of one definition, by its lines, and only if definitions are used.
 
 /// An observance that changes no offset, from 1970 on.

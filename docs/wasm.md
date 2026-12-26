@@ -8,10 +8,10 @@ Neither the modules nor the wrapper are published.
 
 There are two modules. Load the first unless you open calendar files:
 
-| Module | Wrapper | Has | Bytes | With gzip |
+| Module | Wrapper | Has | Bytes, about | With gzip, about |
 |---|---|---|---|---|
-| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 651,903 | 227,630 |
-| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 894,960 | 314,346 |
+| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 652,000 | 228,000 |
+| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 895,000 | 314,000 |
 
 ```sh
 mise run wasm        # build, test in Node, check the sizes

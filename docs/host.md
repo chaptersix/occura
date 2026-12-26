@@ -344,7 +344,8 @@ object can define names of its own, each by a [VTIMEZONE](icalendar.md#zones-fro
 * All definitions of one call can take at most 100,000,000
   [units of work](icalendar.md#the-allowance-of-a-file), about a second. That is enough
   for at least 100 different definitions with two yearly rules each, and in fact for some
-  200. Equal ones of several objects, with the same octets, count once. A row whose
+  200. Equal ones of several objects, with the same octets, count once if they have no
+  fault and are the only ones of their name in their object. A row whose
   definition needs more than is left is `input-limit`, with the BEGIN line of the
   definition as its `fault_line`, and so is each later row that asks for a definition that was
   not used before. Whether a row has this fault depends on the rows before it. Split such a
