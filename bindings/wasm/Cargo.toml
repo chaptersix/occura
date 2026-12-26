@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-occura-host = { path = "../../host" }
+occura-host = { path = "../../host", default-features = false }
 
 [lints.rust]
 missing_docs = "warn"

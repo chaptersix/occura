@@ -30,6 +30,9 @@ jobs:
             max_len: 512
             features: --features host
             options: -len_control=0
+          - target: calendar
+            max_len: 512
+            features: --features host
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2

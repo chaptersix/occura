@@ -1,7 +1,9 @@
-//! The `batches` of host/conformance.json, streamed and kept.
+//! The `batches` of host/conformance.json, streamed and kept. The calls of
+//! `calendars` are made here too.
 use super::{load, number, Expect, Open};
 use occura_host::{
-    versions, After, Answers, Due, Earliest, Effort, Groups, Pairs, Rows, Status, NO_ROW,
+    versions, After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, Status,
+    NO_ROW,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
@@ -20,23 +22,23 @@ pub struct Case {
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Call {
-    query: Query,
-    expect: Outcome,
+pub struct Call {
+    pub query: Query,
+    pub expect: Outcome,
     /// The instants of `query` and `expect` in readable form.
     utc: Map<String, Value>,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]
-enum Cursor {
+pub enum Cursor {
     All(i64),
     Each(Vec<i64>),
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(tag = "call", rename_all = "lowercase", deny_unknown_fields)]
-enum Query {
+pub enum Query {
     Next {
         from: usize,
         to: usize,
@@ -45,6 +47,17 @@ enum Query {
         call_effort: u64,
     },
     Due {
+        from: usize,
+        to: usize,
+        start: i64,
+        end: i64,
+        max_items: u32,
+        room: usize,
+        row_effort: u32,
+        call_effort: u64,
+    },
+    /// Of `calendars` alone.
+    Spans {
         from: usize,
         to: usize,
         start: i64,
@@ -75,9 +88,9 @@ enum Query {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Outcome {
+pub struct Outcome {
     /// As the single call would report each row of the range.
-    rows: Vec<Expect>,
+    pub rows: Vec<Expect>,
     #[serde(deserialize_with = "present")]
     resume: Option<usize>,
     /// Row and instant, for `earliest` and `least` alone.
@@ -98,20 +111,23 @@ fn resume_must_be_written() {
 
 /// The reductions between the calls of a case.
 #[derive(Default)]
-struct Best {
+pub struct Best {
     row: Vec<u64>,
     unix: Vec<i64>,
     len: usize,
 }
 
+/// Where the schedules of a call come from.
+pub enum Source<'a> {
+    Streamed(&'a Rows<'a>),
+    Kept(&'a Batch),
+}
+
 macro_rules! run {
-    ($batch:expr, $rows:expr, $s:ident => $call:expr) => {
-        match $batch {
-            Some($s) => $call,
-            None => {
-                let $s = $rows;
-                $call
-            }
+    ($source:expr, $s:ident => $call:expr) => {
+        match $source {
+            Source::Streamed($s) => $call,
+            Source::Kept($s) => $call,
         }
     };
 }
@@ -123,9 +139,7 @@ fn cursor(after: &Cursor) -> After<'_> {
     }
 }
 
-fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcome {
-    let batch = keep.then(|| rows.open());
-    let batch = batch.as_ref();
+pub fn answer(source: &Source<'_>, query: &Query, best: &mut Best) -> Outcome {
     let (from, to, effort) = match *query {
         Query::Next {
             from,
@@ -135,6 +149,13 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
             ..
         }
         | Query::Due {
+            from,
+            to,
+            row_effort,
+            call_effort,
+            ..
+        }
+        | Query::Spans {
             from,
             to,
             row_effort,
@@ -183,7 +204,7 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
             row: &mut pair_row,
             unix: &mut pair_unix,
         };
-        let done = run!(batch, rows, s => {
+        let done = run!(source, s => {
             s.due(from..to, start..end, max_items, effort, &mut out, &mut pairs)
         });
         let used;
@@ -202,6 +223,44 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
             *value = json!({"items": items, "more": last});
         }
         assert_eq!(placed, used, "a pair has a row outside the range");
+    } else if let Query::Spans {
+        start,
+        end,
+        max_items,
+        room,
+        ..
+    } = *query
+    {
+        let mut more = vec![true; n];
+        let mut row = vec![0; room];
+        let [mut key, mut starts, mut ends] = [(); 3].map(|()| vec![0; room]);
+        let mut out = Due {
+            status: &mut status,
+            reason: &mut reason,
+            more: &mut more,
+        };
+        let mut entries = Entries {
+            row: &mut row,
+            key: &mut key,
+            start: &mut starts,
+            end: &mut ends,
+        };
+        let done = run!(source, s => {
+            s.spans(from..to, start..end, max_items, effort, &mut out, &mut entries)
+        });
+        let used;
+        (used, resume) = done.unwrap();
+        assert!(row[..used].is_sorted());
+        let mut placed = 0;
+        for (i, value) in values.iter_mut().enumerate() {
+            let of_row = (0..used).filter(|&at| row[at] == (from + i) as u64);
+            let items: Vec<_> = of_row.map(|at| [key[at], starts[at], ends[at]]).collect();
+            placed += items.len();
+            assert!(status[i] == 0 || (items.is_empty() && !more[i]));
+            let last = items.last().filter(|_| more[i]);
+            *value = json!({"items": items, "more": last.map(|[key, start, _]| [start, key])});
+        }
+        assert_eq!(placed, used, "an entry has a row outside the range");
     } else {
         let mut out = Answers {
             status: &mut status,
@@ -210,7 +269,7 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
         };
         let done = match query {
             Query::Next { after, .. } => {
-                run!(batch, rows, s => s.next(from..to, cursor(after), effort, &mut out))
+                run!(source, s => s.next(from..to, cursor(after), effort, &mut out))
             }
             Query::Earliest { after, most, .. } => {
                 best.row.resize(*most, 0);
@@ -220,7 +279,7 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
                     unix: &mut best.unix,
                     len: best.len,
                 };
-                let done = run!(batch, rows, s => {
+                let done = run!(source, s => {
                     s.earliest(from..to, cursor(after), effort, &mut out, &mut kept)
                 });
                 best.len = kept.len;
@@ -240,7 +299,7 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
                     row: &mut best.row,
                     unix: &mut best.unix,
                 };
-                let done = run!(batch, rows, s => {
+                let done = run!(source, s => {
                     s.least(from..to, group, cursor(after), effort, &mut out, &mut kept)
                 });
                 let entries = best.row.iter().zip(&best.unix);
@@ -251,7 +310,7 @@ fn answer(rows: &Rows<'_>, keep: bool, query: &Query, best: &mut Best) -> Outcom
                 );
                 done
             }
-            Query::Due { .. } => unreachable!(),
+            Query::Due { .. } | Query::Spans { .. } => unreachable!(),
         };
         resume = done.unwrap();
         for i in 0..n {
@@ -284,24 +343,30 @@ fn mismatch(case: &Case, written_for: &str, running: &str) -> Option<String> {
     let policy = column(&case.rows, |r| r.policy.as_deref());
     let length = column(&case.rows, |r| r.length.as_deref());
     let rows = Rows::new(&format, &text, &start, &zone, &policy, &length).unwrap();
-    for keep in [false, true] {
-        let mut best = Best::default();
-        for (i, call) in case.calls.iter().enumerate() {
-            let mut got = answer(&rows, keep, &call.query, &mut best);
-            // A reason is compared only where the file states one.
-            for (got, want) in got.rows.iter_mut().zip(&call.expect.rows) {
-                got.reason = got.reason.filter(|_| want.reason.is_some());
-            }
-            if got != call.expect {
-                return Some(format!(
-                    "{} ({}), call {i}, kept {keep}: expected {:?}, got {got:?}. The file is \
-                     for tzdb {written_for} and this build has tzdb {running}",
-                    case.name, case.source, call.expect,
-                ));
-            }
+    let batch = rows.open();
+    let sources = [Source::Streamed(&rows), Source::Kept(&batch)];
+    let found = sources.iter().zip(["streamed", "kept"]);
+    let found = found.filter_map(|(source, how)| Some((differs(source, &case.calls)?, how)));
+    let (found, how) = found.into_iter().next()?;
+    Some(format!(
+        "{} ({}), {how}, {found}. The file is for tzdb {written_for} and this build has tzdb \
+         {running}",
+        case.name, case.source,
+    ))
+}
+
+/// The first of the calls whose outcome is not the expected one.
+pub fn differs(source: &Source<'_>, calls: &[Call]) -> Option<String> {
+    let mut best = Best::default();
+    calls.iter().enumerate().find_map(|(i, call)| {
+        let mut got = answer(source, &call.query, &mut best);
+        // A reason is compared only where the file states one.
+        for (got, want) in got.rows.iter_mut().zip(&call.expect.rows) {
+            got.reason = got.reason.filter(|_| want.reason.is_some());
         }
-    }
-    None
+        let expect = &call.expect;
+        (got != *expect).then(|| format!("call {i}: expected {expect:?}, got {got:?}"))
+    })
 }
 
 #[test]
@@ -316,7 +381,7 @@ fn every_batch() {
 }
 
 /// Every way to change one value of an expectation.
-fn altered(expect: &Outcome) -> Vec<Outcome> {
+pub fn altered(expect: &Outcome) -> Vec<Outcome> {
     let mut all = Vec::new();
     let mut change = |f: &dyn Fn(&mut Outcome)| {
         let mut changed = expect.clone();
@@ -371,40 +436,45 @@ fn every_changed_batch_expectation_is_reported() {
 
 #[test]
 fn readable_batch_instants_equal_the_numbers() {
+    for case in load().batches {
+        readable_calls(&case.name, &case.calls);
+    }
+}
+
+/// That `utc` of each call has the instants of its query and outcome.
+pub fn readable_calls(name: &str, calls: &[Call]) {
     // A number without a readable form is null.
     let readable = |t: i64| Instant::from_unix(t).is_ok().then_some(t);
     use occura::recurrence::Instant;
-    for case in load().batches {
-        for (i, call) in case.calls.iter().enumerate() {
-            let mut want = Map::new();
-            match &call.query {
-                Query::Due { start, end, .. } => {
-                    want.insert("start".into(), json!(start));
-                    want.insert("end".into(), json!(end));
-                }
-                Query::Next { after, .. }
-                | Query::Earliest { after, .. }
-                | Query::Least { after, .. } => {
-                    let after = match after {
-                        Cursor::All(t) => json!(readable(*t)),
-                        Cursor::Each(ts) => ts.iter().map(|&t| json!(readable(t))).collect(),
-                    };
-                    want.insert("after".into(), after);
-                }
+    for (i, call) in calls.iter().enumerate() {
+        let mut want = Map::new();
+        match &call.query {
+            Query::Due { start, end, .. } | Query::Spans { start, end, .. } => {
+                want.insert("start".into(), json!(start));
+                want.insert("end".into(), json!(end));
             }
-            let rows = call.expect.rows.iter().map(|r| json!(r.value));
-            want.insert("rows".into(), rows.collect());
-            if let Some(best) = &call.expect.best {
-                let best = best.iter().map(|b| json!(b.map(|(_, t)| t)));
-                want.insert("best".into(), best.collect());
+            Query::Next { after, .. }
+            | Query::Earliest { after, .. }
+            | Query::Least { after, .. } => {
+                let after = match after {
+                    Cursor::All(t) => json!(readable(*t)),
+                    Cursor::Each(ts) => ts.iter().map(|&t| json!(readable(t))).collect(),
+                };
+                want.insert("after".into(), after);
             }
-            let got: Map<_, _> = call
-                .utc
-                .iter()
-                .map(|(k, v)| (k.clone(), number(v)))
-                .collect();
-            assert_eq!(got, want, "{} call {i}", case.name);
         }
+        let rows = call.expect.rows.iter().map(|r| json!(r.value));
+        want.insert("rows".into(), rows.collect());
+        if let Some(best) = &call.expect.best {
+            let best = best.iter().map(|b| json!(b.map(|(_, t)| t)));
+            want.insert("best".into(), best.collect());
+        }
+        let got: Map<_, _> = call
+            .utc
+            .iter()
+            .map(|(k, v)| (k.clone(), number(v)))
+            .collect();
+        assert_eq!(got, want, "{name} call {i}");
     }
 }
 
@@ -417,6 +487,9 @@ fn batch_coverage() {
         .chain(file.batches.iter().map(|c| c.name.as_str()))
         .collect();
     assert_eq!(names.len(), file.cases.len() + file.batches.len());
+    // A binding need not know `spans` here.
+    let mut calls = file.batches.iter().flat_map(|case| &case.calls);
+    assert!(!calls.any(|call| matches!(call.query, Query::Spans { .. })));
 
     for call in 0..4 {
         let kind = |q: &Query| match q {
@@ -424,6 +497,7 @@ fn batch_coverage() {
             Query::Due { .. } => 1,
             Query::Earliest { .. } => 2,
             Query::Least { .. } => 3,
+            Query::Spans { .. } => 4,
         };
         // A call that stops, and one of the same kind that continues it.
         let continued = file.batches.iter().any(|case| {
@@ -431,6 +505,7 @@ fn batch_coverage() {
                 let from = match pair[1].query {
                     Query::Next { from, .. }
                     | Query::Due { from, .. }
+                    | Query::Spans { from, .. }
                     | Query::Earliest { from, .. }
                     | Query::Least { from, .. } => from,
                 };

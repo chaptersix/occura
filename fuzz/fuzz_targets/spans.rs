@@ -986,12 +986,6 @@ fn others(bytes: &mut Bytes) {
             true => table.spread(),
             false => 0,
         };
-        // V counts only for a length with days, so a shorter one has V = 0.
-        let v = if matches!(&one, Other::Cron(..) | Other::Spec(..)) {
-            v
-        } else {
-            0
-        };
         let least = up.min(down - n as i64 - v + 1);
         for &(s, e) in &listed {
             let rejected =

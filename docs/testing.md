@@ -589,6 +589,13 @@ next free number, wherever it stands in the engine's enum.
 [The tests of lengths and overlap](../host/tests/spans.rs) hold the examples of
 [the contract](engine.md#occurrences-that-overlap-a-window) as host calls.
 
+[The calendar tests](../host/tests/calendar.rs) hold each limit that a file can
+reach through `open_calendar`, the calls of a row, the order of the faults and every
+reason that a file can give, files that are not UTF-8 and the lines of faults. Unit tests in
+[calendar.rs](../host/src/calendar.rs) count the zones that are loaded and the copies
+of a METHOD. The crate is also linted and its unit tests run without its feature
+`ical`, as the WebAssembly module takes it.
+
 [The batch tests](../host/tests/batch.rs) compare each batch call with the
 single calls, row by row, for 400 generated batches of valid and invalid rows,
 kept and streamed. Some rows have a length. They repeat each batch in random
@@ -610,8 +617,9 @@ them. Tests by hand cover late fires and what a new snapshot moves.
 
 [host/conformance.json](../host/conformance.json) holds one list of cases for
 every host: this crate and each binding. `cases` has single calls,
-`batches` has [batch calls](#batch-cases) and `spans` has the single calls of
-[lengths and overlap](host.md#overlapping-occurrences).
+`batches` has [batch calls](#batch-cases), `spans` has the single calls of
+[lengths and overlap](host.md#overlapping-occurrences) and `calendars` has
+[calendar files](#calendar-cases).
 [The test](../host/tests/conformance.rs) runs it here. Each member of `cases`
 and `spans` has:
 
@@ -705,11 +713,31 @@ streamed, with `overlapping` of each row, and check what only this binding can
 get wrong: the buffers of the new exports, the room for entries and numbers
 that WebAssembly would wrap.
 
+#### Calendar cases
+
+Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
+batch calls over its rows. The rules above hold. Neither binding runs this list
+yet, and their tests name it as known.
+
+| Member | Contents |
+|---|---|
+| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument |
+| `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
+| `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
+| `calls` | As in `batches`. Empty if the call fails |
+
+A call can also be `spans`, with the members of `due`. The `value` of a row is a page
+as in the list `spans`: the entries that the call wrote for it as
+`[key, start, end]`, and `more` as `[start, key]` of the last one if the row has more.
+
+The files are written by hand for the cases. Do not add one from anywhere else. The
+test checks that each status is one of a file, of a row or of a call.
+
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans
-and batch targets run side by side, the first two in two
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans,
+batch and calendar targets run side by side, the first two in two
 halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
@@ -753,9 +781,12 @@ that opens and queries one row at a time, also for ranges, limits and slices
 that do not fit, and joins calls that were cut short. The code is in
 [fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
 each seed still reaches what its name says. Write the seeds again if a change
-to the encoding breaks it. This target alone needs `--features host`, after
-its paths and before `--`, because the host crate turns on the `iana` feature
-that the others run without. The scheduled run of it starts with long inputs:
+to the encoding breaks it. The calendar target builds a file of up to 32 components
+and compares `open_calendar` with the reader, row by row, and the batch calls with
+the queries of each series. Its code is in [fuzz/calendar.rs](../fuzz/calendar.rs),
+with a test of its seeds too. These two targets need `--features host`, after
+their paths and before `--`, because the host crate turns on the `iana` feature
+that the others run without. The scheduled run of `batch` starts with long inputs:
 short ones reach little. Every run limits memory to 1,024 MiB in all and 256
 MiB in one allocation. The workflow uses AddressSanitizer and bounded smoke
 runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run

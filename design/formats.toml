@@ -28,7 +28,7 @@ source = [
   "src/recurrence/spans_tests.rs",
   "src/recurrence/zone.rs",
 ]
-fuzz = "batch"
+fuzz = ["batch", "calendar"]
 
 [rrule]
 source = [
