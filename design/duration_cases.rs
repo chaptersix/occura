@@ -78,8 +78,6 @@ pub enum Expect {
     ),
     End(Option<&'static str>),
     Fails(Fault),
-    /// Several members of a set fail, and any of their faults is right.
-    FailsWithOneOf(&'static [Fault]),
 }
 use Expect::*;
 
@@ -755,7 +753,165 @@ pub const QUERIES: &[Case] = cases![
     "set-stops-at-an-unreportable-end", "both start on November 6 at 05:30Z, and the later end is in January. The second member is read no further, so November 7 does not count",
         [utc("DTSTART:99991106T053000Z\nDURATION:P60D"), ny!("99991106T013000", "RRULE:FREQ=DAILY", STRICT)], Window("99991106T000000Z", "99991109T000000Z", 9, None) => Fails(OutOfRange);
     "set-two-members-fail", "one has the missing March 10 and the other the repeated November 3",
-        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), ny!("20241101T013000", "RRULE:FREQ=DAILY", STRICT)], Window("20240308T000000Z", "20241104T000000Z", 65_536, None) => FailsWithOneOf(&[MissingTime, RepeatedTime]);
+        [ny!("20240308T023000", "RRULE:FREQ=DAILY", STRICT), ny!("20241101T013000", "RRULE:FREQ=DAILY", STRICT)], Window("20240308T000000Z", "20241104T000000Z", 65_536, None) => Fails(MissingTime);
+];
+
+/// The examples of "UTC values on a zoned start" and "RDATE with periods". The other
+/// implementations are not asked for them.
+pub const PERIODS: &[Case] = cases![
+    // "Period examples". New Year noon is 17:00Z and has no length.
+    "period-two-times", "18:00 and 19:30 EDT",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/20240604T193000"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240604T220000Z", "20240604T233000Z")]);
+    "period-duration", "90 minutes after 18:00 EDT",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/PT1H30M"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240604T220000Z", "20240604T233000Z")]);
+    "period-utc-two-times", "both are instants",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20240604T220000Z/20240604T233000Z"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240604T220000Z", "20240604T233000Z")]);
+    "period-utc-duration", "90 minutes after 22:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20240604T220000Z/PT1H30M"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240604T220000Z", "20240604T233000Z")]);
+    "period-noon-to-noon-march", "noon EST is 17:00Z and noon EDT 16:00Z, 23 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T120000/20240310T120000"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T160000Z")]);
+    "period-one-day-march", "noon of the next day, 23 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T120000/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T160000Z")]);
+    "period-utc-one-day-march", "the day is counted in New York, 23 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20240309T170000Z/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T160000Z")]);
+    "period-24-hours-march", "86,400 elapsed seconds",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T120000/PT24H"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T170000Z")]);
+    "period-noon-to-noon-november", "noon EDT is 16:00Z and noon EST 17:00Z, 25 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241102T120000/20241103T120000"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241102T160000Z", "20241103T170000Z")]);
+    "period-one-day-november", "noon of the next day, 25 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241102T120000/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241102T160000Z", "20241103T170000Z")]);
+    "period-utc-one-day-november", "the day is counted in New York, 25 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20241102T160000Z/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241102T160000Z", "20241103T170000Z")]);
+    "period-24-hours-november", "86,400 elapsed seconds",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241102T120000/PT24H"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241102T160000Z", "20241103T160000Z")]);
+    "period-one-day-in-utc", "a day of a UTC event has 86,400 seconds",
+        [include(Text("DTSTART:20240101T170000Z\nRDATE;VALUE=PERIOD:20240309T170000Z/P1D"), "UTC", DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T170000Z")]);
+    "period-both-lengths-march", "the later end: 24 h are 17:00Z and the day ends at 16:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T120000/PT24H,20240309T120000/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240309T170000Z", "20240310T170000Z")]);
+    "period-both-lengths-november", "the later end: 24 h are 16:00Z and the day ends at 17:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241102T120000/PT24H,20241102T120000/P1D"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241102T160000Z", "20241103T170000Z")]);
+    "period-start-in-gap", "02:30 by −05:00 is 07:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/PT1H"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240310T073000Z", "20240310T083000Z")]);
+    "period-start-in-gap-skip", "the label is skipped, and the period with it",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/PT1H"), NY, gap(Gap::Skip))], All => Ends(&[("20240101T170000Z", "20240101T170000Z")]);
+    "period-start-in-gap-error", "a written start",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/PT1H"), NY, gap(Gap::Reject))], All => Fails(MissingTime);
+    "period-end-in-gap", "22:00 EST is 03:00Z, and 02:30 by −05:00 is 07:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T220000/20240310T023000"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240310T030000Z", "20240310T073000Z")]);
+    "period-end-in-gap-error", "a written end",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T220000/20240310T023000"), NY, gap(Gap::Reject))], All => Fails(MissingTime);
+    "period-computed-end-in-gap-error", "four hours and a half after 03:00Z, and nothing is resolved",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240309T220000/PT4H30M"), NY, gap(Gap::Reject))], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240310T030000Z", "20240310T073000Z")]);
+    "period-end-before-a-start-in-gap", "03:15 EDT is 07:15Z, before 07:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/20240310T031500"), NY, DEFAULT)], All => Fails(Invalid);
+    "period-end-before-an-excluded-start", "a period is checked whether or not an EXDATE removes its start",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/20240310T031500\nEXDATE;TZID=America/New_York:20240310T023000"), NY, DEFAULT)], All => Fails(Invalid);
+    "period-end-before-a-skipped-start", "or a policy skips it",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/20240310T031500"), NY, gap(Gap::Skip))], All => Fails(Invalid);
+    "period-skipped-with-a-later-end", "04:00 EDT is 08:00Z, after 07:30Z. The start is skipped",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/20240310T040000"), NY, gap(Gap::Skip))], All => Ends(&[("20240101T170000Z", "20240101T170000Z")]);
+    "period-two-passes", "R(01:30) is 05:30Z and 02:30 EST is 07:30Z: two hours for both",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241103T013000/20241103T023000"), NY, fold(Fold::Both))], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241103T053000Z", "20241103T073000Z"), ("20241103T063000Z", "20241103T083000Z")]);
+    "period-two-passes-one-day", "both read 01:30, and 01:30 on November 4 is 06:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20241103T013000/P1D"), NY, fold(Fold::Both))], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241103T053000Z", "20241104T063000Z"), ("20241103T063000Z", "20241104T063000Z")]);
+    "period-second-pass", "an instant, one hour",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20241103T063000Z/PT1H"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20241103T063000Z", "20241103T073000Z")]);
+    "period-floating-in-new-york", "01:30 EST is 06:30Z and 03:30 EDT 07:30Z",
+        [include(Text("DTSTART:20240101T120000\nRDATE;VALUE=PERIOD:20240310T013000/20240310T033000"), NY, DEFAULT)], All => Ends(&[("20240101T170000Z", "20240101T170000Z"), ("20240310T063000Z", "20240310T073000Z")]);
+    "period-floating-in-london", "London is on UTC until March 31",
+        [include(Text("DTSTART:20240101T120000\nRDATE;VALUE=PERIOD:20240310T013000/20240310T033000"), LON, DEFAULT)], All => Ends(&[("20240101T120000Z", "20240101T120000Z"), ("20240310T013000Z", "20240310T033000Z")]);
+    "period-list-of-the-rfc", "the list of §3.8.5.2 beside an event of one hour",
+        [include(Text("DTSTART:19960402T010000Z\nDURATION:PT1H\nRDATE;VALUE=PERIOD:19960403T020000Z/19960403T040000Z,19960404T010000Z/PT3H"), "UTC", DEFAULT)], All => Ends(&[("19960402T010000Z", "19960402T020000Z"), ("19960403T020000Z", "19960403T040000Z"), ("19960404T010000Z", "19960404T040000Z")]);
+    // The noon series of "RDATE with periods": June 3, 4 and 5 from 16:00Z to 17:00Z.
+    "noon-evening-period", "six in the evening is 22:00Z, and COUNT does not see it",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/PT1H"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240604T220000Z", "20240604T230000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-shorter-period", "the period decides, also if it is shorter",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT30M"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T163000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-longer-period", "COUNT is not refilled",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT2H"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T180000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-two-periods-longer-first", "the later end in either order",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT2H,20240604T120000/PT30M"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T180000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-two-periods-longer-last", "the later end in either order",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT30M,20240604T120000/PT2H"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T180000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-exdate-at-the-period", "18:00 is the start of the period",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/20240604T193000\nEXDATE;TZID=America/New_York:20240604T180000"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-utc-exdate-at-the-period", "22:00Z is the same instant",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/20240604T193000\nEXDATE:20240604T220000Z"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-exdate-at-1900", "no start is there",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/20240604T193000\nEXDATE;TZID=America/New_York:20240604T190000"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240604T220000Z", "20240604T233000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-exdate-at-1930", "no start is there",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/20240604T193000\nEXDATE;TZID=America/New_York:20240604T193000"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240604T220000Z", "20240604T233000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-exdate-at-a-period-of-the-rule", "both sources give one start, and the hour does not come back",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT30M\nEXDATE;TZID=America/New_York:20240604T120000"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-period-before-the-start", "May 31 12:00 EDT is 16:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240531T120000/PT1H"), NY, DEFAULT)], All => Ends(&[("20240531T160000Z", "20240531T170000Z"), ("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "period-after-until", "UNTIL limits the rule alone",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;UNTIL=20240605T160000Z\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240610T120000/PT1H"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240605T160000Z", "20240605T170000Z"), ("20240610T160000Z", "20240610T170000Z")]);
+    "period-over-a-plain-rdate", "the RDATE and DTSTART at the start of a period give way",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDURATION:PT1H\nRDATE;TZID=America/New_York:20240604T180000\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/PT30M,20240603T120000/PT10M"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T161000Z"), ("20240604T220000Z", "20240604T223000Z")]);
+    "period-at-the-instant-of-a-start", "02:30 by −05:00 and 03:30 EDT are 07:30Z both",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T033000\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=2\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240310T023000/PT2H"), NY, DEFAULT)], All => Ends(&[("20240309T083000Z", "20240309T093000Z"), ("20240310T073000Z", "20240310T093000Z")]);
+    "noon-period-with-an-attached-length", "the attached hour is the length of the event, and the period keeps two",
+        [include(Attached("DTSTART;TZID=America/New_York:20240603T120000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/PT2H", 0, 3_600), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240604T220000Z", "20240605T000000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-period-in-a-set", "between members the latest end counts: the hour of the plain series",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT30M"), NY, DEFAULT), include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3"), NY, DEFAULT)], All => Ends(&[("20240603T160000Z", "20240603T170000Z"), ("20240604T160000Z", "20240604T170000Z"), ("20240605T160000Z", "20240605T170000Z")]);
+    "noon-window-after-a-short-period", "the only occurrence of June 4 ended at 16:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T120000/PT30M"), NY, DEFAULT)], Window("20240604T163000Z", "20240604T170000Z", 9, None) => Page(&[], None);
+    "noon-window-in-a-long-period", "seven days from May 31 16:00Z. June 5 ended at 17:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240603T120000\nDTEND;TZID=America/New_York:20240603T130000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240531T120000/P7D"), NY, DEFAULT)], Window("20240605T180000Z", "20240605T190000Z", 9, None) => Page(&[("20240531T160000Z", "20240607T160000Z")], None);
+    "old-label-with-a-long-period-2024", "14 days and an hour before the window is March 6 17:00:01Z, before the missing 02:30",
+        [include(Text("DTSTART;TZID=America/New_York:20240308T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240301T120000/P14D"), NY, gap(Gap::Reject))], Window("20240320T180000Z", "20240320T190000Z", 9, None) => Fails(MissingTime);
+    "old-label-without-a-period-2024", "an hour before the window is after the missing 02:30",
+        [include(Text("DTSTART;TZID=America/New_York:20240308T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY"), NY, gap(Gap::Reject))], Window("20240320T180000Z", "20240320T190000Z", 9, None) => Page(&[], None);
+    "old-label-with-a-long-period-2025", "14 days and an hour before the window is March 6 17:00:01Z, before the missing 02:30",
+        [include(Text("DTSTART;TZID=America/New_York:20240308T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240301T120000/P14D"), NY, gap(Gap::Reject))], Window("20250320T180000Z", "20250320T190000Z", 9, None) => Fails(MissingTime);
+    "old-label-without-a-period-2025", "an hour before the window is after the missing 02:30",
+        [include(Text("DTSTART;TZID=America/New_York:20240308T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY"), NY, gap(Gap::Reject))], Window("20250320T180000Z", "20250320T190000Z", 9, None) => Page(&[], None);
+    "period-of-all-years", "3,652,058 days are within the limit, and the end is not in the years",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20240604T160000Z/P3652058D"), NY, DEFAULT)], EndOf("20240604T160000Z") => Fails(OutOfRange);
+    "period-past-the-limit", "one second more than 315,537,897,599",
+        [include(Text("DTSTART;TZID=America/New_York:20240101T120000\nRDATE;VALUE=PERIOD:20240604T160000Z/P3652059D"), NY, DEFAULT)], All => Fails(OutOfRange);
+    // "Examples of UTC values". The letters are the rules of that table.
+    "utc-value-a-removed", "noon EDT is 16:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20240310T160000Z"), NY, DEFAULT)], All => Ends(&[("20240309T170000Z", "20240309T170000Z"), ("20240311T160000Z", "20240311T160000Z")]);
+    "utc-value-a-not-there", "17:00Z is 13:00 EDT",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20240310T170000Z"), NY, DEFAULT)], All => Ends(&[("20240309T170000Z", "20240309T170000Z"), ("20240310T160000Z", "20240310T160000Z"), ("20240311T160000Z", "20240311T160000Z")]);
+    "utc-value-d-removed", "noon EST is 17:00Z",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T120000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T170000Z"), NY, DEFAULT)], All => Ends(&[("20241102T160000Z", "20241102T160000Z"), ("20241104T170000Z", "20241104T170000Z")]);
+    "utc-value-d-not-there", "16:00Z is 11:00 EST",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T120000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T160000Z"), NY, DEFAULT)], All => Ends(&[("20241102T160000Z", "20241102T160000Z"), ("20241103T170000Z", "20241103T170000Z"), ("20241104T170000Z", "20241104T170000Z")]);
+    "utc-value-b-removed", "the missing 02:30 is 07:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20240310T073000Z"), NY, DEFAULT)], All => Ends(&[("20240309T073000Z", "20240309T073000Z"), ("20240311T063000Z", "20240311T063000Z")]);
+    "utc-value-b-added-under-skip", "the instant is never skipped. The rule skips March 10 and goes on to March 12",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20240310T073000Z"), NY, gap(Gap::Skip))], All => Ends(&[("20240309T073000Z", "20240309T073000Z"), ("20240310T073000Z", "20240310T073000Z"), ("20240311T063000Z", "20240311T063000Z"), ("20240312T063000Z", "20240312T063000Z")]);
+    "utc-value-b-zoned-under-skip", "the label is skipped",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T023000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE;TZID=America/New_York:20240310T023000"), NY, gap(Gap::Skip))], All => Ends(&[("20240309T073000Z", "20240309T073000Z"), ("20240311T063000Z", "20240311T063000Z"), ("20240312T063000Z", "20240312T063000Z")]);
+    "utc-value-c-first-pass-removed", "the first 01:30 is 05:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T053000Z"), NY, DEFAULT)], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-second-pass-not-there", "06:30Z is the second 01:30",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T063000Z"), NY, DEFAULT)], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241103T053000Z", "20241103T053000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-second-pass-added", "the second 01:30 beside the first",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20241103T063000Z"), NY, DEFAULT)], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241103T053000Z", "20241103T053000Z"), ("20241103T063000Z", "20241103T063000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-later-not-there", "under Later the start is 06:30Z",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T053000Z"), NY, LATER)], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241103T063000Z", "20241103T063000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-later-zoned", "the label is 06:30Z under Later",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;TZID=America/New_York:20241103T013000"), NY, LATER)], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-both-one-pass", "it names one of the two",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20241103T063000Z"), NY, fold(Fold::Both))], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241103T053000Z", "20241103T053000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-c-both-zoned", "the label names both",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T013000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;TZID=America/New_York:20241103T013000"), NY, fold(Fold::Both))], All => Ends(&[("20241102T053000Z", "20241102T053000Z"), ("20241104T063000Z", "20241104T063000Z")]);
+    "utc-value-a-already-there", "equal instants merge",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20240310T160000Z"), NY, DEFAULT)], All => Ends(&[("20240309T170000Z", "20240309T170000Z"), ("20240310T160000Z", "20240310T160000Z"), ("20240311T160000Z", "20240311T160000Z")]);
+    "utc-value-a-one-day", "13:00 EST to 13:00 EDT, 23 h",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRRULE:FREQ=DAILY;COUNT=3\nDURATION:P1D\nRDATE:20240309T180000Z"), NY, DEFAULT)], All => Ends(&[("20240309T170000Z", "20240310T160000Z"), ("20240309T180000Z", "20240310T170000Z"), ("20240310T160000Z", "20240311T160000Z"), ("20240311T160000Z", "20240312T160000Z")]);
+    "utc-value-d-one-day", "13:00 EDT to 13:00 EST, 25 h",
+        [include(Text("DTSTART;TZID=America/New_York:20241102T120000\nRRULE:FREQ=DAILY;COUNT=3\nDURATION:P1D\nRDATE:20241102T170000Z"), NY, DEFAULT)], All => Ends(&[("20241102T160000Z", "20241103T170000Z"), ("20241102T170000Z", "20241103T180000Z"), ("20241103T170000Z", "20241104T170000Z"), ("20241104T170000Z", "20241105T170000Z")]);
+    "utc-value-added-under-error", "an instant meets no policy",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRDATE:20240310T073000Z"), NY, gap(Gap::Reject))], All => Ends(&[("20240309T170000Z", "20240309T170000Z"), ("20240310T073000Z", "20240310T073000Z")]);
+    "utc-value-zoned-under-error", "a label does",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRDATE;TZID=America/New_York:20240310T023000"), NY, gap(Gap::Reject))], All => Fails(MissingTime);
+    "utc-value-year-0", "00:00Z on the first day reads the day before in New York",
+        [include(Text("DTSTART;TZID=America/New_York:20240309T120000\nRDATE:00010101T000000Z"), NY, DEFAULT)], All => Ends(&[("00010101T000000Z", "00010101T000000Z"), ("20240309T170000Z", "20240309T170000Z")]);
 ];
 
 type Reading = (&'static str, &'static str, Result<(i64, i64), Fault>);

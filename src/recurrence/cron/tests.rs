@@ -2326,6 +2326,95 @@ fn previous_matches_its_definition_in_iana_zones() {
     }
 }
 
+/// Queries near wide changes, in a zone that has a neighborhood and in a table
+/// with the same changes, which has none. The changes are as wide and as close
+/// as `Zone::new` allows, which no bundled zone has. So a search meets a second
+/// change after the one in its neighborhood, and gaps of up to two days. Half of
+/// the windows start four to seven days before a change and end up to a day
+/// after the first projection of a label that it leaves out.
+#[cfg(feature = "iana")]
+#[test]
+fn wide_changes_match_a_table() {
+    const HOUR: i64 = 3600;
+    let mut state = 23;
+    // Windows whose answer needs a label past the bound by the offsets in
+    // force, without and with a change in the neighborhood.
+    let mut needed = [0, 0];
+    let middle = at("20250601T000000Z").0;
+    for round in 0..150 {
+        let mut offset = |sign: i64| {
+            let size = [DAY - 1, 12 * HOUR, 14 * HOUR, random(&mut state) % DAY];
+            (sign * size[(random(&mut state) % 4) as usize]) as i32
+        };
+        // The wide gap is the first change or, after a small one, the second.
+        let initial = offset(-1);
+        let second = if round % 2 == 0 { 1 } else { -1 };
+        let offsets = [offset(second), offset(-second), offset(second)];
+        let gap = (round % 2) as usize;
+        let width = i64::from(offsets[gap] - if gap == 0 { initial } else { offsets[0] });
+        let mut when = middle;
+        let changes = offsets.map(|offset| {
+            when += 2 * DAY + random(&mut state) % (5 * DAY);
+            Transition {
+                at: Instant(when),
+                offset,
+            }
+        });
+        let table = Zone::new("Test", "1", initial, &changes).unwrap();
+        let read = crate::recurrence::IanaZone::of_changes(initial, &changes).as_zone();
+        for policy in POLICIES {
+            let policy = Some(Policy {
+                gap: policy.0,
+                overlap: policy.1,
+                ..PRE_TRANSITION
+            });
+            for text in ["30 2 * * *", "0 */5 */2 * *"] {
+                let plans = [&read, &table].map(|z| zoned(Dialect::Vixie, text, z, policy));
+                let (lo, hi) = if random(&mut state) % 2 == 0 {
+                    let to = changes[(random(&mut state) % 3) as usize].at.0;
+                    let lo = to - 2 * DAY - random(&mut state) % (5 * DAY);
+                    (lo, lo + 1 + random(&mut state) % (6 * DAY))
+                } else {
+                    let to = changes[gap].at.0;
+                    let lo = to - 4 * DAY - random(&mut state) % (3 * DAY);
+                    let hi = to - width + random(&mut state) % DAY;
+                    (lo, hi.max(lo + 1))
+                };
+                let case = format!("{text} {policy:?} {lo}..{hi} {initial} {changes:?}");
+                let window = Instant(lo)..Instant(hi);
+                for items in [2, 1000] {
+                    let limits = Limits { items, work: WORK };
+                    let pages = plans.each_ref().map(|p| p.between(window.clone(), limits));
+                    assert_eq!(pages[0], pages[1], "{case}");
+                    let long = plans.each_ref().map(|p| {
+                        let long = p.clone().lasting(Length::nominal(2, 0)).unwrap();
+                        long.overlapping(window.clone(), limits)
+                    });
+                    // The lower bound depends on the least and greatest offset
+                    // in the years 1 to 9999, which are the same here.
+                    assert_eq!(long[0], long[1], "{case}");
+                }
+                let first = plans
+                    .each_ref()
+                    .map(|p| p.first_in_window(window.clone(), WORK));
+                assert_eq!(first[0], first[1], "{case}");
+                let next = plans.each_ref().map(|p| p.next(window.start, WORK));
+                assert_eq!(next[0], next[1], "{case}");
+                let last = plans.each_ref().map(|p| p.previous(window.end, WORK));
+                assert_eq!(last[0], last[1], "{case}");
+                // Whether the bound without the later gap would be too low.
+                let near = plans[0].labels().near(lo);
+                let (_, max, covered) = local_bounds(&near, (-DAY, DAY));
+                if hi + max < covered && hi > plans[0].labels().first_gap_after(covered) {
+                    let one = matches!(near, Some((_, Neighborhood::Change(_))));
+                    needed[usize::from(one)] += 1;
+                }
+            }
+        }
+    }
+    assert!(needed[0] > 20 && needed[1] > 20, "{needed:?}");
+}
+
 /// The proof at `Labels::last_before` needs changes of offset at least 48
 /// hours apart. `Zone::new` enforces that for tables, and this checks the
 /// bundled zones.
@@ -2354,4 +2443,212 @@ fn bundled_changes_are_two_days_apart() {
         }
     }
     assert_eq!(close, []);
+}
+
+/// Zones with one change at `at`, read from a bundled zone and from a table. The
+/// table has no neighborhood.
+#[cfg(feature = "iana")]
+fn both_forms(name: &str, before: i32, at: Instant, offset: i32) -> [Zone; 2] {
+    let table = Zone::new(name, "1", before, &[Transition { at, offset }]).unwrap();
+    [iana(name), table]
+}
+
+/// A query looks at a label or two that do not matter, not at all of those
+/// between the offsets on the two sides of a change. An expression that matches
+/// every second has 86,400 of them where Apia left out a day.
+#[cfg(feature = "iana")]
+#[test]
+fn every_second_near_a_change_is_cheap() {
+    let changes = [
+        ("Pacific/Apia", -36_000, "20111230T100000Z", 50_400),
+        ("Pacific/Kwajalein", -43_200, "19930821T120000Z", 43_200),
+        ("Europe/London", 0, "20250330T010000Z", 3_600),
+        ("Europe/London", 3_600, "20251026T010000Z", 0),
+    ];
+    for (name, before, change, offset) in changes {
+        let change = at(change);
+        for zone in both_forms(name, before, change, offset) {
+            for (gap, overlap) in POLICIES {
+                let policy = Policy {
+                    gap,
+                    overlap,
+                    ..PRE_TRANSITION
+                };
+                let plan = zoned(Dialect::Temporal, "* * * * * * *", &zone, Some(policy));
+                for hours in -100..100 {
+                    let t = Instant(change.0 + hours * 3_600 + 1_234);
+                    let ample = plan.matches(t, 1_000_000);
+                    assert_eq!(plan.matches(t, 12), ample, "{name} {policy:?} {hours}");
+                    let ample = plan.next(t, 1_000_000);
+                    assert_eq!(plan.next(t, 12), ample, "{name} {policy:?} {hours}");
+                    let ample = plan.previous(t, 1_000_000);
+                    assert_eq!(plan.previous(t, 12), ample, "{name} {policy:?} {hours}");
+                    // Two units for each label. Up to a second label for an
+                    // instant that two of them give.
+                    let window = t..Instant(t.0 + 3 * DAY);
+                    let page = |work| plan.between(window.clone(), Limits { items: 16, work });
+                    assert_eq!(page(80), page(1_000_000), "{name} {policy:?} {hours}");
+                }
+            }
+        }
+    }
+}
+
+/// The offsets around the cursor do not cover an answer years later. The search
+/// still ends there, and does not go through another day of labels.
+#[cfg(feature = "iana")]
+#[test]
+fn every_second_of_a_later_year_is_cheap() {
+    let zone = iana("Europe/London");
+    let after = at("20170102T230150Z");
+    for (text, budget, first) in [
+        // Years cost a unit each, and the first year is one of them.
+        ("* * * * * * */3", 1 + 4, "20180101T000000Z"),
+        ("* * * * * * 2091", 74 + 4, "20910101T000000Z"),
+    ] {
+        let plan = zoned(Dialect::Temporal, text, &zone, None);
+        let core::result::Result::Ok(Next::At(found)) = plan.next(after, budget) else {
+            panic!("{text}: {:?}", plan.next(after, budget));
+        };
+        assert_eq!(found, at(first));
+        // Back from two years later.
+        if text.ends_with("2091") {
+            let last = plan.previous(at("20930601T000000Z"), 6);
+            assert_eq!(
+                last,
+                core::result::Result::Ok(Next::At(at("20911231T235959Z")))
+            );
+        }
+    }
+}
+
+/// What `Labels::skip` promises, against every
+/// label in turn. The offsets are a few minutes, so that all of them can be
+/// tried, and the changes are as close as a table allows.
+#[test]
+fn skipped_labels_are_not_needed() {
+    let every = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
+    let mut state = 11;
+    let mut jumps = 0;
+    let middle = at("20250601T000000Z").0;
+    for _ in 0..400 {
+        let mut offset = || (random(&mut state) % 401 - 200) as i32;
+        let (initial, first, second) = (offset(), offset(), offset());
+        let when = [middle, middle + 2 * DAY + random(&mut state) % 300];
+        let changes = [(when[0], first), (when[1], second)].map(|(t, offset)| Transition {
+            at: Instant(t),
+            offset,
+        });
+        let zone = Zone::new("Test", "1", initial, &changes).unwrap();
+        for (gap, overlap) in POLICIES {
+            let policy = Policy {
+                gap,
+                overlap,
+                ..PRE_TRANSITION
+            };
+            let labels = Labels::new(&every.fields, Some(&zone), policy, END);
+            let lo = when[(random(&mut state) % 2) as usize] + random(&mut state) % 801 - 400;
+            let window = lo..lo + 1 + random(&mut state) % 300;
+            let needed = |label| match labels.resolve(&None, label, window.clone()) {
+                Err(_) => true,
+                core::result::Result::Ok(hits) => {
+                    hits.into_iter().flatten().any(|t| window.contains(&t))
+                }
+            };
+            // No label more than 200 seconds from the window can be needed.
+            let (start, end) = (window.start - 210, window.end + 210);
+            let from = start + random(&mut state) % (end - start);
+            let case = format!("{policy:?} {initial} {changes:?} {window:?} {from}");
+            let next = (from..end).find(|&label| needed(label));
+            let found = labels.skip(from, &window, false);
+            assert_eq!(found, next.unwrap_or(i64::MAX), "{case}");
+            jumps += usize::from(found > from);
+            let last = (start..from).rev().find(|&label| needed(label));
+            let found = labels.skip(from, &window, true);
+            assert_eq!(found, last.map_or(0, |label| label + 1), "{case}");
+        }
+    }
+    assert!(jumps > 1_000, "{jumps}");
+}
+
+/// The same at the changes of the bundled zones, where the ranges of labels are
+/// as wide as the change: the label at the end of a jump is needed, and a sample
+/// of those before it is not.
+#[cfg(feature = "iana")]
+#[test]
+fn skipped_labels_are_not_needed_in_iana_zones() {
+    let every = Cron::parse(Dialect::Vixie, "* * * * *").unwrap();
+    let mut state = 12;
+    let mut jumps = 0;
+    for name in jiff_tzdb::available() {
+        let zone = iana(name);
+        let start = at("18500101T000000Z").0 + random(&mut state) % (250 * 365 * DAY);
+        let Some((change, before, after)) = zone.change_after(start) else {
+            continue;
+        };
+        assert_eq!(
+            zone.reading(change - 1),
+            core::result::Result::Ok(change - 1 + before)
+        );
+        assert_eq!(
+            zone.reading(change),
+            core::result::Result::Ok(change + after)
+        );
+        for (gap, overlap) in POLICIES {
+            let policy = Policy {
+                gap,
+                overlap,
+                ..PRE_TRANSITION
+            };
+            let labels = Labels::new(&every.fields, Some(&zone), policy, END);
+            let width = (after - before).abs() + 60;
+            let lo = change + random(&mut state) % (3 * width) - 2 * width;
+            let window = lo..lo + 1 + random(&mut state) % width;
+            let from = lo + before.min(after) + random(&mut state) % (2 * width) - 60;
+            let needed = |label| match labels.resolve(&None, label, window.clone()) {
+                Err(_) => true,
+                core::result::Result::Ok(hits) => {
+                    hits.into_iter().flatten().any(|t| window.contains(&t))
+                }
+            };
+            let case = format!("{name} {policy:?} {window:?} {from}");
+            let found = labels.skip(from, &window, false);
+            let end = found.min(window.end + DAY);
+            assert!(found == i64::MAX || needed(found), "{case}: {found}");
+            jumps += usize::from(found > from);
+            for label in (from..end).step_by(997).chain(from.max(end - 3)..end) {
+                assert!(!needed(label), "{case}: {label}");
+            }
+            let found = labels.skip(from, &window, true);
+            let end = found.max(window.start - DAY);
+            assert!(found == 0 || needed(found - 1), "{case}: {found}");
+            for label in (end..from).step_by(997).chain(end..from.min(end + 3)) {
+                assert!(!needed(label), "{case}: {label}");
+            }
+        }
+    }
+    assert!(jumps > 500, "{jumps}");
+}
+
+/// Near the ends of the era a label can have one instant in the window and the
+/// other outside years 1 through 9999. It fails the query, so a search must not
+/// pass over it, although the policy gives it no instant in the window.
+#[test]
+fn labels_with_an_instant_outside_the_era_are_not_skipped() {
+    for change in [43_200, END - 43_200] {
+        let changes = [Transition {
+            at: Instant(change),
+            offset: -36_000,
+        }];
+        let zone = Zone::new("Test", "1", 36_000, &changes).unwrap();
+        let plan = zoned(Dialect::Vixie, "* * * * *", &zone, overlap(Overlap::Both));
+        let t = Instant(change - 7_199);
+        assert_eq!(plan.matches(t, WORK), Err(Error::OutOfRange), "{t}");
+        let limits = Limits {
+            items: 3,
+            work: WORK,
+        };
+        let page = plan.between(t..Instant(t.0 + 50), limits);
+        assert_eq!(page, Err(Error::OutOfRange), "{t}");
+    }
 }

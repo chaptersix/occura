@@ -8,6 +8,10 @@
 #[allow(dead_code)]
 #[path = "kit.rs"]
 mod kit;
+#[path = "duration_periods_evaluator.rs"]
+mod periods_by_hand;
+#[path = "duration_periods_compared.rs"]
+mod periods_compared;
 
 use super::duration_cases::{self, Ask, Case, Expect, Input, Member};
 use super::duration_reference::{
@@ -77,6 +81,8 @@ fn fault(error: Error) -> Fault {
         Error::Invalid(_) => Fault::Invalid,
         Error::Unsupported(Reason::MixedTimeBases) => Fault::MixedTimeBases,
         Error::Unsupported(Reason::Parameter) => Fault::Parameter,
+        Error::Unsupported(Reason::ValueType) => Fault::ValueType,
+        Error::Unsupported(Reason::LeapSecond) => Fault::LeapSecond,
         Error::Unsynchronized => Fault::Unsynchronized,
         Error::MissingTime => Fault::MissingTime,
         Error::RepeatedTime => Fault::RepeatedTime,
@@ -298,7 +304,6 @@ fn compare_page(plan: &dyn Overlapping, case: &Case) -> Result<Scope, String> {
             got == Ok(model::Page { items, more })
         }
         Expect::Fails(fault) => got == Err(fault),
-        Expect::FailsWithOneOf(faults) => got.as_ref().is_err_and(|got| faults.contains(got)),
         _ => panic!("{}", case.name),
     };
     let (name, why, want) = (case.name, case.why, case.expect);
@@ -408,6 +413,7 @@ fn hand_derived_cases_in_the_evaluator() {
         ("ends", duration_cases::ENDS),
         ("queries", duration_cases::QUERIES),
         ("outside", duration_cases::OUTSIDE),
+        ("periods", duration_cases::PERIODS),
     ];
     let mut counts: BTreeMap<(&str, Scope), usize> = BTreeMap::new();
     let mut wrong = Vec::new();
@@ -425,6 +431,7 @@ fn hand_derived_cases_in_the_evaluator() {
         ("ends", Scope::Whole, 86),
         ("ends", Scope::BeforeIntervals, 1),
         ("outside", Scope::Whole, 10),
+        ("periods", Scope::Whole, 75),
         ("profile", Scope::Whole, 58),
         ("queries", Scope::Whole, 100),
     ];
@@ -895,266 +902,33 @@ impl Shape {
     }
 }
 
-/// How the answers to one query compare.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Compared {
-    Equal,
-    /// A known class, by name.
-    Class(&'static str),
-}
-
-/// "Where one member fails and another of the same kind has a start at t, whether it
-/// fails is unspecified." The model answers `Open` for more than that, and
-/// [`outcomes`] gives what the text settles. When a rule replaces this, change
-/// [`outcomes`] and delete the constant with its uses.
-const SET_MEMBER_ORDER: &str = "set member order, unspecified";
-/// A page of a set that this file cannot settle, because it does not know whether an
-/// included member fails. It accepts a fault of a label or the page.
-const NOT_SETTLED: &str = "set with a member that fails, not settled here";
-
-fn label_fault(answer: &Answer) -> bool {
-    match answer {
-        Answer::Fails(fault) => matches!(fault, Fault::MissingTime | Fault::RepeatedTime),
-        Answer::FailsWithOneOf(_) | Answer::Open(_) => true,
-        Answer::Page(_) => false,
-    }
-}
-
-fn of_side(source: &Source, side: Side) -> Vec<&Source> {
-    match source {
-        Source::Plan(_) => vec![],
-        Source::Set(members) => {
-            let of = members.iter().filter(|m| m.0 == side);
-            of.map(|m| &m.1).collect()
-        }
-    }
-}
-
-/// What `matches` at `t` can answer. One outcome, or several faults, is settled. With
-/// an answer beside a fault it is unspecified.
-type Outcomes = BTreeSet<Result<bool, Fault>>;
-
-/// `matches` at `t` by the paragraph on sets in "When a DST error affects a query",
-/// from what the model says about each plan.
-fn outcomes(source: &Source, t: i64) -> Outcomes {
-    if let Source::Plan(_) = source {
-        return BTreeSet::from([match source.end_of(t) {
-            Ok(end) => Ok(end.is_some()),
-            Err(Answer::Fails(Fault::OutOfRange)) => Ok(true),
-            Err(Answer::Fails(fault)) => Err(fault),
-            Err(other) => panic!("a plan leaves nothing open: {other:?}"),
-        }]);
-    }
-    // One of the outcomes of each member, in every combination.
-    let choices = |side| {
-        let mut all: BTreeSet<Vec<_>> = BTreeSet::from([vec![]]);
-        for member in of_side(source, side) {
-            let member = outcomes(member, t);
-            let longer = |one: &Vec<_>| {
-                let more = |&outcome| [&one[..], &[outcome]].concat();
-                member.iter().map(more).collect::<Vec<_>>()
-            };
-            all = all.iter().flat_map(longer).collect();
-        }
-        all
-    };
-    let faults = |members: &[Result<bool, Fault>]| -> Outcomes {
-        members.iter().copied().filter(|m| m.is_err()).collect()
-    };
-    let mut out = Outcomes::new();
-    let excluded = choices(Side::Exclude);
-    for included in choices(Side::Include) {
-        out.extend(faults(&included));
-        if !included.contains(&Ok(true)) {
-            // "It fails if an included member fails and no included member has a
-            // start at t." "An excluded member does not fail it" then.
-            if faults(&included).is_empty() {
-                out.insert(Ok(false));
-            }
-            continue;
-        }
-        for excluded in &excluded {
-            out.extend(faults(excluded));
-            // "It fails if an included member has a start at t, an excluded member
-            // fails and no excluded member has a start at t."
-            let has = excluded.contains(&Ok(true));
-            if has || faults(excluded).is_empty() {
-                out.insert(Ok(!has));
-            }
-        }
-    }
-    out
-}
-
-/// What the excluded members of a set do to a page.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Excluded {
-    Answer,
-    /// At a start that the merge tests one fails and none has it.
-    Fail,
-    /// The same, but another one has the start, and no other tested start settles it.
-    Unspecified,
-}
-
-/// The occurrences of `source` that a page can hold.
-fn hits(source: &Source, window: model::Window, after: Option<i64>) -> Vec<(i64, i64)> {
-    let hits = source.occurrences(window.to.ceil()).into_iter();
-    hits.filter(|&(s, e)| after.is_none_or(|t| s > t) && window.meets(s, e))
-        .collect()
-}
-
-/// Where the search of a set ends: "at its lookahead, at the first item whose end is
-/// outside the supported years, or at b".
-fn set_stops(source: &Source, window: model::Window, after: Option<i64>, items: usize) -> i64 {
-    let hits = hits(source, window, after).into_iter().enumerate();
-    let mut stop = hits.filter(|&(place, hit)| place == items || hit.1 > LAST);
-    stop.next().map_or(window.to.ceil(), |(_, hit)| hit.0)
-}
-
-/// Whether a label fails an included member. "Each included member is searched as a
-/// plan [...] up to its own first occurrence at or after that point that meets the
-/// window [...] or up to b." After one in the last second nothing is left to ask it.
-/// None if that is not a query on a plan.
-fn included_members_fail(
-    source: &Source,
-    window: model::Window,
-    after: Option<i64>,
-    items: usize,
-) -> Option<bool> {
-    let last = window.to.ceil() - 1;
-    let stop = set_stops(source, window, after, items).min(last);
-    let mut fail = false;
-    for member in of_side(source, Side::Include) {
-        let own = hits(member, window, after);
-        if matches!(member, Source::Set(_)) || own.iter().any(|hit| hit.1 > LAST) {
-            return None;
-        }
-        // The member's own page with that occurrence as the lookahead.
-        let before = own.iter().filter(|hit| hit.0 < stop).count();
-        let answer = match before {
-            _ if before == own.len() => member.query(window, after, MANY),
-            0 => {
-                let to = model::Bounded::at(own[0].0, 0);
-                if window.from >= to {
-                    return None;
-                }
-                member.query(model::Window { to, ..window }, after, MANY)
-            }
-            before => member.query(window, after, before),
-        };
-        fail |= label_fault(&answer);
-    }
-    Some(fail)
-}
-
-fn excluded_members(
-    source: &Source,
-    window: model::Window,
-    after: Option<i64>,
-    items: usize,
-) -> Excluded {
-    let stop = set_stops(source, window, after, items);
-    let tested = of_side(source, Side::Include).into_iter();
-    let tested = tested.flat_map(|member| hits(member, window, after));
-    let tested: BTreeSet<i64> = tested.map(|hit| hit.0).filter(|&s| s <= stop).collect();
-    let mut all = Excluded::Answer;
-    for s in tested {
-        let members = of_side(source, Side::Exclude);
-        let members: Vec<_> = members.into_iter().map(|m| outcomes(m, s)).collect();
-        let fails = |m: &Outcomes| m.iter().all(|outcome| outcome.is_err());
-        let may_fail = |m: &Outcomes| m.iter().any(|outcome| outcome.is_err());
-        let may_have = |m: &Outcomes| m.contains(&Ok(true));
-        if !members.iter().any(may_have) && members.iter().any(fails) {
-            return Excluded::Fail;
-        }
-        if members.iter().any(may_fail) {
-            all = Excluded::Unspecified;
-        }
-    }
-    all
-}
-
-/// Fails unless the evaluator gives the model's page, or the difference is in a
-/// class. Returns the model's page to go on with.
+/// Fails unless the evaluator gives the model's page. Returns it to go on with.
 fn check_page(
     plan: &dyn Overlapping,
     source: &Source,
     window: Bounds,
     after: Option<i64>,
     items: usize,
-) -> (Compared, Found) {
+) -> Found {
     let got = plan.page(window, after, items);
     let want = source.query(window.model(), after, items);
-    let set = matches!(source, Source::Set(_));
-    // Without its error policies the set has this page.
-    let definition = || source.filtered(window.model(), after, items);
-    let label = matches!(got, Err(Fault::MissingTime | Fault::RepeatedTime));
-    let class = if !set || !label_fault(&want) {
-        None
-    } else {
-        let window = window.model();
-        let open = matches!(want, Answer::Open(_));
-        let excluded = excluded_members(source, window, after, items);
-        let included = included_members_fail(source, window, after, items);
-        match (excluded, included) {
-            // Settled, and also where the model answers `Open`.
-            (Excluded::Fail, _) | (_, Some(true)) if open => {
-                assert!(label, "a member fails: {got:?}");
-                return (Compared::Equal, got);
-            }
-            (Excluded::Answer, Some(false)) if open => {
-                assert_eq!(answer(&got), definition(), "evaluator, then the page");
-                return (Compared::Equal, got);
-            }
-            // Any order gives a fault of a label or the page.
-            (Excluded::Unspecified, Some(false)) => {
-                assert!(label || answer(&got) == definition(), "{got:?}");
-                Some(SET_MEMBER_ORDER)
-            }
-            (Excluded::Unspecified, None) => {
-                assert!(label || answer(&got) == definition(), "{got:?}");
-                Some(NOT_SETTLED)
-            }
-            (_, None) if open => {
-                assert!(label || answer(&got) == definition(), "{got:?}");
-                Some(NOT_SETTLED)
-            }
-            _ => None,
-        }
-    };
-    if let Some(class) = class {
-        return (Compared::Class(class), got);
-    }
-    match (&got, &want) {
-        (Err(got), Answer::FailsWithOneOf(faults)) if faults.contains(got) => {}
-        _ => assert_eq!(
-            answer(&got),
-            want,
-            "evaluator, then model: {items} items of {window:?} after {after:?}"
-        ),
-    }
-    (Compared::Equal, got)
+    assert_eq!(
+        answer(&got),
+        want,
+        "evaluator, then model: {items} items of {window:?} after {after:?}"
+    );
+    got
 }
 
 /// Whether a set has a start. A set has no `end_of`, and its pages give the ends.
-fn check_match(set: &RecurrenceSet, source: &Source, t: i64) -> (Compared, Result<bool, Fault>) {
+fn check_match(set: &RecurrenceSet, source: &Source, t: i64) -> Result<bool, Fault> {
     let got = set.matches(at(t), WORK).map_err(fault);
-    let allowed = outcomes(source, t);
-    match source.end_of(t) {
-        Err(Answer::Open(_)) => {}
-        // It is a start.
-        Err(Answer::Fails(Fault::OutOfRange)) => assert_eq!(allowed, [Ok(true)].into()),
-        Ok(end) => assert_eq!(allowed, [Ok(end.is_some())].into()),
-        Err(other) => panic!("{other:?}"),
-    }
-    let time = shown(t);
-    assert!(allowed.contains(&got), "{got:?}, not {allowed:?} at {time}");
-    let answers = allowed.iter().any(|outcome| outcome.is_ok());
-    let fails = allowed.iter().any(|outcome| outcome.is_err());
-    match answers && fails {
-        true => (Compared::Class(SET_MEMBER_ORDER), got),
-        false => (Compared::Equal, got),
-    }
+    let want = source.matches(t).map_err(|faults| {
+        assert_eq!(faults.len(), 1, "a set of plans reports one fault");
+        *faults.first().unwrap()
+    });
+    assert_eq!(got, want, "evaluator, then model: {}", shown(t));
+    got
 }
 
 fn answer(found: &Found) -> Answer {
@@ -1169,19 +943,18 @@ fn answer(found: &Found) -> Answer {
 fn check_window(plan: &dyn Overlapping, source: &Source, shape: Shape, near: i64, tally: &Tally) {
     let all = source.occurrences((near + 6 * DAY).min(LAST + 1));
     let window = shape.window(near, &all);
-    let count = |(compared, found): (Compared, Found)| {
+    let count = |found: Found| {
         let more = found.as_ref().ok().and_then(|page| page.more);
         tally.add("page queries", 1);
-        match (compared, found) {
-            (Compared::Class(class), _) => tally.add(class, 1),
-            (_, Ok(page)) if page.items.is_empty() => tally.add("empty pages that agree", 1),
-            (_, Ok(_)) => tally.add("pages with items that agree", 1),
-            (_, Err(Fault::OutOfRange)) => tally.add("ends out of range that agree", 1),
-            (_, Err(Fault::Cursor)) => tally.add("refused cursors that agree", 1),
-            (_, Err(Fault::MissingTime | Fault::RepeatedTime)) => {
+        match found {
+            Ok(page) if page.items.is_empty() => tally.add("empty pages that agree", 1),
+            Ok(_) => tally.add("pages with items that agree", 1),
+            Err(Fault::OutOfRange) => tally.add("ends out of range that agree", 1),
+            Err(Fault::Cursor) => tally.add("refused cursors that agree", 1),
+            Err(Fault::MissingTime | Fault::RepeatedTime) => {
                 tally.add("rejected labels that agree", 1)
             }
-            (_, Err(other)) => panic!("{other:?}"),
+            Err(other) => panic!("{other:?}"),
         }
         more
     };
@@ -1291,11 +1064,10 @@ fn a_label_at_a_start_in_the_last_second() {
 
     // The cutoff of the plan is the end of the window, after the label.
     let last = window("20240310T061501Z");
-    let (compared, found) = check_page(&plan, &alone, last, None, 9);
-    assert!(compared == Compared::Equal && found == missing);
+    let found = check_page(&plan, &alone, last, None, 9);
+    assert_eq!(found, missing);
     // The set finds the start, with that as the cutoff, and has nothing left to ask.
-    let (compared, found) = check_page(&set, &source, last, None, 9);
-    assert!(compared == Compared::Equal);
+    let found = check_page(&set, &source, last, None, 9);
     let items = vec![(start, start)];
     assert_eq!(found, Ok(model::Page { items, more: None }));
     // Also less a set that has no start and whose own excluded member fails there. "An
@@ -1309,11 +1081,11 @@ fn a_label_at_a_start_in_the_last_second() {
     let inner = RecurrenceSet::new().include(compile(utc, "UTC", MISSING).unwrap());
     let theirs = RecurrenceSet::new().include(included);
     let theirs = theirs.exclude(inner.exclude(excluded));
-    let (compared, page) = check_page(&theirs, &less, last, None, 9);
-    assert!(compared == Compared::Equal && page == found);
+    let page = check_page(&theirs, &less, last, None, 9);
+    assert_eq!(page, found);
     // With one second more it asks again from 06:15:01Z.
-    let (compared, found) = check_page(&set, &source, window("20240310T061502Z"), None, 9);
-    assert!(compared == Compared::Equal && found == missing);
+    let found = check_page(&set, &source, window("20240310T061502Z"), None, 9);
+    assert_eq!(found, missing);
 }
 
 /// Members around the last second of the window, one, two or three in a set or a set
@@ -1330,7 +1102,7 @@ fn windows_that_end_beside_a_label() {
         "20240309T221500\nRRULE:FREQ=HOURLY;COUNT=9".to_string(),
         "20240309T221500\nRRULE:FREQ=HOURLY;COUNT=4".to_string(),
     ];
-    let (mut equal, mut failed, mut classes) = (0, 0, 0);
+    let (mut found, mut failed) = (0, 0);
     let mut ask = |set: &RecurrenceSet, source: &Source| {
         for from in [six - 3_600, six - 1, six, six + 1] {
             for to in (six - 1..=six + 2).filter(|&to| to > from) {
@@ -1343,9 +1115,8 @@ fn windows_that_end_beside_a_label() {
                         to: (to, 0),
                     };
                     match check_page(set, source, window, after, items) {
-                        (Compared::Equal, Ok(_)) => equal += 1,
-                        (Compared::Equal, Err(_)) => failed += 1,
-                        (Compared::Class(_), _) => classes += 1,
+                        Ok(_) => found += 1,
+                        Err(_) => failed += 1,
                     }
                 }
             }
@@ -1367,12 +1138,12 @@ fn windows_that_end_beside_a_label() {
             }
         }
     }
-    assert_eq!((equal, failed, classes), (1_574, 1_326, 0));
+    assert_eq!((found, failed), (1_574, 1_326));
 }
 
-/// The smallest cases of [`SET_MEMBER_ORDER`]. 07:00Z is inside the span of the
-/// missing 02:30, and the other member has a start there. The evaluator's answers
-/// depend on the order, and neither is pinned.
+/// The smallest cases of a member that fails beside one with the start. 07:00Z is inside
+/// the span of the missing 02:30, and the other member has a start there. Both orders
+/// give one answer.
 #[test]
 fn members_that_fail_and_have_the_start() {
     let t = instant("20240310T070000Z");
@@ -1391,26 +1162,28 @@ fn members_that_fail_and_have_the_start() {
             false => [fails(), has()],
             true => [has(), fails()],
         };
+        // "An answer wins": the start is excluded.
         let [a, b] = pair();
         let (ours, theirs) = has();
         let of = Side::Exclude;
         let source = Source::Set(vec![(Side::Include, ours), (of, a.0), (of, b.0)]);
         let set = RecurrenceSet::new().include(theirs);
         let set = set.exclude(a.1).exclude(b.1);
-        let (compared, _) = check_page(&set, &source, window, None, 9);
-        assert!(compared == Compared::Class(SET_MEMBER_ORDER));
+        let none = vec![];
+        let none = Answer::Page(model::Page {
+            items: none,
+            more: None,
+        });
+        assert_eq!(source.query(window.model(), None, 9), none);
+        assert_eq!(answer(&check_page(&set, &source, window, None, 9)), none);
 
+        // "An error wins."
         let [a, b] = pair();
         let source = Source::Set(vec![(Side::Include, a.0), (Side::Include, b.0)]);
         let set = RecurrenceSet::new().include(a.1).include(b.1);
-        let (compared, _) = check_match(&set, &source, t);
-        assert!(compared == Compared::Class(SET_MEMBER_ORDER));
-        assert_eq!(outcomes(&source, t), missing_or(true));
+        assert_eq!(source.matches(t), Err([Fault::MissingTime].into()));
+        assert_eq!(check_match(&set, &source, t), Err(Fault::MissingTime));
     }
-}
-
-fn missing_or(answer: bool) -> Outcomes {
-    BTreeSet::from([Err(Fault::MissingTime), Ok(answer)])
 }
 
 /// Every sentence on `matches` for a set. F fails at 07:00Z, H has a start there and N
@@ -1429,26 +1202,29 @@ fn matches_on_a_set_with_a_member_that_fails() {
             (Source::from(ours), compile(text, "UTC", MISSING).unwrap())
         }
     };
-    let fails = || Outcomes::from([Err(Fault::MissingTime)]);
-    let is = |answer| Outcomes::from([Ok(answer)]);
+    let fails = Err(Fault::MissingTime);
+    let is = Ok::<bool, Fault>;
     for (included, excluded, want) in [
         // "It fails if an included member fails and no included member has a start".
-        ("F", "", fails()),
-        ("FN", "", fails()),
-        ("NF", "H", fails()),
+        ("F", "", fails),
+        ("FN", "", fails),
+        ("NF", "H", fails),
         // "It fails if an included member has a start at t, an excluded member fails
         // and no excluded member has a start at t."
-        ("H", "F", fails()),
-        ("H", "NF", fails()),
-        ("FH", "F", fails()),
+        ("H", "F", fails),
+        ("H", "NF", fails),
+        ("FH", "F", fails),
         // "An excluded member does not fail it when no included member has a start".
         ("N", "F", is(false)),
         ("N", "FH", is(false)),
-        // Unspecified.
-        ("FH", "", missing_or(true)),
-        ("HNF", "N", missing_or(true)),
-        ("H", "FH", missing_or(false)),
-        ("H", "HF", missing_or(false)),
+        // "An error wins" among the included members, "even if another included member
+        // has a start there".
+        ("FH", "", fails),
+        ("HF", "", fails),
+        ("HNF", "N", fails),
+        // "An answer wins" among the excluded ones.
+        ("H", "FH", is(false)),
+        ("H", "HF", is(false)),
         // Nothing fails.
         ("HN", "N", is(true)),
         ("HN", "H", is(false)),
@@ -1466,9 +1242,8 @@ fn matches_on_a_set_with_a_member_that_fails() {
             }
         }
         let source = Source::Set(members);
-        assert_eq!(outcomes(&source, t), want, "{included} less {excluded}");
-        let (_, got) = check_match(&set, &source, t);
-        assert!(want.contains(&got), "{included} less {excluded}");
+        let got = check_match(&set, &source, t);
+        assert_eq!(got, want, "{included} less {excluded}");
     }
 }
 
@@ -1578,12 +1353,9 @@ fn generated_sets_equal_the_model() {
             for t in probes(g, &source).into_iter().step_by(2) {
                 tally.add("instants", 1);
                 match check_match(&set, &source, t) {
-                    (Compared::Class(_), _) => {
-                        tally.add("instants, set member order, unspecified", 1)
-                    }
-                    (_, Err(_)) => tally.add("instants, rejected labels that agree", 1),
-                    (_, Ok(true)) => tally.add("instants, starts that agree", 1),
-                    (_, Ok(false)) => {}
+                    Err(_) => tally.add("instants, rejected labels that agree", 1),
+                    Ok(true) => tally.add("instants, starts that agree", 1),
+                    Ok(false) => {}
                 }
             }
             tally.add(if nested { "sets in a set" } else { "sets" }, 1);
@@ -1593,14 +1365,12 @@ fn generated_sets_equal_the_model() {
         ("empty pages that agree", 1_282),
         ("ends out of range that agree", 312),
         ("instants", 21_092),
-        ("instants, rejected labels that agree", 575),
-        ("instants, set member order, unspecified", 89),
+        ("instants, rejected labels that agree", 663),
         ("instants, starts that agree", 5_833),
         ("page queries", 20_373),
-        ("pages with items that agree", 17_630),
+        ("pages with items that agree", 17_634),
         ("refused cursors that agree", 540),
         ("rejected labels that agree", 605),
-        (SET_MEMBER_ORDER, 4),
         ("sets", 1_234),
         ("sets in a set", 298),
         ("sets with a member not compiled", 468),

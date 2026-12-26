@@ -104,7 +104,7 @@ fn a_problem_keeps_its_message_until_the_next_call() {
     let out = m.memory.alloc(Record::SIZE);
     let none = (0, 0);
     let (format, text) = (put(&mut m, b"cron-vixie"), put(&mut m, b"0 0 * *"));
-    assert_eq!(m.open(format, text, none, none, none, out), 3);
+    assert_eq!(m.open(format, text, none, none, none, none, out), 3);
     assert_eq!(record(&m, out).reason, 166);
     let small = m.memory.alloc(4);
     let own = Own::BufferTooSmall as u32;

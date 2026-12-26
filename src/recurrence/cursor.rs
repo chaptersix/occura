@@ -236,7 +236,7 @@ struct Trail {
     cap: usize,
 }
 impl Trail {
-    fn mark<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>) {
+    fn mark<S: Instants, I>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S, I>) {
         // The final last item is at least the present one or an image of a
         // label not yet visited.
         let last = out.last_item(self.cap);
@@ -287,7 +287,13 @@ impl Reached for Option<Trail> {
     fn spacing(&self) -> Option<i64> {
         self.as_ref().map(Trail::spacing)
     }
-    fn reached<S: Instants>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S>) {
+    fn reached<S: Instants, I>(
+        &mut self,
+        period: i64,
+        used: i64,
+        start: i64,
+        out: &Retained<S, I>,
+    ) {
         if let Some(trail) = self {
             trail.mark(period, used, start, out);
         }
@@ -467,7 +473,8 @@ mod tests {
             };
             let mut found = BTreeSet::new();
             for s in 0..5 * DAY {
-                trail.mark(s, s, s, &Retained::Page(found.clone()));
+                let out: Retained = Retained::Page(found.clone());
+                trail.mark(s, s, s, &out);
                 assert!(trail.marks.len() <= 70, "{min} {max} {s}");
                 if s % DAY == 0 {
                     found.extend([s - min, s - max]);

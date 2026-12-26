@@ -9,9 +9,11 @@
 //! if it is not 2024 and the seconds if there are any. An item is shown as
 //! `key: start-end`.
 mod series_reference;
+mod set_models;
 
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
+use series_reference::duration_reference as plans;
 use series_reference::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -480,19 +482,19 @@ fn decision_10_and_rule_1_items_with_one_start_are_ordered_by_key() {
 
 #[test]
 fn rule_2_in_a_set_a_series_has_the_latest_end_for_each_start() {
-    let set = Set(vec![(Side::Include, two_at_one_start())]);
+    let set = Set::of(vec![(Side::Include, two_at_one_start())]);
     let day = window("0605T0000", "0606T0000");
     let page = set.overlapping(day, None, 9).unwrap();
     assert_eq!(page.items, [(at("0605T1600"), at("0605T1800"))]);
     // With another member that ends later, and one that excludes the start.
     let longer = || ny("DTSTART@20240605T120000 DURATION:PT3H", &[]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, longer()),
         (Side::Include, two_at_one_start()),
     ]);
     let page = set.overlapping(day, None, 9).unwrap();
     assert_eq!(page.items, [(at("0605T1600"), at("0605T1900"))]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, longer()),
         (Side::Exclude, two_at_one_start()),
     ]);
@@ -1206,6 +1208,408 @@ fn faults_of_sequence_and_dtstamp_come_in_step_3() {
     assert_eq!(refused(&[&o]), None);
 }
 
+/// "A second STATUS in an override is `Invalid(Reason::Property)`, whatever the two values
+/// are", because "RFC 5545 §3.6.1 allows one".
+#[test]
+fn an_override_with_two_statuses_is_invalid() {
+    let invalid = Some(Fault::Invalid);
+    let values = ["CANCELLED", "CONFIRMED", "x"];
+    for first in values {
+        assert_eq!(refused(&[&format!("{JUNE_4} STATUS:{first}")]), None);
+        for second in values {
+            let o = format!("{JUNE_4} STATUS:{first} STATUS:{second}");
+            assert_eq!(refused(&[&o]), invalid, "{o}");
+            // Step 3 comes before one of two equal keys is dropped.
+            let kept = format!("{JUNE_4} SEQUENCE:1");
+            assert_eq!(refused(&[&o, &kept]), invalid, "{o}");
+        }
+    }
+    // After the label of the key and what comes before that, and before SEQUENCE and
+    // DTSTAMP, whose faults here are no `Invalid`.
+    let twice = "STATUS:CANCELLED STATUS:CANCELLED";
+    let ask = |o: &str| refused(&[&format!("{o} {twice}")]);
+    assert_eq!(ask(MISSING_KEY), Some(Fault::MissingTime));
+    assert_eq!(ask(RECURS), Some(Fault::Property));
+    assert_eq!(ask(BERLIN_KEY), Some(Fault::MixedTimeBases));
+    assert_eq!(ask(&format!("{JUNE_4} SEQUENCE;X-A=1:1")), invalid);
+    assert_eq!(ask(&format!("{JUNE_4} DTSTAMP:x")), invalid);
+    // It is a fault of its override, before those of the next one and after those of the
+    // one before.
+    let twice = format!("{JUNE_4} {twice}");
+    assert_eq!(refused(&[&twice, BERLIN_KEY]), invalid);
+    let mixed = Some(Fault::MixedTimeBases);
+    assert_eq!(refused(&[BERLIN_KEY, &twice]), mixed);
+}
+
+/// "A second DTSTART, DTEND, DURATION, SEQUENCE or DTSTAMP that is itself faulty has the
+/// fault of its line, because the faults of a line come before repetition".
+#[test]
+fn a_faulty_repetition_has_the_fault_of_its_line() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    let mixed = Some(Fault::MixedTimeBases);
+    for name in ["DTSTART", "DTEND"] {
+        for (second, want) in [
+            (";X-A=1:20240604T190000Z", parameter),
+            (";VALUE=TIME:150000", Some(Fault::ValueType)),
+            (":20240604T190060Z", Some(Fault::LeapSecond)),
+            // A sound form comes before the basis, which "is compared first", before the
+            // repetition.
+            (";TZID=Europe/Berlin:20240604T210000", mixed),
+            (":20240604T150000", mixed),
+            // The example of the profile, and no fault but the repetition.
+            (":2024", invalid),
+            ("@20240604T150000", invalid),
+            // A label is resolved after the repetition.
+            ("@20240310T023000", invalid),
+        ] {
+            let twice = format!("{name}@20240604T150000 {name}{second}");
+            assert_eq!(ask(&twice), want, "{twice}");
+            // "The repetition" is found on the second line. A third is not read.
+            let thrice = format!("{name}@20240604T150000 {twice}");
+            assert_eq!(ask(&thrice), invalid, "{thrice}");
+        }
+    }
+    // DTSTART is wholly before DTEND, and DTEND before DURATION.
+    let start = "DTSTART@20240604T150000 DTSTART;X-A=1:x";
+    assert_eq!(ask(&format!("DTEND:20240604T200060Z {start}")), parameter);
+    // Each DTEND has the basis of DTSTART: the second is in UTC and DTSTART in the zone.
+    let end = "DTSTART@20240604T130000 DTEND@20240604T140000 DTEND:20240604T190000Z";
+    assert_eq!(ask(end), mixed);
+    assert_eq!(ask("DURATION:PT1H DURATION;X-A=1:PT1H"), parameter);
+    for second in ["PT1H", "x", "PT0S", "-PT1H", "PT315537897600S"] {
+        assert_eq!(ask(&format!("DURATION:PT1H DURATION:{second}")), invalid);
+    }
+    // DTSTAMP in step 3, so also in a cancelled override.
+    for (second, want) in [
+        (";X-A=1:20240601T000000Z", parameter),
+        (";VALUE=TEXT:x", Some(Fault::ValueType)),
+        (":20240601T000000", Some(Fault::ExpectedUtc)),
+        (":20240601T000060Z", Some(Fault::LeapSecond)),
+        (":20240631T000000Z", invalid),
+        (":20240601T000000Z", invalid),
+    ] {
+        let twice = format!("DTSTAMP:20240601T000000Z DTSTAMP{second} STATUS:CANCELLED");
+        assert_eq!(ask(&twice), want, "{twice}");
+    }
+    // Without a master the first DTSTART gives the zone that the second is compared with.
+    let start = |second: &str| {
+        let key = "RECURRENCE-ID:20240604T160000Z DTSTART:20240604T170000Z";
+        alone(&[&format!("{key} DTSTART{second}")], "America/New_York").err()
+    };
+    let berlin = ";TZID=Europe/Berlin:20240604T210000";
+    assert_eq!(start(berlin), Some(Fault::MissingZone));
+    assert_eq!(start("@20240604T150000"), invalid);
+}
+
+/// "A RECURRENCE-ID with RANGE given twice is `Invalid(Reason::DuplicateParameter)`, also if
+/// both values are the same." The model has no reason of an `Invalid`.
+#[test]
+fn a_repeated_range_is_invalid() {
+    let ask = |head: &str| refused(&[&format!("RECURRENCE-ID;{head}:20240604T160000Z")]);
+    let invalid = Some(Fault::Invalid);
+    let values = ["THISANDFUTURE", "THISANDPRIOR", "ALL"];
+    for first in values {
+        for second in values {
+            let twice = format!("RANGE={first};RANGE={second}");
+            assert_eq!(ask(&twice), invalid, "{twice}");
+            // From left to right, and all of them before a value of RANGE counts.
+            assert_eq!(ask(&format!("{twice};X-A=1")), invalid);
+            let other = Some(Fault::Parameter);
+            assert_eq!(ask(&format!("X-A=1;{twice}")), other);
+            let between = format!("RANGE={first};X-A=1;RANGE={second}");
+            assert_eq!(ask(&between), other);
+        }
+    }
+    // Another line has no RANGE at all.
+    let start = "RECURRENCE-ID@20240604T120000 DTSTART;RANGE=ALL;RANGE=ALL:x";
+    assert_eq!(refused(&[start]), Some(Fault::Parameter));
+}
+
+/// "A parameter with an empty value, quoted or not, is `Invalid(EmptyParameter)` before its
+/// name is looked at", and the parameters come before the value and its basis.
+#[test]
+fn an_empty_tzid_is_invalid() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let invalid = Some(Fault::Invalid);
+    for empty in ["TZID=", "TZID=\"\""] {
+        let line = format!(";{empty}:20240604T150000");
+        assert_eq!(refused(&[&format!("RECURRENCE-ID{line}")]), invalid);
+        for name in ["DTSTART", "DTEND", "DTSTAMP"] {
+            assert_eq!(refused(&[&format!("{key} {name}{line}")]), invalid);
+            // From left to right.
+            let o = format!("{key} {name};{empty};X-A=1:x");
+            assert_eq!(refused(&[&o]), invalid);
+            let o = format!("{key} {name};X-A=1;{empty}:x");
+            assert_eq!(refused(&[&o]), Some(Fault::Parameter));
+        }
+        // Without a master it is no zone that is missing.
+        let o = format!("RECURRENCE-ID{line}");
+        assert_eq!(alone(&[&o], "America/New_York").err(), invalid);
+    }
+}
+
+/// "A second DTSTART, DTEND, DURATION, SEQUENCE or DTSTAMP that is itself faulty has the
+/// fault of its line". In step 3, so also in a cancelled override and before DTSTAMP.
+#[test]
+fn a_faulty_second_sequence_has_the_fault_of_its_line() {
+    for (second, want) in [
+        (";X-A=1:1", Fault::Parameter),
+        (":x", Fault::Invalid),
+        (":-1", Fault::Invalid),
+        (":1", Fault::Invalid),
+    ] {
+        let twice = format!("SEQUENCE:1 SEQUENCE{second} DTSTAMP:x STATUS:CANCELLED");
+        let o = format!("RECURRENCE-ID@20240604T120000 {twice}");
+        assert_eq!(refused(&[&o]), Some(want), "{o}");
+        // The repetition is found on the second line. A third is not read.
+        let o = o.replacen("SEQUENCE:1", "SEQUENCE:1 SEQUENCE:1", 1);
+        assert_eq!(refused(&[&o]), Some(Fault::Invalid), "{o}");
+    }
+}
+
+/// The four lines whose parameters an override reads as a fragment reads those of DTSTART.
+/// `line` is what follows the name.
+#[track_caller]
+fn each_dated_line(line: &str, want: Option<Fault>) {
+    assert_eq!(refused(&[&format!("RECURRENCE-ID{line}")]), want, "{line}");
+    for name in ["DTSTART", "DTEND", "DTSTAMP"] {
+        let o = format!("RECURRENCE-ID@20240604T120000 {name}{line}");
+        assert_eq!(refused(&[&o]), want, "{o}");
+    }
+}
+
+/// "A name written a second time is `Invalid(DuplicateParameter)`, whatever its value", and
+/// each parameter "has its own fault where it is read", from left to right.
+#[test]
+fn a_repeated_parameter_is_invalid() {
+    let invalid = Some(Fault::Invalid);
+    let ny = "TZID=America/New_York";
+    for line in [
+        // Both are equal, and the value is sound.
+        format!(";{ny};{ny}:20240604T150000"),
+        format!(";TZID=Europe/Berlin;{ny}:20240604T150000"),
+        ";VALUE=DATE-TIME;VALUE=DATE-TIME:20240604T190000Z".into(),
+        // "Whatever its value": the second one is not looked at.
+        ";VALUE=DATE;VALUE=PERIOD:20240604".into(),
+        // Before a later parameter and before the value.
+        format!(";{ny};{ny};X-A=1:x"),
+        ";VALUE=DATE;VALUE=DATE;X-A=1:x".into(),
+    ] {
+        each_dated_line(&line, invalid);
+    }
+    // The rows of the table that have another fault first.
+    each_dated_line(";VALUE=PERIOD;VALUE=PERIOD:x", Some(Fault::ValueType));
+    each_dated_line(&format!(";{ny};X-A=1;{ny}:x"), Some(Fault::Parameter));
+}
+
+/// "A parameter with an empty value, quoted or not, is `Invalid(EmptyParameter)` before its
+/// name is looked at".
+#[test]
+fn an_empty_parameter_is_invalid_whatever_its_name() {
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    for empty in ["X-A=", "VALUE=", "RANGE=", "="] {
+        for quotes in ["", "\"\""] {
+            each_dated_line(&format!(";{empty}{quotes}:20240604T190000Z"), invalid);
+            each_dated_line(&format!(";{empty}{quotes};X-B=1:x"), invalid);
+            each_dated_line(&format!(";X-B=1;{empty}{quotes}:x"), parameter);
+        }
+    }
+    // A repetition whose second value is empty is Invalid for either.
+    each_dated_line(";VALUE=DATE;VALUE=:x", invalid);
+    // An empty name is another name than TZID and VALUE.
+    each_dated_line(";=x:x", parameter);
+}
+
+/// "The name of a parameter and the value of VALUE compare without regard to case, so
+/// `tzid=America/New_York;TZID=America/New_York` is a repetition."
+#[test]
+fn parameters_compare_without_regard_to_case() {
+    let zone = "America/New_York";
+    let key = "RECURRENCE-ID@20240604T120000";
+    for tzid in ["tzid", "Tzid"] {
+        let o = format!(
+            "RECURRENCE-ID;{tzid}={zone}:20240604T120000 DTSTART;{tzid}={zone}:20240604T150000 \
+             DTEND;{tzid}={zone}:20240604T163000"
+        );
+        let moved = ["0604T1600: 0604T1900-0604T2030"];
+        june(&ny(JUNE, &[&o]), &[4], &moved);
+        each_dated_line(
+            &format!(";{tzid}={zone};TZID={zone}:x"),
+            Some(Fault::Invalid),
+        );
+    }
+    // The text of a TZID is compared as it is written.
+    let other = format!("{key} DTSTART;tzid=america/new_york:20240604T150000");
+    assert_eq!(refused(&[&other]), Some(Fault::MixedTimeBases));
+    for value in ["value=date-time", "VALUE=Date-Time"] {
+        each_dated_line(
+            &format!(";{value}:20240604T190060Z"),
+            Some(Fault::LeapSecond),
+        );
+        let stamped = format!("{key} DTSTAMP;{value}:20240601T000000Z");
+        assert_eq!(refused(&[&stamped]), None);
+    }
+    each_dated_line(";value=time:x", Some(Fault::ValueType));
+    // A DATE in a zoned series, and with a TZID.
+    let date = format!("{key} DTSTART;value=date:20240604");
+    assert_eq!(refused(&[&date]), Some(Fault::MixedTimeBases));
+    let both = format!("{key} DTSTART;value=date;tzid={zone}:20240604");
+    assert_eq!(refused(&[&both]), Some(Fault::Invalid));
+    // RANGE is a name too. The range moves June 4 to 7 by an hour.
+    let range = "RECURRENCE-ID;range=THISANDFUTURE@20240604T120000 DTSTART@20240604T130000";
+    let moved = [4, 5, 6, 7].map(|d| format!("060{d}T1600: 060{d}T1700-060{d}T1700"));
+    june(
+        &ny(JUNE, &[range]),
+        &[4, 5, 6, 7],
+        &moved.each_ref().map(|item| &item[..]),
+    );
+    let range = |head: &str| refused(&[&format!("RECURRENCE-ID;{head}:20240604T160000Z")]);
+    let parameter = Some(Fault::Parameter);
+    assert_eq!(range("range=THISANDPRIOR"), parameter);
+    assert_eq!(range("range=ALL;Range=ALL"), Some(Fault::Invalid));
+}
+
+/// The lines of one property "are read in the order given, and each is finished before the
+/// next, as in a fragment". A second RECURRENCE-ID "is read after the first one, its RANGE
+/// and the check for RRULE".
+#[test]
+fn a_faulty_second_key_has_the_fault_of_its_line() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    let parameter = Some(Fault::Parameter);
+    let mixed = Some(Fault::MixedTimeBases);
+    for (second, want) in [
+        (";X-A=1:x", parameter),
+        (";VALUE=TIME:120000", Some(Fault::ValueType)),
+        (";RANGE=THISANDPRIOR:x", parameter),
+        // Its parameters before its RANGE, and its RANGE before its value and basis.
+        (";RANGE=ALL;X-A=1:x", parameter),
+        (";RANGE=ALL:20240604T120060Z", invalid),
+        (":20240604T120060Z", Some(Fault::LeapSecond)),
+        (";TZID=Europe/Berlin:20240604T180000", mixed),
+        (":20240604T120000", mixed),
+        // The repetition, also with a sound RANGE, and before a label is resolved.
+        (":20240604T160000Z", invalid),
+        (";RANGE=THISANDFUTURE:20240604T160000Z", invalid),
+        ("@20240310T023000", invalid),
+    ] {
+        let twice = format!("RECURRENCE-ID{second} STATUS:CANCELLED");
+        assert_eq!(ask(&twice), want, "{twice}");
+        // A third line is not read.
+        assert_eq!(ask(&format!("{key} {twice}")), invalid, "{twice}");
+        // The check for RRULE is before the second line.
+        let ruled = format!("{twice} RRULE:FREQ=DAILY");
+        assert_eq!(ask(&ruled), Some(Fault::Property), "{ruled}");
+    }
+    // The first line is finished first: its value, and its basis.
+    let second = "RECURRENCE-ID;X-A=1:x";
+    assert_eq!(refused(&[&format!("RECURRENCE-ID:2024 {second}")]), invalid);
+    assert_eq!(refused(&[&format!("{BERLIN_KEY} {second}")]), mixed);
+    // Without a master the second line can be the first value with a TZID.
+    let bare = "RECURRENCE-ID:20240604T160000Z";
+    let berlin = format!("{bare} {BERLIN_KEY}");
+    let missing = Some(Fault::MissingZone);
+    assert_eq!(alone(&[&berlin], "America/New_York").err(), missing);
+    assert_eq!(alone(&[&berlin], "Europe/Berlin").err(), invalid);
+}
+
+/// The same for two faulty lines of the other properties.
+#[test]
+fn of_two_faulty_lines_the_first_has_the_fault() {
+    let key = "RECURRENCE-ID@20240604T120000";
+    let ask = |rest: &str| refused(&[&format!("{key} {rest}")]);
+    let invalid = Some(Fault::Invalid);
+    assert_eq!(ask("DTSTART:2024 DTSTART;X-A=1:1"), invalid);
+    assert_eq!(ask("DURATION:PT0S DURATION;X-A=1:PT1H"), invalid);
+    let berlin = "DTEND;TZID=Europe/Berlin:20240604T210000 DTEND;X-A=1:x";
+    assert_eq!(ask(berlin), Some(Fault::MixedTimeBases));
+}
+
+/// "Parameters of STATUS are never looked at".
+#[test]
+fn parameters_of_status_are_not_looked_at() {
+    for parameters in ["X-A=1", "X-A", "", "X-A=", "VALUE=DATE;VALUE=DATE"] {
+        let o = format!("{JUNE_4} STATUS;{parameters}:CANCELLED");
+        june(&ny(JUNE, &[&o]), &[4], &[]);
+    }
+}
+
+/// "The quotes are not part of the zone name", and a quoted TZID "can contain `:`, `;` or
+/// `,`".
+#[test]
+fn a_quoted_tzid_is_the_zone_without_the_quotes() {
+    let quoted = |text: &str| text.replace('@', ";TZID=\"America/New_York\":");
+    // As the first example of the profile.
+    let o = quoted(JUNE_4);
+    let moved = ["0604T1600: 0604T1900-0604T2030"];
+    june(&ny(JUNE, &[&o]), &[4], &moved);
+    let stamped = quoted(&format!("{JUNE_4} DTSTAMP@20240601T000000Z"));
+    assert_eq!(refused(&[&stamped]), Some(Fault::Invalid));
+    // One line in quotes and the other without have one basis, and a repetition is one.
+    let one = "RECURRENCE-ID@20240604T120000 DTSTART@20240604T150000";
+    let end = quoted("DTEND@20240604T163000");
+    june(&ny(JUNE, &[&format!("{one} {end}")]), &[4], &moved);
+    let twice = ";TZID=\"America/New_York\";TZID=America/New_York:x";
+    each_dated_line(twice, Some(Fault::Invalid));
+    // Without a master the name is that of the given zone, or it is missing.
+    assert_eq!(alone(&[&o], "America/New_York").err(), None);
+    assert_eq!(alone(&[&o], "UTC").err(), Some(Fault::MissingZone));
+    // 12:00 at +14:00 is 22:00Z on the day before.
+    let odd = "Test;East:1,2";
+    let east = Zone::table(odd, 14 * 3_600, &[]);
+    let key = Override::read(&format!("RECURRENCE-ID;TZID=\"{odd}\":20240604T120000"));
+    let series = Series::build(None, &[key.unwrap()], &east, PRE_TRANSITION).unwrap();
+    items(&series, &["0603T2200: 0603T2200-0603T2200"]);
+    // A quoted VALUE names no value type.
+    each_dated_line(";VALUE=\"DATE\":20240604", Some(Fault::ValueType));
+}
+
+/// "One without `=` is `Invalid(Parameter)`", also "an empty parameter".
+#[test]
+fn a_parameter_without_a_value_is_invalid() {
+    for bare in ["X-A", "TZID", "RANGE", ""] {
+        each_dated_line(&format!(";{bare}:20240604T190000Z"), Some(Fault::Invalid));
+        each_dated_line(&format!(";{bare};X-B=1:x"), Some(Fault::Invalid));
+        each_dated_line(&format!(";X-B=1;{bare}:x"), Some(Fault::Parameter));
+    }
+}
+
+/// "The value compares without regard to case, as that of VALUE does [...] A quoted value is
+/// another value and `Invalid(Reason::Parameter)`."
+#[test]
+fn the_value_of_range_compares_without_regard_to_case() {
+    let ask = |value: &str| refused(&[&format!("RECURRENCE-ID;RANGE={value}@20240604T120000")]);
+    for value in ["thisandfuture", "ThisAndFuture"] {
+        assert_eq!(ask(value), None);
+        // It is a range: June 4 to 7 move by an hour.
+        let o = format!("RECURRENCE-ID;RANGE={value}@20240604T120000 DTSTART@20240604T130000");
+        let moved = [4, 5, 6, 7].map(|d| format!("060{d}T1600: 060{d}T1700-060{d}T1700"));
+        let moved = moved.each_ref().map(|item| &item[..]);
+        june(&ny(JUNE, &[&o]), &[4, 5, 6, 7], &moved);
+    }
+    assert_eq!(ask("thisandprior"), Some(Fault::Parameter));
+    for value in ["all", "\"THISANDFUTURE\"", "\"THISANDPRIOR\""] {
+        assert_eq!(ask(value), Some(Fault::Invalid), "{value}");
+    }
+}
+
+/// "SEQUENCE takes no parameter. Any parameter is `Unsupported(Reason::Parameter)`, also an
+/// empty or malformed one, as for DURATION."
+#[test]
+fn sequence_and_duration_take_no_parameter() {
+    for parameter in ["X-A=1", "X-A=", "X-A", "", "TZID=\"\"", "VALUE=INTEGER"] {
+        for line in ["SEQUENCE;P:x", "DURATION;P:x"] {
+            let o = format!("RECURRENCE-ID@20240604T120000 {line}").replace('P', parameter);
+            assert_eq!(refused(&[&o]), Some(Fault::Parameter), "{o}");
+        }
+    }
+}
+
 #[test]
 fn labels_at_the_edges_of_the_years() {
     let honolulu = |end: &str| {
@@ -1275,7 +1679,7 @@ fn a_series_of_nothing_can_be_built() {
     assert_eq!(starts(&series, "0601T0000", "0701T0000").unwrap(), none);
     assert_eq!(overlap(&series, "0601T0000", "0701T0000").unwrap(), none);
     assert_eq!(listed(&series).unwrap(), none);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, empty()),
         (Side::Include, ny(JUNE, &[])),
     ]);
@@ -1411,7 +1815,7 @@ fn between_and_resume_keep_an_instant_as_cursor() {
 #[test]
 fn series_example_unmatched_and_set() {
     assert_eq!(listed(&march()).unwrap(), ["0320T1600"]);
-    let set = Set(vec![(Side::Include, march())]);
+    let set = Set::of(vec![(Side::Include, march())]);
     let page = set.overlapping(window("0312T1715", "0312T1720"), None, 9);
     let want = [("0312T1600", "0312T1800"), ("0312T1700", "0312T1730")];
     assert_eq!(page.unwrap().items, want.map(|(s, e)| (at(s), at(e))));
@@ -1473,7 +1877,7 @@ fn a_plan_in_a_set_refuses_a_cursor_whose_values_differ() {
         "DTSTART@20240308T120000 DTEND@20240308T130000 RRULE:FREQ=DAILY;COUNT=6",
         &[],
     );
-    let set = Set(vec![(Side::Include, plan)]);
+    let set = Set::of(vec![(Side::Include, plan)]);
     let after = Some((at("0312T1700"), at("0312T1600")));
     let page = set.overlapping(window("0312T0000", "0313T0000"), after, 9);
     assert_eq!(page, Err(vec![Fault::Cursor]));
@@ -1610,7 +2014,7 @@ fn an_interval_ends_before_the_key_of_the_next_range() {
 #[test]
 fn a_series_in_a_set_is_searched_past_the_point_where_the_set_stops() {
     let one = utc("DTSTART:20240309T200000Z", &[]);
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, strict_range("FREQ=DAILY")),
         (Side::Include, one),
     ]);
@@ -1670,7 +2074,7 @@ fn a_set_fails_through_the_first_occurrence_of_each_member() {
     // The example of the overlap contract, with series as members.
     let daily = "DTSTART@20240308T023000 RRULE:FREQ=DAILY";
     let one = |text: &str| build(text, &[], "America/New_York", STRICT).unwrap();
-    let set = Set(vec![
+    let set = Set::of(vec![
         (Side::Include, one(daily)),
         (Side::Exclude, one("DTSTART@20240309T023000")),
     ]);
@@ -1714,9 +2118,327 @@ fn after_a_cursor_of_one_instant_a_range_is_searched_from_the_next_second() {
     // The same as a member of a set. For a pair the bound is the start itself.
     let pair = (at("0310T0900"), at("0310T0900"));
     assert_eq!(series.overlapping(days, Some(pair), 9).err(), missing.err());
-    let set = Set(vec![(Side::Include, series)]);
+    let set = Set::of(vec![(Side::Include, series)]);
     let page = set.overlapping(days, Some(pair), 9).unwrap();
     assert_eq!(page.items, [(at("0311T0700"), at("0311T0700"))]);
+}
+
+// ---------------------------------------------------------------- a member that fails
+
+/// Daily at 02:30 in New York from March 8 with both errors. The label of March 10 is
+/// missing, from 06:30Z to 07:30Z.
+fn half_past_two(with: &[&str]) -> Series {
+    let rule = "DTSTART@20240308T023000 RRULE:FREQ=DAILY";
+    build(rule, with, "America/New_York", STRICT).unwrap()
+}
+
+/// Weekly at 01:30 on Sundays from October 13, 2024. The label of November 3 is repeated,
+/// at 05:30Z and 06:30Z.
+fn half_past_one() -> Series {
+    let rule = "DTSTART@20241013T013000 RRULE:FREQ=WEEKLY";
+    build(rule, &[], "America/New_York", STRICT).unwrap()
+}
+
+const BUDGET: PlanFault = PlanFault::BudgetExceeded;
+
+/// A type of the caller, with starts and the instants at which it fails.
+fn given(starts: &[i64], fails: &[(i64, PlanFault)]) -> Source {
+    Source::Own(Box::new(Given {
+        starts: starts.iter().copied().collect(),
+        fails: fails.iter().copied().collect(),
+    }))
+}
+
+const MARCH_10: (&str, &str) = ("0310T0000", "0310T0800");
+
+/// "Among included members an error wins. Among excluded members an answer wins."
+#[test]
+fn a_series_that_fails_in_a_set() {
+    let g = || (half_past_two(&[]), "0310T0700");
+    // "Rule 3 holds for the items of its overrides as well": the instance of March 8 is
+    // moved to 07:00Z, and the series fails there all the same.
+    let moved = "RECURRENCE-ID@20240308T023000 DTSTART@20240310T030000";
+    let o = || (half_past_two(&[moved]), "0310T0700");
+    let s = || utc("DTSTART:20240310T070000Z", &[]);
+    let missing = Err(vec![Fault::MissingTime]);
+    for fails in [&g as &dyn Fn() -> (Series, &'static str), &o] {
+        let (fails, at_seven) = (|| fails().0, fails().1);
+        assert_eq!(fails().matches(at(at_seven)), Err(vec![Fault::MissingTime]));
+        let (yes, no) = (Side::Include, Side::Exclude);
+        for (members, want) in [
+            (vec![(yes, fails()), (yes, s())], &missing),
+            (vec![(yes, s()), (yes, fails())], &missing),
+            (vec![(yes, s()), (no, fails())], &missing),
+            (vec![(yes, s()), (no, fails()), (no, s())], &Ok(vec![])),
+            (vec![(yes, s()), (no, s()), (no, fails())], &Ok(vec![])),
+            (vec![(yes, fails()), (yes, s()), (no, s())], &missing),
+        ] {
+            let page = Set::of(members).overlapping(window(MARCH_10.0, MARCH_10.1), None, 9);
+            assert_eq!(&page.map(|page| page.items), want);
+        }
+    }
+}
+
+/// "The earliest failing step gives the fault", and in one step `MissingTime` comes
+/// before `RepeatedTime`.
+#[test]
+fn a_set_of_series_reports_one_fault() {
+    let (yes, no) = (Side::Include, Side::Exclude);
+    let ask = |members, from, to| {
+        let page = Set::of(members).overlapping(window(from, to), None, 9);
+        page.map(|page| page.items.len())
+    };
+    let [missing, repeated] = [Fault::MissingTime, Fault::RepeatedTime].map(|f| Err(vec![f]));
+    // Weekly on Sundays from February 2, 2025. The label of March 9 is missing.
+    let rule = "DTSTART@20250202T023000 RRULE:FREQ=WEEKLY";
+    let later = || build(rule, &[], "America/New_York", STRICT).unwrap();
+    // 06:00Z is inside the repeated label. The start is tested before February.
+    let start = || utc("DTSTART:20241103T060000Z", &[]);
+    let (from, to) = ("1101T0000", "20250501T0000");
+    let mut members = [(yes, start()), (yes, later()), (no, half_past_one())];
+    assert_eq!(ask(members.into(), from, to), repeated);
+    members = [(no, half_past_one()), (yes, later()), (yes, start())];
+    assert_eq!(ask(members.into(), from, to), repeated);
+    // From March 1 the first search of one meets the missing label. The other one begins
+    // in March too, and its first label is the repeated one of November 2.
+    let yearly = "DTSTART@20250202T013000 RRULE:FREQ=YEARLY;BYMONTH=2,11;BYMONTHDAY=2";
+    let yearly = || build(yearly, &[], "America/New_York", STRICT).unwrap();
+    let (from, to) = ("20250309T0000", "20251201T0000");
+    assert_eq!(ask(vec![(yes, yearly())], from, to), repeated);
+    // The later one has its next start on March 16, so it is asked from March 9 on.
+    assert_eq!(
+        ask(vec![(yes, yearly()), (yes, later())], from, to),
+        missing
+    );
+    assert_eq!(
+        ask(vec![(yes, later()), (yes, yearly())], from, to),
+        missing
+    );
+}
+
+/// The table of cases, with each plan as a series without overrides.
+#[test]
+fn sets_with_a_member_that_fails() {
+    let make = |input, zone: &Zone, policy| {
+        let (fragment, texts) = match input {
+            set_models::Input::Text(fragment, ..) => (fragment, &[][..]),
+            set_models::Input::Series(fragment, _, _, texts) => (fragment, texts),
+            other => unreachable!("{other:?}"),
+        };
+        let master = Master {
+            fragment: fragment.into(),
+            attached: None,
+            cancelled: false,
+        };
+        let read = |text: &&str| Override::read(text).expect(text);
+        let overrides: Vec<_> = texts.iter().map(read).collect();
+        let series = Series::build(Some(master), &overrides, zone, policy);
+        Ok(series.expect(fragment).into())
+    };
+    let cannot = [
+        (set_models::NO_WORK, set_models::BUDGET),
+        (set_models::NO_SPEC, set_models::TEMPORAL),
+    ];
+    set_models::check(&make, &cannot);
+}
+
+/// "`matches` at t: A test of the included members", "`next` after t: A search from the
+/// instant after t, then a test of the excluded members", and `between` with a lookahead.
+#[test]
+fn queries_for_starts_on_a_set_of_series() {
+    let start = |text: &str| utc(&format!("DTSTART:{text}"), &[]);
+    let missing = vec![Fault::MissingTime];
+    // March 9 07:30Z is excluded. March 10 07:00Z is a start of the other member only.
+    let set = Set::of(vec![
+        (Side::Include, start("20240309T080000Z")),
+        (Side::Include, start("20240310T070000Z")),
+        (Side::Exclude, half_past_two(&[])),
+    ]);
+    assert_eq!(set.matches(at("0309T0800")), Ok(true));
+    assert_eq!(set.matches(at("0310T0700")), Err(missing.clone()));
+    // "If none of them has a start at t the answer is false, and no excluded member is
+    // asked."
+    assert_eq!(set.matches(at("0310T0701")), Ok(false));
+    assert_eq!(set.next(at("0308T0000")), Ok(Some(at("0309T0800"))));
+    assert_eq!(set.next(at("0309T0800")), Err(missing.clone()));
+    assert_eq!(set.next(at("0310T0700")), Ok(None));
+    let days = window("0309T0000", "0310T0700");
+    let page = set.between(days, None, 1).unwrap();
+    assert_eq!((page.items, page.more), (vec![at("0309T0800")], None));
+    // The lookahead is one second further.
+    assert_eq!(
+        set.between(window("0309T0000", "0310T070001"), None, 1)
+            .err(),
+        Some(missing)
+    );
+}
+
+/// "A set in a set is one member", "has one budget" aside, and "reports one fault, which
+/// the outer set ranks". A type of the caller can give any fault.
+#[test]
+fn a_series_beside_a_set_and_a_type_of_the_caller() {
+    let seven = at("0310T0700");
+    let start = || utc("DTSTART:20240310T070000Z", &[]);
+    let inner = || {
+        let members = vec![
+            (Side::Include, start()),
+            (Side::Include, half_past_two(&[])),
+        ];
+        Set::of(members).member()
+    };
+    // To exclude the set is not to exclude its members.
+    let set = Set::of::<Source>(vec![
+        (Side::Include, start().into()),
+        (Side::Exclude, inner()),
+    ]);
+    assert_eq!(set.matches(seven), Err(vec![Fault::MissingTime]));
+    let set = Set::of(vec![
+        (Side::Include, start()),
+        (Side::Exclude, half_past_two(&[])),
+        (Side::Exclude, start()),
+    ]);
+    assert_eq!(set.matches(seven), Ok(false));
+    // The budget comes before the missing time, in both orders and whatever the instant.
+    let budget = || given(&[], &[(at("0311T0000"), BUDGET), (seven, BUDGET)]);
+    let days = window("0310T0000", "0312T0000");
+    for swapped in [false, true] {
+        let mut members: Vec<(Side, Source)> = vec![
+            (Side::Include, half_past_two(&[]).into()),
+            (Side::Include, budget()),
+        ];
+        if swapped {
+            members.reverse();
+        }
+        let set = Set::of(members);
+        assert_eq!(set.matches(seven), Err(vec![Fault::Master(BUDGET)]));
+        let page = set.overlapping(days, None, 9);
+        assert_eq!(page.err(), Some(vec![Fault::Master(BUDGET)]));
+    }
+}
+
+/// "A search that would begin at the end of the window asks nobody and fails on nothing."
+/// "A series that is a member of a set [...] after a start in the last second before b it
+/// does not ask." The first projection of the missing 02:15 is the start of 01:15.
+#[test]
+fn a_series_in_a_set_is_not_asked_after_the_last_second() {
+    let rule = "DTSTART@20240308T001500 RRULE:FREQ=HOURLY";
+    let hourly = || build(rule, &[], "America/New_York", STRICT).unwrap();
+    let last = window("0310T0600", "0310T061501");
+    let missing = Some(vec![Fault::MissingTime]);
+    assert_eq!(hourly().overlapping(last, None, 9).err(), missing);
+    let set = Set::of(vec![(Side::Include, hourly())]);
+    let page = set.overlapping(last, None, 9).unwrap();
+    assert_eq!(page.items, [(at("0310T0615"), at("0310T0615"))]);
+    let more = window("0310T0600", "0310T061502");
+    assert_eq!(set.overlapping(more, None, 9).err(), missing);
+}
+
+/// "If the end of an occurrence cannot be reported, a set that is a member still finds its
+/// start", and so does a series: "the outer set can exclude the start or have it as its
+/// lookahead".
+#[test]
+fn a_series_with_an_end_that_cannot_be_reported() {
+    let long = || utc("DTSTART:99991231T220000Z DURATION:PT3H", &[]);
+    let start = |text: &str| utc(&format!("DTSTART:{text}"), &[]);
+    let day = window("99991231T0000", "99991231T2300");
+    let beyond = Some(vec![Fault::OutOfRange]);
+    let set = Set::of(vec![(Side::Include, long())]);
+    assert_eq!(set.overlapping(day, None, 9).err(), beyond);
+    let set = Set::of(vec![
+        (Side::Include, long()),
+        (Side::Exclude, start("99991231T220000Z")),
+    ]);
+    assert_eq!(set.overlapping(day, None, 9).unwrap().items, []);
+    let set = Set::of(vec![
+        (Side::Include, long()),
+        (Side::Include, start("99991231T010000Z")),
+    ]);
+    let page = set.overlapping(day, None, 1).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(set.overlapping(day, None, 2).err(), beyond);
+}
+
+/// "If that end cannot be reported, the page fails" is a rule of the overlap query. A query
+/// for starts reports no end, so it answers.
+#[test]
+fn queries_for_starts_report_no_end() {
+    // 02:30 in Berlin is 01:30Z in December. The occurrence of December 30 ends two days
+    // later, in the year 10000, and that of December 29 on December 31.
+    let daily = "DTSTART;TZID=Europe/Berlin:99991226T023000 DURATION:P2D RRULE:FREQ=DAILY";
+    let long = || build(daily, &[], "Europe/Berlin", PRE_TRANSITION).unwrap();
+    let quarters = || {
+        let text = "DTSTART:99991226T000000Z RRULE:FREQ=HOURLY;INTERVAL=6";
+        utc(text, &[])
+    };
+    let set = || Set::of(vec![(Side::Include, long()), (Side::Include, quarters())]);
+    let days = window("99991228T0000", "99991231T0000");
+    let day = |day: u32| ["0000", "0130", "0600", "1200", "1800"].map(|t| (day, t));
+    let start = |(day, time)| at(&format!("999912{day}T{time}"));
+    let want: Vec<i64> = (28..=30).flat_map(day).map(start).collect();
+    let page = |items: &[i64], more| Page {
+        items: items.to_vec(),
+        more,
+    };
+    assert_eq!(set().between(days, None, 99), Ok(page(&want, None)));
+    // The start is the last of a page, the lookahead, or after a cursor.
+    assert_eq!(want[11], at("99991230T0130"));
+    let ask = |after: Option<i64>, items| set().between(days, after, items);
+    assert_eq!(ask(None, 12), Ok(page(&want[..12], Some(want[11]))));
+    assert_eq!(ask(None, 11), Ok(page(&want[..11], Some(want[10]))));
+    assert_eq!(ask(Some(want[10]), 9), Ok(page(&want[11..], None)));
+    // A set in a set, and a set of the series alone.
+    let outer = Set::of(vec![(Side::Include, set().member())]);
+    assert_eq!(outer.between(days, None, 99), Ok(page(&want, None)));
+    let alone = Set::of(vec![(Side::Include, long())]);
+    let own = [want[1], want[6], want[11]];
+    assert_eq!(alone.between(days, None, 99), Ok(page(&own, None)));
+    // The end of an override is no different: December 30 moves to 04:00Z for two days.
+    let moved = "RECURRENCE-ID:99991230T013000Z DTSTART:99991230T040000Z DURATION:P2D";
+    let series = build(daily, &[moved], "Europe/Berlin", PRE_TRANSITION).unwrap();
+    let alone = Set::of(vec![(Side::Include, series)]);
+    let own = [want[1], want[6], at("99991230T0400")];
+    assert_eq!(alone.between(days, None, 99), Ok(page(&own, None)));
+    // The overlap query does report the end.
+    let beyond = Err(vec![Fault::OutOfRange]);
+    assert_eq!(set().overlapping(days, None, 99), beyond);
+}
+
+/// "If more than one interval fails, the fault that is reported is unspecified", and in a
+/// set "that is the same in every order of the members". So a set reports one of the
+/// faults that are the first for some choice of the series.
+#[test]
+fn a_series_that_may_choose_its_fault_in_a_set() {
+    // Every day at 01:30 and 02:30 from March 1. From October 1 on each instance is moved
+    // 238 days back, that of November 3 to March 10. After March 10 06:30Z the master
+    // meets the missing 02:30, over at 07:30Z. The range is read from 06:31Z + 238 days -
+    // 1:00 = November 3 05:31Z on, and meets the repeated 01:30, over at 06:30Z.
+    let rule = "DTSTART@20240301T013000 RRULE:FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30";
+    let range = "RECURRENCE-ID;RANGE=THISANDFUTURE@20241001T013000 DTSTART@20240206T013000";
+    let choice = || build(rule, &[range], "America/New_York", STRICT).unwrap();
+    let days = window("0310T0631", "0312T0000");
+    let [missing, repeated] = [Fault::MissingTime, Fault::RepeatedTime];
+    let both = vec![missing, repeated];
+    let alone = choice().overlapping(days, None, 9).err();
+    assert_eq!(alone.as_ref(), Some(&both));
+    let of = |fault| given(&[], &[(at("0311T0000"), fault)]);
+    for (other, want) in [
+        (PlanFault::BudgetExceeded, vec![Fault::Master(BUDGET)]),
+        (PlanFault::MissingTime, vec![missing]),
+        (PlanFault::RepeatedTime, both.clone()),
+        (PlanFault::OutOfRange, both.clone()),
+    ] {
+        let set = Set::of(vec![
+            (Side::Include, choice().into()),
+            (Side::Include, of(other)),
+        ]);
+        let other_way = Set::of(vec![
+            (Side::Include, of(other)),
+            (Side::Include, choice().into()),
+        ]);
+        for set in [set, other_way] {
+            assert_eq!(set.overlapping(days, None, 9).err(), Some(want.clone()));
+        }
+    }
 }
 
 // ---------------------------------------------------------------- properties
@@ -1945,7 +2667,7 @@ proptest! {
 fn a_series_without_overrides_is_its_plan() {
     let text = "DTSTART@20240308T023000 DURATION:P1D RRULE:FREQ=DAILY";
     let own = || build(text, &[], "America/New_York", STRICT).unwrap();
-    let (series, set) = (own(), Set(vec![(Side::Include, own())]));
+    let (series, set) = (own(), Set::of(vec![(Side::Include, own())]));
     let mut failed = 0;
     for hours in 0..120 {
         let from = at("0308T0000") + hours * 3_600;

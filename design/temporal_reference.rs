@@ -20,6 +20,12 @@
 //! Every function that takes a spec, other than `validate`, expects one that
 //! `validate` accepts. The zone is always the caller's: when `spec_zone_name`
 //! names one, the profile requires the caller to pass that same zone.
+//!
+//! With an `Error` policy a label is rejected and counts as no start. `occurrences` and
+//! `Member` cannot fail and leave it out. `Queries` answers `matches`, `next`, `between`
+//! and the overlap query with the faults of "Queries and work". Its lengths are elapsed
+//! seconds: one with days is in `duration_reference.rs`. Work is not counted, so there is
+//! no `BudgetExceeded`, and the budget of a step is not modelled.
 
 use chrono::{Datelike, NaiveDate, Timelike};
 use jiff::{tz::TimeZone, Timestamp};
@@ -100,6 +106,7 @@ pub enum RefGap {
     ShiftForward,
     ShiftBackward,
     Transition,
+    Error,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +115,15 @@ pub enum RefOverlap {
     Later,
     Both,
     Skip,
+    Error,
+}
+
+/// The fault of a query, in "the order of a set".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RefFault {
+    MissingTime,
+    RepeatedTime,
+    OutOfRange,
 }
 
 /// The literal clock: what a spec means unless the caller says otherwise.
@@ -124,6 +140,9 @@ const MAX_CRON_BYTES: usize = 1024;
 /// 2^63 - 1: the largest step, and the largest duration in nanoseconds.
 const MAX_I64: u128 = i64::MAX as u128;
 const DAY: i64 = 86_400;
+/// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
+const FIRST_SECOND: i64 = -62_135_596_800;
+const LAST_SECOND: i64 = 253_402_300_799;
 
 // ---------------------------------------------------------------- validation
 
@@ -710,14 +729,14 @@ impl RefZone {
                 RefOverlap::Earlier => vec![first],
                 RefOverlap::Later => vec![second],
                 RefOverlap::Both => vec![first, second],
-                RefOverlap::Skip => vec![],
+                RefOverlap::Skip | RefOverlap::Error => vec![],
             },
             [] => {
                 for w in self.segs.windows(2) {
                     let (t, before, after) = (w[0].end, w[0].off, w[1].off);
                     if after > before && label >= t + before && label < t + after {
                         return match gap {
-                            RefGap::Skip => vec![],
+                            RefGap::Skip | RefGap::Error => vec![],
                             RefGap::ShiftForward => vec![label - before],
                             RefGap::ShiftBackward => vec![label - after],
                             RefGap::Transition => vec![t],
@@ -728,6 +747,24 @@ impl RefZone {
             }
             _ => panic!("label {label} is shown more than twice"),
         }
+    }
+
+    /// The two projections of a label that a policy rejects, and its fault.
+    fn rejected(&self, label: i64, (gap, overlap): (RefGap, RefOverlap)) -> Option<Rejected> {
+        let twice = self.instants(label, (RefGap::Skip, RefOverlap::Both));
+        if let ([early, late], RefOverlap::Error) = (&twice[..], overlap) {
+            return Some(Rejected {
+                early: *early,
+                late: *late,
+                fault: RefFault::RepeatedTime,
+            });
+        }
+        let shifted = |gap| self.instants(label, (gap, RefOverlap::Both))[0];
+        (twice.is_empty() && gap == RefGap::Error).then(|| Rejected {
+            early: shifted(RefGap::ShiftBackward),
+            late: shifted(RefGap::ShiftForward),
+            fault: RefFault::MissingTime,
+        })
     }
 
     /// Whether some label accepted by `accepts` stands for `t` under `policy`.
@@ -891,33 +928,312 @@ pub fn occurrences(
     }
     let member = Member::new(spec, zone, policy, lo..hi);
 
+    for sets in &member.calendars {
+        for label in labels(&member.table, sets, lo..hi, true) {
+            let instants = member.table.instants(label, member.policy);
+            out.extend(instants.into_iter().filter(|t| (lo..hi).contains(t)));
+        }
+    }
+
+    out.into_iter().filter(|&t| !member.excluded(t)).collect()
+}
+
+/// Every label of a calendar that can have an instant in `lo..hi`, and some others. The
+/// year cap applies to an inclusion.
+fn labels(
+    table: &RefZone,
+    sets: &Sets,
+    Range { start: lo, end: hi }: Range<i64>,
+    included: bool,
+) -> Vec<i64> {
     let pad = 3 * DAY;
-    let offsets = member.table.offsets(lo - pad, hi + pad);
+    let offsets = table.offsets(lo - pad, hi + pad);
     let first_label = lo + offsets.first().unwrap() - pad;
     let end_label = hi + offsets.last().unwrap() + pad;
-    for sets in &member.calendars {
-        for day in first_label.div_euclid(DAY)..=end_label.div_euclid(DAY) {
-            let date = civil(day * DAY).date();
-            if date.year() > LAST_INCLUSION_YEAR || !sets.date_matches(date) {
-                continue;
-            }
-            for &h in &sets.hour {
-                for &m in &sets.minute {
-                    for &s in &sets.second {
-                        let label = day * DAY + i64::from(h * 3600 + m * 60 + s);
-                        if label < first_label || label >= end_label {
-                            continue;
-                        }
-                        for t in member.table.instants(label, member.policy) {
-                            if t >= lo && t < hi {
-                                out.insert(t);
-                            }
-                        }
+    let mut out = Vec::new();
+    for day in first_label.div_euclid(DAY)..=end_label.div_euclid(DAY) {
+        let date = civil(day * DAY).date();
+        if included && date.year() > LAST_INCLUSION_YEAR || !sets.date_matches(date) {
+            continue;
+        }
+        for &h in &sets.hour {
+            for &m in &sets.minute {
+                for &s in &sets.second {
+                    let label = day * DAY + i64::from(h * 3600 + m * 60 + s);
+                    if label >= first_label && label < end_label {
+                        out.push(label);
                     }
                 }
             }
         }
     }
+    out
+}
 
-    out.into_iter().filter(|&t| !member.excluded(t)).collect()
+// ---------------------------------------------------------------- queries that can fail
+
+/// A label that an error policy rejects, and its two projections.
+#[derive(Clone, Copy, Debug)]
+struct Rejected {
+    early: i64,
+    late: i64,
+    fault: RefFault,
+}
+
+/// One calendar, interval, cron string or exclusion, near a window.
+#[derive(Debug, Default)]
+struct Own {
+    starts: BTreeSet<i64>,
+    rejected: Vec<Rejected>,
+}
+
+impl Own {
+    /// "A query fails when such a label could resolve inside the queried window", from
+    /// `from` up to but not including `stop`.
+    fn met(&self, from: i64, stop: i64) -> impl Iterator<Item = &Rejected> {
+        let reaches = move |label: &&Rejected| label.early < stop && label.late >= from;
+        self.rejected.iter().filter(reaches)
+    }
+
+    /// The fault of a member that is asked alone.
+    fn fault(&self, from: i64, stop: i64) -> Option<RefFault> {
+        earliest(self.met(from, stop))
+    }
+
+    fn first(&self, from: i64, to: i64) -> Option<i64> {
+        self.starts.range(from..to.max(from)).next().copied()
+    }
+}
+
+/// "The one with the earliest first projection gives the fault, whatever its kind."
+fn earliest<'a>(labels: impl Iterator<Item = &'a Rejected>) -> Option<RefFault> {
+    let first = labels.min_by_key(|label| (label.early, label.fault));
+    first.map(|label| label.fault)
+}
+
+/// Starts, and the cursor of the next page if there is one.
+pub type RefPage = (Vec<i64>, Option<i64>);
+
+/// A valid spec, for queries about one stretch of time. "The rules are those of a set,
+/// with the calendars, intervals and cron strings as the included members and the
+/// exclusion calendars as the excluded ones."
+#[derive(Debug)]
+pub struct Queries {
+    included: Vec<Own>,
+    excluded: Vec<Own>,
+    /// What was read, within the bounds of the spec. That is a reading: the profile does
+    /// not say it for a rejected label. One whose every projection is outside the bounds
+    /// cannot become a start of the spec, so it does not count.
+    lo: i64,
+    hi: i64,
+}
+
+impl Queries {
+    /// For queries whose window, with the length before it, lies in `near`.
+    pub fn new(
+        spec: &RefSpec,
+        zone: Option<&str>,
+        policy: Option<(RefGap, RefOverlap)>,
+        near: Range<i64>,
+    ) -> Queries {
+        let (lower, upper) = bounds(spec);
+        let lo = near.start.max(lower);
+        let hi = near.end.min(upper + 1).max(lo);
+        let policy = policy.unwrap_or(DEFAULT_POLICY);
+        let table = RefZone::load(zone, lo, hi);
+        let (calendars, intervals) = inclusions(spec);
+        let calendar = |sets: &Sets, included| {
+            let mut own = Own::default();
+            for label in labels(&table, sets, lo..hi, included) {
+                let instants = table.instants(label, policy);
+                own.starts
+                    .extend(instants.iter().filter(|t| (lo..hi).contains(t)));
+                own.rejected.extend(table.rejected(label, policy));
+            }
+            own
+        };
+        let mut included: Vec<Own> = calendars.iter().map(|c| calendar(c, true)).collect();
+        for (every, phase) in intervals {
+            let alone = RefSpec {
+                intervals: vec![(every, phase)],
+                start: spec.start,
+                ..RefSpec::default()
+            };
+            included.push(Own {
+                starts: occurrences(&alone, None, None, lo..hi)
+                    .into_iter()
+                    .collect(),
+                rejected: vec![],
+            });
+        }
+        let excludes = spec.excludes.iter().map(Sets::new);
+        Queries {
+            included,
+            excluded: excludes.map(|c| calendar(&c, false)).collect(),
+            lo,
+            hi,
+        }
+    }
+
+    /// "An exclusion calendar is asked alone, so it fails at a start of the spec that is
+    /// the first projection of its rejected label. [...] If another exclusion calendar has
+    /// the start, it is excluded all the same."
+    fn excludes(&self, t: i64) -> Result<bool, RefFault> {
+        let mut faults = BTreeSet::new();
+        let mut has = false;
+        for own in &self.excluded {
+            let start = own.starts.contains(&t);
+            match own.fault(t, if start { t } else { t + 1 }) {
+                Some(fault) => _ = faults.insert(fault),
+                None => has |= start,
+            }
+        }
+        match faults.first() {
+            Some(&fault) if !has => Err(fault),
+            _ => Ok(has),
+        }
+    }
+
+    /// "`matches` at a start of one calendar does not fail for a rejected label of another
+    /// included calendar whose first projection is that start."
+    pub fn matches(&self, t: i64) -> Result<bool, RefFault> {
+        if !(self.lo..self.hi).contains(&t) {
+            return Ok(false);
+        }
+        let start = self.included.iter().any(|own| own.starts.contains(&t));
+        let stop = if start { t } else { t + 1 };
+        // "The order of a set decides between faults at one instant."
+        let faults = self.included.iter().filter_map(|own| own.fault(t, stop));
+        match faults.min() {
+            Some(fault) => Err(fault),
+            None => Ok(start && !self.excludes(t)?),
+        }
+    }
+
+    /// One search: the least of the first starts of the included members, each read up to
+    /// its own.
+    fn search(&self, from: i64, to: i64) -> Result<Option<i64>, RefFault> {
+        let own = || self.included.iter().map(|own| (own, own.first(from, to)));
+        let faults = own().filter_map(|(own, start)| own.fault(from, start.unwrap_or(to)));
+        match faults.min() {
+            Some(fault) => Err(fault),
+            None => Ok(own().filter_map(|(_, start)| start).min()),
+        }
+    }
+
+    /// The starts of `from..to` in pages, as `between` and, after the start `after`,
+    /// `resume` give them. Each search "asks every included member for its first start",
+    /// and so "can read a calendar beyond the start that they return or their lookahead".
+    /// "A spec is still one plan with one length, not a set", so without a lookahead the
+    /// labels count up to the end of the window, as in `overlapping`: after a start in the
+    /// last second, "a rejected label whose first projection is that start then fails a
+    /// plan".
+    pub fn between(
+        &self,
+        window: Range<i64>,
+        after: Option<i64>,
+        items: usize,
+    ) -> Result<RefPage, RefFault> {
+        let to = window.end.min(self.hi);
+        let mut from = after.map_or(window.start, |after| after + 1).max(self.lo);
+        let mut found = Vec::new();
+        // "A query from a lower bound at or after the end of its window searches nothing and
+        // fails on nothing."
+        if from >= to {
+            return Ok((found, None));
+        }
+        // After a start in the last second this is `search(to, to)`. It finds no start, and
+        // fails for a label that projects first before `to` and last at or after it.
+        while let Some(start) = self.search(from, to)? {
+            if !self.excludes(start)? {
+                if found.len() == items {
+                    let more = found.last().copied();
+                    return Ok((found, more));
+                }
+                found.push(start);
+            }
+            from = start + 1;
+        }
+        Ok((found, None))
+    }
+
+    /// The overlap query, for a length of `length` seconds. "A spec is still one plan with
+    /// one length, not a set", so a label counts by the starts of the whole spec.
+    pub fn overlapping(
+        &self,
+        window: Range<i64>,
+        length: i64,
+        after: Option<i64>,
+        items: usize,
+    ) -> Result<RefPage, RefFault> {
+        let to = window.end.min(self.hi);
+        // min(ceil(a), floor(a) - N + 1), without days.
+        let from = window.start.min(window.start - length + 1);
+        let from = from.max(after.map_or(FIRST_SECOND, |after| after + 1));
+        let from = from.max(self.lo);
+        let mut found = Vec::new();
+        if from >= to {
+            return Ok((found, None));
+        }
+        let fails = |stop: i64| {
+            let labels = self.included.iter().flat_map(|own| own.met(from, stop));
+            earliest(labels).map_or(Ok(()), Err)
+        };
+        let starts = self
+            .included
+            .iter()
+            .flat_map(|own| own.starts.range(from..to));
+        for start in starts.copied().collect::<BTreeSet<i64>>() {
+            fails(start)?;
+            if self.excludes(start)? {
+                continue;
+            }
+            if found.len() == items {
+                let more = found.last().copied();
+                return Ok((found, more));
+            }
+            if start + length > LAST_SECOND {
+                return Err(RefFault::OutOfRange);
+            }
+            found.push(start);
+        }
+        // Without a lookahead the search goes to the end of the window.
+        fails(to)?;
+        Ok((found, None))
+    }
+}
+
+/// `next`: the first start after `t`, or None. It reads further until each included
+/// member has a start. "If `next` returns no start, its cutoff is the end of the bounds,
+/// also after an excluded start in their last second."
+pub fn next(
+    spec: &RefSpec,
+    zone: Option<&str>,
+    policy: Option<(RefGap, RefOverlap)>,
+    t: i64,
+) -> Result<Option<i64>, RefFault> {
+    let (lower, upper) = bounds(spec);
+    let mut from = (t + 1).max(lower);
+    let mut span = 40 * DAY;
+    // "A query from a lower bound at or after the end of its window searches nothing and
+    // fails on nothing."
+    if from > upper {
+        return Ok(None);
+    }
+    loop {
+        // After an excluded start in the last second `from` and `to` are both the end of the
+        // bounds. The search finds no start, and fails for a label that projects first
+        // before that end and last at or after it.
+        let to = from.saturating_add(span).min(upper + 1);
+        let queries = Queries::new(spec, zone, policy, from..to);
+        let known = |own: &Own| own.first(from, to).is_some() || own.fault(from, to).is_some();
+        if to <= upper && !queries.included.iter().all(known) {
+            span *= 4;
+            continue;
+        }
+        match queries.search(from, to)? {
+            Some(start) if queries.excludes(start)? => from = start + 1,
+            found => return Ok(found),
+        }
+    }
 }

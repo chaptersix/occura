@@ -308,9 +308,10 @@ unit, so a page of n instants needs a budget of at least n.
 
 Cron plans keep the second promise and define [their own unit](cron.md). A
 `RecurrenceSet` and a Temporal plan keep the second promise. Their unit is one
-member query, and each member query has the remaining budget for itself, so the
-first promise holds for each member query and not for their sum. See
-[the bound](architecture.md) for the total.
+member query. In a set each member query has [the budget of its
+step](#the-budget-of-a-step) for itself, and [a Temporal plan](temporal.md#queries-and-work)
+divides its budget in its own way. So the first promise holds for each member query
+and not for their sum. See [the bound](architecture.md) for the total.
 
 ### When a DST error affects a query
 
@@ -337,12 +338,130 @@ queries fails. A counted rule fails every
 query whose cutoff is after the first projection of a rejected label that its count
 reaches.
 
-`matches` at t on a set fails only with the fault of a member that fails at t. It
-fails if an included member fails and no included member has a start at t. It fails
-if an included member has a start at t, an excluded member fails and no excluded
-member has a start at t. An excluded member does not fail it when no included member
-has a start at t. Otherwise, where one member fails and another of the same kind has
-a start at t, whether it fails is unspecified.
+Which of these member queries a set makes, and what it does with one that fails, is
+[below](#when-a-member-of-a-set-fails).
+
+### When a member of a set fails
+
+No query on a `RecurrenceSet` depends on the order in which its members were added:
+not its answer, not its fault, and not the budget it needs. A query is a sequence of
+steps. One step asks several members the same question.
+
+* A **search** asks every included member for its first start from some instant on,
+  before the end of the window if there is one. The least of these starts is the
+  next start of the set.
+* A **test** asks every included member, or every excluded member, for `matches` at
+  one instant.
+
+These rules hold for each step:
+
+1. **Among included members an error wins.** If an included member fails, the set
+   fails, even if another included member has a start there.
+2. **Among excluded members an answer wins.** If an excluded member has the start,
+   the start is excluded, even if another excluded member fails there. If none has it
+   and one fails, the set fails.
+3. **A member that fails has given no answer.** A member that fails at t does not
+   count as having a start at t, even if one of its labels resolves to t. This follows
+   from the first two rules: an included one fails the set in any case, and an
+   excluded one can be outvoted only by the answer of another.
+4. **The fault has a fixed order.** If several members fail in one step, the fault
+   reported is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime`,
+   `OutOfRange`. Any other fault comes after these, by
+   [its status code](host.md#status-codes), and two with one status by
+   [the reason code](host.md#reason-codes). A reason without a code, as those of the
+   feature `ical`, follows every coded one, in the order in which
+   [`Reason`](../src/recurrence/reason.rs) declares them. The instants of the faults do not matter.
+5. **The earliest failing step gives the fault.** The query ends there, whatever a
+   later step would report.
+
+`BudgetExceeded` has to be first. Otherwise a larger budget could replace one fault by
+another, against [the second promise](#what-work-promises). The rest of the order is
+a Choice, and `MissingTime` before `RepeatedTime` is an arbitrary one. A built-in
+member returns one other fault from a query, `Unsupported` from a
+[Vixie plan](cron.md#dialectvixie) at a change of three hours backward. A type
+of the caller that implements `Occurrences` can return any error, which is ranked by
+its value like that of any member. It must give the same answer whenever it is asked
+the same question, and it must keep [the second promise](#what-work-promises): an
+outcome other than `BudgetExceeded` under one budget is its outcome under every larger
+one. Otherwise the set cannot keep these rules.
+
+| Query on a set | Steps |
+|---|---|
+| `matches` at t | A test of the included members at t. If none of them has a start at t the answer is false, and no excluded member is asked. Otherwise a test of the excluded members at t |
+| `next` after t | A search from the instant after t, then a test of the excluded members at the start it finds. If that start is excluded, both again from the instant after it |
+| `between`, `resume` | The same from the start of the window, or from the instant after the cursor, up to the end of the window. Each start that is found is tested, the lookahead too. The query ends at the lookahead, or when a search finds nothing |
+| `overlapping`, `resume_overlapping` | The same, with [the bounds of each member](#search-and-work). An item has the latest end of the included members that have its start. If that end cannot be reported, the page fails with `OutOfRange` after the test of its start and before the next search |
+
+A set has no `previous`, `first_page`, `next_page` or `end_of`. The end of one
+occurrence would follow the rules for `matches`, [as for a plan](#result). Arguments
+are checked before the first step.
+
+Every search asks each included member, also one whose last answer was not used yet.
+An evaluator that keeps such an answer must report what it would have reported by
+asking again. A search that would begin at the end of the window asks nobody and
+fails on nothing. So a rejected label whose first projection is a start of the same
+member fails a set only if the set searches on after that start.
+
+**A set in a set** is one member. It follows these rules for its own members and
+reports one fault, which the outer set ranks. To exclude a set is therefore not the same
+as to exclude its members: where one of two members fails and the other has the
+start, the set that includes both fails.
+
+If the end of an occurrence cannot be reported, a set that is a member still finds its
+start. Only the set that reports the item fails with `OutOfRange`. So the outer set can
+exclude the start or have it as its lookahead, and does not fail for that end.
+
+**A series** is one member too. [Its own rules](#errors-on-a-series) say when it
+fails, and rule 3 holds for the items of its overrides as well. Where they leave open
+which of several faults it reports, that is the same in every order of the members of
+the set.
+
+**A Temporal plan** combines members of its own. The first two rules hold
+[for them too](temporal.md#queries-and-work), and their order does not matter either.
+
+#### The budget of a step
+
+A step that asks n members is charged n units before the first of them is asked. If
+fewer are left, it fails with `BudgetExceeded`. Each of the n members then has all that
+is left after the charge, whatever the others spend. The charge is the same if an
+excluded member settles the step before the others are asked. (Choice) With 10 units, a
+test of two included members gives each of them 8. The alternative is a charge for each
+member just before it is asked, where the first would have 9 and the order would decide.
+
+What is promised about [the work of a set](#what-work-promises) stays: a unit is one
+member query, an outcome other than `BudgetExceeded` holds for every larger budget, and
+the members of a flat set spend [at most w(w−1)/2 units](architecture.md#shared-layers)
+for a budget of w. The members of a step that starts with w units use at most n(w − n).
+One charge after the other allows (w − 1) + (w − 2) + … + (w − n), which is n(n − 1)/2
+more.
+
+A step with one member is charged the same either way, so these examples do not change:
+
+* The [set of the architecture](architecture.md#shared-layers), daily at 09:00 without the
+  first of the month, with a budget of 1,000. `next` finds January 1, tests it, finds
+  January 2 and tests that. Each step has one member. They have 999, 998, 997 and 996
+  units, and the query charges 4.
+* A set of one rule with an occurrence every second, and a page of five items. Five
+  searches find the items and the sixth the lookahead. The sixth member has w − 6 units
+  and needs one for its instant, so w is at least 7.
+
+Where a step of a flat set has several members, the least budget that suffices can be
+higher than with one charge after the other: by at most n − 1 for a step of n that asked
+them all, and by the members that were not asked where the step stopped early.
+
+#### Examples of a failing member
+
+In New York with the gap policy Error, G is daily at 02:30 from March 8, 2024. The
+label of March 10 is missing and projects to 06:30Z and 07:30Z, so G fails at 07:00Z.
+S has the one start March 10 07:00Z. The window is March 10 from 00:00Z to 08:00Z.
+
+| Set | `matches` 07:00Z | `between` |
+|---|---|---|
+| G and S included | `MissingTime` | `MissingTime` |
+| S included, G excluded | `MissingTime` | `MissingTime` |
+| S included, G and S excluded | false | Nothing |
+| G and S included, S excluded | `MissingTime` | `MissingTime` |
+| S included, the set of G and S excluded | `MissingTime` | `MissingTime` |
 
 ### Civil range errors at a transition
 
@@ -360,16 +479,16 @@ without a query cutoff.
 ## Occurrences that overlap a window
 
 `overlapping` gives a page of the occurrences that overlap a window, and
-`resume_overlapping` the page after it. `Plan`, `CronPlan`, `SpecPlan` and
-`RecurrenceSet` have both. They return [`Spans`](../src/recurrence/spans.rs), and
+`resume_overlapping` the page after it. `Plan`, `CronPlan`, `SpecPlan`,
+`RecurrenceSet` and `Series` have both. They return [`Spans`](../src/recurrence/spans.rs), and
 `Page` below stands for it. `end_of` gives the end of one occurrence from its
 start, and all other queries are about starts. A member of a set that does not
 override `Occurrences::spans` has only occurrences of length zero.
 [The tests](../tests/spans.rs) hold every example below. Lengths and ends are
 defined in [Event ends and durations](rfc5545.md#event-ends-and-durations). This
 section was the profile for
-[issue 55](https://github.com/chaptersix/occura/issues/55). The queries on a
-series are not implemented.
+[issue 55](https://github.com/chaptersix/occura/issues/55). [The queries on a
+series](#a-series-and-its-overrides) have a section of their own.
 
 ### Meaning
 
@@ -423,9 +542,11 @@ An item whose end is outside the supported years fails the page with
 does not fail for that reason. Step 2 [below](#search-and-work) ends at the first
 item, the lookahead excepted, whose end is outside the supported years. The page
 fails with the DST error if the rule below gives one before that
-start, and with `OutOfRange` otherwise. Of several rejected labels the one with the
-earliest first projection is reported. So the first fault in the search is the
-same for every page that reaches it.
+start, and with `OutOfRange` otherwise. If a query on a plan meets
+several rejected labels, the one with the earliest first projection is reported. So
+the first fault in the search is the same for every page of a plan that reaches it.
+For a set [the earliest failing step and the kind of the
+fault](#when-a-member-of-a-set-fails) decide between its members.
 
 A second, smaller query gives the end of one occurrence from its start. An
 instant that is not a start has no end. Under an error policy it fails exactly
@@ -478,12 +599,19 @@ member from that member's own lower bound, merges by start, takes the latest end
 and tests exclusions by start. Each member query is one unit.
 
 The set stops at its lookahead, at the first item whose end is outside the
-supported years, or at b. Each included member is searched as a plan, from its own
-lower bound or just after the cursor, whichever is later, up to its own first
-occurrence at or after that point that meets the window, excluded or not, or
-up to b. An excluded member fails when `matches` fails at a start that the merge
-tests, unless another excluded member has that start, where it is unspecified. If several members fail, the fault that is reported is unspecified, and a
-comparison accepts any of them. Example: a daily event at 02:30 in New York from
+supported years, or when no included member has a further occurrence. It gets there
+by a sequence of searches. In each one every included member is searched as a plan,
+from its own lower bound, from just after the cursor or from just after the last start
+that the set found, whichever is latest. That search goes up to the member's first
+occurrence there that meets the window, excluded or not, or up to b if it has no such
+occurrence. Each member is thus read up to its first occurrence at or after the point
+where the set stops. After a start in the last second before b nothing is searched. A
+rejected label whose first projection is that start then fails a plan, and does not
+fail a set in which the same member has the start.
+
+An excluded member is asked for `matches` at every start that a search finds.
+[The rules for a member that fails](#when-a-member-of-a-set-fails) say when the set
+fails and with which fault. Example: a daily event at 02:30 in New York from
 March 8, 2024, with the start on March 9 excluded and an error policy. A page of
 one item from March 8 fails with `MissingTime`, because the lookahead is March 11,
 beyond the missing March 10.
@@ -540,11 +668,15 @@ second starts at 09:00 and has zero length.
 
 ## A series and its overrides
 
-**Specified, not implemented.** This section is the profile for the queries on a
-series, a plan with overrides. [Overrides](rfc5545.md#overrides) defines the items
-of a series: a key, a start and an end each. The names `overlapping`, `unmatched`
-and the others stand for the queries and are not decided here. Rules are marked
-with their basis as in that section.
+**Implemented for single and cancelled overrides, not for ranges.** This section is
+the profile for the queries on a series, a plan with overrides. Everything it says
+about a range is specified and not implemented: [a series with one is
+refused](rfc5545.md#overrides). [Overrides](rfc5545.md#overrides) defines the items
+of a series: a key, a start and an end each. [`Series`](../src/recurrence/series.rs)
+has `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping`,
+`resume_overlapping` and `unmatched`, and is an `Occurrences`. Rules are marked with
+their basis as in that section. [The tests](../tests/series.rs) hold the examples
+without a range.
 
 ### The three rules
 
@@ -609,7 +741,8 @@ The cursor (c, k) continues with the items whose start is after c, and those tha
 start at c with a key after k. Starts and keys are compared as instants. It need not be an item of the series, and k can be
 any supported instant, before or after c. A start c at or after b is
 `Invalid(Reason::Cursor)`. (Choice) The alternative refuses a pair that is no item,
-which would cost a search for each page.
+which would cost a search for each page. This holds for a series without overrides too,
+so there it differs from its plan, which [refuses a key other than the start](#result).
 
 ### The search before the window
 
@@ -706,8 +839,9 @@ the master can fail a query. (Choice, from
 Let T be the start of the lookahead, or of the first item whose end cannot be
 reported, whichever is first, or b if there is neither. For `next` T is the start
 that is returned, or the end of the domain. For a series that is a member of a set, T
-is the point where the set stops. For `matches` at t the window is t to t + 1 second,
-or to the end of the domain at the last supported second. If t is the start of an item, T is
+is the point where the set stops: its lookahead, the first item whose end cannot be
+reported, a start in the last second before b, or else b. For `matches` at
+t the window is t to t + 1 second, or to the end of the domain at the last supported second. If t is the start of an item, T is
 t: a rejected label of that item's source whose first projection is t does not fail
 `matches` at t. A rejected label counts as
 no start when T is determined. The query fails when `between` on the master, without
@@ -748,8 +882,11 @@ interval fails on nothing. An interval that is cut at s is not empty, also when 
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
 at DTSTART. If more than one interval fails, the fault
-that is reported is unspecified, and a comparison accepts any of them. A DST error
-comes before the `OutOfRange` of an end.
+that is reported is unspecified, and a comparison accepts any of them. Without a range
+there is only one interval, so that cannot happen yet. Whether the fault gets
+[the order of a set](#when-a-member-of-a-set-fails) is left to
+[the package that adds ranges](../design/calendar.md). A
+DST error comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,
 with the range March 9 → 14:00–14:30. The shift is 11 hours 30 minutes. The window
@@ -784,7 +921,9 @@ set with `DTSTART:20240309T200000Z`. A page of one item from March 9 18:00Z to M
 item of the series after that is March 11 18:00Z, so the interval of the range runs
 up to March 11 07:30Z and meets the missing 02:30 of March 10. The alternative ends
 the search of the member where the set stops. It returns the item of March 9 19:00Z
-with `more`.
+with `more`. The set asks a series again after each start that it finds, as it asks
+[any member](#search-and-work), and after a start in the last second before b it does not
+ask.
 
 **The last supported second.** `DTSTART:99991231T235958Z` with an override that moves
 23:59:58Z to `99991231T235959Z`: `matches` at 23:59:59Z is true, and at 23:59:58Z

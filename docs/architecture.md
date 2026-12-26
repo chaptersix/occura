@@ -16,6 +16,7 @@ and why.
  calendar       proleptic Gregorian second axis, years 0001–9999
  business       [not yet: adjustments, holiday calendars]
  zone           Zone + Policy → instants   (one implementation)
+ series         Series: a plan with overrides
  sets           RDATE/EXDATE in a fragment; RecurrenceSet across formats
  query          next / matches / between / resume under a work budget
 ```
@@ -84,17 +85,28 @@ does not require. A work budget
 bounds every query, and exceeding it is an error rather than a truncated
 answer.
 
+**Series.** A `Series` is one compiled plan of a fragment with overrides, each of
+which replaces or removes the instance that its key names. The overrides are
+resolved once, in the zone and policy of the plan, and kept sorted by key and by
+start. A query searches the plan as before, leaves out the instances that have an
+override and merges the overrides in reach. [The
+contract](engine.md#a-series-and-its-overrides) has the bounds.
+
 **Sets.** Within a fragment, RFC 5545 unions RDATE and subtracts EXDATE by
 instant. `RecurrenceSet` applies the same rule across formats. Its members
 are any compiled plans that implement `Occurrences`, each already resolved
 in its own zone and policy. The set owns them. Combining instants rather than labels is what
 makes this sound: two members may use different zones or policies, and
 only their UTC instants are comparable. The successor of a set is the
-least included instant above the cursor that no exclusion matches. Each
-member query receives the set's remaining budget, and the set charges one
-unit per member query. For a flat set, a budget of w allows up to w member
-queries and at most w(w−1)/2 units inside members. Nested sets apply the
-same rule at each level. The [two promises about
+least included instant above the cursor that no exclusion matches. The set
+charges one unit per member query. For a flat set, a budget of w allows up to w
+member queries and at most w(w−1)/2 units inside members. The members that are
+asked in one step are charged together and then
+[have the same budget](engine.md#the-budget-of-a-step), so that neither the answer nor
+the fault depends on [the order of the
+members](engine.md#when-a-member-of-a-set-fails). The bound holds, since n members with
+w − n units each have no more than members with w − 1, w − 2 and so on. Nested sets
+apply the same rule at each level. The [two promises about
 work](engine.md#what-work-promises) thus hold for each member query, while the
 total for a set can exceed w. Bounded queries ask each member for its first instant
 in the remaining half-open window, including during exclusion retries.

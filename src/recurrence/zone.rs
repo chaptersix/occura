@@ -263,6 +263,40 @@ impl Zone {
             after: i64::from(change.offset().seconds()),
         }))
     }
+    /// The least projection of a label in the gap of a change in
+    /// `(t, t + 2d]`, or `i64::MAX` without one. It can precede `t`, as a gap
+    /// is up to two days wide. Tables have no [`Neighborhood`] and need none
+    /// of this.
+    #[cfg(feature = "iana")]
+    pub(super) fn first_gap_after(&self, mut t: i64) -> i64 {
+        let end = t + 2 * DAY;
+        let mut least = i64::MAX;
+        while let Some((at, before, after)) = self.change_after(t).filter(|c| c.0 <= end) {
+            if after > before {
+                least = least.min(at - (after - before));
+            }
+            t = at;
+        }
+        least
+    }
+    /// The first transition strictly after `t`, with the offsets on its two
+    /// sides, which can be equal. `None` without one, or if `t` is outside the
+    /// supported instants.
+    pub(super) fn change_after(&self, t: i64) -> Option<(i64, i64, i64)> {
+        let before = self.reading(t).ok()? - t;
+        match &self.source {
+            Source::Table(table) => {
+                let i = table.changes.partition_point(|c| c.at.0 <= t);
+                let change = table.changes.get(i)?;
+                Some((change.at.0, before, change.offset.into()))
+            }
+            #[cfg(feature = "iana")]
+            Source::Iana(zone) => {
+                let at = zone.change_after(t).ok()?;
+                Some((at, before, self.reading(at).ok()? - at))
+            }
+        }
+    }
     /// The greatest offset less the least one, over the supported instants.
     pub(super) fn offset_width(&self) -> i64 {
         let (min, max) = match &self.source {
@@ -559,6 +593,45 @@ impl IanaZone {
                 }
             }
         })
+    }
+}
+
+#[cfg(all(test, feature = "iana"))]
+impl IanaZone {
+    /// A zone that is read as the bundled ones are, from the arguments of
+    /// [`Zone::new`]. It can hold changes that no bundled zone has.
+    pub(super) fn of_changes(initial: i32, changes: &[Transition]) -> Self {
+        use alloc::vec::Vec;
+        let offsets = || core::iter::once(initial).chain(changes.iter().map(|c| c.offset));
+        let header = |times: u32, types: u32| {
+            let mut out = Vec::from(*b"TZif2");
+            out.extend([0; 15 + 12]);
+            for n in [times, types, 4] {
+                out.extend(n.to_be_bytes());
+            }
+            out
+        };
+        // The version 1 block is a placeholder that readers skip.
+        let mut data = header(0, 1);
+        data.extend([0; 6]);
+        data.extend(*b"-00\0");
+        let count = u32::try_from(changes.len()).unwrap();
+        data.extend(header(count, count + 1));
+        for change in changes {
+            data.extend(change.at.unix_seconds().to_be_bytes());
+        }
+        data.extend((1..).take(changes.len()));
+        for offset in offsets() {
+            data.extend(offset.to_be_bytes());
+            data.extend([0, 0]);
+        }
+        // Without a rule in the footer the last offset stays.
+        data.extend(*b"-00\0\n\n");
+        Self {
+            name: "Test",
+            zone: jiff::tz::TimeZone::tzif("Test", &data).unwrap(),
+            width: Width::new(),
+        }
     }
 }
 

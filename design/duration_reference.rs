@@ -23,9 +23,13 @@
 //! Elapsed sub-daily rules, cron and Temporal are not read. Their starts, from
 //! another model, go into `Plan::from_starts`.
 //!
-//! Where the profile leaves an outcome open, the answer is `Answer::Open` and
-//! says what is open. A comparison must skip such a case and count it. For
-//! `Answer::FailsWithOneOf` it must accept any of the faults and no page.
+//! A set is asked as "When a member of a set fails" says: one step after the other,
+//! each with one question for several members. Its answer never depends on the order
+//! of the members. For `Answer::FailsWithOneOf`, which only a series in a set can
+//! cause, a comparison must accept any of the faults and no page.
+//!
+//! Work is not counted, so "The budget of a step" is not modelled. A `BudgetExceeded`
+//! comes only from a member that a caller supplies.
 
 #[allow(dead_code)]
 #[path = "enumeration.rs"]
@@ -39,8 +43,11 @@ mod tzif_model;
 
 use enumeration::{Frequency, Rule};
 pub use projection::{Fold, Gap};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Debug;
 use std::ops::Range;
+use std::rc::Rc;
 
 pub const DAY: i64 = 86_400;
 /// 0001-01-01T00:00:00 and 9999-12-31T23:59:59, as instants and as labels.
@@ -71,8 +78,45 @@ pub enum Fault {
     Cursor,
     /// `Invalid(Reason::RangeOrPageSize)`.
     RangeOrPageSize,
+    BudgetExceeded,
+    /// Any other fault, by the status code and the reason code of `docs/host.md`.
+    Coded(u16, u16),
     /// The input is outside this model, whatever its meaning.
     NotModelled,
+}
+
+impl Fault {
+    /// The status code and the reason code in `docs/host.md`. The reason of `Invalid`
+    /// is not known here.
+    fn codes(self) -> (u16, u16) {
+        match self {
+            Fault::Invalid => (3, 0),
+            Fault::Cursor => (3, 100),
+            Fault::RangeOrPageSize => (3, 106),
+            Fault::LeapSecond => (4, 114),
+            Fault::Parameter => (4, 124),
+            Fault::ValueType => (4, 128),
+            Fault::MixedTimeBases => (4, 130),
+            Fault::OutOfRange => (6, 0),
+            Fault::InputLimit => (7, 0),
+            Fault::BudgetExceeded => (8, 0),
+            Fault::Unsynchronized => (9, 0),
+            Fault::MissingTime => (10, 0),
+            Fault::RepeatedTime => (11, 0),
+            Fault::Coded(status, reason) => (status, reason),
+            Fault::NotModelled => (u16::MAX, 0),
+        }
+    }
+
+    /// "The fault reported is the first of `BudgetExceeded`, `MissingTime`,
+    /// `RepeatedTime`, `OutOfRange`. Any other fault comes after these, by its status
+    /// code, and two with one status by the reason code."
+    fn rank(self) -> (usize, u16, u16) {
+        let (status, reason) = self.codes();
+        let first = [8, 10, 11, 6];
+        let place = first.iter().position(|&own| own == status);
+        (place.unwrap_or(first.len()), status, reason)
+    }
 }
 
 // ---------------------------------------------------------------- zones
@@ -722,7 +766,10 @@ pub fn read(text: &str) -> Result<Fragment, Fault> {
 
 // ---------------------------------------------------------------- plans
 
-/// A label of a rule that an error policy rejects, and its two projections.
+/// A label of a rule that fails a query, and its two projections: one that an error
+/// policy rejects, or one for which the policy selects an instant outside the supported
+/// years. "Such a label counts as rejected as a whole, so with Both its other instant"
+/// is no start (`docs/cron.md`, "Errors").
 #[derive(Clone, Copy, Debug)]
 struct Rejected {
     early: i64,
@@ -754,7 +801,12 @@ pub struct Plan {
     given: bool,
     periods: Periods,
     starts: Starts,
+    /// The last `walk`, up to that instant. The steps of a set ask again and again.
+    walked: RefCell<Option<(i64, Rc<Walked>)>>,
 }
+
+/// Starts, and rejected labels.
+type Walked = (BTreeSet<i64>, Vec<Rejected>);
 
 /// The lengths that periods bring.
 #[derive(Debug, Default)]
@@ -874,6 +926,7 @@ impl Fragment {
                 additions,
                 exclusions,
             },
+            walked: RefCell::default(),
         })
     }
 }
@@ -892,6 +945,7 @@ impl Plan {
             given: false,
             periods: Periods::default(),
             starts: Starts::Listed(starts.into_iter().collect()),
+            walked: RefCell::default(),
         }
     }
 
@@ -954,9 +1008,24 @@ impl Plan {
             .expect("a DATE start is a resolved midnight")
     }
 
+    /// `walk` through `until` or further. It holds later starts and labels if it was
+    /// walked before, so a caller has to cut it.
+    fn walked(&self, until: i64) -> Rc<Walked> {
+        let mut last = self.walked.borrow_mut();
+        match &*last {
+            Some((to, walked)) if *to >= until => walked.clone(),
+            _ => {
+                let walked = Rc::new(self.walk(until));
+                *last = Some((until, walked.clone()));
+                walked
+            }
+        }
+    }
+
     /// Every start before `until`, and every rejected label that begins before
-    /// it, walking from DTSTART.
-    fn walk(&self, until: i64) -> (BTreeSet<i64>, Vec<Rejected>) {
+    /// it, walking from DTSTART. A label away from a change whose only instant is
+    /// outside the supported years is among them, and no query reaches it.
+    fn walk(&self, until: i64) -> Walked {
         let (first, rule, civil_until, additions, exclusions) = match &self.starts {
             Starts::Listed(starts) => return (starts.range(..until).copied().collect(), vec![]),
             Starts::Ruled {
@@ -969,30 +1038,34 @@ impl Plan {
         };
         let mut starts = additions.clone();
         let mut rejected = Vec::new();
-        let mut take = |label: i64, last: i64| match self.zone.resolve(label, self.policy) {
-            Ok(instants) => {
-                starts.extend(instants.iter().filter(|&&t| t <= last));
-                !instants.is_empty()
-            }
-            Err(fault) => {
-                let mut ends = [Gap::Backward, Gap::Forward].map(|gap| {
-                    let fold = match gap {
-                        Gap::Backward => Fold::Earlier,
-                        _ => Fold::Later,
-                    };
-                    self.zone.one(label, Policy { gap, fold })
-                });
-                ends.sort_unstable();
-                // A UTC UNTIL is `last`: "its span then ends at UNTIL".
-                if ends[0] <= last {
-                    rejected.push(Rejected {
-                        early: ends[0],
-                        late: ends[1].min(last),
-                        fault,
-                    });
+        let mut take = |label: i64, last: i64| {
+            // "The engine checks every instant selected by the policy against years 1
+            // through 9999, before filtering by query bounds."
+            let fault = match self.zone.resolve(label, self.policy) {
+                Ok(instants) if instants.iter().all(|t| (FIRST..=LAST).contains(t)) => {
+                    starts.extend(instants.iter().filter(|&&t| t <= last));
+                    return !instants.is_empty();
                 }
-                true
+                Ok(_) => Fault::OutOfRange,
+                Err(fault) => fault,
+            };
+            let mut ends = [Gap::Backward, Gap::Forward].map(|gap| {
+                let fold = match gap {
+                    Gap::Backward => Fold::Earlier,
+                    _ => Fold::Later,
+                };
+                self.zone.one(label, Policy { gap, fold })
+            });
+            ends.sort_unstable();
+            // A UTC UNTIL is `last`: "its span then ends at UNTIL".
+            if ends[0] <= last {
+                rejected.push(Rejected {
+                    early: ends[0],
+                    late: ends[1].min(last),
+                    fault,
+                });
             }
+            true
         };
         match rule {
             None => {
@@ -1063,6 +1136,92 @@ impl Plan {
 pub enum Source {
     Plan(Box<Plan>),
     Set(Vec<(Side, Source)>),
+    /// "A type of the caller that implements `Occurrences`", or a member that another
+    /// model answers for.
+    Own(Box<dyn Member>),
+}
+
+/// What a query on a member may report: one fault, or each of those that it may choose
+/// from. Only a series has a choice, since "Errors on a series" leaves open which of
+/// its intervals gives the fault.
+pub type Faults = BTreeSet<Fault>;
+
+/// The two questions that a step asks a member.
+pub trait Member: Debug {
+    /// A test: `matches` at an instant.
+    fn matches(&self, t: i64) -> Result<bool, Faults>;
+
+    /// A search: the first occurrence that `ask` wants, with its end, reportable or
+    /// not. For a query on starts the end is the start.
+    fn first(&self, ask: Ask) -> Result<Option<(i64, i64)>, Faults>;
+
+    /// Each start before `until` with its end. Nothing fails here.
+    fn occurrences(&self, until: i64) -> BTreeMap<i64, i64>;
+}
+
+/// The instants that a query wants: those in the window and after the cursor. With
+/// `lengths` it is an overlap query, and otherwise one on starts.
+#[derive(Clone, Copy, Debug)]
+pub struct Ask {
+    pub window: Window,
+    pub after: Option<i64>,
+    pub lengths: bool,
+}
+
+/// A member with given starts, of length zero, that fails at given instants. "A member
+/// of a set that does not override `Occurrences::spans` has only occurrences of length
+/// zero." A search fails if it meets such an instant before a start, or at one.
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    pub starts: BTreeSet<i64>,
+    pub fails: BTreeMap<i64, Fault>,
+}
+
+impl Member for Given {
+    fn matches(&self, t: i64) -> Result<bool, Faults> {
+        match self.fails.get(&t) {
+            Some(&fault) => Err([fault].into()),
+            None => Ok(self.starts.contains(&t)),
+        }
+    }
+
+    fn first(&self, ask: Ask) -> Result<Option<(i64, i64)>, Faults> {
+        let from = ask.window.from.ceil();
+        let from = from.max(ask.after.map_or(FIRST, |after| after + 1));
+        let asked = from..ask.window.to.ceil().max(from);
+        let start = self.starts.range(asked.clone()).next().copied();
+        let fails = self.fails.range(asked).next();
+        match fails.filter(|(&t, _)| start.is_none_or(|start| t <= start)) {
+            Some((_, &fault)) => Err([fault].into()),
+            None => Ok(start.map(|start| (start, start))),
+        }
+    }
+
+    fn occurrences(&self, until: i64) -> BTreeMap<i64, i64> {
+        let starts = self.starts.range(..until).copied();
+        let starts = starts.filter(|start| !self.fails.contains_key(start));
+        starts.map(|start| (start, start)).collect()
+    }
+}
+
+/// The answers of one step, or its fault: "the first" in the order of `rank`. If a
+/// member may choose, that is each fault that comes first for one of the choices.
+fn step<T>(answers: Vec<Result<T, Faults>>) -> Result<Vec<T>, Faults> {
+    let (mut given, mut failed) = (Vec::new(), Vec::new());
+    for answer in answers {
+        match answer {
+            Ok(answer) => given.push(answer),
+            Err(faults) => failed.push(faults),
+        }
+    }
+    let last = |faults: &Faults| faults.iter().map(|fault| fault.rank()).max();
+    match failed.iter().filter_map(last).min() {
+        None => Ok(given),
+        Some(most) => {
+            let faults = failed.into_iter().flatten();
+            Err(faults.filter(|fault| fault.rank() <= most).collect())
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1083,7 +1242,16 @@ impl Source {
         match self {
             Source::Plan(plan) => Ok(plan.attach(length)?.into()),
             Source::Set(_) => Err(Fault::Invalid),
+            Source::Own(_) => Err(Fault::NotModelled),
         }
+    }
+
+    fn side(&self, side: Side) -> impl Iterator<Item = &Source> {
+        let members: &[(Side, Source)] = match self {
+            Source::Set(members) => members,
+            _ => &[],
+        };
+        members.iter().filter(move |m| m.0 == side).map(|m| &m.1)
     }
 
     /// Each start before `until` with its end, reportable or not. Labels that
@@ -1091,19 +1259,20 @@ impl Source {
     pub fn occurrences(&self, until: i64) -> BTreeMap<i64, i64> {
         match self {
             Source::Plan(plan) => {
-                let starts = plan.walk(until).0;
-                starts.into_iter().map(|s| (s, plan.end(s))).collect()
+                let walked = plan.walked(until);
+                let starts = walked.0.range(..until);
+                starts.map(|&s| (s, plan.end(s))).collect()
             }
-            Source::Set(members) => {
+            Source::Own(member) => member.occurrences(until),
+            Source::Set(_) => {
                 let mut merged = BTreeMap::new();
-                let of = |side| members.iter().filter(move |m| m.0 == side);
-                for (_, member) in of(Side::Include) {
+                for member in self.side(Side::Include) {
                     for (s, e) in member.occurrences(until) {
                         let latest = merged.entry(s).or_insert(e);
                         *latest = e.max(*latest);
                     }
                 }
-                for (_, member) in of(Side::Exclude) {
+                for member in self.side(Side::Exclude) {
                     for s in member.occurrences(until).keys() {
                         merged.remove(s);
                     }
@@ -1173,10 +1342,18 @@ pub struct Page {
 pub enum Answer {
     Page(Page),
     Fails(Fault),
-    /// Several members of a set fail. Which fault is reported is unspecified.
+    /// The intervals of a series in a set fail in different ways, and the profile does
+    /// not settle which fault the series reports.
     FailsWithOneOf(Vec<Fault>),
-    /// The profile does not settle the outcome.
-    Open(&'static str),
+}
+
+impl From<Faults> for Answer {
+    fn from(faults: Faults) -> Answer {
+        match faults.into_iter().collect::<Vec<_>>()[..] {
+            [only] => Answer::Fails(only),
+            ref several => Answer::FailsWithOneOf(several.to_vec()),
+        }
+    }
 }
 
 /// What `query` read, for the bound on work.
@@ -1229,31 +1406,64 @@ impl Source {
     }
 
     /// The answer of an overlap query with enough work. A plan is searched as
-    /// "Search and work" describes. A set follows the definition, and the
-    /// members are searched only for the labels that an error policy rejects.
+    /// "Search and work" describes, and a set by the steps of "When a member of a set
+    /// fails".
     pub fn query(&self, window: Window, after: Option<i64>, items: usize) -> Answer {
-        let members = match self {
-            Source::Plan(plan) => return plan.query(window, after, items).0,
-            Source::Set(members) => members,
-        };
+        if let Source::Plan(plan) = self {
+            return plan.query(window, after, items).0;
+        }
+        self.pages(window, after, items, true)
+    }
+
+    /// `between`, and `resume` after the start `after`: the starts in the window, each
+    /// as its own end. It "refuses a cursor before the window".
+    pub fn between(&self, window: Window, after: Option<i64>, items: usize) -> Answer {
+        if after.is_some_and(|after| Bounded::at(after, 0) < window.from) {
+            return Answer::Fails(Fault::Cursor);
+        }
+        if let Source::Plan(plan) = self {
+            return plan.search(window, after, items, false).0;
+        }
+        self.pages(window, after, items, false)
+    }
+
+    /// `next`: the first start after `t`. None stands for `Exhausted` and for
+    /// `KnownEmpty`, which this model does not tell apart.
+    pub fn next(&self, t: i64) -> Result<Option<i64>, Answer> {
+        let found = self.first(Ask {
+            window: Window::whole((t + 1).min(LAST + 1), LAST + 1),
+            after: None,
+            lengths: false,
+        });
+        Ok(found?.map(|(start, _)| start))
+    }
+
+    /// "Each start that is found is tested, the lookahead too. The query ends at the
+    /// lookahead, or when a search finds nothing."
+    fn pages(&self, window: Window, mut after: Option<i64>, items: usize, lengths: bool) -> Answer {
         if let Some(answer) = refused(window, after, items) {
             return answer;
         }
-        // The lookahead, or the first item that cannot be reported.
-        let hits = self.hits(window, after).into_iter().enumerate();
-        let cutoff = hits.filter(|&(place, (_, e))| place == items || e > LAST);
-        let cutoff = cutoff.map(|(_, (s, _))| s).next();
-        let mut faults = BTreeSet::new();
-        for failure in failures(members, window, after, cutoff) {
-            match failure {
-                Some(fault) => faults.insert(fault),
-                None => return Answer::Open("excluded set with a rejected label"),
+        let mut hits = Vec::new();
+        loop {
+            let ask = Ask {
+                window,
+                after,
+                lengths,
             };
-        }
-        match faults.into_iter().collect::<Vec<_>>()[..] {
-            [] => self.filtered(window, after, items),
-            [only] => Answer::Fails(only),
-            ref several => Answer::FailsWithOneOf(several.to_vec()),
+            match self.first(ask) {
+                Err(faults) => return faults.into(),
+                Ok(None) => return page(hits, items),
+                Ok(Some(hit)) => {
+                    hits.push(hit);
+                    // "The page fails with `OutOfRange` after the test of its start and
+                    // before the next search."
+                    if hits.len() > items || hit.1 > LAST {
+                        return page(hits, items);
+                    }
+                    after = Some(hit.0);
+                }
+            }
         }
     }
 
@@ -1264,95 +1474,139 @@ impl Source {
             .collect()
     }
 
-    /// The faults of a member that is read through its own first hit at or
-    /// after `cutoff`, or to the end of the window. "A set asks each member again
-    /// from the instant after each start it finds", which after a hit in the last
-    /// second is the end of the window, and such a query "searches nothing and fails
-    /// on nothing". So the member is then read through that hit too.
-    fn read_through(
-        &self,
-        window: Window,
-        after: Option<i64>,
-        cutoff: Option<i64>,
-    ) -> Vec<Option<Fault>> {
-        let mut hits = self.hits(window, after).into_iter().map(|hit| hit.0);
-        let cutoff = cutoff.unwrap_or(window.to.ceil() - 1);
-        let own = hits.find(|&s| s >= cutoff);
+    /// A test of the excluded members. "If an excluded member has the start, the start is
+    /// excluded, even if another excluded member fails there. If none has it and one
+    /// fails, the set fails."
+    fn excludes(&self, t: i64) -> Result<bool, Faults> {
+        let answers: Vec<_> = self.side(Side::Exclude).map(|m| m.matches(t)).collect();
+        if answers.contains(&Ok(true)) {
+            return Ok(true);
+        }
+        step(answers).map(|_| false)
+    }
+
+    /// Whether an occurrence starts at `t`.
+    pub fn matches(&self, t: i64) -> Result<bool, Faults> {
         match self {
-            Source::Plan(plan) => {
-                let end = window.to.ceil();
-                let stop = own.unwrap_or(end);
-                let labels = plan.walk(stop).1;
-                let fault = plan.rejects(&labels, plan.lower(window, after)..end, stop);
-                fault.into_iter().map(Some).collect()
+            Source::Plan(plan) => plan.matches(t).map_err(|fault| [fault].into()),
+            Source::Own(member) => member.matches(t),
+            Source::Set(_) => {
+                // "If an included member fails, the set fails, even if another included
+                // member has a start there."
+                let included = step(self.side(Side::Include).map(|m| m.matches(t)).collect())?;
+                // "If none of them has a start at t the answer is false, and no excluded
+                // member is asked."
+                Ok(included.contains(&true) && !self.excludes(t)?)
             }
-            Source::Set(members) => failures(members, window, after, own),
         }
     }
 
-    /// The faults of an excluded member, which is asked about each start.
-    fn asked(&self, tested: &[i64]) -> Vec<Option<Fault>> {
-        let faults = tested.iter().filter_map(|&s| self.matches(s).err());
-        faults.take(1).collect()
-    }
-
-    /// Whether a `matches` query at `s` fails. The fault is None if some member
-    /// of a set fails, since no rule says when the set then fails.
-    fn matches(&self, s: i64) -> Result<(), Option<Fault>> {
+    /// The first occurrence that `ask` wants. In a set that is "a search from the
+    /// instant after t, then a test of the excluded members at the start it finds. If
+    /// that start is excluded, both again from the instant after it".
+    pub fn first(&self, mut ask: Ask) -> Result<Option<(i64, i64)>, Faults> {
         match self {
-            Source::Plan(plan) => {
-                let (starts, labels) = plan.walk(s + 1);
-                // "For `matches` at t on a plan the cutoff is t if t is a start of
-                // that plan."
-                let stop = if starts.contains(&s) { s } else { s + 1 };
-                match plan.rejects(&labels, s..s + 1, stop) {
-                    Some(fault) => Err(Some(fault)),
-                    None => Ok(()),
-                }
+            Source::Plan(plan) => return plan.first(ask).map_err(|fault| [fault].into()),
+            Source::Own(member) => return member.first(ask),
+            Source::Set(_) => {}
+        }
+        loop {
+            // "A search that would begin at the end of the window asks nobody and fails
+            // on nothing."
+            let end = ask.window.to.ceil();
+            if ask.after.is_some_and(|after| after + 1 >= end) {
+                return Ok(None);
             }
-            Source::Set(members) => match members.iter().any(|m| m.1.matches(s).is_err()) {
-                true => Err(None),
-                false => Ok(()),
-            },
+            let found = step(self.side(Side::Include).map(|m| m.first(ask)).collect())?;
+            // "The least of these starts is the next start of the set", and it has "the
+            // latest end of the included members that have its start".
+            let found: Vec<(i64, i64)> = found.into_iter().flatten().collect();
+            let Some(start) = found.iter().map(|hit| hit.0).min() else {
+                return Ok(None);
+            };
+            let ends = found.iter().filter(|hit| hit.0 == start).map(|hit| hit.1);
+            if !self.excludes(start)? {
+                return Ok(Some((start, ends.max().unwrap())));
+            }
+            ask.after = Some(start);
         }
     }
 
-    /// The smaller query: the end of the occurrence that starts at `s`, or None
-    /// if `s` is not a start. The error is `Fails` or `Open`.
+    /// The smaller query: the end of the occurrence that starts at `s`, or None if `s`
+    /// is not a start. For a set, which has no such query, "the end of one occurrence
+    /// would follow the rules for `matches`".
     pub fn end_of(&self, s: i64) -> Result<Option<i64>, Answer> {
-        self.matches(s).map_err(|fault| match fault {
-            Some(fault) => Answer::Fails(fault),
-            None => Answer::Open("start of a set with a rejected label"),
-        })?;
-        match self.occurrences(s + 1).get(&s) {
-            Some(&e) if e > LAST => Err(Answer::Fails(Fault::OutOfRange)),
-            end => Ok(end.copied()),
+        if !self.matches(s)? {
+            return Ok(None);
+        }
+        match self.occurrences(s + 1)[&s] {
+            end if end > LAST => Err(Answer::Fails(Fault::OutOfRange)),
+            end => Ok(Some(end)),
         }
     }
-}
-
-/// The faults of the members of a set that stops at `cutoff`, or at the end of
-/// the window. None stands for an outcome that is open.
-fn failures(
-    members: &[(Side, Source)],
-    window: Window,
-    after: Option<i64>,
-    cutoff: Option<i64>,
-) -> Vec<Option<Fault>> {
-    let of = |side| members.iter().filter(move |m| m.0 == side).map(|m| &m.1);
-    // The starts for which the merge has to ask the excluded members.
-    let tested = of(Side::Include).flat_map(|member| member.hits(window, after));
-    let tested = tested.map(|hit| hit.0);
-    let tested: BTreeSet<i64> = tested
-        .filter(|&s| cutoff.is_none_or(|cutoff| s <= cutoff))
-        .collect();
-    let tested: Vec<i64> = tested.into_iter().collect();
-    let included = of(Side::Include).flat_map(|m| m.read_through(window, after, cutoff));
-    let excluded = of(Side::Exclude).flat_map(|m| m.asked(&tested));
-    included.chain(excluded).collect()
 }
 
 impl Plan {
+    /// "For `matches` at t on a plan the cutoff is t if t is a start of that plan."
+    fn matches(&self, t: i64) -> Result<bool, Fault> {
+        let walked = self.walked(t + 1);
+        let (starts, labels) = &*walked;
+        let has = starts.contains(&t);
+        let stop = if has { t } else { t + 1 };
+        match self.rejects(labels, t..t + 1, stop) {
+            Some(fault) => Err(fault),
+            None => Ok(has),
+        }
+    }
+
+    /// "That search goes up to the member's first occurrence there that meets the
+    /// window, excluded or not, or up to b if it has no such occurrence." It reads
+    /// further and further until it knows.
+    fn first(&self, ask: Ask) -> Result<Option<(i64, i64)>, Fault> {
+        let lower = self.begins(ask);
+        let end = ask.window.to.ceil();
+        if lower >= end {
+            return Ok(None);
+        }
+        let mut span = 64 * DAY;
+        loop {
+            let until = lower.saturating_add(span).min(end);
+            let walked = self.walked(until);
+            let (starts, labels) = &*walked;
+            let mut hits = starts
+                .range(lower..until)
+                .map(|&s| (s, self.reach_of(s, ask)));
+            let hit = hits.find(|&(s, e)| ask.window.meets(s, e));
+            let stop = hit.map_or(until, |hit| hit.0);
+            if let Some(fault) = self.rejects(labels, lower..end, stop) {
+                return Err(fault);
+            }
+            if hit.is_some() || until == end {
+                return Ok(hit);
+            }
+            span *= 4;
+        }
+    }
+
+    fn reach_of(&self, s: i64, ask: Ask) -> i64 {
+        match ask.lengths {
+            true => self.end(s),
+            false => s,
+        }
+    }
+
+    /// Where step 1 begins, or the search for starts.
+    fn begins(&self, ask: Ask) -> i64 {
+        let Ask { window, after, .. } = ask;
+        match ask.lengths {
+            true => self.lower(window, after),
+            false => {
+                let first = after.map_or(FIRST, |after| after + 1);
+                window.from.ceil().max(first)
+            }
+        }
+    }
+
     /// Where step 1 begins: "the least of the bounds [...] of these lengths".
     fn lower(&self, window: Window, after: Option<i64>) -> i64 {
         let before = window.from.floor() - self.reach() + 1;
@@ -1384,21 +1638,38 @@ impl Plan {
         after: Option<i64>,
         items: usize,
     ) -> (Answer, Option<Search>) {
+        self.search(window, after, items, true)
+    }
+
+    /// The same for starts alone if `lengths` is false.
+    fn search(
+        &self,
+        window: Window,
+        after: Option<i64>,
+        items: usize,
+        lengths: bool,
+    ) -> (Answer, Option<Search>) {
+        let ask = Ask {
+            window,
+            after,
+            lengths,
+        };
         if let Some(answer) = refused(window, after, items) {
             return (answer, None);
         }
-        let lower = self.lower(window, after);
+        let lower = self.begins(ask);
         let end = window.to.ceil();
-        let (starts, labels) = self.walk(end);
+        let walked = self.walked(end);
+        let (starts, labels) = &*walked;
 
         let mut hits = Vec::new();
         let mut tested = 0;
         // Where step 2 stops: at the lookahead, at the first item whose end
         // cannot be reported, or at b.
         let mut stop = end;
-        for &s in starts.range(lower.min(end)..) {
+        for &s in starts.range(lower.min(end)..end) {
             tested += 1;
-            let e = self.end(s);
+            let e = self.reach_of(s, ask);
             if window.meets(s, e) {
                 hits.push((s, e));
                 if hits.len() > items || e > LAST {
@@ -1412,7 +1683,7 @@ impl Plan {
             tested,
             rejected: tested - hits.len(),
         };
-        let answer = match self.rejects(&labels, lower..end, stop) {
+        let answer = match self.rejects(labels, lower..end, stop) {
             Some(fault) => Answer::Fails(fault),
             None => page(hits, items),
         };

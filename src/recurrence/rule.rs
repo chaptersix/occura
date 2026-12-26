@@ -352,6 +352,7 @@ impl RRule {
     }
     /// Whether one reading passes every BY part, for a rule whose BY parts
     /// only filter. BYSETPOS is not considered.
+    #[inline(always)]
     pub(super) fn admits(&self, day: i64, second: i64) -> bool {
         let date = date(day);
         let clock = |values: &[u8], n: i64| values.is_empty() || values.contains(&(n as u8));

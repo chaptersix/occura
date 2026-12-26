@@ -50,6 +50,14 @@ function ask(schedule, query) {
       return schedule.between(at("start"), at("end"), items, effort);
     case "resume":
       return schedule.resume(at("start"), at("end"), at("last"), items, effort);
+    case "overlapping":
+      return schedule.overlapping(at("start"), at("end"), items, effort);
+    case "resume_overlapping":
+      return schedule.resumeOverlapping(
+        at("start"), at("end"), at("last_start"), at("last_key"), items, effort,
+      );
+    case "end_of":
+      return schedule.endOf(at("start"), effort);
     default:
       throw new Error(`unknown call ${call}`);
   }
@@ -58,18 +66,34 @@ function ask(schedule, query) {
 /** A value as the file writes it. */
 function plain(value) {
   if (typeof value === "bigint") return Number(value);
-  if (typeof value !== "object") return value;
+  if (typeof value !== "object" || value === null) return value;
+  // A page of overlapping occurrences has columns, and an item of the file is
+  // [key, start, end].
+  if (value.items === undefined) {
+    const { key, start, end, more } = value;
+    assert.deepEqual([start.length, end.length], [key.length, key.length]);
+    return {
+      items: Array.from(key, (k, i) => [k, start[i], end[i]].map(Number)),
+      more: more === null ? null : [Number(more.start), Number(more.key)],
+    };
+  }
   return {
     items: Array.from(value.items, Number),
     more: value.more === null ? null : Number(value.more),
   };
 }
 
-test("every case of host/conformance.json", () => {
+test("host/conformance.json has no list that goes unrun", () => {
   assert.equal(file.version, 1);
-  assert(file.cases.length > 0);
+  const known = ["batches", "cases", "spans", "tzdb", "version"];
+  assert.deepEqual(Object.keys(file).sort(), known);
+});
+
+/** Run single calls of the file, from `open` on. */
+function runCases(cases) {
+  assert(cases?.length > 0, "the file has no cases");
   const running = occura.versions().tzdb;
-  for (const { name, open, query, expect } of file.cases) {
+  for (const { name, open, query, expect } of cases) {
     const say = `${name}: the file is for tzdb ${file.tzdb}, the module has ${running}`;
     const { format, text, ...options } = open;
     let schedule;
@@ -83,14 +107,18 @@ test("every case of host/conformance.json", () => {
     assert.deepEqual(got, want, say);
     schedule?.close();
   }
-});
+}
+
+test("every case of host/conformance.json", () => runCases(file.cases));
+
+test("every one of the spans of host/conformance.json", () => runCases(file.spans));
 
 test("a batch agrees with the file", () => {
   const cases = file.cases.filter(({ query }) => query?.call === "next");
   const column = (key) => cases.map(({ open }) => open[key]);
   const rows = {
     format: column("format"), text: column("text"), start: column("start"),
-    zone: column("zone"), policy: column("policy"),
+    zone: column("zone"), policy: column("policy"), length: column("length"),
   };
   const after = BigInt64Array.from(cases, ({ query }) => BigInt(query.after));
   for (const keep of [true, false]) {
@@ -144,19 +172,13 @@ function askBatch(batch, query, best) {
   return { ...answers, value };
 }
 
-test(
-  "spans of host/conformance.json",
-  { skip: "the module has no calls for lengths or overlap yet" },
-  () => {},
-);
-
 test("every batch of host/conformance.json", () => {
   assert(file.batches?.length > 0, "the file has no batches");
   for (const { name, rows, calls } of file.batches) {
     const column = (key) => rows.map((row) => row[key]);
     const columns = {
       format: column("format"), text: column("text"), start: column("start"),
-      zone: column("zone"), policy: column("policy"),
+      zone: column("zone"), policy: column("policy"), length: column("length"),
     };
     for (const keep of [true, false]) {
       const batch = occura.openBatch(columns, keep);
@@ -195,8 +217,12 @@ test("a closed handle is a status", () => {
   failsWith("closed-handle", () => schedule.matches(0n));
   failsWith("closed-handle", () => schedule.between(0n, 1n));
   failsWith("closed-handle", () => schedule.resume(0n, 9n, 1n));
+  failsWith("closed-handle", () => schedule.overlapping(0n, 1n));
+  failsWith("closed-handle", () => schedule.resumeOverlapping(0n, 9n, 1n, 1n));
+  failsWith("closed-handle", () => schedule.endOf(0n));
   failsWith("closed-handle", () => batch.next(0n));
   failsWith("closed-handle", () => batch.due(0n, 1n, 1));
+  failsWith("closed-handle", () => batch.spans(0n, 1n, 1));
   failsWith("closed-handle", () => batch.earliest(0n, 1));
   failsWith("closed-handle", () => batch.least(0n, new Uint32Array(1), 1));
   failsWith("closed-handle", () => batch.row(0));
@@ -220,6 +246,15 @@ test("numbers that WebAssembly would wrap are refused", () => {
   assert.throws(() => schedule.previous(0n, 2 ** 32), RangeError);
   assert.throws(() => schedule.previous(0n, -1), RangeError);
   failsWith("out-of-range", () => schedule.previous((1n << 63n) - 1n));
+  assert.throws(() => schedule.overlapping(1n << 63n, 0n), RangeError);
+  assert.throws(() => schedule.overlapping(0n, 1), TypeError);
+  assert.throws(() => schedule.overlapping(0n, 1n, 1.5), RangeError);
+  assert.throws(() => schedule.overlapping(0n, 1n, 1, 2 ** 32), RangeError);
+  assert.throws(() => schedule.resumeOverlapping(0n, 1n, 0, 0n), TypeError);
+  assert.throws(() => schedule.resumeOverlapping(0n, 1n, 0n, 1n << 63n), RangeError);
+  assert.throws(() => schedule.resumeOverlapping(0n, 1n, 0n, 0n, -1), RangeError);
+  assert.throws(() => schedule.endOf(0), TypeError);
+  assert.throws(() => schedule.endOf(0n, 2 ** 32), RangeError);
   schedule.close();
 });
 
@@ -242,6 +277,161 @@ test("an error says why", () => {
 });
 
 const DAY = 86_400n;
+/** 9999-12-31T00:00:00Z, the last midnight. A day later is year 10000. */
+const LAST_DAY = 253_402_214_400n;
+
+/** A page or the entries of a batch with plain arrays. */
+const columns = ({ key, start, end }) => [Array.from(key), Array.from(start), Array.from(end)];
+
+test("a length gives every occurrence an end", () => {
+  const daily = occura.open("cron-vixie", "0 0 * * *", { length: "P1DT2H" });
+  assert.equal(daily.endOf(0n), 93_600n);
+  assert.equal(daily.endOf(1n), null);
+  // At 1 the occurrences of 0 and of the day before are in progress: they
+  // last until 93600 and 7200. That of DAY starts in the window.
+  const all = daily.overlapping(1n, DAY + 1n);
+  assert.deepEqual(columns(all), [[-DAY, 0n, DAY], [-DAY, 0n, DAY], [7200n, 93_600n, DAY + 93_600n]]);
+  assert.equal(all.more, null);
+  const first = daily.overlapping(1n, DAY + 1n, 2);
+  assert.deepEqual(columns(first), [[-DAY, 0n], [-DAY, 0n], [7200n, 93_600n]]);
+  assert.deepEqual(first.more, { start: 0n, key: 0n });
+  const { start, key } = first.more;
+  const rest = daily.resumeOverlapping(1n, DAY + 1n, start, key, 2);
+  assert.deepEqual(columns(rest), [[DAY], [DAY], [DAY + 93_600n]]);
+  assert.equal(rest.more, null);
+  const none = daily.overlapping(1n, 1n);
+  assert.deepEqual(columns(none), [[], [], []]);
+  daily.close();
+  // Without a length an occurrence ends where it starts.
+  const instant = occura.open("cron-vixie", "0 0 * * *", { length: null });
+  assert.equal(instant.endOf(DAY), DAY);
+  assert.deepEqual(columns(instant.overlapping(1n, DAY + 1n)), [[DAY], [DAY], [DAY]]);
+  instant.close();
+});
+
+test("a length that is refused says why", () => {
+  const daily = ["cron-vixie", "0 0 * * *", {}];
+  const dates = ["rrule-fragment", "DTSTART;VALUE=DATE:20250101", { zone: "Europe/Paris" }];
+  const ended = ["rrule-fragment", "DTSTART:20250101T000000Z\nDURATION:PT1H", {}];
+  for (const [[format, text, options], length, status, reason] of [
+    [daily, "1h", "invalid", 244],
+    [daily, "", "invalid", 244],
+    [daily, "-PT1H", "invalid", 245],
+    [daily, "PT0S", "invalid", 246],
+    [dates, "PT1H", "invalid", 247],
+    [ended, "PT1H", "invalid", 248],
+    [daily, "P10000000W", "out-of-range", 0],
+  ]) {
+    const got = outcome(() => occura.open(format, text, { ...options, length }));
+    assert.deepEqual(got, { status: Status[status], reason }, length);
+  }
+});
+
+test("the calls for overlap give their statuses", () => {
+  const daily = occura.open("cron-vixie", "0 0 * * *", { length: "P1D" });
+  failsWith("invalid", () => daily.overlapping(1n, 0n));
+  failsWith("invalid", () => daily.overlapping(0n, 1n, 0));
+  failsWith("input-limit", () => daily.overlapping(0n, 1n, 65_537));
+  failsWith("input-limit", () => daily.overlapping(0n, 1n, 2 ** 32 - 1));
+  failsWith("budget-exceeded", () => daily.overlapping(0n, 1n, 1, 0));
+  failsWith("budget-exceeded", () => daily.endOf(0n, 0));
+  // A cursor at the end of the window, and one whose two values differ.
+  for (const [start, key] of [[DAY, DAY], [0n, 1n]]) {
+    const got = outcome(() => daily.resumeOverlapping(0n, DAY, start, key));
+    assert.deepEqual(got, { status: Status.invalid, reason: 100 });
+  }
+  // The last occurrence starts in year 9999 and ends after it.
+  assert.equal(daily.next(LAST_DAY - 1n), LAST_DAY);
+  failsWith("out-of-range", () => daily.endOf(LAST_DAY));
+  failsWith("out-of-range", () => daily.overlapping(LAST_DAY, LAST_DAY + 1n));
+  failsWith("out-of-range", () => daily.resumeOverlapping(
+    LAST_DAY - DAY, LAST_DAY + 1n, LAST_DAY - DAY, LAST_DAY - DAY,
+  ));
+  failsWith("out-of-range", () => daily.endOf(LAST_DAY + DAY));
+  daily.close();
+  // 2025-11-02 01:30 occurs twice in New York, from 05:30 UTC.
+  const strict = occura.open("cron-kubernetes", "30 1 * * *", {
+    zone: "America/New_York", policy: "reject", length: "PT1H",
+  });
+  const [from, to] = [1_762_056_000n, 1_762_070_000n];
+  failsWith("repeated-time", () => strict.overlapping(from, to));
+  failsWith("repeated-time", () => strict.resumeOverlapping(from, to, from, from));
+  failsWith("repeated-time", () => strict.endOf(1_762_061_400n));
+  strict.close();
+});
+
+for (const keep of [true, false]) {
+  test(`batch spans equal single calls, keep ${keep}`, () => {
+    const zone = "America/New_York";
+    // Equal rows, a row that does not open, one that rejects the repeated
+    // time, and one whose occurrence ends after year 9999.
+    const rows = [
+      ["30 1 * * *", "literal-clock", "PT1H"],
+      ["30 1 * * *", "literal-clock", null],
+      ["30 1 * * *", "literal-clock", "PT0S"],
+      ["30 1 * * *", "reject", "PT1H"],
+      ["30 1 * * *", "literal-clock", "PT1H"],
+      ["DTSTART:20251102T053000Z", "literal-clock", "P3000000D", "rrule-fragment", null],
+      ["30 1 * * *", "literal-clock", "P1D"],
+    ];
+    const column = (i) => rows.map((row) => row[i]);
+    const batch = occura.openBatch({
+      format: column(3).map((format) => format ?? "cron-kubernetes"),
+      text: column(0),
+      zone: rows.map((row) => (row.length > 4 ? row[4] : zone)),
+      policy: column(1),
+      length: column(2),
+    }, keep);
+    const n = rows.length;
+    const [from, to] = [1_762_056_000n, 1_762_200_000n];
+    const single = rows.map((_, row) => {
+      let schedule;
+      const got = outcome(() => (schedule = batch.row(row)));
+      if (got.status !== 0) return got;
+      const page = outcome(() => schedule.overlapping(from, to, 2));
+      schedule.close();
+      return page;
+    });
+    assert.deepEqual(single.map((s) => s.status), [
+      0, 0, Status.invalid, Status["repeated-time"], 0, Status["out-of-range"], 0,
+    ]);
+    const all = batch.spans(from, to, 2);
+    assert.equal(all.resume, null);
+    assert.deepEqual(Array.from(all.status), single.map((s) => s.status));
+    assert.deepEqual(Array.from(all.reason), single.map((s) => s.reason));
+    const entries = single.flatMap((s, row) => (s.status !== 0 ? [] : Array.from(
+      s.value.key, (key, i) => [row, key, s.value.start[i], s.value.end[i]])));
+    const found = ({ row, key, start, end }) =>
+      Array.from(row, (r, i) => [r, key[i], start[i], end[i]]);
+    assert.deepEqual(found(all.entries), entries);
+    const more = single.map((s) => Number((s.value?.more ?? null) !== null));
+    assert.deepEqual(Array.from(all.more), more);
+    // The entries of a row that has more are a cursor for its schedule.
+    const row = batch.row(0);
+    const { entries: e } = all;
+    const rest = row.resumeOverlapping(from, to, e.start[1], e.key[1], 2);
+    assert.equal(rest.key.length, 1);
+    row.close();
+
+    const some = batch.spans(from, to, 2, {}, 3);
+    assert.equal(some.resume, 1);
+    assert.equal(some.status[1], Status["not-attempted"]);
+    assert.deepEqual(found(some.entries), entries.slice(0, 2));
+    const after = batch.spans(from, to, 2, { start: some.resume });
+    assert.deepEqual([...found(some.entries), ...found(after.entries)], entries);
+    assert.equal(batch.spans(from, to, 2, { effort: 1000, callEffort: 2999n }).resume, 2);
+    failsWith("invalid", () => batch.spans(from, to, 2, {}, 1));
+    const reversed = batch.spans(to, from, 2, { end: 2 });
+    assert.deepEqual(Array.from(reversed.status), [Status.invalid, Status.invalid]);
+    assert.equal(batch.spans(from, to, 2, { start: n }).status.length, 0);
+    // A bad column of lengths.
+    assert.throws(() => occura.openBatch({
+      format: "cron-vixie", text: ["0 0 * * *"], length: [],
+    }, keep), RangeError);
+    batch.close();
+  });
+}
+
 const hours = Array.from({ length: 24 }, (_, hour) => `0 ${hour} * * *`);
 
 for (const keep of [true, false]) {
@@ -342,6 +532,10 @@ test("the default room of due is bounded", () => {
   const due = batch.due(0n, 6000n, 65_536);
   assert.equal(due.pairs.row.length, 300_000);
   assert(occura.memoryBytes - size < 64 * 2 ** 20);
+  // Spans have fewer entries by default, since each takes more bytes.
+  const spans = batch.spans(0n, 6000n, 65_536);
+  assert.equal(spans.entries.row.length, 300_000);
+  assert.equal(batch.spans(0n, 86_400n, 65_536).resume, Math.floor(449_389 / 1440));
   // Over the limit of a page, each row says so.
   for (const items of [65_537, 2 ** 32 - 1]) {
     const { status } = batch.due(0n, 60n, items);
@@ -351,6 +545,22 @@ test("the default room of due is bounded", () => {
   const rest = batch.due(0n, 86_400n, 65_536);
   assert.equal(rest.resume, Math.floor(1_048_576 / 1440));
   batch.close();
+});
+
+test("the default room of spans is the bytes of that of due", () => {
+  // As many entries of 28 bytes as fit in 1,048,576 pairs of 12.
+  const most = Math.floor((1_048_576 * 12) / 28);
+  assert.equal(most, 449_389);
+  // 312 days of minutes, then 60 minutes of hour 0 and 49 of hour 1.
+  const text = [...Array.from({ length: 312 }, () => "* * * * *"), "* 0 * * *", "0-48 1 * * *"];
+  assert.equal(312 * 1440 + 60 + 49, most);
+  for (const [extra, resume] of [[[], null], [["0 0 * * *"], 314]]) {
+    const batch = occura.openBatch({ format: "cron-vixie", text: [...text, ...extra] });
+    const spans = batch.spans(0n, 86_400n, 1440);
+    assert.equal(spans.entries.row.length, most);
+    assert.equal(spans.resume, resume);
+    batch.close();
+  }
 });
 
 test("rows that share text share its copy", () => {
@@ -378,6 +588,10 @@ test("addresses beyond 2^31 work", async (t) => {
   assert.deepEqual(there.next(0n), here.next(0n));
   assert.deepEqual(there.earliest(0n, 9), here.earliest(0n, 9));
   assert.deepEqual(there.due(0n, DAY, 2), here.due(0n, DAY, 2));
+  assert.deepEqual(there.spans(0n, DAY, 2), here.spans(0n, DAY, 2));
+  const one = [there.row(1), here.row(1)];
+  assert.deepEqual(one[0].overlapping(0n, DAY), one[1].overlapping(0n, DAY));
+  one.forEach((schedule) => schedule.close());
   assert.deepEqual(far.versions(), occura.versions());
   here.close();
 });
@@ -406,12 +620,15 @@ test("a wrong buffer and invalid UTF-8 are statuses", () => {
   const daily = put(Buffer.from("0 0 * * *"));
   const none = [0, 0];
   const open = (...args) => raw.occura_open(...args.flat(), out);
+  const plain = (text, length = none) => open(format, text, none, none, none, length);
 
-  assert.equal(open(format, put([0x30, 0xff]), none, none, none), Status["invalid-utf8"]);
-  assert.equal(open(format, none, none, none, none), Status["bad-buffer"]);
-  assert.equal(open(format, [daily[0], daily[1] + 1], none, none, none), Status["bad-buffer"]);
-  assert.equal(open(format, [2 ** 32 - 1, 2 ** 32 - 1], none, none, none), Status["bad-buffer"]);
-  assert.equal(open(format, daily, none, none, none), 0);
+  assert.equal(plain(put([0x30, 0xff])), Status["invalid-utf8"]);
+  assert.equal(plain(none), Status["bad-buffer"]);
+  assert.equal(plain([daily[0], daily[1] + 1]), Status["bad-buffer"]);
+  assert.equal(plain([2 ** 32 - 1, 2 ** 32 - 1]), Status["bad-buffer"]);
+  assert.equal(plain(daily, put([0xff])), Status["invalid-utf8"]);
+  assert.equal(plain(daily, [0, 1]), Status["bad-buffer"]);
+  assert.equal(plain(daily), 0);
   const handle = new DataView(raw.memory.buffer).getBigInt64(out, true);
 
   // No record, one byte short of a record, and an address in no buffer.
@@ -423,6 +640,31 @@ test("a wrong buffer and invalid UTF-8 are statuses", () => {
   assert.equal(between(3), Status["bad-buffer"]);
   assert.equal(between(2), Status["buffer-too-small"]);
   assert.equal(field(12), 5, "the count says how much room it takes");
+
+  // Three columns and two instants for the cursor. Nothing is written unless
+  // each has its room.
+  const column = () => put(new Uint8Array(16).fill(7))[0];
+  const [key, start, end, cursor] = [column(), column(), column(), column()];
+  const untouched = () => [key, start, end, cursor].every((at) =>
+    new Uint8Array(raw.memory.buffer, at, 16).every((byte) => byte === 7));
+  const overlapping = (columns, room, to = 864_000n) =>
+    raw.occura_overlapping(handle, 0n, to, 5, 1000, ...columns, room, out);
+  const resume = (columns, room) =>
+    raw.occura_resume_overlapping(handle, 0n, 864_000n, 0n, 0n, 5, 1000, ...columns, room, out);
+  const columns = [key, start, end, cursor];
+  for (const call of [overlapping, resume]) {
+    assert.equal(call(columns, 3), Status["bad-buffer"]);
+    for (let i = 0; i < 4; i++) {
+      assert.equal(call(columns.with(i, 8), 2), Status["bad-buffer"]);
+    }
+    assert.equal(call(columns, 2), Status["buffer-too-small"]);
+    assert.equal(field(12), 5);
+    assert(untouched());
+  }
+  // A page without more leaves the cursor alone.
+  assert.equal(overlapping(columns, 2, 86_401n), 0);
+  assert.deepEqual([field(12), field(16)], [2, 0]);
+  assert(new Uint8Array(raw.memory.buffer, cursor, 16).every((byte) => byte === 7));
 
   assert.equal(raw.occura_next(handle + 1n, 0n, 1000, out), Status["closed-handle"]);
   assert.equal(raw.occura_next(0n, 0n, 1000, out), Status["closed-handle"]);
@@ -439,7 +681,7 @@ test("a batch that is refused says where and writes nothing", () => {
   const format = put(Buffer.from("cron-vixie"));
   const daily = put(Buffer.from("0 0 * * *"));
   const open = (second, keep) => {
-    const row = (text) => [format, text, [0, 0], [0, 0], [0, 0]].flat();
+    const row = (text) => [format, text, [0, 0], [0, 0], [0, 0], [0, 0]].flat();
     const cells = Uint32Array.from([...row(daily), ...row(second)]);
     const [address] = put(new Uint8Array(cells.buffer));
     return raw.occura_batch_open(address, 2, keep, out);
@@ -471,6 +713,11 @@ test("a batch that is refused says where and writes nothing", () => {
     ]) {
       const got = raw.occura_batch_next(
         handle, start, end, 0n, 0, 1000, 1n << 40n, columns, columns + 8, unix, out);
+      // The same columns stand for those of spans: the last is out of its
+      // buffer, then, or the range does not fit.
+      assert.equal(raw.occura_batch_spans(handle, start, end, 0n, 1n, 1, 1000, 1n << 40n,
+        columns, columns + 8, columns + 16, columns + 24, columns + 32, columns + 40, unix,
+        2, out), status);
       assert.equal(got, status);
       const record = new DataView(raw.memory.buffer, out);
       assert.equal(record.getUint32(8, true), reason);
@@ -487,9 +734,9 @@ test("a range beyond the batch takes no memory", async () => {
     return [address, text.length];
   };
   const out = wasm.occura_alloc(24);
-  const cells = wasm.occura_alloc(40);
-  const row = [...write("cron-vixie"), ...write("0 0 * * *"), 0, 0, 0, 0, 0, 0];
-  new Uint32Array(wasm.memory.buffer, cells, 10).set(row);
+  const cells = wasm.occura_alloc(48);
+  const row = [...write("cron-vixie"), ...write("0 0 * * *"), 0, 0, 0, 0, 0, 0, 0, 0];
+  new Uint32Array(wasm.memory.buffer, cells, 12).set(row);
   // One buffer stands for every column, as a careless caller could do.
   const n = 2 ** 22;
   const all = wasm.occura_alloc(n * 8);
@@ -505,8 +752,12 @@ test("a range beyond the batch takes no memory", async () => {
     assert.equal(wasm.occura_batch_earliest(...next(n), all, all, 1, 0, out), invalid);
     assert.equal(wasm.occura_batch_least(...next(n), all, all, all, 1, out), invalid);
     assert.equal(wasm.occura_batch_due(...due(n), out), invalid);
+    const spans = (end) =>
+      [batch, 0, end, 0n, 172_800n, 1, ...effort, all, all, all, all, all, all, all, n];
+    assert.equal(wasm.occura_batch_spans(...spans(n), out), invalid);
     // Nor does room that one row cannot fill.
     assert.equal(wasm.occura_batch_due(...due(1), out), 0);
+    assert.equal(wasm.occura_batch_spans(...spans(1), out), 0);
     assert.equal(wasm.occura_batch_earliest(...next(1), all, all, n, 0, out), 0);
     assert.equal(wasm.memory.buffer.byteLength, size);
   }
@@ -531,9 +782,13 @@ test("closing gives the memory back", async () => {
     const batch = occura.openBatch({ format: "cron-vixie", text, zone: "Europe/Paris" });
     batch.next(0n);
     batch.due(0n, DAY, 1);
+    batch.spans(0n, DAY, 1);
     batch.earliest(0n, 5);
     batch.close();
-    occura.open("cron-vixie", "0 0 * * *", { zone: "Asia/Tokyo" }).close();
+    const schedule = occura.open("cron-vixie", "0 0 * * *", { zone: "Asia/Tokyo", length: "P1D" });
+    schedule.overlapping(0n, DAY);
+    schedule.endOf(0n);
+    schedule.close();
   };
   for (let i = 0; i < 5; i++) round();
   const before = occura.memoryBytes;

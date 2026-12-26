@@ -32,6 +32,15 @@ which a query returns `BudgetExceeded`.
 - Bundled IANA zones cover the whole documented range. Labels and instants
   after 9999-12-30T22:00:00Z returned `OutOfRange`, and an RDATE or EXDATE on
   99991231 made the whole schedule fail to compile.
+- Cron and Temporal queries in a bundled zone find every label of a day that
+  the zone left out, such as December 30, 2011 in Pacific/Apia. A search that
+  started more than four days before the change and ended less than a day before
+  it could miss them. `Gap::Error` then gave no `MissingTime`, and
+  `Gap::ShiftBackward` lost occurrences. Such a query can need more work.
+- A value with `VALUE=DATE` that has eight characters but not eight digits, such
+  as `2024060x`, is `Invalid(DateSyntax)` instead of `Invalid(DateTimeSyntax)`,
+  as one of any other length. The reason code of the host API for it is 112
+  instead of 111. An UNTIL keeps `DateTimeSyntax` (#199).
 - `Schedule::from_rule` returns `InputLimit` when its source would exceed
   65,536 bytes. It used to return a schedule whose `source()` did not parse.
 - Quartz and EventBridge cron report an out-of-range or malformed operand
@@ -75,6 +84,32 @@ which a query returns `BudgetExceeded`.
   DTSTART has a TZID. They were `Unsupported(ValueType)` and
   `Unsupported(MixedTimeBases)`. A value in UTC before a DTSTART with another basis
   can move the fault to a later line (#153).
+- The answer, the fault and the least budget of a query on a `RecurrenceSet` do not
+  depend on the order in which its members were added
+  ([the rules](docs/engine.md#when-a-member-of-a-set-fails)). The same holds for the
+  lists of a Temporal spec (#156). Where it depended on the order before:
+
+  | Query | Before, in one order or the other | Now |
+  |---|---|---|
+  | `matches` where an included member fails beside one with the start | `true` or `MissingTime` | `MissingTime` |
+  | Any query where an excluded member fails beside one that excludes the start | `MissingTime` or excluded | Excluded |
+  | `matches` where the first included member asked has the start | The others were not asked | Every included member is asked and charged for |
+
+  A `true` from `matches` now costs what a `false` did: on a set of 8 daily rules about
+  2.3 µs, against 0.3 µs before where the first member had the start.
+
+  A step of a set charges a unit for each member it asks before it asks the first, and
+  each member then has the same budget. If several members fail in one step, the
+  fault is the first of `BudgetExceeded`, `MissingTime`, `RepeatedTime` and `OutOfRange`.
+- With `Gap::Error` or `Overlap::Error`, `next` on a Temporal spec fails with `MissingTime`
+  or `RepeatedTime` for a label that the policy rejects and that projects first to an
+  excluded start in the last second of the bounds. It gave `Exhausted`. A `RecurrenceSet` with such a spec fails too, also where that second is the
+  last of the window. After an excluded start there, a spec with an error policy asks each
+  calendar and cron string once more, so such a query can need more work (#215).
+- Cron and Temporal queries in a zone can need less work. A search no longer
+  goes through every label between the offsets on the two sides of a change, or
+  through a day of labels after an answer that is days away. No answer or error
+  changes, apart from `BudgetExceeded` under a budget that is now enough.
 
 ### API changes to the unreleased recurrence module
 
@@ -131,6 +166,13 @@ which a query returns `BudgetExceeded`.
   `spans`. A member that does not implement it has occurrences of length zero.
   The host API has them as `Handle::overlapping` and
   `Handle::resume_overlapping`, and as `spans` of a batch (#151).
+- `Series`, a plan of which some instances are replaced or cancelled. Each
+  override is the text of a component with a RECURRENCE-ID. A series has
+  `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and
+  `resume_overlapping`, can be a member of a `RecurrenceSet`, and lists the keys
+  that name no instance with `unmatched`. `Occurrence::key` gives the key of an
+  item. A RECURRENCE-ID with `RANGE=THISANDFUTURE` is
+  `Unsupported(Parameter)` (#152).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.
@@ -156,12 +198,16 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
-- Optional feature `ical`, the first part of a reader of calendar files.
+- Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
-  first fault that shows in those lines. It does not evaluate their dates and
-  rules yet. `Zones` resolves a TZID to a zone, with an implementation for
-  closures and, with `iana`, for `IanaZones`. See
+  first fault that shows in those lines. `ical::Event::compile` gives the
+  `Series` of an event, or its first fault with the line. An override with
+  `RANGE=THISANDFUTURE` is `Unsupported` for now (#199). `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
+  file defines for a name, and refuses a definition whose periods have more than
+  16,000,000 days. `Zones` resolves a TZID to a zone, with an
+  implementation for closures and, with `iana`, for `IanaZones`. An object
+  without a VERSION line is read as version 2.0 (#220). See
   [the profile](docs/icalendar.md).
 - `Plan::snapshot` returns the version of the zone snapshot a plan was
   compiled with, or `None` without a zone (#19).

@@ -43,12 +43,14 @@ pub fn production_policy(policy: Policy) -> Option<OccuraPolicy> {
             RefGap::ShiftForward => Gap::ShiftForward,
             RefGap::ShiftBackward => Gap::ShiftBackward,
             RefGap::Transition => Gap::Transition,
+            RefGap::Error => Gap::Error,
         },
         overlap: match overlap {
             RefOverlap::Earlier => Overlap::Earlier,
             RefOverlap::Later => Overlap::Later,
             RefOverlap::Both => Overlap::Both,
             RefOverlap::Skip => Overlap::Skip,
+            RefOverlap::Error => Overlap::Error,
         },
         sub_daily: SubDaily::LocalLabels,
     })

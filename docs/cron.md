@@ -61,6 +61,80 @@ labels through different fields are unequal, and so are equal fields under
 different dialects. There is no cron builder, because each dialect has its
 own grammar.
 
+## Labels that a window needs
+
+A label outside every gap and overlap has one instant. A label L in the gap or
+overlap of a change has two UTC projections. Let the change at the instant T be
+from offset a to offset b, with w = |b − a|. The projections are
+
+```
+e = L − max(a, b)        l = L − min(a, b) = e + w
+T + min(a, b) ≤ L < T + max(a, b),   so   T − w ≤ e < T ≤ l < T + w
+```
+
+A window from lo up to but not including hi needs a matching label when e < hi
+and l ≥ lo. That is [the rule for errors](engine.md#when-a-dst-error-affects-a-query),
+and the instants that a policy selects lie between e and l. It follows that:
+
+* A change has a say in a window whenever T − w < hi and T + w > lo. Offsets are
+  strictly within ±24 hours, so w is less than 48 hours. A window can need labels
+  of a change that is up to two days after its end or before its start.
+* The needed labels lie from lo + min up to but not including hi + max, where min
+  and max are over the offsets in force in the window *and* on both sides of
+  each such change. The offsets in force in the window alone are not enough: a
+  gap raises the offset after T, and with it the labels below hi + max.
+* For an overlap the offset before T is the greater one. It is in force up to T,
+  so it bounds the labels below hi.
+
+This holds for a caller's table and for a bundled zone alike. The bundled zones
+have changes of a day in both directions. A cutoff takes the place of hi when a
+query stops before the end of its window.
+
+**Example.** Apia changed from −10:00 to +14:00 at T = 2011-12-30T10:00Z, so w is
+24 hours. The gap has the labels of December 30. Its label 03:00 has
+e = 2011-12-29T13:00Z, a day before the 13:00Z of December 30, which is l. Take
+`0 3 * * *` and the window from 2011-12-26T09:00Z to 2011-12-29T13:00:01Z. The
+offset in the whole window is −10:00, and hi + (−10:00) is the label December 29
+03:00:01. The needed label December 30 03:00 is beyond that and below
+hi + 14:00, December 30 03:00:01.
+
+| Gap policy | `between` |
+|---|---|
+| Error | `MissingTime`, since e < hi. With hi one second earlier it is 13:00Z of December 26, 27 and 28 |
+| ShiftBackward | 13:00Z of December 26 to 29. December 29 and 30 give the last one |
+| ShiftForward, Transition, Skip | The same four, all from their own labels |
+
+`0 3 30 12 *` has only the missing label. The same window has one occurrence with
+ShiftBackward, 2011-12-29T13:00Z, and none with ShiftForward, Transition or Skip.
+
+Which labels are needed depends on the policy. For the change above, the matching
+labels L that a window needs are:
+
+| Label | Policy | Needed if |
+|---|---|---|
+| outside every gap and overlap | any | lo + o ≤ L < hi + o, with o the offset in force |
+| in a gap or overlap | Skip | never |
+| in a gap | ShiftForward | lo + a ≤ L < hi + a |
+| in a gap | ShiftBackward | lo + b ≤ L < hi + b |
+| in a gap | Transition | lo ≤ T < hi, and then every label in the gap |
+| in an overlap | Earlier | lo + a ≤ L < hi + a |
+| in an overlap | Later | lo + b ≤ L < hi + b |
+| in an overlap | Both | either of these two |
+| in a gap or overlap | Error | lo + min(a, b) ≤ L < hi + max(a, b) |
+
+Near the start of year 1 and the end of year 9999 the policy can give a label an instant outside
+the era. Such a label [counts as rejected](engine.md#civil-range-errors-at-a-transition),
+so the last line holds for it.
+
+A search visits labels in order. After one that says nothing about its window it
+goes on at the next label that the window needs. So an expression that matches
+every second does not pay for the labels between the offsets on the two sides of a
+change, or for a day of labels after its answer. The exception is an
+[overlap query](engine.md#search-and-work) of a cron plan near a gap whose labels
+the policy shifts or rejects. Its page can go through the labels between two
+ranges that it needs, which take less than two days, and pays for them. Within
+six days of the ends of the era a search visits every label.
+
 ## Previous occurrence
 
 `previous` is the mirror of `next`: the greatest occurrence strictly before
@@ -127,9 +201,9 @@ inspected, and one per year for a jump across rejected years. Each search for
 a matching label inspects at most 400 years of civil time before its starting
 label for an expression without a year field. Insufficient work is
 `BudgetExceeded`, without a partial answer. In a zone, a query can go on
-through up to about a day of further labels after it has a candidate, because
-an earlier label can have a later instant. This matters for expressions that
-match every second. `previous` allocates nothing.
+after it has a candidate, because an earlier label can have a later instant.
+It then goes on at the next label
+[that it needs](#labels-that-a-window-needs). `previous` allocates nothing.
 
 **Examples.** New York changes at 2025-03-09T07:00Z (02:00 EST to 03:00 EDT)
 and 2025-11-02T06:00Z (02:00 EDT to 01:00 EST). Lord Howe changes at

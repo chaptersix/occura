@@ -21,6 +21,8 @@ source = [
   "src/recurrence/reason.rs",
   "src/recurrence/resolution.rs",
   "src/recurrence/schedule_api.rs",
+  "src/recurrence/series.rs",
+  "src/recurrence/series_tests.rs",
   "src/recurrence/set.rs",
   "src/recurrence/spans.rs",
   "src/recurrence/spans_tests.rs",
@@ -39,6 +41,7 @@ source = [
   "src/recurrence/period.rs",
   "src/recurrence/plan.rs",
   "src/recurrence/query.rs",
+  "src/recurrence/readings.rs",
   "src/recurrence/rule.rs",
   "src/recurrence/rule_api.rs",
   "src/recurrence/transition.rs",
@@ -47,7 +50,7 @@ source = [
 ]
 profile = ["docs/engine.md", "docs/rfc5545.md"]
 model = ["design/enumeration.rs", "design/projection.rs", "design/duration_reference.rs", "design/series_reference.rs"]
-tests = ["reference", "properties", "cursor", "durations", "series", "series_compared"]
+tests = ["reference", "properties", "cursor", "durations", "series", "series_compared", "series_evaluator"]
 sweep = { missing = "properties.rs has no ignored tests. The RRULE sweeps are library tests in the sweeps task" }
 upstream = "differential"
 fuzz = ["parse", "model", "cursor", "spans"]
@@ -118,7 +121,7 @@ not_covered = "Not covered"
 source = "src/recurrence/ical"
 profile = "docs/icalendar.md"
 model = ["design/ical_reference.rs", "design/vtimezone_reference.rs"]
-tests = ["ical", "vtimezone", "vtimezone_compared"]
+tests = ["ical", "ical_evaluator", "vtimezone", "vtimezone_compared", "vtimezone_evaluator", "vtimezone_recorded"]
 sweep = { missing = "package R13 adds the sweep over the vendored files" }
 upstream = { missing = "package R8 compares the files that package R7 records" }
 fuzz = { missing = "package R9 adds the two fuzz targets and their seeds" }

@@ -278,7 +278,7 @@ fn answer(plan: &dyn Query, ask: &Ask, work: usize) -> Result<Page, Error> {
     plan.ask(ask, work).map(|page| read(ask, page))
 }
 
-/// "The cursor is checked first, then the window and a page of zero, then the
+/// "the cursor is checked first, then the window and a page of zero, then the
 /// item bound. An empty window then returns an empty page and costs nothing."
 /// "A cursor whose start is at or after b is `Invalid(Reason::Cursor)`." True
 /// if the arguments settle the answer.
@@ -577,89 +577,9 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
     }
 }
 
-fn label_fault(answer: &Answer) -> bool {
-    match answer {
-        Answer::Fails(fault) => matches!(fault, Fault::MissingTime | Fault::RepeatedTime),
-        Answer::FailsWithOneOf(_) | Answer::Open(_) => true,
-        Answer::Page(_) => false,
-    }
-}
-
-fn of_side(source: &Source, side: Side) -> impl Iterator<Item = &Source> {
-    let Source::Set(members) = source else {
-        panic!("a plan has no members")
-    };
-    members.iter().filter(move |m| m.0 == side).map(|m| &m.1)
-}
-
-/// The occurrences of `source` that a page of this query can hold.
-fn hits(source: &Source, ask: &Ask) -> Vec<(i64, i64)> {
-    let hits = source.occurrences(ask.rounded().2).into_iter();
-    hits.filter(|&(s, e)| ask.after.is_none_or(|t| s > t) && ask.meets(s, e))
-        .collect()
-}
-
-/// The one open class, "set member order, unspecified", of a page of a set of
-/// plans, as design/duration_evaluator.rs defines it with `outcomes`,
-/// `excluded_members` and `included_members_fail`: at a start that the merge
-/// tests an excluded member fails and another one has the start, at no tested
-/// start one fails and none has it, and no included member fails.
-fn member_order(source: &Source, ask: &Ask) -> bool {
-    let (window, after) = (ask.model(), ask.after);
-    let stops = hits(source, ask).into_iter().enumerate();
-    let mut stops = stops.filter(|&(place, hit)| place == ask.items || hit.1 > LAST);
-    let stop = stops.next().map_or(ask.rounded().2, |(_, hit)| hit.0);
-
-    let tested: std::collections::BTreeSet<i64> = of_side(source, Side::Include)
-        .flat_map(|member| hits(member, ask))
-        .map(|hit| hit.0)
-        .filter(|&s| s <= stop)
-        .collect();
-    let mut open = false;
-    for s in tested {
-        let (mut has, mut fails) = (false, false);
-        for member in of_side(source, Side::Exclude) {
-            match member.end_of(s) {
-                Ok(end) => has |= end.is_some(),
-                Err(Answer::Fails(Fault::OutOfRange)) => has = true,
-                Err(Answer::Fails(_)) => fails = true,
-                Err(other) => panic!("a plan leaves nothing open: {other:?}"),
-            }
-        }
-        if fails && !has {
-            return false;
-        }
-        open |= fails;
-    }
-
-    // Each included member as a plan, up to its own first occurrence at or
-    // after where the set stops. After one in the last second nothing is left
-    // to ask it.
-    let stop = stop.min(ask.rounded().2 - 1);
-    open && of_side(source, Side::Include).all(|member| {
-        let own = hits(member, ask);
-        if own.iter().any(|hit| hit.1 > LAST) {
-            return false;
-        }
-        let before = own.iter().filter(|hit| hit.0 < stop).count();
-        let answer = match before {
-            _ if before == own.len() => member.query(window, after, 65_536),
-            0 => {
-                let to = model::Bounded::at(own[0].0, 0);
-                if window.from >= to {
-                    return false;
-                }
-                member.query(model::Window { to, ..window }, after, 65_536)
-            }
-            before => member.query(window, after, before),
-        };
-        !label_fault(&answer)
-    })
-}
-
 /// The engine and the model give the same page or the same fault. Returns the
-/// engine's answer, or `None` in the open class of the order of members or if
-/// the budget ran out, which the model does not count.
+/// engine's answer, or `None` if the budget ran out, which the model does not
+/// count.
 fn compare(
     plan: &dyn Query,
     source: &Source,
@@ -670,24 +590,7 @@ fn compare(
     if got == Err(Error::BudgetExceeded) {
         return None;
     }
-    let after = ask.after;
-    let want = source.query(ask.model(), after, ask.items);
-    if matches!(source, Source::Set(_)) && label_fault(&want) && member_order(source, ask) {
-        // Any order gives a fault of a label or the page.
-        match &got {
-            Err(Error::MissingTime | Error::RepeatedTime) => {}
-            Ok((items, more)) => {
-                let page = model::Page {
-                    items: items.clone(),
-                    more: *more,
-                };
-                let filtered = source.filtered(ask.model(), after, ask.items);
-                assert_eq!(Answer::Page(page), filtered, "{ask:?}\n{case}");
-            }
-            Err(other) => panic!("{other:?} for {want:?}, {ask:?}\n{case}"),
-        }
-        return None;
-    }
+    let want = source.query(ask.model(), ask.after, ask.items);
     match want {
         Answer::Page(want) => assert_eq!(got, Ok((want.items, want.more)), "{ask:?}\n{case}"),
         Answer::Fails(want) => assert_eq!(
@@ -695,11 +598,9 @@ fn compare(
             Some(want),
             "{got:?} {ask:?}\n{case}"
         ),
-        Answer::FailsWithOneOf(any) => assert!(
-            got.as_ref().is_err_and(|e| any.contains(&fault(e))),
-            "{got:?}, not one of {any:?}, {ask:?}\n{case}"
-        ),
-        Answer::Open(why) => panic!("the model leaves a set of plans open: {why}\n{case}"),
+        Answer::FailsWithOneOf(any) => {
+            panic!("a set of plans has one fault, not one of {any:?}\n{case}")
+        }
     }
     Some(got)
 }

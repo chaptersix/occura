@@ -317,6 +317,11 @@ are inclusive. The server compares at whole seconds, so an adapter rounds
 a fractional `start_time` and `end_time` down. A spec whose end precedes
 its start is empty.
 
+A rejected label counts if its span, from its first to its last projection, meets the
+bounds. Both ends count: a bound equal to the first or the last projection meets the span,
+and so do bounds that both lie strictly between the two. If the whole span lies before
+`lower` or after `upper`, the label fails no query.
+
 ### Exclusions
 
 An occurrence is removed when its instant matches any exclusion calendar:
@@ -348,11 +353,60 @@ membership, and pages over half-open UTC windows with `resume`. It
 implements `Occurrences`, so it can be a member of a `RecurrenceSet`.
 
 Work follows `RecurrenceSet`. The plan charges one unit for each query it
-makes of a calendar, interval, cron string or exclusion, and passes its
-remaining budget to that query. A cron string costs what the calendar or
-interval with the same values costs. A spec whose exclusions remove a long run of
+makes of a calendar, interval, cron string or exclusion. A cron string costs
+what the calendar or interval with the same values costs. A spec whose exclusions remove a long run of
 candidates pays for each candidate and ends with `BudgetExceeded`, where
 the server would keep searching up to its configured iteration limit.
+
+Under an error policy one member can fail where another has a start. The rules are
+[those of a set](engine.md#when-a-member-of-a-set-fails), with the calendars, intervals
+and cron strings as the included members and the exclusion calendars as the excluded
+ones. An error wins among the first and an answer among the second. The order in which a
+spec lists its members does not change the answer, the fault or the budget that a query
+needs. How the budget is divided among the members is not specified beyond that.
+
+A spec is still one plan with one length, not a set. In `matches` and the overlap query
+an included calendar fails only for a label that counts by the starts of the whole spec,
+as [the rule for a plan](engine.md#when-a-dst-error-affects-a-query) says:
+
+* `matches` at a start of one calendar does not fail for a rejected label of another
+  included calendar whose first projection is that start.
+  The same holds if an exclusion calendar removes that start: `matches` is then false, as in
+  a set of this plan and its exclusions. A plan of an RRULE with an EXDATE there fails.
+  A set of two plans fails there, unless the plan of that label has the start too.
+* A page of the overlap query does not fail for a label after its lookahead, although the
+  calendar of that label has no earlier start. If the page meets several rejected labels,
+  the one with the earliest first projection gives the fault, [as for every
+  plan](engine.md#result), whatever its kind.
+
+`between` and `resume` fail, as the overlap query does, for a rejected label that
+projects first to a start in the last second that they search and that the page returns.
+That second is the one before the end of the window, which is exclusive, or the second
+`upper` itself, which is inclusive, if that is earlier. A spec is one plan, whose cutoff
+there is the end of that second, and a set would search nothing after that start. In
+Pacific/Apia, which left out December 30, 2011, daily 23:00 has a start at
+2011-12-30T09:00:00Z, and the missing 23:00 projects first to it. With both errors the
+window from there to 09:00:01Z fails with `MissingTime`, and so does the window to
+12:00Z if `end_time` is 09:00:00Z.
+
+An exclusion calendar is asked alone, so it fails at a start of the spec that is the first
+projection of its rejected label. The label could resolve to that start and remove it. If
+another exclusion calendar has the start, it is excluded all the same.
+
+`next`, `between` and `resume` can read a calendar beyond the start that they return or
+their lookahead, and fail for a label there. In every query `BudgetExceeded` comes before
+the other faults, and the order of a set decides between faults at one instant.
+
+If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+start in their last second. In Pacific/Apia, with both errors, let a spec have daily 23:00
+without December 29 at 23:00, and `end_time` 2011-12-30T09:00:00Z. `next` after
+2011-12-30T08:59:59Z finds the start 09:00:00Z, which is excluded and is the last second of
+the bounds. The missing 23:00 of December 30 projects first to 09:00:00Z, before the end of
+that second, and last to 09:00:00Z on December 31. So `next` fails with `MissingTime`.
+
+To find such a label, `next` asks each calendar and cron string once more after an excluded
+start in that second, if the policy has an `Error`. So does the search that a set makes of
+a spec, for the last second of its window too. Each of these queries costs work as any other.
 
 The heap that a page query uses is proportional to the page size, plus a
 few words for each interval. It does not grow with the page size times the

@@ -12,6 +12,8 @@ mod production;
 #[path = "temporal_reference.rs"]
 #[allow(dead_code)]
 mod reference;
+#[allow(dead_code)]
+mod set_cases;
 
 use occura::recurrence::temporal::Interval;
 use occura::recurrence::{Error, Instant, LocalDateTime, Next};
@@ -19,7 +21,7 @@ use production::{inst, pages, production_calendar, production_spec, with_plan, W
 use proptest::prelude::*;
 use reference as r;
 use reference::{
-    RefCalendar, RefError, RefGap, RefOverlap, RefRange, RefSpec, RefZone, LAST_INSTANT,
+    RefCalendar, RefError, RefFault, RefGap, RefOverlap, RefRange, RefSpec, RefZone, LAST_INSTANT,
 };
 use std::ops::Range;
 
@@ -734,6 +736,456 @@ fn explicit_policy_applies_to_exclusions() {
     );
 }
 
+// ------------------------------------------------------------------ rejected labels
+
+const ERRORS: Policy = Some((RefGap::Error, RefOverlap::Error));
+const MISSING: Result<bool, RefFault> = Err(RefFault::MissingTime);
+
+fn spec(calendars: &[RefCalendar], excludes: &[RefCalendar]) -> RefSpec {
+    RefSpec {
+        calendars: calendars.to_vec(),
+        excludes: excludes.to_vec(),
+        ..RefSpec::default()
+    }
+}
+
+/// The model of a spec under both errors, in New York, near `w`.
+fn asked(spec: &RefSpec, w: &Range<i64>) -> r::Queries {
+    r::validate(spec).unwrap();
+    r::Queries::new(spec, NY, ERRORS, w.start - 86_400..w.end)
+}
+
+/// The spec with its calendars, and with its exclusions, in both orders.
+fn both_orders(calendars: &[RefCalendar], excludes: &[RefCalendar]) -> Vec<RefSpec> {
+    let turned = |list: &[RefCalendar]| list.iter().rev().cloned().collect::<Vec<_>>();
+    vec![
+        spec(calendars, excludes),
+        spec(&turned(calendars), excludes),
+        spec(calendars, &turned(excludes)),
+    ]
+}
+
+/// "An error wins among the first and an answer among the second. The order in which a
+/// spec lists its members does not change the answer." On March 9, 2025 the missing 02:30
+/// is 06:30Z or 07:30Z, and 03:00 is 07:00Z.
+#[test]
+fn a_calendar_that_fails_beside_one_with_the_start() {
+    let day = win("2025-03-09T00:00:00Z", "2025-03-10T00:00:00Z");
+    let seven = at("2025-03-09T07:00:00Z");
+    let [missing, start] = [daily_at(2, 30), daily_at(3, 0)];
+    let page = Err(RefFault::MissingTime);
+    for spec in both_orders(&[missing.clone(), start.clone()], &[]) {
+        let model = asked(&spec, &day);
+        assert_eq!(model.matches(seven), MISSING);
+        assert_eq!(model.between(day.clone(), None, 9), page);
+        assert_eq!(model.overlapping(day.clone(), 0, None, 9), page);
+        assert_eq!(
+            r::next(&spec, NY, ERRORS, day.start),
+            page.clone().map(|_: r::RefPage| None)
+        );
+    }
+    for spec in both_orders(
+        std::slice::from_ref(&start),
+        &[missing.clone(), start.clone()],
+    ) {
+        let model = asked(&spec, &day);
+        assert_eq!(model.matches(seven), Ok(false));
+        assert_eq!(model.between(day.clone(), None, 9), Ok((vec![], None)));
+        assert_eq!(
+            model.overlapping(day.clone(), 0, None, 9),
+            Ok((vec![], None))
+        );
+    }
+    // "If none has it and one fails."
+    let model = asked(&spec(&[start], &[missing]), &day);
+    assert_eq!(model.matches(seven), MISSING);
+    assert_eq!(model.between(day.clone(), None, 9), page);
+    // Without a start there no exclusion is asked.
+    assert_eq!(model.matches(seven + 60), Ok(false));
+}
+
+/// "`matches` at a start of one calendar does not fail for a rejected label of another
+/// included calendar whose first projection is that start." "An exclusion calendar is asked
+/// alone, so it fails at a start of the spec that is the first projection of its rejected
+/// label." 01:30 is 06:30Z.
+#[test]
+fn a_label_that_projects_first_to_a_start_of_the_spec() {
+    let day = win("2025-03-09T00:00:00Z", "2025-03-10T00:00:00Z");
+    let half_past_six = at("2025-03-09T06:30:00Z");
+    let [start, missing] = [daily_at(1, 30), daily_at(2, 30)];
+    for spec in both_orders(&[start.clone(), missing.clone()], &[]) {
+        let model = asked(&spec, &day);
+        assert_eq!(model.matches(half_past_six), Ok(true));
+        assert_eq!(model.matches(half_past_six + 1), MISSING);
+        assert_eq!(model.matches(half_past_six - 1), Ok(false));
+        assert_eq!(model.matches(half_past_six + 3_600), MISSING);
+        assert_eq!(model.matches(half_past_six + 3_601), Ok(false));
+    }
+    let only = std::slice::from_ref::<RefCalendar>;
+    let model = asked(&spec(only(&start), only(&missing)), &day);
+    assert_eq!(model.matches(half_past_six), MISSING);
+    for spec in both_orders(only(&start), &[missing, start.clone()]) {
+        assert_eq!(asked(&spec, &day).matches(half_past_six), Ok(false));
+    }
+}
+
+/// The cases of `set_cases.rs` with one Temporal plan, in every order of its calendars
+/// and of its exclusions. The model reads no other member. `set_models.rs` lists these
+/// cases too, as those that the models of plans and series cannot run.
+#[test]
+fn sets_with_a_member_that_fails() {
+    use set_cases::{Ask, Expect, Fault, Input, Member};
+    let instant = |text: &str| {
+        let time = chrono::NaiveDateTime::parse_from_str(text, "%Y%m%dT%H%M%SZ");
+        time.unwrap().and_utc().timestamp()
+    };
+    let calendars = |list: &[set_cases::Daily]| -> Vec<RefCalendar> {
+        let own = |&(hour, minute): &(u32, u32)| daily_at(hour as i32, minute as i32);
+        list.iter().map(own).collect()
+    };
+    let fault = |fault| match fault {
+        Fault::MissingTime => RefFault::MissingTime,
+        Fault::RepeatedTime => RefFault::RepeatedTime,
+        Fault::OutOfRange => RefFault::OutOfRange,
+        other => unreachable!("{other:?}"),
+    };
+    let mut ran = vec![];
+    for case in set_cases::ALL.concat() {
+        for order in set_cases::orders(case.members) {
+            let [Member {
+                included: true,
+                input: Input::Spec(zone, set_cases::Policy::Strict, included, excluded),
+            }] = order[..]
+            else {
+                assert!(
+                    !order.iter().any(|m| matches!(m.input, Input::Spec(..))),
+                    "{}: a Temporal plan that this test does not run",
+                    case.name
+                );
+                continue;
+            };
+            assert_eq!(case.work, set_cases::AMPLE, "{}", case.name);
+            let spec = spec(&calendars(included), &calendars(excluded));
+            r::validate(&spec).unwrap();
+            let near = |w: &Range<i64>| {
+                r::Queries::new(&spec, Some(zone), ERRORS, w.start - 86_400..w.end)
+            };
+            match (case.ask, case.expect) {
+                (Ask::Matches(at), expect) => {
+                    let at = instant(at);
+                    let want = match expect {
+                        Expect::Is(is) => Ok(is),
+                        Expect::Fails(of) => Err(fault(of)),
+                        other => unreachable!("{other:?}"),
+                    };
+                    let got = near(&(at..at + 1)).matches(at);
+                    assert_eq!(got, want, "{}: {order:?}", case.name);
+                }
+                (Ask::Between(from, to, size, cursor), expect) => {
+                    let window = instant(from)..instant(to);
+                    let want = match expect {
+                        Expect::Starts(starts, more) => {
+                            let starts = starts.iter().map(|text| instant(text));
+                            Ok((starts.collect(), more.map(instant)))
+                        }
+                        Expect::Fails(of) => Err(fault(of)),
+                        other => unreachable!("{other:?}"),
+                    };
+                    let got = near(&window).between(window, cursor.map(instant), size);
+                    assert_eq!(got, want, "{}: {order:?}", case.name);
+                }
+                (ask, _) => unreachable!("no case asks {ask:?}"),
+            }
+            if ran.last() != Some(&case.name) {
+                ran.push(case.name);
+            }
+        }
+    }
+    let listed = [
+        "spec-calendar-fails-beside-a-start",
+        "spec-label-at-the-start-of-another-calendar",
+        "spec-exclusion-label-at-a-start-of-the-spec",
+        "spec-exclusion-label-beside-an-excluded-start",
+        "spec-exclusion-beside-a-failure",
+        "spec-exclusion-fails",
+        "spec-page-with-an-excluded-start",
+        "spec-page-with-a-failing-calendar",
+    ];
+    assert_eq!(ran, listed);
+}
+
+/// "A page of the overlap query does not fail for a label after its lookahead, although the
+/// calendar of that label has no earlier start." "`next`, `between` and `resume` can read a
+/// calendar beyond the start that they return or their lookahead, and fail for a label
+/// there."
+#[test]
+fn a_label_after_the_lookahead() {
+    let w = win("2025-03-09T04:30:00Z", "2025-03-09T12:00:00Z");
+    let [five, six] = ["2025-03-09T05:00:00Z", "2025-03-09T06:00:00Z"].map(at);
+    for spec in both_orders(&[daily_at(0, 0), daily_at(1, 0), daily_at(2, 30)], &[]) {
+        let model = asked(&spec, &w);
+        assert_eq!(
+            model.overlapping(w.clone(), 0, None, 1),
+            Ok((vec![five], Some(five)))
+        );
+        assert_eq!(
+            model.overlapping(w.clone(), 0, None, 2),
+            Err(RefFault::MissingTime)
+        );
+        assert_eq!(
+            model.between(w.clone(), None, 1),
+            Err(RefFault::MissingTime)
+        );
+        assert_eq!(
+            r::next(&spec, NY, ERRORS, w.start),
+            Err(RefFault::MissingTime)
+        );
+        // The next start of 02:30 is that of March 10.
+        let late = at("2025-03-09T07:30:00Z");
+        let tenth = at("2025-03-10T04:00:00Z");
+        assert_eq!(r::next(&spec, NY, ERRORS, late), Ok(Some(tenth)));
+    }
+    // One calendar with the three labels has the start and the lookahead of its own.
+    let mut one = daily_at(1, 30);
+    one.hour = vec![rg(0, 2, 1)];
+    let spec = cal(one);
+    let [first, second] = [five + 1_800, six + 1_800];
+    let model = asked(&spec, &w);
+    assert_eq!(
+        model.between(w.clone(), None, 1),
+        Ok((vec![first], Some(first)))
+    );
+    // A label that projects first to a start in the last second fails both queries, since a
+    // spec is a plan and not a set.
+    let last = w.start..second + 1;
+    assert_eq!(
+        model.between(last.clone(), None, 9),
+        Err(RefFault::MissingTime)
+    );
+    assert_eq!(
+        model.overlapping(last, 0, None, 9),
+        Err(RefFault::MissingTime)
+    );
+}
+
+/// "A spec is still one plan with one length, not a set." "After a start in the last second
+/// before b nothing is searched. A rejected label whose first projection is that start then
+/// fails a plan, and does not fail a set in which the same member has the start." A label
+/// fails an overlap query "exactly when it would fail a `between` query for starts, with no
+/// item limit", so the two agree at length 0.
+#[test]
+fn a_label_that_projects_first_to_a_start_in_the_last_second() {
+    let ask = |spec: &RefSpec, zone, w: Range<i64>, after, items| {
+        r::validate(spec).unwrap();
+        let model = r::Queries::new(spec, zone, ERRORS, w.start - 86_400..w.end);
+        let page = model.between(w.clone(), after, items);
+        let spans = model.overlapping(w.clone(), 0, after, items);
+        assert_eq!(page, spans, "{w:?} after {after:?}, {items} items");
+        page
+    };
+    let missing = Err(RefFault::MissingTime);
+
+    // Apia went from -10:00 to +14:00 at 2011-12-30T10:00Z, the midnight that began
+    // December 30, so that day has no labels. Its 23:00 is 09:00Z on December 30 by the
+    // offset after the change, and 09:00Z on December 31 by the one before. 23:00 on
+    // December 29, at -10:00, is 09:00Z on December 30 too: the only start there.
+    let nine = at("2011-12-30T09:00:00Z");
+    let apia = cal(daily_at(23, 0));
+    assert_eq!(ask(&apia, APIA, nine..nine + 1, None, 9), missing);
+    assert_eq!(ask(&apia, APIA, nine..nine + 1, None, 1), missing);
+    assert_eq!(ask(&apia, APIA, nine..nine + 2, None, 9), missing);
+    // The window before that start holds neither the start nor a projection.
+    assert_eq!(
+        ask(&apia, APIA, nine - 1..nine, None, 9),
+        Ok((vec![], None))
+    );
+    // After the start as a cursor nothing is left of the window.
+    let resumed = ask(&apia, APIA, nine..nine + 1, Some(nine), 9);
+    assert_eq!(resumed, Ok((vec![], None)));
+    // The same start in the last second of the bounds of the spec.
+    let mut bounded = apia;
+    bounded.end = Some(nine);
+    assert_eq!(ask(&bounded, APIA, nine..nine + 3_600, None, 9), missing);
+
+    // New York repeats 01:30 on November 2, 2025, at 05:30Z and at 06:30Z. No other label
+    // is 05:30Z, so the start there is that of an interval.
+    let first = at("2025-11-02T05:30:00Z");
+    let mut repeated = every(3_600, 1_800);
+    repeated.calendars.push(daily_at(1, 30));
+    let fails = Err(RefFault::RepeatedTime);
+    assert_eq!(ask(&repeated, NY, first..first + 1, None, 9), fails);
+    repeated.end = Some(first);
+    assert_eq!(ask(&repeated, NY, first..first + 3_600, None, 9), fails);
+
+    // 01:30 on March 9, 2025 is 06:30Z, and the missing 02:30 is 06:30Z or 07:30Z. As the
+    // lookahead 06:30Z ends the page before the label. As an item it does not, also on the
+    // page after 05:30Z.
+    let mut early = daily_at(1, 30);
+    early.hour = vec![rg(0, 2, 1)];
+    let [five, six] = ["2025-03-09T05:30:00Z", "2025-03-09T06:30:00Z"].map(at);
+    let w = five..six + 1;
+    let page = ask(&cal(early.clone()), NY, w.clone(), None, 1);
+    assert_eq!(page, Ok((vec![five], Some(five))));
+    assert_eq!(ask(&cal(early.clone()), NY, w.clone(), None, 2), missing);
+    assert_eq!(ask(&cal(early), NY, w, Some(five), 1), missing);
+}
+
+/// "If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+/// start in their last second." The label is the 23:00 of the day that Apia left out,
+/// 2011-12-30T09:00Z or 2011-12-31T09:00Z. 23:00 on December 29 is 2011-12-30T09:00Z too.
+#[test]
+fn next_after_an_excluded_start_in_the_last_second() {
+    use std::slice::from_ref;
+    let nine = at("2011-12-30T09:00:00Z");
+    let on = |month, day, c: RefCalendar| RefCalendar {
+        month: one(month),
+        day_of_month: one(day),
+        ..c
+    };
+    let missing = Err(RefFault::MissingTime);
+    let next = |calendar: &RefCalendar, exclude: &RefCalendar, policy, end, after| {
+        let mut spec = spec(from_ref(calendar), from_ref(exclude));
+        spec.end = Some(end);
+        r::validate(&spec).unwrap();
+        r::next(&spec, APIA, policy, after)
+    };
+    let daily = daily_at(23, 0);
+    let excluded = on(12, 29, daily.clone());
+
+    // The end of the bounds is the cutoff, and the label projects first before it.
+    assert_eq!(next(&daily, &excluded, ERRORS, nine, nine - 1), missing);
+    // "`between` and `resume` fail, as the overlap query does."
+    let mut bounded = spec(from_ref(&daily), from_ref(&excluded));
+    bounded.end = Some(nine);
+    let model = r::Queries::new(&bounded, APIA, ERRORS, nine - 86_400..nine + 86_400);
+    let window = nine - 1..nine + 3_600;
+    let page = Err(RefFault::MissingTime);
+    assert_eq!(model.between(window.clone(), None, 9), page);
+    assert_eq!(model.overlapping(window, 0, None, 9), page);
+
+    // With bounds that end one second later the search goes on after the excluded start.
+    assert_eq!(next(&daily, &excluded, ERRORS, nine + 1, nine - 1), missing);
+    // So it does where the start is one second earlier: 22:59:59 is 08:59:59Z.
+    let mut early = daily_at(22, 59);
+    early.second = one(59);
+    let its_start = on(12, 29, early.clone());
+    assert_eq!(next(&early, &its_start, ERRORS, nine, nine - 2), missing);
+
+    // "If the whole span lies after `upper`, the label fails no query."
+    let before = next(&daily, &excluded, ERRORS, nine - 1, nine - 2);
+    assert_eq!(before, Ok(None));
+    // "A query from a lower bound at or after the end of its window searches nothing and
+    // fails on nothing."
+    assert_eq!(next(&daily, &excluded, ERRORS, nine, nine), Ok(None));
+    // A gap policy of Skip rejects no missing label, and gives it no start.
+    for policy in [None, Some((RefGap::Skip, RefOverlap::Error))] {
+        assert_eq!(next(&daily, &excluded, policy, nine, nine - 1), Ok(None));
+    }
+
+    // A start that is returned is the cutoff, and the label does not project before it. The
+    // excluded one is that of December 28.
+    let day_before = on(12, 28, daily.clone());
+    let after = nine - 86_400 - 1;
+    let found = next(&daily, &day_before, ERRORS, nine, after);
+    assert_eq!(found, Ok(Some(nine)));
+}
+
+/// The same sentence with a label that is repeated. New York has 01:30 on November 2, 2025
+/// at 05:30Z and at 06:30Z, and 00:30 at 04:30Z.
+///
+/// An excluded start at 05:30Z itself needs an exclusion that has it, and the only label
+/// that it could have there is the rejected 01:30. So its own fault comes first.
+#[test]
+fn next_before_a_repeated_label_in_the_last_second() {
+    let first = at("2025-11-02T05:30:00Z");
+    let next = |mut spec: RefSpec, end, after| {
+        spec.end = Some(end);
+        r::validate(&spec).unwrap();
+        r::next(&spec, NY, ERRORS, after)
+    };
+    let repeated = Err(RefFault::RepeatedTime);
+    // The excluded start is 04:30Z. The label is before the cutoff only if the bounds have
+    // the second 05:30:00Z.
+    let mut both = daily_at(0, 30);
+    both.hour = vec![rg(0, 1, 1)];
+    let midnight = spec(&[both], &[daily_at(0, 30)]);
+    let after = first - 3_601;
+    assert_eq!(next(midnight.clone(), first, after), repeated);
+    assert_eq!(next(midnight, first - 1, after), Ok(None));
+    // "An exclusion calendar is asked alone, so it fails at a start of the spec that is the
+    // first projection of its rejected label."
+    let mut interval = every(3_600, 1_800);
+    interval.excludes.push(daily_at(1, 30));
+    assert_eq!(next(interval, first, first - 1), repeated);
+}
+
+/// "If the page meets several rejected labels, the one with the earliest first projection
+/// gives the fault, as for every plan, whatever its kind", and otherwise "the order of a
+/// set". November 2, 2025 repeats 01:30, and March 8, 2026 has no 02:30.
+#[test]
+fn the_fault_of_several_calendars() {
+    let on = |month, day, c: RefCalendar| RefCalendar {
+        month: one(month),
+        day_of_month: one(day),
+        ..c
+    };
+    let calendars = [on(11, 2, daily_at(1, 30)), on(3, 8, daily_at(2, 30))];
+    let w = win("2025-10-01T00:00:00Z", "2026-04-01T00:00:00Z");
+    for spec in both_orders(&calendars, &[]) {
+        let model = asked(&spec, &w);
+        let repeated = Err(RefFault::RepeatedTime);
+        assert_eq!(model.overlapping(w.clone(), 0, None, 9), repeated);
+        assert_eq!(
+            model.between(w.clone(), None, 9),
+            Err(RefFault::MissingTime)
+        );
+        assert_eq!(
+            r::next(&spec, NY, ERRORS, w.start),
+            Err(RefFault::MissingTime)
+        );
+        assert_eq!(
+            model.matches(at("2025-11-02T06:00:00Z")),
+            Err(RefFault::RepeatedTime)
+        );
+    }
+}
+
+/// "An occurrence in progress at a starts at a - N + 1 or later", and a label that ends
+/// before that fails nothing.
+#[test]
+fn a_length_reaches_a_label_before_the_window() {
+    let mut spec = every(1_800, 0);
+    spec.calendars.push(daily_at(2, 30));
+    let w = win("2025-03-09T08:00:00Z", "2025-03-09T08:30:00Z");
+    let model = asked(&spec, &w);
+    assert_eq!(
+        model.overlapping(w.clone(), 1_800, None, 9),
+        Ok((vec![w.start], None))
+    );
+    assert_eq!(
+        model.overlapping(w.clone(), 1_801, None, 9),
+        Err(RefFault::MissingTime)
+    );
+}
+
+/// A spec has only starts within its bounds, and as an inclusion no label after the year
+/// 2100, so a label beyond them could not change an answer.
+#[test]
+fn a_rejected_label_outside_the_bounds() {
+    let w = win("2025-03-09T00:00:00Z", "2025-03-10T00:00:00Z");
+    let ask = |start: Option<&str>, end: Option<&str>| {
+        let mut spec = cal(daily_at(2, 30));
+        (spec.start, spec.end) = (start.map(at), end.map(at));
+        asked(&spec, &w).between(w.clone(), None, 9)
+    };
+    let missing = Err(RefFault::MissingTime);
+    let none = Ok((vec![], None));
+    assert_eq!(ask(None, Some("2025-03-09T06:29:59Z")), none);
+    assert_eq!(ask(None, Some("2025-03-09T06:30:00Z")), missing);
+    assert_eq!(ask(Some("2025-03-09T07:30:00Z"), None), missing);
+    assert_eq!(ask(Some("2025-03-09T07:30:01Z"), None), none);
+}
+
 // ------------------------------------------------------------------ zone table
 
 /// The segment table against jiff's own offset lookup, far enough ahead to
@@ -1078,6 +1530,8 @@ fn mixed_faults_differ_in_precedence() {
 
 // ------------------------------------------------------------------ production comparison goes below
 
+// `faults` is a file beside this one.
+#[path = "."]
 mod props {
     use super::*;
     use chrono::{Datelike, Timelike};
@@ -2066,6 +2520,35 @@ mod props {
         }
     }
 
+    /// A run that a time limit stops must name the case that takes long.
+    #[test]
+    fn a_slow_case_is_named_while_it_runs() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant as Clock};
+        let config = Config {
+            failure_persistence: None,
+            ..config(40)
+        };
+        let slow = Duration::from_millis(100);
+        let (named, first) = (Mutex::new(Vec::new()), Mutex::new(None));
+        let check = |n: u32| {
+            if first.lock().unwrap().is_some() {
+                return;
+            }
+            *first.lock().unwrap() = Some(n);
+            // Until it is named, for ten seconds at most.
+            let start = Clock::now();
+            while named.lock().unwrap().is_empty() && start.elapsed() < 100 * slow {
+                std::thread::sleep(slow / 10);
+            }
+        };
+        let report = |text: &str| named.lock().unwrap().push(text.to_string());
+        kit::on_threads_watched(1, config, file!(), any::<u32>, check, slow, report);
+        let n = first.into_inner().unwrap().unwrap();
+        let text = format!("{}: still checking after 100ms: case 0: {n}", file!());
+        assert_eq!(named.into_inner().unwrap(), [text]);
+    }
+
     /// A failure must stop the test and shrink as far as on one thread.
     #[test]
     fn a_failure_on_any_core_is_shrunk() {
@@ -2102,6 +2585,9 @@ mod props {
             }
         }
     }
+
+    #[path = "temporal_faults.rs"]
+    mod faults;
 
     /// Heavy sweep: more cases and wider windows.
     mod heavy {

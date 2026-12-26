@@ -184,6 +184,9 @@ const THREE: Defined = whole(
     "vtimezone-53cffc52257b5009",
 );
 
+/// +02:00 at all times.
+const FLAT: Defined = whole(7200, &[], "vtimezone-e6991be17c52eb2c");
+
 /// Noon on March 29 with +01:00, and on March 30 with +02:00.
 const BOTH_DAYS: Gives = Items(&[
     span("20250329T110000Z", "20250329T120000Z"),
@@ -614,7 +617,7 @@ const EQUAL: &[Case] = cases! {
     "conflict-before-the-faults-of-the-zone", UnknownNames, IANA, [], ["**Several definitions of one name** in an object", "**The line of a fault** of a definition", "**The faults of the zone** are looked for"]
         => Rows(&[event(26, "w1@example.com", fails(CONFLICT, 13, "BEGIN:VTIMEZONE"))]), &[],
         "The rule of the first asks for February 30, so it has no onset. That is a fault of the zone, and those come after all faults of reading.", "";
-    "two-equal-definitions-without-an-onset", UnknownNames, IANA, [], ["**Several definitions of one name** in an object", "3. there is no onset at all"]
+    "two-equal-definitions-without-an-onset", UnknownNames, IANA, [], ["**Several definitions of one name** in an object", "4. there is no onset at all"]
         => Rows(&[event(22, "w1@example.com", fails(OBSERVANCE, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The two are equal and the first is used. Its fault names its own BEGIN line.", "";
 };
@@ -624,9 +627,9 @@ const ONSETS: &[Case] = cases! {
     "definition-as-exchange-writes-it", UnknownNames, IANA, [52], ["* A start that its rule does not generate is no onset", "* *rule(o)* are the labels that", "* **A start in 1601.**"]
         => Rows(&[event(19, "w1@example.com", BOTH_DAYS)]), &[begins(3600, &[("16010325T010000Z", 7200), ("16011028T010000Z", 3600)], &[("20250330T005959Z", 3600), ("20250330T010000Z", 7200), ("20251026T005959Z", 7200), ("20251026T010000Z", 3600), ("99991231T235959Z", 3600)]).named("Depot Standard Time")],
         "January 1, 1601 was a Monday and no Sunday in March or October, so neither start is an onset. March 1, 1601 was a Thursday, and its last Sunday is the 25th. October 1 was a Monday, and its last Sunday is the 28th. In 2025 they are March 30 and October 26. Every onset is at 01:00Z.", "Row `Invalid(IcalConflict)`, line 4: both starts would be onsets at 01:00Z on January 1, 1601, with different offsets.";
-    "definition-as-outlook-writes-it", UnknownNames, IANA, [], ["* *rule(o)* are the labels that", "labels(o) = {start(o)}"]
+    "definition-as-outlook-writes-it", UnknownNames, IANA, [], ["* *rule(o)* are the labels that", "labels(o) = {start(o)}", "* A definition as Outlook writes it, with one yearly rule"]
         => Rows(&[event(19, "w1@example.com", BOTH_DAYS)]), &[begins(3600, &[("16010325T010000Z", 7200), ("16011028T010000Z", 3600)], &[("20250330T005959Z", 3600), ("20250330T010000Z", 7200), ("20251026T005959Z", 7200), ("20251026T010000Z", 3600), ("99991231T235959Z", 3600)]).named("Depot Standard Time")],
-        "The starts are the last Sundays of October and March 1601, which the rules generate. The zone is the one of the file with January 1, 1601.", "";
+        "The starts are the last Sundays of October and March 1601, which the rules generate. The zone is the one of the file with January 1, 1601. Each rule has 8,399 periods, and the days of both are 2 × 8,399 × 366 = 6,148,068.", "";
     "change-of-rules", UnknownNames, IANA, [], ["* Observances overlap freely", "* *rule(o)* are the labels that"]
         => Rows(&[event(31, "w1@example.com", Items(&[span("20050320T170000Z", "20050320T180000Z"), span("20060320T170000Z", "20060320T180000Z"), span("20070320T160000Z", "20070320T170000Z"), span("20080320T160000Z", "20080320T170000Z")])), event(38, "w2@example.com", Items(&[span("20051101T170000Z", "20051101T180000Z"), span("20061101T170000Z", "20061101T180000Z"), span("20071101T160000Z", "20071101T170000Z"), span("20081101T160000Z", "20081101T170000Z")]))]), &[begins(-18000, &[("20000402T070000Z", -14400), ("20001029T060000Z", -18000)], &[("20060402T065959Z", -18000), ("20060402T070000Z", -14400), ("20061029T055959Z", -14400), ("20061029T060000Z", -18000), ("20070311T065959Z", -18000), ("20070311T070000Z", -14400), ("20071104T055959Z", -14400), ("20071104T060000Z", -18000)])],
         "The first pair of rules ends in 2006 and the second begins in 2007. Each UNTIL is the last onset itself and includes it. March 20 is before the first Sunday of April in 2005 and 2006, −05:00, and after the second Sunday of March in 2007 and 2008, −04:00. November 1 is after the last Sunday of October in 2005 and 2006. In 2007 the first Sunday of November is the 4th and in 2008 the 2nd, so November 1 still has −04:00.", "";
@@ -651,7 +654,7 @@ const ONSETS: &[Case] = cases! {
     "extra-onset-before-the-start", UnknownNames, IANA, [], ["* *dates(o)* are the values of its RDATE lines", "labels(o) = {start(o)}"]
         => Rows(&[event(18, "w1@example.com", Items(&[span("20240330T110000Z", "20240330T120000Z"), span("20240331T100000Z", "20240331T110000Z")]))]), &[THREE],
         "The RDATE is a year before the DTSTART and counts. It is then the first onset of all.", "";
-    "onset-given-twice", UnknownNames, IANA, [], ["* *dates(o)* are the values of its RDATE lines", "2. the sum over all o of the size"]
+    "onset-given-twice", UnknownNames, IANA, [], ["* *dates(o)* are the values of its RDATE lines", "3. the sum over all o of the size"]
         => Rows(&[event(19, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "The rule and both values give one label, and the onsets are a set.", "";
     "until-at-an-onset", UnknownNames, IANA, [], ["* *rule(o)* are the labels that"]
@@ -669,7 +672,7 @@ const ONSETS: &[Case] = cases! {
     "position-in-the-first-week", UnknownNames, IANA, [], ["* *rule(o)* are the labels that"]
         => Rows(&[event(13, "w1@example.com", Items(&[span("00010103T120000Z", "00010103T130000Z")]))]), &[whole(-3600, &[("00010101T010000Z", 0)], "vtimezone-41e36e48d87e80db")],
         "January 1 of year 1 is a Monday. With WKST=SU its week begins on a Sunday outside the supported years, which takes no position, so the first is the Monday. The next week begins on January 7, after UNTIL. By the Sunday there would be no onset at all.", "";
-    "position-that-the-last-week-lacks", UnknownNames, IANA, [], ["* *rule(o)* are the labels that", "3. there is no onset at all"]
+    "position-that-the-last-week-lacks", UnknownNames, IANA, [], ["* *rule(o)* are the labels that", "4. there is no onset at all"]
         => Rows(&[event(13, "w1@example.com", fails(OBSERVANCE, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The week of December 27, 9999 has five days in the supported years, so it has no sixth. It is the only week of the rule.", "";
 };
@@ -706,7 +709,7 @@ const OFFSETS: &[Case] = cases! {
     "observances-under-each-others-names", UnknownNames, IANA, [58], ["* STANDARD, DAYLIGHT and TZNAME have no effect"]
         => Rows(&[event(19, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "What an observance is called says nothing about its offset.", "Each time also has a name, here the wrong one.";
-    "onset-that-repeats-the-offset", UnknownNames, IANA, [55], ["The zone is a table: the offset at *first*", "* STANDARD, DAYLIGHT and TZNAME have no effect", "5. two neighbouring changes of the table"]
+    "onset-that-repeats-the-offset", UnknownNames, IANA, [55], ["The zone is a table: the offset at *first*", "* STANDARD, DAYLIGHT and TZNAME have no effect", "6. two neighbouring changes of the table"]
         => Rows(&[event(28, "w1@example.com", AT_TEN)]), &[whole(7200, &[("20241027T010000Z", 3600), ("20241030T010000Z", 7200)], "vtimezone-796777adf03be6c3")],
         "The onset of October 28 at 02:00Z changes no offset and is not in the table, and neither is that of March 30. The two changes, October 27 and 30 at 01:00Z, are 72 hours apart.", "Row `Unsupported(TransitionSpacing)`, line 4: October 28 is 25 hours after October 27.";
     "one-zone-under-two-names", UnknownNames, IANA, [63], ["The name of the zone is the name of the definition", "The zone is a table: the offset at *first*"]
@@ -725,10 +728,10 @@ const YEARS: &[Case] = cases! {
     "onset-at-the-second-second", UnknownNames, IANA, [], ["The zone is a table: the offset at *first*", "* Before the first onset the TZOFFSETFROM of that onset holds"]
         => Rows(&[event(12, "w1@example.com", AT_TEN)]), &[whole(-1, &[("00010101T000001Z", 7200)], "vtimezone-a131cc2ae505401e")],
         "00:00:00 + 1 second is one second after *first*, so −00:00:01 holds for that second and the table has a change.", "";
-    "two-onsets-before-the-first-year", UnknownNames, IANA, [], ["The zone is a table: the offset at *first*", "5. two neighbouring changes of the table"]
+    "two-onsets-before-the-first-year", UnknownNames, IANA, [], ["The zone is a table: the offset at *first*", "6. two neighbouring changes of the table"]
         => Rows(&[event(17, "w1@example.com", AT_TEN)]), &[whole(7200, &[], "vtimezone-e6991be17c52eb2c")],
         "The onsets are 14 hours and one hour before *first*. The later one counts, which is that of the first observance. They are 13 hours apart, but no changes of the table.", "";
-    "conflict-before-the-first-year", UnknownNames, IANA, [], ["4. two observances have an onset at one instant"]
+    "conflict-before-the-first-year", UnknownNames, IANA, [], ["5. two observances have an onset at one instant"]
         => Rows(&[event(22, "w1@example.com", fails(CONFLICT, 4, "BEGIN:VTIMEZONE"))]), &[],
         "Both onsets are half an hour before *first*, with different offsets. An onset there is an onset like any other.", "";
     "onset-at-the-last-second", UnknownNames, IANA, [], ["labels(o) = {start(o)}", "The zone is a table: the offset at *first*"]
@@ -737,32 +740,32 @@ const YEARS: &[Case] = cases! {
     "onset-after-the-last-second", UnknownNames, IANA, [61], ["labels(o) = {start(o)}"]
         => Rows(&[event(27, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "23:00 + 1 hour is one second after *last*, so neither of the last two observances has an onset. They cannot be in conflict.", "Row `OutOfRange`.";
-    "only-onset-after-the-last-second", UnknownNames, IANA, [], ["3. there is no onset at all", "labels(o) = {start(o)}"]
+    "only-onset-after-the-last-second", UnknownNames, IANA, [], ["4. there is no onset at all", "labels(o) = {start(o)}"]
         => Rows(&[event(12, "w1@example.com", fails(OBSERVANCE, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The only onset is dropped, and none is left.", "";
 };
 
 /// The faults of a zone.
 const FAULTS: &[Case] = cases! {
-    "no-onset-at-all", UnknownNames, IANA, [62], ["3. there is no onset at all", "| `IcalObservance` | A VTIMEZONE has no observance, or no onset |"]
+    "no-onset-at-all", UnknownNames, IANA, [62], ["4. there is no onset at all", "| `IcalObservance` | A VTIMEZONE has no observance, or no onset |"]
         => Rows(&[event(13, "w1@example.com", fails(OBSERVANCE, 4, "BEGIN:VTIMEZONE"))]), &[],
         "There is no February 30, and the start is not generated by its rule.", "March 29 and 30 from 11:00Z, with the TZOFFSETFROM.";
-    "one-observance-without-an-onset", UnknownNames, IANA, [], ["3. there is no onset at all", "* Before the first onset the TZOFFSETFROM of that onset holds"]
+    "one-observance-without-an-onset", UnknownNames, IANA, [], ["4. there is no onset at all", "* Before the first onset the TZOFFSETFROM of that onset holds"]
         => Rows(&[event(23, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "The first observance has no onset and gives no offset at any time. The others have onsets, so that is no fault.", "";
-    "two-offsets-at-one-instant", UnknownNames, IANA, [54], ["4. two observances have an onset at one instant", "| `IcalConflict` | Two definitions of one TZID differ"]
+    "two-offsets-at-one-instant", UnknownNames, IANA, [54], ["5. two observances have an onset at one instant", "| `IcalConflict` | Two definitions of one TZID differ"]
         => Rows(&[event(22, "w1@example.com", fails(CONFLICT, 4, "BEGIN:VTIMEZONE"))]), &[],
         "03:00 − 02:00 and 02:00 − 01:00 are both 01:00Z on October 27. One gives +01:00 and the other +00:00.", "March 29 from 12:00Z, and March 30 from 10:00Z.";
-    "conflict-in-a-later-year", UnknownNames, IANA, [], ["4. two observances have an onset at one instant", "**The faults of the zone** are looked for"]
+    "conflict-in-a-later-year", UnknownNames, IANA, [], ["5. two observances have an onset at one instant", "**The faults of the zone** are looked for"]
         => Rows(&[event(19, "w1@example.com", fails(CONFLICT, 4, "BEGIN:VTIMEZONE"))]), &[],
         "In 2025 the onsets are March 30 and 31, 24 hours apart. March 31, 2030 is a Sunday, so there both rules have an onset at 01:00Z with different offsets. The conflict is looked for before the distance.", "";
-    "changes-48-hours-apart", UnknownNames, IANA, [], ["5. two neighbouring changes of the table"]
+    "changes-48-hours-apart", UnknownNames, IANA, [], ["6. two neighbouring changes of the table"]
         => Rows(&[event(17, "w1@example.com", AT_TEN)]), &[whole(7200, &[("20241027T010000Z", 3600), ("20241029T010000Z", 7200)], "vtimezone-22826cee9038a106")],
         "From October 27 to October 29, both at 01:00Z, are 172,800 seconds. Less than that is refused.", "";
-    "changes-a-second-closer", UnknownNames, IANA, [56], ["5. two neighbouring changes of the table"]
+    "changes-a-second-closer", UnknownNames, IANA, [56], ["6. two neighbouring changes of the table"]
         => Rows(&[event(17, "w1@example.com", fails(Unsupported("TransitionSpacing"), 4, "BEGIN:VTIMEZONE"))]), &[],
         "172,799 seconds. The event is months later, but the zone is refused as a whole.", "March 29 and 30 from 10:00Z.";
-    "changes-too-close-in-a-later-year", UnknownNames, IANA, [], ["5. two neighbouring changes of the table"]
+    "changes-too-close-in-a-later-year", UnknownNames, IANA, [], ["6. two neighbouring changes of the table"]
         => Rows(&[event(19, "w1@example.com", fails(Unsupported("TransitionSpacing"), 4, "BEGIN:VTIMEZONE"))]), &[],
         "In 2025 the changes are March 30 at 01:00Z and April 1 at 02:00Z, 49 hours apart. In 2030 the last Sunday of March is the 31st, and they are 25 hours apart.", "";
 };
@@ -951,32 +954,65 @@ const PERIODS: &[Case] = cases! {
     "periods-before-a-conflict", UnknownNames, IANA, [], ["**The faults of the zone** are looked for", "1. [the weighted periods](#periods-of-a-definition) are more than"]
         => Rows(&[event(23, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "October 27 at 01:00Z has two offsets, and there are 1,000,001 periods. The periods are counted first.", "";
+    "days-of-yearly-rules", UnknownNames, IANA, [], ["2. [the days of its periods](#periods-of-a-definition) are more than", "The **days of the periods** of a definition are this second sum", "searched(o) = periods(o) × 366", "A further limit bounds the time", "| Days of the periods of a definition | 16,000,000 |", "| Days of the periods of the rules of one VTIMEZONE | 16,000,000 |", "* Five yearly rules from 1601 without an end", "These are inclusive, like [the others]"]
+        => Rows(&[event(43, "w1@example.com", AT_TEN)]), &[FLAT],
+        "Five yearly rules from 1601 have 5 × 8,399 × 366 = 15,370,170 days, which leaves 629,830. The last rule never gives an onset, since there is no February 30. It has a period for each second from January 1, 2025 00:00:00 to its UNTIL. 7 days, 06:57:09 are 604,800 + 25,029 = 629,829 seconds, so 629,830 periods of one day each, although they are in eight days. The sum is 16,000,000. The weighted periods are 5 × 8,399 + 629,830 = 671,825. The 41,995 onsets all have +02:00, so the zone has no change and noon is 10:00Z.", "";
+    "days-of-yearly-rules-one-more", UnknownNames, IANA, [], ["2. [the days of its periods](#periods-of-a-definition) are more than", "The **days of the periods** of a definition are this second sum", "searched(o) = periods(o) × 366", "A further limit bounds the time", "| Days of the periods of a definition | 16,000,000 |", "| Days of the periods of the rules of one VTIMEZONE | 16,000,000 |", "These are inclusive, like [the others]"]
+        => Rows(&[event(43, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "The last rule has one second more, so the days are 16,000,001 and the weighted periods 671,826. The fault names the VTIMEZONE.", "";
+    "count-does-not-bound-the-days", UnknownNames, IANA, [], ["*periods(o)* is the number defined above, before any weight", "* Five yearly rules from 1601 without an end", "2. [the days of its periods](#periods-of-a-definition) are more than"]
+        => Rows(&[event(43, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "Each of the six rules has one onset, January 1, 1601. COUNT has no effect on the number of the periods: 6 × 8,399 × 366 = 18,444,204 days. The weighted periods are 50,394.", "";
+    "days-of-monthly-rules", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "The **days of the periods** of a definition are this second sum"]
+        => Rows(&[event(59, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
+        "The monthly rules never give an onset, since there is no February 30. From January 1601 to December 9999 are 12 × 8,399 = 100,788 months, 503,940 for five rules. The sixth ends in September 2616, 12 × 1,015 + 9 = 12,189 months. That makes 516,129 months, and × 31 they are 15,999,999 days. The daily rule has one period, January 1, 2025. The sum is 16,000,000. The weighted periods are 516,129 + 1 = 516,130.", "";
+    "days-of-monthly-rules-one-more", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "The **days of the periods** of a definition are this second sum"]
+        => Rows(&[event(59, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "The daily rule has a second day, so the days are 16,000,001 and the weighted periods 516,131. The fault names the VTIMEZONE.", "";
+    "days-of-a-weekly-rule", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "*periods(o)* is the number defined above, before any weight"]
+        => Rows(&[event(49, "w1@example.com", AT_TEN)]), &[FLAT],
+        "Five yearly rules from 1601 have 5 × 8,399 × 366 = 15,370,170 days, also with COUNT=1, which leaves 629,830. The weekly rule is for every second week. From Monday, March 22, 6551 to Monday, December 27, 9999 are 1,259,636 days, 179,948 weeks, and December 31 is in that last week. That makes 179,948 / 2 + 1 = 89,975 periods and × 7 they are 629,825 days. The daily rule has the five days from December 27, 9999. The sum is 16,000,000. The weighted periods are 41,995 + 89,975 + 5 = 131,975. Every onset has +02:00.", "";
+    "days-of-a-weekly-rule-one-more", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "*periods(o)* is the number defined above, before any weight"]
+        => Rows(&[event(49, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "The weekly rule starts two weeks earlier, so it has one period more, of 7 days: 16,000,007. The weighted periods are 131,976.", "";
+    "days-of-an-hourly-rule", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "*periods(o)* is the number defined above, before any weight"]
+        => Rows(&[event(43, "w1@example.com", AT_TEN)]), &[FLAT],
+        "Five yearly rules from 1601 have 5 × 8,399 × 366 = 15,370,170 days, also with COUNT=1, which leaves 629,830. From February 25, 9928 02:00 to December 31, 9999 02:00 are 26,242 days, 629,808 hours, and 21 more are to 23:00. So the hourly rule has 629,830 periods, and each counts as one day. The sum is 16,000,000. The weighted periods are 41,995 + 629,830 = 671,825. Every onset has +02:00.", "";
+    "days-of-an-hourly-rule-one-more", UnknownNames, IANA, [], ["searched(o) = periods(o) × 366", "*periods(o)* is the number defined above, before any weight"]
+        => Rows(&[event(43, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "The hourly rule starts an hour earlier, at 01:00, and has one period more: 16,000,001 days. The weighted periods are 671,826.", "";
+    "days-and-weighted-periods-over-their-limits", UnknownNames, IANA, [], ["**The faults of the zone** are looked for", "1. [the weighted periods](#periods-of-a-definition) are more than", "2. [the days of its periods](#periods-of-a-definition) are more than"]
+        => Rows(&[event(53, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "No February has six Mondays. Each of the six rules has 8,399 periods of the weight 31, 260,369, and the sum is 1,562,214. The days are 6 × 8,399 × 366 = 18,444,204. The weighted periods are looked at first. Both faults are the same error on the same line.", "";
+    "days-before-a-conflict", UnknownNames, IANA, [], ["**The faults of the zone** are looked for", "2. [the days of its periods](#periods-of-a-definition) are more than", "* Five yearly rules from 1601 without an end"]
+        => Rows(&[event(53, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
+        "October 27 at 01:00Z has two offsets, and the periods have 18,444,204 days. The days are counted first. The weighted periods are 50,394.", "";
 };
 
 /// The other limits of a definition.
 const SIZES: &[Case] = cases! {
-    "onsets-at-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size", "| Onsets of a definition | 65,536 |", "| Onsets of one VTIMEZONE | 65,536", "These are inclusive, like [the others]"]
+    "onsets-at-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size", "| Onsets of a definition | 65,536 |", "| Onsets of one VTIMEZONE | 65,536", "These are inclusive, like [the others]"]
         => Rows(&[event(23, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "The rule repeats the offset +02:00 that holds before the first change. It has an onset for each second from December 31, 2023 22:00:00Z to January 1 16:12:13Z. 18:12:13 are 65,533 seconds, so 65,534 onsets, and with those of the two others 65,536.", "";
-    "onsets-over-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size", "| Onsets of a definition | 65,536 |", "| Onsets of one VTIMEZONE | 65,536"]
+    "onsets-over-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size", "| Onsets of a definition | 65,536 |", "| Onsets of one VTIMEZONE | 65,536"]
         => Rows(&[event(23, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "One second more makes 65,537 onsets. That most of them change no offset does not matter.", "";
-    "onsets-of-two-observances-at-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size"]
+    "onsets-of-two-observances-at-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size"]
         => Rows(&[event(29, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "09:06:06 are 32,766 seconds, so each of the two rules has 32,767 onsets, 65,534 together. The two others make 65,536.", "";
-    "onsets-of-two-observances-over-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size"]
+    "onsets-of-two-observances-over-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size"]
         => Rows(&[event(29, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The sum is over the observances. The instants that both have count twice, so there are 65,537, although only 32,770 are different.", "";
-    "onsets-before-the-first-year-at-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size"]
+    "onsets-before-the-first-year-at-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size"]
         => Rows(&[event(23, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "UNTIL is *first* and reads 18:12:13 there, so the labels are 65,534 seconds from 00:00:00 on. Their onsets are at or before *first* and count like any other: 65,536 with the two others. The last gives +02:00 at the start of the table.", "";
-    "onsets-before-the-first-year-over-the-limit", UnknownNames, IANA, [], ["2. the sum over all o of the size"]
+    "onsets-before-the-first-year-over-the-limit", UnknownNames, IANA, [], ["3. the sum over all o of the size"]
         => Rows(&[event(23, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "The TZOFFSETFROM is a second larger, so there is one label more.", "";
-    "labels-after-the-last-year-are-not-counted", UnknownNames, IANA, [], ["2. the sum over all o of the size", "labels(o) = {start(o)}"]
+    "labels-after-the-last-year-are-not-counted", UnknownNames, IANA, [], ["3. the sum over all o of the size", "labels(o) = {start(o)}"]
         => Rows(&[event(23, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "The rule has 86,400 labels, one for each second of December 31, 9999. With −23:59 only those up to 00:00:59 are instants of the supported years, 60 onsets. The others are dropped before they are counted.", "";
-    "onsets-before-a-conflict", UnknownNames, IANA, [], ["**The faults of the zone** are looked for", "2. the sum over all o of the size"]
+    "onsets-before-a-conflict", UnknownNames, IANA, [], ["**The faults of the zone** are looked for", "3. the sum over all o of the size"]
         => Rows(&[event(23, "w1@example.com", fails(InputLimit, 4, "BEGIN:VTIMEZONE"))]), &[],
         "October 27 at 01:00Z has two offsets, and there are 65,535 + 2 = 65,537 onsets. The number comes first.", "";
     "observances-at-the-limit", UnknownNames, IANA, [], ["| Observances of a definition | 1,024 |", "| Observances in one VTIMEZONE | 1,024 |", "| BEGIN of an observance |"],
@@ -1015,7 +1051,7 @@ const SIZES: &[Case] = cases! {
         Described(&[Once("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Written//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20241027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20250330T020000\r\n"), Once("RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU;COUNT="), Times(65_497, "0"), Once("1\r\n"), Once("TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:w1@example.com\r\nDTSTAMP:20250102T090000Z\r\nDTSTART;TZID=Depot:20250329T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")], 66_001)
         => Rows(&[event(18, "w1@example.com", fails(InputLimit, 13, "RRULE"))]), &[],
         "One zero more. In an observance the fault names the line of the RRULE.", "";
-    "one-extra-onset-70000-times", UnknownNames, IANA, [], ["* *dates(o)* are the values of its RDATE lines", "2. the sum over all o of the size"],
+    "one-extra-onset-70000-times", UnknownNames, IANA, [], ["* *dates(o)* are the values of its RDATE lines", "3. the sum over all o of the size"],
         Described(&[Once("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Written//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Depot\r\nBEGIN:STANDARD\r\nDTSTART:20241027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20250330T020000\r\n"), Once("RDATE:20250330T020000"), Times(69_999, ",20250330T020000"), Once("\r\n"), Once("TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:w1@example.com\r\nDTSTAMP:20250102T090000Z\r\nDTSTART;TZID=Depot:20250329T120000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")], 1_120_463)
         => Rows(&[event(18, "w1@example.com", BOTH_DAYS)]), &[DEPOT],
         "One RDATE line has 70,000 values, all of them the start. The onsets are a set, so there are two in all, and the number of the values has no limit.", "";

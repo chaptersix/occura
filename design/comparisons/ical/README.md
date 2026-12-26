@@ -4,8 +4,8 @@ The recorders of [the plan](../../calendar.md#outside-implementations) for
 overrides and of files. Each gives the same input to one library, calls the library's own
 code and writes one JSON object per line to `design/results/`. Nothing here
 reads Occura or its model, and no line holds an expected value. The comparison
-is a later step. CI checks the formatting of the Rust programs and runs
-nothing here.
+is a later step. CI checks the formatting of the Rust programs and compiles and
+runs nothing here.
 
 The inputs, programs and results of [the trial](trial/README.md) that chose the
 libraries are separate and stay as they were.
@@ -15,9 +15,17 @@ libraries are separate and stay as they were.
 | `mise run record-ical-rs` | [ical-rs](ical-rs/src/main.rs), `IcalRecurTimeline` | 0.7.3, `ical-rs/Cargo.lock` | 2026f, bundled |
 | `mise run record-ical4j` | [ical4j](ical4j/Record.java), `ComponentGroup.calculateRecurrenceSet` | 4.5.2, `ical4j/pom.xml`, the five jars checked against `ical4j/jars.sha256`. Java and Maven on the task | 2026e, bundled |
 | `mise run record-icaljs` | [ical.js](icaljs/record.mjs), `ICAL.Event` | 2.2.1, `icaljs/package-lock.json`. Node on the task | none of its own |
+| `mise run record-libical` | [libical](libical/record.c), `icalcomponent_foreach_recurrence` | 4.0.9, the source of the release, checked against its checksum in [mise.toml](../../../mise.toml). CMake and Ninja on the task | 2026f, built in |
 
-The versions are those the plan names. Each was still the newest release of its
-package on December 25, 2026.
+The versions are those the plan names. Each of the first three was still the
+newest release of its package on December 25, 2026. libical is pinned as
+[compare-ends](../ends/README.md) pins it.
+
+The libical task builds the library from the pinned source and links the
+recorder, a C program, with it. The C compiler is the one of the machine: mise
+installs none. The build leaves out ICU, so this libical has no RSCALE, and
+Berkeley DB. libical is under LGPL-2.1 or MPL-2.0, at the user's choice.
+Nothing of its source is in this repository.
 
 ical.js takes its zones from the caller, so each of its inputs has two lines,
 told apart by `zone_data`. With `none` the input goes in as it is, and a time
@@ -25,7 +33,8 @@ with a TZID is read as a time without a zone. With `timezones-ical-library
 3.2.0` (tzdata 2026f, pinned in the same lock file) the recorder registers that
 package's VTIMEZONE for each TZID first.
 
-Each task runs with `TZ=UTC`, and two runs give the same bytes.
+Each task runs with `TZ=UTC`, and two runs from an empty target, in two
+directories, give the same bytes.
 
 The ical-rs recorder asks for zone data up to the year 9999. The library
 completes no zone past 1 January 9999, so in that year the last offset before it
@@ -82,7 +91,7 @@ in `+100000101T000000Z`.
 
 ## What the libraries could not be asked
 
-* **A policy** for a gap or an overlap. None of the three has one. The input of
+* **A policy** for a gap or an overlap. None of the four has one. The input of
   a case with another policy is recorded as it is.
 * **A length attached to a compiled plan.** It is part of no component. The one
   such case is `inexpressible`.
@@ -90,6 +99,7 @@ in `+100000101T000000Z`.
   window. `ask` names the case's question.
 * **The projection zone** of dates and floating times. ical-rs reads them as
   UTC. A case in another zone has its window in instants of that zone.
+* **An override**, for libical. [See above](#libical).
 * **A series without a master**, for ical.js. `ICAL.Event` expands a series from
   a component without RECURRENCE-ID, so these lines are `inexpressible`.
 * **A window**, for ical.js, which only iterates. The recorder keeps the
@@ -104,6 +114,34 @@ in `+100000101T000000Z`.
 * **The rest of a series after an error**, for ical.js. One `TypeError` from
   `getOccurrenceDetails` ends the walk and marks the line `failed`. Its
   `occurrences` hold what was found before, and no later instance.
+
+## libical
+
+`icalcomponent_foreach_recurrence` expands one component, and libical has no
+call that applies an override to a series. So the recorder gives it each
+component without a RECURRENCE-ID, and no override. The line of a series holds
+the instances of the master alone, as though it had no overrides. A series
+without a master is `inexpressible`, and so is a UID of a file that has
+overrides only. It gives no key, so every key is `null`. It takes a window and
+gives the occurrences that overlap it, as instants. The recorder writes them as
+dates if the DTSTART is a DATE, and without a `Z` if the DTSTART has no zone.
+
+Each parser call, walk and zone has a process of its own and 10 seconds, so that
+a call that does not return is `stopped`, and one that ends the process is
+`failed`. A process may take 2 GiB of memory. The bound is of time: the one
+`stopped` answer of these lines is the zone of `zones/until-after-the-last-year.ics`,
+and every other question took under 2 seconds when they were recorded.
+
+libical's parser drops what it cannot read and returns the rest, so a line of
+libical has three members that the others do not need:
+
+| Member | Meaning |
+|---|---|
+| `parse_errors` | The number of errors that the parser put in the components |
+| `library_error` | The error that the library had set when it returned from a walk or a zone |
+| `cut_at_nul` | The file has a NUL byte. The parser takes a C string, so it saw the bytes before it |
+
+A line is `refused` only if the parser returned no component.
 
 ## Observed
 
@@ -123,7 +161,9 @@ This is not the comparison: it is what was noticed while recording.
 | `end-alone`, an override without DTSTART | ignores it | removes the instance | returns a start of `null` |
 | `utc-key-on-a-zoned-master` | replaces the instance | replaces it | replaces it, with registered zones |
 
-All three also return answers for many series that the profile refuses, such as
+libical is not in the table: it is given no override.
+
+All four also return answers for many series that the profile refuses, such as
 a `RECURRENCE-ID` whose basis is not the master's.
 
 ## Files
@@ -137,11 +177,15 @@ are not read. A result file is named
 recorded for them. The [vendored files](#vendored-files) have their own result
 files.
 The files of `written/zones/` are for the use of a VTIMEZONE and are not
-recorded here: a later package takes them.
+recorded here: a later package takes them. Three files on a missing VERSION
+(#220), `version-and-prodid-missing.ics`,
+`version-missing-and-another-scale.ics` and
+`version-missing-before-another-version.ics`, are newer than the results and not
+recorded.
 
 | Set | Inputs |
 |---|---|
-| `written` | Every `.ics` file of `design/corpus/written/` without a VTIMEZONE of its own. The five with one are left for a later package |
+| `written` | Every `.ics` file of `design/corpus/written/` without a VTIMEZONE of its own. The five with one are [recorded with their zones](#files-with-their-own-zones) |
 | `generated` | 200 files from a fixed seed, each in June of one year: one to three events, to-dos or journals, with rules, EXDATE, RDATE, ends, durations, alarms and single overrides |
 | `irregular` | 12 files of each of 24 kinds from a fixed seed: periods, gaps and overlaps, negative lengths, names and zones the profile treats apart, folding, line ends and the others in [files/generate.rs](inputs/src/files/generate.rs) |
 
@@ -181,6 +225,9 @@ How each recorder divides a file into rows is its own choice:
   always 0, and of a file with two objects only the second is in the rows. Rows
   are one per UID among VEVENT, VTODO and VJOURNAL (`ComponentGroup` over all
   three), then one per component without a UID. It runs with `-Xmx1g`.
+* **libical**: `icalparser_parse_string` on the bytes. Several calendar objects
+  come back as the components of one, and each is an `object`. Rows are one per
+  VEVENT, VTODO or VJOURNAL without a RECURRENCE-ID, in the order of the object.
 * **ical.js**: `ICAL.parse`. It takes a string, so the recorder decodes the
   bytes as UTF-8, keeping a byte order mark. A line with `replaced_bytes` had
   bytes that are not UTF-8, and U+FFFD went in for them. A line with `kept_bom`
@@ -224,7 +271,8 @@ line of the other files:
   VEVENT, VTODO and VJOURNAL components of the object, from 0.
 * An `error` is the class alone: the name of the variant for ical-rs, the class
   and that of its cause for ical4j, the name of the error for ical.js. A panic
-  is `panic`. The messages that the recorders write themselves are whole.
+  is `panic`. The errors of libical are its own fixed texts, which name a class.
+  The messages that the recorders write themselves are whole.
 * A value of ical.js that is no time is `other`.
 
 `object`, `status`, `occurrences`, `more`, `window`, `kept_bom` and
@@ -243,9 +291,9 @@ does not say that a series is empty.
 
 ### A series that does not end
 
-`ICAL.Event` does not return from the series of
-`icalendar/calendars-invalid_duration.ics`, whose DURATION is
-`P999999999999999999W`. The recorder ends a series of a vendored file after 20
+In `icalendar/calendars-invalid_duration.ics`, whose DURATION is
+`P999999999999999999W`, `next()` and `getOccurrenceDetails` return, and
+`endDate.toUnixTime()` on the end that `getOccurrenceDetails` gives does not. The recorder ends a series of a vendored file after 20
 seconds. That row is `stopped`, and its `occurrences` are empty. The limit is
 the recorder's and not the library's.
 
@@ -270,3 +318,151 @@ three libraries used the definition of the file and not their own zone data.
 | ical-rs | 203 | 5 | 160 | 0 | 0 | 0 |
 | ical4j | 159 | 49 | 119 | 7 | 0 | 0 |
 | ical.js, each way of giving zones | 200 | 8 | 132 | 5 | 20 | 1 |
+| libical | 205 | 3 | 151 | 0 | 10 | 0 |
+
+## Files with their own zones
+
+The same tasks give each library the files that define their own time zones,
+and also ask it for the offsets of those zones. A result file is named
+`ical-zones-<library>-<version>-<set>.jsonl`. The programs that write the inputs
+are [zones.rs](inputs/src/zones.rs) and
+[zones/generate.rs](inputs/src/zones/generate.rs).
+
+| Set | Inputs |
+|---|---|
+| `written` | Every `.ics` file of `design/corpus/written/zones/`, and the five files beside that directory that have a VTIMEZONE |
+| `generated` | 12 files of each of 12 kinds from a fixed seed: yearly rules from 2007 and from 1601, onsets written one by one, a change of rules, names of the zone data with a definition that agrees, disagrees or covers two years, a single offset, offsets of parts of an hour, an end in a second zone, one name in two objects and a Windows name |
+| `vendored` | The 81 [vendored files](#vendored-files) that have a VTIMEZONE. Their lines hold what a line of a vendored file may hold, the ranges and the offsets |
+
+Nothing under `design/corpus/` changes, and no expected answer is read. The
+cases that `cases.rs` describes by parts have no file and are not recorded. The
+eleven files of the limit on the days of a definition (#194), `days-*.ics` and
+`count-does-not-bound-the-days.ics`, are newer than the results and not
+recorded.
+
+### The window and the ranges
+
+A line has one `window` for its occurrences. It reaches from 40 days before the
+first date that a VEVENT, VTODO or VJOURNAL writes in DTSTART, DTEND, DUE,
+RDATE, EXDATE or RECURRENCE-ID to five years after the last such date, at
+03:07:13. A file without one has its window from January 1, 2024.
+
+`ranges` are the spans of time in which the offsets of the zones are read. Every
+year that the file writes in one of those properties, in a definition or
+outside it, or in the UNTIL of a rule, gives the span from January 1 of two
+years before it to January 1 of three years after it. Spans that touch are one.
+Both stay inside the years 1 to 9999.
+
+For a vendored file one more year counts: a yearly rule of a definition with a
+COUNT gives the year of its DTSTART and COUNT − 1 intervals, the year of its
+last onset if every year has one. Such a rule can end far from every written
+year.
+
+### A line
+
+A line is like [a line of a file](#files), with two differences.
+
+An occurrence is `[key, start, end, start offset, end offset]`. An offset is in
+seconds east of UTC, and `null` where the library gives none: ical-rs and
+libical give none, ical4j and ical.js give none for a date or a time without a
+zone.
+
+A line that was read also has `zones`. Each has `object`, `tzid`, `status`,
+and `error` or `offsets` and `more`. `offsets` follows `ranges`: each entry is
+the offset at the start of the range and the changes in it, each as
+`[instant, offset]`. At most 200 changes of a range are written, and `more`
+says that others were left out.
+
+| Library | The zones of a line | How an offset is read |
+|---|---|---|
+| ical-rs | Those of `tzdb::zones` for each object: every VTIMEZONE, then the bundled zone of each other TZID that it knows | `IcalTz::local` at the start of a range, then the zone's own transitions, which is what `local` reads |
+| ical4j | Every TZID that the returned calendar names or defines, with the zone of `TzId.toZoneId` on the parser's registry. `object` is always 0 | `ZoneRules.getOffset`, sampled every six hours and narrowed to the second |
+| ical.js | Every TZID that an object names or defines, with `getTimeZoneByID` of its calendar, else the registered zone. `offsets` is `null` if there is neither | `convertToZone`, sampled and narrowed the same way |
+| libical | Every TZID that an object names or defines, with `icalcomponent_get_timezone` of the object, else a built-in zone, as for a date of the file. `offsets` is `null` if there is neither | `icaltimezone_get_utc_offset_of_utc_time`, sampled and narrowed the same way |
+
+For ical4j, ical.js and libical, two changes less than six hours apart that undo each
+other are not seen.
+
+The ical4j recorder clears the parser's registry after each file. ical4j takes
+the ids of its zones from a pool of the process.
+
+ical.js has three lines for each input, told apart by `zone_data`: `none`, with
+nothing registered; `file`, with each VTIMEZONE of the file registered in
+`ICAL.TimezoneService` under its TZID; and the zone package, as for the files.
+
+For ical.js, `convertToZone` looks the offset of an instant up with the UTC
+reading as though it were a reading of the zone. So an instant in its `offsets`
+is the reading at which the offset changes, written with a `Z`, and not the
+instant of the change. Before the first onset of a definition it gives 0.
+
+ical.js bounds no work, and did not return from some rules that give no date or
+very many. So in this mode each walk over a series and each zone has 10 seconds,
+and is `stopped` after that. The lines with `stopped` are of 34 files of
+`zones/`: definitions with a rule by the second on February 30, and
+`labels-after-the-last-year-are-not-counted`, with a rule by the second from
+December 31, 9999. The bound is of time, so a machine many times slower could
+stop a question that this one answered. Every question that ended took under one
+second when these lines were recorded. [libical](#libical) has its own bound of
+10 seconds.
+
+### The vendored definitions
+
+The ranges of each vendored file reach the last onset of each of its
+definitions:
+
+* One definition has a rule with a COUNT, `posix/Europe/Vaduz` in
+  `icalendar/calendars-timezone_rdate.ics`: 15 yearly onsets from 1981. The last
+  is in 1995. libical puts it on September 24, 1995, inside a range. The other
+  three refuse the file.
+* Every other bounded rule of a definition ends with an UNTIL, whose year is
+  written. The other onsets are written one by one, or their rule has no end.
+
+No range of a vendored file has more than 200 changes.
+
+### How each uses a VTIMEZONE
+
+This is what was seen. The files named are in `design/corpus/written/zones/`,
+and the others are generated.
+
+| Library | When a definition in the file is used | A name without a definition |
+|---|---|---|
+| ical-rs | Always, known names included. For a name that the zone data knows, the data fills in what the definition does not cover | The bundled zone. A name that neither knows is read as a time without a zone |
+| ical4j | Always, known names included, and nothing is filled in | The bundled zone. A name that neither knows fails the row with `ZoneRulesException` |
+| ical.js | Always for a definition in the same calendar object, known names included, also with the zone package registered | With nothing registered, a time without a zone. A registered zone of the name is used |
+| libical | Always for a definition in the same calendar object, known names included, and nothing is filled in | The built-in zone. A name that neither knows is read as a time without a zone |
+
+The evidence:
+
+* `definition-of-a-known-name` defines `Asia/Tokyo` with offsets of +01:00 and
+  +02:00. All three put 12:00 on March 29, 2025 at 11:00Z. The offsets of
+  ical-rs for that zone begin at +09:00, from the zone data, and change to those
+  of the file at its first onset. The generated files
+  `known-name-that-disagrees-*` show the same with other names.
+* In the generated file `known-name-of-some-years-0`, New York is written for 2016
+  and 2017 only and the series is in 2020. ical-rs reads it in summer time, from
+  the zone data. ical4j keeps the last offset of the file, and so does ical.js.
+  In `known-name-of-some-years-3` the series is before the written years and the
+  file is three hours from New York: ical-rs reads New York, ical4j the offset
+  that the file says came before its first onset, and ical.js offset 0.
+* `known-name-without-a-definition` has `Asia/Tokyo` without one. ical-rs and
+  ical4j read it at +09:00, ical.js only with the zone package.
+* `unknown-name-without-a-definition` and `name-in-another-case`: ical-rs gives
+  a time without a zone, ical4j fails.
+* `definition-in-another-object` has the definition in the first calendar object
+  and a second event without one in the second. ical-rs and ical.js give the
+  second a time without a zone. ical4j returns one calendar, the second, and
+  reads its event by the definition of the first. ical.js does that too when the
+  definitions are registered, which the `file` lines show.
+* `definition-in-a-skipped-component`: a VTIMEZONE inside another component
+  defines nothing for ical.js, and ical4j fails.
+
+libical shows the same with the same files. It puts
+`definition-of-a-known-name` at 11:00Z. In `known-name-of-some-years-0` it keeps
+the last offset of the file, and in `known-name-of-some-years-3` it reads the
+series before the written years at the offset that the file says came before its
+first onset, both as ical4j does. It reads `known-name-without-a-definition` at
++09:00. It gives a time without a zone for `unknown-name-without-a-definition`,
+`name-in-another-case`, the second object of `definition-in-another-object` and
+`definition-in-a-skipped-component`. A VTIMEZONE without a VCALENDAR around it
+gives libical no zone, as in the vendored
+`icalendar/timezones-issue_237_brazilia_standard.ics`.

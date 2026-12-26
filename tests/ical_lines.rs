@@ -3,9 +3,13 @@
 //!
 //! Every expected value is derived by hand from docs/icalendar.md, and the
 //! files are the examples there: file A or file B with changes by line number.
-//! Reading does not evaluate dates, rules or zones yet. An example whose fault
+//! Reading does not evaluate dates, rules or zones, which tests/ical.rs does. An example whose fault
 //! or occurrences come from those is here only to show that its lines have no
 //! fault, and says so with `clean`.
+#[path = "support/file.rs"]
+mod file;
+
+use file::File;
 use occura::recurrence::ical::{Event, Fault, Kind, Lines, Stream};
 use occura::recurrence::{Error, Reason, Zone, Zones};
 use Error::{InputLimit, Invalid, Unsupported};
@@ -34,47 +38,6 @@ const OVERRIDE: [&str; 7] = [
     "END:VCALENDAR",
 ];
 const UID: Option<&str> = Some("a@example.com");
-
-/// The lines of a file, each with those inserted after it. Changes name the
-/// lines of the unchanged file.
-#[derive(Clone)]
-struct File(Vec<Vec<Vec<u8>>>);
-
-impl File {
-    fn new<'a>(lines: impl IntoIterator<Item = &'a &'a str>) -> Self {
-        let lines = lines.into_iter();
-        Self(lines.map(|line| vec![line.as_bytes().to_vec()]).collect())
-    }
-    /// `n` = `line`
-    fn set(mut self, n: usize, line: impl AsRef<[u8]>) -> Self {
-        self.0[n - 1][0] = line.as_ref().to_vec();
-        self
-    }
-    /// `n` + `lines`
-    fn after<T: AsRef<[u8]>>(mut self, n: usize, lines: impl IntoIterator<Item = T>) -> Self {
-        let lines = lines.into_iter().map(|line| line.as_ref().to_vec());
-        self.0[n - 1].extend(lines);
-        self
-    }
-    /// `n` −
-    fn cut(mut self, lines: impl IntoIterator<Item = usize>) -> Self {
-        for n in lines {
-            self.0[n - 1].remove(0);
-        }
-        self
-    }
-    fn ending(&self, end: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for line in self.0.iter().flatten() {
-            out.extend_from_slice(line);
-            out.extend_from_slice(end);
-        }
-        out
-    }
-    fn octets(&self) -> Vec<u8> {
-        self.ending(b"\r\n")
-    }
-}
 
 fn a() -> File {
     File::new(&A)
@@ -508,7 +471,6 @@ fn version_and_scale() {
     clean(a().set(2, "VERSION;X-A=1:2.0"));
     let parameter = Invalid(Reason::Parameter);
     refused(a().set(2, "VERSION;X-A:2.0"), parameter, 2);
-    refused(a().cut([2]), Invalid(Reason::IcalVersion), 1);
     clean_at(a().cut([2]).after(10, ["VERSION:2.0"]), 3);
     clean_at(a().cut([3]), 3);
     clean_at(
@@ -521,8 +483,28 @@ fn version_and_scale() {
     // Each object has its own, and a fault in one fails the stream.
     let second = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
     refused(a().after(11, second), version, 13);
+}
+
+#[test]
+fn an_object_without_a_version() {
+    let no_version = a().cut([2]);
+    clean_at(no_version.clone(), 3);
+    // Nor is PRODID needed.
+    clean_at(a().cut([2, 3]), 2);
+    // The second object has no components and so no rows.
     let second = ["BEGIN:VCALENDAR", "END:VCALENDAR"];
-    refused(a().after(11, second), Invalid(Reason::IcalVersion), 12);
+    clean(a().after(11, second));
+    // The rest of the object is checked as always.
+    let scale = no_version.clone().after(3, ["CALSCALE:JULIAN"]);
+    refused(scale, Unsupported(Reason::IcalScale), 3);
+    // The object ends on line 10.
+    refused(no_version.clone().after(11, ["X-A:1"]), STRUCTURE, 11);
+    // END:VTODO on line 9 meets the open VEVENT.
+    refused(no_version.clone().set(10, "END:VTODO"), STRUCTURE, 9);
+    // The first object has 10 lines, so the VERSION is on line 12.
+    let other = ["BEGIN:VCALENDAR", "VERSION:1.0", "END:VCALENDAR"];
+    let version = Unsupported(Reason::IcalVersion);
+    refused(no_version.after(11, other), version, 12);
 }
 
 #[test]

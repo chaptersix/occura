@@ -93,7 +93,13 @@ pub struct Schedule {
 /// Read one date of a line, as its parameters and its form say.
 fn date(item: &str, is_date: bool, tz: Option<&str>) -> Result<(Basis, i64), Error> {
     Ok(match (is_date, tz, item.ends_with(['Z', 'z'])) {
-        (true, None, false) => (Basis::Date, calendar::parse_date(item)?),
+        // `Until::parse` has another fault for this, since a time can follow.
+        (true, None, false) => match calendar::parse_date(item) {
+            Err(Error::Invalid(Reason::DateTimeSyntax)) => {
+                return Err(Error::Invalid(Reason::DateSyntax))
+            }
+            day => (Basis::Date, day?),
+        },
         (false, Some(id), false) => (Basis::Zoned(id.into()), calendar::parse_local(item)?),
         (false, None, false) => (Basis::Floating, calendar::parse_local(item)?),
         (false, None, true) => (Basis::Utc, item.parse::<Instant>()?.0),
@@ -102,6 +108,7 @@ fn date(item: &str, is_date: bool, tz: Option<&str>) -> Result<(Basis, i64), Err
 }
 /// Remove each line break that is followed by a space or tab, and that blank.
 /// A single pass, so removing one fold cannot create another.
+#[inline(always)]
 fn unfold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -127,6 +134,86 @@ fn split_unquoted(text: &str, separator: char) -> Option<(&str, &str)> {
         c == separator && !quoted
     })?;
     Some((&text[..at], &text[at + 1..]))
+}
+
+/// The name of a content line, its parameters and its value.
+#[inline(always)]
+fn content(line: &str) -> Result<(&str, Option<&str>, &str), Error> {
+    let (header, value) = split_unquoted(line, ':').ok_or(Error::Invalid(Reason::ContentLine))?;
+    Ok(match split_unquoted(header, ';') {
+        Some((name, rest)) => (name, Some(rest), value),
+        None => (header, None, value),
+    })
+}
+
+/// What the parameters of a line with dates say.
+struct Parameters<'a> {
+    tz: Option<&'a str>,
+    is_date: bool,
+    is_period: bool,
+}
+impl<'a> Parameters<'a> {
+    /// `period` tells whether the property can have periods. Any parameter but
+    /// VALUE and TZID goes to `other`, with its name in capitals.
+    #[inline(always)]
+    fn read(
+        mut parameters: Option<&'a str>,
+        period: bool,
+        mut other: impl FnMut(&str, &'a str) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
+        let mut tz = None;
+        let mut is_date = None;
+        let mut is_period = false;
+        while let Some(rest) = parameters {
+            let field = match split_unquoted(rest, ';') {
+                Some((field, rest)) => {
+                    parameters = Some(rest);
+                    field
+                }
+                None => {
+                    parameters = None;
+                    rest
+                }
+            };
+            let (key, id) = field
+                .split_once('=')
+                .ok_or(Error::Invalid(Reason::Parameter))?;
+            if matches!(id, "" | "\"\"") {
+                return Err(Error::Invalid(Reason::EmptyParameter));
+            }
+            match key.to_ascii_uppercase().as_str() {
+                "VALUE" if is_date.is_none() => {
+                    is_date = Some(match id.to_ascii_uppercase().as_str() {
+                        "DATE" => true,
+                        "DATE-TIME" => false,
+                        "PERIOD" if period => {
+                            is_period = true;
+                            false
+                        }
+                        _ => return Err(Error::Unsupported(Reason::ValueType)),
+                    })
+                }
+                "TZID" if tz.is_none() => {
+                    // Quotes delimit the value and are not part of it.
+                    let id = id
+                        .strip_prefix('"')
+                        .and_then(|id| id.strip_suffix('"'))
+                        .unwrap_or(id);
+                    if id.contains('"') {
+                        return Err(Error::Invalid(Reason::ParameterQuotes));
+                    }
+                    tz = Some(id)
+                }
+                "TZID" | "VALUE" => return Err(Error::Invalid(Reason::DuplicateParameter)),
+                key => other(key, id)?,
+            }
+        }
+        Ok(Self {
+            tz,
+            is_date: is_date.unwrap_or(false),
+            is_period,
+        })
+    }
 }
 
 impl Schedule {
@@ -208,12 +295,7 @@ impl Schedule {
         let mut duration = None;
         let unfolded = unfold(text);
         for line in unfolded.lines().filter(|line| !line.is_empty()) {
-            let (header, value) =
-                split_unquoted(line, ':').ok_or(Error::Invalid(Reason::ContentLine))?;
-            let (name, mut parameters) = match split_unquoted(header, ';') {
-                Some((name, rest)) => (name, Some(rest)),
-                None => (header, None),
-            };
+            let (name, parameters, value) = content(line)?;
             let kind = name.to_ascii_uppercase();
             match kind.as_str() {
                 "DTSTART" | "DTEND" | "RDATE" | "EXDATE" => {}
@@ -235,55 +317,13 @@ impl Schedule {
                 "" => return Err(Error::Invalid(Reason::ContentLine)),
                 _ => return Err(Error::Unsupported(Reason::Property)),
             }
-            let mut tz = None;
-            let mut is_date = None;
-            let mut is_period = false;
-            while let Some(rest) = parameters {
-                let field = match split_unquoted(rest, ';') {
-                    Some((field, rest)) => {
-                        parameters = Some(rest);
-                        field
-                    }
-                    None => {
-                        parameters = None;
-                        rest
-                    }
-                };
-                let (key, id) = field
-                    .split_once('=')
-                    .ok_or(Error::Invalid(Reason::Parameter))?;
-                if matches!(id, "" | "\"\"") {
-                    return Err(Error::Invalid(Reason::EmptyParameter));
-                }
-                match key.to_ascii_uppercase().as_str() {
-                    "VALUE" if is_date.is_none() => {
-                        is_date = Some(match id.to_ascii_uppercase().as_str() {
-                            "DATE" => true,
-                            "DATE-TIME" => false,
-                            "PERIOD" if kind == "RDATE" => {
-                                is_period = true;
-                                false
-                            }
-                            _ => return Err(Error::Unsupported(Reason::ValueType)),
-                        })
-                    }
-                    "TZID" if tz.is_none() => {
-                        // Quotes delimit the value and are not part of it.
-                        let id = id
-                            .strip_prefix('"')
-                            .and_then(|id| id.strip_suffix('"'))
-                            .unwrap_or(id);
-                        if id.contains('"') {
-                            return Err(Error::Invalid(Reason::ParameterQuotes));
-                        }
-                        tz = Some(id)
-                    }
-                    "TZID" | "VALUE" => return Err(Error::Invalid(Reason::DuplicateParameter)),
-                    _ => return Err(Error::Unsupported(Reason::Parameter)),
-                }
-            }
+            let other = |_: &str, _: &str| Err(Error::Unsupported(Reason::Parameter));
+            let Parameters {
+                tz,
+                is_date,
+                is_period,
+            } = Parameters::read(parameters, kind == "RDATE", other)?;
             for item in value.split(',') {
-                let is_date = is_date.unwrap_or(false);
                 let (first, last) = match is_period.then(|| item.split_once('/')) {
                     Some(Some((first, last))) => (first, Some(last)),
                     Some(None) => return Err(Error::Invalid(Reason::ValueType)),
@@ -384,6 +424,8 @@ mod query;
 mod query_time;
 pub use query_time::{IntoQueryTime, QueryTime};
 mod resolution;
+mod series;
+pub use series::{Series, SeriesBuilder};
 mod set;
 pub use set::{Occurrences, RecurrenceSet};
 mod spans;
@@ -403,3 +445,5 @@ pub mod ical;
 pub use zone::IanaZones;
 #[cfg(feature = "ical")]
 pub use zone::Zones;
+#[cfg(feature = "ical")]
+mod readings;

@@ -30,6 +30,7 @@ included.
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
 | `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
+| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` against stand-in types, in seconds. It proves nothing |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
@@ -185,14 +186,25 @@ answer that differs. [Its README](../design/comparisons/ends/README.md)
 ties each rule to RFC 5545 or RFC 4791 §9.9, explains each difference and lists
 what is not compared.
 
+#### Sets in the model
+
+A set is asked as [the contract](engine.md#when-a-member-of-a-set-fails) says: a search
+or a test asks each member of one kind, the first fault of a step in the fixed order is
+reported, and the first failing step ends the query. A member is a plan, another set, or
+anything that answers the two questions of a step: a series, or `Given`, which stands for a
+type of the caller with chosen starts and faults.
+[duration_sets.rs](../design/duration_sets.rs) has a test for each sentence, in every
+order of the members. It also covers
+[a civil range error](engine.md#civil-range-errors-at-a-transition), which makes a member
+fail with `OutOfRange`. The model counts no work, so [the budget of a
+step](engine.md#the-budget-of-a-step) is not modelled, and `BudgetExceeded` comes only
+from a `Given`.
+
 #### Periods and UTC values in the model
 
 The model also reads [RDATE with periods](rfc5545.md#rdate-with-periods) and
 [UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start), from those two
-sections alone. The evaluator reads both, with
-[the examples as tests](../tests/durations.rs). Of the hand-derived cases, only
-the [rows on faulty date lines](#the-evaluator-against-the-cases-and-the-model) are compared
-with both so far.
+sections alone. [The evaluator is compared with it](#periods-and-utc-values-compared).
 [duration_periods.rs](../design/duration_periods.rs) holds the model's own tests, in the
 target `durations`:
 
@@ -208,9 +220,8 @@ target `durations`:
   interesting cases.
 
 The order of two faults in one line, or of two starts that fail, follows the sentences
-that the profile has for it. Two of its answers cannot be compared before the evaluator
-reads periods: a repeated `VALUE=PERIOD` on an RDATE, and a `Z` in a period with a TZID.
-The model has no query for starts and so no `KnownEmpty`, and it counts no work.
+that the profile has for it. The model does not tell `KnownEmpty` from `Exhausted`, and it
+counts no work.
 
 #### The evaluator against the cases and the model
 
@@ -218,7 +229,7 @@ The model has no query for starts and so no `KnownEmpty`, and it counts no work.
 It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
 `resume_overlapping`, and the last two and `matches` also on a `RecurrenceSet`:
 
-* Every hand-derived case. 254 of 255 are compared whole: every start with its end,
+* Every hand-derived case. 329 of 330 are compared whole: every start with its end,
   one end, a page with its cursor, or the fault. The other has a start in year 1,
   where an interval has none. A case that lists all occurrences of a set is read one
   start at a time, since a page fails as a whole if one end is `OutOfRange`.
@@ -249,15 +260,10 @@ Every count is asserted for the fixed seed. A change of a generator changes them
 look at what moved before you update one. Reasons of `Invalid` are not compared,
 because the model has only one.
 
-A query in one class, the set member order, is counted under its name and never as
-agreement. One member fails and another member of the same kind has the start.
-[The outcome](engine.md#when-a-dst-error-affects-a-query) is unspecified, and the
-evaluator's depends on the order of the members
-([issue 156](https://github.com/chaptersix/occura/issues/156)). A fault of a label and
-the right answer are both accepted: `members_that_fail_and_have_the_start`. The model
-answers `Answer::Open` for `matches` whenever a member fails. Where the text settles the
-outcome, `outcomes` derives it from the model's answer for each member, and the
-comparison requires it: `matches_on_a_set_with_a_member_that_fails`.
+Every query on a set agrees with the model, whatever the order of its members. The
+smallest sets with a member that fails beside one with the start are
+`members_that_fail_and_have_the_start` and `matches_on_a_set_with_a_member_that_fails`.
+[Another target](#the-order-of-the-members) asks every order.
 
 The model answers `Unsynchronized` for a timed start with BYHOUR=24 or BYSECOND=60.
 No generated input has one.
@@ -292,10 +298,136 @@ Not covered: `work` and `BudgetExceeded`, folded lines, quoted zone names and
 other faults that are older than these two properties, rules in elapsed time,
 and the default policy of Vixie cron, whose starts are given.
 
+#### Periods and UTC values, compared
+
+Two more files of the target `durations` compare
+[RDATE with periods](rfc5545.md#rdate-with-periods) and
+[UTC values on a zoned start](rfc5545.md#utc-values-on-a-zoned-start). Their author wrote
+neither side.
+
+By hand, whole:
+
+* 75 cases in the table `PERIODS` of
+  [duration_cases.rs](../design/duration_cases.rs): every row of the profile's tables of
+  examples, and the examples in its text. The model and the evaluator run them. The other
+  implementations do not.
+* Every assertion of [duration_periods.rs](../design/duration_periods.rs), and its two
+  properties. [duration_periods_evaluator.rs](../design/duration_periods_evaluator.rs)
+  includes that file a second time, with the evaluator behind the names that it asks. A
+  new assertion there is thus compared too. The file also asserts where a search begins
+  and how many starts it tests, which no query returns. Both are measured. The first is
+  the distance from which a repeated label still fails a query, with the lengths of the
+  same event. That event is moved to a change of November 2025, and the profile's formula
+  then gives the bound of the window, so this checks how far a search goes back and not
+  the instant at which the search of the query itself begins. The second is the
+  least budget of the overlap query less that of `between` over the same instants, since
+  [each end costs one more unit](engine.md#search-and-work).
+
+Generated, in [duration_periods_compared.rs](../design/duration_periods_compared.rs):
+
+* 6,000 events near the changes of the same 12 zones and under all 25 policies, each with
+  up to five more dates. These are periods with an end or a duration, plain RDATEs and
+  EXDATEs, in UTC or as the start is written. Many share an instant with a start of the
+  event or with each other, and some periods begin up to 400 days before the change. The
+  counts name each such situation, for example two periods at one start or a UTC EXDATE at
+  a zoned period. For an event that compiles, `end_of`, `matches` and `next` are
+  asked at each date, each start near the change and the seconds beside them. Four windows
+  are read as [above](#the-evaluator-against-the-cases-and-the-model), with all pages
+  joined against one call. Two are read with `between` and `resume`.
+* 2,500 sets of three such events around one change, or with two in a set of their own:
+  the same pages, `matches`, `next` and `between`. A rule there without an end gets an
+  UNTIL 30 days after the change, so that a set whose exclusions remove every start does
+  not search to the year 9999. `an_exclusion_that_removes_every_start` is one set that
+  does, by hand.
+* 20,000 fragments of good and faulty lines in any order, for the fault that is reported.
+  Where the first fault is one for which the profile names the reason of `Invalid`, the
+  reason is compared too. That is a bad parameter or a `Z` on a line with TZID.
+
+For a single event this comparison does not use the model's queries for starts. The
+overlap query on the event without lengths answers `between`, and that query up to the
+next start tells whether a rejected label fails `next`. For a set under a policy that
+rejects a label it does use them.
+
+Every answer agrees. The counts are asserted for the fixed seed. A
+failure shrinks and is repeated as above, with `periods_compared` as the name of the tests.
+It saves its seed in `design/duration_periods_compared.proptest-regressions`.
+They add 10 to 13 seconds to the design tests on four cores.
+`mise run fresh-properties` runs them [from a new seed](#fresh-seeds).
+
+Not covered: `first_page` and `next_page`, `work` beyond the count of tested starts, the
+instant at which the search of a query begins, quoted parameters except in the
+hand-derived lines, cron and Temporal plans in one set with a period, and rules in elapsed
+time.
+
+#### Sets with a member that fails
+
+[set_cases.rs](../design/set_cases.rs) is a table of hand-derived cases for
+[the rules for a member that fails](engine.md#when-a-member-of-a-set-fails) and for
+[those of a Temporal plan](temporal.md#queries-and-work). Each case quotes the sentence
+that it rests on, and its answer holds for every order of the members, also inside a
+set in a set. `orders` lists them, and whoever runs a case runs them all. A member is a
+fragment, a set, a series, a Temporal plan or a type of the caller with given starts
+and faults, which can also need a given budget.
+
+The models run the table, each case in every order that `orders` lists:
+
+| Test target | Cases of 126 | A member that the model cannot express |
+|---|---|---|
+| `durations` | 94 | A series, a Temporal plan |
+| `series`, with every plan as a series without overrides | 104 | A Temporal plan |
+| `temporal`, for a set of one Temporal plan | 8 | Any other member |
+
+The 14 cases about [the budget of a step](engine.md#the-budget-of-a-step) run in no model,
+since no model counts work. A type of the caller that no budget satisfies is a member that
+always fails, so the cases with one do run.
+[set_models.rs](../design/set_models.rs) holds the runner of the first two targets. Each
+target names the cases that it leaves out with the reason, or for `temporal` the ones that
+it runs, and fails if that list is not exact.
+
+[set_evaluator.rs](../design/set_evaluator.rs) runs the table through the evaluator in the
+target `set_order`: all 126 cases, those about a budget included.
+
+[set_table.rs](../design/set_table.rs) checks the form of the table: the documents have
+each quoted sentence, each sentence has a case, instants and answers are well formed, and a
+case has at least two orders. It also checks that every runner reads the table.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test set_table
+cargo test --locked --manifest-path design/Cargo.toml --test durations --test series --test temporal sets_with_a_member_that_fails
+cargo test --locked --manifest-path design/Cargo.toml --test set_order hand_cases_in_every_order
+```
+
+#### The order of the members
+
+[set_order.rs](../design/set_order.rs) needs no model. It asks a generated set or Temporal
+spec the same questions in several orders of its members. Every order must give the same
+answer or fault, and need the same least budget:
+
+* 600 sets of two to four members, in every order of the members and with the lists
+  inside a member as they are and turned round. A member is a rule, a cron expression, a
+  Temporal spec, a type of the caller with given starts, faults and a least budget, or a set
+  of these. They lie near the changes of real and made-up zones, one of them in the last
+  hours of the year 9999, and mostly under policies that reject a label.
+* 600 Temporal specs, in every order of the calendars and of the exclusions. Cron strings
+  and intervals are turned round.
+* 12 questions for each: `matches`, `next`, `between`, `overlapping` and the two ways to
+  resume, in windows that often end in the last second after a start. The least budget is
+  found by bisection, up to 1,024 units.
+
+One test counts how often a member fails beside another with the start, so that the
+properties cannot pass on easy sets. The smallest counterexamples of the evaluator before
+this rule are named tests. An evaluator that is wrong in the same way in every order passes
+the two properties. The hand-derived cases and the comparisons with the models find that. It
+takes about 15 seconds.
+
+```sh
+PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --manifest-path design/Cargo.toml --test set_order
+```
+
 ### Series
 
-The engine does not have [overrides](rfc5545.md#overrides) or
-[the queries on a series](engine.md#a-series-and-its-overrides) yet.
+`Series` has [overrides](rfc5545.md#overrides) and
+[the queries on a series](engine.md#a-series-and-its-overrides) without ranges.
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -325,10 +457,32 @@ fails the pinned list until a reader is in front of the model.
 cargo test --locked --manifest-path design/Cargo.toml --test series --test series_table --test series_compared
 ```
 
+[series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
+engine. 236 of the 342 pass. The other 106 have a key with `RANGE=THISANDFUTURE`. They
+are listed by name as waiting, and a test compares that list with the keys of the cases. The
+engine and the model are not compared with each other yet.
+
+The tests of the crate itself are in [tests/series.rs](../tests/series.rs) and
+[series_tests.rs](../src/recurrence/series_tests.rs). The first has the examples of the
+profile, the order of the faults of building, and two properties. One compares every query
+on random overrides with the items computed one by one. The other checks that a query under an
+error policy fails exactly where `between` on the plan does. The second measures effort: a series
+without overrides spends what its plan spends, and a query on one with 65,536 overrides
+examines those in reach and no more than 34 others.
+
+```sh
+cargo test --locked --test series
+cargo test --locked --lib --features iana series
+cargo test --locked --manifest-path design/Cargo.toml --test series_evaluator
+```
+
 `mise run fresh-properties` also runs the properties of `series` [from a new
 seed](#fresh-seeds).
 
-A failed query returns every fault that it may report. Accept any of them.
+A failed query on a series returns every fault that it may report, since the profile leaves
+the choice between its intervals open. Accept any of them. A set is
+[that of the model of event ends](#sets-in-the-model), with the series as members, so it
+returns several only if a series in it may choose.
 
 Not covered: `work` and `BudgetExceeded`, the syntax of calendar files, members of
 a set that are cron or Temporal plans, the empty schedule as a master, and a master with
@@ -483,10 +637,9 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
-[The Python package](../bindings/python/README.md) runs `spans` and passes
-`length` in `cases` and `batches`. Its runner fails on a list that it does not
-know. The WebAssembly binding has no calls for `spans` yet and has a skipped
-test that says so (package D10 of [the plan](../design/calendar.md)).
+[The Python package](../bindings/python/README.md) and the
+[WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
+`batches`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -545,12 +698,18 @@ tests that itself. [The batch tests](../host/tests/batch.rs) do so for this
 crate.
 
 `mise run wasm` runs the file through the
-[TypeScript wrapper](wasm.md) in Node.
+[TypeScript wrapper](wasm.md) in Node. Its
+[tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
+streamed, with `overlapping` of each row, and check what only this binding can
+get wrong: the buffers of the new exports, the room for entries and numbers
+that WebAssembly would wrap.
 
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. For each target,
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans
+and batch targets run side by side, the first two in two
+halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
@@ -567,12 +726,9 @@ of each start by `end_of`, from well before the bound that the search uses. It
 also checks the order of the argument faults, that pages join, that a budget
 either runs out or gives the full answer, and for a rule the bound on work
 against a query for starts. A set is compared with the model only while the
-window ends within 100 of its starts. One class is not compared, the order of a
-set's members, as [the model of event ends](#event-ends-and-overlap) defines it.
-`fuzz/seeds/spans/member-order` holds that class,
-`fuzz/seeds/spans/until-before-start` an UNTIL before the start, and
-`fuzz/seeds/spans/last-second` a set with a rejected label that projects first
-to the last second of the window. The cron
+window ends within 100 of its starts. Seeds in `fuzz/seeds/spans/` hold a set
+whose members disagree on a rejected label, an UNTIL before the start and a label
+that projects first to the last second of the window. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,
@@ -812,6 +968,31 @@ model found nothing in its lookback of 40 days, or three years in UTC, only
 an instant inside that span is a failure. The model has no Temporal dialect,
 so that one has hand vectors alone.
 
+Those windows all hold their transition or start within half a day of it. A
+change of a day also decides about windows that
+[end a day before it](cron.md#labels-that-a-window-needs). For these
+`wide_changes_by_definition` takes every bundled change of 23 hours or more, and
+tables with changes of 24 to 48 hours. It puts the end or the start of a window
+within two seconds of a projection of a label that the change leaves out or
+repeats, with the other end days away. The expected answer applies the rule in
+that section to the listed labels. Every policy is used, with the error policies,
+in pages, overlap queries, `next`, `previous` and Temporal specs, in the bundled
+zone and in a table with the same change. It runs 20 cases for each one that
+`PROPTEST_CASES` asks for.
+
+No bundled zone has a gap of more than 24 hours, or two wide changes within a
+week. The unit test `wide_changes_match_a_table` in
+[the evaluator's tests](../src/recurrence/cron/tests.rs) writes such zones as
+TZif data and compares them with tables. [Hand-derived cases](../tests/day_changes.rs)
+cover Apia, Kwajalein, Kiritimati, Kanton and Fakaofo.
+
+A search passes over labels that its window does not need. The unit tests
+`skipped_labels_are_not_needed` and `skipped_labels_are_not_needed_in_iana_zones`
+compare each such step with the instants of the labels themselves: every label in
+tables with offsets of a few minutes, and a sample at one change of each bundled
+zone. Tests with small budgets bound the labels that an expression for every
+second visits near a change and years after a cursor.
+
 For Quartz and EventBridge a second generator puts one odd item in an
 otherwise valid expression: up to three range ends and up to two steps, each
 a value, a special token, a near miss of one, `*` joined to other text, text
@@ -851,6 +1032,46 @@ exclusions and bounds, and compare pages with `resume`, `next` chains,
 windows around real offset changes, 1970 and the end of 2100, with the
 default and with random explicit policies.
 
+Under an error policy `Queries` in the model answers `matches`, `next`, `between` and the
+overlap query with the fault that [the profile](temporal.md#queries-and-work) gives, for
+lengths in seconds. Its tests in temporal.rs follow the sentences of that section, with
+the calendars and the exclusions in both orders. They ask the model alone.
+
+[temporal_faults.rs](../design/temporal_faults.rs) compares the evaluator with those
+answers, for 20,000 generated specs in six zones that change their offset. Calendars,
+exclusions, bounds and questions lie on quarters of an hour near a change, so that a
+rejected label often meets a start. `matches`, `next` and the overlap query agree
+everywhere. `between` and `resume` agree except in 88 of 80,000 pages with a rejected
+label after the lookahead. There the evaluator fails and the model gives the page, because
+the evaluator [can read a calendar beyond its lookahead](temporal.md#queries-and-work).
+Each such page has to fail in the model too when it is longer:
+`a_page_with_a_label_after_the_lookahead` is the smallest.
+
+None of those questions meets an excluded start in the last second of the bounds with a
+rejected label that projects first to it. 3,000 more specs aim at that: their bounds and
+windows end at that start or a second beside it. There
+[`next` has to fail](temporal.md#queries-and-work), and the evaluator and the model agree in
+all 12,000 questions to `next`. Until
+[issue 215](https://github.com/chaptersix/occura/issues/215) the evaluator found nothing in
+1,452 of them. `next_after_an_excluded_start_in_the_last_second` is the smallest. The pages of
+these specs differ only by a label after the lookahead, in 258 of 9,000.
+[Hand-derived cases](../tests/day_changes.rs) ask the same of a set with such a spec, in every
+order of its members, and have a label that projects first to the second after the bounds,
+which fails nothing.
+
+Under the policies of this comparison only a missing label meets an excluded start in this
+way. The clock shows a repeated label at its first projection, so an exclusion calendar has
+that start by the same label, and fails there itself. A policy that shifts missing labels
+gives another way: the exclusion can have the start by a label that it moves there.
+`next_fails_for_a_repeated_label_at_an_excluded_start` in
+[day_changes.rs](../tests/day_changes.rs) is such a case, in a zone of the caller.
+
+A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
+projects first to a start in the last second of the window, or of the bounds of the spec,
+fails `between` and `resume` if that start is not the lookahead. The model let them answer
+there, against its own overlap query of length 0:
+`a_label_that_projects_first_to_a_start_in_the_last_second`.
+
 [Cron strings](temporal.md#cron-strings) are modelled as text: the model
 has its own parser and never sees Occura's.
 [temporal_cron.rs](../design/temporal_cron.rs) holds 43 tests with 1,037
@@ -862,7 +1083,9 @@ steps, `+` signs, both prefixes, comments, `@every` and odd whitespace,
 and mix the strings with calendars, intervals and exclusions in pages,
 `next` chains and `matches`. The slowest properties divide their cases among
 all cores with `on_every_core` in [the kit](#shared-test-kit). The seed, the
-cases and their number are those of one thread. Two more compare the class of error and the
+cases and their number are those of one thread. A case that takes more than 30
+seconds is written to stderr while it is still being checked, so the log of a run
+that its time limit stopped names it. Two more compare the class of error and the
 selected labels for generated text, for mutations of it and for arbitrary
 strings.
 
@@ -953,7 +1176,7 @@ from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
 `enumeration.rs`.
 
 [ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
-exists yet. The tests are of these kinds:
+exists yet. [The hand-derived files](#the-hand-derived-files-and-the-reader) test the reader. The tests are of these kinds:
 
 * Every example of the document but those of file C, one test for each. Another test
   compares the inputs and the outcomes with the tables of the document, so a changed
@@ -997,7 +1220,7 @@ kinds:
 * A definition with one octet replaced, at every place. Only the absence of a panic is
   checked.
 
-[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 194 cases for
+[vtimezone_cases.rs](../design/vtimezone_cases.rs) holds 205 cases for
 [the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone), derived by hand by an author
 who did not see the model, with their files in `design/corpus/written/zones`.
 [ical_table.rs](../design/ical_table.rs) checks their form: every rule and Choice of the
@@ -1014,19 +1237,104 @@ through the model in the mode that the case names, and compares all that it stat
   on both sides of each change. For a zone with more changes than the case lists, the
   listed ones and the offsets that the case gives for later instants.
 
-All 194 cases are compared whole and agree. They have 2 faults of a stream, and 314 rows
-with 177 faults and 255 items. They state 118 zones with 208 changes, 113 of them with every
+All 205 cases are compared whole and agree. They have 2 faults of a stream, and 325
+rows with 184 faults and 263 items. They state 122 zones with 210 changes, 117 of them with every
 change and the version. The counts are pinned for each group of the table. Ten files are
 built from their description, and the number of their octets is checked. If a case differs,
 the profile decides which side is wrong. Report it, and do not change a case, the model or a
 count. Two more tests change the mode or one stated value of a case and require a difference.
 
-A second implementation needs one function there, from the octets and the case to an
-`Answer`, and a test that gives it to `every_case`. It must use only the mode and the setting
-of the case.
-
 No case has a query that fails, a row that is `KnownEmpty` or rows without a UID, so the
-comparison fails if one is added. The reader is not compared yet.
+comparison fails if one is added.
+
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
+`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
+the 325 rows. The evaluator does not have the modes yet, so the test chooses the zone by
+the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
+or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
+case differs, report it as above. Two properties are over generated definitions:
+
+* Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
+  the offset of the last onset on both sides of each change, at the ends of the supported years and at
+  random instants. Its version is the hash of its offsets, whatever the spelling, and differs if an
+  offset differs. The faults for two offsets at one instant, close changes and no onset are those
+  of the profile. The labels of the rules come from the engine here too, so this does not test them.
+* Any lines in an observance, with bad values and rules without an end. There is no panic, and a zone has
+  one offset at an instant.
+
+`tests/ical_zones.rs` has the examples of the document and the limits, derived by hand. One test
+there shows that no rule is expanded before its periods are counted. `tests/readings.rs` has
+the tests of the labels of a rule from any start, also derived by hand, and compares them with
+schedules in UTC. They come from `RRule::readings`, which is no documented API, see
+[ical_outside.rs](../design/ical_outside.rs).
+The cases and the properties of the evaluator take about 11 seconds of the design tests on four
+cores.
+
+### The hand-derived files and the reader
+
+[ical_evaluator.rs](../design/ical_evaluator.rs) runs the reader without the model. It has two
+sources of answers:
+
+* The 412 cases of `design/corpus/written/cases.rs`, derived by hand by an author who did not
+  see the reader, from the octets to the answers of the queries. It compares the fault of a stream, and for
+  each row its kind, UID, METHOD and line with its items, or its fault with class, reason and line. A row without
+  occurrences has to be `KnownEmpty`, and a query for starts has to give each start once. The number of rows of
+  each kind is pinned. The object of a row is not compared, since the reader does not give it.
+* The 189 examples of files A and B in docs/icalendar.md, read from its tables. Words of an outcome that
+  the test does not know fail it. The examples of file C need the modes for zones, and those
+  of the table of limits are in `tests/ical_lines.rs` and `tests/ical.rs`.
+
+Two cases have `RANGE=THISANDFUTURE` and wait for it. They are listed there with the error that they
+give now, so the test fails as soon as one works. If a case differs, the profile decides which side is
+wrong. Report it, and do not change a case or a count.
+
+`tests/ical.rs` has the choices of a caller, the order of the faults of an override and the limits, derived by
+hand. The unit tests of `src/recurrence/ical` count the octets that reading and compiling
+examine, for files that are built to cost much.
+
+### The zones of the model and the evaluator
+
+[vtimezone_sides.rs](../design/vtimezone_sides.rs) asks the model and the evaluator for the zone
+of one name, by an author who wrote neither. Both give the same answer if
+
+* both give a zone, or both refuse with the same reason and line, or both find no definition,
+* the versions are equal, and so the tables, whose hash the version is,
+* the offsets are equal at the first and the last supported instant and at each change of the
+  model, one second before it and halfway to the next.
+
+[vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
+first is every hand-derived case, with every name in its file and not only the names that its rows
+use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
+part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
+that a row takes is compared by its version there, and another ignored test asks for its offsets.
+Both are ignored: `mise run fresh-properties` runs them. By default the model alone runs the cases
+here, against all that they state, and
+[vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the evaluator against the same
+expected values.
+
+[vtimezone_generated.rs](../design/vtimezone_generated.rs) draws the second kind, 500 files: one to
+four observances with every FREQ and BY part, COUNT, UNTIL at an onset and beside it, starts outside
+the rule, RDATE values before and after the start or on an onset of another observance, a second
+definition that is equal as read or differs in one thing, folded lines, unusual names and edits of
+single lines. An UNTIL or RDATE that has to meet an onset takes it from the model. That only aims:
+both sides then read the text. 284 of the 500 files give a zone, 11 have no definition of the name,
+and the others are refused for 25 reasons. The count of each answer is pinned for the fixed seed. By
+default the first 100 files of that seed are compared, without the counts. The test of all 500 is
+ignored, and `mise run fresh-properties` runs it twice: from a new seed, and from the fixed seed
+with the counts. A last test has 33 pairs of definitions at a limit and one past it, built from the
+arithmetic of the document. In six of them the last period reaches the limit on the days of the
+periods.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared -- --include-ignored
+PROPTEST_CASES=20000 cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated -- --include-ignored
+PROPTEST_RNG_SEED=7 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared generated -- --include-ignored
+```
+
+A difference prints the shrunk file and both answers. It is not saved, because the pinned counts
+are those of the fixed seed alone: keep the printed file as a test. `mise run fresh-properties`
+runs the generated files from a new seed, and then with the fixed one.
 
 `Series::items(through)` lists every override, and the master from DTSTART to that
 second, included. The [queries](engine.md#when-a-dst-error-affects-a-query) end before a
@@ -1041,6 +1349,7 @@ modelled.
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical
 cargo test --locked --manifest-path design/Cargo.toml --test vtimezone --test vtimezone_compared
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_evaluator
 ```
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
@@ -1049,11 +1358,11 @@ seed](#fresh-seeds).
 ## Recorded iCalendar series
 
 [comparisons/ical](../design/comparisons/ical/README.md) gives series with
-overrides to ical-rs, ical4j and ical.js and writes what each returns to
+overrides to ical-rs, ical4j, ical.js and libical and writes what each returns to
 `design/results/ical-series-*.jsonl`: the series of the hand-derived cases,
 ordinary series from a fixed seed and series aimed at what the plan excludes.
 
-The same tasks give the three libraries whole calendar files, for the reader of
+The same tasks give the four libraries whole calendar files, for the reader of
 [the iCalendar profile](icalendar.md): the hand-written files of
 `design/corpus/written/` without their expected answers, those with a VTIMEZONE
 apart, and two generated sets. The results are in
@@ -1069,19 +1378,81 @@ error its class alone.
 | ical-rs | 203 / 5 | 160 / 0 / 0 / 0 |
 | ical4j | 159 / 49 | 119 / 7 / 0 / 0 |
 | ical.js, each way of giving zones | 200 / 8 | 132 / 5 / 20 / 1 |
+| libical | 205 / 3 | 151 / 0 / 10 / 0 |
 
 The window of a file reaches from 40 days before its first DTSTART to 400 days
 after it. [The README](../design/comparisons/ical/README.md#vendored-files) has
 the other choices.
 
+The files with a VTIMEZONE, those of `design/corpus/written/zones/` and the
+vendored ones among them, and a set generated from a fixed seed are recorded with
+the offsets of
+[their own zones](../design/comparisons/ical/README.md#files-with-their-own-zones),
+in `design/results/ical-zones-*.jsonl`.
+
 ```sh
 mise run record-ical-rs
 mise run record-ical4j
 mise run record-icaljs
+mise run record-libical
 ```
 
-The lines hold no expected value, and no check reads them yet. CI compiles and
-runs none of the recorders.
+libical applies no override, so its lines of a series hold the instances of the
+master alone.
+
+The lines hold no expected value. CI compiles and runs none of the recorders. The
+lines of the zones are compared as follows. No check reads the others yet.
+
+### Recorded zones
+
+[vtimezone_recorded.rs](../design/vtimezone_recorded.rs) compares the recorded offsets with the
+zone of the model, for the written, the generated and the vendored files. The evaluator gives the
+same zones, with the same version and the same offsets in the recorded ranges.
+
+[vtimezone_libraries.rs](../design/vtimezone_libraries.rs) has the known habits of each library:
+the things that it does in another way than the profile, each found in the source of the recorded
+version. A recorded answer has to be the zone of the profile with a few of these habits, to the
+second and as the recorder samples it. If no habits give the answer, the test fails. Look for the
+cause in the lines, in the library and in the profile. Do not widen a habit.
+
+These are the counts for the 128 written, 168 generated and 77 vendored definitions that the
+profile accepts. For ical.js the first column has the zones that differ only by its way of
+asking: it looks an offset up by a clock reading, and gives 0 before the first onset.
+
+| Library | Agrees | Differs by its habits | No answer |
+|---|---|---|---|
+| ical-rs | 233 | 136 | 4 |
+| ical4j | 293 | 41 | 39 |
+| ical.js | 278 | 69 | 26 |
+| libical | 318 | 53 | 2 |
+
+The tests pin the number for each combination of habits, what each library does with each
+definition that the profile refuses, and one example for each habit with the instant, both offsets
+and the sentence of the profile. Two more lists are pinned:
+
+* the definitions for which all four libraries have the same offsets and the profile others or
+  none, and the files that all four read and the profile refuses,
+* the vendored definitions with a name of the bundled zone data whose offsets from 2000 through
+  2025 differ from that data, with the reason.
+
+ical4j continues the last rules of a zone from the day of the recording, 2026-12-25. If the
+results are recorded again, the date in `vtimezone_libraries.rs` changes with them.
+
+By default every vendored file is compared, and of the written and generated files a sample of 51.
+The sample has each combination of habits and each outcome that the pinned lists of these two sets
+name, every file of the list of definitions against the profile, and the files of the examples. It
+doesn't check how many definitions are in each class. The tests of the whole written set, the whole
+generated set and the list against the profile over all files are ignored, and
+`mise run fresh-properties` runs them. So by default a recorded offset that changes in a written or
+generated file outside the sample is not noticed.
+
+The evaluator is asked for the zones of 16 vendored files with different definitions, and by the
+ignored tests for every other file too.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_recorded
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_recorded -- --include-ignored
+```
 
 ## Zone data
 

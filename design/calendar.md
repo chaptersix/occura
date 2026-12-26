@@ -272,7 +272,7 @@ Two properties decide where a thing goes:
 **A. One crate, the reader behind a feature.** Chosen.
 
 ```rust
-use occura::recurrence::{ical, IanaZones, Length, Limits, Schedule, Series};
+use occura::recurrence::{ical, IanaZones, Limits, Schedule, Series};
 
 // Lengths and overlap need no file. Feature `recurrence`.
 let plan = Schedule::parse(
@@ -283,10 +283,11 @@ let plan = Schedule::parse(
 .compile_in(new_york, PRE_TRANSITION)?;
 let page = plan.overlapping(a..b, Limits::default())?; // start and end of each
 
-// An override, built by hand. The key is the original start.
-let series = Series::new(plan)
-    .replace(march_9, march_9_at_23, Length::exact(36_000))?
-    .cancel(march_12)?;
+// Overrides, each as the text of its component. The key is the original start.
+let series = Series::builder(plan)
+    .with_override("RECURRENCE-ID:20240310T030000Z\nDTSTART:20240310T040000Z\nDURATION:PT10H")
+    .with_override("RECURRENCE-ID:20240313T020000Z\nSTATUS:CANCELLED")
+    .build()?;
 let page = series.overlapping(a..b, Limits::default())?; // key, start, end
 
 // A file. Feature `ical`. The octets come from the caller.
@@ -298,6 +299,10 @@ for event in stream.events() {
     }
 }
 ```
+
+A series takes its overrides as text, because the profile orders the faults of text and
+checks the overrides that it drops too. Methods with typed values can be added beside
+`with_override`.
 
 **B. A second crate, `occura-ical`, in this repository.**
 
@@ -553,8 +558,7 @@ know.
 `Schedule.end_of()` beside the present methods, a `length=` argument to
 `occura.open`, and `occura.open_calendar(text, zone=None, policy=None,
 zones="bundled")` returning the present batch type with `uid` and `line`
-columns. Items are tuples of integers, and columns in the batch form, as
-today.
+columns. Results take the form of the arguments, as today.
 
 ### WebAssembly
 
@@ -915,7 +919,7 @@ Acceptance: as D7.
 | R1 | Profile of the format `ical`, its manifest entry with waivers | O1 confirmed | Semantics | `docs/icalendar.md`, `design/formats.toml`, the sentence on waivers in `docs/formats.md` |
 | R2 | Independent model: lines, components, events | R1 confirmed | Semantics | `design/ical_reference.rs`, `design/ical.rs` with the model's own tests, a section of `docs/testing.md`, lists |
 | R3 | Evaluator, part 1: content lines, parameters, components, limits | R1 confirmed | Semantics | `src/recurrence/ical/` (`mod.rs`, `lines.rs`, `component.rs`), the module line and exports in `src/recurrence/mod.rs`, `Zones` in `zone.rs`, the feature in `Cargo.toml`, `design/ical_outside.rs`, `tests/ical_lines.rs`, lists |
-| R4 | Evaluator, part 2: events to series | R3, R5, O5, F3 | Semantics | `src/recurrence/ical/event.rs`, `tests/ical.rs`, lists |
+| R4 | Evaluator, part 2: events to series | R3, R5, O4, F3. The files with a range are connected after O5 | Semantics | `src/recurrence/ical/event.rs`, `tests/ical.rs`, lists |
 | R5 | Hand-written files with expected values | R1 | Semantics, not the author of R2, R3 or R4 | `design/corpus/written/` |
 | R6 | Vendored corpus | R1 | Mechanical | `design/corpus/vendored/`, `design/corpus/NOTICE.md`, `design/corpus/vendored.json`, `design/corpus/vendored.sha256`, `design/vendor.rs`, the task `vendor`, the section of `docs/testing.md`, lists |
 | R7 | Recorders for whole files | R5 merged | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-files-*.jsonl`, lists |
@@ -931,7 +935,7 @@ Acceptance: as D7.
 | Z1 | VTIMEZONE: profile | R1 confirmed | Semantics | A section of `docs/icalendar.md` |
 | Z2 | VTIMEZONE: independent model | Z1 confirmed | Semantics | `design/vtimezone_reference.rs`, `design/vtimezone.rs` with the model's own tests, the reader's section of `docs/testing.md`, lists |
 | Z3 | VTIMEZONE: hand-derived cases | Z1 confirmed | Semantics, not the author of Z2 or Z4 | `design/vtimezone_cases.rs`, `design/corpus/written/zones/` |
-| Z4 | VTIMEZONE to a zone | Z1 confirmed, R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
+| Z4 | VTIMEZONE to a zone, in two parts | Part 1: Z1 confirmed, Z3 merged. Part 2: R4 | Semantics | `src/recurrence/ical/vtimezone.rs`, `tests/ical_zones.rs`, lists |
 | Z5 | VTIMEZONE: comparison | Z2, Z3, Z4, Z7 | Semantics, not the author of Z2 or Z4 | `design/vtimezone.rs`, `design/vtimezone_recorded.rs`, lists |
 | Z7 | VTIMEZONE: recorded results | Z3 merged, R7 | Mechanical | `design/comparisons/ical/` outside `trial/`, `design/results/ical-zones-*.jsonl`, lists |
 | Z6 | Host: the `zones` argument | Z4, R10, R11, R14 | Mechanical | `host/`, `host/conformance.json`, `docs/host.md`, the call sites in `bindings/` |
@@ -986,6 +990,8 @@ the length of the input; each limit has a test at it and one past it;
 the feature.
 
 **R4. Turn the components of an event into a series.**
+R4 starts when O4 is merged and runs beside O5, since the two share no file.
+Until O5 is merged the hand-written files with a range are named as waiting.
 Scope: grouping by UID, the master and its overrides, lengths, the end of a
 VTODO from DUE, an error per event. Acceptance: for each file of R5, the
 series returns the expected instants; an unknown TZID is `MissingZone` for
@@ -1076,7 +1082,12 @@ and one with a change of rules.
 Acceptance: the cases of Z3 are tests that fail before the change; the
 weighted periods are checked by their formula before a rule is expanded,
 and a rule gives no onset before the start of its observance; each limit
-has a test at it and one past it.
+has a test at it and one past it. Part 1 builds the zone of a definition and
+needs no event, so it started before R4. Part 2 adds the three modes and the
+events evaluated in a zone of their file. It keeps zones by object and name,
+so a definition is built once. A second limit bounds the time to build a
+zone, the days that the periods of a definition search
+([issue 194](https://github.com/chaptersix/occura/issues/194)).
 
 **Z5. Compare zones built from definitions.**
 Scope: model against evaluator, and the results of Z7. Acceptance: as D5; for each vendored definition of an
@@ -1166,7 +1177,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
 | 22 | The relevance rule is exclusive at its cutoff in every query, the overlap query and a series included: a rejected label whose earliest projection is at or beyond the cutoff cannot change the answer. The cutoff of `matches` is t where t is a start. Issue 124 | The evaluator and two Lean theorems already say so, and `docs/engine.md` contradicted itself. An inclusive cutoff would make a real start unreachable | An inclusive rule for all queries | Five sentences of `docs/engine.md`, one hand-derived case and two models. An inclusive rule would also change the evaluator and the proofs |
-| 23 | Decided, not yet implemented: the answer of a set does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
+| 23 | [The answer of a set](../docs/engine.md#when-a-member-of-a-set-fails) does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
 
 Not decided here, because they are the owner's alone: publishing any crate
 or package, the release of a second WebAssembly artifact, and any addition
