@@ -1348,8 +1348,8 @@ They also show that a definition is built once for all events that ask for it, o
 
 ### The zones of the model and the evaluator
 
-[vtimezone_sides.rs](../design/vtimezone_sides.rs) asks the model and the evaluator for the zone
-of one name, by an author who wrote neither. Both give the same answer if
+[vtimezone_sides.rs](../design/vtimezone_sides.rs) runs the model and the evaluator, by an author who
+wrote neither. Asked for the zone of one name, both give the same answer if
 
 * both give a zone, or both refuse with the same reason and line, or both find no definition,
 * the versions are equal, and so the tables, whose hash the version is,
@@ -1358,9 +1358,8 @@ of one name, by an author who wrote neither. Both give the same answer if
 
 [vtimezone_compared.rs](../design/vtimezone_compared.rs) asks them on two kinds of files. The
 first is every hand-derived case, with every name in its file and not only the names that its rows
-use. The rows that the evaluator can run are compared with the model too. The 5 rows that wait for
-part 2 of package Z4 are listed by file and line, and one added or missing fails the test. A zone
-that a row takes is compared by its version there, and another ignored test asks for its offsets.
+use. Every row is compared with the model too, through `Event::compile_with` in the mode of its case.
+A zone that a row takes is compared by its version there, and another ignored test asks for its offsets.
 Both are ignored: `mise run fresh-properties` runs them. By default the model alone runs the cases
 here, against all that they state, and
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the evaluator against the same
@@ -1408,6 +1407,45 @@ cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_evaluator
 
 `mise run fresh-properties` also runs the properties of `vtimezone` [from a new
 seed](#fresh-seeds).
+
+### Whole files with their own zones
+
+[vtimezone_files.rs](../design/vtimezone_files.rs) compares what the events of a file give, in each
+of the three modes. It draws batches of one to three files, and the evaluator has one `FileZones` for
+all the events of a batch. Both sides have to agree on the head of every row, on its items in 2024
+and 2025 or its fault with the line, and on the version of the zone that it takes from the file. The
+text is invented. A batch has
+
+* definitions as Outlook, Google, Apple and libical write them, some with a flaw that real files
+  have, equal twice or in conflict, before or behind the events,
+* names with a path, a comma or a colon, names that the resolver knows with other offsets, one that
+  it gives another zone for and one that it fails with another error. The names of a batch are few, so
+  its objects and files define one name differently, or leave it undefined,
+* events, to-dos and journal entries around the changes of the offset, in a zone, in UTC, floating or
+  all-day, with overrides and THISANDFUTURE ranges, and with ends, overrides and date lists in UTC or
+  in another zone.
+
+The 1,000 batches of the fixed seed have 8,274 rows, each compared in the three modes. 1,186 have items
+in a zone of their file for unknown names, and 1,949 if it always counts. The count of each answer is
+pinned, and so is how often each kind of definition, name and override has a part in such items. By
+default 25 batches are compared. The test of all is ignored, and `mise run fresh-properties` runs it
+from a new seed and from the fixed one. One more test has two files that define a name differently,
+with answers derived by hand.
+
+`planted_faults_are_found` puts a stand-in in the place of `FileZones`, made of `Event::compile` and
+`Event::defined_zone`. It agrees with the model. With each of nine faults it does not, in every mode
+that the fault concerns: a definition taken from another object or from another file, the mode ignored
+from the second object on, the resolver preferred in *always*, a fault that later events don't get, a
+fault replaced by the resolver, any error of the resolver taken for an unknown name, a fault that names the
+line of the row, and a floating time in a zone of the file.
+
+Not covered: that a definition or its fault is built only once, which no answer shows. The unit tests of
+`src/recurrence/ical` count the work.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test vtimezone_compared files::
+cargo test --profile sweep --locked --manifest-path design/Cargo.toml --test vtimezone_compared every_generated_file -- --ignored
+```
 
 ## Recorded iCalendar series
 

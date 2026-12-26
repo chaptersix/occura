@@ -115,8 +115,7 @@ queries = "Queries and work"
 differences = "Differences from the server"
 not_covered = "Not covered"
 
-# Specified and not implemented. Each waiver names the package of
-# design/calendar.md that removes it.
+# Each waiver names the package of design/calendar.md that removes it.
 [ical]
 source = "src/recurrence/ical"
 profile = "docs/icalendar.md"
