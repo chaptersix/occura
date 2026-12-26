@@ -3,7 +3,7 @@
 //!
 //! Every expected value is derived by hand from docs/icalendar.md, and the
 //! files are the examples there: file A or file B with changes by line number.
-//! Reading does not evaluate dates, rules or zones yet. An example whose fault
+//! Reading does not evaluate dates, rules or zones, which tests/ical.rs does. An example whose fault
 //! or occurrences come from those is here only to show that its lines have no
 //! fault, and says so with `clean`.
 #[path = "support/file.rs"]

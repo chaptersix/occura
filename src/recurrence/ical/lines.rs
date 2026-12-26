@@ -179,7 +179,16 @@ struct Piece<'t> {
 /// What a property reads of its parameters.
 pub(super) struct Reads {
     pub tzid: bool,
+    pub range: bool,
     pub types: &'static [&'static str],
+}
+
+impl Reads {
+    pub(super) const NONE: Self = Self {
+        tzid: false,
+        range: false,
+        types: &[],
+    };
 }
 
 /// The parameters that a property reads, decoded.
@@ -187,6 +196,7 @@ pub(super) struct Reads {
 pub(super) struct Parameters<'t> {
     pub value: Option<Cow<'t, str>>,
     pub tzid: Option<Cow<'t, str>>,
+    pub range: Option<Cow<'t, str>>,
 }
 
 impl<'t> Scanner<'t> {
@@ -271,6 +281,7 @@ impl<'t> Scanner<'t> {
     ) -> Result<Parameters<'t>, Error> {
         const TZID: u128 = key("TZID");
         const VALUE: u128 = key("VALUE");
+        const RANGE: u128 = key("RANGE");
         let mut found = Parameters::default();
         let mut count = 0usize;
         while stop == Some(b';') {
@@ -291,6 +302,7 @@ impl<'t> Scanner<'t> {
             let slot = match name.key {
                 VALUE => &mut found.value,
                 TZID if reads.tzid => &mut found.tzid,
+                RANGE if reads.range => &mut found.range,
                 _ => continue,
             };
             if slot.is_some() {

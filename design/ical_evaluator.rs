@@ -517,8 +517,10 @@ fn every_example_of_the_profile() {
             Ok(_) => cells.next().unwrap(),
             Err(_) => first,
         };
-        let own =
-            ["A", "B"].contains(&input) || ["A:", "A ", "B:"].iter().any(|s| input.starts_with(s));
+        let own = ["A", "B"].contains(&input)
+            || ["A:", "A with LF", "A without the last CRLF", "B:"]
+                .iter()
+                .any(|s| input.starts_with(s));
         let same = input == "The same, projected to New York";
         if !own && !same {
             continue;
@@ -538,4 +540,4 @@ fn every_example_of_the_profile() {
     assert!(failed.is_empty(), "{} differ: {failed:#?}", failed.len());
     assert_eq!(run, EXAMPLES);
 }
-const EXAMPLES: usize = 224;
+const EXAMPLES: usize = 189;

@@ -189,11 +189,12 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
-- Optional feature `ical`, the first part of a reader of calendar files.
+- Optional feature `ical`, a reader of calendar files.
   `ical::Stream::read` takes the octets of a file and returns its events,
   to-dos and journal entries with their overrides, the lines of each, and the
-  first fault that shows in those lines. It does not evaluate their dates and
-  rules yet. `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
+  first fault that shows in those lines. `ical::Event::compile` gives the
+  `Series` of an event, or its first fault with the line. An override with
+  `RANGE=THISANDFUTURE` is `Unsupported` for now (#199). `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the
   file defines for a name, and refuses a definition whose periods have more than
   16,000,000 days. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. An object

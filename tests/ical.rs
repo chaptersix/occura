@@ -542,7 +542,12 @@ fn the_order_of_the_faults_of_an_override() {
     // DTEND and DUE are one property in the order of the lines.
     let refused = Invalid(Reason::Property);
     let end = "DTEND:20240604T200000Z";
-    PLAIN.fails(b().after(14, [end, "DUE:x"]).cut([15]), refused.clone(), 16);
+    let zoned = "DTEND;TZID=America/New_York:20240604T160000";
+    PLAIN.fails(
+        b().after(14, [zoned, "DUE:x"]).cut([15]),
+        refused.clone(),
+        16,
+    );
     let repeated = Invalid(Reason::IcalRepeated);
     PLAIN.fails(b().after(15, [end, "DUE:x"]), repeated.clone(), 16);
     // DTSTART is in the zone and DTEND is not, which is found at DTEND.

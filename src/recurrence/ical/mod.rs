@@ -1,26 +1,41 @@
 //! Calendar files: the text of RFC 5545 as octets, read into the components
 //! that belong together. See the repository's docs/icalendar.md, the profile.
 //!
-//! This is the first part of the reader. It finds content lines, parameters,
-//! components and the faults of each, and groups the components of one series.
-//! The times and rules in them are not evaluated yet: an [`Event`] without a
+//! [`Stream::read`] finds content lines, parameters and components, and groups
+//! those of one series to an [`Event`]. [`Event::compile`] evaluates its times
+//! and rules. Each step has faults of its own, so an event without a
 //! [fault](Event::fault) can still hold a date that does not exist.
 //!
-//! ```
+#![cfg_attr(feature = "iana", doc = "```")]
+#![cfg_attr(not(feature = "iana"), doc = "```ignore")]
 //! use occura::recurrence::ical::{Kind, Stream};
+//! use occura::recurrence::{IanaZones, Instant, Limits, PRE_TRANSITION};
 //!
 //! let file = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
-//!     BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTART:20240603T160000Z\r\nEND:VEVENT\r\n\
+//!     BEGIN:VEVENT\r\nUID:a@example.com\r\n\
+//!     DTSTART;TZID=America/New_York:20240603T120000\r\nDURATION:PT1H\r\n\
+//!     RRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\n\
+//!     BEGIN:VEVENT\r\nUID:a@example.com\r\n\
+//!     RECURRENCE-ID;TZID=America/New_York:20240604T120000\r\n\
+//!     DTSTART;TZID=America/New_York:20240604T150000\r\nEND:VEVENT\r\n\
 //!     BEGIN:VTODO\r\nUID:b@example.com\r\nRoom 4\r\nEND:VTODO\r\n\
 //!     END:VCALENDAR\r\n";
 //! let stream = Stream::read(file)?;
 //! let events: Vec<_> = stream.events().collect();
 //! assert_eq!(events[0].kind(), Kind::Event);
 //! assert_eq!(events[0].uid(), Some("a@example.com"));
-//! assert!(events[0].fault().is_none());
-//! // One bad line fails its own series and no other.
-//! assert_eq!(events[1].fault().map(|fault| fault.line()), Some(9));
-//! # Ok::<(), occura::recurrence::ical::Fault>(())
+//!
+//! let series = events[0].compile(&IanaZones, None, PRE_TRANSITION)?;
+//! let june: (Instant, Instant) = ("20240601T000000Z".parse()?, "20240701T000000Z".parse()?);
+//! let page = series.overlapping(june.0..june.1, Limits::default())?;
+//! let starts: Vec<_> = page.items().iter().map(|item| item.start().to_string()).collect();
+//! // The meeting of June 4 is at 15:00.
+//! assert_eq!(starts, ["20240603T160000Z", "20240604T190000Z"]);
+//!
+//! // One bad line fails its own event and no other.
+//! assert_eq!(events[1].fault().map(|fault| fault.line()), Some(16));
+//! assert!(events[1].compile(&IanaZones, None, PRE_TRANSITION).is_err());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! No function here opens a file. The caller supplies the octets.
@@ -33,7 +48,7 @@
 )]
 // Everything outside this directory is named through `super`, and only what is
 // public there: design/ical_outside.rs compiles these files as another crate.
-use super::{Error, Policy, Reason, Series, Zone, Zones};
+use super::{Error, Instant, Policy, Reason, Series, Zone, Zones};
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -236,7 +251,42 @@ impl<'a> Event<'a> {
     pub fn defined_zone(&self, tzid: &str) -> Result<Option<Zone>, Fault> {
         vtimezone::zone(self.definitions, tzid)
     }
-    /// The series of this event.
+    /// The series of this event: its master with the changed and cancelled
+    /// instances. The master is the component without a RECURRENCE-ID. Without
+    /// one, each override is an occurrence.
+    ///
+    /// * `zones` gives the zone of a TZID, such as `IanaZones` for the bundled
+    ///   data, or a closure. It is asked once at most, by the decoded name. The
+    ///   name of the zone can be another one. A VTIMEZONE of the file is not
+    ///   used: see [`defined_zone`](Self::defined_zone).
+    /// * `projection` is the zone of times without a TZID and of dates. An event
+    ///   that has them is `MissingZone` without it.
+    /// * `policy` applies to every local time.
+    ///   [`PRE_TRANSITION`](super::PRE_TRANSITION) is the rule of RFC 5545.
+    ///
+    /// The end of a to-do is its DUE. One without DTSTART has no occurrences, and
+    /// neither has a cancelled event. An event of a message, with a
+    /// [METHOD](Self::method), is compiled as any other.
+    ///
+    /// The instances of the rule are not searched here.
+    /// [`Series::unmatched`] finds the overrides of no instance. The time is
+    /// linear in the lines of the event.
+    ///
+    /// # Errors
+    ///
+    /// The first fault of the event, in the order of `docs/icalendar.md`, and
+    /// first that of [`fault`](Self::fault). It names the line of the property
+    /// or the BEGIN line of its component. No fault of an event affects another
+    /// one. Some are:
+    ///
+    /// * [`Error::MissingZone`] for a TZID that `zones` does not know
+    /// * [`Error::Unsupported`] with
+    ///   [`Reason::MixedTimeBases`] for times in two zones
+    /// * [`Error::Unsupported`] with [`Reason::Parameter`] for an override with
+    ///   `RANGE=THISANDFUTURE`, which is not implemented
+    /// * [`Error::InputLimit`] for more than 65,536 overrides, or if the
+    ///   recurrence properties take more than 65,536 octets with the name of the
+    ///   zone in the place of the TZID
     pub fn compile(
         &self,
         zones: &dyn Zones,

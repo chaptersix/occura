@@ -7,7 +7,7 @@
     clippy::panic,
     clippy::unwrap_used
 )]
-use super::super::PRE_TRANSITION;
+use super::super::{Gap, Overlap, Policy, PRE_TRANSITION};
 use super::{event::compile, read_counted, Fault, Stream};
 use super::{Error, Reason, Zone};
 use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
@@ -408,4 +408,127 @@ fn compiling_repeated_and_long_lines() {
     let lines = "\nEXDATE;TZID=Z:20240604T120000".repeat(1_000);
     let lines = component(&["DTSTART;TZID=Z:20240603T120000", &lines].concat());
     assert_eq!(compiled(&calendar(&lines), "America/New_York"), 1);
+}
+
+/// Random properties of an event and of its overrides, good and bad.
+#[test]
+fn compiling_altered_events() {
+    const NAMES: [&str; 14] = [
+        "RECURRENCE-ID",
+        "RECURRENCE-ID",
+        "RECURRENCE-ID",
+        "DTSTART",
+        "DTSTART",
+        "DTEND",
+        "DUE",
+        "DURATION",
+        "STATUS",
+        "SEQUENCE",
+        "DTSTAMP",
+        "RRULE",
+        "EXDATE",
+        "X-A",
+    ];
+    const PARAMETERS: [&str; 7] = [
+        "",
+        "",
+        ";TZID=Z",
+        ";TZID=Z",
+        ";TZID=Y",
+        ";VALUE=DATE",
+        ";RANGE=ALL",
+    ];
+    const VALUES: [&str; 14] = [
+        "20240310T023000",
+        "20240310T073000Z",
+        "20241103T013000",
+        "20241103T053000Z",
+        "20240310",
+        "20241103",
+        "00010101T000000",
+        "99991231T235959",
+        "P1D",
+        "PT1H",
+        "CANCELLED",
+        "2",
+        "FREQ=DAILY;COUNT=3",
+        "x",
+    ];
+    const LINES: [&str; 12] = [
+        "RECURRENCE-ID;TZID=Z:20240310T023000\n",
+        "RECURRENCE-ID;TZID=Z:20240311T120000\n",
+        "RECURRENCE-ID:20240310T073000Z\n",
+        "RECURRENCE-ID;VALUE=DATE:20240310\n",
+        "RECURRENCE-ID:20241103T013000\n",
+        "DTSTART;TZID=Z:20240310T120000\n",
+        "DTSTART;TZID=Z:20241103T013000\n",
+        "DTSTART:20240310T073000Z\n",
+        "DURATION:P1D\n",
+        "DTEND;TZID=Z:20241104T120000\n",
+        "STATUS:CANCELLED\n",
+        "SEQUENCE:1\n",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut draw = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    // New York in 2024.
+    let changes = [(1_710_054_000, -14_400), (1_730_613_600, -18_000)];
+    let changes = changes.map(|(at, offset)| super::super::Transition {
+        at: super::Instant::from_unix(at).unwrap(),
+        offset,
+    });
+    let zone = Zone::new("Z", "1", -18_000, &changes).unwrap();
+    let zones = |name: &str| match name {
+        "Z" => Ok(zone.clone()),
+        _ => Err(Error::MissingZone),
+    };
+    let strict = Policy {
+        gap: Gap::Error,
+        overlap: Overlap::Error,
+        ..PRE_TRANSITION
+    };
+    let (mut good, mut faults) = (0, alloc::collections::BTreeSet::new());
+    for _ in 0..100_000 {
+        let mut text = String::from("BEGIN:VCALENDAR\nVERSION:2.0\n");
+        for _ in 0..=draw(3) {
+            text += "BEGIN:VEVENT\nUID:a\n";
+            for _ in 0..=draw(4) {
+                if draw(4) > 0 {
+                    text += LINES[draw(LINES.len())];
+                    continue;
+                }
+                text += NAMES[draw(NAMES.len())];
+                text += PARAMETERS[draw(PARAMETERS.len())];
+                text += &format!(":{}\n", VALUES[draw(VALUES.len())]);
+            }
+            text += "END:VEVENT\n";
+        }
+        text += "END:VCALENDAR\n";
+        let stream = Stream::read(text.as_bytes()).unwrap();
+        for event in stream.events() {
+            let policy = [PRE_TRANSITION, strict][draw(2)];
+            let projection = [None, Some(&zone)][draw(2)];
+            let (series, octets) = compile(&event, &zones, projection, policy);
+            assert!(octets <= 12 * text.len(), "{octets} octets for {text}");
+            let Err(fault) = series else {
+                assert!(event.fault().is_none());
+                good += 1;
+                continue;
+            };
+            let mut lines = text.lines().skip(fault.line() - 1);
+            let line = lines.next().unwrap();
+            // The line of a property is one that the fault can be about.
+            assert!(
+                !line.starts_with("END") && !line.starts_with("X-A"),
+                "{text}"
+            );
+            faults.insert(format!("{:?}", fault.error()));
+        }
+    }
+    assert!(good > 5_000, "{good} events");
+    assert!(faults.len() > 20, "{faults:?}");
 }
