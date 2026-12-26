@@ -826,8 +826,8 @@ cargo test --locked --test periods recur_binding_matrix
 ```
 
 The in-crate Kani harness calls `RRule::bind` with all four bases, all
-seven frequencies, optional bounds of every type, arbitrary i64 endpoints
-and independent empty or singleton hour, minute, second, weekday and
+seven frequencies, optional bounds of every type anywhere in the years 1 to
+9999, and independent empty or singleton hour, minute, second, weekday and
 position lists. Other selectors are absent. It checks acceptance, list
 presence and the erased-clock flag. A stub fails if binding a fresh rule
 tries to reparse the source. The translation of the predicate to Rust
@@ -3237,8 +3237,10 @@ and does not follow later changes: the list above says what is not proved now.
 A pull request runs no harness. `mise run kani-types`, a part of `verify`, only
 compiles the harnesses in `src/`, without a flag and with each of the four
 flags. It uses [stand-in types](../design/kani_types/kani.rs) for Kani and
-proves nothing: no assertion, bound, stub or witness is checked. It does not
-compile the standalone harnesses in `design/`, such as `collector.rs`.
+proves nothing: no assertion, bound, stub or witness is checked. It also
+compiles `design/collector.rs` with the current `query.rs`, except for its ranked
+model, which takes a part of `period.rs`. It does not compile the other standalone
+harnesses in `design/`.
 
 ### What a verification build changes
 

@@ -208,42 +208,46 @@ mod spans {
     use super::{length::Ends, resolution::Mapping, Error};
     #[derive(PartialEq)]
     enum Never {}
+    pub trait Collect {
+        fn missing(&self) -> usize;
+    }
     #[derive(PartialEq)]
     pub struct Items(Never);
-    impl Items {
-        pub fn missing(&self) -> usize {
+    impl Collect for Items {
+        fn missing(&self) -> usize {
             match self.0 {}
         }
     }
     #[derive(PartialEq)]
-    pub struct Search {
+    pub struct Search<I = Items> {
         pub least: i64,
-        pub items: Items,
+        pub items: I,
+        never: Never,
     }
-    impl Search {
+    impl<I: Collect> Search<I> {
         pub fn stop(&self) -> i64 {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn insert(&mut self, _: i64) {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn reject(&mut self, _: Mapping, _: Error) {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn cutoff(&self) -> i64 {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn next(&mut self, _: i64) -> Result<Option<i64>, Error> {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn take(&mut self, _: i64, _: Ends<'_>, _: &mut usize) -> Result<bool, Error> {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn unread(&self) -> Option<i64> {
-            match self.items.0 {}
+            match self.never {}
         }
         pub fn read(&mut self, _: Option<i64>) {
-            match self.items.0 {}
+            match self.never {}
         }
     }
 }
