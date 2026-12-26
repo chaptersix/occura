@@ -1753,6 +1753,115 @@ fn a_missing_time_under_a_range() {
     assert_eq!(got, Err(missing));
 }
 
+/// "Errors on a series": the lookahead is found as if no label were rejected, also when
+/// an item behind the rejected label of one source ends the interval of another.
+#[test]
+fn a_lookahead_behind_a_rejected_label() {
+    // 01:30 on March 10 is 06:30Z, and the missing 02:30 comes after it.
+    let text = "DTSTART;TZID=America/New_York:20240309T003000\n\
+                RRULE:FREQ=DAILY;BYHOUR=0,1,2;BYMINUTE=30";
+    // November 3 at 02:30 moves to March 10 at 01:15, 06:15Z. 01:30 is repeated before it.
+    let moved = range("20241102T023000", "DTSTART{NY}:20240309T011500");
+    let series = series_by(text, REJECT, &[&moved]);
+    let page = window("0310T0600", "0311T0000");
+    let repeated = Error::RepeatedTime;
+    let starts = |size| series.between(page.clone(), limits(size)).map(|_| ());
+    let items = |size| series.overlapping(page.clone(), limits(size)).map(|_| ());
+    assert_eq!(starts(1), Err(repeated.clone()));
+    assert_eq!(items(1), Err(repeated.clone()));
+    // Without a lookahead both labels count.
+    assert_eq!(starts(9), Err(Error::MissingTime));
+    assert_eq!(items(9), Err(Error::MissingTime));
+    let set = RecurrenceSet::new().include(series.clone());
+    let page = set.between(page.clone(), limits(1)).map(|_| ());
+    assert_eq!(page, Err(repeated));
+}
+
+/// "The search before the window": the interval of a range reaches 2W further than the
+/// last second that is left after the cursor, and holds the missing 02:30 of March 10.
+#[test]
+fn a_cursor_in_the_last_second_under_a_range() {
+    let series = moved_from_the_gap(REJECT, "");
+    let page = window("0310T1700", "0310T1900");
+    let resume = |last| {
+        let page = series.resume(page.clone(), last, limits(9));
+        page.map(|page| page.items)
+    };
+    assert_eq!(resume(plus(page.end, -1)), Err(Error::MissingTime));
+    let quiet = moved_from_the_gap(SKIP, "");
+    let found = quiet.resume(page.clone(), plus(page.end, -1), limits(9));
+    assert_eq!(found.unwrap().items, []);
+}
+
+/// "The length of a member": date(s) is the latest date whose midnight resolves to s.
+/// June 6 is missing and June 7 is repeated, and R sends both to June 6 at 01:00Z.
+#[test]
+fn a_date_whose_next_midnight_has_the_same_instant() {
+    let change = |t, offset| Transition { at: at(t), offset };
+    let changes = [change("0605T0200", 82_800), change("0607T0200", -86_399)];
+    let zone = Zone::new("Jumps", "v", -3_600, &changes).unwrap();
+    let text = "DTSTART;VALUE=DATE:20240604\nRRULE:FREQ=WEEKLY;COUNT=3";
+    for overlap in [Overlap::Skip, Overlap::Error] {
+        let gap = Gap::Skip;
+        let policy = Policy {
+            gap,
+            overlap,
+            ..PRE_TRANSITION
+        };
+        let built = |parameter: &str| {
+            let plan = Schedule::parse(text).unwrap();
+            let plan = plan.compile_in(zone.clone(), policy).unwrap();
+            let moved = format!(
+                "RECURRENCE-ID;VALUE=DATE{parameter}:20240604\n\
+                 DTSTART;VALUE=DATE:20240606\nDURATION:P1D"
+            );
+            build(Series::builder(plan), &[&moved]).unwrap()
+        };
+        let first = ("0604T0100", "0606T0100", "0607T0100");
+        let single = built("");
+        has(&single, "0601T0000", "0610T0000", &[first]);
+        let day = |k, s, e| {
+            let second = |day: &str| format!("2024{day}T235959Z");
+            (second(k), second(s), second(e))
+        };
+        let (second, third) = (day("0611", "0614", "0615"), day("0618", "0621", "0622"));
+        let under = built(";RANGE=THISANDFUTURE");
+        let items = [
+            first,
+            (&*second.0, &*second.1, &*second.2),
+            (&*third.0, &*third.1, &*third.2),
+        ];
+        has(&under, "0601T0000", "0701T0000", &items);
+    }
+}
+
+/// The end of a DATE that a shift puts on a missing midnight counts from that date. The
+/// zone has the change of Beirut in 2024.
+#[test]
+fn a_shifted_date_on_a_missing_midnight() {
+    let change = Transition {
+        at: at("0330T2200"),
+        offset: 3 * HOUR as i32,
+    };
+    let zone = Zone::new("Beirut", "v", 2 * HOUR as i32, &[change]).unwrap();
+    let plan = Schedule::parse("DTSTART;VALUE=DATE:20240328\nRRULE:FREQ=DAILY").unwrap();
+    let plan = plan.compile_in(zone, SKIP).unwrap();
+    let moved = "RECURRENCE-ID;VALUE=DATE;RANGE=THISANDFUTURE:20240328\n\
+                 DTSTART;VALUE=DATE:20240329\nDURATION:P1D";
+    let series = build(Series::builder(plan), &[moved]).unwrap();
+    has(
+        &series,
+        "0329T2300",
+        "0402T0000",
+        &[
+            ("0328T2200", "0329T2200", "0330T2200"),
+            ("0329T2200", "0330T2200", "0331T2100"),
+            // March 31 is no instance.
+            ("0331T2100", "0401T2100", "0402T2100"),
+        ],
+    );
+}
+
 /// The search of the master ends before the key of the first range, and that of a
 /// range before the key of the next.
 #[test]
@@ -2525,6 +2634,23 @@ fn queries_with_ranges_equal_the_definition() {
                 let last = Some(last);
                 check(&of, &parts, &items, &window, last, size, Kind::Items, &case);
             }
+            // One instant, which can be in the last second before the end.
+            let last = draw.pick(&[
+                a,
+                near.1.clamp(a, plus(window.end, -1)),
+                plus(window.end, -1),
+            ]);
+            let last = Some((last, last));
+            check(
+                &of,
+                &parts,
+                &items,
+                &window,
+                last,
+                size,
+                Kind::Starts,
+                &case,
+            );
         }
         let missing: Vec<_> = of.overrides.iter().map(|item| item.0).collect();
         let missing = missing.into_iter().filter(|key| !of.starts.contains(key));
@@ -2537,6 +2663,93 @@ fn queries_with_ranges_equal_the_definition() {
         failed > 300 && passed > 3_000 && shifted > 300 && dates > 40,
         "{counts:?}"
     );
+}
+
+/// Ranges that bring instances from November to March, where labels of both kinds are
+/// rejected: a page then depends on the items behind each of them.
+#[test]
+fn two_kinds_of_faults_in_one_query() {
+    let mut draw = Draw(200);
+    let policy = REJECT;
+    let mut seen = [0; 3];
+    for round in 0..200 {
+        let hours = draw.pick(&["0,1,2", "1,2", "0,1,2,3", "1,2,3"]);
+        let minutes = draw.pick(&["30", "0,30", "10,50"]);
+        let first = minutes.split(',').next().unwrap();
+        let text = format!(
+            "DTSTART{TZID}:202403{}T0{}{first:0>2}00\n\
+             RRULE:FREQ=DAILY;BYHOUR={hours};BYMINUTE={minutes}",
+            draw.pick(&["08", "09"]),
+            &hours[..1],
+        );
+        let schedule = Schedule::parse(&text).unwrap();
+        let compile = |policy| schedule.compile_in(new_york(), policy).unwrap();
+        let (plan, quiet) = (compile(policy), compile(silent(policy)));
+        let span = at("0308T0000")..at("1125T0000");
+        let starts = quiet.between(span, limits(9_999)).unwrap().items;
+        let near = |from, to| {
+            let window = window(from, to);
+            let near = starts.iter().filter(move |t| window.contains(t));
+            near.copied().collect::<Vec<_>>()
+        };
+        let mut overrides: Vec<Given> = vec![];
+        let mut keys = vec![draw.pick(&near("1101T0000", "1103T0500"))];
+        if draw.below(2) == 0 {
+            keys.push(draw.pick(&near("0309T0000", "0313T0000")));
+        }
+        keys.sort();
+        for key in keys {
+            let to = plus(at("0309T0000"), draw.below(3 * 48) as i64 * 1800 + 900);
+            let length = draw.pick(&[(0, 0), (0, 60), (1, 0)]);
+            overrides.push((key, true, Some((to, length))));
+        }
+        let texts: Vec<_> = overrides
+            .iter()
+            .map(|&(key, _, new)| {
+                let (start, (days, seconds)) = new.unwrap();
+                let length = match (days, seconds) {
+                    (0, 0) => String::new(),
+                    (days, 0) => format!("\nDURATION:P{days}D"),
+                    (_, seconds) => format!("\nDURATION:PT{seconds}S"),
+                };
+                format!("RECURRENCE-ID;RANGE=THISANDFUTURE:{key}\nDTSTART:{start}{length}")
+            })
+            .collect();
+        let builder = Series::builder(plan.clone());
+        let series = texts.iter().fold(builder, |b, t| b.with_override(t));
+        let case = format!("{round}: {text} {texts:?}");
+        let of = Ranged {
+            text,
+            schedule,
+            texts,
+            series: series.build().expect(&case),
+            plan,
+            starts,
+            policy,
+            date: false,
+            counted: false,
+            overrides,
+        };
+        let parts = of.sources((0, 0));
+        let mut items: Vec<_> = parts.iter().flat_map(|part| part.items.clone()).collect();
+        items.extend(of.own());
+        items.sort_by_key(|&(key, start, _)| (start, key));
+        for _ in 0..12 {
+            let a = plus(at("0309T1200"), draw.below(48) as i64 * 1800);
+            let window = a..plus(a, draw.pick(&[3_600, 20_000, 64_800, 200_000]));
+            let size = draw.pick(&[1, 1, 2, 3, 6]);
+            for kind in [Kind::Items, Kind::Starts, Kind::Latest] {
+                check(&of, &parts, &items, &window, None, size, kind, &case);
+            }
+            let index = match of.series.between(window, limits(size)) {
+                Ok(_) => 0,
+                Err(Error::MissingTime) => 1,
+                Err(_) => 2,
+            };
+            seen[index] += 1;
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
 }
 
 /// The same in the bundled zone, where no label of the plan can fail and a search can
@@ -2611,7 +2824,10 @@ fn check(
     let (a, b) = (window.start.unix_seconds(), window.end.unix_seconds());
     let meets = |&&(key, start, end): &&Item| {
         let end = if kind == Kind::Starts { start } else { end };
-        let after = last.is_none_or(|last| (start, key) > last);
+        let after = last.is_none_or(|last| match kind {
+            Kind::Starts => start > last.0,
+            _ => (start, key) > last,
+        });
         after && start < window.end && (end > window.start || start >= window.start)
     };
     let mut expected: Vec<Item> = vec![];
@@ -2634,7 +2850,8 @@ fn check(
         };
         let mut least = a.min(a - reach + 1);
         if let Some((start, key)) = last {
-            let whole = part.after < 0 && key >= start;
+            // One instant is a cursor for every source.
+            let whole = kind == Kind::Starts || part.after < 0 && key >= start;
             least = least.max(start.unix_seconds() + i64::from(whole));
         }
         let from = (least - part.shift - part.width()).max(part.after + 1);
@@ -2693,8 +2910,11 @@ fn check(
             page.map(|page| (read(&page).0, page.more().is_some()))
         }
         Kind::Starts => {
-            let page = of.series.between(window.clone(), limits(size));
-            if size == 1 {
+            let page = match last {
+                None => of.series.between(window.clone(), limits(size)),
+                Some((last, _)) => of.series.resume(window.clone(), last, limits(size)),
+            };
+            if size == 1 && last.is_none() {
                 let found = of.series.matches(window.start, 1_000_000);
                 if let (Ok(found), Ok(page)) = (found, &page) {
                     assert_eq!(found, page.items.first() == Some(&window.start), "{case}");
