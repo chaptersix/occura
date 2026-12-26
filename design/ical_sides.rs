@@ -234,9 +234,17 @@ pub fn model(octets: &[u8], given: &Given) -> Answer {
         // outside the supported years fails the page with `OutOfRange`", unless a DST error
         // comes before the start of the item.
         let last = instant(cases::WHOLE.1);
+        // The model searches the keys, and a range can move an instance before its key. So the
+        // search goes on by the longest such way, and two days for the changes of the offset.
+        // The overrides are items of every search.
+        let listed = series.items(instant(cases::WHOLE.0)).unwrap_or_default();
+        let back = listed.iter().map(|i| i.key - i.start).max();
+        let back = back
+            .filter(|&back| back > 0)
+            .map_or(0, |back| back + 2 * 86_400);
         // The items that start up to an instant and meet the window.
         let met = |through: i64| -> Result<Vec<ical::Item>, ical::Fault> {
-            let mut items = series.items(through)?;
+            let mut items = series.items(through + back)?;
             items.retain(|i| i.start <= through && (i.start >= from || i.end > from));
             Ok(items)
         };
@@ -412,9 +420,6 @@ fn agrees(model: &Place, reader: &Place) -> bool {
 /// corrected, and its test in `ical.rs` fails then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Known {
-    /// An override with RANGE=THISANDFUTURE, which the engine does not apply yet. The reader
-    /// refuses it at its BEGIN line, before the later faults of the row.
-    Range,
     /// A list in the DTSTART, DTEND or DUE of a master, which is "read value by value before
     /// it is refused as a list". The model reads the text as one value.
     List,
@@ -451,12 +456,6 @@ fn known(octets: &[u8], model: &Result<Vec<Item>, Place>, reader: &Place) -> Opt
         let named = |line: &&String| names.iter().any(|name| line.starts_with(name));
         lines.iter().filter(named).any(|line| has(line))
     };
-    if reader.0 == "Unsupported(Parameter)" {
-        let ranged = any(&["RECURRENCE-ID;"], &|line| {
-            line.contains(";RANGE=THISANDFUTURE") || line.contains(";RANGE=\"THISANDFUTURE\"")
-        });
-        return ranged.then_some(Known::Range);
-    }
     let model = model.as_ref().err().filter(|model| model.1 == reader.1)?;
     let date = any(&["DTSTART", "DTEND", "DUE", "RDATE", "EXDATE"], &|line| {
         line.contains("VALUE=DATE") || line.contains("VALUE=\"DATE\"")

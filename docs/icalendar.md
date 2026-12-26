@@ -2,14 +2,9 @@
 
 **Specified, implemented in part.** The feature `ical` of the development version
 reads the octets of a file with `Stream::read` and builds the series of a row with
-`Event::compile`. Two parts are missing. An override with `RANGE=THISANDFUTURE` is
-`Unsupported(Parameter)`, since [a series does not take one](rfc5545.md#overrides) yet.
-Until then the reader reports that error where the label of the key is taken, after an RRULE,
-RDATE, EXDATE or EXRULE, the value and basis of the key, and a second RECURRENCE-ID. `Series`
-reports it where a bad RANGE value is.
-`Event::defined_zone` gives [the zone of a definition](#zones-from-a-vtimezone), but
-the modes that choose between a definition and a resolver are missing. No
-released version reads a calendar file.
+`Event::compile`. `Event::defined_zone` gives
+[the zone of a definition](#zones-from-a-vtimezone), but the modes that choose between
+a definition and a resolver are missing. No released version reads a calendar file.
 
 This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
@@ -1563,7 +1558,6 @@ product.
 
 ## Not covered
 
-* `RANGE=THISANDFUTURE`, until a series takes a range.
 * The three modes for [zones from a VTIMEZONE](#zones-from-a-vtimezone). `Event::defined_zone` gives
   the zone of a definition. It was compared with
   [the hand-derived cases, the model](testing.md#the-zones-of-the-model-and-the-evaluator) and

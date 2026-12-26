@@ -5255,19 +5255,6 @@ mod compared {
         inputs
     }
 
-    /// The inputs of the corpus with a difference, and the line of the row. All have an
-    /// override with RANGE=THISANDFUTURE. The vendored one needs a zone for its floating
-    /// times and fails for the want of one before that in the other setting.
-    const DIFFER: &[(&str, usize)] = &[
-        ("quoted-parameters", 4),
-        ("range-this-and-future", 4),
-        ("written/quoted-parameters.ics", 4),
-        ("written/quoted-parameters.ics", 4),
-        ("written/range-this-and-future.ics", 4),
-        ("written/range-this-and-future.ics", 4),
-        ("vendored/caldavtester/recurrenceput-8.ics", 6),
-    ];
-
     #[test]
     fn every_file_of_the_corpus() {
         let inputs = corpus();
@@ -5278,18 +5265,9 @@ mod compared {
             (name.clone(), rows, differ)
         });
         let rows: usize = found.iter().map(|(_, rows, _)| rows).sum();
-        let mut differ = Vec::new();
-        for (name, _, all) in &found {
-            for difference in all {
-                assert_eq!(
-                    difference.known,
-                    Some(Known::Range),
-                    "{name}: {difference:?}"
-                );
-                differ.push((name.as_str(), difference.row));
-            }
+        for (name, _, differ) in &found {
+            assert!(differ.is_empty(), "{name}: {differ:?}");
         }
-        assert_eq!(differ, DIFFER);
         assert_eq!((inputs.len(), rows), (1_994, 133_091));
     }
 
@@ -5426,18 +5404,45 @@ mod compared {
             assert_eq!(differ.len(), 1, "{body}");
             assert_eq!(differ[0].known, Some(class), "{body}");
         }
-        // docs/rfc5545.md, "An override for this and all later occurrences". Daily at 16:00Z
-        // for four days, and from the third on an hour later and an hour long.
-        let (differ, [model, reader]) = both(
-            "DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=4\
-             @RECURRENCE-ID;RANGE=THISANDFUTURE:20240606T160000Z|DTSTART:20240606T170000Z|DURATION:PT1H",
-        );
-        let [a, b, c, d] =
-            ["0604", "0605", "0606", "0607"].map(|day| instant(&format!("2024{day}T160000Z")));
-        let moved = |key| (key, key + 3_600, key + 7_200);
-        assert_eq!(model, Ok(vec![(a, a, a), (b, b, b), moved(c), moved(d)]));
-        assert_eq!(reader, Err(("Unsupported(Parameter)".into(), 8)));
-        assert_eq!(differ[0].known, Some(Known::Range));
+    }
+
+    /// docs/rfc5545.md, "An override for this and all later occurrences". Daily at 16:00Z for four
+    /// days, and from the third on an hour later or earlier, and an hour long. In the last window
+    /// the start of June 7 is before its end and the key is not.
+    #[test]
+    fn a_range_that_moves_both_ways() {
+        for (start, shift) in [("17", 3_600), ("15", -3_600)] {
+            let text = format!(
+                "BEGIN:VCALENDAR|BEGIN:VEVENT|UID:a|DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=4\
+                 |END:VEVENT|BEGIN:VEVENT|UID:a|RECURRENCE-ID;RANGE=THISANDFUTURE:20240606T160000Z\
+                 |DTSTART:20240606T{start}0000Z|DURATION:PT1H|END:VEVENT|END:VCALENDAR|"
+            );
+            let text = text.replace('|', "\r\n");
+            let [a, b, c, d] =
+                ["0604", "0605", "0606", "0607"].map(|day| instant(&format!("2024{day}T160000Z")));
+            let moved = |key| (key, key + shift, key + shift + 3_600);
+            let all = vec![(a, a, a), (b, b, b), moved(c), moved(d)];
+            for to in [d + 7_200, d - 1_800] {
+                let given = Given {
+                    setting: cases::IANA,
+                    other: None,
+                    defined: false,
+                    window: (a, to),
+                };
+                let mut expected = all.clone();
+                expected.retain(|item| item.1 < to);
+                for answer in [
+                    model(text.as_bytes(), &given),
+                    reader(text.as_bytes(), &given),
+                ] {
+                    assert_eq!(
+                        answer.unwrap()[0].gives,
+                        Ok(expected.clone()),
+                        "{shift} {to}"
+                    );
+                }
+            }
+        }
     }
 
     /// The nearest files on which both sides give what the profile says.
@@ -5621,7 +5626,6 @@ mod compared {
         ("a row without an item", 9_803),
         ("a stream with a fault", 18_125),
         ("known: List", 9),
-        ("known: Range", 462),
     ];
     const DAMAGED: &[(&str, usize)] = &[
         ("a row with a fault", 21_014),
@@ -5629,7 +5633,6 @@ mod compared {
         ("a row without an item", 2_648),
         ("a stream with a fault", 30_694),
         ("known: List", 1),
-        ("known: Range", 57),
     ];
 
     fn pinned(found: &Tally, expected: &[(&str, usize)]) {

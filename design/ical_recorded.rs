@@ -815,14 +815,8 @@ fn profile(input: &Input) -> Ours {
         model(&input.octets, &input.given),
         reader(&input.octets, &input.given),
     );
-    for difference in differences(&input.octets, &model, &reader) {
-        assert_eq!(
-            difference.known,
-            Some(Known::Range),
-            "{}: {}",
-            input.name,
-            difference.text
-        );
+    if let Some(difference) = differences(&input.octets, &model, &reader).first() {
+        panic!("{}: {}", input.name, difference.text);
     }
     let mut ours = by_key(model, &input.octets, input.set);
     let theirs = by_key(reader, &input.octets, input.set);

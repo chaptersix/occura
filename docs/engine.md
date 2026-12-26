@@ -668,15 +668,12 @@ second starts at 09:00 and has zero length.
 
 ## A series and its overrides
 
-**Implemented for single and cancelled overrides, not for ranges.** This section is
-the profile for the queries on a series, a plan with overrides. Everything it says
-about a range is specified and not implemented: [a series with one is
-refused](rfc5545.md#overrides). [Overrides](rfc5545.md#overrides) defines the items
+**Implemented.** This section is the profile for the queries on a series, a plan with
+overrides. [Overrides](rfc5545.md#overrides) defines the items
 of a series: a key, a start and an end each. [`Series`](../src/recurrence/series.rs)
 has `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping`,
 `resume_overlapping` and `unmatched`, and is an `Occurrences`. Rules are marked with
-their basis as in that section. [The tests](../tests/series.rs) hold the examples
-without a range.
+their basis as in that section. [The tests](../tests/series.rs) hold the examples.
 
 ### The three rules
 
@@ -819,6 +816,25 @@ any of them to the window. A series with 65,536 ranges thus spends 65,536 units 
 each query before it reads the master. A series without overrides spends what its
 plan spends.
 
+With r ranges among the n overrides, k others in reach and j intervals of the master
+that are not empty, a query examines at most r + k + (j + 1)(⌈log₂ n⌉ + 1). That is one
+search among the starts of the overrides and one among the keys of each interval. j is
+at most r + 1, and without ranges it is at most 1, which gives the bound above. The
+intervals are those of [the search before the window](#the-search-before-the-window),
+before they are cut at an item. In them the query spends at most what `between` spends on
+the master, one unit for each instance under a shift and one for each end.
+
+Where no label of the master can fail, which holds in UTC and in an IANA zone under
+`PRE_TRANSITION`, a query does not search an interval whose items all start after the last
+one that it needs. So `next` on a series with 65,536 ranges costs little more than their
+65,536 units. Otherwise [a rejected label](#errors-on-a-series) can fail the query in each
+interval, and each is searched up to its first item from there on.
+
+Under a policy with Error for both gaps and overlaps, a rejected label does not end the
+search of its interval, because an item behind it can be the lookahead that decides
+whether another interval fails, and with which fault. Such a query spends at most what it
+would spend under Skip in place of Error.
+
 One long override therefore puts others in reach. With 1,000 overrides of an hour,
 one a day, and one of 100 days, a query for one hour examines up to about 100 more.
 It never examines more than all of them. (Choice) The alternative is an index of
@@ -881,11 +897,15 @@ plan. An interval is empty only if it is empty before it is cut at s, and such a
 interval fails on nothing. An interval that is cut at s is not empty, also when it
 begins at s: it fails for a rejected label whose first projection is before s and
 whose last projection is at or after its beginning, and for a counted rule it begins
-at DTSTART. If more than one interval fails, the fault
-that is reported is unspecified, and a comparison accepts any of them. Without a range
-there is only one interval, so that cannot happen yet. Whether the fault gets
-[the order of a set](#when-a-member-of-a-set-fails) is left to
-[the package that adds ranges](../design/calendar.md). A
+at DTSTART. If more than one interval fails, the fault that is reported is the first of theirs in
+[the fixed order of a set](#when-a-member-of-a-set-fails), rule 4 there. Neither the
+instants of the labels nor the order of the sources matter. (Choice) Only a series with a range has more than one interval. The alternative leaves the
+fault unspecified. In New York under gap and overlap Error, take
+`DTSTART;TZID=America/New_York:20240309T013000` with
+`FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30`, the range March 9 01:30 → November 2 01:30 and a
+range at October 1 01:30 without a shift. `between` over November 3 in UTC meets the
+missing 02:30 of March 10 under the first range and the repeated 01:30 of November 3 under
+the second. It fails with `MissingTime`. A
 DST error comes before the `OutOfRange` of an end.
 
 Example: daily at 02:30 in New York from March 8, 2024 without COUNT, gap Error,
