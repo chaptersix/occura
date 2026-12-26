@@ -157,7 +157,7 @@ pub struct Pairs<'a> {
 pub struct Entries<'a> {
     /// The row, counted from the first of the batch.
     pub row: &'a mut [u64],
-    /// What names the occurrence in its schedule. It equals the start.
+    /// What names the occurrence in its schedule. See [`Occurrence`](crate::Occurrence::key).
     pub key: &'a mut [i64],
     /// The start.
     pub start: &'a mut [i64],

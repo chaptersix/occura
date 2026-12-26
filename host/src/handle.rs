@@ -2,6 +2,8 @@ use crate::{Detail, Format, NamedPolicy, Status, Stop};
 use alloc::{boxed::Box, vec::Vec};
 use core::ops::Range;
 use occura::recurrence::cron::{Cron, CronPlan};
+#[cfg(feature = "ical")]
+use occura::recurrence::Series;
 use occura::recurrence::{
     self as engine, Error, IanaZone, Instant, Length, Limits, LocalDateTime, Next, Plan, RRule,
     Reason, Schedule, PRE_TRANSITION,
@@ -11,6 +13,9 @@ use occura::recurrence::{
 enum Query {
     Rule(Box<Plan>),
     Cron(CronPlan),
+    /// An event of a calendar file.
+    #[cfg(feature = "ical")]
+    Series(Box<Series>),
 }
 
 /// An open schedule. It owns its compiled plan and never changes.
@@ -29,7 +34,8 @@ pub struct Page {
 /// An occurrence with its start and end, as Unix seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Occurrence {
-    /// What names the occurrence in its schedule. It equals the start.
+    /// What names the occurrence in its schedule. It equals the start, except in
+    /// a row of a calendar file: there it is the start before a change moved it.
     pub key: i64,
     /// The start.
     pub start: i64,
@@ -55,6 +61,8 @@ macro_rules! with_plan {
         match &$handle.0 {
             Query::Rule($plan) => $body,
             Query::Cron($plan) => $body,
+            #[cfg(feature = "ical")]
+            Query::Series($plan) => $body,
         }
     };
 }
@@ -159,12 +167,15 @@ impl Handle {
     /// # Errors
     ///
     /// Besides faults, [`Status::Exhausted`] reports that there is none, and
-    /// [`Status::Unsupported`] with [`Detail::PreviousQuery`] an RRULE format.
+    /// [`Status::Unsupported`] with [`Detail::PreviousQuery`] an RRULE format
+    /// or a row of a calendar file.
     pub fn previous(&self, before: i64, effort: u32) -> Result<i64, Stop> {
         let before = Instant::from_unix(before)?;
         match &self.0 {
             Query::Rule(_) => Err(Stop::new(Status::Unsupported, Detail::PreviousQuery)),
             Query::Cron(plan) => found(plan.previous(before, effort as usize)?),
+            #[cfg(feature = "ical")]
+            Query::Series(_) => Err(Stop::new(Status::Unsupported, Detail::PreviousQuery)),
         }
     }
 
@@ -216,10 +227,17 @@ impl Handle {
     ///
     /// # Errors
     ///
-    /// Faults only.
+    /// Faults only. A row of a calendar file does not have this call: the
+    /// status is [`Status::Unsupported`]. Its occurrences can have one start and
+    /// several ends, which [`Handle::overlapping`] gives.
     pub fn end_of(&self, start: i64, effort: u32) -> Result<Option<i64>, Stop> {
         let start = Instant::from_unix(start)?;
-        let end = with_plan!(self, plan => plan.end_of(start, effort as usize)?);
+        let end = match &self.0 {
+            Query::Rule(plan) => plan.end_of(start, effort as usize)?,
+            Query::Cron(plan) => plan.end_of(start, effort as usize)?,
+            #[cfg(feature = "ical")]
+            Query::Series(_) => return Err(Stop::new(Status::Unsupported, Detail::EndQuery)),
+        };
         Ok(end.map(Instant::unix_seconds))
     }
 
@@ -249,7 +267,8 @@ impl Handle {
     /// # Errors
     ///
     /// Faults only. A cursor at or after the end of the window, or whose two
-    /// values differ, is [`Status::Invalid`].
+    /// values differ, is [`Status::Invalid`]. They can differ in a row of a
+    /// calendar file.
     pub fn resume_overlapping(
         &self,
         start: i64,
@@ -310,5 +329,12 @@ impl From<engine::Spans> for Spans {
                 .more()
                 .map(|(start, key)| (start.unix_seconds(), key.unix_seconds())),
         }
+    }
+}
+
+#[cfg(feature = "ical")]
+impl Handle {
+    pub(crate) fn series(series: Series) -> Self {
+        Self(Query::Series(Box::new(series)))
     }
 }

@@ -50,6 +50,12 @@ types = [    "Schedule",
 "Batch::len" = "accessor of a value that was already checked"
 "Batch::is_empty" = "accessor of a value that was already checked"
 "Batch::get" = "gives none past the last row"
+"Calendar::batch" = "accessor of a value that was already checked"
+"Calendar::kind" = "gives none past the last row"
+"Calendar::uid" = "gives none past the last row"
+"Calendar::method" = "gives none past the last row"
+"Calendar::line" = "gives none past the last row"
+"Calendar::fault_line" = "gives none past the last row"
 "Handle::matches" = "passes its arguments to the engine, whose limits it has"
 "Handle::previous" = "passes its arguments to the engine, whose limits it has"
 "Handle::next" = "passes its arguments to the engine, whose limits it has"
@@ -1313,6 +1319,11 @@ points = ["Event::compile"]
 at = "tests/ical.rs::overrides_at"
 past = "tests/ical.rs::overrides_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::overrides_at"
+past = "host/tests/calendar.rs::overrides_past"
+
 [[limit]]
 id = "ical-text"
 doc = "docs/icalendar.md"
@@ -1325,6 +1336,11 @@ constant = [
 points = ["Stream::read"]
 at = "tests/ical_lines.rs::text_at"
 past = "tests/ical_lines.rs::text_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::text_at"
+past = "host/tests/calendar.rs::text_past"
 
 [[limit]]
 id = "ical-nesting"
@@ -1339,6 +1355,11 @@ points = ["Stream::read"]
 at = "tests/ical_lines.rs::nesting_at"
 past = "tests/ical_lines.rs::nesting_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::nesting_at"
+past = "host/tests/calendar.rs::nesting_past"
+
 [[limit]]
 id = "ical-rows"
 doc = "docs/icalendar.md"
@@ -1351,6 +1372,11 @@ constant = [
 points = ["Stream::read"]
 at = "tests/ical_lines.rs::rows_at"
 past = "tests/ical_lines.rs::rows_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::rows_at"
+past = "host/tests/calendar.rs::rows_past"
 
 [[limit]]
 id = "ical-properties"
@@ -1370,6 +1396,11 @@ points = ["Event::defined_zone"]
 at = "tests/ical_zones.rs::properties_at"
 past = "tests/ical_zones.rs::properties_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::properties_at"
+past = "host/tests/calendar.rs::properties_past"
+
 [[limit]]
 id = "ical-calendar-properties"
 doc = "docs/icalendar.md"
@@ -1382,6 +1413,11 @@ constant = [
 points = ["Stream::read"]
 at = "tests/ical_lines.rs::calendar_properties_at"
 past = "tests/ical_lines.rs::calendar_properties_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::calendar_properties_at"
+past = "host/tests/calendar.rs::calendar_properties_past"
 
 [[limit]]
 id = "ical-parameters"
@@ -1401,6 +1437,11 @@ points = ["Event::defined_zone"]
 at = "tests/ical_zones.rs::parameters_at"
 past = "tests/ical_zones.rs::parameters_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::parameters_at"
+past = "host/tests/calendar.rs::parameters_past"
+
 [[limit]]
 id = "ical-fragment"
 doc = "docs/icalendar.md"
@@ -1418,6 +1459,11 @@ past = "tests/ical_lines.rs::fragment_past"
 points = ["Event::compile"]
 at = "tests/ical.rs::fragment_with_the_name_of_the_zone_at"
 past = "tests/ical.rs::fragment_with_the_name_of_the_zone_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::fragment_at"
+past = "host/tests/calendar.rs::fragment_past"
 
 [[limit]]
 id = "ical-observances"

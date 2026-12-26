@@ -7,6 +7,11 @@ license = "Apache-2.0"
 description = "One entry point with flat status codes for bindings to other languages"
 publish = false
 
+[features]
+default = ["ical"]
+# Calendar files: `open_calendar`. The WebAssembly module goes without it.
+ical = ["occura/ical"]
+
 [dependencies]
 occura = { path = "..", features = ["iana"] }
 
