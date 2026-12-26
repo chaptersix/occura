@@ -4,17 +4,25 @@
 WebAssembly module, with a TypeScript wrapper. The module has no imports: it
 needs no WASI, no clock and no JavaScript, and includes the time zone data.
 The host API defines what every call means. This page defines how to make it.
-Neither the module nor the wrapper is published.
+Neither the modules nor the wrapper are published.
+
+There are two modules. Load the first unless you open calendar files:
+
+| Module | Wrapper | Has | Bytes | With gzip |
+|---|---|---|---|---|
+| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 651,903 | 227,629 |
+| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 886,635 | 310,275 |
 
 ```sh
-mise run wasm        # build, test in Node, check the size
+mise run wasm        # build, test in Node, check the sizes
 mise run wasm-bench  # time calls in Node
 ```
 
-The build writes `target/wasm32-unknown-unknown/release/occura_wasm.wasm`
-and the wrapper `target/js/occura.js` with its types, both in `bindings/wasm`.
-The task fails if the module, compressed by Node's `gzipSync` at level 9, is
-larger than the limit in [mise.toml](../mise.toml).
+The build writes both modules to `target/wasm32-unknown-unknown/release` and
+the wrapper, `occura.js` and `calendar.js` with their types, to `target/js`, all
+in `bindings/wasm`. The second module is the same crate with the feature
+`calendar`. The task fails if a module, compressed by Node's `gzipSync` at level
+9, is larger than its limit in [mise.toml](../mise.toml).
 
 ## TypeScript
 
@@ -103,6 +111,69 @@ so that one row always fits. What does not fit is left to `resume`.
 
 Unpaired surrogates in a string become U+FFFD, as in any conversion to UTF-8.
 
+## Calendar files
+
+`OccuraCalendar` of `calendar.js` has every call of `Occura` and `openCalendar`,
+which is [`open_calendar`](host.md#calendars). `calendar.js` also exports all of
+`occura.js`.
+
+```js
+import { OccuraCalendar } from "./calendar.js";
+
+const wasm = await fetch("occura_calendar.wasm");
+const occura = await OccuraCalendar.load(await wasm.arrayBuffer());
+
+const file = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:standup@example.com
+DTSTART;TZID=America/New_York:20240603T090000
+DURATION:PT15M
+RRULE:FREQ=DAILY;COUNT=5
+END:VEVENT
+BEGIN:VEVENT
+UID:typo@example.com
+DTSTART:20240631T090000Z
+END:VEVENT
+END:VCALENDAR
+`;
+const calendar = occura.openCalendar(file, { zone: "Europe/Paris" });
+calendar.length; // 2
+calendar.uid(0); // "standup@example.com"
+calendar.faultLine(0); // null
+calendar.faultLine(1); // 9, where the event begins. June has no 31st day
+// From 2024-06-03 to 2024-06-05, at most 10 of each row.
+const { entries } = calendar.spans(1_717_372_800n, 1_717_545_600n, 10);
+entries.start; // BigInt64Array [1717419600n, 1717506000n]
+calendar.close();
+```
+
+**Text.** Pass the bytes of a file as a `Uint8Array`, without decoding them. A
+[fold can lie inside a character](icalendar.md#content-lines), and decoding would
+damage it. A string is encoded as UTF-8.
+
+**Options.** `zone` is that of times without a TZID and of dates, and can be given
+for any file. `policy` is one for every row.
+
+**Rows.** The value is a `Calendar`: a `Batch` with a row for each event, with
+every call of one. `kind`, `uid`, `method`, `line` and `faultLine` give
+[what a row is](host.md#calendars), with `null` for nothing. They throw `invalid`
+past the last row. A key can differ from its start, so pass on both values of
+`more`.
+
+**Faults.** A fault of the file throws a `CalendarError`. It is an `OccuraError`
+with `line`, the line of the fault, or `null` if the fault is not in the file, such as
+an unknown zone. A fault of one event is the status of its row in every call:
+`calendar.row(i)` throws it, and `faultLine(i)` is [the line that it
+names](icalendar.md#faults-of-a-row), often that of BEGIN.
+
+**Time.** Opening blocks the thread, and a large file can take seconds. One of 16
+MiB, the most that is read, with 58,090 events that repeat yearly by BYWEEKNO took
+3.2 s in Node 24 on one machine, and 65,536 daily events in 5 MiB took 0.2 s. In a
+page, open files that you did not write in a worker.
+
+`OccuraCalendar.load` throws a `TypeError` for `occura_wasm.wasm`.
+
 ## Demo page
 
 `mise run wasm-demo` builds a [static page](../bindings/wasm/demo) in
@@ -123,7 +194,7 @@ browsers do not load modules from `file:` addresses.
 
 ## The exports
 
-Any runtime can call the module directly. There are three kinds of value:
+Any runtime can call a module directly. There are three kinds of value:
 `u32` and `i64` numbers, addresses, which are `u32`, and handles, which are
 `u64`. A runtime may show an unsigned number as a negative one of the same
 bits. Everything in memory is little-endian.
@@ -183,6 +254,22 @@ Unless the status is 0, nothing but the record is written.
 | `occura_batch_spans(handle, start, end, from, to, max_items, row_effort, call_effort, status, reason, more, entry_row, entry_key, entry_start, entry_end, room, out)` | The same. `count`: entries written |
 | `occura_batch_earliest(handle, start, end, after, each, row_effort, call_effort, status, reason, unix, best_row, best_unix, room, len, out)` | The same. `count`: the new `len` |
 | `occura_batch_least(handle, start, end, after, each, row_effort, call_effort, status, reason, unix, group, best_row, best_unix, groups, out)` | `value`: the row to continue from |
+
+`occura_calendar.wasm` has these too:
+
+| Export | Record |
+|---|---|
+| `occura_calendar_open(text, text_len, zone, zone_len, policy, policy_len, out)` | `value`: the handle of a batch. `count`: its rows. If the call fails, `value` is the line of the fault, or 0 if it is not in the file |
+| `occura_calendar_kind(handle, row, text, room, out)` | `count` bytes at `text`: `VEVENT`, `VTODO` or `VJOURNAL`. `value`: 1 |
+| `occura_calendar_uid(handle, row, text, room, out)` | `count` bytes at `text`. `value`: 0 if the row has no UID that can be read, else 1 |
+| `occura_calendar_method(handle, row, text, room, out)` | The same for the METHOD |
+| `occura_calendar_line(handle, row, out)` | `value`: the line where the row begins. `count`: 1 |
+| `occura_calendar_fault_line(handle, row, out)` | `value`: the line of its fault. `count`: 0 if the row opened, else 1 |
+
+The text of a calendar is octets and never `invalid-utf8`: a line that is not UTF-8
+is a fault of the file or of a row. The handle is that of a batch, for every call that
+takes one, and `occura_close` frees it. The last five are `closed-handle` for a batch
+that is not a calendar, and `invalid` past the last row.
 
 Instants and `call_effort` are 64 bits wide, and every other number is `u32`.
 In a batch:

@@ -92,6 +92,7 @@ run = [
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets --no-default-features -- -D warnings",
   "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets -- -D warnings",
+  "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets --features calendar -- -D warnings",
 ]
 
 [tasks.test]
@@ -127,16 +128,30 @@ run = [
   "tsc --project bindings/wasm/js",
 ]
 
-# The limit is for the module after Node's gzipSync at level 9. Raise it only for a reason that
+# In a target directory of its own, because both modules have the file name of
+# their crate and so that `wasm` can build them at the same time.
+[tasks.wasm-calendar-build]
+description = "Build the WebAssembly module that also opens calendar files"
+env = { CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix={{ config_root }}/=\u001f--remap-path-prefix={{ get_env(name='CARGO_HOME', default=env.HOME ~ '/.cargo') }}/=" }
+run = [
+  "rustup target add wasm32-unknown-unknown",
+  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --release --target wasm32-unknown-unknown --features calendar --target-dir bindings/wasm/target/calendar",
+  "mkdir -p bindings/wasm/target/wasm32-unknown-unknown/release",
+  "cp bindings/wasm/target/calendar/wasm32-unknown-unknown/release/occura_wasm.wasm bindings/wasm/target/wasm32-unknown-unknown/release/occura_calendar.wasm",
+]
+
+# Each limit is for a module after Node's gzipSync at level 9. Raise one only for a reason that
 # the commit states.
 [tasks.wasm]
-description = "The WebAssembly module and its TypeScript wrapper, in Node"
-env = { OCCURA_GZIP_LIMIT = "{{ get_env(name='OCCURA_GZIP_LIMIT', default='228000') }}" }
+description = "The two WebAssembly modules and their TypeScript wrapper, in Node"
+env = { OCCURA_GZIP_LIMIT = "{{ get_env(name='OCCURA_GZIP_LIMIT', default='228000') }}", OCCURA_CALENDAR_GZIP_LIMIT = "{{ get_env(name='OCCURA_CALENDAR_GZIP_LIMIT', default='312275') }}" }
 tools = { node = "24.22.3" }
 run = [
   "cargo test --manifest-path bindings/wasm/Cargo.toml --locked",
-  { task = "wasm-build" },
-  "node --test bindings/wasm/js/test.mjs",
+  # Here first, since two of these at the same time can fail.
+  "rustup target add wasm32-unknown-unknown",
+  { tasks = ["wasm-build", "wasm-calendar-build"] },
+  "node --test bindings/wasm/js/test.mjs bindings/wasm/js/calendar.mjs",
 ]
 
 # target/demo is the whole site. Any static file server can serve it.
@@ -595,7 +610,8 @@ run = [
   "cargo build --locked --lib",
   "cargo build --locked --lib --all-features",
   "cargo build --manifest-path host/Cargo.toml --locked --lib",
-  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib",
+  # With all of its code. Without the feature there is only less.
+  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --features calendar",
 ]
 
 # Armv6-M has no atomic compare-and-swap, so alloc::sync is unavailable.

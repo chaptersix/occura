@@ -676,7 +676,7 @@ calls.
 
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
-`batches`. The Python package also runs `calendars`. Their runners fail on a list that they do not know.
+`batches`. The Python package and the second WebAssembly module also run `calendars`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -739,14 +739,17 @@ crate.
 [tests](../bindings/wasm/js/test.mjs) compare `spans` of a batch, kept and
 streamed, with `overlapping` of each row, and check what only this binding can
 get wrong: the buffers of the new exports, the room for entries and numbers
-that WebAssembly would wrap.
+that WebAssembly would wrap. All of them run on both modules. The
+[tests of the second](../bindings/wasm/js/calendar.mjs) add the calendar cases,
+octets that are not UTF-8, files that are cut short, memory that grows while a file
+opens, and closing.
 
 #### Calendar cases
 
 Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
 batch calls over its rows. The rules above hold. The Python package runs
-this list, and passes each `text` both as `str` and as `bytes`. The WebAssembly
-binding does not yet, and its test names the list as known.
+this list, and passes each `text` both as `str` and as `bytes`. The second
+[WebAssembly module](wasm.md#calendar-files) runs it too, and the first has no call for it.
 
 | Member | Contents |
 |---|---|

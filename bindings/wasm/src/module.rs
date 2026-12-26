@@ -16,8 +16,8 @@ const NO_ROW_32: u32 = u32::MAX;
 enum Object {
     Schedule(Box<Handle>),
     /// A row that did open, of a batch that this keeps alive.
-    Row(Rc<Batch>, usize),
-    Batch(Rc<Batch>),
+    Row(Rc<Held>, usize),
+    Batch(Rc<Held>),
     /// The text of a batch, which each call opens again.
     Rows(OwnedRows),
 }
@@ -468,7 +468,7 @@ impl Module {
             let view = view.map_err(|problem| (problem, Record::value(at as i64)))?;
             let object = if keep {
                 let rows = view.rows().map_err(|p| (p, Record::default()))?;
-                Object::Batch(Rc::new(rows.open()))
+                Object::Batch(Rc::new(opened(&rows)))
             } else {
                 Object::Rows(OwnedRows::copy(&view))
             };
@@ -853,4 +853,20 @@ impl OwnedRows {
             length.as_deref(),
         )?)
     }
+}
+
+// At the end of the file, so that the lines above keep their numbers. Panics
+// name them, and `occura_wasm.wasm` must not change with this feature.
+#[cfg(feature = "calendar")]
+mod calendar;
+#[cfg(feature = "calendar")]
+use calendar::{opened, Held};
+
+/// What the handle of a batch keeps.
+#[cfg(not(feature = "calendar"))]
+type Held = Batch;
+
+#[cfg(not(feature = "calendar"))]
+fn opened(rows: &Rows<'_>) -> Held {
+    rows.open()
 }

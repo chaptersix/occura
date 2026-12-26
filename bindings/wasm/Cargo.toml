@@ -10,6 +10,10 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Calendar files: `occura_calendar.wasm`.
+calendar = ["occura-host/ical"]
+
 [dependencies]
 occura-host = { path = "../../host", default-features = false }
 
