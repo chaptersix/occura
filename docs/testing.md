@@ -1192,8 +1192,9 @@ enumerated master. Zones, the resolution of labels and the grammar of DURATION c
 from [the model of ends](#event-ends-and-overlap), and the labels of a rule from
 `enumeration.rs`.
 
-[ical.rs](../design/ical.rs) runs the model alone. No comparison with the reader
-exists yet. [The hand-derived files](#the-hand-derived-files-and-the-reader) test the reader. The tests are of these kinds:
+[ical.rs](../design/ical.rs) runs the model, and [compares it with the
+reader](#the-model-and-the-reader). [The hand-derived files](#the-hand-derived-files-and-the-reader)
+test the reader too. The tests of the model alone are of these kinds:
 
 * Every example of the document but those of file C, one test for each. Another test
   compares the inputs and the outcomes with the tables of the document, so a changed
@@ -1215,6 +1216,43 @@ Where the document gives only the class of an error, the model has no reason for
 and a comparison compares the class alone. The model does not cover the queries of a
 series or the work of the reader. It checks the lines and the nesting of a VTIMEZONE and
 does not use its definitions.
+
+### The model and the reader
+
+The module `compared` of [ical.rs](../design/ical.rs) gives the same octets, names of zones, policy
+and window to both sides. [ical_sides.rs](../design/ical_sides.rs) puts their answers in one form:
+the rows with kind, UID, METHOD and line, what a caller reads of each component, and the items that
+meet the window or the fault with its class, reason and line. For the reader it also asks `between`
+and `next_at_or_after`, and they have to agree with `overlapping`.
+
+* **The corpus.** Every written and vendored file, the described ones included, with its own setting
+  or with two others.
+* **Generated files.** One or more objects with series of every kind and property of the profile,
+  and a fault in some. A second set damages a few lines or octets of the files of the corpus.
+* **Planted faults.** 22 changes of an answer, on each side in turn. The comparison has to find each
+  of them in 1,000 generated files.
+
+A difference is a fault of one side or a gap in the profile. The known ones are in a table with the
+smallest file, the sentence that decides it and the side at fault. An entry fails when either side
+changes. A difference of any other kind fails.
+
+The model searches keys, and an instance under a range can start before its key. The comparison
+lets it search that much further. A label that Error rejects between the two cutoffs would then be a
+false difference. No file of the fixed seed has one.
+
+The default run draws 3,000 generated and 2,000 damaged files. It doesn't check the counts of the
+full run, 100,000 and 60,000 files from a fixed seed. Those tests are ignored, and
+`mise run fresh-properties` runs them twice: from the fixed seed with the counts, and from a new one
+with 2,000 files of each kind, or as many as `PROPTEST_CASES` says.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test ical compared::
+cargo test --locked --manifest-path design/Cargo.toml --test ical every_generated -- --ignored
+```
+
+Not covered: the definitions of a VTIMEZONE, which have [a comparison of their
+own](#the-zones-of-the-model-and-the-evaluator), a resolver whose zone has a name of its own, and
+the cost of a call.
 
 [vtimezone_reference.rs](../design/vtimezone_reference.rs) models
 [the use of a VTIMEZONE](icalendar.md#zones-from-a-vtimezone) on top of it, by the same
@@ -1416,7 +1454,35 @@ libical applies no override, so its lines of a series hold the instances of the
 master alone.
 
 The lines hold no expected value. CI compiles and runs none of the recorders. The
-lines of the zones are compared as follows. No check reads the others yet.
+lines of the files and of the zones are compared as follows. No check reads those of the series yet.
+
+### Recorded files
+
+[ical_recorded.rs](../design/ical_recorded.rs) reads the recorded files of all four sets. The model
+and the reader have to agree on each, and every row of a library is one of these:
+
+* the answer of the profile,
+* the answer that the reader gives after the library's habits have changed the file. A habit is one
+  departure from the profile, such as an occurrence that a cancelled override leaves. Every start
+  and end has to be the recorded one,
+* a row in a table with its reason: the sentence of the profile or the defect of the library,
+* an answer where the profile refuses the row or the file, counted by the fault.
+
+An answer of another kind fails the test, and so does a habit or a reason that nothing uses. Another
+table has the recorded files of each [Choice](icalendar.md#choices) with the side that each library
+takes. A third one has the files for which all the libraries agree and the profile differs.
+Their agreement decides nothing.
+
+Not covered: the keys of the occurrences, which two libraries give, the lines of ical.js without zone
+data, the occurrences after the first 100, and overrides for libical, which got none. Eight written
+files have no recorded line.
+
+By default four files that take a second or more are left out, and nobody looks for habits in the
+rows that have a reason. `mise run fresh-properties` runs the ignored test with both.
+
+```sh
+cargo test --locked --manifest-path design/Cargo.toml --test ical_recorded -- --include-ignored
+```
 
 ### Recorded zones
 
