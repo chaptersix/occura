@@ -37,6 +37,10 @@ which a query returns `BudgetExceeded`.
   started more than four days before the change and ended less than a day before
   it could miss them. `Gap::Error` then gave no `MissingTime`, and
   `Gap::ShiftBackward` lost occurrences. Such a query can need more work.
+- A value with `VALUE=DATE` that has eight characters but not eight digits, such
+  as `2024060x`, is `Invalid(DateSyntax)` instead of `Invalid(DateTimeSyntax)`,
+  as one of any other length. The reason code of the host API for it is 112
+  instead of 111. An UNTIL keeps `DateTimeSyntax` (#199).
 - `Schedule::from_rule` returns `InputLimit` when its source would exceed
   65,536 bytes. It used to return a schedule whose `source()` did not parse.
 - Quartz and EventBridge cron report an out-of-range or malformed operand

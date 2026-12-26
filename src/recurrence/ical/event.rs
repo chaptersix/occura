@@ -86,14 +86,10 @@ impl Compiler<'_> {
             series = series.cancelled();
         }
         for text in texts {
-            series = series.with_override(&self.handed(text));
+            self.count(text.len());
+            series = series.with_override(&text);
         }
         series.build().map_err(|error| Fault::new(error, line))
-    }
-    /// Text for another constructor.
-    fn handed(&mut self, text: String) -> String {
-        self.count(text.len());
-        text
     }
     fn count(&mut self, octets: usize) {
         self.work = self.work.saturating_add(octets);
@@ -284,15 +280,24 @@ impl Compiler<'_> {
         let mut kept: Vec<_> = kept.map(|((_, place), _)| *place).collect();
         kept.sort_unstable();
         let kept: Vec<_> = kept.iter().filter_map(|&place| given.get(place)).collect();
-        for (_, line, read) in &kept {
+        let mut texts = Vec::with_capacity(kept.len());
+        for (_, line, read) in kept {
+            let here = |error| Fault::new(error, *line);
             if !read.cancelled {
-                self.times(*line, read)?;
+                self.lines(*line, read)?;
             }
+            // What is left compares the values and limits the text. An override
+            // without its master has the same faults there. The zone that the
+            // text names is known by now.
+            let mut text = self.text(read, !read.cancelled);
+            self.alone(&text).map_err(here)?;
+            if dead && !read.cancelled {
+                text = self.text(read, false);
+                self.alone(&text).map_err(here)?;
+            }
+            texts.push(text);
         }
-        // Now the zone of the series is known, whose name each text has.
-        let texts = kept.iter();
-        let texts = texts.map(|(.., read)| self.text(read, !read.cancelled && !dead));
-        Ok(texts.collect())
+        Ok(texts)
     }
     /// Step 3 of "Building a series" in docs/rfc5545.md.
     fn identify(&mut self, line: usize, read: &Override) -> Result<Known, Fault> {
@@ -311,7 +316,11 @@ impl Compiler<'_> {
         let date = date.map_err(|error| Fault::new(error.clone(), key.line))?;
         self.agree(&date.basis, line)?;
         key.once()?;
-        let at = self.label(read, date).map_err(here)?;
+        let at = match self.label(read, date) {
+            // The name of the zone is too long. The faults of the lines come first.
+            Err(Error::InputLimit) => None,
+            at => Some(at.map_err(here)?),
+        };
         let mut revision = (0, None);
         if let Some(sequence) = &read.sequence {
             revision.0 = *sequence.value()?;
@@ -321,14 +330,20 @@ impl Compiler<'_> {
             revision.1 = Some(*stamp.value()?);
             stamp.once()?;
         }
-        Ok(Known { key: at, revision })
+        let Some(key) = at else {
+            if !read.cancelled {
+                self.lines(line, read)?;
+            }
+            return Err(here(Error::InputLimit));
+        };
+        Ok(Known { key, revision })
     }
     /// The instant of a key.
     fn label(&mut self, read: &Override, date: &Date) -> Result<Instant, Error> {
         let mut text = String::new();
         self.key(read, &mut text);
         // The key alone is a series of one item, and that names no instance.
-        let series = self.alone(text)?;
+        let series = self.alone(&text)?;
         let keys = series.unmatched(1)?;
         match keys.first() {
             Some(&key) => Ok(key),
@@ -337,12 +352,13 @@ impl Compiler<'_> {
         }
     }
     /// A series of one override without the master.
-    fn alone(&mut self, text: String) -> Result<Series, Error> {
+    fn alone(&mut self, text: &str) -> Result<Series, Error> {
+        self.count(text.len());
         let series = Series::without_master(self.zone.clone(), self.policy);
-        series.with_override(&self.handed(text)).build()
+        series.with_override(text).build()
     }
-    /// Step 5 there, for one override that counts.
-    fn times(&mut self, line: usize, read: &Override) -> Result<(), Fault> {
+    /// Step 5 there, for one override that counts: the faults of its lines.
+    fn lines(&mut self, line: usize, read: &Override) -> Result<(), Fault> {
         let mut utc = None;
         if let Some(start) = &read.start {
             let date = start.value()?;
@@ -363,11 +379,7 @@ impl Compiler<'_> {
             duration.value()?;
             duration.once()?;
         }
-        // What is left compares the values. An override without its master has
-        // the same faults there.
-        let text = self.text(read, true);
-        let alone = self.alone(text);
-        alone.map(|_| ()).map_err(|error| Fault::new(error, line))
+        Ok(())
     }
 
     // ---- lines for a constructor ----
