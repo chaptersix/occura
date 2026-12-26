@@ -5467,6 +5467,14 @@ mod compared {
                 "Invalid(DateSyntax)",
             ),
             ("DTSTART:2024060", "Invalid(DateTimeSyntax)"),
+            // An override whose start has a zone and whose end is in UTC, twice. "A repetition is
+            // found at the second line, after the faults of that line" and of the first one, "its
+            // basis" included.
+            (
+                "RECURRENCE-ID:20240605T080000Z|DTSTART;TZID=Asia/Tokyo:20240605T180000\
+                 |DTEND:20240605T100000Z|DTEND:20240605T110000Z",
+                "Unsupported(MixedTimeBases)",
+            ),
             ("DTSTART:20240604T120000,", "Invalid(DateTimeSyntax)"),
             ("RRULE:FREQ=DAILY;BYSECOND=60", "Unsupported(LeapSecond)"),
             (

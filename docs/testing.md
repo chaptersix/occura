@@ -1207,7 +1207,8 @@ kind fails.
 
 The default run draws 3,000 generated and 2,000 damaged files. It doesn't check the counts of the
 full run, 100,000 and 60,000 files from a fixed seed. Those tests are ignored, and
-`mise run fresh-properties` runs them twice: from a new seed, and from the fixed one with the counts.
+`mise run fresh-properties` runs them twice: from the fixed seed with the counts, and from a new one
+with 2,000 files of each kind, or as many as `PROPTEST_CASES` says.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test ical compared::
