@@ -3,19 +3,19 @@
 //!
 //! Every expected value is derived by hand from "Zones from a VTIMEZONE" of
 //! docs/icalendar.md. The files are its file C with changes by line number, and
-//! most tests are its examples. The modes that choose between a definition and
-//! a resolver come with the evaluation of events: here a test asks for the
-//! definition and compiles the lines of the one event in it.
+//! most tests are its examples. A fault is asked for twice, of the definition
+//! alone and of the event that takes its zone.
 #[path = "support/file.rs"]
 mod file;
 
 use file::File;
-use occura::recurrence::ical::{Fault, Stream};
+use occura::recurrence::ical::{Fault, FileZones, Mode, Stream};
 use occura::recurrence::{
-    Error, Instant, Limits, LocalDateTime, LocalMapping, Policy, Reason, Schedule, Zone,
-    LITERAL_CLOCK, PRE_TRANSITION,
+    Error, Instant, Limits, LocalDateTime, LocalMapping, Next, Policy, Reason, Schedule, Series,
+    Transition, Zone, Zones, LITERAL_CLOCK, PRE_TRANSITION,
 };
-use Error::{InputLimit, Invalid, Unsupported};
+use std::cell::RefCell;
+use Error::{InputLimit, Invalid, MissingZone, OutOfRange, Unsupported};
 
 const C: [&str; 25] = [
     "BEGIN:VCALENDAR",
@@ -70,41 +70,41 @@ fn depot(file: &File) -> Zone {
     defined(&file.octets(), "Depot").unwrap().unwrap()
 }
 
-/// The starts of the last event, each an hour before its end, in the zone that
-/// the file defines for it.
-fn starts(file: &File, name: &str, policy: Policy) -> Vec<String> {
-    let octets = file.octets();
-    let zone = defined(&octets, name).unwrap().unwrap();
-    let stream = Stream::read(&octets).unwrap();
-    let event = stream.events().last().unwrap();
-    let mut fragment = String::new();
-    for line in event.components().next().unwrap().lines().unwrap() {
-        if ["DTSTART", "DURATION", "RRULE"]
-            .iter()
-            .any(|name| line.text().starts_with(name))
-        {
-            fragment.push_str(line.text());
-            fragment.push('\n');
-        }
-    }
-    let plan = Schedule::parse(&fragment).unwrap();
-    let plan = plan.compile_in(zone, policy).unwrap();
-    let window = instant("20240101T000000Z")..instant("20250101T000000Z");
-    let page = plan.overlapping(window, Limits::default()).unwrap();
+/// No name is known but those of the file.
+fn nothing(_: &str) -> Result<Zone, Error> {
+    Err(MissingZone)
+}
+/// The starts of an event, each an hour before its end.
+fn hours(series: Series) -> Vec<String> {
+    let window = instant("20230101T000000Z")..instant("20250101T000000Z");
+    let page = series.overlapping(window, Limits::default()).unwrap();
     let items = page.items().iter();
     items
         .map(|item| {
-            assert_eq!(
-                item.end().unix_seconds() - item.start().unix_seconds(),
-                3600
-            );
+            let length = item.end().unix_seconds() - item.start().unix_seconds();
+            assert_eq!(length, 3600);
             item.start().to_string()
         })
         .collect()
 }
+/// The last event in the zones of its file and of a resolver.
+fn compiled(
+    octets: &[u8],
+    mode: Mode,
+    zones: &dyn Zones,
+    policy: Policy,
+) -> Result<Vec<String>, (Error, usize)> {
+    let stream = Stream::read(octets).map_err(pair)?;
+    let event = stream.events().last().unwrap();
+    let series = event.compile_with(&mut FileZones::new(mode, zones), None, policy);
+    series.map(hours).map_err(pair)
+}
+fn starts(file: &File, policy: Policy) -> Vec<String> {
+    compiled(&file.octets(), Mode::UnknownNames, &nothing, policy).unwrap()
+}
 #[track_caller]
 fn gives(file: File, expected: &[&str]) {
-    assert_eq!(starts(&file, "Depot", PRE_TRANSITION), expected);
+    assert_eq!(starts(&file, PRE_TRANSITION), expected);
 }
 const DEPOT: [&str; 3] = ["20240309T170000Z", "20240310T160000Z", "20240311T160000Z"];
 /// March 9, 10 and 11 with −05:00.
@@ -116,7 +116,10 @@ const NOON: [&str; 3] = ["20240309T120000Z", "20240310T120000Z", "20240311T12000
 
 #[track_caller]
 fn faulty(file: File, error: Error, line: usize) {
-    let found = defined(&file.octets(), "Depot").map(|zone| zone.is_some());
+    let octets = file.octets();
+    let found = defined(&octets, "Depot").map(|zone| zone.is_some());
+    assert_eq!(found, Err((error.clone(), line)));
+    let found = compiled(&octets, Mode::UnknownNames, &nothing, PRE_TRANSITION);
     assert_eq!(found, Err((error, line)));
 }
 #[track_caller]
@@ -148,7 +151,7 @@ fn the_name_is_decoded() {
     let slash = c()
         .set(5, "TZID:/example.org/Depot")
         .set(21, "DTSTART;TZID=/example.org/Depot:20240309T120000");
-    assert_eq!(starts(&slash, "/example.org/Depot", PRE_TRANSITION), DEPOT);
+    assert_eq!(starts(&slash, PRE_TRANSITION), DEPOT);
     gives(c().set(5, "TZID;VALUE=TEXT;X-A=1:Depot"), &DEPOT);
     // As a UID is.
     let zone = defined(&c().set(5, r"TZID:a\,b\;c\\d\x").octets(), r"a,b;c\d\x");
@@ -181,6 +184,278 @@ fn a_definition_after_its_event() {
     file.extend(&C[3..18]);
     file.push(C[24]);
     gives(File::new(&file), &DEPOT);
+}
+
+// ---- the modes ----
+
+const MODES: [Mode; 3] = [Mode::ResolverOnly, Mode::UnknownNames, Mode::Always];
+
+/// New York from November 2023 to November 2024, by the rules of file C.
+fn new_york() -> Zone {
+    let changes = [("20240310T070000Z", -14_400), ("20241103T060000Z", -18_000)];
+    let changes = changes.map(|(at, offset)| Transition {
+        at: instant(at),
+        offset,
+    });
+    Zone::new("America/New_York", "1", -18_000, &changes).unwrap()
+}
+/// A resolver, and the names that it was asked for.
+struct Asked {
+    answer: fn(&str) -> Result<Zone, Error>,
+    names: RefCell<Vec<String>>,
+}
+impl Asked {
+    fn new(answer: fn(&str) -> Result<Zone, Error>) -> Self {
+        let names = RefCell::default();
+        Self { answer, names }
+    }
+    fn times(&self) -> usize {
+        self.names.borrow().len()
+    }
+}
+impl Zones for Asked {
+    fn zone(&self, name: &str) -> Result<Zone, Error> {
+        self.names.borrow_mut().push(name.into());
+        (self.answer)(name)
+    }
+}
+fn knows_new_york(name: &str) -> Result<Zone, Error> {
+    match name {
+        "America/New_York" => Ok(new_york()),
+        _ => Err(MissingZone),
+    }
+}
+/// The starts or the fault of an event, and how often the resolver was asked.
+type Answer = (Result<&'static [&'static str], (Error, usize)>, usize);
+
+/// The last event in each mode.
+#[track_caller]
+fn modes(file: &File, answer: fn(&str) -> Result<Zone, Error>, expected: [Answer; 3]) {
+    let octets = file.octets();
+    for (mode, (starts, times)) in MODES.into_iter().zip(expected) {
+        let zones = Asked::new(answer);
+        let found = compiled(&octets, mode, &zones, PRE_TRANSITION);
+        let starts = starts.map(|starts| starts.iter().map(|&t| t.into()).collect());
+        assert_eq!((found, zones.times()), (starts, times), "{mode:?}");
+    }
+}
+
+#[test]
+fn three_modes() {
+    let missing = || Err((MissingZone, 19));
+    let depot = |times| -> Answer { (Ok(&DEPOT), times) };
+    modes(&c(), nothing, [(missing(), 1), depot(1), depot(0)]);
+    // A name that the file does not define.
+    let annex = c().set(21, "DTSTART;TZID=Annex:20240309T120000");
+    modes(
+        &annex,
+        nothing,
+        [(missing(), 1), (missing(), 1), (missing(), 1)],
+    );
+    let new_york = c().set(21, "DTSTART;TZID=America/New_York:20240309T120000");
+    let known = depot(1);
+    modes(
+        &new_york,
+        knows_new_york,
+        [known.clone(), known.clone(), known.clone()],
+    );
+    // One that both know, with −03:00 from March 10 in the file.
+    let both = new_york
+        .set(5, "TZID:America/New_York")
+        .set(10, "TZOFFSETTO:-0300");
+    let own: &[&str] = &["20240309T170000Z", "20240310T150000Z", "20240311T150000Z"];
+    modes(
+        &both,
+        knows_new_york,
+        [known.clone(), known.clone(), (Ok(own), 0)],
+    );
+    // A fault of a definition that is not needed has no effect.
+    let bad = both.set(9, "TZOFFSETFROM:x");
+    modes(
+        &bad,
+        knows_new_york,
+        [known.clone(), known, (Err((OFFSET, 9)), 0)],
+    );
+    // The resolver does not stand in for a definition with a fault.
+    let bad = c().set(9, "TZOFFSETFROM:x");
+    modes(
+        &bad,
+        nothing,
+        [(missing(), 1), (Err((OFFSET, 9)), 1), (Err((OFFSET, 9)), 0)],
+    );
+    // Another error than that for an unknown name is final.
+    let fails = |_: &str| Err(OutOfRange);
+    let error = || (Err((OutOfRange, 19)), 1);
+    modes(&c(), fails, [error(), error(), depot(0)]);
+    modes(&annex, fails, [error(), error(), error()]);
+}
+
+/// The default of [`Mode`] and `Event::compile` use no definition.
+#[test]
+fn no_definition_unless_asked_for() {
+    assert_eq!(Mode::default(), Mode::ResolverOnly);
+    let octets = c().octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let fault = event.compile(&nothing, None, PRE_TRANSITION).unwrap_err();
+    assert_eq!(pair(fault), (MissingZone, 19));
+}
+
+/// UTC, floating and DATE values take no zone from the file.
+#[test]
+fn values_without_a_tzid() {
+    for mode in MODES {
+        let zones = Asked::new(nothing);
+        let of = |file: File, projection: Option<&Zone>| {
+            let octets = file.octets();
+            let stream = Stream::read(&octets).unwrap();
+            let event = stream.events().next().unwrap();
+            let mut zones = FileZones::new(mode, &zones);
+            let series = event.compile_with(&mut zones, projection, PRE_TRANSITION);
+            series.map(hours).map_err(pair)
+        };
+        let floating = || {
+            c().set(21, "DTSTART:20240309T120000")
+                .set(5, "TZID:America/New_York")
+        };
+        assert_eq!(of(floating(), None), Err((MissingZone, 19)));
+        assert_eq!(of(floating(), Some(&new_york())).unwrap(), DEPOT);
+        assert_eq!(
+            of(c().set(21, "DTSTART:20240309T120000Z"), None).unwrap(),
+            NOON
+        );
+        assert_eq!(zones.times(), 0);
+    }
+}
+
+/// Two objects define one name, and a third does not. One [`FileZones`] serves
+/// them all, and those of another file at the same time.
+#[test]
+fn definitions_of_other_objects() {
+    let other = c()
+        .set(9, "TZOFFSETFROM:+0000")
+        .set(10, "TZOFFSETTO:+0000")
+        .cut([8])
+        .cut(12..=17);
+    let without = c().cut(4..=18);
+    let all = [c(), other.clone(), without, c()]
+        .map(|file| file.octets())
+        .concat();
+    let last = other.octets();
+    let [stream, second] = [&all, &last].map(|octets| Stream::read(octets).unwrap());
+    let mut zones = FileZones::new(Mode::UnknownNames, &nothing);
+    // Twice, in turn, so that each is used again after another one.
+    for _ in 0..2 {
+        let events = stream.events().chain(second.events());
+        let found: Vec<_> = events
+            .map(|event| {
+                let series = event.compile_with(&mut zones, None, PRE_TRANSITION);
+                series.map(hours).map_err(|fault| fault.error().clone())
+            })
+            .collect();
+        let expected = [Ok(DEPOT), Ok(NOON), Err(MissingZone), Ok(DEPOT), Ok(NOON)];
+        let expected =
+            expected.map(|starts| starts.map(|starts| starts.map(String::from).to_vec()));
+        assert_eq!(found, expected);
+    }
+}
+
+/// Every event that asks for a faulty definition has its fault, and no other.
+#[test]
+fn a_fault_for_every_event_that_asks() {
+    let event =
+        |uid: &str, start: &str| ["BEGIN:VEVENT", uid, start, "END:VEVENT"].map(String::from);
+    let file = c()
+        .set(9, "TZOFFSETFROM:x")
+        .after(24, event("UID:b", "DTSTART:20240603T160000Z"))
+        .after(24, event("UID:c", "DTSTART;TZID=Depot:20240603T160000"))
+        .after(24, event("UID:d", "DTSTART;TZID=Annex:20240603T160000"));
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let mut zones = FileZones::new(Mode::Always, &nothing);
+    let found = stream.events().map(|event| {
+        let series = event.compile_with(&mut zones, None, PRE_TRANSITION);
+        series.map(|_| ()).map_err(pair)
+    });
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        [
+            Err((OFFSET, 9)),
+            Ok(()),
+            Err((OFFSET, 9)),
+            Err((MissingZone, 33))
+        ]
+    );
+    // The fault of the fragment comes before that of the zone.
+    let file = file.set(23, "RRULE:FREQ=FORTNIGHTLY").octets();
+    let stream = Stream::read(&file).unwrap();
+    let event = stream.events().next().unwrap();
+    let fault = event
+        .compile_with(&mut zones, None, PRE_TRANSITION)
+        .unwrap_err();
+    assert_eq!(pair(fault), (Invalid(Reason::Frequency), 19));
+}
+
+/// An override of file C on March 10 from 15:00 to 15:30 −04:00.
+#[test]
+fn overrides_in_a_zone_of_the_file() {
+    let of = |lines: &[&str]| {
+        let head = ["BEGIN:VEVENT", "UID:a@example.com"];
+        let file = c()
+            .after(24, head)
+            .after(24, lines)
+            .after(24, ["END:VEVENT"]);
+        move |mode| {
+            let octets = file.octets();
+            let stream = Stream::read(&octets).unwrap();
+            let event = stream.events().next().unwrap();
+            let zones = &mut FileZones::new(mode, &nothing);
+            let series = event
+                .compile_with(zones, None, PRE_TRANSITION)
+                .map_err(pair)?;
+            let window = instant("20240101T000000Z")..instant("20250101T000000Z");
+            let page = series.overlapping(window, Limits::default()).unwrap();
+            let items = page.items().iter();
+            Ok(items
+                .map(|item| format!("{} {} {}", item.key(), item.start(), item.end()))
+                .collect::<Vec<_>>())
+        }
+    };
+    let moved = of(&[
+        "RECURRENCE-ID;TZID=Depot:20240310T120000",
+        "DTSTART;TZID=Depot:20240310T150000",
+        "DTEND;TZID=Depot:20240310T153000",
+    ]);
+    let expected = [
+        "20240309T170000Z 20240309T170000Z 20240309T180000Z",
+        "20240310T160000Z 20240310T190000Z 20240310T193000Z",
+        "20240311T160000Z 20240311T160000Z 20240311T170000Z",
+    ];
+    for mode in [Mode::UnknownNames, Mode::Always] {
+        assert_eq!(moved(mode).unwrap(), expected);
+    }
+    assert_eq!(moved(Mode::ResolverOnly), Err((MissingZone, 19)));
+    // Another name is another basis, whatever the file defines.
+    let annex = of(&["RECURRENCE-ID;TZID=Annex:20240310T120000"]);
+    let bases = Unsupported(Reason::MixedTimeBases);
+    assert_eq!(annex(Mode::Always), Err((bases, 25)));
+}
+
+/// Without a DTSTART nothing asks for a zone.
+#[test]
+fn an_undated_event_asks_for_no_zone() {
+    let file = c()
+        .set(9, "TZOFFSETFROM:x")
+        .set(19, "BEGIN:VTODO")
+        .cut([21, 22, 23])
+        .set(24, "END:VTODO");
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let zones = &mut FileZones::new(Mode::Always, &nothing);
+    let series = event.compile_with(zones, None, PRE_TRANSITION).unwrap();
+    let next = series.next_at_or_after(instant("20240101T000000Z"), 1);
+    assert_eq!(next, Ok(Next::KnownEmpty));
 }
 
 // ---- reading a definition ----
@@ -424,7 +699,7 @@ fn gaps_and_overlaps() {
         &["20240309T073000Z", "20240310T073000Z", "20240311T063000Z"],
     );
     assert_eq!(
-        starts(&gap, "Depot", LITERAL_CLOCK),
+        starts(&gap, LITERAL_CLOCK),
         ["20240309T073000Z", "20240311T063000Z", "20240312T063000Z"]
     );
     gives(

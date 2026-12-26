@@ -373,7 +373,7 @@ impl<'a> Reader<'a> {
             return Err((Error::InputLimit, line));
         }
         if let (Some(probe), Some(uids)) = (&known, &mut uids) {
-            uids.add(rows, probe, rows.len());
+            uids.add(rows.as_slice(), probe, rows.len());
             // The octet where an edge is cut.
             self.examined = self.examined.saturating_add(1);
         }

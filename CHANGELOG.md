@@ -216,8 +216,11 @@ which a query returns `BudgetExceeded`.
   to-dos and journal entries with their overrides, the lines of each, and the
   first fault that shows in those lines. `ical::Event::compile` gives the
   `Series` of an event, or its first fault with the line.
-  `ical::Event::defined_zone` gives the zone that a VTIMEZONE of the file defines for
-  a name, and refuses a definition whose periods have more than 16,000,000 days. `Zones` resolves a TZID to a zone, with an
+  `ical::Event::compile_with` takes the zones that the VTIMEZONE components of the
+  file define, for the names that the resolver does not know or for all, as the
+  `ical::Mode` of its `ical::FileZones` says. The default uses none (#208).
+  `ical::Event::defined_zone` gives the zone of one name. A definition whose
+  periods have more than 16,000,000 days is refused. `Zones` resolves a TZID to a zone, with an
   implementation for closures and, with `iana`, for `IanaZones`. An object
   without a VERSION line is read as version 2.0 (#220). See
   [the profile](docs/icalendar.md).

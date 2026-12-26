@@ -17,6 +17,18 @@ pub(super) struct Period {
     end: i64,
 }
 
+#[cfg(feature = "ical")]
+impl Period {
+    /// A month of a period that is one year.
+    pub fn only(self, month: u8) -> Self {
+        let first = self::month(self.start / DAY) + i64::from(month) - 1;
+        Self {
+            start: month_start(first),
+            end: month_start(first + 1),
+        }
+    }
+}
+
 // A fixed-size period counts seconds. Monthly and yearly rules count months.
 pub(super) struct Grid {
     base: i64,

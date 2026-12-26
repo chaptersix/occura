@@ -37,7 +37,7 @@ const WITHOUT_RULES: [&str; 6] = [
 ];
 
 /// Words of each rule without a case, and why it has none.
-const WITHOUT_CASE: [(&str, &str); 17] = [
+const WITHOUT_CASE: [(&str, &str); 18] = [
     ("*Read* means that the value is used", "defines words"),
     ("E is VEVENT, T is VTODO", "defines words"),
     ("**Writing a file, scheduling messages", "no input is read"),
@@ -75,6 +75,10 @@ const WITHOUT_CASE: [(&str, &str); 17] = [
     (
         "Reading does no recurrence work",
         "the octets examined are counted by package R9",
+    ),
+    (
+        "With a definition it also reads the lines",
+        "about work. See the unit tests of src/recurrence/ical",
     ),
     (
         "`BudgetExceeded` comes only from a query",

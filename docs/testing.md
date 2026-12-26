@@ -1269,11 +1269,9 @@ No case has a query that fails, a row that is `KnownEmpty` or rows without a UID
 comparison fails if one is added.
 
 [vtimezone_evaluator.rs](../design/vtimezone_evaluator.rs) runs the same 205 cases through
-`Event::defined_zone`, without the model. It compares every stated zone, 122 in all, and 320 of
-the 325 rows. The evaluator does not have the modes yet, so the test chooses the zone by
-the mode, compiles the lines of the one component and queries them. Another 5 rows have an override
-or a DUE. They are listed there by file and line and wait for part 2 of package Z4. If a
-case differs, report it as above. Two properties are over generated definitions:
+`Event::compile_with` in the mode of each, without the model, with one `FileZones` for the rows of a
+file. It compares every row, 184 faults and 263 items, and by `Event::defined_zone` every stated
+zone, 122 in all. If a case differs, report it as above. Two properties are over generated definitions:
 
 * Up to four observances with rules, RDATE values and offsets, some of them close together. The zone has
   the offset of the last onset on both sides of each change, at the ends of the supported years and at
@@ -1301,16 +1299,17 @@ sources of answers:
   each row its kind, UID, METHOD and line with its items, or its fault with class, reason and line. A row without
   occurrences has to be `KnownEmpty`, and a query for starts has to give each start once. The number of rows of
   each kind is pinned. The object of a row is not compared, since the reader does not give it.
-* The 189 examples of files A and B in docs/icalendar.md, read from its tables. Words of an outcome that
-  the test does not know fail it. The examples of file C need the modes for zones, and those
-  of the table of limits are in `tests/ical_lines.rs` and `tests/ical.rs`.
+* The 282 examples in docs/icalendar.md, 189 of files A and B and 93 of file C, read from its tables.
+  Words of an outcome that the test does not know fail it. Those of the two tables of limits are in
+  `tests/ical_lines.rs`, `tests/ical.rs` and `tests/ical_zones.rs`.
 
 If a case differs, the profile decides which side is
 wrong. Report it, and do not change a case or a count.
 
 `tests/ical.rs` has the choices of a caller, the order of the faults of an override and the limits, derived by
 hand. The unit tests of `src/recurrence/ical` count the octets that reading and compiling
-examine, for files that are built to cost much.
+examine, and the days of the rules that a definition expands, for files that are built to cost much.
+They also show that a definition is built once for all events that ask for it, one with a fault too.
 
 ### The zones of the model and the evaluator
 
