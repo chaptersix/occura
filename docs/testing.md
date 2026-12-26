@@ -648,7 +648,7 @@ calls.
 
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
-`batches`. Their runners fail on a list that they do not know.
+`batches`. The Python package also runs `calendars`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -719,13 +719,13 @@ opens, and closing.
 #### Calendar cases
 
 Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
-batch calls over its rows. The rules above hold. The second [WebAssembly
-module](wasm.md#calendar-files) runs this list, and the first has no call for it.
-The Python binding does not run it yet, and its test names it as known.
+batch calls over its rows. The rules above hold. The Python package runs
+this list, and passes each `text` both as `str` and as `bytes`. The second
+[WebAssembly module](wasm.md#calendar-files) runs it too, and the first has no call for it.
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument |
+| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
 | `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
 | `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |

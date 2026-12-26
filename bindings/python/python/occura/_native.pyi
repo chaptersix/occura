@@ -3,7 +3,7 @@ from datetime import datetime
 from types import GenericAlias
 from typing import Any, Generic, SupportsIndex, TypeVar, final, overload
 
-from typing_extensions import Buffer
+from typing_extensions import Buffer, disjoint_base
 
 _Instant = TypeVar("_Instant", int, datetime)
 _AnyInstant = SupportsIndex | datetime
@@ -17,6 +17,7 @@ __all__ = [
     "Batch",
     "Best",
     "BudgetExceeded",
+    "Calendar",
     "Due",
     "Entries",
     "Exhausted",
@@ -38,6 +39,7 @@ __all__ = [
     "Unsynchronized",
     "Versions",
     "open",
+    "open_calendar",
     "versions",
 ]
 
@@ -61,6 +63,11 @@ def open(
     policy: str | None = None,
     length: str | None = None,
 ) -> Schedule: ...
+def open_calendar(
+    text: str | Buffer,
+    zone: str | None = None,
+    policy: str | None = None,
+) -> Calendar: ...
 
 @final
 class Page(Generic[_Instant]):
@@ -222,7 +229,7 @@ class Rows:
         threads: int = 1,
     ) -> Entries: ...
 
-@final
+@disjoint_base
 class Batch:
     def __len__(self) -> int: ...
     def next(
@@ -281,6 +288,19 @@ class Batch:
         rows: range | None = None,
         threads: int = 1,
     ) -> Entries: ...
+
+@final
+class Calendar(Batch):
+    @property
+    def kind(self) -> tuple[str, ...]: ...
+    @property
+    def uid(self) -> tuple[str | None, ...]: ...
+    @property
+    def method(self) -> tuple[str | None, ...]: ...
+    @property
+    def line(self) -> memoryview: ...
+    @property
+    def fault_line(self) -> memoryview: ...
 
 @final
 class Answers:
@@ -353,6 +373,7 @@ class Entries:
 class OccuraError(Exception):
     status: int
     reason: int
+    line: int | None
 
 class NoOccurrence(OccuraError): ...
 class KnownEmpty(NoOccurrence): ...

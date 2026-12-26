@@ -1,4 +1,4 @@
-use occura_host::{Status, Stop};
+use occura_host::{CalendarStop, Status, Stop};
 use pyo3::prelude::*;
 use pyo3::{create_exception, exceptions::PyException};
 
@@ -6,7 +6,8 @@ create_exception!(
     occura,
     OccuraError,
     PyException,
-    "A call without a value. `status` and `reason` are the codes of docs/host.md."
+    "A call without a value. `status` and `reason` are the codes of docs/host.md. \
+     `line` is the line of a calendar file that has the fault, or None."
 );
 create_exception!(
     occura,
@@ -23,7 +24,12 @@ macro_rules! statuses {
         /// The exception for a status. One that this crate does not know is
         /// an `OccuraError` with its number.
         pub fn raise(py: Python<'_>, stop: Stop) -> PyErr {
-            let text = stop.to_string();
+            raise_in_file(py, stop.into())
+        }
+
+        /// `raise` for a calendar file, with the line of the fault.
+        pub fn raise_in_file(py: Python<'_>, fault: CalendarStop) -> PyErr {
+            let (text, stop) = (fault.to_string(), fault.stop);
             let error = match stop.status {
                 $(Status::$status => $status::new_err(text),)*
                 _ => OccuraError::new_err(text),
@@ -31,16 +37,18 @@ macro_rules! statuses {
             let value = error.value(py);
             let set = value
                 .setattr("status", stop.status.code())
-                .and_then(|()| value.setattr("reason", stop.detail.code()));
+                .and_then(|()| value.setattr("reason", stop.detail.code()))
+                .and_then(|()| value.setattr("line", fault.line));
             set.err().unwrap_or(error)
         }
 
         pub fn add(module: &Bound<'_, PyModule>) -> PyResult<()> {
             let py = module.py();
             let base = py.get_type::<OccuraError>();
-            // For an instance that a caller makes. `raise` sets both.
+            // For an instance that a caller makes. `raise` sets all three.
             base.setattr("status", 0)?;
             base.setattr("reason", 0)?;
+            base.setattr("line", py.None())?;
             module.add("OccuraError", base)?;
             module.add("NoOccurrence", py.get_type::<NoOccurrence>())?;
             $(module.add(stringify!($status), py.get_type::<$status>())?;)*
