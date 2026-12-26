@@ -4,9 +4,6 @@
 //! No model has a part here. If a case and the evaluator differ, "Overrides" in
 //! docs/rfc5545.md and "A series and its overrides" in docs/engine.md decide.
 //! Report it, and change neither. See "Series" in docs/testing.md.
-//!
-//! The evaluator does not have RANGE=THISANDFUTURE yet. [`WAITING`] names the
-//! cases that need it.
 #[allow(dead_code)]
 mod series_cases;
 
@@ -16,119 +13,8 @@ use occura::recurrence::{
 };
 use series_cases::{Ask, Case, Expect, Fault, Item, Overrides, Position, ALL, AMPLE};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
-
-/// The cases with a range, for the package that adds them (O5 of
-/// design/calendar.md).
-const WAITING: [&str; 106] = [
-    "no-master-range",
-    "single-makes-a-range-obsolete",
-    "range-makes-a-single-obsolete",
-    "cancelled-range",
-    "single-in-a-cancelled-range",
-    "earlier-instance-moved-into-a-cancelled-range",
-    "cancelled-range-until-the-next",
-    "cancelled-range-between-two-instances",
-    "cancelled-inside-a-range",
-    "shifts-later-instances",
-    "single-inside-a-range",
-    "single-without-dates-inside-a-range",
-    "earlier-key-moved-behind-a-range",
-    "march-25-hours",
-    "march-into-the-change",
-    "november-into-the-change",
-    "november-back-over-the-change",
-    "berlin-march",
-    "berlin-october",
-    "lord-howe-half-hour",
-    "floating-november",
-    "utc-seconds",
-    "date-days",
-    "date-key-on-a-merged-day",
-    "date-shift-onto-a-missing-midnight",
-    "date-shift-under-backward",
-    "date-shift-from-a-midnight-the-policy-skips",
-    "date-shift-of-both-passes",
-    "no-shift-keeps-both-passes",
-    "range-from-the-second-pass",
-    "both-passes-shifted-to-one-start",
-    "starts-out-of-the-order-of-keys",
-    "shifted-into-a-gap",
-    "shifted-into-a-gap-error",
-    "shifted-into-a-gap-skip",
-    "shifted-into-a-gap-backward",
-    "shifted-into-a-gap-transition",
-    "shifted-into-an-overlap",
-    "shifted-into-an-overlap-later",
-    "shifted-into-an-overlap-both",
-    "shifted-into-an-overlap-skip",
-    "shifted-into-an-overlap-error",
-    "key-in-a-gap",
-    "new-start-in-a-gap",
-    "past-the-last-year",
-    "next-past-the-last-year",
-    "shifted-label-after-year-9999",
-    "range-nominal-over-exact",
-    "range-exact-over-nominal",
-    "range-without-an-end",
-    "range-with-a-length-only",
-    "second-range-replaces-the-first",
-    "later-key-not-later-revision",
-    "second-range-without-dates",
-    "rdate-and-exdate-in-a-range",
-    "exdate-at-a-shifted-start",
-    "exdate-on-the-key-of-a-range",
-    "range-between-two-instances",
-    "utc-range-shifts-in-the-zone",
-    "all-in-a-cancelled-range",
-    "page-out-of-the-order-of-keys",
-    "resumed-out-of-the-order-of-keys",
-    "long-range-in-progress",
-    "range-a-year-away",
-    "range-a-year-away-original-time",
-    "between-two-range-keys",
-    "nominal-day-of-a-range-found-through-v",
-    "shifted-start-found-through-w-before",
-    "shifted-start-found-through-w-after",
-    "every-range-is-examined",
-    "work-for-each-range",
-    "cancelled-master-costs-nothing",
-    "work-of-the-master-and-a-range",
-    "missing-label-under-a-range",
-    "later-window-under-a-range",
-    "later-window-with-count",
-    "page-before-the-missing-label",
-    "master-ends-at-the-first-range",
-    "range-ends-at-the-next-range",
-    "cursor-just-behind-the-missing-label",
-    "cursor-just-before-it",
-    "next-is-an-override-before-the-missing-label",
-    "next-is-an-override-under-skip",
-    "matches-an-override-before-the-missing-label",
-    "set-stops-before-the-missing-label",
-    "lookahead-behind-the-missing-label",
-    "next-behind-the-missing-label",
-    "matches-away-from-the-missing-label",
-    "matches-at-the-missing-label",
-    "range-next-at-the-first-projection",
-    "range-next-after-the-first-projection",
-    "range-lookahead-at-the-first-projection",
-    "range-window-ends-at-the-first-projection",
-    "range-window-ends-after-the-first-projection",
-    "range-matches-at-the-first-projection",
-    "range-matches-before-the-first-projection",
-    "range-matches-after-the-first-projection",
-    "range-matches-one-second-after-the-first-projection",
-    "range-matches-at-the-last-projection",
-    "range-next-from-the-last-projection",
-    "cancelled-range-at-the-first-projection",
-    "range-count-at-the-first-projection",
-    "range-count-reaches-the-label",
-    "range-count-ends-before-the-label",
-    "unmatched-each-once",
-    "unmatched-ignores-a-range",
-];
 
 fn at(text: &str) -> Instant {
     text.parse().expect(text)
@@ -352,53 +238,20 @@ fn difference(case: &Case) -> Option<String> {
     (answer.as_ref() != Ok(&expected)).then(|| format!("{answer:?}"))
 }
 
-fn has_a_range(case: &Case) -> bool {
-    let range = |text: &String| text.contains("RANGE=THISANDFUTURE");
-    match case.series.overrides {
-        Overrides::Generated { rest, last, .. } => {
-            assert!(!format!("{rest}{last}").contains("RANGE"));
-            false
-        }
-        overrides => texts(overrides).iter().any(range),
-    }
-}
 fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
 
 #[test]
-fn the_evaluator_agrees_with_every_case_without_a_range() {
+fn the_evaluator_agrees_with_every_case() {
     let mut different = vec![];
     let mut run = 0;
-    for case in cases().filter(|case| !WAITING.contains(&case.name)) {
+    for case in cases() {
         run += 1;
         if let Some(got) = difference(case) {
             different.push(format!("{}: {got}, not {:?}", case.name, case.expect));
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n"));
-    assert_eq!((run, run + WAITING.len()), (236, 342));
-}
-
-/// The list is exactly the cases with a range that the evaluator cannot run. One
-/// that it can is a case whose own fault comes first.
-#[test]
-fn the_waiting_cases_are_those_that_need_a_range() {
-    let mut need = BTreeSet::new();
-    for case in cases().filter(|case| has_a_range(case)) {
-        if difference(case).is_some() {
-            need.insert(case.name);
-            // It says so, and gives no answer as if the range were a single one.
-            let refused = Error::Unsupported(Reason::Parameter);
-            assert_eq!(
-                build(&case.series).map(|_| ()),
-                Err(refused),
-                "{}",
-                case.name
-            );
-        }
-    }
-    let waiting: BTreeSet<_> = WAITING.iter().copied().collect();
-    assert_eq!(waiting.len(), WAITING.len());
-    assert_eq!(waiting, need);
+    assert_eq!(run, 342);
 }

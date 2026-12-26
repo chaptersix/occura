@@ -743,13 +743,11 @@ fn faults_of_the_text() {
     refused(&["RECURRENCE-ID;RANGE=ALL:x"], Invalid(Reason::Parameter));
 }
 
-/// The two values of RANGE that RFC 5545 has.
+/// The value of RANGE that RFC 5545 deprecates.
 #[test]
-fn a_range_is_refused() {
-    for value in ["THISANDFUTURE", "thisandfuture", "THISANDPRIOR"] {
-        let text = format!("RECURRENCE-ID;RANGE={value}:20240605T160000Z");
-        refused(&[&text], Error::Unsupported(Reason::Parameter));
-    }
+fn a_range_of_earlier_instances_is_refused() {
+    let text = "RECURRENCE-ID;RANGE=THISANDPRIOR:20240605T160000Z";
+    refused(&[text], Error::Unsupported(Reason::Parameter));
 }
 
 /// A computed end past the last second is no fault before a page reports it.
@@ -982,6 +980,683 @@ fn a_dst_error_comes_before_an_end_out_of_range() {
         };
         assert_eq!(got, expected);
     }
+}
+
+// ---- RANGE=THISANDFUTURE ----
+
+/// A range from a key in New York, and what it changes.
+fn range(key: &str, lines: &str) -> String {
+    format!("RECURRENCE-ID;RANGE=THISANDFUTURE{{NY}}:{key}\n{lines}")
+}
+/// From a start to an end in New York.
+fn times(start: &str, end: &str) -> String {
+    format!("DTSTART{{NY}}:{start}\nDTEND{{NY}}:{end}")
+}
+/// The range June 5 -> 13:00-14:00.
+fn one_hour_later() -> String {
+    range(
+        "20240605T120000",
+        &times("20240605T130000", "20240605T140000"),
+    )
+}
+
+/// The table of "RANGE=THISANDFUTURE".
+#[test]
+fn a_range_changes_later_instances() {
+    let longer = range(
+        "20240605T120000",
+        &times("20240605T130000", "20240605T150000"),
+    );
+    let (fifth, seventh) = (
+        ("0605T1600", "0605T1700", "0605T1900"),
+        ("0607T1600", "0607T1700", "0607T1900"),
+    );
+    let sixth = ("0606T1600", "0606T1700", "0606T1900");
+    june_has(&[&longer], &[JUNE_3, JUNE_4, fifth, sixth, seventh]);
+    let lower = longer.replace("THISANDFUTURE", "ThisAndFuture");
+    june_has(&[&lower], &[JUNE_3, JUNE_4, fifth, sixth, seventh]);
+    // A later single override is neither shifted nor given two hours.
+    let key = "RECURRENCE-ID{NY}:20240606T120000\n";
+    let single = key.to_owned() + &times("20240606T200000", "20240606T210000");
+    let evening = ("0606T1600", "0607T0000", "0607T0100");
+    for overrides in [[&*longer, &*single], [&*single, &*longer]] {
+        june_has(&overrides, &[JUNE_3, JUNE_4, fifth, evening, seventh]);
+    }
+    // One without DTSTART returns to the original time and the plan's length.
+    june_has(&[&longer, key], &[JUNE_3, JUNE_4, fifth, JUNE_6, seventh]);
+    // The last instance is not shifted past COUNT, and an earlier one never.
+    let series = june(&[&longer]);
+    assert_eq!(series.next(at("0607T1700"), 100), Ok(Next::Exhausted));
+    assert_eq!(series.matches(at("0606T1600"), 100), Ok(false));
+    assert_eq!(series.matches(at("0606T1700"), 100), Ok(true));
+}
+
+/// "Several ranges, RDATE and EXDATE".
+#[test]
+fn a_later_range_replaces_an_earlier_one() {
+    let key = "20240606T120000";
+    let second = range(key, &times("20240606T140000", "20240606T150000"));
+    let expected = [
+        JUNE_3,
+        JUNE_4,
+        ("0605T1600", "0605T1700", "0605T1800"),
+        ("0606T1600", "0606T1800", "0606T1900"),
+        ("0607T1600", "0607T1800", "0607T1900"),
+    ];
+    june_has(&[&one_hour_later(), &second], &expected);
+    june_has(&[&second, &one_hour_later()], &expected);
+    // A later key counts, and not a later revision.
+    june_has(&[&(one_hour_later() + "\nSEQUENCE:7"), &second], &expected);
+    // The original times and the plan's length again, from June 6 on.
+    let back = range(key, "");
+    june_has(
+        &[&one_hour_later(), &back],
+        &[JUNE_3, JUNE_4, expected[2], JUNE_6, JUNE_7],
+    );
+}
+
+#[test]
+fn a_cancelled_range_removes_later_instances() {
+    let fifth = range("20240605T120000", "STATUS:CANCELLED");
+    june_has(&[&fifth], &[JUNE_3, JUNE_4]);
+    // A single override with a later key stands.
+    let single = "RECURRENCE-ID{NY}:20240606T120000\n".to_owned()
+        + &times("20240606T200000", "20240606T210000");
+    let evening = ("0606T1600", "0607T0000", "0607T0100");
+    june_has(&[&fifth, &single], &[JUNE_3, JUNE_4, evening]);
+    // It ends at the next range.
+    june_has(
+        &[&fifth, &range("20240607T120000", "")],
+        &[JUNE_3, JUNE_4, JUNE_7],
+    );
+    // One key: the later revision counts, and with it whether there is a range.
+    let revised = "RECURRENCE-ID{NY}:20240605T120000\nSEQUENCE:2\n".to_owned()
+        + &times("20240605T150000", "20240605T160000");
+    let three = ("0605T1600", "0605T1900", "0605T2000");
+    june_has(
+        &[&fifth, &revised],
+        &[JUNE_3, JUNE_4, three, JUNE_6, JUNE_7],
+    );
+    june_has(
+        &[&(fifth.clone() + "\nSEQUENCE:3"), &revised],
+        &[JUNE_3, JUNE_4],
+    );
+    // All instances are gone, and that is not `KnownEmpty`.
+    let all = june(&[&range("20240603T120000", "STATUS:CANCELLED")]);
+    assert_eq!(all.next(at("0601T0000"), 100), Ok(Next::Exhausted));
+}
+
+#[test]
+fn a_range_moves_rdate_and_exdate_names_the_original_start() {
+    let text = |exdate| {
+        format!(
+            "{JUNE}\nRDATE;TZID=America/New_York:20240606T180000\n\
+             EXDATE;TZID=America/New_York:{exdate}"
+        )
+    };
+    let shifted = |day: &str| -> [String; 3] {
+        ["T1600", "T1700", "T1800"].map(|time| format!("{day}{time}"))
+    };
+    let days = ["0605", "0606", "0607"].map(shifted);
+    let [fifth, sixth, seventh] = days.each_ref().map(|[k, s, e]| (&**k, &**s, &**e));
+    let added = ("0606T2200", "0606T2300", "0607T0000");
+    let has_items = |exdate, items: &[(&str, &str, &str)]| {
+        let series = series_by(&text(exdate), PRE_TRANSITION, &[&one_hour_later()]);
+        has(&series, "0601T0000", "0701T0000", items);
+    };
+    has_items("20240607T120000", &[JUNE_3, JUNE_4, fifth, sixth, added]);
+    // An EXDATE is not matched with a shifted start.
+    let all = [JUNE_3, JUNE_4, fifth, sixth, added, seventh];
+    has_items("20240607T130000", &all);
+    // One on the key of the range removes neither its item nor the range.
+    has_items("20240605T120000", &all);
+}
+
+#[test]
+fn a_range_whose_key_is_no_instance() {
+    let early = range(
+        "20240605T090000",
+        &times("20240605T100000", "20240605T110000"),
+    );
+    let hour = |day: &str| [day.to_owned() + "T1600", day.to_owned() + "T1700"];
+    let days = ["0605", "0606", "0607"].map(hour);
+    let ends = ["0605T1800", "0606T1800", "0607T1800"];
+    let own = ("0605T1300", "0605T1400", "0605T1500");
+    let mut items = vec![JUNE_3, JUNE_4, own];
+    items.extend((0..3).map(|i| (&*days[i][0], &*days[i][1], ends[i])));
+    june_has(&[&early], &items);
+    let series = june(&[&early, &range("20240620T120000", "STATUS:CANCELLED")]);
+    let missing = vec![at("0605T1300"), at("0620T1600")];
+    assert_eq!(series.unmatched(1_000), Ok(missing));
+    // Without a master the later instances are unknown.
+    let alone = build(
+        Series::without_master(Some(new_york()), PRE_TRANSITION),
+        &[&early],
+    );
+    let alone = alone.unwrap();
+    has(&alone, "0601T0000", "0701T0000", &[own]);
+    assert_eq!(alone.next(at("0605T1400"), 100), Ok(Next::Exhausted));
+    assert_eq!(alone.unmatched(1), Ok(vec![at("0605T1300")]));
+}
+
+/// "The length under a range".
+#[test]
+fn the_length_under_a_range() {
+    // Neither DTEND nor DURATION: zero length.
+    let bare = range("20240605T120000", "DTSTART{NY}:20240605T130000");
+    let zero = [
+        ("0605T1600", "0605T1700", "0605T1700"),
+        ("0606T1600", "0606T1700", "0606T1700"),
+        ("0607T1600", "0607T1700", "0607T1700"),
+    ];
+    june_has(&[&bare], &[JUNE_3, JUNE_4, zero[0], zero[1], zero[2]]);
+    // An exact day from DTEND over a nominal one, and the other way round. March 10
+    // has 23 hours.
+    let daily = "DTSTART;TZID=America/New_York:20240307T120000\nRRULE:FREQ=DAILY;COUNT=3\n";
+    let ninth = |length: &str, lines: &str| {
+        let series = series_by(
+            &format!("{daily}{length}"),
+            PRE_TRANSITION,
+            &[&range("20240308T120000", lines)],
+        );
+        let page = series.overlapping(window("0309T0000", "0310T0000"), limits(9));
+        *read(&page.unwrap()).0.last().unwrap()
+    };
+    let exact = times("20240308T130000", "20240309T130000");
+    let expected = |end| (at("0309T1700"), at("0309T1800"), at(end));
+    assert_eq!(ninth("DURATION:P1D", &exact), expected("0310T1800"));
+    let nominal = "DTSTART{NY}:20240308T130000\nDURATION:P1D";
+    assert_eq!(ninth("DURATION:PT24H", nominal), expected("0310T1700"));
+    // A length alone, without a shift.
+    let (key, _, _) = expected("0309T1900");
+    assert_eq!(
+        ninth("DURATION:P1D", "DURATION:PT2H"),
+        (key, key, at("0309T1900"))
+    );
+}
+
+/// The instances under a range in New York by the rule, and by the alternative
+/// that adds the elapsed seconds between the key and the new start.
+fn both_readings(
+    text: &str,
+    policy: Policy,
+    overrides: &str,
+    from: &str,
+    to: &str,
+    rows: &[(&str, &str, &str)],
+) {
+    let series = series_by(text, policy, &[overrides]);
+    let page = series.overlapping(window(from, to), limits(99)).unwrap();
+    let items = read(&page).0;
+    let starts: Vec<_> = items.iter().map(|item| (item.0, item.1)).collect();
+    let expected: Vec<_> = rows.iter().map(|row| (at(row.0), at(row.1))).collect();
+    assert_eq!(starts, expected, "{text} {overrides}");
+    // The first row is that of the key of the range.
+    let elapsed = expected[0].1.unix_seconds() - expected[0].0.unix_seconds();
+    for &(key, _, alternative) in rows {
+        assert_eq!(plus(at(key), elapsed), at(alternative), "{key}");
+    }
+}
+
+/// The two tables of "The shift of a range": key, start, and start by elapsed
+/// seconds, which is not the rule.
+#[test]
+fn a_shift_keeps_the_local_time_across_a_change() {
+    let noon = |day: &str, count| {
+        format!(
+            "DTSTART;TZID=America/New_York:2024{day}T120000\nDURATION:PT1H\n\
+             RRULE:FREQ=DAILY;COUNT={count}"
+        )
+    };
+    both_readings(
+        &noon("0308", 5),
+        PRE_TRANSITION,
+        &range(
+            "20240309T120000",
+            &times("20240310T120000", "20240310T130000"),
+        ),
+        "0309T0000",
+        "0401T0000",
+        &[
+            ("0309T1700", "0310T1600", "0310T1600"),
+            ("0310T1600", "0311T1600", "0311T1500"),
+            ("0311T1600", "0312T1600", "0312T1500"),
+            ("0312T1600", "0313T1600", "0313T1500"),
+        ],
+    );
+    both_readings(
+        &noon("1101", 4),
+        PRE_TRANSITION,
+        &range(
+            "20241102T120000",
+            &times("20241103T120000", "20241103T130000"),
+        ),
+        "1102T0000",
+        "1201T0000",
+        &[
+            ("1102T1600", "1103T1700", "1103T1700"),
+            ("1103T1700", "1104T1700", "1104T1800"),
+            ("1104T1700", "1105T1700", "1105T1800"),
+        ],
+    );
+    // A shift of hours differs only where it carries an instance over the change.
+    both_readings(
+        "DTSTART;TZID=America/New_York:20240308T220000\nRRULE:FREQ=DAILY;COUNT=3",
+        PRE_TRANSITION,
+        &range("20240308T220000", "DTSTART{NY}:20240309T040000"),
+        "0308T0000",
+        "0401T0000",
+        &[
+            ("0309T0300", "0309T0900", "0309T0900"),
+            ("0310T0300", "0310T0800", "0310T0900"),
+            ("0311T0200", "0311T0800", "0311T0800"),
+        ],
+    );
+    // The key and the new start in UTC: the shift counts in the zone all the same.
+    both_readings(
+        &noon("0308", 5),
+        PRE_TRANSITION,
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20240309T170000Z\nDTSTART:20240310T160000Z",
+        "0309T0000",
+        "0312T0000",
+        &[
+            ("0309T1700", "0310T1600", "0310T1600"),
+            ("0310T1600", "0311T1600", "0311T1500"),
+        ],
+    );
+    // DATE: a day later is the next midnight, 04:00Z after the change.
+    both_readings(
+        "DTSTART;VALUE=DATE:20240308\nRRULE:FREQ=DAILY;COUNT=3",
+        PRE_TRANSITION,
+        "RECURRENCE-ID;VALUE=DATE;RANGE=THISANDFUTURE:20240309\nDTSTART;VALUE=DATE:20240310",
+        "0309T0500",
+        "0401T0000",
+        &[
+            ("0309T0500", "0310T0500", "0310T0500"),
+            ("0310T0500", "0311T0400", "0311T0500"),
+        ],
+    );
+}
+
+/// Starts by key under a range, from the key of the range on.
+fn starts_under(text: &str, policy: Policy, lines: &str) -> Vec<(Instant, Instant)> {
+    let series = series_by(text, policy, &[lines]);
+    let page = series.overlapping(window("0101T0000", "1231T0000"), limits(99));
+    let items = read(&page.unwrap()).0;
+    items.iter().map(|item| (item.0, item.1)).collect()
+}
+
+/// "A gap or an overlap" and "The reading of a key in a gap".
+#[test]
+fn a_shifted_reading_in_a_gap_or_an_overlap() {
+    let with = |gap, overlap| Policy {
+        gap,
+        overlap,
+        ..PRE_TRANSITION
+    };
+    let daily = |start: &str, count| {
+        format!("DTSTART;TZID=America/New_York:2024{start}\nRRULE:FREQ=DAILY;COUNT={count}")
+    };
+    let pairs = |all: &[(&str, &str)]| -> Vec<_> {
+        all.iter()
+            .map(|&(key, start)| (at(key), at(start)))
+            .collect()
+    };
+    let march = daily("0308T013000", 4);
+    let half_past_two = range("20240309T013000", "DTSTART{NY}:20240309T023000");
+    for gap in [Gap::ShiftForward, Gap::Skip, Gap::Error] {
+        assert_eq!(
+            starts_under(&march, with(gap, Overlap::Earlier), &half_past_two),
+            pairs(&[
+                ("0308T0630", "0308T0630"),
+                ("0309T0630", "0309T0730"),
+                ("0310T0630", "0310T0730"),
+                ("0311T0530", "0311T0630"),
+            ])
+        );
+    }
+    let november = daily("1101T003000", 3);
+    let half_past_one = range("20241102T003000", "DTSTART{NY}:20241102T013000");
+    for (overlap, third) in [
+        (Overlap::Earlier, "1103T0530"),
+        (Overlap::Later, "1103T0630"),
+        (Overlap::Both, "1103T0530"),
+        (Overlap::Error, "1103T0530"),
+    ] {
+        assert_eq!(
+            starts_under(&november, with(Gap::ShiftForward, overlap), &half_past_one),
+            pairs(&[
+                ("1101T0430", "1101T0430"),
+                ("1102T0430", "1102T0530"),
+                ("1103T0430", third),
+            ])
+        );
+    }
+    // Both passes move to one start, and stay two items.
+    let both = with(Gap::ShiftForward, Overlap::Both);
+    let later = range("20241102T013000", "DTSTART{NY}:20241102T023000");
+    assert_eq!(
+        starts_under(&daily("1101T013000", 3), both, &later),
+        pairs(&[
+            ("1101T0530", "1101T0530"),
+            ("1102T0530", "1102T0630"),
+            ("1103T0530", "1103T0730"),
+            ("1103T0630", "1103T0730"),
+        ])
+    );
+    // Without a shift nothing is resolved again: the second pass stays.
+    let longer = range("20241102T013000", "DTEND{NY}:20241102T033000");
+    let series = series_by(&daily("1102T013000", 2), both, &[&longer]);
+    has(
+        &series,
+        "1101T0000",
+        "1201T0000",
+        &[
+            ("1102T0530", "1102T0530", "1102T0730"),
+            ("1103T0530", "1103T0530", "1103T0730"),
+            ("1103T0630", "1103T0630", "1103T0830"),
+        ],
+    );
+    // The key 02:30 in the gap reads 03:30, so the shift is 30 minutes.
+    let key = range("20240310T023000", "DTSTART{NY}:20240310T040000");
+    assert_eq!(
+        starts_under(&daily("0309T023000", 3), PRE_TRANSITION, &key),
+        pairs(&[
+            ("0309T0730", "0309T0730"),
+            ("0310T0730", "0310T0800"),
+            ("0311T0630", "0311T0700"),
+        ])
+    );
+    // So does the new start 02:30, and the shift from 01:30 is two hours.
+    let start = range("20240310T013000", "DTSTART{NY}:20240310T023000");
+    assert_eq!(
+        starts_under(&daily("0309T013000", 3), PRE_TRANSITION, &start),
+        pairs(&[
+            ("0309T0630", "0309T0630"),
+            ("0310T0630", "0310T0730"),
+            ("0311T0530", "0311T0730"),
+        ])
+    );
+}
+
+/// "Outside the supported years".
+#[test]
+fn a_start_shifted_past_the_supported_years_does_not_occur() {
+    let text = "DTSTART:99991229T230000Z\nRRULE:FREQ=DAILY";
+    let moved = "RECURRENCE-ID;RANGE=THISANDFUTURE:99991230T230000Z\nDTSTART:99991231T010000Z";
+    let series = series_by(text, PRE_TRANSITION, &[moved]);
+    let next = |t| series.next(at(t), 1_000);
+    let last = at("99991231T010000Z");
+    assert_eq!(
+        next("99991229T000000Z"),
+        Ok(Next::At(at("99991229T230000Z")))
+    );
+    assert_eq!(next("99991229T230000Z"), Ok(Next::At(last)));
+    assert_eq!(next("99991231T010000Z"), Ok(Next::Exhausted));
+    // The instant decides, and not the label in the year 10000.
+    let zone = Zone::new("Fixed", "v", 14 * 3600, &[]).unwrap();
+    let text = "DTSTART;TZID=Fixed:99991230T050000\nRRULE:FREQ=DAILY";
+    let plan = Schedule::parse(text).unwrap();
+    let plan = plan.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
+    let moved = "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Fixed:99991230T050000\n\
+                 DTSTART;TZID=Fixed:99991231T050000";
+    let series = build(Series::builder(plan), &[moved]).unwrap();
+    has(
+        &series,
+        "99991201T000000Z",
+        "99991231T235959Z",
+        &[
+            ("99991229T150000Z", "99991230T150000Z", "99991230T150000Z"),
+            ("99991230T150000Z", "99991231T150000Z", "99991231T150000Z"),
+        ],
+    );
+    // Dates too, whose last start is the midnight of January 1.
+    let plan = Schedule::parse("DTSTART;VALUE=DATE:99991229\nRRULE:FREQ=DAILY").unwrap();
+    let plan = plan.compile_in(zone, PRE_TRANSITION).unwrap();
+    let moved = "RECURRENCE-ID;VALUE=DATE;RANGE=THISANDFUTURE:99991230\n\
+                 DTSTART;VALUE=DATE:99991231";
+    let series = build(Series::builder(plan), &[moved]).unwrap();
+    assert_eq!(
+        series.next(at("99991230T100000Z"), 1_000),
+        Ok(Next::At(at("99991231T100000Z")))
+    );
+    assert_eq!(
+        series.next(at("99991231T100000Z"), 1_000),
+        Ok(Next::Exhausted)
+    );
+}
+/// The bounds of the search are clamped to the supported instants.
+#[test]
+fn a_range_shifted_to_the_first_second() {
+    let text = "DTSTART:00010103T000000Z\nRRULE:FREQ=DAILY;COUNT=3";
+    let moved = "RECURRENCE-ID;RANGE=THISANDFUTURE:00010103T000000Z\nDTSTART:00010101T000000Z";
+    let series = series_by(text, PRE_TRANSITION, &[moved]);
+    let page = series.between(at("00010101T000000Z")..at("00010201T000000Z"), limits(9));
+    let starts = ["00010101T000000Z", "00010102T000000Z", "00010103T000000Z"];
+    assert_eq!(page.unwrap().items, starts.map(at));
+}
+
+/// The shift of a year: the window has nothing of the plan near it.
+#[test]
+fn a_range_reaches_a_window_far_from_its_instances() {
+    let year = range(
+        "20240605T120000",
+        &times("20250605T120000", "20250605T130000"),
+    );
+    let series = june(&[&year]);
+    let day = |n| at(&format!("202506{n}T160000Z"));
+    let item = |key: &str, n| (at(key), day(n), plus(day(n), HOUR));
+    let page = series
+        .overlapping(day("07")..plus(day("07"), 1), limits(9))
+        .unwrap();
+    assert_eq!(read(&page).0, [item("0607T1600", "07")]);
+    has(&series, "0605T0000", "0701T0000", &[]);
+    assert_eq!(series.next(at("0604T1600"), 100), Ok(Next::At(day("05"))));
+    // Back by a year, and in the order of the new starts.
+    let back = range(
+        "20240605T120000",
+        &times("20230605T120000", "20230605T130000"),
+    );
+    let series = june(&[&back]);
+    let first = at("20230605T160000Z");
+    assert_eq!(
+        series.next(at("20230101T000000Z"), 100),
+        Ok(Next::At(first))
+    );
+    let third = at("20230607T160000Z");
+    assert_eq!(series.next(third, 100), Ok(Next::At(at("0603T1600"))));
+}
+
+/// "Series examples".
+fn the_example() -> Series {
+    let text = "DTSTART;TZID=America/New_York:20240308T120000\n\
+                DTEND;TZID=America/New_York:20240308T130000\nRRULE:FREQ=DAILY;COUNT=6";
+    let single = |key: &str, lines: String| format!("RECURRENCE-ID{{NY}}:{key}\n{lines}");
+    let a = single(
+        "20240309T120000",
+        times("20240312T120000", "20240312T140000"),
+    );
+    let b = single("20240310T120000", "STATUS:CANCELLED".into());
+    let c = range(
+        "20240311T120000",
+        &times("20240311T130000", "20240311T133000"),
+    );
+    let d = single("20240320T120000", "DTSTART{NY}:20240312T130000".into());
+    series_by(text, PRE_TRANSITION, &[&a, &b, &c, &d])
+}
+#[test]
+fn the_series_of_the_contract() {
+    let series = the_example();
+    let items = [
+        ("0308T1700", "0308T1700", "0308T1800"),
+        ("0311T1600", "0311T1700", "0311T1730"),
+        ("0309T1700", "0312T1600", "0312T1800"),
+        ("0312T1600", "0312T1700", "0312T1730"),
+        ("0320T1600", "0312T1700", "0312T1700"),
+        ("0313T1600", "0313T1700", "0313T1730"),
+    ];
+    has(&series, "0301T0000", "0401T0000", &items);
+    has(&series, "0309T0000", "0311T0000", &[]);
+    has(&series, "0312T1700", "0312T1701", &items[2..5]);
+    let minute = window("0312T1700", "0312T1701");
+    let page = series.overlapping(minute.clone(), limits(2)).unwrap();
+    let more = (at("0312T1700"), at("0312T1600"));
+    assert_eq!((page.items().len(), page.more()), (2, Some(more)));
+    let page = series.resume_overlapping(minute, more, limits(2)).unwrap();
+    assert_eq!(read(&page).0.len(), 1);
+    assert_eq!(page.items()[0].key(), at("0320T1600"));
+    has(&series, "0312T1715", "0312T1720", &items[2..4]);
+    has(&series, "0312T1730", "0312T1800", &items[2..3]);
+    has(&series, "0312T1600", "0312T1700", &items[2..3]);
+    let starts = series.between(window("0312T0000", "0313T0000"), limits(9));
+    assert_eq!(starts.unwrap().items, ["0312T1600", "0312T1700"].map(at));
+    for (t, is) in [
+        ("0309T1700", false),
+        ("0311T1600", false),
+        ("0312T1600", true),
+    ] {
+        assert_eq!(series.matches(at(t), 1_000), Ok(is), "{t}");
+    }
+    let next = |t| series.next(at(t), 1_000);
+    assert_eq!(next("0308T1700"), Ok(Next::At(at("0311T1700"))));
+    assert_eq!(next("0313T1700"), Ok(Next::Exhausted));
+    assert_eq!(series.unmatched(1_000), Ok(vec![at("0320T1600")]));
+    let set = RecurrenceSet::new().include(series);
+    let page = set.overlapping(window("0312T1715", "0312T1720"), limits(9));
+    let of = |start, end| (at(start), at(start), at(end));
+    let latest = vec![of("0312T1600", "0312T1800"), of("0312T1700", "0312T1730")];
+    assert_eq!(read(&page.unwrap()), (latest, None));
+}
+
+/// Daily at 02:30 from March 8 under a policy, with the range March 9 -> 14:00-14:30.
+fn moved_from_the_gap(policy: Policy, rule: &str) -> Series {
+    let text = format!("DTSTART;TZID=America/New_York:20240308T023000\nRRULE:FREQ=DAILY{rule}");
+    let lines = times("20240309T140000", "20240309T143000");
+    series_by(&text, policy, &[&range("20240309T023000", &lines)])
+}
+
+/// The examples of "Errors on a series" and "The search before the window".
+#[test]
+fn a_missing_time_under_a_range() {
+    let missing = Error::MissingTime;
+    let series = moved_from_the_gap(REJECT, "");
+    let page = |series: &Series, from, to| {
+        let page = series.overlapping(window(from, to), limits(9));
+        page.map(|page| read(&page).0)
+    };
+    assert_eq!(
+        page(&series, "0310T1700", "0310T2000"),
+        Err(missing.clone())
+    );
+    let item = |k, s, e| (at(k), at(s), at(e));
+    let twentieth = vec![item("0320T0630", "0320T1800", "0320T1830")];
+    assert_eq!(page(&series, "0320T1700", "0320T2000"), Ok(twentieth));
+    let counted = moved_from_the_gap(REJECT, ";COUNT=20");
+    assert_eq!(
+        page(&counted, "0320T1700", "0320T2000"),
+        Err(missing.clone())
+    );
+    // The item of the range ends the search of no other source.
+    let next = |t: &str| series.next(at(t), 1_000);
+    assert_eq!(next("0308T0730"), Err(missing.clone()));
+    assert_eq!(series.matches(at("0309T1900"), 1_000), Ok(true));
+    let own = vec![item("0309T0730", "0309T1900", "0309T1930")];
+    assert_eq!(page(&series, "0309T1900", "0309T1901"), Ok(own));
+    let skipped = moved_from_the_gap(SKIP, "");
+    let found = skipped.next(at("0308T0730"), 1_000);
+    assert_eq!(found, Ok(Next::At(at("0309T1900"))));
+    // The search begins with the cursor.
+    assert_eq!(next("0310T1959"), Err(missing.clone()));
+    assert_eq!(next("20240310T195959Z"), Err(missing.clone()));
+    assert_eq!(next("0310T2000"), Ok(Next::At(at("0311T1800"))));
+    // A set stops at its lookahead, and each member at its next start after it.
+    let other = plan_by("DTSTART:20240309T200000Z", REJECT);
+    let set = RecurrenceSet::new().include(series).include(other);
+    let got = set.overlapping(window("0309T1800", "0312T0000"), limits(1));
+    assert_eq!(got, Err(missing));
+}
+
+/// The search of the master ends before the key of the first range, and that of a
+/// range before the key of the next.
+#[test]
+fn a_search_ends_at_the_next_range() {
+    let cancelled = range("20240309T023000", "STATUS:CANCELLED");
+    let series = series_by(HALF_PAST_TWO, REJECT, &[&cancelled]);
+    let eighth = ("0308T0730", "0308T0730", "0308T0730");
+    has(&series, "0308T0000", "0312T0000", &[eighth]);
+    let text = "DTSTART;TZID=America/New_York:20240309T001000\n\
+                RRULE:FREQ=DAILY;BYHOUR=0,2;BYMINUTE=10,50";
+    let first = range("20240309T001000", "DTSTART{NY}:20240309T001500");
+    let second = "RECURRENCE-ID;RANGE=THISANDFUTURE:20240310T060000Z\nSTATUS:CANCELLED";
+    let after = |overrides: &[&str]| {
+        let series = series_by(text, REJECT, overrides);
+        series.next(at("0310T0554"), 1_000)
+    };
+    assert_eq!(after(&[&first, second]), Ok(Next::At(at("0310T0555"))));
+    assert_eq!(after(&[&first]), Err(Error::MissingTime));
+}
+
+/// Two sources that fail: the fault has the order of the members of a set. The
+/// instances under the second range are searched on November 3 and meet the repeated
+/// 01:30. Those under the first are searched 238 days earlier and meet the missing
+/// 02:30 of March 10.
+#[test]
+fn the_fault_of_several_sources_has_the_order_of_a_set() {
+    let text = "DTSTART;TZID=America/New_York:20240309T013000\n\
+                RRULE:FREQ=DAILY;BYHOUR=1,2;BYMINUTE=30";
+    let far = range("20240309T013000", "DTSTART{NY}:20241102T013000");
+    let back = range("20241001T013000", "DTSTART{NY}:20241001T013000");
+    let got = series_by(text, REJECT, &[&far, &back])
+        .between(window("1103T0000", "1104T0000"), limits(99))
+        .map(|page| page.items);
+    assert_eq!(got, Err(Error::MissingTime));
+    let near = series_by(text, REJECT, &[&back]);
+    let got = near.between(window("1103T0000", "1104T0000"), limits(99));
+    assert_eq!(got.map(|page| page.items), Err(Error::RepeatedTime));
+}
+
+/// "Periods in a series": the length of a range replaces that of a period. A range
+/// with no time of its own has the lengths of the plan, those of periods included.
+#[test]
+fn a_range_and_the_periods_of_its_plan() {
+    let text = format!("{JUNE}\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240604T180000/PT2H");
+    let keyed = |lines: &str| {
+        let series = series_by(&text, PRE_TRANSITION, &[&range("20240604T120000", lines)]);
+        let page = series.overlapping(window("0604T2000", "0605T0000"), limits(9));
+        read(&page.unwrap()).0
+    };
+    let half = keyed(&times("20240604T130000", "20240604T133000"));
+    let item = |k, s, e| vec![(at(k), at(s), at(e))];
+    assert_eq!(half, item("0604T2200", "0604T2300", "0604T2330"));
+    assert_eq!(keyed(""), item("0604T2200", "0604T2200", "0605T0000"));
+}
+
+/// A page of the window's last second, and cursors before and at its end.
+#[test]
+fn cursors_under_a_range() {
+    let series = june(&[&one_hour_later()]);
+    let days = window("0605T0000", "0607T0000");
+    let after = |last: (Instant, Instant)| {
+        let page = series.resume_overlapping(days.clone(), last, limits(9));
+        page.map(|page| {
+            page.items()
+                .iter()
+                .map(|item| item.key())
+                .collect::<Vec<_>>()
+        })
+    };
+    let (fifth, sixth) = (at("0605T1600"), at("0606T1600"));
+    let start = plus(fifth, HOUR);
+    assert_eq!(after((start, fifth)), Ok(vec![sixth]));
+    assert_eq!(after((start, plus(fifth, -1))), Ok(vec![fifth, sixth]));
+    assert_eq!(after((start, plus(start, 9))), Ok(vec![sixth]));
+    // At the start under the range, with a key before and after its own.
+    let start = plus(sixth, HOUR);
+    assert_eq!(after((start, plus(sixth, -1))), Ok(vec![sixth]));
+    assert_eq!(after((start, sixth)), Ok(vec![]));
+    let refused = Err(Error::Invalid(Reason::Cursor));
+    assert_eq!(after((days.end, sixth)), refused);
+    assert_eq!(after((plus(days.end, -1), sixth)), Ok(vec![]));
 }
 
 // ---- properties ----
