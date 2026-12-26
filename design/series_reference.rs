@@ -118,29 +118,43 @@ enum Basis {
 pub struct Written {
     parameters: Vec<String>,
     value: String,
-    /// Whether its RANGE was taken out, so that another one is a repetition.
+    /// Whether it can have a RANGE: only RECURRENCE-ID.
     ranged: bool,
 }
 
 impl Written {
-    /// The TZID of a date and whether it is a DATE: "a parameter that it may not
-    /// carry".
+    /// The TZID of a date and whether it is a DATE. The parameters "are read from left to
+    /// right, and all of them before the value. Each has its own fault where it is read".
     fn kind(&self) -> Result<(Option<String>, bool), Fault> {
-        let (mut zone, mut date) = (None, false);
+        let (mut zone, mut value, mut range) = (None, None, None);
         for parameter in &self.parameters {
-            match parameter.split_once('=') {
-                // "A parameter with an empty value, quoted or not."
-                Some(("TZID", "" | "\"\"")) => return Err(Fault::Invalid),
-                Some(("RANGE", _)) if self.ranged => return Err(Fault::Invalid),
-                Some(("TZID", name)) => zone = Some(name.to_string()),
-                Some(("VALUE", "DATE")) => date = true,
-                Some(("VALUE", "DATE-TIME")) => {}
-                Some(("VALUE", _)) => return Err(Fault::ValueType),
-                None => return Err(Fault::NotModelled),
+            let (name, text) = parameter.split_once('=').ok_or(Fault::NotModelled)?;
+            // "A parameter with an empty value, quoted or not, is
+            // `Invalid(EmptyParameter)` before its name is looked at."
+            if ["", "\"\""].contains(&text) {
+                return Err(Fault::Invalid);
+            }
+            // "The name of a parameter and the value of VALUE compare without regard to
+            // case."
+            let name = name.to_ascii_uppercase();
+            let slot = match &name[..] {
+                "TZID" => &mut zone,
+                "VALUE" => &mut value,
+                "RANGE" if self.ranged => &mut range,
                 _ => return Err(Fault::Parameter),
+            };
+            // "A name written a second time is `Invalid(DuplicateParameter)`, whatever its
+            // value."
+            if slot.replace(text).is_some() {
+                return Err(Fault::Invalid);
+            }
+            let kinds = ["DATE", "DATE-TIME"];
+            if name == "VALUE" && !kinds.contains(&&text.to_ascii_uppercase()[..]) {
+                return Err(Fault::ValueType);
             }
         }
-        Ok((zone, date))
+        let date = value.is_some_and(|value| value.eq_ignore_ascii_case("DATE"));
+        Ok((zone.map(String::from), date))
     }
 
     /// The basis and the label of a date: its parameters, then "a value that breaks
@@ -225,8 +239,9 @@ fn once(written: &[Written]) -> Result<(), Fault> {
 /// text, because those of a dropped or cancelled override are not all read.
 #[derive(Clone, Debug)]
 pub struct Override {
-    /// RECURRENCE-ID, without its RANGE. Never empty.
+    /// RECURRENCE-ID. Never empty.
     pub key: Vec<Written>,
+    /// The value of the first RANGE of the key.
     pub range: Option<String>,
     pub start: Vec<Written>,
     pub end: Vec<Written>,
@@ -247,19 +262,21 @@ impl Override {
             let (head, value) = line.split_once(':').ok_or(Fault::NotModelled)?;
             let mut head = head.split(';').map(String::from);
             let name = head.next().unwrap();
+            let ranged = name == "RECURRENCE-ID";
             lines.entry(name).or_default().push(Written {
                 parameters: head.collect(),
                 value: value.into(),
-                ranged: false,
+                ranged,
             });
         }
         let mut take = |name: &str| lines.remove(name).unwrap_or_default();
-        let mut key = take("RECURRENCE-ID");
-        let first = key.first_mut().ok_or(Fault::NotModelled)?;
-        let ranges = |p: &String| p.starts_with("RANGE=");
-        let range = first.parameters.iter().position(ranges);
-        first.ranged = range.is_some();
-        let range = range.map(|at| first.parameters.remove(at)["RANGE=".len()..].to_string());
+        let key = take("RECURRENCE-ID");
+        let first = key.first().ok_or(Fault::NotModelled)?;
+        let range = first.parameters.iter().find_map(|parameter| {
+            let (name, value) = parameter.split_once('=')?;
+            name.eq_ignore_ascii_case("RANGE")
+                .then(|| value.to_string())
+        });
         let status = take("STATUS");
         let recurs = ["RRULE", "RDATE", "EXDATE", "EXRULE"].map(|name| !take(name).is_empty());
         Ok(Override {
@@ -279,17 +296,13 @@ impl Override {
     /// What "Two overrides with one key" compares: SEQUENCE, 0 if missing, then
     /// DTSTAMP, of which a missing one is the least.
     fn revision(&self) -> Result<(i64, Option<i64>), Fault> {
-        let sequence = match self.sequence.first() {
-            None => 0,
-            Some(first) => {
-                let value: i64 = first.plain()?.parse().map_err(|_| Fault::Invalid)?;
-                if !(0..=MOST_SEQUENCE).contains(&value) {
-                    return Err(Fault::Invalid);
-                }
-                value
+        let sequence = single(&self.sequence, |line| {
+            let value: i64 = line.plain()?.parse().map_err(|_| Fault::Invalid)?;
+            match (0..=MOST_SEQUENCE).contains(&value) {
+                true => Ok(value),
+                false => Err(Fault::Invalid),
             }
-        };
-        once(&self.sequence)?;
+        })?;
         let stamp = single(&self.stamp, |line| {
             line.kind()?;
             // A reader of UTC looks for the final Z before the form.
@@ -298,7 +311,7 @@ impl Override {
             }
             Ok(line.date()?.1)
         })?;
-        Ok((sequence, stamp))
+        Ok((sequence.unwrap_or(0), stamp))
     }
 }
 
