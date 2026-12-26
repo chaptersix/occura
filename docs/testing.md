@@ -672,7 +672,7 @@ calls.
 
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
-`batches`. Their runners fail on a list that they do not know.
+`batches`. The Python package also runs `calendars`. Their runners fail on a list that they do not know.
 
 A binding must read this file, not a copy, and run every case through its own
 public interface:
@@ -740,12 +740,13 @@ that WebAssembly would wrap.
 #### Calendar cases
 
 Each member of `calendars` is one call of [`open_calendar`](host.md#calendars) and
-batch calls over its rows. The rules above hold. Neither binding runs this list
-yet, and their tests name it as known.
+batch calls over its rows. The rules above hold. The Python package runs
+this list, and passes each `text` both as `str` and as `bytes`. The WebAssembly
+binding does not yet, and its test names the list as known.
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument |
+| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
 | `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
 | `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |
@@ -760,13 +761,28 @@ test checks that each status is one of a file, of a row or of a call.
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor and
-batch targets take the longest and run side by side, the first two in two
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans,
+batch and calendar targets run side by side, the first two in two
 halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
-the low acceptance rate of randomly generated RRULE strings. The cron
+the low acceptance rate of randomly generated RRULE strings. Bytes after the
+oracle's twelve give its plan a length of up to 40 days, and the pages of the
+[overlap query](engine.md#occurrences-that-overlap-a-window) then equal the
+oracle's list filtered by the rule of that section. The spans target is for the
+same query. It builds rules with a length, in UTC, floating, DATE or a made-up
+zone, under every gap and overlap policy, near a change and at both ends of the
+supported years, alone or in a set. Each page, fault and `end_of` equals that of
+[the model of lengths](#event-ends-and-overlap). Cron plans, Temporal plans and
+sets of them, also with a member that has no `spans`, are compared with a test
+of each start by `end_of`, from well before the bound that the search uses. It
+also checks the order of the argument faults, that pages join, that a budget
+either runs out or gives the full answer, and for a rule the bound on work
+against a query for starts. A set is compared with the model only while the
+window ends within 100 of its starts. Seeds in `fuzz/seeds/spans/` hold a set
+whose members disagree on a rejected label, an UNTIL before the start and a label
+that projects first to the last second of the window. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,

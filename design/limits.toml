@@ -51,6 +51,7 @@ types = [    "Schedule",
 "Batch::is_empty" = "accessor of a value that was already checked"
 "Batch::get" = "gives none past the last row"
 "Calendar::batch" = "accessor of a value that was already checked"
+"Calendar::into_batch" = "accessor of a value that was already checked"
 "Calendar::kind" = "gives none past the last row"
 "Calendar::uid" = "gives none past the last row"
 "Calendar::method" = "gives none past the last row"
