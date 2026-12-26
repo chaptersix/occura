@@ -317,10 +317,14 @@ impl<'a> Lines<'a> {
 /// A date of an override: its basis, and its label or its instant in UTC.
 type Written = (Basis, i64);
 
+/// VALUE and TZID, and no other parameter.
+fn plain(parameters: Option<&str>) -> Result<Parameters<'_>, Error> {
+    let refused = |_: &str, _: &str| Err(Error::Unsupported(Reason::Parameter));
+    Parameters::read(parameters, false, refused)
+}
 /// The parameters of a line and then its value.
 fn dated(parameters: Option<&str>, value: &str) -> Result<Written, Error> {
-    let refused = |_: &str, _: &str| Err(Error::Unsupported(Reason::Parameter));
-    let parameters = Parameters::read(parameters, false, refused)?;
+    let parameters = plain(parameters)?;
     date(value, parameters.is_date, parameters.tz)
 }
 /// The parameters of a RECURRENCE-ID, and whether it has a range.
@@ -467,14 +471,14 @@ impl<'a> Reader<'a> {
             bare(parameters)?;
             number(value)
         })?;
-        let stamp = lines.one(
-            Name::Stamp,
-            Reason::Property,
-            |parameters, value| match dated(parameters, value)? {
-                (Basis::Utc, stamp) => Ok(stamp),
-                _ => Err(Error::Unsupported(Reason::ExpectedUtc)),
-            },
-        )?;
+        let stamp = lines.one(Name::Stamp, Reason::Property, |parameters, value| {
+            let parameters = plain(parameters)?;
+            // Before its form is looked at.
+            if !value.ends_with(['Z', 'z']) {
+                return Err(Error::Unsupported(Reason::ExpectedUtc));
+            }
+            Ok(date(value, parameters.is_date, parameters.tz)?.1)
+        })?;
         Ok(Known {
             key,
             date: written.1,
