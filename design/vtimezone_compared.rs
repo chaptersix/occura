@@ -11,7 +11,10 @@
 //! line, and each zone that a row takes from the file. A case is compared whole or fails.
 //!
 //! `vtimezone_sides.rs` runs the two sides. `vtimezone_evaluator.rs` compares the
-//! evaluator with the cases. [`generated`] holds the comparison on generated files.
+//! evaluator with the cases. [`generated`] holds the comparison on generated definitions,
+//! and [`files`] that on generated files with events.
+#[path = "vtimezone_files.rs"]
+mod files;
 #[path = "vtimezone_generated.rs"]
 mod generated;
 #[allow(dead_code)]
@@ -21,9 +24,12 @@ mod kit;
 #[path = "vtimezone_sides.rs"]
 mod sides;
 
-use sides::cases::{self, Expect, Gives, Kind, Part, Source};
+use sides::cases::{self, Expect, Gives, Kind, Source};
+use sides::ical_sides::{self, stored};
 use sides::vtimezone_cases::{Case, Defined, Mode, Rest, ALL};
-use sides::{evaluator, instant, names, on_every_core, Definitions, Place, Row, Same, Zone, FIRST};
+use sides::{
+    evaluator, instant, names, on_every_core, Definitions, Given, Place, Row, Same, Zone, FIRST,
+};
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -31,21 +37,10 @@ type Answer = sides::Answer<Zone>;
 
 /// The file of a case.
 fn octets(case: &Case) -> Vec<u8> {
-    let name = case.case.name;
-    let Source::Described(parts, length) = case.case.source else {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/written/zones");
-        return std::fs::read(format!("{folder}/{name}.ics")).expect(name);
-    };
-    let mut octets = Vec::with_capacity(length);
-    for part in parts {
-        match *part {
-            Part::Once(text) => octets.extend_from_slice(text.as_bytes()),
-            Part::Times(count, text) => octets.extend_from_slice(text.repeat(count).as_bytes()),
-            Part::Ff(count) => octets.resize(octets.len() + count, 0xff),
-        }
+    match case.case.source {
+        Source::Described(..) => ical_sides::octets(&case.case),
+        _ => stored(&format!("written/zones/{}.ics", case.case.name)),
     }
-    assert_eq!(octets.len(), length, "{name}: the number of octets");
-    octets
 }
 
 // ---------------------------------------------------------------- comparing
@@ -156,8 +151,7 @@ impl Comparison {
 
     fn zones(&mut self, found: &[Row<Zone>], stated: &[Defined]) {
         let of = |row: &Row<Zone>| {
-            let zones = row.zones.iter();
-            let named = zones.map(|zone| (row.object, zone.name.clone()));
+            let named = zones_of(row).map(|zone| (row.object, zone.name.clone()));
             named.collect::<Vec<_>>()
         };
         let taken: BTreeSet<_> = found.iter().flat_map(of).collect();
@@ -176,12 +170,17 @@ impl Comparison {
             }
             // Each row has its own copy.
             for row in found.iter().filter(|row| row.object == Some(zone.object)) {
-                for found in row.zones.iter().filter(|found| found.name == zone.name) {
+                for found in zones_of(row).filter(|found| found.name == zone.name) {
                     self.zone(found, zone);
                 }
             }
         }
     }
+}
+
+/// Every zone that a row takes from its file.
+fn zones_of(row: &Row<Zone>) -> impl Iterator<Item = &Zone> {
+    row.zone.iter().chain(&row.others)
 }
 
 fn place((fault, line, _): cases::Place) -> Place {
@@ -245,7 +244,7 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
 
 /// The answer of the model to a case.
 fn model(case: &Case) -> Answer {
-    sides::model(&octets(case), case.mode, &case.case.setting)
+    sides::model(&octets(case), case.mode, &Given::case(&case.case))
 }
 
 /// The answers of the model to all cases, computed once for the tests that need them.
@@ -286,139 +285,64 @@ fn the_model_gives_every_case() {
 
 // ---------------------------------------------------------------- both sides
 
-/// The rows whose items are not compared, by the file and the line of the row. The
-/// cases run them through the reader of events in `vtimezone_evaluator.rs`.
-const WAITING: [(&str, usize, &str); 9] = [
-    (
-        "end-across-a-change-of-a-definition",
-        35,
-        "DUE is no property of a fragment",
-    ),
-    (
-        "end-in-a-faulty-definition",
-        17,
-        "a fragment takes one zone here",
-    ),
-    (
-        "end-in-the-zone-of-a-definition",
-        17,
-        "a fragment takes one zone here",
-    ),
-    (
-        "fault-of-an-override-before-the-definition",
-        12,
-        "has an override",
-    ),
-    (
-        "faulty-definition-that-an-override-asks-for",
-        12,
-        "has an override",
-    ),
-    ("override-in-a-zone-of-a-definition", 17, "has an override"),
-    (
-        "override-in-the-zone-of-a-definition",
-        17,
-        "has an override",
-    ),
-    (
-        "override-that-asks-for-the-definition",
-        17,
-        "has an override",
-    ),
-    (
-        "two-definitions-of-one-zone-are-two-bases",
-        30,
-        "a fragment takes one zone here",
-    ),
+/// The rows with a form of #241 that the evaluator still refuses, by the case and the line of
+/// the row. One that agrees fails the test, as does one that differs and is not here. Step 2
+/// removes this.
+const WAITS_FOR_STEP_2_OF_241: [(&str, usize); 4] = [
+    ("end-in-a-faulty-definition", 17),
+    ("end-in-the-zone-of-a-definition", 17),
+    ("override-in-the-zone-of-a-definition", 17),
+    ("two-definitions-of-one-zone-are-two-bases", 30),
 ];
 
 /// What both sides were compared on in a case.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Both {
     stream_faults: usize,
-    /// Rows with items, with a fault, and those that wait.
-    rows: [usize; 3],
+    /// Rows with items and with a fault.
+    rows: [usize; 2],
     items: usize,
     /// Rows that take their zone from the file.
     taken: usize,
     /// Names asked for, in each row: with a zone, with a fault, and undefined.
     names: [usize; 3],
-    waiting: Vec<(usize, &'static str)>,
+    /// The lines of the rows that wait.
+    waiting: Vec<usize>,
     differences: Vec<String>,
 }
 
 /// The model and the evaluator on one case, without its expected values.
 fn both(case: &Case, model: &Answer) -> Both {
-    let mut out = Both::default();
     let octets = octets(case);
-    let evaluator = evaluator(&octets, case.mode, &case.case.setting);
-    let (model, evaluator) = match (model, evaluator) {
-        (Ok(model), Ok(evaluator)) => (model, evaluator),
-        (model, evaluator) => {
-            out.stream_faults = 1;
-            let (model, evaluator) = (model.as_ref().err(), evaluator.as_ref().err());
-            if model != evaluator {
-                let text = format!("stream: model {model:?}, evaluator {evaluator:?}");
-                out.differences.push(text);
-            }
-            return out;
-        }
+    let evaluator = evaluator(&[&octets], case.mode, &Given::case(&case.case)).remove(0);
+    let found = sides::differences(&octets, model, &evaluator);
+    let mut out = Both {
+        differences: found.texts,
+        waiting: found.waiting,
+        ..Both::default()
     };
-    if model.len() != evaluator.len() {
-        let numbers = (model.len(), evaluator.len());
-        out.differences.push(format!("number of rows: {numbers:?}"));
-    }
-    for (model, evaluator) in model.iter().zip(&evaluator) {
-        let head = |line, kind, uid: &Option<String>, method: &Option<String>| {
-            (line, kind, uid.clone(), method.clone())
-        };
-        let ours = head(model.line, model.kind, &model.uid, &model.method);
-        let theirs = head(
-            evaluator.line,
-            evaluator.kind,
-            &evaluator.uid,
-            &evaluator.method,
-        );
-        if ours != theirs {
-            let text = format!("row: model {ours:?}, evaluator {theirs:?}");
-            out.differences.push(text);
-        }
-        if let Some(reason) = evaluator.waits {
-            out.rows[2] += 1;
-            out.waiting.push((model.line, reason));
-            continue;
-        }
-        if model.gives != evaluator.gives {
-            let sides = (&model.gives, &evaluator.gives);
-            out.differences
-                .push(format!("line {}: {sides:?}", model.line));
-        }
-        match &model.gives {
+    let Ok(model) = model else {
+        out.stream_faults = 1;
+        return out;
+    };
+    for row in model {
+        match &row.gives {
             Ok(items) => {
                 out.rows[0] += 1;
                 out.items += items.len();
             }
             Err(_) => out.rows[1] += 1,
         }
-        let ours = model.zones.iter();
-        let ours: Vec<_> = ours.map(|zone| (&*zone.name, &*zone.version)).collect();
-        let theirs = evaluator.zones.iter();
-        let theirs: Vec<_> = theirs.map(|zone| (zone.name(), zone.version())).collect();
-        out.taken += ours.len();
-        if ours != theirs {
-            let text = format!("zone of line {}: {ours:?} and {theirs:?}", model.line);
-            out.differences.push(text);
-        }
+        out.taken += zones_of(row).count();
     }
     // Every name in the file, in every row, whether the row asks for it or not. The zone
     // that a row took has been compared above, by its version. `every_zone_that_a_row_takes`
     // asks for its offsets.
     let definitions = Definitions::read(&octets).expect("the same rows");
     let definitions = definitions.expect("no fault of the stream");
-    for row in 0..definitions.rows().len() {
+    for (row, answer) in model.iter().enumerate() {
         for name in names(&octets) {
-            let mut taken = model[row].zones.iter();
-            if evaluator[row].waits.is_none() && taken.any(|zone| zone.name == name) {
+            if zones_of(answer).any(|zone| zone.name == name) {
                 out.names[0] += 1;
                 continue;
             }
@@ -448,8 +372,7 @@ fn every_zone_that_a_row_takes() {
         let definitions = Definitions::read(&octets).expect("the same rows");
         let definitions = definitions.expect("no fault of the stream");
         let zones = rows.iter().enumerate();
-        let zones =
-            zones.flat_map(|(row, answer)| answer.zones.iter().map(move |zone| (row, zone)));
+        let zones = zones.flat_map(|(row, answer)| zones_of(answer).map(move |zone| (row, zone)));
         let compared = zones.map(|(row, zone)| {
             let same = definitions.zone(row, &zone.name);
             let same = same.unwrap_or_else(|text| panic!("{}: {text}", case.case.name));
@@ -457,9 +380,7 @@ fn every_zone_that_a_row_takes() {
         });
         compared.count()
     });
-    // The 130 of the test below, and those of the rows that wait: three with one zone, and
-    // three where an end or an override adds one of the definitions, two of them beside a
-    // zone of the resolver.
+    // As in the test below.
     assert_eq!(taken.iter().sum::<usize>(), 137);
 }
 
@@ -475,27 +396,25 @@ fn both_sides_agree_on_every_case() {
     let mut waiting = Vec::new();
     for ((_, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
-        let rows = found.waiting.iter();
-        waiting.extend(rows.map(|&(line, reason)| (name, line, reason)));
+        waiting.extend(found.waiting.iter().map(|&line| (name, line)));
         let texts = found.differences.iter();
         sum.differences
             .extend(texts.map(|text| format!("{name}: {text}")));
         sum.stream_faults += found.stream_faults;
         sum.items += found.items;
         sum.taken += found.taken;
-        for place in 0..3 {
-            sum.rows[place] += found.rows[place];
-            sum.names[place] += found.names[place];
-        }
+        (0..2).for_each(|place| sum.rows[place] += found.rows[place]);
+        (0..3).for_each(|place| sum.names[place] += found.names[place]);
     }
     assert_eq!(cases.len(), 208);
     waiting.sort_unstable();
-    assert_eq!(waiting, WAITING);
+    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241);
     let expected = Both {
         stream_faults: 2,
-        rows: [138, 181, 9],
-        items: 258,
-        taken: 130,
+        // As the cases state: see `COUNTS`.
+        rows: [144, 184],
+        items: 268,
+        taken: 137,
         names: [231, 1_466, 83],
         waiting: vec![],
         differences: vec![],
@@ -509,6 +428,12 @@ fn both_sides_agree_on_every_case() {
 #[ignore = "500 files and their pinned counts, run by mise run fresh-properties"]
 fn every_generated_definition() {
     generated::every_file();
+}
+
+#[test]
+#[ignore = "1,000 batches of files and their pinned counts, run by mise run fresh-properties"]
+fn every_generated_file() {
+    files::every_file();
 }
 
 fn case(name: &str) -> Case {

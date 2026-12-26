@@ -1,5 +1,5 @@
 //! The tests of the model of the zones that a calendar file defines. Nothing here uses
-//! Occura, because the reader does not use definitions yet.
+//! Occura. `vtimezone_compared.rs` compares the model with the evaluator.
 //!
 //! `examples!` holds every example of file C in `docs/icalendar.md` with the outcome
 //! that the document states and a sentence of the document that decides it.
