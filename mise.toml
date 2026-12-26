@@ -86,6 +86,8 @@ run = [
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo clippy --manifest-path design/Cargo.toml --locked --tests -- -D warnings",
+  # A default run leaves this target out, and so does --tests.
+  "cargo clippy --manifest-path design/Cargo.toml --locked --test ical_sweep -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
   "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets -- -D warnings",

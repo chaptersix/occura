@@ -103,13 +103,11 @@ fn utc() -> Zone {
 /// The vendored files whose class is not `series 1`, by their path below
 /// `corpus/vendored` without `.ics`. Every other file has exactly that class.
 ///
-/// Some of these depend on work of other issues. `Unsupported(Parameter)` of
-/// `caldavtester/recurrenceput-8` is its RANGE=THISANDFUTURE, which issue 198
-/// implements. `MissingZone` of `icalendar/calendars-america_new_york` and of
+/// `MissingZone` of `icalendar/calendars-america_new_york` and of
 /// `icalendar/calendars-issue_722_timezone_transition_ambiguity` is a TZID that
 /// only the file's own VTIMEZONE defines. It moves only if issue 208 changes
-/// the reading that this test asks for. Of the fetched files, ten rows have the
-/// first reason and two have the second.
+/// the reading that this test asks for. Two rows of the fetched files have the
+/// same reason.
 #[rustfmt::skip]
 const VENDORED: &[(&str, &str)] = &[
     ("caldavtester/alarm-dismissal-5", "Invalid(DurationSyntax) 1"),
@@ -127,7 +125,6 @@ const VENDORED: &[(&str, &str)] = &[
     ("caldavtester/implicit-automodes-data-1", "Invalid(DurationSyntax) 1"),
     ("caldavtester/polls-simple-1", "no rows 1"),
     ("caldavtester/put-12", "Invalid(DurationSyntax) 1"),
-    ("caldavtester/recurrenceput-8", "Unsupported(Parameter) 1"),
     ("caldavtester/rscale-bad-1", "Invalid(DurationSyntax) 1"),
     ("caldavtester/rscale-bad-2", "Invalid(DurationSyntax) 1"),
     ("caldavtester/rscale-chinese-monthday-2", "Invalid(DurationSyntax) 1"),
@@ -280,14 +277,14 @@ const FETCHED: &[(&str, usize, &str)] = &[
         stream Invalid(ContentLine) 1"),
     ("libical", 1825, "Invalid(DateTimeSyntax) 5, Invalid(EndNotLater) 4, \
         Invalid(EndWithDuration) 1, Invalid(IcalUid) 2, Invalid(MissingStart) 1, MissingZone 2, \
-        Unsupported(Parameter) 1, Unsupported(Property) 1, Unsynchronized 2, no rows 1793, \
-        series 67, stream Invalid(ContentLine) 4, stream Invalid(IcalStructure) 12, \
+        Unsupported(Property) 1, Unsynchronized 2, no rows 1793, \
+        series 68, stream Invalid(ContentLine) 4, stream Invalid(IcalStructure) 12, \
         stream Unsupported(IcalVersion) 2"),
     ("recurring", 106, "Invalid(ContentLine) 1, Invalid(DateTimeSyntax) 36, \
         Invalid(EndNotLater) 4, Invalid(IcalMaster) 6, Invalid(IcalUid) 19, \
         Invalid(MissingStart) 1, Invalid(UntilType) 5, Invalid(ZeroLength) 1, \
-        Unsupported(MixedTimeBases) 2, Unsupported(MultipleRules) 2, Unsupported(Parameter) 9, \
-        Unsupported(Property) 4, Unsupported(RulePart) 1, no rows 1, series 888, \
+        Unsupported(MixedTimeBases) 2, Unsupported(MultipleRules) 2, \
+        Unsupported(Property) 4, Unsupported(RulePart) 1, no rows 1, series 897, \
         stream Invalid(IcalStructure) 1"),
 ];
 

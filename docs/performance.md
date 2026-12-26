@@ -751,13 +751,16 @@ a daily one with a moved instance. The zone is loaded before the rows.
 [Timings](../design/results/ical-time.csv) and
 [allocations](../design/results/ical-mem.csv) on Linux x86-64, Intel Xeon at
 2.10 GHz, a shared VM with four CPUs, rustc 1.101.0, optimized bench profile.
+The timings are of the reader before RANGE=THISANDFUTURE was added
+([#198](https://github.com/chaptersix/occura/issues/198)), and the allocations
+of the reader with it.
 
 | Row | What it does | p50 | Allocations |
 |---|---|---:|---:|
 | `ical_read` | `Stream::read` of the file | 3.0 µs | 26 |
 | `ical_compile` | `Event::compile` of the weekly event | 2.4 µs | 34 |
 | `ical_next` | `next` of that series | 0.33 µs | 0, asserted |
-| `ical_compile_override` | `Event::compile` of the daily event and its override | 7.6 µs | 111 |
+| `ical_compile_override` | `Event::compile` of the daily event and its override | 7.6 µs | 101 |
 | `ical_next_override` | `next` of that series | 0.36 µs | 2, 200 bytes |
 
 A series without an override answers `next` as its plan does, so nothing is
