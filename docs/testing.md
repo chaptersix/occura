@@ -1015,6 +1015,20 @@ the evaluator [can read a calendar beyond its lookahead](temporal.md#queries-and
 Each such page has to fail in the model too when it is longer:
 `a_page_with_a_label_after_the_lookahead` is the smallest.
 
+None of those questions meets an excluded start in the last second of the bounds with a
+rejected label that projects first to it. 3,000 more specs aim at that: their bounds and
+windows end at that start or a second beside it. There
+[`next` has to fail](temporal.md#queries-and-work), and the evaluator finds nothing until
+[issue 215](https://github.com/chaptersix/occura/issues/215) changes it. That is 1,452 of
+12,000 questions to `next`, each with `MissingTime` in the model. They are a counted class:
+such a question fails the test if the evaluator agrees, and any other one if it differs.
+`next_after_an_excluded_start_in_the_last_second` is the smallest. The pages of these specs
+differ only by a label after the lookahead, in 258 of 9,000.
+
+A repeated label cannot meet an excluded start in this way. The clock shows that label at its
+first projection, so only an exclusion calendar with the same label could have the start, and
+such a calendar fails there itself.
+
 A spec is [one plan and not a set](temporal.md#queries-and-work). So a rejected label that
 projects first to a start in the last second of the window, or of the bounds of the spec,
 fails `between` and `resume` if that start is not the lookahead. The model let them answer

@@ -1204,7 +1204,8 @@ impl Queries {
 }
 
 /// `next`: the first start after `t`, or None. It reads further until each included
-/// member has a start.
+/// member has a start. "If `next` returns no start, its cutoff is the end of the bounds,
+/// also after an excluded start in their last second."
 pub fn next(
     spec: &RefSpec,
     zone: Option<&str>,
@@ -1214,7 +1215,15 @@ pub fn next(
     let (lower, upper) = bounds(spec);
     let mut from = (t + 1).max(lower);
     let mut span = 40 * DAY;
-    while from <= upper {
+    // "A query from a lower bound at or after the end of its window searches nothing and
+    // fails on nothing."
+    if from > upper {
+        return Ok(None);
+    }
+    loop {
+        // After an excluded start in the last second `from` and `to` are both the end of the
+        // bounds. The search finds no start, and fails for a label that projects first
+        // before that end and last at or after it.
         let to = from.saturating_add(span).min(upper + 1);
         let queries = Queries::new(spec, zone, policy, from..to);
         let known = |own: &Own| own.first(from, to).is_some() || own.fault(from, to).is_some();
@@ -1227,5 +1236,4 @@ pub fn next(
             found => return Ok(found),
         }
     }
-    Ok(None)
 }

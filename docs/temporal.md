@@ -394,6 +394,13 @@ another exclusion calendar has the start, it is excluded all the same.
 their lookahead, and fail for a label there. In every query `BudgetExceeded` comes before
 the other faults, and the order of a set decides between faults at one instant.
 
+If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+start in their last second. In Pacific/Apia, with both errors, let a spec have daily 23:00
+without December 29 at 23:00, and `end_time` 2011-12-30T09:00:00Z. `next` after
+2011-12-30T08:59:59Z finds the start 09:00:00Z, which is excluded and is the last second of
+the bounds. The missing 23:00 of December 30 projects first to 09:00:00Z, before the end of
+that second, and last to 09:00:00Z on December 31. So `next` fails with `MissingTime`.
+
 The heap that a page query uses is proportional to the page size, plus a
 few words for each interval. It does not grow with the page size times the
 number of members. A spec with both calendars and exclusions can also hold

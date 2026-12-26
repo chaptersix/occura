@@ -1030,6 +1030,95 @@ fn a_label_that_projects_first_to_a_start_in_the_last_second() {
     assert_eq!(ask(&cal(early), NY, w, Some(five), 1), missing);
 }
 
+/// "If `next` returns no start, its cutoff is the end of the bounds, also after an excluded
+/// start in their last second." The label is the 23:00 of the day that Apia left out,
+/// 2011-12-30T09:00Z or 2011-12-31T09:00Z. 23:00 on December 29 is 2011-12-30T09:00Z too.
+#[test]
+fn next_after_an_excluded_start_in_the_last_second() {
+    use std::slice::from_ref;
+    let nine = at("2011-12-30T09:00:00Z");
+    let on = |month, day, c: RefCalendar| RefCalendar {
+        month: one(month),
+        day_of_month: one(day),
+        ..c
+    };
+    let missing = Err(RefFault::MissingTime);
+    let next = |calendar: &RefCalendar, exclude: &RefCalendar, policy, end, after| {
+        let mut spec = spec(from_ref(calendar), from_ref(exclude));
+        spec.end = Some(end);
+        r::validate(&spec).unwrap();
+        r::next(&spec, APIA, policy, after)
+    };
+    let daily = daily_at(23, 0);
+    let excluded = on(12, 29, daily.clone());
+
+    // The end of the bounds is the cutoff, and the label projects first before it.
+    assert_eq!(next(&daily, &excluded, ERRORS, nine, nine - 1), missing);
+    // "`between` and `resume` fail, as the overlap query does."
+    let mut bounded = spec(from_ref(&daily), from_ref(&excluded));
+    bounded.end = Some(nine);
+    let model = r::Queries::new(&bounded, APIA, ERRORS, nine - 86_400..nine + 86_400);
+    let window = nine - 1..nine + 3_600;
+    let page = Err(RefFault::MissingTime);
+    assert_eq!(model.between(window.clone(), None, 9), page);
+    assert_eq!(model.overlapping(window, 0, None, 9), page);
+
+    // With bounds that end one second later the search goes on after the excluded start.
+    assert_eq!(next(&daily, &excluded, ERRORS, nine + 1, nine - 1), missing);
+    // So it does where the start is one second earlier: 22:59:59 is 08:59:59Z.
+    let mut early = daily_at(22, 59);
+    early.second = one(59);
+    let its_start = on(12, 29, early.clone());
+    assert_eq!(next(&early, &its_start, ERRORS, nine, nine - 2), missing);
+
+    // "If the whole span lies after `upper`, the label fails no query."
+    let before = next(&daily, &excluded, ERRORS, nine - 1, nine - 2);
+    assert_eq!(before, Ok(None));
+    // "A query from a lower bound at or after the end of its window searches nothing and
+    // fails on nothing."
+    assert_eq!(next(&daily, &excluded, ERRORS, nine, nine), Ok(None));
+    // A gap policy of Skip rejects no missing label, and gives it no start.
+    for policy in [None, Some((RefGap::Skip, RefOverlap::Error))] {
+        assert_eq!(next(&daily, &excluded, policy, nine, nine - 1), Ok(None));
+    }
+
+    // A start that is returned is the cutoff, and the label does not project before it. The
+    // excluded one is that of December 28.
+    let day_before = on(12, 28, daily.clone());
+    let after = nine - 86_400 - 1;
+    let found = next(&daily, &day_before, ERRORS, nine, after);
+    assert_eq!(found, Ok(Some(nine)));
+}
+
+/// The same sentence with a label that is repeated. New York has 01:30 on November 2, 2025
+/// at 05:30Z and at 06:30Z, and 00:30 at 04:30Z.
+///
+/// An excluded start at 05:30Z itself needs an exclusion that has it, and the only label
+/// that it could have there is the rejected 01:30. So its own fault comes first.
+#[test]
+fn next_before_a_repeated_label_in_the_last_second() {
+    let first = at("2025-11-02T05:30:00Z");
+    let next = |mut spec: RefSpec, end, after| {
+        spec.end = Some(end);
+        r::validate(&spec).unwrap();
+        r::next(&spec, NY, ERRORS, after)
+    };
+    let repeated = Err(RefFault::RepeatedTime);
+    // The excluded start is 04:30Z. The label is before the cutoff only if the bounds have
+    // the second 05:30:00Z.
+    let mut both = daily_at(0, 30);
+    both.hour = vec![rg(0, 1, 1)];
+    let midnight = spec(&[both], &[daily_at(0, 30)]);
+    let after = first - 3_601;
+    assert_eq!(next(midnight.clone(), first, after), repeated);
+    assert_eq!(next(midnight, first - 1, after), Ok(None));
+    // "An exclusion calendar is asked alone, so it fails at a start of the spec that is the
+    // first projection of its rejected label."
+    let mut interval = every(3_600, 1_800);
+    interval.excludes.push(daily_at(1, 30));
+    assert_eq!(next(interval, first, first - 1), repeated);
+}
+
 /// "If the page meets several rejected labels, the one with the earliest first projection
 /// gives the fault, as for every plan, whatever its kind", and otherwise "the order of a
 /// set". November 2, 2025 repeats 01:30, and March 8, 2026 has no 02:30.
