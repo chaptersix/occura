@@ -737,13 +737,28 @@ test checks that each status is one of a file, of a row or of a call.
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor,
-series and batch targets take the longest and run side by side, the first two in
-two halves, so their output is mixed. For each target,
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, series,
+spans, batch and calendar targets run side by side, the first two in two
+halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
 structured model target drives the same independent oracle as proptest, avoiding
-the low acceptance rate of randomly generated RRULE strings. The cron
+the low acceptance rate of randomly generated RRULE strings. Bytes after the
+oracle's twelve give its plan a length of up to 40 days, and the pages of the
+[overlap query](engine.md#occurrences-that-overlap-a-window) then equal the
+oracle's list filtered by the rule of that section. The spans target is for the
+same query. It builds rules with a length, in UTC, floating, DATE or a made-up
+zone, under every gap and overlap policy, near a change and at both ends of the
+supported years, alone or in a set. Each page, fault and `end_of` equals that of
+[the model of lengths](#event-ends-and-overlap). Cron plans, Temporal plans and
+sets of them, also with a member that has no `spans`, are compared with a test
+of each start by `end_of`, from well before the bound that the search uses. It
+also checks the order of the argument faults, that pages join, that a budget
+either runs out or gives the full answer, and for a rule the bound on work
+against a query for starts. A set is compared with the model only while the
+window ends within 100 of its starts. Seeds in `fuzz/seeds/spans/` hold a set
+whose members disagree on a rejected label, an UNTIL before the start and a label
+that projects first to the last second of the window. The cron
 target takes a dialect from the first byte, the Temporal one from 0x40 to 0x7f,
 and the expression from the rest. It compares the class of the answer,
 accepted, Invalid, Unsupported or InputLimit, with the independent cron model,

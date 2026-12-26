@@ -3,7 +3,19 @@
 use chrono::{Datelike, Days, NaiveDate};
 use occura::recurrence::{Cursor, Instant, Limits, Next, Schedule};
 
-pub fn check(input: [u8; 12]) {
+/// The case of an input after it is checked, for what the `model` fuzz target
+/// checks on top of it.
+#[allow(dead_code)]
+pub struct Case {
+    pub source: String,
+    /// Every start of the schedule, ascending, in Unix seconds.
+    pub starts: Vec<i64>,
+    /// The window that was asked about, and the size of its pages.
+    pub window: std::ops::Range<i64>,
+    pub items: usize,
+}
+
+pub fn check(input: [u8; 12]) -> Case {
     let [kind, year, month, day, step, count, horizon, plus, minus, query, width, size] = input;
     let mut first = NaiveDate::from_ymd_opt(1896 + i32::from(year), 1 + u32::from(month % 12), 1)
         .unwrap()
@@ -152,7 +164,8 @@ pub fn check(input: [u8; 12]) {
     }
     assert_eq!(seen, visible, "{source}");
     let mut rest = expected
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|s| (a..b).contains(s))
         .map(instant)
         .peekable();
@@ -168,5 +181,11 @@ pub fn check(input: [u8; 12]) {
         page = plan
             .resume(window.clone(), page.more.unwrap(), limits)
             .unwrap();
+    }
+    Case {
+        source,
+        starts: expected,
+        window: a..b,
+        items: limits.items,
     }
 }

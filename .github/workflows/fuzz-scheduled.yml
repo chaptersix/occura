@@ -16,7 +16,7 @@ jobs:
           - target: parse
             max_len: 1024
           - target: model
-            max_len: 12
+            max_len: 16
           - target: cron
             max_len: 256
           - target: temporal
@@ -26,6 +26,8 @@ jobs:
           - target: series
             max_len: 128
             options: -len_control=0
+          - target: spans
+            max_len: 256
           # Slow inputs, so do not begin with short ones.
           - target: batch
             max_len: 512

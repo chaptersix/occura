@@ -1,9 +1,7 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use occura::recurrence::cron::{Cron, Dialect};
-use occura::recurrence::temporal::{
-    Calendar, CronString, Field, Interval, Range, Spec, SpecPlan,
-};
+use occura::recurrence::temporal::{Calendar, CronString, Field, Interval, Range, Spec, SpecPlan};
 use occura::recurrence::*;
 
 const WORK: usize = 2_000;
@@ -314,10 +312,11 @@ fn check(
     if let Some(first) = next(at(start - 1)) {
         match page.items.first() {
             Some(&t) => assert_eq!(first, Next::At(t)),
-            None => match first {
-                Next::At(t) => assert!(t >= window.end, "page omits {t}"),
-                _ => {}
-            },
+            None => {
+                if let Next::At(t) = first {
+                    assert!(t >= window.end, "page omits {t}");
+                }
+            }
         }
     }
     for w in page.items.windows(2) {
