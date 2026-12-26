@@ -333,6 +333,12 @@ fn a_nominal_length_without_a_master() {
         file,
         &["20240309T180000Z 20240309T180000Z 20240310T180000Z"],
     );
+    // A day to 13:00 at -04:00 and two hours, not 26 hours.
+    let file = alone().set(13, key).cut([14]).set(15, "DURATION:P1DT2H");
+    PLAIN.gives(
+        file,
+        &["20240309T180000Z 20240309T180000Z 20240310T190000Z"],
+    );
 }
 
 /// The zone of the resolver has another name than the TZID, in every line.
@@ -365,6 +371,24 @@ fn a_zone_with_a_quote_in_its_name() {
             assert_eq!(pair(fault), (Invalid(Reason::Tzid), line));
         }
     }
+}
+
+/// HTAB can be written, and the name of the projection zone never is.
+#[test]
+fn names_of_zones_that_are_no_fault() {
+    let noon = "20240603T120000Z 20240603T120000Z 20240603T120000Z";
+    let zones = |_: &str| Zone::new("a\tb", "1", 0, &[]);
+    let file = a().set(7, "DTSTART;TZID=Z:20240603T120000").cut([8, 9]);
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let series = event.compile(&zones, None, PRE_TRANSITION).unwrap();
+    assert_eq!(items(&series), [noon]);
+    let quoted = Caller {
+        projection: Some(Zone::new("a\"b\n", "1", 0, &[]).unwrap()),
+        ..PLAIN
+    };
+    quoted.gives(a().set(7, "DTSTART:20240603T120000").cut([8, 9]), &[noon]);
 }
 
 #[test]
@@ -423,6 +447,12 @@ fn values_of_a_date() {
         ("Z", Invalid(Reason::DateParameters)),
     ] {
         caller.fails(one(value), error, 12);
+    }
+    // A master has the same fault, at its first line.
+    for line in [7, 9] {
+        let name = if line == 7 { "DTSTART" } else { "EXDATE" };
+        let bad = format!("{name};VALUE=DATE:2024060x");
+        caller.fails(day.clone().set(line, bad), Invalid(Reason::DateSyntax), 4);
     }
     // The last of five days. The override lasts as long as any other day.
     let series = caller.series(&one("20240607")).unwrap();
@@ -585,6 +615,17 @@ fn the_order_of_the_faults_of_an_override() {
     let second = also(&["RECURRENCE-ID:20240605T160000Z", "SEQUENCE:x"]);
     let file = b().set(14, "DTSTART:x").after(16, second);
     PLAIN.fails(file, Invalid(Reason::IcalSequence), 20);
+    // They count in the order of the file, not in that of their keys.
+    let earlier = also(&["RECURRENCE-ID:20240603T160000Z", "DTSTART:x"]);
+    let file = b().set(14, "DTSTART:x").after(16, earlier);
+    PLAIN.fails(file, Invalid(Reason::DateTimeSyntax), 14);
+    // The basis of the first line comes before the second one.
+    let file = b().set(14, "DTSTART:20240604T150000");
+    PLAIN.fails(
+        file.after(14, ["DTSTART:x"]),
+        Unsupported(Reason::MixedTimeBases),
+        11,
+    );
     // Controls in a line that waits are found where the line is read.
     let content = Invalid(Reason::ContentLine);
     PLAIN.fails(
@@ -632,6 +673,28 @@ fn values_of_range() {
         "DTSTART;RANGE=ALL;RANGE=ALL;TZID=America/New_York:20240604T150000",
     );
     PLAIN.gives(file, &with(CHANGED));
+}
+
+/// An override with RANGE=THISANDFUTURE has the faults of any other.
+#[test]
+fn a_range_with_another_fault() {
+    let key = |value: &str| b().set(13, format!("RECURRENCE-ID;RANGE=THISANDFUTURE{value}"));
+    let good = || key(":20240604T160000Z");
+    PLAIN.fails(
+        good().after(13, ["SEQUENCE:x"]),
+        Invalid(Reason::IcalSequence),
+        14,
+    );
+    PLAIN.fails(
+        good().after(13, ["RRULE:x"]),
+        Unsupported(Reason::Property),
+        11,
+    );
+    PLAIN.fails(key(":2024"), Invalid(Reason::DateTimeSyntax), 13);
+    let floating = key(":20240604T120000");
+    PLAIN.fails(floating, Unsupported(Reason::MixedTimeBases), 11);
+    let twice = good().after(13, ["RECURRENCE-ID:20240604T160000Z"]);
+    PLAIN.fails(twice, Invalid(Reason::IcalRepeated), 14);
 }
 
 /// A master without a start is a fault whatever else it has, and an earlier one
@@ -708,4 +771,82 @@ fn fragment_with_the_name_of_the_zone_at() {
 #[test]
 fn fragment_with_the_name_of_the_zone_past() {
     assert_eq!(named(65_537), Err((InputLimit, 4)));
+}
+
+/// A file whose TZID is a zone in UTC with a name of so many octets.
+fn long(file: &File, name: usize) -> Result<Vec<String>, (Error, usize)> {
+    let name = "z".repeat(name);
+    let zones = |_: &str| Zone::new(&name, "1", 0, &[]);
+    let octets = file.octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().next().unwrap();
+    let series = event.compile(&zones, None, PRE_TRANSITION).map_err(pair);
+    series.map(|series| items(&series))
+}
+
+/// The text of the override of file B has three dates with the name of the zone:
+///
+/// * `RECURRENCE-ID;TZID="<name>":20240604T120000` and a line end, 38 octets
+/// * the same with `DTSTART`, 32
+/// * the same with `DTEND`, 30
+///
+/// So 65,536 octets leave 65,436 for three names of 21,812.
+#[test]
+fn override_with_the_name_of_the_zone_at() {
+    let changed = "20240604T120000Z 20240604T150000Z 20240604T163000Z";
+    let series = long(&b(), 21_812).unwrap();
+    assert_eq!((series.len(), &*series[1]), (5, changed));
+    assert_eq!(long(&alone(), 21_812), Ok(vec![changed.to_string()]));
+}
+
+#[test]
+fn override_with_the_name_of_the_zone_past() {
+    assert_eq!(long(&b(), 21_813), Err((InputLimit, 11)));
+    assert_eq!(long(&alone(), 21_813), Err((InputLimit, 4)));
+    // A fault of its lines comes first.
+    let early = "DTEND;TZID=America/New_York:20240604T150000";
+    let file = b().set(15, early);
+    assert_eq!(long(&file, 21_812), Err((Invalid(Reason::EndNotLater), 11)));
+    let file = b().set(15, "DTEND:x");
+    assert_eq!(
+        long(&file, 21_813),
+        Err((Invalid(Reason::DateTimeSyntax), 15))
+    );
+}
+
+/// A cancelled one is written as its key, 38 octets and the name, and
+/// `STATUS:CANCELLED` with its line end, 17. Without two lines of the master the
+/// override begins on line 9.
+#[test]
+fn a_cancelled_override_with_the_name_of_the_zone() {
+    let file = b().cut([8, 9]).set(14, "STATUS:CANCELLED").cut([15]);
+    let noon = "20240603T120000Z 20240603T120000Z 20240603T120000Z";
+    assert_eq!(long(&file, 65_481), Ok(vec![noon.to_string()]));
+    // With 65,499 the key alone is over the limit.
+    for name in [65_482, 65_490, 65_498, 65_499] {
+        assert_eq!(long(&file, name), Err((InputLimit, 9)), "{name}");
+        let bad = file.clone().after(14, ["SEQUENCE:x"]);
+        let expected = Err((Invalid(Reason::IcalSequence), 13));
+        assert_eq!(long(&bad, name), expected, "{name}");
+    }
+    // A cancelled master without times cancels an override that is not.
+    let undated = b()
+        .after(3, ["METHOD:CANCEL"])
+        .cut(7..=8)
+        .set(9, "STATUS:CANCELLED")
+        .cut([14, 15]);
+    assert_eq!(long(&undated, 65_481), Ok(vec![]));
+    for name in [65_482, 65_498, 65_499] {
+        assert_eq!(long(&undated, name), Err((InputLimit, 10)), "{name}");
+    }
+}
+
+/// Without a master the name can be longer than the text of any key. The faults
+/// of the lines still come first.
+#[test]
+fn a_key_with_the_name_of_the_zone() {
+    let bad = alone().set(14, "DTSTART:x");
+    let expected = Err((Invalid(Reason::DateTimeSyntax), 7));
+    assert_eq!(long(&bad, 65_498), expected);
+    assert_eq!(long(&bad, 65_499), expected);
 }

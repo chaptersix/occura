@@ -37,7 +37,7 @@ const WITHOUT_RULES: [&str; 6] = [
 ];
 
 /// Words of each rule without a case, and why it has none.
-const WITHOUT_CASE: [(&str, &str); 15] = [
+const WITHOUT_CASE: [(&str, &str); 17] = [
     ("*Read* means that the value is used", "defines words"),
     ("E is VEVENT, T is VTODO", "defines words"),
     ("**Writing a file, scheduling messages", "no input is read"),
@@ -79,6 +79,14 @@ const WITHOUT_CASE: [(&str, &str); 15] = [
     (
         "`BudgetExceeded` comes only from a query",
         "no case has a budget",
+    ),
+    (
+        "* A zone from the resolver whose name contains",
+        "a case can name only IANA zones. See tests/ical.rs",
+    ),
+    (
+        "The reader hands each override on as text",
+        "a case can name only IANA zones. See tests/ical.rs",
     ),
 ];
 

@@ -270,7 +270,9 @@ impl<'a> Event<'a> {
     ///
     /// The instances of the rule are not searched here.
     /// [`Series::unmatched`] finds the overrides of no instance. The time is
-    /// linear in the lines of the event.
+    /// linear in the lines of the event. For a master with a rule it also
+    /// searches the one period that holds DTSTART. A caller bounds the time by
+    /// the number of events it compiles, one call for each.
     ///
     /// # Errors
     ///
@@ -283,10 +285,13 @@ impl<'a> Event<'a> {
     /// * [`Error::Unsupported`] with
     ///   [`Reason::MixedTimeBases`] for times in two zones
     /// * [`Error::Unsupported`] with [`Reason::Parameter`] for an override with
-    ///   `RANGE=THISANDFUTURE`, which is not implemented
+    ///   `RANGE=THISANDPRIOR`, which RFC 5545 deprecates
+    /// * [`Error::Invalid`] with [`Reason::Tzid`] for a zone from `zones` whose
+    ///   name has a quote or a control character other than HTAB
     /// * [`Error::InputLimit`] for more than 65,536 overrides, or if the
-    ///   recurrence properties take more than 65,536 octets with the name of the
-    ///   zone in the place of the TZID
+    ///   recurrence properties of the master, or the times of one override, take
+    ///   more than 65,536 octets with the name of the zone in the place of the
+    ///   TZID
     pub fn compile(
         &self,
         zones: &dyn Zones,
