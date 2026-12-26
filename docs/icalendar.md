@@ -1,10 +1,9 @@
 # Reading calendar files
 
-**Specified, implemented in part.** The feature `ical` of the development version
+**Specified and implemented.** The feature `ical` of the development version
 reads the octets of a file with `Stream::read` and builds the series of a row with
-`Event::compile`. `Event::defined_zone` gives
-[the zone of a definition](#zones-from-a-vtimezone), but the modes that choose between
-a definition and a resolver are missing. No released version reads a calendar file.
+`Event::compile`, or with `Event::compile_with` in [the zones that the file
+defines](#zones-from-a-vtimezone). No released version reads a calendar file.
 
 This is the profile of the format `ical`: which text is
 read, which components form a series, and which error each fault gives. It was
@@ -179,7 +178,7 @@ It has one row, **the moved series**: June 3, 5, 6 and 7 from 16:00Z to 17:00Z, 
 June 4 from 19:00Z to 20:30Z.
 
 **File C** defines a zone that no zone data knows, for [the use of a
-VTIMEZONE](#zones-from-a-vtimezone). Until that is implemented every row of it is `MissingZone`:
+VTIMEZONE](#zones-from-a-vtimezone):
 
 ```text
  1  BEGIN:VCALENDAR
@@ -809,7 +808,8 @@ supply a closure. `IanaZones` answers the names of the bundled data, spelled exa
   applies to that text too, [after the zone is known](#faults-of-a-row).
 * A zone from the resolver whose name contains `"` or a control character is `Invalid(Tzid)`, at
   the place of a `MissingZone`, because its name is written into the fragment and the overrides.
-  HTAB is allowed. The projection zone's name is never written and isn't checked.
+  HTAB is allowed. The projection zone's name is never written and isn't checked. No RFC says this:
+  it is Occura's own rule. The alternative is `MissingZone`, as if the resolver had no such zone.
 * A VTIMEZONE is not consulted, whether the name is known or not. That is the default mode, and
   [two others](#zones-from-a-vtimezone) use definitions. §3.2.19 says that one
   "MUST be specified" for each TZID. Its absence is no fault. (Choice 35)
@@ -846,7 +846,7 @@ A zone that the resolver returns stands for the given zone there, so an override
 
 ## Zones from a VTIMEZONE
 
-**Specified, implemented [in part](#not-covered).** A definition is a VTIMEZONE directly in a calendar object. This
+A definition is a VTIMEZONE directly in a calendar object. This
 section says when one is used, which faults it has and which zone it gives. The examples are [file
 C](#notation-of-the-examples) in the mode *unknown names*, unless they name another mode.
 
@@ -1463,8 +1463,9 @@ rest. In no case is a part of a series given. (Choice 39)
 The reader hands each override on as text with the zone's own name, and
 [the limit of 65,536 bytes for one override](rfc5545.md#building-a-series) holds for that text.
 It's `InputLimit` of the row, names the BEGIN line of the override, and comes after the faults of
-the override's own lines. A file meets it only if the zone's name has more than about 21,800
-octets.
+the override's own lines. If the key alone is over the limit, a dropped override reports the
+faults of its DTSTART, DTEND and DURATION too, since without a label nobody can tell that it is
+dropped. A file meets the limit only if the zone's name has more than about 21,800 octets.
 
 A line that is not UTF-8 counts like any other. A: 9 + 4,091 lines `COMMENT:x` and then
 `X-A:<E9>` is Row `InputLimit`, line 4,101, and not `Invalid(ContentLine)`.
@@ -1500,12 +1501,20 @@ lines and for a stream one over a limit. It keeps its own stack and does not rec
 
 Compiling a row does what [building a series](rfc5545.md#building-a-series) does. It does not
 enumerate the master. For a master with a rule it also searches the one period that holds DTSTART.
-A caller bounds the time by the number of events it compiles, one call for each. It is linear too: it examines, or hands to the constructors of a plan and of
-a series, at most twelve octets for each octet of the components, as long as the zone has a name of
-usual length. The resolver is asked at most once for a row. With a definition it also expands the rules of the observances, which the
-limits on [weighted periods, their days and onsets](#limits-of-a-definition) bound. Whether rows share that
-work is not specified, and no answer depends on it. The queries, their budget and their errors are
-those of [a series](engine.md#a-series-and-its-overrides).
+A caller bounds the time by the number of events it compiles, one call for each. Compiling is
+linear too: it examines, or hands to the constructors of a plan and of a series, at most twelve
+octets for each octet of the components, as long as the zone has a name of usual length. The
+resolver is asked at most once for a row. The queries, their budget and their errors are those of [a
+series](engine.md#a-series-and-its-overrides).
+
+With a definition it also reads the lines of the definitions, which count like those of the
+components, and expands the rules of the observances, which the limits on [weighted periods,
+their days and onsets](#limits-of-a-definition) bound. A `FileZones` keeps the zone or the fault
+of each name of each object, so rows that share one also share that work: the names are read when
+the object first needs one, and a definition when its name is first asked for. No answer depends
+on it. The limits are those of one definition. Those of a file add up, in time and in the memory
+for their zones, but one call builds at most one zone. So a caller who bounds the time between
+calls, and takes a new `FileZones` now and then, bounds both.
 
 * A row without occurrences because it is undated or cancelled is `KnownEmpty`, as
   [there](engine.md#queries-for-starts). An undated master with overrides that stand is a
@@ -1558,16 +1567,16 @@ product.
 
 ## Not covered
 
-* The three modes for [zones from a VTIMEZONE](#zones-from-a-vtimezone). `Event::defined_zone` gives
-  the zone of a definition. It was compared with
-  [the hand-derived cases, the model](testing.md#the-zones-of-the-model-and-the-evaluator) and
-  [the recorded offsets of four libraries](testing.md#recorded-zones). Part 2 of package Z4
-  of [the plan](../design/calendar.md#phase-3-the-reader) adds the modes.
 * How often real files have the faults that this profile refuses in a definition, such as an UNTIL that
   is not in UTC or two different definitions of one name.
-* The time that a definition takes. The limit on the days bounds the days that are searched and not
-  the time of one. At the limit that is about one second on the machine where a day took 50 to 80
-  nanoseconds. This is a measurement and no promise.
+* The time that a definition takes. The limit on the days bounds the days that can be searched and
+  not the time of one. A release build on one machine took 0.03 seconds for the definition of file C,
+  whose rules run to the year 9999, and 0.7 for the slowest one found, five yearly rules with
+  `BYDAY=53SU` in 764 octets. Of a yearly rule with BYMONTH and without BYSETPOS only those months are
+  searched. 10,000 events in the zone of file C took 0.04 seconds together with one `FileZones`.
+  This is a measurement and no promise.
+* A limit on all definitions of a file. 16 MiB hold about 20,000 of the slowest ones, which would take
+  hours. The caller has to stop.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a missing UID, a DATE
   as UNTIL on a zoned start, a DTEND in another zone, or a DTEND equal to DTSTART. The last one
