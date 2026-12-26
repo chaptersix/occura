@@ -23,6 +23,7 @@ mod kit;
 mod series_cases;
 #[allow(dead_code)]
 mod series_reference;
+mod series_waits;
 
 use series_cases::{Ask, Case, Expect, Fault, Gap, Item, Overlap, Overrides, ALL};
 use series_reference::{self as model, Asked, Length, Series, Side, Window, Zone};
@@ -387,6 +388,7 @@ fn a_wrong_expected_value_is_found() {
 mod generated {
     use super::{instant, model, shown, zone};
     use crate::kit;
+    use crate::series_waits::waits;
     use model::{Bounded, Fault, Length, Side, Window, DAY, FIRST, LAST};
     use occura::recurrence::{self as engine, Occurrences as _};
     use proptest::prelude::*;
@@ -1113,6 +1115,11 @@ mod generated {
     }
 
     impl Text {
+        fn texts(&self) -> impl Iterator<Item = &String> {
+            let master = self.master.iter().map(|master| &master.0);
+            master.chain(&self.overrides)
+        }
+
         fn model(&self) -> Result<model::Series, Fault> {
             let master = self.master.as_ref().map(|(text, attached, cancelled)| {
                 let attached = attached.map(|(days, seconds)| Length::new(days, seconds));
@@ -1712,40 +1719,8 @@ mod generated {
         tally.add(format!("{:?} series", drawn.basis));
     }
 
-    /// Whether a series waits for step 2 of #241: the evaluator refuses a form that the model
-    /// accepts, with a fault of before, and an override or the master has the form. The number
-    /// of these is pinned, so it fails as soon as the evaluator accepts them. Step 2 removes it.
-    fn waits(text: &Text, got: Fault) -> bool {
-        let form = |part: &str| {
-            let lines: Vec<String> = part.lines().map(str::to_ascii_uppercase).collect();
-            let name = |line: &str| line.split([':', ';']).next().unwrap().to_string();
-            let named = |of: &'static str| lines.iter().filter(move |line| name(line) == of);
-            let zoned = |line: &String| line.contains("TZID=") || line.ends_with('Z');
-            let zero = |line: &String| {
-                let value = line.rsplit(':').next().unwrap();
-                value.ends_with('T') || !value.contains(|c: char| ('1'..='9').contains(&c))
-            };
-            match got {
-                Fault::MixedTimeBases => named("DTSTART").chain(named("DTEND")).any(zoned),
-                Fault::Invalid => {
-                    // An end at the start, a length of zero, a line that is repeated and an
-                    // UNTIL before the start.
-                    named("DTEND").next().is_some()
-                        || named("DURATION").any(zero)
-                        || ["STATUS", "SEQUENCE"]
-                            .iter()
-                            .any(|&of| named(of).count() > 1)
-                        || named("RRULE").any(|line| line.contains("UNTIL="))
-                }
-                _ => false,
-            }
-        };
-        let master = text.master.iter().map(|master| &master.0);
-        master.chain(&text.overrides).any(|part| form(part))
-    }
-
     /// A series on both sides, or none if both refuse it with the same fault or it
-    /// [waits](waits).
+    /// [waits for step 2 of #241](waits), which the test counts.
     fn built(
         text: &Text,
         given: &Text,
@@ -1757,7 +1732,7 @@ mod generated {
                 tally.add(format!("refused: {want:?}"));
                 Ok(None)
             }
-            (_, Err(got)) if waits(given, got) => {
+            (_, Err(got)) if waits(given.texts(), &format!("{got:?}")) => {
                 tally.add("waits for step 2 of #241");
                 Ok(None)
             }

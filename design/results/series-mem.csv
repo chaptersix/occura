@@ -1,0 +1,10 @@
+case,allocations,allocated_bytes,retained_heap_bytes,inline_bytes
+series_build,30,1647,286,608
+series_next_plain,0,0,0,16
+series_next_moved,2,200,0,16
+series_next_range,6,792,0,16
+series_matches_moved,2,208,0,2
+series_overlapping_moved,3,304,96,48
+series_overlapping_range,6,792,96,48
+series_next_65536,5,608,0,16
+series_next_65536_ranges,4,584,0,16

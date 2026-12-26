@@ -161,6 +161,7 @@ types = [    "Schedule",
 "RRule::interval" = "accessor of a value that was already checked"
 "RRule::until" = "accessor of a value that was already checked"
 "RRule::readings" = "has no limit of its own: the rule was checked and readings are computed as they are taken"
+"RRule::readings_counted" = "has no limit of its own: the rule was checked and readings are computed as they are taken"
 "RRule::week_start" = "accessor of a value that was already checked"
 "Schedule::additions" = "accessor of a value that was already checked"
 "Schedule::exceptions" = "accessor of a value that was already checked"
@@ -1479,6 +1480,11 @@ points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::observances_at"
 past = "tests/ical_zones.rs::observances_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::observances_at"
+past = "host/tests/calendar.rs::observances_past"
+
 [[limit]]
 id = "ical-onsets"
 doc = "docs/icalendar.md"
@@ -1491,6 +1497,11 @@ constant = [
 points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::onsets_at"
 past = "tests/ical_zones.rs::onsets_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::onsets_at"
+past = "host/tests/calendar.rs::onsets_past"
 
 [[limit]]
 id = "ical-periods"
@@ -1505,6 +1516,11 @@ points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::periods_at"
 past = "tests/ical_zones.rs::periods_past"
 
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::periods_at"
+past = "host/tests/calendar.rs::periods_past"
+
 [[limit]]
 id = "ical-period-days"
 doc = "docs/icalendar.md"
@@ -1517,3 +1533,21 @@ constant = [
 points = ["Event::defined_zone", "Event::compile_with"]
 at = "tests/ical_zones.rs::period_days_at"
 past = "tests/ical_zones.rs::period_days_past"
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::period_days_at"
+past = "host/tests/calendar.rs::period_days_past"
+
+[[limit]]
+id = "host-definitions"
+doc = "docs/host.md"
+phrase = "All definitions of one call can take at most 100,000,000"
+constant = [
+    "host/src/calendar.rs::DEFINITIONS: u64 = 100_000_000",
+]
+
+[[limit.entry]]
+points = ["open_calendar"]
+at = "host/tests/calendar.rs::definitions_at"
+past = "host/tests/calendar.rs::definitions_past"

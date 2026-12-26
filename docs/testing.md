@@ -427,7 +427,7 @@ PROPTEST_CASES=20000 PROPTEST_RNG_SEED=7 cargo test --locked --profile sweep --m
 ### Series
 
 `Series` has [overrides](rfc5545.md#overrides) and
-[the queries on a series](engine.md#a-series-and-its-overrides).
+[the queries on a series](engine.md#a-series-and-its-overrides), ranges included.
 [series_reference.rs](../design/series_reference.rs) is their independent model,
 written from those two sections alone. It takes the starts and ends of the master
 from the model of event ends, applies the profile's table of items to each
@@ -459,7 +459,8 @@ cargo test --locked --manifest-path design/Cargo.toml --test series --test serie
 
 [series_evaluator.rs](../design/series_evaluator.rs) runs the same cases through the
 engine. All 363 pass, but for [the forms that
-wait](#forms-that-the-reader-still-refuses).
+wait](#forms-that-the-reader-still-refuses). The [series fuzz target](#fuzzing) also compares the
+engine with the model, on these cases and on series made from bytes.
 
 `series_compared` also compares the engine with the model on generated input: 3,000 series,
 1,000 sets with series in them and 10,000 texts of a master and its overrides. The places
@@ -754,7 +755,7 @@ this list, and passes each `text` both as `str` and as `bytes`. The second
 
 | Member | Contents |
 |---|---|
-| `open` | `text`, whose UTF-8 is the file, `zone` and `policy`. `null` is an absent argument. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
+| `open` | `text`, whose UTF-8 is the file, `zone`, `policy` and `zones`. `null` is an absent argument, and so is `zones` if the case does not have it: the call then takes its default, `bundled`. A file that is not UTF-8 has `octets` in place of `text`: two hexadecimal digits for each octet |
 | `expect` | The `status` of the call and the `reason` if the documents fix it. For status 0 the `rows`, and for any other the `line` of the fault, `null` if it is not in the file |
 | `expect.rows` | For each row its `status`, the `reason` if the documents fix it, and its `type`, `uid`, `method`, `line` and `fault_line`. `null` is an absent value |
 | `calls` | As in `batches`. Empty if the call fails |
@@ -764,13 +765,14 @@ as in the list `spans`: the entries that the call wrote for it as
 `[key, start, end]`, and `more` as `[start, key]` of the last one if the row has more.
 
 The files are written by hand for the cases. Do not add one from anywhere else. The
-test checks that each status is one of a file, of a row or of a call.
+test checks that each status is one of a file, of a row or of a call, and that each
+choice of `zones` has a file that opens.
 
 ## Fuzzing
 
 `mise run fuzz` runs every target with a bounded number of inputs. It
-installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, spans,
-batch and calendar targets run side by side, the first two in two
+installs the pinned nightly toolchain and cargo-fuzz. The temporal, cursor, series,
+spans, batch and calendar targets run side by side, the first two in two
 halves, so their output is mixed. For each target,
 `fuzz/corpus` receives mutations and `fuzz/seeds` contains reviewed seeds.
 The parser target checks UTF-8 input, round trips and bounded queries. The
@@ -814,7 +816,7 @@ that opens and queries one row at a time, also for ranges, limits and slices
 that do not fit, and joins calls that were cut short. The code is in
 [fuzz/batch.rs](../fuzz/batch.rs), and a test of the host crate checks that
 each seed still reaches what its name says. Write the seeds again if a change
-to the encoding breaks it. The calendar target builds a file of up to 32 components
+to the encoding breaks it. The calendar target builds a file of up to 32 components, some after a VTIMEZONE,
 and compares `open_calendar` with the reader, row by row, and the batch calls with
 the queries of each series. Its code is in [fuzz/calendar.rs](../fuzz/calendar.rs),
 with a test of its seeds too. These two targets need `--features host`, after
@@ -826,6 +828,24 @@ runs. Its failure artifacts can be replayed with `mise run fuzz-target -- run
 TARGET PATH` and minimized with `mise run fuzz-target -- tmin TARGET PATH`.
 Fuzzing samples inputs and does not establish correctness over the full
 domain.
+
+The series target is for [a master with overrides](engine.md#a-series-and-its-overrides),
+ranges included. It builds one from bytes near the changes of a made-up zone, or takes a
+hand-derived case by its index, and asks the engine and [the independent model](#series)
+the same questions: building, pages of items and of starts with their cursors, a cursor
+that is no item, `next`, `matches`, `unmatched` and the overlap query on a set with the
+series in it. The answers are equal, and a fault is one that the model allows. It also
+checks that joined pages equal one call and that more `work` never changes an answer. Its
+seeds, `fuzz/seeds/series/cases-*`, ask every case of
+[series_cases.rs](../design/series_cases.rs), which a test in
+[series_table.rs](../design/series_table.rs) checks. Four more hold what random bytes
+rarely reach: `lookahead-behind-a-rejected-label`, where two sources fail in different
+ways, `cursor-key-before-the-start`, `equal-starts-in-a-set` and
+`end-past-the-last-year`, with a rejected label behind that item. A change to the encoding needs new ones. Its runs
+start with long inputs, because short ones reach little. The cases with thousands of
+overrides made by a rule, and the questions of the cases on a set, are left to
+[series_evaluator.rs](../design/series_evaluator.rs). The work is not compared, because
+the model counts none.
 
 ## Mutation testing
 
@@ -1413,6 +1433,8 @@ unlisted one that differs fails too.
 * `series_recorded.rs` lists the recorded inputs. The model is given the zones that a line names, except
   where it is compared with the evaluator.
 * The comparisons of generated ends, periods and series count such inputs, and pin the count.
+* `series_waits.rs` says which plans and series wait, for `series_compared.rs` and the fuzz targets
+  `spans` and `series`. The targets skip them.
 
 Step 2 removes the lists.
 

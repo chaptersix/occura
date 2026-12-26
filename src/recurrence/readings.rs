@@ -8,7 +8,7 @@
 //! The reader bounds the periods of a definition before it asks.
 use super::calendar::{date, jan, Date, DAY};
 use super::period::{Grid, Period, Product};
-use super::rule::Freq::{Monthly, Yearly};
+use super::rule::Freq::{Monthly, Weekly, Yearly};
 use super::{LocalDateTime, RRule};
 use crate::days_in_month;
 use alloc::vec::Vec;
@@ -59,13 +59,41 @@ impl RRule {
         start: LocalDateTime,
         end: LocalDateTime,
     ) -> impl Iterator<Item = LocalDateTime> + '_ {
+        self.readings_counted(start, end, |_| true)
+    }
+    /// [`readings`](Self::readings), with the work of each period handed to
+    /// `spend` as soon as it is done, in units of about 10 nanoseconds. There are
+    /// no more readings once `spend` returns false. Work on the readings themselves
+    /// is not in the units.
+    #[doc(hidden)]
+    pub fn readings_counted<'r>(
+        &'r self,
+        start: LocalDateTime,
+        end: LocalDateTime,
+        mut spend: impl FnMut(i64) -> bool + 'r,
+    ) -> impl Iterator<Item = LocalDateTime> + 'r {
         let (LocalDateTime(seed), LocalDateTime(end)) = (start, end);
         let grid = Grid::new(self, seed);
         let anchor = date(seed / DAY);
+        let price = Price::of(self);
         (0..)
-            .map_while(move |i| grid.period(i).filter(|period| period.start <= end))
-            .filter_map(move |period| {
-                let product = self.product_of(seed, period, || self.dates_of(anchor, period))?;
+            .map_while(move |i| {
+                let period = grid.period(i).filter(|period| period.start <= end)?;
+                // Without a day to search for, the clock parts take nothing here.
+                let mut units = 1;
+                let product = self.product_of(seed, period, || {
+                    let mut tested = 0;
+                    let days = self.dates_of(anchor, period, &mut tested);
+                    units = price.period + price.day * tested;
+                    days
+                });
+                if product.is_some() {
+                    units += price.set;
+                }
+                spend(units).then_some((period, product))
+            })
+            .filter_map(move |(period, product)| {
+                let product = product?;
                 // Only the first year begins before the start. It can have a
                 // year of seconds there, so search for the place of the start.
                 let first = match period.start < seed {
@@ -77,6 +105,41 @@ impl RRule {
             .flatten()
             .take_while(move |&label| label <= end)
             .map(LocalDateTime)
+    }
+}
+
+/// What the search for the days of a rule costs, in units of about 10
+/// nanoseconds. Fitted to the times of random rules.
+struct Price {
+    /// A period, without the days that are tested one by one in a month or a year.
+    period: i64,
+    /// A tested day.
+    day: i64,
+    /// The positions of a period with a day.
+    set: i64,
+}
+
+impl Price {
+    fn of(rule: &RRule) -> Self {
+        let size = |len: usize| len as i64;
+        let short = |len: usize| if len > SHORT { 0 } else { size(len) };
+        // What `candidates` walks through for each month.
+        let lists =
+            size(rule.days.len()) + short(rule.year_days.len()) + short(rule.weekdays.len());
+        let months = |n: i64| n * (1 + lists / 8);
+        let period = match rule.freq {
+            Yearly if rule.months.is_empty() => 6 + months(12),
+            Yearly => 6 + months(size(rule.months.len())),
+            Monthly => 8 + months(1),
+            Weekly => 32,
+            _ => 6,
+        };
+        Self {
+            period,
+            // The number of its week takes the longest.
+            day: if rule.weeks.is_empty() { 2 } else { 4 },
+            set: size(rule.positions.len()) / 10,
+        }
     }
 }
 
@@ -123,7 +186,8 @@ impl Month {
 
 impl RRule {
     /// What [`dates`](Self::dates) gives, for less work in a month or a year.
-    fn dates_of(&self, anchor: Date, period: Period) -> Vec<i64> {
+    /// Adds the days that it tests to `tested`.
+    fn dates_of(&self, anchor: Date, period: Period, tested: &mut i64) -> Vec<i64> {
         if !matches!(self.freq, Monthly | Yearly) {
             return self.dates(anchor, period);
         }
@@ -150,6 +214,7 @@ impl RRule {
                 continue;
             }
             let mut left = self.candidates(anchor, &part);
+            *tested += i64::from(left.count_ones());
             while left != 0 {
                 let at = left.trailing_zeros();
                 left &= left - 1;
@@ -313,7 +378,7 @@ mod tests {
                 };
                 let expected = rule.dates(anchor, period);
                 assert_eq!(
-                    rule.dates_of(anchor, period),
+                    rule.dates_of(anchor, period, &mut 0),
                     expected,
                     "{text} from {start}"
                 );
@@ -351,5 +416,41 @@ mod tests {
         let days: Vec<_> = (1..=32).map(|n| format!("{n}")).collect();
         let long = format!("FREQ=YEARLY;BYYEARDAY={}", days.join(","));
         assert_eq!(work(&long), (400 * 32, 400 + 146_097));
+    }
+
+    /// By the prices: 6 for a year, 1 for a month that is looked at, 2 for a day
+    /// that is tested, and 1 for a period that the clock parts leave out.
+    #[test]
+    fn units_of_a_rule() {
+        let [start, end] = ["20010101T020000", "20041231T235959"].map(|t| t.parse().unwrap());
+        let units = |rule: &str| {
+            let rule = RRule::parse(rule).unwrap();
+            let mut all = 0;
+            let spend = |units| {
+                all += units;
+                true
+            };
+            let n = rule.readings_counted(start, end, spend).count();
+            (n, all)
+        };
+        // Four years, of which 2004 has a leap day.
+        assert_eq!(
+            units("FREQ=YEARLY;BYMONTH=3;BYDAY=2SU"),
+            (4, 4 * (6 + 1 + 2))
+        );
+        assert_eq!(units("FREQ=YEARLY"), (4, 4 * (6 + 12 + 2)));
+        assert_eq!(units("FREQ=MONTHLY"), (48, 48 * (9 + 2)));
+        assert_eq!(units("FREQ=DAILY"), (1461, 1461 * 6));
+        // One hour of each day, from 02:00 on the first.
+        let hourly = (1461, 1461 * 6 + 1460 * 23 + 21);
+        assert_eq!(units("FREQ=HOURLY;BYHOUR=2"), hourly);
+        // The third year was one too many.
+        let rule = RRule::parse("FREQ=YEARLY").unwrap();
+        let mut left = 2;
+        let spend = |_| {
+            left -= 1;
+            left >= 0
+        };
+        assert_eq!(rule.readings_counted(start, end, spend).count(), 2);
     }
 }

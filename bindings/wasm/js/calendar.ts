@@ -19,6 +19,12 @@ export interface CalendarOptions {
   zone?: string | null | undefined;
   /** For every row. `pre-transition` by default. */
   policy?: string | null | undefined;
+  /**
+   * Where the zone of a TZID comes from: `bundled`, the default, `unknown` for the
+   * file's own definition of a name that is not bundled, or `file` for the file's own
+   * definition of every name that has one.
+   */
+  zones?: string | null | undefined;
 }
 
 type Address = number;
@@ -30,7 +36,7 @@ type RowLine = (handle: bigint, row: number, out: Address) => number;
 interface CalendarExports {
   occura_calendar_open(
     text: Address, textLen: number, zone: Address, zoneLen: number,
-    policy: Address, policyLen: number, out: Address,
+    policy: Address, policyLen: number, zones: Address, zonesLen: number, out: Address,
   ): number;
   occura_calendar_kind: RowText;
   occura_calendar_uid: RowText;
@@ -64,10 +70,11 @@ export class OccuraCalendar extends Occura {
     if (!(bytes instanceof Uint8Array)) throw new TypeError("text is not a string or a Uint8Array");
     const address = core.alloc(bytes.length);
     try {
-      const [z = 0, zl = 0, p = 0, pl = 0] = core.strings([options.zone, options.policy]);
+      const [z = 0, zl = 0, p = 0, pl = 0, d = 0, dl = 0] =
+        core.strings([options.zone, options.policy, options.zones]);
       // Both calls above can move the memory.
       new Uint8Array(core.buffer).set(bytes, address);
-      const status = wasm.occura_calendar_open(address, bytes.length, z, zl, p, pl, core.out);
+      const status = wasm.occura_calendar_open(address, bytes.length, z, zl, p, pl, d, dl, core.out);
       if (status !== 0) {
         // The next call replaces the record.
         const line = Number(core.value);

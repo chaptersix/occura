@@ -1550,10 +1550,15 @@ components, and expands the rules of the observances, which the limits on [weigh
 their days and onsets](#limits-of-a-definition) bound. A `FileZones` keeps the zone or the fault
 of each name of each object, so rows that share one also share that work: the names are read when
 the object first needs one, and a definition when its name is first asked for. No answer depends
-on it. The limits are those of one definition. Those of a file add up, in time and in the memory
+on it. A definition with the same octets as one that is built, in another object, takes its zone,
+unless its object has a second definition of the name. The search for it compares octets, which the
+count above does not have.
+
+The limits are those of one definition. Those of a file add up, in time and in the memory
 for their zones, and one call builds at most one zone for each TZID that its row names. A row names
 more than one only if an end or an override has another zone. A caller who has to bound one call
 bounds the octets of the file, and one who takes a new `FileZones` now and then bounds the memory.
+The other way is [an allowance](#the-allowance-of-a-file).
 
 * A row without occurrences because it is undated or cancelled is `KnownEmpty`, as
   [there](engine.md#queries-for-starts). An undated master with overrides that stand is a
@@ -1567,6 +1572,35 @@ A to-do is found by [the overlap query](engine.md#meaning) like an event. RFC 47
 wider rule for one with DTSTART and DURATION: it also matches a window that begins exactly at its
 end. Here it does not. A caller who needs that match can ask for a window that begins one second
 earlier and keep the items that end at or after the wanted start.
+
+### The allowance of a file
+
+`FileZones::with_allowance` bounds the work of all definitions together. `FileZones::new` sets no
+bound, and [the host API](host.md#calendars) always sets one. The work is counted in units that take
+about 10 nanoseconds each in a release build on one machine, and no clock is read:
+
+| Work | Units |
+|---|---|
+| A definition | 40, and 1 for each 4 octets examined |
+| An observance | 40 |
+| A clock reading, from a rule or an RDATE | 5 |
+| A change of offset in the zone | 14 |
+| A period of a rule that BYHOUR, BYMINUTE or BYSECOND leaves out | 1 |
+| Any other period, for the search of its days | 6 in a rule below WEEKLY, 32 in a weekly one, and from 7 on in a month or a year, more with long lists. There a day that is tested takes 2, or 4 with BYWEEKNO |
+
+An ordinary definition, with two yearly rules from 1601 without an end, takes some 470,000 units.
+The table says what is counted and is no promise: the units can change in any version.
+
+* A definition that needs more than is left has no zone. The attempt ends where nothing is left, and
+  every row that asks for it is `InputLimit`, at the BEGIN line of the definition, or of the first one
+  if the object has several of that name.
+* Nothing is left then. Each definition that is first asked for later has the same fault and is not
+  read, also a small one.
+* A definition whose zone is built, or is that of the same octets, goes on serving its rows. So do the
+  zones of the resolver. A row that asks for no definition is not affected.
+* A fault in the lines of a definition comes before this one, if it was read.
+* The count is the same every time, so events that are compiled in the same order have the same
+  answers. But whether one has this fault depends on the definitions that those before it asked for.
 
 ## Observed product behaviour
 
@@ -1615,8 +1649,8 @@ product.
   whose rules run to the year 9999, and 0.4 for the slowest one found, five yearly rules with
   BYWEEKNO=53 and all seven days in BYDAY, in 904 octets with the event. 10,000 events in the zone of file C took 0.02 seconds together with one
   `FileZones`. This is a measurement and no promise.
-* A limit on all definitions of a file. 16 MiB hold about 20,000 of the slowest ones, more than
-  two hours together. The caller has to stop.
+* A limit on all definitions of a file without [an allowance](#the-allowance-of-a-file). 16 MiB hold
+  about 20,000 of the slowest ones, more than two hours together. The caller has to stop.
 * TZURL is never fetched, and the names in TZNAME are not given to a caller.
 * How often real files have the faults that this profile refuses, such as a DATE
   as UNTIL on a zoned start, or a range whose DTSTART is in another zone. The vendored files of

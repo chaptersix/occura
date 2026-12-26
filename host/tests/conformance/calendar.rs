@@ -25,6 +25,9 @@ struct Open {
     octets: Option<String>,
     zone: Option<String>,
     policy: Option<String>,
+    /// Absent for the default, `bundled`.
+    #[serde(default)]
+    zones: Option<String>,
 }
 
 /// What `open_calendar` returns.
@@ -72,7 +75,7 @@ mod run {
     use super::super::load;
     use super::*;
     use occura_host::Status;
-    use occura_host::{open_calendar, versions, Calendar, CalendarStop, NamedPolicy};
+    use occura_host::{open_calendar, versions, Calendar, CalendarStop, NamedPolicy, ZoneSource};
     use std::collections::BTreeSet;
 
     fn file(open: &Open) -> Vec<u8> {
@@ -91,7 +94,9 @@ mod run {
 
     fn open(open: &Open) -> Result<Calendar, CalendarStop> {
         let policy = open.policy.as_deref().map(NamedPolicy::from_name);
-        open_calendar(&file(open), open.zone.as_deref(), policy.transpose()?)
+        let zones = open.zones.as_deref().map(ZoneSource::from_name);
+        let (policy, zones) = (policy.transpose()?, zones.transpose()?);
+        open_calendar(&file(open), open.zone.as_deref(), policy, zones)
     }
 
     fn rows(calendar: &Calendar) -> Vec<Row> {
@@ -245,6 +250,11 @@ mod run {
         });
         let octets: BTreeSet<_> = octets.map(|c| c.expect.rows.is_some()).collect();
         assert_eq!(octets.len(), 2);
+        // The three choices, and none.
+        let zones = cases.iter().filter(|c| c.expect.status == 0);
+        let zones: BTreeSet<_> = zones.map(|c| c.open.zones.as_deref()).collect();
+        let names = ZoneSource::ALL.iter().map(|zones| Some(zones.name()));
+        assert_eq!(zones, names.chain([None]).collect());
         let kinds = calls.map(|call| match call.query {
             Query::Next { .. } => 0,
             Query::Due { .. } => 1,

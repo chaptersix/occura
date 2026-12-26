@@ -674,8 +674,9 @@ fn many_definitions_in_many_objects() {
     };
     let found = compiled_twice(&object(2003));
     assert_eq!((found.0, found.2), (2003, 2003 * 731));
+    // The objects repeat three definitions, and each is built once.
     let found = compiled_twice(&object(3).repeat(500));
-    assert_eq!((found.0, found.2), (1500, 1500 * 731));
+    assert_eq!((found.0, found.2), (1500, 3 * 731));
 }
 
 /// Many definitions of one name. All are read, and one zone is built.
@@ -732,4 +733,137 @@ fn days_of_several_definitions_add_up() {
     let found = compiled_twice(&calendar(&input));
     // 130 years with 32 leap days, and the last day itself.
     assert_eq!((found.0, found.2), (3, 3 * (130 * 365 + 32 + 1)));
+}
+
+// The work of all definitions of a file.
+
+/// The fault of each row, if any, with this allowance, and what is left of it.
+fn bounded_rows(input: &str, units: u64) -> (Vec<Option<(Error, usize)>>, i64) {
+    let stream = Stream::read(input.as_bytes()).unwrap();
+    let nothing = |_: &str| Err(Error::MissingZone);
+    let mut zones = FileZones::with_allowance(Mode::Always, &nothing, units);
+    let rows = stream.events().map(|event| {
+        let series = event.compile_with(&mut zones, None, PRE_TRANSITION);
+        let fault = series.err();
+        fault.map(|fault| (fault.error().clone(), fault.line()))
+    });
+    (rows.collect(), zones.work.left)
+}
+/// The units that a file takes if they suffice.
+fn units(input: &str) -> u64 {
+    let (_, left) = bounded_rows(input, 1 << 40);
+    (1 << 40) - u64::try_from(left).unwrap()
+}
+
+#[test]
+fn units_by_hand() {
+    let of = |line: &str| units(&calendar(&(definition("D", line) + &asks("D"))));
+    // The octets of `a_definition_counts_by_hand` that are read when it is asked
+    // for: those of the lines and 25 of the values. 40 for the definition and 40 for
+    // its observance.
+    let head = (16 + 1 + 15 + 6) + (7 + 1 + 6 + 5) + (15 + 1 + 14 + 6 + 8);
+    let inside = (24 + 1 + 23 + 8) + (19 + 1 + 18 + 13) + (17 + 1 + 16 + 11);
+    let read = head + inside + (13 + 1 + 12 + 4) + (14 + 13 + 4) + 15 + 5 + 5;
+    assert_eq!(of(""), read / 4 + 80);
+    // Each of 731 days is a period of 6 and a reading of 5. The rule's line has 39
+    // octets, 40 with its end: that, the next octet, the text, `RRULE:` and the
+    // value of 33.
+    let rule = 40 + 1 + 39 + 6 + 33;
+    assert_eq!(TWO_YEARS.len(), 39);
+    assert_eq!(of(TWO_YEARS), (read + rule) / 4 + 80 + 731 * 11);
+    // The two events of an object share the work, and so do two objects.
+    let other = asks("D").replace("UID:a", "UID:b");
+    let object = calendar(&(definition("D", TWO_YEARS) + &asks("D") + &other));
+    assert_eq!(units(&object), of(TWO_YEARS));
+    assert_eq!(units(&object.repeat(2)), of(TWO_YEARS));
+    // A change of offset takes 14 more: `+0100` has as many octets as `+0000`.
+    let input = calendar(&(definition("D", "") + &asks("D")));
+    let input = input.replace("TZOFFSETTO:+0000", "TZOFFSETTO:+0100");
+    assert_eq!(units(&input), of("") + 14);
+}
+
+/// Three definitions, of which the second takes what is left. The third would
+/// have fitted. Lines 3 to 10, 11 to 19 and 20 to 27, or one more for each
+/// with a rule.
+#[test]
+fn a_definition_past_the_allowance() {
+    let zones = [("A", ""), ("B", TWO_YEARS), ("C", "")];
+    let zones: String = zones.iter().map(|(n, line)| definition(n, line)).collect();
+    let events = asks("A") + &asks("B") + &asks("C") + &asks("B") + &asks("A");
+    let events: String = events
+        .split_inclusive("END:VEVENT\n")
+        .chain([component("DTSTART:20240603T160000Z").as_str()])
+        .enumerate()
+        .map(|(i, event)| event.replace("UID:a", &format!("UID:{i}")))
+        .collect();
+    let input = calendar(&(zones + &events));
+    let all = units(&input);
+    assert_eq!(bounded_rows(&input, all), (vec![None; 6], 0));
+    let line = |name: &str| {
+        let at = input.find(&format!("TZID:{name}\n")).unwrap();
+        input[..at].lines().count()
+    };
+    let limit = |name: &str| Some((Error::InputLimit, line(name)));
+    // One less, and only the last one doesn't fit.
+    let (rows, _) = bounded_rows(&input, all - 1);
+    assert_eq!(rows, [None, None, limit("C"), None, None, None]);
+    // Too little for the second.
+    let one = units(&calendar(&(definition("A", "") + &asks("A"))));
+    let (rows, _) = bounded_rows(&input, one + 1000);
+    let spent = [None, limit("B"), limit("C"), limit("B"), None, None];
+    assert_eq!(rows, spent);
+    let (rows, _) = bounded_rows(&input, 0);
+    let none = [
+        limit("A"),
+        limit("B"),
+        limit("C"),
+        limit("B"),
+        limit("A"),
+        None,
+    ];
+    assert_eq!(rows, none);
+}
+
+/// Another object with the same octets has the zone, also when nothing is left. A
+/// definition with other octets has not, even if it is equal as read.
+#[test]
+fn a_repeated_definition_after_the_allowance() {
+    let object = |line: &str| calendar(&(definition("D", line) + &asks("D")));
+    let input = object("") + &object(TWO_YEARS) + &object("") + &object("X-A:1");
+    let (rows, _) = bounded_rows(&input, units(&object("")) + 500);
+    let open: Vec<_> = rows.iter().map(Option::is_none).collect();
+    assert_eq!(open, [true, false, true, false]);
+}
+
+/// An attempt stops when nothing is left. The next one is not read.
+#[test]
+fn an_attempt_past_the_allowance_stops() {
+    let object = |i: usize, line: &str| {
+        calendar(&(definition(&format!("D{i}"), line) + &asks(&format!("D{i}"))))
+    };
+    // A million days without a reading, and 65,536 of them with one.
+    let none = "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30;UNTIL=47000101T000000Z";
+    let many = "RRULE:FREQ=DAILY;UNTIL=21490606T000000Z";
+    for line in [none, many] {
+        assert!(units(&object(0, line)) > 500_000);
+        let input: String = (0..50).map(|i| object(i, line)).collect();
+        let (rows, left) = bounded_rows(&input, 10_000);
+        assert!(rows
+            .iter()
+            .flatten()
+            .all(|fault| fault.0 == Error::InputLimit));
+        assert_eq!(rows.iter().flatten().count(), 50);
+        // The period or the reading that was one too many.
+        assert!((-20..0).contains(&left), "{left}");
+    }
+}
+
+/// A fault in the lines comes before the allowance, unless nothing is left.
+#[test]
+fn a_fault_and_the_allowance() {
+    let input = calendar(&(definition("D", "RRULE:FREQ=X") + &asks("D")));
+    let (rows, _) = bounded_rows(&input, 1);
+    assert_eq!(rows, [Some((Error::Invalid(Reason::Frequency), 7))]);
+    let (rows, _) = bounded_rows(&input, 0);
+    assert_eq!(rows, [Some((Error::InputLimit, 3))]);
 }

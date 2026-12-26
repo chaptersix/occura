@@ -109,6 +109,9 @@ pub enum Detail {
     /// not have.
     #[cfg(feature = "ical")]
     EndQuery,
+    /// No choice of the zones of a calendar file has this name.
+    #[cfg(feature = "ical")]
+    UnknownZones,
     /// The engine's reason.
     Engine(Reason),
 }
@@ -126,6 +129,8 @@ impl Detail {
             Self::PreviousQuery => 6,
             #[cfg(feature = "ical")]
             Self::EndQuery => 7,
+            #[cfg(feature = "ical")]
+            Self::UnknownZones => 8,
             Self::Engine(reason) => reason_code(reason).unwrap_or(1),
         }
     }
@@ -143,6 +148,8 @@ impl fmt::Display for Detail {
             Self::PreviousQuery => f.write_str("previous occurrence of an RRULE format"),
             #[cfg(feature = "ical")]
             Self::EndQuery => f.write_str("end of an occurrence of a calendar file by its start"),
+            #[cfg(feature = "ical")]
+            Self::UnknownZones => f.write_str("unknown name for the choice of zones"),
             Self::Engine(reason) => reason.fmt(f),
         }
     }
@@ -431,7 +438,8 @@ mod tests {
         let documented = documented
             .iter()
             .map(|r| (r[0].parse().unwrap(), r[1].trim_matches('`').into()));
-        let calendar = |name: &str| name.starts_with("Ical") || name == "EndQuery";
+        let calendar =
+            |name: &str| name.starts_with("Ical") || matches!(name, "EndQuery" | "UnknownZones");
         let documented: Vec<(u32, String)> = documented
             .filter(|(_, name): &(u32, String)| cfg!(feature = "ical") || !calendar(name))
             .collect();
@@ -445,6 +453,8 @@ mod tests {
             Detail::PreviousQuery,
             #[cfg(feature = "ical")]
             Detail::EndQuery,
+            #[cfg(feature = "ical")]
+            Detail::UnknownZones,
         ];
         let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
         let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));
