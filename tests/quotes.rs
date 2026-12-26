@@ -252,8 +252,26 @@ fn a_list_in_the_start_or_end() {
     ] {
         let text = lines.join("\n");
         assert_eq!(Schedule::parse(&text).unwrap_err(), want, "{text}");
+        #[cfg(all(feature = "iana", feature = "ical"))]
+        assert_eq!(in_a_file(&text), (want, 4), "{text}");
     }
     // In an override a list is a fault of the form.
     let text = format!("{KEY}\nDTSTART:20240604T190000Z,20240604T200000Z");
     assert_eq!(with(&text), Err(Invalid(Reason::DateTimeSyntax)));
+}
+
+/// The fault of the only event of a file with these lines, and its line. The event begins on
+/// line 4.
+#[cfg(all(feature = "iana", feature = "ical"))]
+fn in_a_file(lines: &str) -> (Error, usize) {
+    use occura::recurrence::{ical::Stream, IanaZones};
+    let text = format!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Example//EN\nBEGIN:VEVENT\n\
+         UID:a@example.com\nDTSTAMP:20240601T000000Z\n{lines}\nEND:VEVENT\nEND:VCALENDAR\n"
+    );
+    let text = text.replace('\n', "\r\n");
+    let stream = Stream::read(text.as_bytes()).unwrap();
+    let event = stream.events().next().unwrap();
+    let fault = event.compile(&IanaZones, None, PRE_TRANSITION).unwrap_err();
+    (fault.error().clone(), fault.line())
 }
