@@ -1,55 +1,40 @@
 //! The two sides of the comparison of zones from a VTIMEZONE: the independent model,
-//! `vtimezone_reference.rs`, and the evaluator, `Event::defined_zone`.
+//! `vtimezone_reference.rs`, and the evaluator, `Event::compile_with` and
+//! `Event::defined_zone`.
 //!
 //! `vtimezone_compared.rs` and `vtimezone_recorded.rs` share this file. [`model`] and
-//! [`evaluator`] give the rows of a file, and [`Definitions`] compares the answers of both
-//! to the question which zone a name has. A difference is reported and decided by the
+//! [`evaluator`] give the rows of a file, and [`differences`] compares them. [`Definitions`]
+//! compares the answers of both to the question which zone a name has. A difference is reported and decided by the
 //! profile. Change neither side to make a comparison pass.
 //!
-//! The evaluator doesn't build a series from a row yet. [`evaluator`] chooses the zone by
-//! the mode, compiles the lines of a row's one component and queries them. A row that
-//! needs more than that [waits](Row::waits), with the reason.
-#[path = "corpus/written/cases.rs"]
-pub mod cases;
+//! [`ical_sides`] has what this shares with the comparison of whole files without the zones
+//! that they define: the resolver, the policy and the queries of both sides.
+#[path = "ical_sides.rs"]
+pub mod ical_sides;
 #[path = "vtimezone_cases.rs"]
 pub mod vtimezone_cases;
 #[path = "vtimezone_reference.rs"]
 pub mod vtimezone_reference;
 
-use cases::{Kind, Setting};
-use occura::recurrence::ical::{self as reader, Event, Stream};
-use occura::recurrence::{
-    self as engine, Error, IanaZone, Instant, Limits, LocalDateTime, LocalMapping, Profile,
-    Schedule,
-};
+pub use ical_sides::{cases, instant, on_every_core, Given, Item, Place};
+
+use cases::Kind;
+use ical_sides::{agrees, bundled, found, listed, place_of, said};
+use occura::recurrence::ical::{self as reader, Event, FileZones, Stream};
+use occura::recurrence::{self as engine, IanaZones, Instant, LocalDateTime, LocalMapping, Zones};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::panic::resume_unwind;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use vtimezone_cases::Mode;
-use vtimezone_reference::{self as reference, ical_reference as ical};
+use vtimezone_reference::{self as reference, ical_reference, ical_reference as ical};
 
-// ---------------------------------------------------------------- notation
-
-const FORM: &str = "%Y%m%dT%H%M%SZ";
 pub const FIRST: &str = "00010101T000000Z";
 
-pub fn instant(text: &str) -> i64 {
-    let time = chrono::NaiveDateTime::parse_from_str(text, FORM);
-    time.expect(text).and_utc().timestamp()
-}
-
 // ---------------------------------------------------------------- an answer
-
-/// A fault as `Class(Reason)`, or the class alone, and its line.
-pub type Place = (String, usize);
-
-/// Key, start and end.
-pub type Item = (i64, i64, i64);
 
 /// The rows of a stream, or its fault. `Z` is what a side says of a zone.
 pub type Answer<Z> = Result<Vec<Row<Z>>, Place>;
 
+#[derive(Clone, Debug)]
 pub struct Row<Z> {
     /// The place of the VCALENDAR in the stream, from 1. The evaluator has no accessor for it.
     pub object: Option<usize>,
@@ -59,10 +44,8 @@ pub struct Row<Z> {
     pub line: usize,
     /// The items that meet the window, in the order (start, key).
     pub gives: Result<Vec<Item>, Place>,
-    /// The zone that a row without a fault takes from the file. Two would be two bases.
+    /// The zone that a row without a fault takes from the file.
     pub zone: Option<Z>,
-    /// Why this side can't run the row. `gives` then says nothing.
-    pub waits: Option<&'static str>,
 }
 
 /// A zone of the model.
@@ -79,81 +62,40 @@ pub struct Zone {
 
 // ---------------------------------------------------------------- the model
 
-fn said(error: ical::Error) -> Place {
-    (name_of(error.fault), error.line)
-}
-
-/// A class without a reason is written like that of a case.
-fn name_of(fault: ical::Fault) -> String {
-    use ical::Fault::{Invalid, Unsupported};
-    match fault {
-        Invalid(reason) => format!("Invalid({})", reason.unwrap_or_default()),
-        Unsupported(reason) => format!("Unsupported({})", reason.unwrap_or_default()),
-        other => format!("{other:?}"),
-    }
-}
-
-/// The resolver of a setting.
-fn resolve(setting: &Setting, name: &str) -> Result<ical::Zone, ical::Fault> {
-    use cases::{Answer, Fault};
-    let given = setting.names.iter().find(|given| given.0 == name);
-    match given.map(|given| given.1) {
-        None => ical::iana(name),
-        Some(Answer::Zone(name)) => ical::iana(name),
-        Some(Answer::Fails(Fault::OutOfRange)) => Err(ical::Fault::OutOfRange),
-        Some(Answer::Fails(fault)) => panic!("no zone case has a resolver with {fault:?}"),
-    }
-}
-
-fn policy(setting: &Setting) -> ical::Policy {
-    ical::Policy {
-        gap: match setting.gap {
-            cases::Gap::Default => ical::PRE_TRANSITION.gap,
-            cases::Gap::Skip => ical::Gap::Skip,
-            cases::Gap::Error => ical::Gap::Reject,
-        },
-        fold: match setting.overlap {
-            cases::Overlap::Default => ical::PRE_TRANSITION.fold,
-            cases::Overlap::Later => ical::Fold::Later,
-            cases::Overlap::Both => ical::Fold::Both,
-        },
-    }
+/// The line at which each calendar object of a file begins.
+pub fn objects(octets: &[u8]) -> Vec<usize> {
+    let lines = ical::unfold(octets);
+    let (nodes, _) = ical::nest(&lines);
+    let objects = nodes.iter().filter(|node| node.parent.is_none());
+    objects.map(|node| lines[node.begin].number).collect()
 }
 
 /// The answer of the model.
-pub fn model(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<Zone> {
+pub fn model(octets: &[u8], mode: Mode, given: &Given) -> Answer<Zone> {
     let mode = match mode {
         Mode::ResolverOnly => reference::Mode::ResolverOnly,
         Mode::UnknownNames => reference::Mode::UnknownNames,
         Mode::Always => reference::Mode::Always,
     };
-    let projection = setting.projection.map(|name| ical::iana(name).unwrap());
-    let window = (instant(setting.window.0), instant(setting.window.1));
+    let projection = given.setting.projection.map(bundled);
     let file = reference::File::read(octets).map_err(said)?;
-    let lines = ical::unfold(octets);
-    let (nodes, _) = ical::nest(&lines);
-    let objects = nodes.iter().filter(|node| node.parent.is_none());
-    let objects: Vec<usize> = objects.map(|node| lines[node.begin].number).collect();
+    let objects = objects(octets);
 
     let build = |row: &ical::Row| {
         // The names for which the resolver gave the zone.
         let resolved = RefCell::new(BTreeSet::new());
         let zones = |name: &str| {
-            let zone = resolve(setting, name)?;
+            let zone = given.model_zone(name)?;
             resolved.borrow_mut().insert(name.to_string());
             Ok(zone)
         };
         let context = ical::Context {
             zones: &zones,
             projection: projection.as_ref(),
-            policy: policy(setting),
+            policy: given.model_policy(),
         };
         let series = file.compile(row, mode, context).map_err(said)?;
-        // The fault of a query names no line, and no case states one.
-        let items = series.items(window.1 - 1);
-        let mut items = items.map_err(|fault| (name_of(fault), 0))?;
-        items.retain(|i| i.start < window.1 && (i.start >= window.0 || i.end > window.0));
-        let items = items.iter().map(|i| (i.key, i.start, i.end)).collect();
+        let items = listed(&series, given.window)?;
         // A zoned series has asked for its zone. If not the resolver, the file gave it.
         let zone = match &series.basis {
             Some(ical::Basis::Zoned(name)) if !resolved.borrow().contains(name) => {
@@ -181,7 +123,6 @@ pub fn model(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<Zone> {
             line: row.line,
             gives,
             zone,
-            waits: None,
         }
     };
     Ok(file.rows.iter().map(row).collect())
@@ -200,174 +141,113 @@ fn taken(defined: reference::Defined) -> Zone {
 
 // ---------------------------------------------------------------- the evaluator
 
-/// `Invalid(IcalOffset)`, or the class alone.
-fn place_of(fault: &reader::Fault) -> Place {
-    (format!("{:?}", fault.error()), fault.line())
+/// The answer of the evaluator to each file, with one `FileZones` for all their events. Of a
+/// zone it is the version.
+pub fn evaluator(files: &[&[u8]], mode: Mode, given: &Given) -> Vec<Answer<String>> {
+    let resolver = |name: &str| given.reader_zone(name);
+    let projection = given.setting.projection;
+    let projection = projection.map(|name| IanaZones.zone(name).expect(name));
+    let streams: Vec<_> = files.iter().map(|octets| Stream::read(octets)).collect();
+    let mode = match mode {
+        Mode::ResolverOnly => reader::Mode::ResolverOnly,
+        Mode::UnknownNames => reader::Mode::UnknownNames,
+        Mode::Always => reader::Mode::Always,
+    };
+    let mut zones = FileZones::new(mode, &resolver);
+    let mut rows = Vec::new();
+    for stream in &streams {
+        rows.push(match stream {
+            Ok(stream) => {
+                let mut of_file = Vec::new();
+                for event in stream.events() {
+                    let series =
+                        event.compile_with(&mut zones, projection.as_ref(), given.reader_policy());
+                    of_file.push(compiled(&event, series, given));
+                }
+                Ok(of_file)
+            }
+            Err(fault) => Err(place_of(fault)),
+        });
+    }
+    rows
 }
 
-/// The answer of the evaluator.
-pub fn evaluator(octets: &[u8], mode: Mode, setting: &Setting) -> Answer<engine::Zone> {
-    let stream = Stream::read(octets).map_err(|fault| place_of(&fault))?;
-    let row = |event: Event| {
-        let mut waits = None;
-        let (gives, zone) = match evaluate(&event, mode, setting) {
-            Ok((items, zone)) => (Ok(items), zone),
-            Err(Stop::Fault(fault)) => (Err(fault), None),
-            Err(Stop::Waits(reason)) => {
-                waits = Some(reason);
-                (Ok(vec![]), None)
-            }
+/// The row of an event, from its series or its fault.
+pub fn compiled(
+    event: &Event,
+    series: Result<engine::Series, reader::Fault>,
+    given: &Given,
+) -> Row<String> {
+    let series = series.map_err(|fault| place_of(&fault));
+    // The version of a zone of the file, and of no other, begins like this.
+    let version = series.as_ref().ok().and_then(engine::Series::snapshot);
+    let version = version.filter(|version| version.starts_with("vtimezone-"));
+    let version = version.map(String::from);
+    let gives = series.and_then(|series| found(&series, given.window));
+    Row {
+        object: None,
+        kind: match event.kind() {
+            reader::Kind::Event => Kind::Event,
+            reader::Kind::Todo => Kind::Todo,
+            reader::Kind::Journal => Kind::Journal,
+            other => panic!("{other:?}"),
+        },
+        uid: event.uid().map(String::from),
+        method: event.method().map(String::from),
+        line: event.line(),
+        zone: version.filter(|_| gives.is_ok()),
+        gives,
+    }
+}
+
+// ---------------------------------------------------------------- comparing rows
+
+/// Each difference of the answers of both sides to one file. The zone of a row is compared by
+/// its version, the hash of its table.
+pub fn differences(model: &Answer<Zone>, evaluator: &Answer<String>) -> Vec<String> {
+    let (model, evaluator) = match (model, evaluator) {
+        (Ok(model), Ok(evaluator)) => (model, evaluator),
+        (Err(model), Err(evaluator)) if agrees(model, evaluator) => return vec![],
+        (model, evaluator) => {
+            let sides = (model.as_ref().err(), evaluator.as_ref().err());
+            return vec![format!("stream: model and evaluator {sides:?}")];
+        }
+    };
+    let mut out = Vec::new();
+    if model.len() != evaluator.len() {
+        let numbers = (model.len(), evaluator.len());
+        out.push(format!("number of rows: {numbers:?}"));
+    }
+    for (model, evaluator) in model.iter().zip(evaluator) {
+        let mut differ = |what: &str, sides: &dyn std::fmt::Debug| {
+            let line = model.line;
+            out.push(format!(
+                "{what} of line {line}: model and evaluator {sides:?}"
+            ));
         };
-        Row {
-            object: None,
-            kind: match event.kind() {
-                reader::Kind::Event => Kind::Event,
-                reader::Kind::Todo => Kind::Todo,
-                reader::Kind::Journal => Kind::Journal,
-                other => panic!("{other:?}"),
-            },
-            uid: event.uid().map(String::from),
-            method: event.method().map(String::from),
-            line: event.line(),
-            gives,
-            zone,
-            waits,
+        let ours = (model.line, model.kind, &model.uid, &model.method);
+        let theirs = (
+            evaluator.line,
+            evaluator.kind,
+            &evaluator.uid,
+            &evaluator.method,
+        );
+        if ours != theirs {
+            differ("head", &(ours, theirs));
         }
-    };
-    Ok(stream.events().map(row).collect())
-}
-
-enum Stop {
-    Fault(Place),
-    Waits(&'static str),
-}
-
-/// The properties that a fragment has.
-const DATED: [&str; 6] = ["DTSTART", "DTEND", "DURATION", "RRULE", "RDATE", "EXDATE"];
-
-/// The items of an event with one component in the window, and the zone that it takes
-/// from the file.
-fn evaluate(
-    event: &Event,
-    mode: Mode,
-    setting: &Setting,
-) -> Result<(Vec<Item>, Option<engine::Zone>), Stop> {
-    if let Some(fault) = event.fault() {
-        return Err(Stop::Fault(place_of(fault)));
-    }
-    let mut components = event.components();
-    let master = components.next().expect("a row has a component");
-    if components.next().is_some() {
-        return Err(Stop::Waits("has an override"));
-    }
-    let mut fragment = String::new();
-    let mut open = 0;
-    for line in master.lines().expect("a row without a fault is UTF-8") {
-        let text = line.text();
-        let name = text.split([':', ';']).next().expect("a first part");
-        match name.to_uppercase().as_str() {
-            "BEGIN" => open += 1,
-            "END" => open -= 1,
-            _ if open != 1 => {}
-            // `^^` is the one escape in a TZID of these files.
-            name if DATED.contains(&name) => fragment += &(text.replace("^^", "^") + "\r\n"),
-            "RECURRENCE-ID" => return Err(Stop::Waits("has an override")),
-            "DUE" => return Err(Stop::Waits("DUE is no property of a fragment")),
-            "EXRULE" => return Err(Stop::Waits("EXRULE is no property of a fragment")),
-            "STATUS" if text.to_uppercase().contains("CANCELLED") => {
-                return Err(Stop::Waits("is cancelled"))
-            }
-            _ => {}
+        let gives = match (&model.gives, &evaluator.gives) {
+            (Err(model), Err(evaluator)) => agrees(model, evaluator),
+            (model, evaluator) => model == evaluator,
+        };
+        if !gives {
+            differ("row", &(&model.gives, &evaluator.gives));
+        }
+        let ours = model.zone.as_ref().map(|zone| &zone.version);
+        if ours != evaluator.zone.as_ref() {
+            differ("zone", &(ours, &evaluator.zone));
         }
     }
-    let here = |error: Error| Stop::Fault((format!("{error:?}"), event.line()));
-    if !fragment.contains("DTSTART") {
-        return Err(Stop::Waits("has no DTSTART"));
-    }
-    let schedule = Schedule::parse(&fragment).map_err(here)?;
-    let mut taken = None;
-    let zone = match schedule.basis() {
-        engine::Basis::Utc => None,
-        engine::Basis::Zoned(name) => {
-            let (zone, defined) = choose(event, name, mode, setting)?;
-            taken = defined.then(|| zone.clone());
-            Some(zone)
-        }
-        engine::Basis::Floating | engine::Basis::Date => match setting.projection {
-            Some(name) => Some(IanaZone::load(name).map_err(here)?.as_zone()),
-            None => return Err(here(Error::MissingZone)),
-        },
-    };
-    let plan = match zone {
-        None => schedule.compile(),
-        Some(zone) => {
-            let mut context = engine::Context::new(zone, Profile::Rfc5545V1);
-            context = match setting.gap {
-                cases::Gap::Default => context,
-                cases::Gap::Skip => context.with_gap(engine::Gap::Skip),
-                cases::Gap::Error => context.with_gap(engine::Gap::Error),
-            };
-            context = match setting.overlap {
-                cases::Overlap::Default => context,
-                cases::Overlap::Later => context.with_overlap(engine::Overlap::Later),
-                cases::Overlap::Both => context.with_overlap(engine::Overlap::Both),
-            };
-            context.compile(&schedule)
-        }
-    };
-    let window = at(instant(setting.window.0))..at(instant(setting.window.1));
-    let limits = Limits {
-        items: 65_536,
-        ..Limits::default()
-    };
-    let page = plan.and_then(|plan| plan.overlapping(window, limits));
-    let page = page.map_err(here)?;
-    assert_eq!(page.more(), None, "a window for one page");
-    let second = |instant: Instant| instant.unix_seconds();
-    let items = page.items().iter();
-    let items = items.map(|item| (second(item.key()), second(item.start()), second(item.end())));
-    Ok((items.collect(), taken))
-}
-
-/// The zone of a name by the mode, and whether the file gave it.
-fn choose(
-    event: &Event,
-    name: &str,
-    mode: Mode,
-    setting: &Setting,
-) -> Result<(engine::Zone, bool), Stop> {
-    let given = setting.names.iter().find(|given| given.0 == name);
-    let resolved = || match given.map(|given| given.1) {
-        None => IanaZone::load(name).map(|zone| zone.as_zone()),
-        // The engine wants a zone of the name that was asked for. No window of a case
-        // reaches the years in which Tokyo had another offset.
-        Some(cases::Answer::Zone(other)) => {
-            assert_eq!(other, "Asia/Tokyo");
-            engine::Zone::new(name, "resolver", 32_400, &[])
-        }
-        Some(cases::Answer::Fails(cases::Fault::OutOfRange)) => Err(Error::OutOfRange),
-        Some(cases::Answer::Fails(fault)) => panic!("no zone case has a resolver with {fault:?}"),
-    };
-    let here = |error: Error| Stop::Fault((format!("{error:?}"), event.line()));
-    let defined = || match event.defined_zone(name) {
-        Err(fault) => Err(Stop::Fault(place_of(&fault))),
-        Ok(zone) => Ok(zone.map(|zone| (zone, true))),
-    };
-    match mode {
-        Mode::ResolverOnly => resolved().map(|zone| (zone, false)).map_err(here),
-        Mode::UnknownNames => match resolved() {
-            Err(Error::MissingZone) => defined()?.ok_or_else(|| here(Error::MissingZone)),
-            answer => answer.map(|zone| (zone, false)).map_err(here),
-        },
-        Mode::Always => match defined()? {
-            Some(taken) => Ok(taken),
-            None => resolved().map(|zone| (zone, false)).map_err(here),
-        },
-    }
-}
-
-fn at(second: i64) -> Instant {
-    Instant::from_unix(second).expect("a supported instant")
+    out
 }
 
 /// Whether an offset holds at an instant: whether the reading that it gives there has the
@@ -394,14 +274,6 @@ pub enum Same {
     Fault(Place),
 }
 
-/// The same faults. Where the profile gives a class alone the model has no reason, and
-/// the classes are compared.
-fn same_fault(model: &Place, evaluator: &Place) -> bool {
-    let class = |fault: &str| fault.split('(').next().map(String::from);
-    let bare = model.0.ends_with("()") && class(&model.0) == class(&evaluator.0);
-    model.1 == evaluator.1 && (bare || model.0 == evaluator.0)
-}
-
 /// The rows of a file for both sides.
 pub struct Definitions<'a> {
     file: reference::File,
@@ -423,7 +295,7 @@ impl<'a> Definitions<'a> {
                     false => Err(format!("rows: model {model:?}, evaluator {evaluator:?}")),
                 }
             }
-            (Err(model), Err(evaluator)) if same_fault(&model, &evaluator) => Ok(Err(evaluator)),
+            (Err(model), Err(evaluator)) if agrees(&model, &evaluator) => Ok(Err(evaluator)),
             (model, evaluator) => Err(format!(
                 "stream: model {:?}, evaluator {:?}",
                 model.err(),
@@ -461,7 +333,7 @@ impl<'a> Definitions<'a> {
         let evaluator = event.defined_zone(name).map_err(|fault| place_of(&fault));
         match (model, evaluator) {
             (Ok(None), Ok(None)) => Ok(Same::Nothing),
-            (Err(model), Err(evaluator)) if same_fault(&model, &evaluator) => {
+            (Err(model), Err(evaluator)) if agrees(&model, &evaluator) => {
                 Ok(Same::Fault(evaluator))
             }
             (Ok(Some(model)), Ok(Some(evaluator))) => {
@@ -543,28 +415,4 @@ pub fn names(octets: &[u8]) -> BTreeSet<String> {
         }
     }
     names
-}
-
-/// `run` for each input, on every core, in the order of the inputs.
-pub fn on_every_core<I: Sync, T: Send>(inputs: &[I], run: impl Fn(&I) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut done = Vec::new();
-        loop {
-            let place = next.fetch_add(1, Ordering::Relaxed);
-            match inputs.get(place) {
-                Some(input) => done.push((place, run(input))),
-                None => return done,
-            }
-        }
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        let done = threads.into_iter().map(|thread| thread.join());
-        done.flat_map(|done| done.unwrap_or_else(|panic| resume_unwind(panic)))
-            .collect()
-    });
-    done.sort_by_key(|(place, _)| *place);
-    done.into_iter().map(|(_, value)| value).collect()
 }
