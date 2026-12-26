@@ -79,9 +79,10 @@ through `Zones`, a name to a `Zone`. In [the host API](host.md#calendars),
 
 **Zones of a file.** A VTIMEZONE is read only in [the two modes that use
 definitions](icalendar.md#zones-from-a-vtimezone), and only when a row asks for
-its name. Each STANDARD or DAYLIGHT observance gives onsets: its DTSTART and
-RDATE values, or the labels of its RRULE, dated by its TZOFFSETFROM. The onsets
-of all observances, sorted, give the offset changes of an ordinary `Zone`. Its
+its name. Each STANDARD or DAYLIGHT observance gives onsets: the labels of its RRULE,
+or its DTSTART if it has none, and its RDATE values, all dated by its
+TZOFFSETFROM. The onsets of all observances, sorted, give the offset changes
+of an ordinary `Zone`. Its
 version is a hash of its offsets. `FileZones` keeps the zones that were built
 and can bound the work of building them.
 
