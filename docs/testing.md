@@ -236,8 +236,8 @@ It asks `Schedule::parse`, `compile_in`, `lasting`, `end_of`, `overlapping` and
 * All 61 rows of the reading table, and the four fragments kept for the other
   implementations.
 * All 75 rows of `DATE_LINES`, on which fault of a malformed date line comes first, with
-  the reason where the profile names one. The model runs all rows. It gives no answer to
-  six, listed by name, which have a quoted value of VALUE or a quoted TZID.
+  the reason where the profile names one. The model runs all rows and has an
+  answer to each.
 * 4,000 generated events under all 25 policies near the changes of 12 zones, with
   and without an attached length. The starts nearest to the change are asked about,
   the seconds beside them, the ends of the spans of a gap or an overlap, and a few

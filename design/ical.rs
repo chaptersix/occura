@@ -2443,15 +2443,110 @@ fn faults_of_a_fragment_in_their_order() {
             &[start, "DTEND:20240603T170000Z", "DTEND:20240603T170000Z"],
             "Invalid",
         ),
-        // A list where one value is wanted.
+    ] {
+        let place = new_york();
+        let got = row_in(&event(lines), place.context());
+        assert_eq!(got, Err(format!("{want} at 3")), "{lines:?}");
+    }
+}
+
+/// "The values of a list in DTSTART or DTEND are read from left to right, each finished
+/// before the next: its form, its basis, and then whether it is a repetition."
+#[test]
+fn a_list_in_the_start_or_end_of_a_master() {
+    let start = "DTSTART:20240603T160000Z";
+    for (lines, want) in [
+        (
+            &["DTSTART;VALUE=DATE:20240604,20240605"][..],
+            "Invalid(DuplicateStart)",
+        ),
         (
             &["DTSTART:20240603T160000Z,20240604T160000Z"],
-            "Invalid(DateTimeSyntax)",
+            "Invalid(DuplicateStart)",
+        ),
+        (
+            &["DTSTART;NY:20240604T120000,20240605T120000"],
+            "Invalid(DuplicateStart)",
+        ),
+        // The model names no reason for a second DTEND.
+        (
+            &[
+                "DTSTART;VALUE=DATE:20240603",
+                "DTEND;VALUE=DATE:20240604,20240605",
+            ],
+            "Invalid",
+        ),
+        (
+            &[start, "DTEND:20240603T170000Z,20240603T180000Z"],
+            "Invalid",
+        ),
+        // The form of each value, then its basis, then the next one.
+        (
+            &["DTSTART:20240604T160000Z,20240604T120000"],
+            "Unsupported(MixedTimeBases)",
+        ),
+        (
+            &[start, "DTEND:20240604T160000Z,20240604T120000,x"],
+            "Unsupported(MixedTimeBases)",
+        ),
+        (&["DTSTART:20240604T160000Z,x"], "Invalid(DateTimeSyntax)"),
+        (&["DTSTART:20240604T160000Z,"], "Invalid(DateTimeSyntax)"),
+        (&["DTSTART;VALUE=DATE:20240604,x"], "Invalid(DateSyntax)"),
+        (&["DTSTART:20240604T160060Z,x"], "Unsupported(LeapSecond)"),
+        // The second value is "the last one read".
+        (
+            &["DTSTART:20240604T160000Z,20240605T160000Z,20240230T000000Z"],
+            "Invalid(DuplicateStart)",
+        ),
+        (
+            &["DTSTART:20240604T160000Z,20240605T160000Z,20240605T160000"],
+            "Invalid(DuplicateStart)",
+        ),
+        // "On whichever line it stands."
+        (
+            &[
+                start,
+                "DTEND:20240604T170000Z",
+                "DTEND:20240604T160000Z,20240605T160000",
+            ],
+            "Invalid",
+        ),
+        (
+            &[
+                start,
+                "DTEND:20240604T170000Z",
+                "DTEND:20240604T160000,20240605T160000Z",
+            ],
+            "Unsupported(MixedTimeBases)",
+        ),
+        (
+            &["DTSTART;NY:20240604T120000,20240605T160000Z"],
+            "Invalid(DateParameters)",
+        ),
+        // It is a fault of its line, so a later line is not read.
+        (
+            &["DTSTART;VALUE=DATE:20240604,20240605", "EXRULE:"],
+            "Invalid(DuplicateStart)",
         ),
     ] {
         let place = new_york();
         let got = row_in(&event(lines), place.context());
         assert_eq!(got, Err(format!("{want} at 3")), "{lines:?}");
+    }
+    // In an override "a comma is a fault of the form".
+    for (line, want) in [
+        (
+            "DTSTART;NY:20240604T150000,20240604T160000",
+            "DateTimeSyntax",
+        ),
+        ("DTSTART;VALUE=DATE:20240604,20240605", "DateSyntax"),
+    ] {
+        let own = ["RECURRENCE-ID;NY:20240604T120000", line];
+        let got = row(&series(&NOON, &[&own]));
+        assert!(
+            matches!(&got, Err(fault) if fault.starts_with(&format!("Invalid({want}) at"))),
+            "{line}: {got:?}"
+        );
     }
 }
 
@@ -5298,92 +5393,14 @@ mod compared {
         (differ, only)
     }
 
-    /// The side whose answer the profile refuses.
-    #[derive(Debug, PartialEq)]
-    enum AtFault {
-        Model,
-        Reader,
-    }
-    use AtFault::{Model, Reader};
-
-    /// The class, the lines after the UID, the fault that the profile gives, the other side's,
-    /// and the line of both. Each expected fault is derived from the sentence above it.
-    const DECIDED: &[(Known, AtFault, &str, &str, &str, usize)] = &[
-        // docs/rfc5545.md: "A list in DTSTART or DTEND is read value by value before it is
-        // refused as a list, so two bases in it are `Unsupported(Reason::MixedTimeBases)`.
-        // […] With one basis […] the list is `Invalid`, like a second DTSTART or DTEND."
-        (
-            Known::List,
-            Model,
-            "DTSTART;VALUE=DATE:20240604,20240605",
-            "Invalid(DuplicateStart)",
-            "Invalid(DateSyntax)",
-            3,
-        ),
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240604T160000Z,20240605T160000Z",
-            "Invalid(DuplicateStart)",
-            "Invalid(DateTimeSyntax)",
-            3,
-        ),
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240604T160000Z,20240604T120000",
-            "Unsupported(MixedTimeBases)",
-            "Invalid(DateTimeSyntax)",
-            3,
-        ),
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240604T160000Z|DTEND:20240604T170000Z,20240604T180000Z",
-            "Invalid(DuplicateEnd)",
-            "Invalid(DateTimeSyntax)",
-            3,
-        ),
-        // The first value has another basis than DTSTART, and nothing after it is read.
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240604T160000Z|DTEND;VALUE=DATE:20240605,x",
-            "Unsupported(MixedTimeBases)",
-            "Invalid(DateSyntax)",
-            3,
-        ),
-        // A value of the list has a fault of its own.
-        (
-            Known::List,
-            Model,
-            "DTSTART;VALUE=DATE:20240604T160000Z,20240605",
-            "Invalid(DateParameters)",
-            "Invalid(DateSyntax)",
-            3,
-        ),
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240230T160000Z,20240604T160000Z",
-            "Invalid(DateOrTime)",
-            "Invalid(DateTimeSyntax)",
-            3,
-        ),
-        (
-            Known::List,
-            Model,
-            "DTSTART:20240604T160060Z,20240605T160000Z",
-            "Unsupported(LeapSecond)",
-            "Invalid(DateTimeSyntax)",
-            3,
-        ),
+    /// The class, the lines after the UID, the fault of the model, that of the reader, and the
+    /// line of both. The sentence above an entry says which side is at fault.
+    const DECIDED: &[(Known, &str, &str, &str, usize)] = &[
         // docs/rfc5545.md, "The faults of a rule": "A second of 60 is
         // `Unsupported(LeapSecond)`, except on a DATE start". There is no start, and its want
-        // is found after the faults of the rule.
+        // is found after the faults of the rule. The reader is at fault.
         (
             Known::LeapWithoutStart,
-            Reader,
             "RDATE;VALUE=DATE:20240604|RRULE:FREQ=DAILY;BYSECOND=60",
             "Unsupported(LeapSecond)",
             "Invalid(MissingStart)",
@@ -5393,12 +5410,8 @@ mod compared {
 
     #[test]
     fn the_known_differences() {
-        for &(class, ref at_fault, body, right, wrong, line) in DECIDED {
-            let expected = match at_fault {
-                Model => [wrong, right],
-                Reader => [right, wrong],
-            };
-            let expected = expected.map(|fault| Err((fault.to_string(), line)));
+        for &(class, body, model, reader, line) in DECIDED {
+            let expected = [model, reader].map(|fault| Err((fault.to_string(), line)));
             let (differ, answers) = both(body);
             assert_eq!(answers, expected, "{body}");
             assert_eq!(differ.len(), 1, "{body}");
@@ -5472,6 +5485,41 @@ mod compared {
                 "Invalid(DateSyntax)",
             ),
             ("DTSTART:2024060", "Invalid(DateTimeSyntax)"),
+            // docs/rfc5545.md: "The values of a list in DTSTART or DTEND are read from left to
+            // right, each finished before the next: its form, its basis, and then whether it is a
+            // repetition."
+            (
+                "DTSTART;VALUE=DATE:20240604,20240605",
+                "Invalid(DuplicateStart)",
+            ),
+            (
+                "DTSTART:20240604T160000Z,20240605T160000Z",
+                "Invalid(DuplicateStart)",
+            ),
+            (
+                "DTSTART:20240604T160000Z,20240604T120000",
+                "Unsupported(MixedTimeBases)",
+            ),
+            (
+                "DTSTART:20240604T160000Z|DTEND:20240604T170000Z,20240604T180000Z",
+                "Invalid(DuplicateEnd)",
+            ),
+            (
+                "DTSTART:20240604T160000Z|DTEND;VALUE=DATE:20240605,x",
+                "Unsupported(MixedTimeBases)",
+            ),
+            (
+                "DTSTART;VALUE=DATE:20240604T160000Z,20240605",
+                "Invalid(DateParameters)",
+            ),
+            (
+                "DTSTART:20240230T160000Z,20240604T160000Z",
+                "Invalid(DateOrTime)",
+            ),
+            (
+                "DTSTART:20240604T160060Z,20240605T160000Z",
+                "Unsupported(LeapSecond)",
+            ),
             // An override whose start has a zone and whose end is in UTC, twice. "A repetition is
             // found at the second line, after the faults of that line" and of the first one, "its
             // basis" included.
@@ -5491,9 +5539,10 @@ mod compared {
                 "Invalid(MissingStart)",
             ),
         ] {
-            let (differ, [model, _]) = both(body);
+            // The model can have the class alone.
+            let (differ, [_, reader]) = both(body);
             assert!(differ.is_empty(), "{differ:?}");
-            assert_eq!(model, Err((fault.to_string(), 3)), "{body}");
+            assert_eq!(reader, Err((fault.to_string(), 3)), "{body}");
         }
     }
 
@@ -5625,14 +5674,12 @@ mod compared {
         ("a row with items", 35_587),
         ("a row without an item", 9_803),
         ("a stream with a fault", 18_125),
-        ("known: List", 9),
     ];
     const DAMAGED: &[(&str, usize)] = &[
         ("a row with a fault", 21_014),
         ("a row with items", 10_238),
         ("a row without an item", 2_648),
         ("a stream with a fault", 30_694),
-        ("known: List", 1),
     ];
 
     fn pinned(found: &Tally, expected: &[(&str, usize)]) {

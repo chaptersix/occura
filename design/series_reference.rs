@@ -39,7 +39,7 @@
 #[path = "duration_reference.rs"]
 pub mod duration_reference;
 
-use duration_reference::{Answer, Faults};
+use duration_reference::{split, unquoted, Answer, Faults};
 #[allow(unused_imports)]
 pub use duration_reference::{
     Bounded, Fault as PlanFault, Fold, Gap, Given, Length, Policy, Side, Source, Window, Zone, DAY,
@@ -149,6 +149,11 @@ impl Written {
             if slot.replace(text).is_some() {
                 return Err(Fault::Invalid);
             }
+            // "A TZID with a quote other than the two around it is
+            // `Invalid(ParameterQuotes)`."
+            if name == "TZID" && unquoted(text).contains('"') {
+                return Err(Fault::Invalid);
+            }
             let kinds = ["DATE", "DATE-TIME"];
             if name == "VALUE" && !kinds.contains(&&text.to_ascii_uppercase()[..]) {
                 return Err(Fault::ValueType);
@@ -156,12 +161,7 @@ impl Written {
         }
         let date = value.is_some_and(|value| value.eq_ignore_ascii_case("DATE"));
         // "The quotes are not part of the zone name."
-        let quoted = |name: &str| Some(name.strip_prefix('"')?.strip_suffix('"')?.to_string());
-        let zone = zone.map(|name| quoted(name).unwrap_or_else(|| name.to_string()));
-        if zone.as_ref().is_some_and(|name| name.contains('"')) {
-            // The profile has no rule for other quotes.
-            return Err(Fault::NotModelled);
-        }
+        let zone = zone.map(|name| unquoted(name).to_string());
         Ok((zone, date))
     }
 
@@ -251,26 +251,13 @@ fn single<T>(
     Ok(value)
 }
 
-/// The parts of a head at each `;` that is not in quotes, and the text after the first `:`
-/// that is not: a quoted TZID "can contain `:`, `;` or `,`".
-fn split(line: &str) -> Option<(Vec<String>, &str)> {
-    let (mut parts, mut quoted) = (vec![String::new()], false);
-    for (at, c) in line.char_indices() {
-        quoted ^= c == '"';
-        match c {
-            ':' if !quoted => return Some((parts, &line[at + 1..])),
-            ';' if !quoted => parts.push(String::new()),
-            _ => parts.last_mut().unwrap().push(c),
-        }
-    }
-    None
-}
-
 /// A component with a RECURRENCE-ID. Each property holds every occurrence of it as
 /// text, because those of a dropped or cancelled override are not all read.
 #[derive(Clone, Debug)]
 pub struct Override {
-    /// RECURRENCE-ID. Never empty.
+    /// Whether a line of it is malformed. The rest then holds what the other lines have.
+    pub malformed: bool,
+    /// RECURRENCE-ID. Never empty, unless a line is malformed.
     pub key: Vec<Written>,
     pub start: Vec<Written>,
     pub end: Vec<Written>,
@@ -285,33 +272,46 @@ pub struct Override {
 }
 
 impl Override {
+    /// Groups the lines by property. Every fault is left to the building.
     pub fn read(text: &str) -> Result<Override, Fault> {
         let mut lines: BTreeMap<String, Vec<Written>> = BTreeMap::new();
+        let mut malformed = false;
         for line in text.lines() {
-            let (mut head, value) = split(line).ok_or(Fault::NotModelled)?;
-            let name = head.remove(0);
+            let (mut head, value) = match split(line) {
+                Err(duration_reference::Fault::Invalid) => {
+                    malformed = true;
+                    continue;
+                }
+                parts => parts?,
+            };
+            // "The names of properties and the value `CANCELLED` compare without regard to
+            // case."
+            let name = head.remove(0).to_ascii_uppercase();
             let ranged = name == "RECURRENCE-ID";
             lines.entry(name).or_default().push(Written {
-                parameters: head,
+                parameters: head.into_iter().map(String::from).collect(),
                 value: value.into(),
                 ranged,
             });
         }
         let mut take = |name: &str| lines.remove(name).unwrap_or_default();
         let key = take("RECURRENCE-ID");
-        if key.is_empty() {
+        if key.is_empty() && !malformed {
             return Err(Fault::NotModelled);
         }
         let status = take("STATUS");
         let recurs = ["RRULE", "RDATE", "EXDATE", "EXRULE"].map(|name| !take(name).is_empty());
         Ok(Override {
+            malformed,
             key,
             start: take("DTSTART"),
             end: take("DTEND"),
             duration: take("DURATION"),
             sequence: take("SEQUENCE"),
             stamp: take("DTSTAMP"),
-            cancelled: status.iter().any(|status| status.value == "CANCELLED"),
+            cancelled: status
+                .iter()
+                .any(|status| status.value.eq_ignore_ascii_case("CANCELLED")),
             restated: status.len() > 1,
             recurs: recurs.contains(&true),
         })
@@ -493,9 +493,9 @@ fn compile(master: Master, zone: &Zone, policy: Policy) -> Result<(Compiled, Bas
     let bare = Source::from(bare.compile(zone, policy)?);
     // The empty schedule has none, and no section gives such a master a basis.
     let start = master.fragment.lines().find(|l| l.starts_with("DTSTART"));
-    let (head, value) = start.ok_or(Fault::NotModelled)?.split_once(':').unwrap();
+    let (head, value) = split(start.ok_or(Fault::NotModelled)?)?;
     let start = Written {
-        parameters: head.split(';').skip(1).map(String::from).collect(),
+        parameters: head.into_iter().skip(1).map(String::from).collect(),
         value: value.into(),
         ranged: false,
     };
@@ -558,6 +558,11 @@ impl Series {
         // 3. RANGE, the properties and the key of each.
         let (mut keys, mut ranges, mut revisions) = (Vec::new(), Vec::new(), Vec::new());
         for o in overrides {
+            // "A malformed line is `Invalid(Reason::ContentLine)`, whatever its property". It
+            // comes first in its override and after "the faults of the overrides before it".
+            if o.malformed {
+                return Err(Fault::Invalid);
+            }
             let key = single(&o.key, |line| {
                 // "A reader of text first reports a fault in the parameters of the key's
                 // line, since RANGE is one of them."

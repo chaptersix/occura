@@ -420,9 +420,6 @@ fn agrees(model: &Place, reader: &Place) -> bool {
 /// corrected, and its test in `ical.rs` fails then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Known {
-    /// A list in the DTSTART, DTEND or DUE of a master, which is "read value by value before
-    /// it is refused as a list". The model reads the text as one value.
-    List,
     /// `BYSECOND=60` in a master without DTSTART whose first date is a DATE. The rule is
     /// refused "except on a DATE start", and there is no start. The reader passes the rule.
     LeapWithoutStart,
@@ -461,16 +458,6 @@ fn known(octets: &[u8], model: &Result<Vec<Item>, Place>, reader: &Place) -> Opt
         line.contains("VALUE=DATE") || line.contains("VALUE=\"DATE\"")
     });
     match (model.0.as_str(), reader.0.as_str()) {
-        (
-            "Invalid(DateSyntax)" | "Invalid(DateTimeSyntax)",
-            "Invalid(DuplicateStart)"
-            | "Invalid(DuplicateEnd)"
-            | "Unsupported(MixedTimeBases)"
-            // A fault of one of its values.
-            | "Invalid(DateParameters)"
-            | "Invalid(DateOrTime)"
-            | "Unsupported(LeapSecond)",
-        ) if any(&["DTSTART", "DTEND", "DUE"], &|line| line.contains(',')) => Some(Known::List),
         ("Unsupported(LeapSecond)", "Invalid(MissingStart)")
             if date && !any(&["DTSTART"], &|_| true) =>
         {
@@ -547,11 +534,6 @@ pub fn differences(octets: &[u8], model: &Answer, reader: &Answer) -> Vec<Differ
         }
     }
     out
-}
-
-/// The differences of the two sides for one input.
-pub fn compare(octets: &[u8], given: &Given) -> Vec<Difference> {
-    differences(octets, &model(octets, given), &reader(octets, given))
 }
 
 /// Runs each input on some core, and returns the results in the order of the inputs.
