@@ -221,7 +221,6 @@ const REPEATED: Fault = Invalid("IcalRepeated");
 const FORM: Fault = Invalid("DateTimeSyntax");
 const NO_DATE: Fault = Invalid("DateOrTime");
 const LEAP: Fault = Unsupported("LeapSecond");
-const BASES: Fault = Unsupported("MixedTimeBases");
 const NO_START: Fault = Invalid("MissingStart");
 const OFFSET: Fault = Invalid("IcalOffset");
 const ONSET: Fault = Invalid("IcalOnset");
@@ -828,8 +827,23 @@ const GAPS: &[Case] = cases! {
         => Rows(&[event(17, "w1@example.com", Items(&[span("20241026T100000Z", "20241026T110000Z"), span("20250329T110000Z", "20250329T120000Z")]))]), &[DEPOT],
         "March 30 is excluded by its reading and March 31 by its instant. The extra date is before the first onset, with +02:00.", "";
     "two-definitions-of-one-zone-are-two-bases", UnknownNames, IANA, [], ["TZIDs are compared as they are written", "The name of the zone is the name of the definition"]
-        => Rows(&[event(30, "w1@example.com", fails(BASES, 30, "BEGIN:VEVENT"))]), &[],
-        "Depot and Annex have the same offsets and the same version, but two names are two bases.", "";
+        => Rows(&[event(30, "w1@example.com", Items(&[span("20250329T110000Z", "20250329T120000Z")]))]), &[DEPOT, DEPOT.named("Annex")],
+        "Depot and Annex have the same offsets and the same version, but two names are two zones. The start is in the one and the end in the other: 12:00 and 13:00 with +01:00.", "";
+    "end-in-the-zone-of-a-definition", UnknownNames, IANA, [], ["* A row can ask for several names"]
+        => Rows(&[event(17, "w1@example.com", Items(&[
+            span("20250329T110000Z", "20250329T120000Z"),
+            span("20250330T110000Z", "20250330T120000Z"),
+        ]))]), &[DEPOT],
+        "The resolver knows Asia/Tokyo, and the end is in Depot of the file. 20:00 in Tokyo is 11:00Z and 13:00 in Depot 12:00Z. On March 30 the event has its hour too, although Depot then has +02:00.", "";
+    "override-in-the-zone-of-a-definition", UnknownNames, IANA, [], ["* A row can ask for several names"]
+        => Rows(&[event(17, "w1@example.com", Items(&[
+            span("20250329T110000Z", "20250329T120000Z"),
+            ("20250330T110000Z", "20250330T100000Z", "20250330T110000Z"),
+        ]))]), &[DEPOT],
+        "The series is in Tokyo. The override of March 30 is from 12:00 to 13:00 in Depot, which is 10:00Z to 11:00Z with +02:00.", "";
+    "end-in-a-faulty-definition", UnknownNames, IANA, [], ["* A row can ask for several names", "**The line of a fault** of a definition"]
+        => Rows(&[event(17, "w1@example.com", fails(OFFSET, 8, "TZOFFSETFROM:x"))]), &[],
+        "Only the end is in Depot. The fault of its definition is that of the row.", "";
     "event-without-an-end-in-a-late-year", UnknownNames, during("99980704T000000Z", "99980706T000000Z"), [], ["* *rule(o)* are the labels that"]
         => Rows(&[event(19, "w1@example.com", Items(&[span("99980704T100000Z", "99980704T110000Z"), span("99980705T100000Z", "99980705T110000Z")]))]), &[begins(3600, &[("20240331T010000Z", 7200), ("20241027T010000Z", 3600), ("20250330T010000Z", 7200)], &[("20251026T005959Z", 7200), ("20251026T010000Z", 3600), ("99980704T000000Z", 7200)])],
         "The rules have no end, so July 9998 lies between the onsets of March and October and has +02:00.", "";

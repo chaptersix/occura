@@ -120,9 +120,21 @@ impl File {
     /// The series of a row, or its first fault. The fault of a definition names a line of
     /// the definition.
     pub fn compile(&self, row: &Row, mode: Mode, context: Context) -> Result<Series, Error> {
+        self.compile_and_tell(row, mode, context, &|_| {})
+    }
+
+    /// The same. `taken` is told each name whose definition the row asks for.
+    pub fn compile_and_tell(
+        &self,
+        row: &Row,
+        mode: Mode,
+        context: Context,
+        taken: &dyn Fn(&str),
+    ) -> Result<Series, Error> {
         let failed = Cell::new(None);
         let defined = |name: &str| {
             let zone = self.definition(row, name)?;
+            taken(name);
             Some(zone.map(|defined| defined.zone).map_err(|error| {
                 failed.set(Some(error));
                 error.fault

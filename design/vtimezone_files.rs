@@ -761,16 +761,21 @@ fn models(texts: &[String], mode: Mode, given: &Given) -> Vec<Answer<Zone>> {
         .collect()
 }
 
-/// The differences for the files of a batch, each with the place of its file.
-fn differences(models: &[Answer<Zone>], evaluated: &[Answer<String>]) -> Vec<(usize, String)> {
+/// The differences for the files of a batch, each with the place of its file, and the number of
+/// rows that differ and wait for step 2 of #241.
+fn differences(
+    texts: &[String],
+    models: &[Answer<Zone>],
+    evaluated: &[Answer<String>],
+) -> (Vec<(usize, String)>, usize) {
     assert_eq!(models.len(), evaluated.len());
-    let pairs = models.iter().zip(evaluated).enumerate();
-    pairs
-        .flat_map(|(file, (model, evaluated))| {
-            let found = sides::differences(model, evaluated);
-            found.into_iter().map(move |text| (file + 1, text))
-        })
-        .collect()
+    let (mut out, mut waiting) = (Vec::new(), 0);
+    for (file, (model, evaluated)) in models.iter().zip(evaluated).enumerate() {
+        let found = sides::differences(texts[file].as_bytes(), model, evaluated);
+        out.extend(found.texts.into_iter().map(|text| (file + 1, text)));
+        waiting += found.waiting.len();
+    }
+    (out, waiting)
 }
 
 /// What the rows of a batch give, and what of the parts of a batch comes into the items of a
@@ -848,7 +853,8 @@ fn compared(config: Config) -> Tally {
         let mut tally = Tally::new();
         for mode in MODES {
             let models = models(&texts, mode, &given);
-            let differ = differences(&models, &evaluator(&octets(&texts), mode, &given));
+            let evaluated = evaluator(&octets(&texts), mode, &given);
+            let (differ, waiting) = differences(&texts, &models, &evaluated);
             assert!(
                 differ.is_empty(),
                 "{mode:?}, {:?}: {differ:#?}\n{}",
@@ -856,6 +862,8 @@ fn compared(config: Config) -> Tally {
                 texts.join("---- the next file\n")
             );
             count(&batch, mode, &models, &mut tally);
+            let what = format!("{mode:?}: waits for step 2 of #241");
+            *tally.entry(what).or_default() += waiting;
         }
         let mut found = found.lock().unwrap();
         for (what, n) in tally {
@@ -887,64 +895,67 @@ fn generated_files_sample() {
 /// What the batches of the fixed seed give. If a side or the generator changes, look at what
 /// moved and why.
 const FOUND: &[(&str, usize)] = &[
-    ("Always: Invalid()", 6),
-    ("Always: Invalid(ContentLine)", 56),
+    ("Always: Invalid()", 36),
+    ("Always: Invalid(ContentLine)", 63),
     ("Always: Invalid(DuplicateParameter)", 1),
-    ("Always: Invalid(IcalConflict)", 621),
-    ("Always: Invalid(IcalObservance)", 66),
-    ("Always: Invalid(IcalOffset)", 191),
-    ("Always: Invalid(IcalOnset)", 93),
-    ("Always: Invalid(IcalRepeated)", 76),
-    ("Always: Invalid(UntilType)", 60),
-    ("Always: MissingTime", 9),
+    ("Always: Invalid(IcalConflict)", 677),
+    ("Always: Invalid(IcalObservance)", 72),
+    ("Always: Invalid(IcalOffset)", 210),
+    ("Always: Invalid(IcalOnset)", 100),
+    ("Always: Invalid(IcalRepeated)", 83),
+    ("Always: Invalid(UntilType)", 67),
+    ("Always: MissingTime", 11),
     ("Always: MissingTime of the query", 9),
-    ("Always: MissingZone", 1_154),
-    ("Always: OutOfRange", 210),
-    ("Always: Unsupported(MixedTimeBases)", 1_438),
-    ("Always: items in a zone of the file", 1_949),
-    ("Always: items without one", 2_265),
+    ("Always: MissingZone", 1_355),
+    ("Always: OutOfRange", 242),
+    ("Always: Unsupported(MixedTimeBases)", 631),
+    ("Always: items in a zone of the file", 2_288),
+    ("Always: items without one", 2_359),
     ("Always: no item", 70),
-    ("ResolverOnly: Invalid()", 9),
+    ("Always: waits for step 2 of #241", 819),
+    ("ResolverOnly: Invalid()", 57),
     ("ResolverOnly: Invalid(DuplicateParameter)", 1),
-    ("ResolverOnly: MissingTime", 4),
-    ("ResolverOnly: MissingTime of the query", 4),
-    ("ResolverOnly: MissingZone", 3_241),
-    ("ResolverOnly: OutOfRange", 445),
-    ("ResolverOnly: Unsupported(MixedTimeBases)", 1_300),
-    ("ResolverOnly: items without one", 3_216),
+    ("ResolverOnly: MissingTime", 6),
+    ("ResolverOnly: MissingTime of the query", 5),
+    ("ResolverOnly: MissingZone", 3_653),
+    ("ResolverOnly: OutOfRange", 496),
+    ("ResolverOnly: Unsupported(MixedTimeBases)", 569),
+    ("ResolverOnly: items without one", 3_433),
     ("ResolverOnly: no item", 54),
-    ("UnknownNames: Invalid()", 10),
-    ("UnknownNames: Invalid(ContentLine)", 37),
+    ("ResolverOnly: waits for step 2 of #241", 739),
+    ("UnknownNames: Invalid()", 71),
+    ("UnknownNames: Invalid(ContentLine)", 42),
     ("UnknownNames: Invalid(DuplicateParameter)", 1),
-    ("UnknownNames: Invalid(IcalConflict)", 368),
-    ("UnknownNames: Invalid(IcalObservance)", 45),
-    ("UnknownNames: Invalid(IcalOffset)", 122),
-    ("UnknownNames: Invalid(IcalOnset)", 50),
-    ("UnknownNames: Invalid(IcalRepeated)", 48),
-    ("UnknownNames: Invalid(UntilType)", 39),
-    ("UnknownNames: MissingTime", 9),
-    ("UnknownNames: MissingTime of the query", 7),
-    ("UnknownNames: MissingZone", 1_154),
-    ("UnknownNames: OutOfRange", 445),
-    ("UnknownNames: Unsupported(MixedTimeBases)", 1_467),
-    ("UnknownNames: items in a zone of the file", 1_186),
-    ("UnknownNames: items without one", 3_216),
+    ("UnknownNames: Invalid(IcalConflict)", 403),
+    ("UnknownNames: Invalid(IcalObservance)", 47),
+    ("UnknownNames: Invalid(IcalOffset)", 136),
+    ("UnknownNames: Invalid(IcalOnset)", 54),
+    ("UnknownNames: Invalid(IcalRepeated)", 54),
+    ("UnknownNames: Invalid(UntilType)", 43),
+    ("UnknownNames: MissingTime", 11),
+    ("UnknownNames: MissingTime of the query", 8),
+    ("UnknownNames: MissingZone", 1_357),
+    ("UnknownNames: OutOfRange", 502),
+    ("UnknownNames: Unsupported(MixedTimeBases)", 641),
+    ("UnknownNames: items in a zone of the file", 1_381),
+    ("UnknownNames: items without one", 3_453),
     ("UnknownNames: no item", 70),
-    ("used: Apple(false)", 574),
-    ("used: Apple(true)", 449),
-    ("used: Google", 503),
-    ("used: Libical", 552),
-    ("used: Outlook(false)", 523),
-    ("used: Outlook(true)", 531),
-    ("used: a name of the resolver", 626),
-    ("used: a name that the resolver fails", 136),
-    ("used: a name with a path", 624),
-    ("used: a name with another offset before", 1_726),
-    ("used: a range", 722),
-    ("used: a second definition", 263),
-    ("used: an override", 1_419),
-    ("used: behind the events", 555),
-    ("used: no master", 137),
+    ("UnknownNames: waits for step 2 of #241", 839),
+    ("used: Apple(false)", 674),
+    ("used: Apple(true)", 525),
+    ("used: Google", 602),
+    ("used: Libical", 643),
+    ("used: Outlook(false)", 604),
+    ("used: Outlook(true)", 616),
+    ("used: a name of the resolver", 744),
+    ("used: a name that the resolver fails", 159),
+    ("used: a name with a path", 728),
+    ("used: a name with another offset before", 2_016),
+    ("used: a range", 936),
+    ("used: a second definition", 304),
+    ("used: an override", 1_813),
+    ("used: behind the events", 651),
+    ("used: no master", 164),
 ];
 
 /// All [`CASES`] batches, and with the fixed seed their counts.
@@ -1173,7 +1184,7 @@ fn planted_faults_are_found() {
             let models = models(&texts, mode, &given);
             for (at, &plant) in plants.iter().enumerate() {
                 let faulty = stand_in(&octets(&texts), mode, &given, plant, &all);
-                let differ = !differences(&models, &faulty).is_empty();
+                let differ = !differences(&texts, &models, &faulty).0.is_empty();
                 found.lock().unwrap()[at][place] += usize::from(differ);
             }
         }

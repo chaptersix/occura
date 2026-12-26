@@ -23,6 +23,7 @@ mod kit;
 mod series_cases;
 #[allow(dead_code)]
 mod series_reference;
+mod series_waits;
 
 use series_cases::{Ask, Case, Expect, Fault, Gap, Item, Overlap, Overrides, ALL};
 use series_reference::{self as model, Asked, Length, Series, Side, Window, Zone};
@@ -81,6 +82,7 @@ fn fault(of: Fault) -> String {
     use Fault as Of;
     let name = match of {
         Of::Invalid | Of::InvalidParameter => "Invalid",
+        Of::ExpectedUtc => "ExpectedUtc",
         Of::Cursor => "Cursor",
         Of::RangeOrPageSize => "RangeOrPageSize",
         Of::UnsupportedProperty => "Property",
@@ -336,8 +338,8 @@ fn the_model_answers_every_case_as_derived_by_hand() {
         ("unmatched-needs-work", NO_WORK),
     ];
     assert_eq!(not_comparable, without_work);
-    assert_eq!(agree, 340);
-    assert_eq!(cases().count(), 344);
+    assert_eq!(agree, 359);
+    assert_eq!(cases().count(), 363);
     // Compared without their reason.
     let reason = Expect::BuildFails(Fault::InvalidParameter);
     let same = |case: &&Case| format!("{:?}", case.expect) == format!("{reason:?}");
@@ -386,6 +388,7 @@ fn a_wrong_expected_value_is_found() {
 mod generated {
     use super::{instant, model, shown, zone};
     use crate::kit;
+    use crate::series_waits::waits;
     use model::{Bounded, Fault, Length, Side, Window, DAY, FIRST, LAST};
     use occura::recurrence::{self as engine, Occurrences as _};
     use proptest::prelude::*;
@@ -1112,6 +1115,11 @@ mod generated {
     }
 
     impl Text {
+        fn texts(&self) -> impl Iterator<Item = &String> {
+            let master = self.master.iter().map(|master| &master.0);
+            master.chain(&self.overrides)
+        }
+
         fn model(&self) -> Result<model::Series, Fault> {
             let master = self.master.as_ref().map(|(text, attached, cancelled)| {
                 let attached = attached.map(|(days, seconds)| Length::new(days, seconds));
@@ -1711,7 +1719,8 @@ mod generated {
         tally.add(format!("{:?} series", drawn.basis));
     }
 
-    /// A series on both sides, or none if both refuse it with the same fault.
+    /// A series on both sides, or none if both refuse it with the same fault or it
+    /// [waits for step 2 of #241](waits), which the test counts.
     fn built(
         text: &Text,
         given: &Text,
@@ -1721,6 +1730,10 @@ mod generated {
             (Ok(ours), Ok(theirs)) => Ok(Some((ours, theirs))),
             (Err(want), Err(got)) if want == got => {
                 tally.add(format!("refused: {want:?}"));
+                Ok(None)
+            }
+            (_, Err(got)) if waits(given.texts(), &format!("{got:?}")) => {
+                tally.add("waits for step 2 of #241");
                 Ok(None)
             }
             (want, got) => {
@@ -1928,7 +1941,7 @@ mod generated {
             ("overlapping with RangeOrPageSize", 66),
             ("overlapping with RepeatedTime", 29),
             ("queries of several pages", 598),
-            ("refused: Invalid", 272),
+            ("refused: Invalid", 172),
             ("refused: MissingTime", 110),
             ("refused: OutOfRange", 63),
             ("refused: RepeatedTime", 48),
@@ -1962,6 +1975,7 @@ mod generated {
             ("unmatched", 2507),
             ("unmatched with MissingTime", 32),
             ("unmatched with RepeatedTime", 8),
+            ("waits for step 2 of #241", 100),
         ]);
     }
 
@@ -2038,9 +2052,10 @@ mod generated {
             ("overlapping that fails in 2 ways", 1326),
             ("overlapping with MissingTime", 3295),
             ("overlapping with RepeatedTime", 1135),
-            ("refused: Invalid", 32),
+            ("refused: Invalid", 19),
             ("refused: MissingTime", 3),
             ("refused: RepeatedTime", 2),
+            ("waits for step 2 of #241", 13),
         ]);
     }
 
@@ -2079,7 +2094,7 @@ mod generated {
             ("overlapping with RangeOrPageSize", 33),
             ("overlapping with RepeatedTime", 6),
             ("queries of several pages", 184),
-            ("refused: Invalid", 188),
+            ("refused: Invalid", 113),
             ("refused: MissingTime", 64),
             ("refused: OutOfRange", 43),
             ("refused: RepeatedTime", 36),
@@ -2103,6 +2118,7 @@ mod generated {
             ("sets with a plan", 191),
             ("sets with a set in them", 326),
             ("too small a budget", 1196),
+            ("waits for step 2 of #241", 75),
         ]);
     }
 
@@ -2280,17 +2296,18 @@ mod generated {
             ("built", 1061),
             ("overlapping", 1061),
             ("refused: ExpectedUtc", 466),
-            ("refused: Invalid", 4606),
+            ("refused: Invalid", 4446),
             ("refused: LeapSecond", 327),
             ("refused: MissingTime", 25),
             ("refused: MissingZone", 131),
-            ("refused: MixedTimeBases", 1247),
+            ("refused: MixedTimeBases", 1219),
             ("refused: OutOfRange", 59),
             ("refused: Parameter", 611),
             ("refused: Property", 1169),
             ("refused: RepeatedTime", 19),
             ("refused: ValueType", 279),
             ("unmatched", 1061),
+            ("waits for step 2 of #241", 188),
         ]);
     }
 

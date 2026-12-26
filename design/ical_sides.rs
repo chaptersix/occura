@@ -8,17 +8,21 @@
 #[path = "corpus/written/cases.rs"]
 pub mod cases;
 
-use super::ical_reference as ical;
+use super::ical_reference::{self, self as ical};
 use cases::{Case, Kind, Part, Setting, Source};
 use occura::recurrence::ical::{self as engine, Event, Stream};
 use occura::recurrence::{
     Error, Gap, IanaZones, Instant, Limits, Next, Overlap, Policy, Series, Zone, Zones,
     PRE_TRANSITION,
 };
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::collections::BTreeMap;
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "ical_waits.rs"]
+pub mod ical_waits;
+use ical_waits::{components, repeats_its_uid, waits};
 
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus");
 
@@ -446,6 +450,9 @@ pub enum Known {
     /// `BYSECOND=60` in a master without DTSTART whose first date is a DATE. The rule is
     /// refused "except on a DATE start", and there is no start. The reader passes the rule.
     LeapWithoutStart,
+    /// The reader still refuses a form that #241 accepts. Step 2 of it changes the reader
+    /// and removes this with [`waits`]. The counts of these differences are pinned.
+    WaitsForStep2Of241,
 }
 
 /// The content lines of the component that begins at a line, up to its end, without those of
@@ -470,7 +477,15 @@ fn component(octets: &[u8], begin: usize) -> Vec<String> {
 }
 
 /// The class of the difference between two answers of one row, if both faults fit one.
-fn known(octets: &[u8], model: &Result<Vec<Item>, Place>, reader: &Place) -> Option<Known> {
+fn known(
+    octets: &[u8],
+    all: &[BTreeMap<usize, String>],
+    model: &Result<Vec<Item>, Place>,
+    reader: &Place,
+) -> Option<Known> {
+    if waits(all, reader) {
+        return Some(Known::WaitsForStep2Of241);
+    }
     let lines = component(octets, reader.1);
     let any = |names: &[&str], has: &dyn Fn(&str) -> bool| {
         let named = |line: &&String| names.iter().any(|name| line.starts_with(name));
@@ -516,6 +531,22 @@ pub fn differences(octets: &[u8], model: &Answer, reader: &Answer) -> Vec<Differ
         }
     };
     let mut out = Vec::new();
+    // Read once for all rows, and only if two answers differ.
+    let all = LazyCell::new(|| components(octets));
+    let line = |rows: &[Row]| {
+        rows.iter()
+            .map(|r| (r.uid.clone(), r.line))
+            .collect::<Vec<_>>()
+    };
+    if line(model) != line(reader) && repeats_its_uid(&all) {
+        let known = Some(Known::WaitsForStep2Of241);
+        let text = "a UID that is written twice".into();
+        return vec![Difference {
+            row: 0,
+            known,
+            text,
+        }];
+    }
     if model.len() != reader.len() {
         let (model, reader) = (model.len(), reader.len());
         out.push(stream(format!("model {model} rows, reader {reader}")));
@@ -543,7 +574,7 @@ pub fn differences(octets: &[u8], model: &Answer, reader: &Answer) -> Vec<Differ
         };
         if !gives {
             let fault = reader.gives.as_ref().err();
-            let known = fault.and_then(|fault| known(octets, &model.gives, fault));
+            let known = fault.and_then(|fault| known(octets, &all, &model.gives, fault));
             differ(known, &(&model.gives, &reader.gives));
             continue;
         }

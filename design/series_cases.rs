@@ -86,6 +86,8 @@ pub enum Fault {
     UnsupportedParameter,
     /// `Unsupported(Reason::MixedTimeBases)`.
     MixedTimeBases,
+    /// `Unsupported(Reason::ExpectedUtc)`.
+    ExpectedUtc,
     /// A TZID is not the name of the given zone.
     MissingZone,
     /// `Error::Unsynchronized`: the DTSTART of the master is no instance of its
@@ -632,14 +634,31 @@ pub const SINGLE: &[Case] = cases![
         => Are(&[("20240330T230000Z", "20240330T230000Z", "20240331T220000Z")]),
         "One day for a DATE. Midnight on March 31 is 23:00Z the day before, and on April 1 by +02:00 22:00Z: 23 hours.", "`Invalid`, for the missing DTSTART or master.";
     "end-at-the-key", Profile("The length of an override"), [],
-        new_york(FIVE_PM, &["RECURRENCE-ID;TZID=America/New_York:20240309T170000\nDTEND;TZID=America/New_York:20240309T170000"]), Build
-        => BuildFails(Fault::Invalid), "The end equals the start, which is the key.", "";
+        new_york(FIVE_PM, &["RECURRENCE-ID;TZID=America/New_York:20240309T170000\nDTEND;TZID=America/New_York:20240309T170000"]), Items
+        => Are(&[("20240308T220000Z", "20240308T220000Z", "20240308T224000Z"), ("20240309T220000Z", "20240309T220000Z", "20240309T220000Z"), ("20240310T210000Z", "20240310T210000Z", "20240310T214000Z")]),
+        "The end equals the start, which is the key: no length.", "";
+    "date-end-at-the-key", Profile("The length of an override"), [],
+        berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTEND;VALUE=DATE:20240812"]), Items
+        => Are(&[("20240804T220000Z", "20240804T220000Z", "20240806T220000Z"), ("20240811T220000Z", "20240811T220000Z", "20240812T220000Z"), ("20240818T220000Z", "20240818T220000Z", "20240820T220000Z")]),
+        "A DATE that ends on the day of its start lasts that day.", "";
+    "date-end-before-the-key", Profile("The length of an override"), [],
+        berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTEND;VALUE=DATE:20240811"]), Build
+        => BuildFails(Fault::Invalid), "August 11 is before August 12.", "";
+    "date-of-zero-days", Profile("The length of an override"), [],
+        berlin(ALL_DAY, &["RECURRENCE-ID;VALUE=DATE:20240812\nDTSTART;VALUE=DATE:20240813\nDURATION:P0D"]), Items
+        => Are(&[("20240804T220000Z", "20240804T220000Z", "20240806T220000Z"), ("20240811T220000Z", "20240812T220000Z", "20240813T220000Z"), ("20240818T220000Z", "20240818T220000Z", "20240820T220000Z")]),
+        "One day from August 13, as without an end.", "";
     "end-before-the-start", Profile("The length of an override"), [],
         utc(FEBRUARY, &["RECURRENCE-ID:20240212T140000Z\nDTSTART:20240212T160000Z\nDTEND:20240212T153000Z"]), Build
         => BuildFails(Fault::Invalid), "15:30Z is before 16:00Z.", "";
     "duration-of-zero", Profile("The length of an override"), [],
-        utc(FEBRUARY, &["RECURRENCE-ID:20240212T140000Z\nDTSTART:20240212T160000Z\nDURATION:PT0S"]), Build
-        => BuildFails(Fault::Invalid), "A DURATION is positive, as in an event.", "";
+        utc(FEBRUARY, &["RECURRENCE-ID:20240212T140000Z\nDTSTART:20240212T160000Z\nDURATION:PT0S"]), Items
+        => Are(&[("20240205T140000Z", "20240205T140000Z", "20240205T153000Z"), ("20240212T140000Z", "20240212T160000Z", "20240212T160000Z"), ("20240219T140000Z", "20240219T140000Z", "20240219T153000Z"), ("20240226T140000Z", "20240226T140000Z", "20240226T153000Z")]),
+        "A DURATION of zero ends at the start, as in an event.", "";
+    "duration-with-a-t-at-its-end", Profile("The length of an override"), [],
+        new_york(FIVE_PM, &["RECURRENCE-ID;TZID=America/New_York:20240309T170000\nDURATION:P1DT"]), Overlap("20240309T000000Z", "20240310T120000Z", 10, None)
+        => Page(&[("20240309T220000Z", "20240309T220000Z", "20240310T210000Z")], None),
+        "One nominal day: 17:00 EDT on March 10 is 21:00Z.", "";
     "longest-length", Profile("The length of an override"), [],
         utc(FEBRUARY, &["RECURRENCE-ID:20240212T140000Z\nDURATION:P3652058DT23H59M59S"]), Matches("20240212T140000Z")
         => Is(true), "3,652,058 × 86,400 + 86,399 = 315,537,897,599 seconds, which is the limit. The end is out of range and is not reported by a query for starts.", "";
@@ -1036,14 +1055,33 @@ pub const BUILDING: &[Case] = cases![
         "K reads March 9 17:00 and S, 13:00Z, March 11 09:00 EDT: 40 h of reading. March 10 17:00 EDT = 21:00Z gives March 12 09:00 = 13:00Z, and March 11 gives March 13 13:00Z.",
         "39 hours elapse from K to S, so March 12 and 13 would be at 12:00Z, 08:00 EDT.";
     "utc-start-zoned-end", Profile("Time bases"), [18],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART:20240814T160000Z\nDTEND;TZID=Europe/Berlin:20240814T193000"]), Build
-        => BuildFails(Fault::MixedTimeBases), "DTSTART and DTEND of one override are both in UTC or both in the zone.", "Read as instants, 16:00Z to 17:30Z.";
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART:20240814T160000Z\nDTEND;TZID=Europe/Berlin:20240814T193000"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240814T070000Z", "20240814T160000Z", "20240814T173000Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "Each end is read in its own basis. 19:30 CEST is 17:30Z.", "`MixedTimeBases`, for the whole series.";
     "zoned-start-utc-end", Profile("Time bases"), [18],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDTEND:20240814T173000Z"]), Build
-        => BuildFails(Fault::MixedTimeBases), "The same the other way round.", "Read as instants, 16:00Z to 17:30Z.";
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDTEND:20240814T173000Z"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240814T070000Z", "20240814T160000Z", "20240814T173000Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "The same the other way round. 18:00 CEST is 16:00Z.", "`MixedTimeBases`, for the whole series.";
+    "zoned-start-floating-end", Profile("Time bases"), [18],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDTEND:20240814T193000"]), Build
+        => BuildFails(Fault::MixedTimeBases), "A floating time names no zone.", "Read in the zone of the series, 16:00Z to 17:30Z.";
+    "range-with-a-utc-end", Profile("Time bases"), [18],
+        berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDTEND:20240814T173000Z"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240814T070000Z", "20240814T160000Z", "20240814T173000Z"), ("20240815T070000Z", "20240815T160000Z", "20240815T173000Z")]),
+        "The end gives 90 minutes, which hold for August 15 too.", "`MixedTimeBases`, for the whole series.";
+    "range-without-a-length", Profile("The length under a range"), [12],
+        berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDURATION:PT0S"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240813T070000Z", "20240813T070000Z", "20240813T074500Z"), ("20240814T070000Z", "20240814T160000Z", "20240814T160000Z"), ("20240815T070000Z", "20240815T160000Z", "20240815T160000Z")]),
+        "The length of the range is zero and holds for August 15 too.", "With the length of the master, 45 minutes on August 15.";
+    "range-that-starts-in-another-zone", Profile("Time bases"), [18],
+        berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=America/New_York:20240814T120000\nDURATION:PT1H"]), Build
+        => BuildFails(Fault::MixedTimeBases), "The text does not say in which zone the later instances keep their clock.", "With a second zone, 16:00Z on August 14 and 15.";
     "start-in-another-zone", Profile("Time bases"), [18],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=America/New_York:20240814T120000\nDURATION:PT1H"]), Build
-        => BuildFails(Fault::MixedTimeBases), "New York is neither UTC nor the zone of the master.", "With a second zone, 16:00Z.";
+        => BuildFails(Fault::MissingZone), "A start can be in another zone than the master, but this interface is given Berlin only.", "`MixedTimeBases`, whatever zones are given.";
+    "end-in-another-zone", Profile("Time bases"), [18],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240814T090000\nDTSTART;TZID=Europe/Berlin:20240814T180000\nDTEND;TZID=America/New_York:20240814T133000"]), Build
+        => BuildFails(Fault::MissingZone), "The same for an end.", "`MixedTimeBases`, whatever zones are given.";
     "key-in-another-zone", Profile("Time bases"), [18],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=America/New_York:20240814T030000\nSTATUS:CANCELLED"]), Build
         => BuildFails(Fault::MixedTimeBases), "03:00 EDT is the instant of the instance, but the TZID differs.", "With a second zone, August 14 is cancelled.";
@@ -1090,8 +1128,12 @@ pub const BUILDING: &[Case] = cases![
         alone(&["RECURRENCE-ID;TZID=America/New_York:20240405T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240406T100000"], B), Build
         => BuildFails(Fault::MissingZone), "The keys of no-master-two-zones in the other order. The first is already at fault.", "If two zones are always a mixture, `Unsupported`.";
     "no-master-key-before-start", Profile("Building a series"), [7],
-        alone(&["RECURRENCE-ID:20240405T080000Z\nDTSTART;TZID=America/New_York:20240405T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240406T100000"], B), Build
-        => BuildFails(Fault::MixedTimeBases), "Every key is read in step 3, so the first value with a TZID is the key in Berlin. The DTSTART in New York is compared with it in step 5.", "If every TZID is compared with the given zone, `MissingZone`.";
+        alone(&["RECURRENCE-ID;RANGE=THISANDFUTURE:20240405T080000Z\nDTSTART;TZID=America/New_York:20240405T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20240406T100000"], B), Build
+        => BuildFails(Fault::MixedTimeBases), "Every key is read in step 3, so the first value with a TZID is the key in Berlin. The DTSTART of the range is compared with it in step 5, and a range starts in UTC or in the zone of the series.", "If the DTSTART is read before the second key, New York stands for the zone of the series, and `MissingZone`.";
+    "no-master-utc-and-zoned-dates", Profile("Time bases"), [7, 18],
+        alone(&["RECURRENCE-ID:20240405T080000Z\nDTSTART:20240405T090000Z\nDTEND;TZID=Europe/Berlin:20240405T113000"], B), Items
+        => Are(&[("20240405T080000Z", "20240405T090000Z", "20240405T093000Z")]),
+        "The first TZID is that of DTEND, so the series is in Berlin. 11:30 CEST is 09:30Z.", "`MixedTimeBases`.";
     "no-master-no-overrides", Profile("Time bases"), [7],
         alone(&[], B), Next("20240101T000000Z")
         => KnownEmpty, "A series without a master and overrides has no items.", "`Invalid`.";
@@ -1148,10 +1190,10 @@ pub const BUILDING: &[Case] = cases![
         berlin(AUGUST, &["DTSTART;TZID=America/New_York:20240813T100000\nRECURRENCE-ID;TZID=Europe/Berlin:20240813T09"]), Build
         => BuildFails(Fault::Invalid), "The grammar of the key belongs to step 3, the basis of DTSTART to step 5.", "In the order of the lines, `Unsupported` from DTSTART.";
     "start-basis-before-duration-value", Profile("Building a series"), [],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDURATION:P1DT\nDTSTART;TZID=America/New_York:20240813T100000"]), Build
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDURATION:P\nDTSTART:20240813T100000"]), Build
         => BuildFails(Fault::MixedTimeBases), "The faults of DTSTART come before those of DURATION, whatever the order of the lines.", "With all faults of grammar first, `Invalid`.";
     "basis-before-repetition", Profile("Building a series"), [],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=America/New_York:20240813T100000\nDTSTART;TZID=America/New_York:20240813T100000"]), Build
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART:20240813T100000\nDTSTART:20240813T100000"]), Build
         => BuildFails(Fault::MixedTimeBases), "For one property the basis comes before a second occurrence.", "With all other faults first, `Invalid` for the repetition.";
     "repeated-start", Profile("Building a series"), [],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T100000\nDTSTART;TZID=Europe/Berlin:20240813T100000"]), Build
@@ -1160,11 +1202,44 @@ pub const BUILDING: &[Case] = cases![
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDURATION;LANGUAGE=de:PT1H"]), Build
         => BuildFails(Fault::UnsupportedParameter), "DURATION carries no parameter.", "";
     "duration-value-before-label", Profile("Building a series"), [],
-        berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:PT0S"]), Build
-        => BuildFails(Fault::Invalid), "A DURATION of zero is a fault of its value and comes before the missing label of DTSTART.", "Reported with the length at the end of step 5, `MissingTime` comes first.";
+        berlin_by(GAP_ERROR, NOON_MARCH, &["RECURRENCE-ID;TZID=Europe/Berlin:20240331T120000\nDTSTART;TZID=Europe/Berlin:20240331T024000\nDURATION:P"]), Build
+        => BuildFails(Fault::Invalid), "A DURATION without a number is a fault of its value and comes before the missing label of DTSTART.", "Reported with the length at the end of step 5, `MissingTime` comes first.";
     "negative-sequence", Profile("Building a series"), [9],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:-2"]), Build
         => BuildFails(Fault::Invalid), "Step 3 reads SEQUENCE, also of a cancelled override, and a negative one is a fault.", "Compared as integers, the series is built without August 13.";
+    "sequence-twice-with-one-value", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:2\nSEQUENCE:2", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:1"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "The SEQUENCE is 2, which is greater than 1, so the cancelled one counts.", "`Invalid`, for the repetition.";
+    "sequence-with-two-values-alone", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:1\nSEQUENCE:2"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "The SEQUENCE is not known, and no other override has the key.", "`Invalid`, for the repetition.";
+    "sequence-with-two-values-that-decides", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:1\nSEQUENCE:3", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:2"]), Build
+        => BuildFails(Fault::Invalid), "With 1 the second override counts and with 3 the first.", "With the greater value, August 13 is cancelled.";
+    "empty-dtstamp-alone", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nDTSTAMP:"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "Nothing is compared with it.", "`Invalid`, for the empty value.";
+    "empty-dtstamp-after-a-sequence-that-decides", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSEQUENCE:2\nDTSTAMP:", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:1\nDTSTAMP:20240801T000000Z"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "SEQUENCE decides, and DTSTAMP is not compared.", "`Invalid`, for the empty value.";
+    "empty-dtstamp-that-decides", Profile("Two overrides with one key"), [9],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nDTSTAMP:", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTAMP:20240801T000000Z"]), Build
+        => BuildFails(Fault::ExpectedUtc), "The two have no SEQUENCE, so DTSTAMP decides, and one is not known.", "Read as missing, it is the least, and August 13 stands.";
+    "status-twice-with-one-value", Profile("Building a series"), [14],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSTATUS:cancelled"]), Items
+        => Are(&[("20240812T070000Z", "20240812T070000Z", "20240812T074500Z"), ("20240814T070000Z", "20240814T070000Z", "20240814T074500Z"), ("20240815T070000Z", "20240815T070000Z", "20240815T074500Z")]),
+        "The two values are one.", "`Invalid`, for the repetition.";
+    "status-twice-with-two-values", Profile("Building a series"), [14],
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED\nSTATUS:CONFIRMED"]), Build
+        => BuildFails(Fault::Invalid), "One says that August 13 is off and the other that it is on.", "With the first, August 13 is cancelled.";
+    "rule-that-ends-before-the-start", Profile("Building a series"), [5],
+        utc("DTSTART:20240205T140000Z\nDURATION:PT90M\nRRULE:FREQ=WEEKLY;UNTIL=20240204T000000Z\nRDATE:20240212T140000Z,20240219T140000Z", &["RECURRENCE-ID:20240212T140000Z\nDTSTART:20240212T160000Z\nDURATION:PT1H", "RECURRENCE-ID:20240205T140000Z\nDTSTART:20240205T170000Z\nDURATION:PT1H"]), Items
+        => Are(&[("20240205T140000Z", "20240205T170000Z", "20240205T180000Z"), ("20240212T140000Z", "20240212T160000Z", "20240212T170000Z"), ("20240219T140000Z", "20240219T140000Z", "20240219T153000Z")]),
+        "The rule gives nothing, not even February 5. The dates stand, and so do both overrides, one of them for no instance.", "Without the override of no instance, February 12 and 19.";
     "malformed-dtstamp-of-a-dropped-override", Profile("Building a series"), [9],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTAMP:20240801Z", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:4"]), Build
         => BuildFails(Fault::Invalid), "A date with a Z is no date-time. Step 3 reads it before step 4 drops the override.", "Checked in step 5, the dropped override has no fault and the series is built.";
@@ -1192,7 +1267,7 @@ pub const BUILDING: &[Case] = cases![
         berlin(AUGUST, &["RECURRENCE-ID;RANGE=THISANDPRIOR;TZID=Europe/Berlin:20240813T090000\nSTATUS:CANCELLED", "RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nSEQUENCE:1"]), Build
         => BuildFails(Fault::UnsupportedParameter), "Step 3 reads every override, also a cancelled one that step 4 would drop.", "Ignoring it, the series is that of the master.";
     "basis-before-end-and-duration", Profile("Building a series"), [],
-        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=America/New_York:20240813T090000\nDTEND;TZID=America/New_York:20240813T100000\nDURATION:PT1H"]), Build
+        berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART:20240813T090000\nDTEND:20240813T100000\nDURATION:PT1H"]), Build
         => BuildFails(Fault::MixedTimeBases), "In step 5 the basis comes before DTEND together with DURATION.", "";
     "end-and-duration", Profile("Building a series"), [],
         berlin(AUGUST, &["RECURRENCE-ID;TZID=Europe/Berlin:20240813T090000\nDTSTART;TZID=Europe/Berlin:20240813T100000\nDTEND;TZID=Europe/Berlin:20240813T110000\nDURATION:PT1H"]), Build

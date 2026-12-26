@@ -19,6 +19,7 @@ pub mod vtimezone_reference;
 pub use ical_sides::{cases, instant, on_every_core, Given, Item, Place};
 
 use cases::Kind;
+use ical_sides::ical_waits::waits_in;
 use ical_sides::{agrees, bundled, found, listed, place_of, said};
 use occura::recurrence::ical::{self as reader, Event, FileZones, Stream};
 use occura::recurrence::{self as engine, IanaZones, Instant, LocalDateTime, LocalMapping, Zones};
@@ -44,8 +45,11 @@ pub struct Row<Z> {
     pub line: usize,
     /// The items that meet the window, in the order (start, key).
     pub gives: Result<Vec<Item>, Place>,
-    /// The zone that a row without a fault takes from the file.
+    /// The zone of the series, if a row without a fault takes it from the file.
     pub zone: Option<Z>,
+    /// Those that an end or an override takes from the file besides, by name. The evaluator has
+    /// no accessor for them.
+    pub others: Vec<Z>,
 }
 
 /// A zone of the model.
@@ -82,34 +86,36 @@ pub fn model(octets: &[u8], mode: Mode, given: &Given) -> Answer<Zone> {
     let objects = objects(octets);
 
     let build = |row: &ical::Row| {
-        // The names for which the resolver gave the zone.
-        let resolved = RefCell::new(BTreeSet::new());
-        let zones = |name: &str| {
-            let zone = given.model_zone(name)?;
-            resolved.borrow_mut().insert(name.to_string());
-            Ok(zone)
-        };
+        // The names whose zone the file gave.
+        let defined = RefCell::new(BTreeSet::new());
+        let zones = |name: &str| given.model_zone(name);
         let context = ical::Context {
             zones: &zones,
             projection: projection.as_ref(),
             policy: given.model_policy(),
         };
-        let series = file.compile(row, mode, context).map_err(said)?;
+        let tell = |name: &str| {
+            defined.borrow_mut().insert(name.to_string());
+        };
+        let series = file.compile_and_tell(row, mode, context, &tell);
+        let series = series.map_err(said)?;
         let items = listed(&series, given.window)?;
-        // A zoned series has asked for its zone. If not the resolver, the file gave it.
+        let mut defined = defined.into_inner();
+        let zone_of = |name: &String| {
+            let defined = file.definition(row, name).expect("a definition");
+            defined.map(taken).map_err(said)
+        };
         let zone = match &series.basis {
-            Some(ical::Basis::Zoned(name)) if !resolved.borrow().contains(name) => {
-                let defined = file.definition(row, name).expect("a definition");
-                Some(taken(defined.map_err(said)?))
-            }
+            Some(ical::Basis::Zoned(name)) if defined.remove(name) => Some(zone_of(name)?),
             _ => None,
         };
-        Ok((items, zone))
+        let others = defined.iter().map(zone_of).collect::<Result<Vec<_>, _>>()?;
+        Ok((items, zone, others))
     };
     let row = |row: &ical::Row| {
-        let (gives, zone) = match build(row) {
-            Ok((items, zone)) => (Ok(items), zone),
-            Err(fault) => (Err(fault), None),
+        let (gives, zone, others) = match build(row) {
+            Ok((items, zone, others)) => (Ok(items), zone, others),
+            Err(fault) => (Err(fault), None, vec![]),
         };
         Row {
             object: Some(objects.iter().filter(|&&begin| begin < row.line).count()),
@@ -123,6 +129,7 @@ pub fn model(octets: &[u8], mode: Mode, given: &Given) -> Answer<Zone> {
             line: row.line,
             gives,
             zone,
+            others,
         }
     };
     Ok(file.rows.iter().map(row).collect())
@@ -196,24 +203,44 @@ pub fn compiled(
         method: event.method().map(String::from),
         line: event.line(),
         zone: version.filter(|_| gives.is_ok()),
+        others: vec![],
         gives,
     }
 }
 
 // ---------------------------------------------------------------- comparing rows
 
-/// Each difference of the answers of both sides to one file. The zone of a row is compared by
+/// What differs in the answers of both sides to one file.
+#[derive(Default)]
+pub struct Differences {
+    pub texts: Vec<String>,
+    /// The lines of the rows that differ and [wait for step 2 of #241](waits_in). They are in no
+    /// text. Step 2 removes this.
+    pub waiting: Vec<usize>,
+}
+
+impl From<String> for Differences {
+    fn from(text: String) -> Differences {
+        Differences {
+            texts: vec![text],
+            waiting: vec![],
+        }
+    }
+}
+
+/// Each difference of the answers of both sides to one file. The zone of a series is compared by
 /// its version, the hash of its table.
-pub fn differences(model: &Answer<Zone>, evaluator: &Answer<String>) -> Vec<String> {
+pub fn differences(octets: &[u8], model: &Answer<Zone>, evaluator: &Answer<String>) -> Differences {
     let (model, evaluator) = match (model, evaluator) {
         (Ok(model), Ok(evaluator)) => (model, evaluator),
-        (Err(model), Err(evaluator)) if agrees(model, evaluator) => return vec![],
+        (Err(model), Err(evaluator)) if agrees(model, evaluator) => return Differences::default(),
         (model, evaluator) => {
             let sides = (model.as_ref().err(), evaluator.as_ref().err());
-            return vec![format!("stream: model and evaluator {sides:?}")];
+            return format!("stream: model and evaluator {sides:?}").into();
         }
     };
     let mut out = Vec::new();
+    let mut waiting = Vec::new();
     if model.len() != evaluator.len() {
         let numbers = (model.len(), evaluator.len());
         out.push(format!("number of rows: {numbers:?}"));
@@ -239,6 +266,12 @@ pub fn differences(model: &Answer<Zone>, evaluator: &Answer<String>) -> Vec<Stri
             (Err(model), Err(evaluator)) => agrees(model, evaluator),
             (model, evaluator) => model == evaluator,
         };
+        if let (false, Err(fault)) = (gives, &evaluator.gives) {
+            if waits_in(octets, fault) {
+                waiting.push(model.line);
+                continue;
+            }
+        }
         if !gives {
             differ("row", &(&model.gives, &evaluator.gives));
         }
@@ -247,7 +280,10 @@ pub fn differences(model: &Answer<Zone>, evaluator: &Answer<String>) -> Vec<Stri
             differ("zone", &(ours, &evaluator.zone));
         }
     }
-    out
+    Differences {
+        texts: out,
+        waiting,
+    }
 }
 
 /// Whether an offset holds at an instant: whether the reading that it gives there has the

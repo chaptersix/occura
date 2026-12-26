@@ -9,6 +9,8 @@
 #[allow(dead_code)]
 #[path = "../../design/duration_reference.rs"]
 mod model;
+#[path = "../../design/series_waits.rs"]
+mod series_waits;
 
 use libfuzzer_sys::fuzz_target;
 use model::{Answer, Fault, Fold, Side, Source};
@@ -567,11 +569,15 @@ fn member(bytes: &mut Bytes, table: &Table, anchor: i64) -> Option<(Plan, Source
             }
         }
         (compiled, modelled) => {
-            assert_eq!(
-                compiled.map(|_| ()).map_err(|e| fault(&e)),
-                modelled.map(|_| ()),
-                "compiling {case}"
-            );
+            let compiled = compiled.map(|_| ()).map_err(|e| fault(&e));
+            let modelled = modelled.map(|_| ());
+            if let (Err(got), true) = (&compiled, compiled != modelled) {
+                // The model accepts a form that the engine still refuses.
+                if series_waits::waits([&text].into_iter(), &format!("{got:?}")) {
+                    return None;
+                }
+            }
+            assert_eq!(compiled, modelled, "compiling {case}");
             None
         }
     }

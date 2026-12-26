@@ -119,6 +119,7 @@ fn is(fault: Fault, error: &Error) -> bool {
         Fault::UnsupportedProperty => *error == Error::Unsupported(Reason::Property),
         Fault::UnsupportedParameter => *error == Error::Unsupported(Reason::Parameter),
         Fault::MixedTimeBases => *error == Error::Unsupported(Reason::MixedTimeBases),
+        Fault::ExpectedUtc => *error == Error::Unsupported(Reason::ExpectedUtc),
         Fault::MissingZone => *error == Error::MissingZone,
         Fault::Unsynchronized => *error == Error::Unsynchronized,
         Fault::InputLimit => *error == Error::InputLimit,
@@ -242,16 +243,58 @@ fn cases() -> impl Iterator<Item = &'static Case> {
     ALL.iter().flat_map(|part| part.iter())
 }
 
+/// The cases that wait for step 2 of #241: the profile, the cases and the model have the new
+/// answer, and the evaluator still refuses the series with the fault given here. The list is
+/// strict: a case in it that agrees fails the test, and so does one that differs and is not
+/// in it. Step 2 removes it.
+const WAITS_FOR_STEP_2_OF_241: &[(&str, Fault)] = &[
+    ("end-at-the-key", Fault::Invalid),
+    ("date-end-at-the-key", Fault::Invalid),
+    ("date-of-zero-days", Fault::Invalid),
+    ("duration-of-zero", Fault::Invalid),
+    ("duration-with-a-t-at-its-end", Fault::Invalid),
+    ("utc-start-zoned-end", Fault::MixedTimeBases),
+    ("zoned-start-utc-end", Fault::MixedTimeBases),
+    ("range-with-a-utc-end", Fault::MixedTimeBases),
+    ("range-without-a-length", Fault::Invalid),
+    ("start-in-another-zone", Fault::MixedTimeBases),
+    ("end-in-another-zone", Fault::MixedTimeBases),
+    ("no-master-utc-and-zoned-dates", Fault::MixedTimeBases),
+    ("sequence-twice-with-one-value", Fault::Invalid),
+    ("sequence-with-two-values-alone", Fault::Invalid),
+    ("empty-dtstamp-alone", Fault::ExpectedUtc),
+    (
+        "empty-dtstamp-after-a-sequence-that-decides",
+        Fault::ExpectedUtc,
+    ),
+    ("status-twice-with-one-value", Fault::Invalid),
+    ("rule-that-ends-before-the-start", Fault::Invalid),
+];
+
 #[test]
 fn the_evaluator_agrees_with_every_case() {
     let mut different = vec![];
     let mut run = 0;
+    let mut waits = 0;
     for case in cases() {
         run += 1;
+        let name = case.name;
+        let entry = WAITS_FOR_STEP_2_OF_241.iter().find(|entry| entry.0 == name);
+        if let Some(&(_, old)) = entry {
+            let refused = build(&case.series).map(|_| ());
+            let agrees = difference(case).is_none();
+            assert!(!agrees, "{name} no longer waits for step 2 of #241");
+            assert!(
+                refused.is_err_and(|error| is(old, &error)),
+                "{name}: {old:?}"
+            );
+            waits += 1;
+            continue;
+        }
         if let Some(got) = difference(case) {
             different.push(format!("{}: {got}, not {:?}", case.name, case.expect));
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n"));
-    assert_eq!(run, 344);
+    assert_eq!((run, waits), (363, WAITS_FOR_STEP_2_OF_241.len()));
 }

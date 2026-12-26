@@ -150,8 +150,11 @@ impl Comparison {
     }
 
     fn zones(&mut self, found: &[Row<Zone>], stated: &[Defined]) {
-        let of = |row: &Row<Zone>| row.zone.as_ref().map(|z| (row.object, z.name.clone()));
-        let taken: BTreeSet<_> = found.iter().filter_map(of).collect();
+        let of = |row: &Row<Zone>| {
+            let named = zones_of(row).map(|zone| (row.object, zone.name.clone()));
+            named.collect::<Vec<_>>()
+        };
+        let taken: BTreeSet<_> = found.iter().flat_map(of).collect();
         let named = |zone: &Defined| (Some(zone.object), zone.name.to_string());
         self.same(
             "zones",
@@ -166,11 +169,18 @@ impl Comparison {
                 Rest::Continues(later) => self.counts.later += later.len(),
             }
             // Each row has its own copy.
-            for row in found.iter().filter(|&row| of(row) == Some(named(zone))) {
-                self.zone(row.zone.as_ref().expect("it has a name"), zone);
+            for row in found.iter().filter(|row| row.object == Some(zone.object)) {
+                for found in zones_of(row).filter(|found| found.name == zone.name) {
+                    self.zone(found, zone);
+                }
             }
         }
     }
+}
+
+/// Every zone that a row takes from its file.
+fn zones_of(row: &Row<Zone>) -> impl Iterator<Item = &Zone> {
+    row.zone.iter().chain(&row.others)
 }
 
 fn place((fault, line, _): cases::Place) -> Place {
@@ -227,7 +237,7 @@ const COUNTS: [(&str, [usize; 9]); 11] = [
     ("OFFSETS", [12, 0, 15, 0, 21, 13, 13, 26, 0]),
     ("YEARS", [8, 0, 8, 2, 12, 6, 6, 6, 0]),
     ("FAULTS", [7, 0, 7, 5, 4, 2, 2, 4, 0]),
-    ("GAPS", [17, 0, 24, 1, 48, 16, 15, 30, 3]),
+    ("GAPS", [20, 0, 27, 1, 53, 20, 19, 38, 3]),
     ("PERIODS", [50, 0, 51, 27, 48, 24, 23, 42, 5]),
     ("SIZES", [18, 0, 18, 8, 20, 10, 10, 20, 0]),
 ];
@@ -275,6 +285,16 @@ fn the_model_gives_every_case() {
 
 // ---------------------------------------------------------------- both sides
 
+/// The rows with a form of #241 that the evaluator still refuses, by the case and the line of
+/// the row. One that agrees fails the test, as does one that differs and is not here. Step 2
+/// removes this.
+const WAITS_FOR_STEP_2_OF_241: [(&str, usize); 4] = [
+    ("end-in-a-faulty-definition", 17),
+    ("end-in-the-zone-of-a-definition", 17),
+    ("override-in-the-zone-of-a-definition", 17),
+    ("two-definitions-of-one-zone-are-two-bases", 30),
+];
+
 /// What both sides were compared on in a case.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Both {
@@ -286,6 +306,8 @@ struct Both {
     taken: usize,
     /// Names asked for, in each row: with a zone, with a fault, and undefined.
     names: [usize; 3],
+    /// The lines of the rows that wait.
+    waiting: Vec<usize>,
     differences: Vec<String>,
 }
 
@@ -293,8 +315,10 @@ struct Both {
 fn both(case: &Case, model: &Answer) -> Both {
     let octets = octets(case);
     let evaluator = evaluator(&[&octets], case.mode, &Given::case(&case.case)).remove(0);
+    let found = sides::differences(&octets, model, &evaluator);
     let mut out = Both {
-        differences: sides::differences(model, &evaluator),
+        differences: found.texts,
+        waiting: found.waiting,
         ..Both::default()
     };
     let Ok(model) = model else {
@@ -309,7 +333,7 @@ fn both(case: &Case, model: &Answer) -> Both {
             }
             Err(_) => out.rows[1] += 1,
         }
-        out.taken += usize::from(row.zone.is_some());
+        out.taken += zones_of(row).count();
     }
     // Every name in the file, in every row, whether the row asks for it or not. The zone
     // that a row took has been compared above, by its version. `every_zone_that_a_row_takes`
@@ -318,8 +342,7 @@ fn both(case: &Case, model: &Answer) -> Both {
     let definitions = definitions.expect("no fault of the stream");
     for (row, answer) in model.iter().enumerate() {
         for name in names(&octets) {
-            let taken = answer.zone.as_ref();
-            if taken.is_some_and(|zone| zone.name == name) {
+            if zones_of(answer).any(|zone| zone.name == name) {
                 out.names[0] += 1;
                 continue;
             }
@@ -349,7 +372,7 @@ fn every_zone_that_a_row_takes() {
         let definitions = Definitions::read(&octets).expect("the same rows");
         let definitions = definitions.expect("no fault of the stream");
         let zones = rows.iter().enumerate();
-        let zones = zones.filter_map(|(row, answer)| Some((row, answer.zone.as_ref()?)));
+        let zones = zones.flat_map(|(row, answer)| zones_of(answer).map(move |zone| (row, zone)));
         let compared = zones.map(|(row, zone)| {
             let same = definitions.zone(row, &zone.name);
             let same = same.unwrap_or_else(|text| panic!("{}: {text}", case.case.name));
@@ -358,7 +381,7 @@ fn every_zone_that_a_row_takes() {
         compared.count()
     });
     // As in the test below.
-    assert_eq!(taken.iter().sum::<usize>(), 133);
+    assert_eq!(taken.iter().sum::<usize>(), 137);
 }
 
 /// Every case through both sides, with each name of a definition or a date. A case that is
@@ -370,8 +393,10 @@ fn both_sides_agree_on_every_case() {
     let answered: Vec<_> = cases.iter().zip(answers()).collect();
     let done = on_every_core(&answered, |((_, case), answer)| both(case, answer));
     let mut sum = Both::default();
+    let mut waiting = Vec::new();
     for ((_, case), found) in cases.iter().zip(done) {
         let name = case.case.name;
+        waiting.extend(found.waiting.iter().map(|&line| (name, line)));
         let texts = found.differences.iter();
         sum.differences
             .extend(texts.map(|text| format!("{name}: {text}")));
@@ -381,14 +406,17 @@ fn both_sides_agree_on_every_case() {
         (0..2).for_each(|place| sum.rows[place] += found.rows[place]);
         (0..3).for_each(|place| sum.names[place] += found.names[place]);
     }
-    assert_eq!(cases.len(), 205);
+    assert_eq!(cases.len(), 208);
+    waiting.sort_unstable();
+    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241);
     let expected = Both {
         stream_faults: 2,
         // As the cases state: see `COUNTS`.
-        rows: [141, 184],
-        items: 263,
-        taken: 133,
-        names: [229, 1_465, 80],
+        rows: [144, 184],
+        items: 268,
+        taken: 137,
+        names: [231, 1_466, 83],
+        waiting: vec![],
         differences: vec![],
     };
     assert_eq!(sum, expected);

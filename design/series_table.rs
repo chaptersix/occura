@@ -24,12 +24,12 @@ const WITHOUT_RULES: [&str; 4] = [
 ];
 
 /// The cases about an override with a TZID that is not the zone of the series.
-const FOREIGN: [&str; 17] = [
+const FOREIGN: [&str; 16] = [
     "no-master-another-zone",
     "no-master-first-key-in-another-zone",
     "no-master-key-before-start",
-    "start-basis-before-duration-value",
-    "basis-before-repetition",
+    "range-that-starts-in-another-zone",
+    "end-in-another-zone",
     "start-in-another-zone",
     "key-in-another-zone",
     "key-in-a-zone-of-another-name",
@@ -41,17 +41,24 @@ const FOREIGN: [&str; 17] = [
     "step-5-goes-by-override",
     "dropped-dates-are-not-read",
     "cancelled-dates-are-not-read",
-    "basis-before-end-and-duration",
 ];
 
 /// The cases about an override whose text is at fault. Its lines are not checked.
-const MALFORMED: [&str; 6] = [
+const MALFORMED: [&str; 14] = [
     "malformed-key-before-start",
     "basis-before-repetition",
     "repeated-start",
     "forbidden-parameter",
     "unused-property",
     "malformed-dtstamp-of-a-dropped-override",
+    "sequence-twice-with-one-value",
+    "sequence-with-two-values-alone",
+    "sequence-with-two-values-that-decides",
+    "empty-dtstamp-alone",
+    "empty-dtstamp-after-a-sequence-that-decides",
+    "empty-dtstamp-that-decides",
+    "status-twice-with-one-value",
+    "status-twice-with-two-values",
 ];
 
 fn cases() -> impl Iterator<Item = &'static Case> {

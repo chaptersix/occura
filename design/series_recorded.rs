@@ -16,7 +16,7 @@ mod series_reference;
 use serde_json::Value;
 use series_reference::{self as model, Asked, Fault, Length, Zone, DAY};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -79,6 +79,8 @@ struct Line {
     name: String,
     zone: String,
     input: Input,
+    /// The zones that a DTSTART or DTEND names besides.
+    others: Vec<Zone>,
     attached: Option<(i64, i64)>,
     window: (i64, i64),
     value: Value,
@@ -110,7 +112,18 @@ fn lines(library: &str, set: &str) -> Vec<Line> {
         let window = &value["window"];
         let window = [0, 1].map(|at| seconds(window[at].as_str().unwrap()));
         let attached = value["attached"].as_array();
+        let named = overrides
+            .iter()
+            .flat_map(|text| text.split("TZID=").skip(1));
+        let named: BTreeSet<&str> = named
+            .filter_map(|rest| rest.split([':', ';']).next())
+            .collect();
+        let named = named
+            .into_iter()
+            .filter(|name| jiff_tzdb::get(name).is_some());
+        let others = named.map(|name| (*zone(name)).clone()).collect();
         Line {
+            others,
             name: text("case").unwrap(),
             zone: text("zone").unwrap(),
             input: Input {
@@ -153,7 +166,7 @@ impl Line {
         });
         let read = |text: &String| model::Override::read(text);
         let overrides: Result<Vec<_>, _> = input.overrides.iter().map(read).collect();
-        model::Series::build(master, &overrides?, zone, policy)
+        model::Series::build_with(master, &overrides?, zone, &self.others, policy)
     }
 
     /// The items of an input in the window.
@@ -771,23 +784,24 @@ fn ical_rs() {
     compare(
         IcalRs,
         "
-        cases 166 as the profile
+        cases 172 as the profile
         cases 38 CancelledStands
         cases 1 CancelledStands + StartlessIgnored
         cases 1 CancelledStands + StartlessIgnored + GapsSkipped
+        cases 1 CancelledStands + StartlessIgnored + KeyAsUtc
         cases 2 CancelledStands + GapsSkipped
         cases 1 CancelledStands + Readings
-        cases 25 StartlessIgnored
+        cases 26 StartlessIgnored
         cases 1 StartlessIgnored + GapsSkipped
         cases 3 ExdateWins
         cases 2 KeyAsUtc
         cases 19 GapsSkipped
         cases 1 Readings
         cases 9 otherwise
-        cases 22 not compared: Invalid
+        cases 21 not compared: Invalid
         cases 1 not compared: Master(Unsynchronized)
         cases 2 not compared: MissingZone
-        cases 19 not compared: MixedTimeBases
+        cases 12 not compared: MixedTimeBases
         cases 1 not compared: NotModelled
         cases 9 not compared: OutOfRange
         cases 3 not compared: Parameter
@@ -839,9 +853,10 @@ fn ical_rs() {
         # The days of a length from a start in UTC are 24 hours each.
         otherwise, utc-start-counts-days-in-the-zone: 20240309/220000 20240309/233000 \
           20240310/223000 | 20240309/220000 20240309/233000 20240310/233000
-        # The dates of a cancelled override are read.
-        otherwise, no-master-cancelled-start-does-not-count: 20240405/080000 20240405/080000 \
-          20240405/080000 | 20240406/100000 20240406/140000 20240406/140000
+        # The override without a start is ignored. No other value names Berlin, so the profile has
+        # no zone for the rest, and the habit has no answer.
+        otherwise, no-master-key-before-start: 20240406/080000 20240406/080000 \
+          20240406/080000 | nothing
         # The dates of a cancelled override are read.
         otherwise, cancelled-dates-are-not-read: nothing | 20240813/070000 20240812/230000 \
           20240813/130000
@@ -859,21 +874,21 @@ fn ical4j() {
     compare(
         Ical4j,
         "
-        cases 126 as the profile
+        cases 131 as the profile
         cases 5 CancelledStands
-        cases 2 CancelledStands + StartlessRemoves
+        cases 3 CancelledStands + StartlessRemoves
         cases 1 CancelledStands + StartlessRemoves + RangeOfOne
-        cases 20 StartlessRemoves
+        cases 22 StartlessRemoves
         cases 3 StartlessRemoves + RangeOfOne
         cases 11 OneByOne
         cases 92 RangeOfOne
         cases 2 RangeOfOne + GapsSkipped
         cases 1 RangeOfOne + Readings
         cases 1 GapsSkipped
-        cases 5 otherwise
-        cases 15 not compared: Invalid
+        cases 4 otherwise
+        cases 14 not compared: Invalid
         cases 2 not compared: MissingZone
-        cases 18 not compared: MixedTimeBases
+        cases 12 not compared: MixedTimeBases
         cases 1 not compared: NotModelled
         cases 9 not compared: OutOfRange
         cases 3 not compared: Parameter
@@ -906,9 +921,6 @@ fn ical4j() {
         # The days of a length from a start in UTC are 24 hours each.
         otherwise, utc-start-counts-days-in-the-zone: 20240309/220000 20240309/233000 \
           20240310/223000 | 20240309/220000 20240309/233000 20240310/233000
-        # The dates of a cancelled override are read.
-        otherwise, no-master-cancelled-start-does-not-count: 20240405/080000 20240405/080000 \
-          20240405/080000 | 20240406/080000 20240406/140000 20240406/140000
         # The dates of an override that gives way are read, and it stands.
         otherwise, dropped-dates-are-not-read: nothing | 20240813/070000 20240813/130000 \
           20240813/140000
@@ -927,21 +939,21 @@ fn ical_js() {
     compare(
         IcalJs,
         "
-        cases 76 as the profile
+        cases 81 as the profile
         cases 4 CancelledStands
         cases 1 CancelledStands + UnmatchedDropped + Readings
         cases 1 CancelledStands + Readings
-        cases 3 StartMissing
+        cases 4 StartMissing
         cases 2 ExdateWins
         cases 1 ExdateWins + UnmatchedDropped
         cases 26 UnmatchedDropped
         cases 7 LastGiven
         cases 14 UtcShift
-        cases 50 Readings
+        cases 51 Readings
         cases 8 otherwise
-        cases 14 not compared: Invalid
+        cases 13 not compared: Invalid
         cases 1 not compared: Master(Unsynchronized)
-        cases 13 not compared: MixedTimeBases
+        cases 7 not compared: MixedTimeBases
         cases 1 not compared: NotModelled
         cases 7 not compared: OutOfRange
         cases 1 not compared: Parameter
@@ -1020,13 +1032,13 @@ fn libical() {
         cases 34 CancelledStands
         cases 4 CancelledStands + NoOverrides
         cases 1 CancelledStands + Readings
-        cases 179 NoOverrides
+        cases 186 NoOverrides
         cases 1 NoOverrides + Readings
         cases 2 NoOverrides + DatesInUtc
         cases 9 otherwise
-        cases 22 not compared: Invalid
+        cases 21 not compared: Invalid
         cases 1 not compared: Master(Unsynchronized)
-        cases 15 not compared: MixedTimeBases
+        cases 9 not compared: MixedTimeBases
         cases 1 not compared: NotModelled
         cases 9 not compared: OutOfRange
         cases 3 not compared: Parameter
@@ -1147,22 +1159,20 @@ fn every_case_that_is_not_compared() {
         "not compared",
         &found,
         "
-        Invalid: end-at-the-key end-before-the-start duration-of-zero unknown-range \
-          range-value-before-property range-value-before-basis malformed-key-before-start \
-          repeated-start duration-value-before-label negative-sequence \
-          malformed-dtstamp-of-a-dropped-override step-3-goes-by-override step-3-before-step-5 \
-          step-5-goes-by-override end-and-duration end-and-duration-before-label \
+        Invalid: end-before-the-start unknown-range range-value-before-property \
+          range-value-before-basis malformed-key-before-start basis-before-repetition \
+          repeated-start negative-sequence malformed-dtstamp-of-a-dropped-override \
+          step-3-goes-by-override step-3-before-step-5 step-5-goes-by-override \
+          basis-before-end-and-duration end-and-duration end-and-duration-before-label \
           timed-duration-on-a-date timed-duration-before-label end-label-after-start-label \
           label-before-order one-fault-fails-the-series cancelled-master-with-a-fault
         Master(Unsynchronized): master-fault-first
         MissingZone: no-master-another-zone no-master-first-key-in-another-zone
-        MixedTimeBases: utc-start-zoned-end zoned-start-utc-end start-in-another-zone \
-          key-in-another-zone key-in-a-zone-of-another-name floating-key-on-a-zoned-master \
-          date-key-on-a-zoned-master utc-key-on-a-floating-master utc-start-on-a-date-master \
-          timed-start-on-a-date-master zoned-key-on-a-utc-master no-master-two-zones \
-          no-master-key-before-start no-master-utc-and-floating no-master-cancelled-key-counts \
-          start-basis-before-duration-value basis-before-repetition key-basis-before-key-label \
-          basis-before-end-and-duration
+        MixedTimeBases: key-in-another-zone key-in-a-zone-of-another-name \
+          floating-key-on-a-zoned-master date-key-on-a-zoned-master \
+          utc-key-on-a-floating-master utc-start-on-a-date-master timed-start-on-a-date-master \
+          zoned-key-on-a-utc-master no-master-two-zones no-master-utc-and-floating \
+          no-master-cancelled-key-counts key-basis-before-key-label
         NotModelled: older-than-the-master
         OutOfRange: key-before-year-1 end-after-year-9999 longest-length length-over-the-limit \
           end-out-of-range-is-reported end-out-of-range-in-the-lookahead end-out-of-range-start \
@@ -1201,21 +1211,24 @@ fn every_case_that_is_not_compared() {
         inexpressible Ical4j: attached-length-is-the-masters
         inexpressible IcalJs: attached-length-is-the-masters nothing-written-no-master \
           nothing-written-no-master-date no-master no-master-range no-master-utc-and-a-zone \
-          no-master-zone-from-a-start no-master-utc-only no-master-no-overrides \
-          no-master-no-overrides-unmatched no-master-no-overrides-in-a-set \
-          no-master-cancelled-start-does-not-count no-master-all-cancelled no-master-exhausted \
-          work-for-each-override too-little-work-for-the-overrides every-range-is-examined \
-          work-for-each-range unmatched-without-a-master unmatched-needs-work
+          no-master-zone-from-a-start no-master-utc-only no-master-key-before-start \
+          no-master-no-overrides no-master-no-overrides-unmatched \
+          no-master-no-overrides-in-a-set no-master-cancelled-start-does-not-count \
+          no-master-all-cancelled no-master-exhausted work-for-each-override \
+          too-little-work-for-the-overrides every-range-is-examined work-for-each-range \
+          unmatched-without-a-master unmatched-needs-work
         inexpressible Libical: attached-length-is-the-masters nothing-written-no-master \
           nothing-written-no-master-date no-master no-master-range no-master-utc-and-a-zone \
-          no-master-zone-from-a-start no-master-utc-only no-master-no-overrides \
-          no-master-no-overrides-unmatched no-master-no-overrides-in-a-set \
-          no-master-cancelled-start-does-not-count no-master-all-cancelled no-master-exhausted \
-          work-for-each-override too-little-work-for-the-overrides every-range-is-examined \
-          work-for-each-range unmatched-without-a-master unmatched-needs-work
+          no-master-zone-from-a-start no-master-utc-only no-master-key-before-start \
+          no-master-no-overrides no-master-no-overrides-unmatched \
+          no-master-no-overrides-in-a-set no-master-cancelled-start-does-not-count \
+          no-master-all-cancelled no-master-exhausted work-for-each-override \
+          too-little-work-for-the-overrides every-range-is-examined work-for-each-range \
+          unmatched-without-a-master unmatched-needs-work
         many overrides: master-fault-before-the-limit as-many-overrides-as-allowed \
           one-override-too-many limit-counts-equal-keys limit-before-each-override \
           only-overrides-in-reach-are-examined a-long-override-puts-others-in-reach
+        refused Ical4j: start-basis-before-duration-value
     ",
     );
 }
@@ -1259,15 +1272,13 @@ fn every_library_against_the_profile() {
         &found,
         "
         Invalid, 2 libraries: unknown-range
-        Invalid, 3 libraries: duration-of-zero end-and-duration repeated-start
+        Invalid, 3 libraries: basis-before-end-and-duration basis-before-repetition \
+          end-and-duration repeated-start
         MissingZone, 2 libraries: no-master-another-zone no-master-first-key-in-another-zone
         MixedTimeBases, 2 libraries: floating-key-on-a-zoned-master \
-          no-master-cancelled-key-counts no-master-key-before-start no-master-two-zones \
-          no-master-utc-and-floating start-basis-before-duration-value
-        MixedTimeBases, 3 libraries: basis-before-end-and-duration basis-before-repetition \
-          date-key-on-a-zoned-master key-basis-before-key-label start-in-another-zone \
-          timed-start-on-a-date-master utc-key-on-a-floating-master utc-start-on-a-date-master \
-          utc-start-zoned-end zoned-start-utc-end
+          no-master-cancelled-key-counts no-master-two-zones no-master-utc-and-floating
+        MixedTimeBases, 3 libraries: date-key-on-a-zoned-master key-basis-before-key-label \
+          timed-start-on-a-date-master utc-key-on-a-floating-master utc-start-on-a-date-master
         NotModelled, 3 libraries: older-than-the-master
         OutOfRange, 3 libraries: end-after-year-9999 end-out-of-range-in-the-lookahead \
           end-out-of-range-is-reported end-out-of-range-start
@@ -1277,10 +1288,11 @@ fn every_library_against_the_profile() {
           property-before-label rdate-in-an-override rrule-in-an-override
         RangeOrPageSize, 3 libraries: cursor-checked-first reversed-window
         other items, 2 libraries: cancelled-range-between-two-instances \
-          no-master-cancelled-start-does-not-count no-master-exhausted no-master-utc-and-a-zone \
-          no-master-utc-only no-master-zone-from-a-start nothing-written-no-master \
-          nothing-written-no-master-date too-little-work-for-the-overrides unmatched-each-once \
-          unmatched-needs-work unmatched-without-a-master work-for-each-override
+          no-master-cancelled-start-does-not-count no-master-exhausted \
+          no-master-key-before-start no-master-utc-and-a-zone no-master-utc-only \
+          no-master-zone-from-a-start nothing-written-no-master nothing-written-no-master-date \
+          too-little-work-for-the-overrides unmatched-each-once unmatched-needs-work \
+          unmatched-without-a-master work-for-each-override
         other items, 3 libraries: cancelled-master cancelled-master-known-empty \
           cancelled-one-counts cancelled-override-with-dates floating-key-by-instant \
           unmatched-in-order unmatched-key-without-dates utc-start-counts-days-in-the-zone \
@@ -1422,13 +1434,26 @@ const CHOICES: [(u32, &str); 23] = [
     (22, "rrule-in-an-override"),
 ];
 
-/// The evaluator gives the items of the model for each recorded input, in its window.
+/// The recorded inputs that the evaluator refuses until step 2 of #241. The model has items for
+/// them. The list is strict in both directions, and step 2 removes it.
+const WAITS_FOR_STEP_2_OF_241: [&str; 5] = [
+    "duration-of-zero",
+    "duration-value-before-label",
+    "end-at-the-key",
+    "utc-start-zoned-end",
+    "zoned-start-utc-end",
+];
+
+/// The evaluator gives the items of the model for each recorded input, in its window. It is
+/// given one zone here, and so is the model.
 #[test]
 fn the_evaluator_equals_the_model() {
     use occura::recurrence as engine;
     let (mut compared, mut zones) = (0, BTreeMap::new());
+    let mut waiting = Vec::new();
     for set in SETS {
-        for line in lines("ical-rs-0.7.3", set) {
+        for mut line in lines("ical-rs-0.7.3", set) {
+            line.others.clear();
             if line.input.overrides.len() > FEW || line.attached.is_some() {
                 continue;
             }
@@ -1481,10 +1506,15 @@ fn the_evaluator_equals_the_model() {
                 // The model reads less of a master than the evaluator.
                 (_, Err(fault)) if fault == "NotModelled" => continue,
                 // `series_compared.rs` compares the faults.
+                (Err(_), Ok(_)) if WAITS_FOR_STEP_2_OF_241.contains(&&line.name[..]) => {
+                    waiting.push(line.name);
+                }
                 (theirs, ours) => assert!(theirs.is_err() && ours.is_err(), "{}", line.name),
             }
             compared += 1;
         }
     }
     assert_eq!(compared, 893);
+    waiting.sort_unstable();
+    assert_eq!(waiting, WAITS_FOR_STEP_2_OF_241);
 }

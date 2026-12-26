@@ -23,7 +23,10 @@ use std::sync::OnceLock;
 #[path = "../../design/vtimezone_reference.rs"]
 mod vtimezone_reference;
 
-use vtimezone_reference::{self as reference, ical_reference as model};
+use vtimezone_reference::{self as reference, ical_reference, ical_reference as model};
+
+#[path = "../../design/ical_waits.rs"]
+mod ical_waits;
 
 // ---------------------------------------------------------------- choices
 
@@ -512,7 +515,7 @@ fn clocks() -> &'static Clocks {
     })
 }
 
-const WINDOW: (&str, &str) = ("20240602T000000Z", "20240801T000000Z");
+const WINDOW: (&str, &str) = ("20240301T000000Z", "20241201T000000Z");
 
 /// The reader's side of the resolver.
 fn resolver(name: &str) -> Result<Zone, Error> {
@@ -522,7 +525,11 @@ fn resolver(name: &str) -> Result<Zone, Error> {
     }
 }
 
+/// Compares the series of a row. A row [waits](ical_waits) for step 2 of #241 if the reader
+/// refuses a form in it that the model accepts.
+#[allow(clippy::too_many_arguments)]
 fn compare_series<'a>(
+    octets: &[u8],
     file: &reference::File,
     row: &model::Row,
     event: &ical::Event<'a>,
@@ -577,16 +584,25 @@ fn compare_series<'a>(
     };
     let expected = file.compile(row, model_mode, context);
     let found = event.compile_with(file_zones, project.then_some(&zones.projecting), policy);
+    let waits = |model: Option<&Place>, reader: &ical::Fault| {
+        let same = model.is_some_and(|model| same_fault(model, reader));
+        let place = (format!("{:?}", reader.error()), reader.line());
+        !same && ical_waits::waits_in(octets, &place)
+    };
     let (series, found) = match (expected, found) {
         (Ok(series), Ok(found)) => (series, found),
         (Err(model), Err(reader)) => {
             let model = said(model);
+            if waits(Some(&model), &reader) {
+                return;
+            }
             return assert!(
                 same_fault(&model, &reader),
                 "row {}: {model:?}, {reader:?}",
                 row.line
             );
         }
+        (Ok(_), Err(reader)) if waits(None, &reader) => return,
         (model, reader) => panic!(
             "row {}: model {:?}, reader {:?}",
             row.line,
@@ -674,6 +690,13 @@ fn check(octets: &[u8], project: bool, variant: usize, mode: Mode) {
     };
     let lines: Vec<_> = stream.events().map(|event| event.line()).collect();
     let rows: Vec<_> = file.rows.iter().map(|row| row.line).collect();
+    let same_uids = file.rows.iter().map(|row| row.uid.as_deref());
+    let same_uids = same_uids.eq(stream.events().map(|event| event.uid()));
+    // The reader still refuses two equal UID lines, as a row without a UID.
+    if (rows != lines || !same_uids) && ical_waits::repeats_its_uid(&ical_waits::components(octets))
+    {
+        return;
+    }
     assert_eq!(rows, lines, "the lines of the rows");
     let mut defined = false;
     let mut file_zones = FileZones::new(mode, &resolver);
@@ -699,7 +722,16 @@ fn check(octets: &[u8], project: bool, variant: usize, mode: Mode) {
             });
             assert_eq!(model, reader, "row {}: its lines", row.line);
         }
-        compare_series(&file, row, &event, project, variant, mode, &mut file_zones);
+        compare_series(
+            octets,
+            &file,
+            row,
+            &event,
+            project,
+            variant,
+            mode,
+            &mut file_zones,
+        );
         // The definitions of an object are the same for all its rows.
         if !defined {
             defined = true;
