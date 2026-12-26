@@ -352,11 +352,11 @@ pub enum Mode {
 /// by its calendar object and its name. Use one for all events, so that no
 /// definition is built twice. It can serve the events of several streams.
 ///
-/// A definition of a few lines can take a second to build, or a megabyte to
-/// keep. A file can hold thousands of them, and each call of
-/// [`compile_with`](Event::compile_with) builds one at most. For files that are not
-/// trusted, bound the time and the number of calls, and take a new `FileZones`
-/// now and then to free the memory.
+/// An ordinary definition takes milliseconds to build. One of a few lines can take
+/// a good part of a second, or a megabyte to keep. A file can hold thousands of
+/// them, and each call of [`compile_with`](Event::compile_with) builds one at most.
+/// For files that are not trusted, bound the time and the number of calls, and take
+/// a new `FileZones` now and then to free the memory.
 ///
 /// ```
 /// use occura::recurrence::ical::{FileZones, Mode, Stream};
