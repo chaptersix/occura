@@ -169,7 +169,10 @@ impl Written {
     fn range(&self) -> Result<bool, Fault> {
         let mut written = self.parameters.iter().filter_map(|p| p.split_once('='));
         let range = written.find(|(name, _)| name.eq_ignore_ascii_case("RANGE"));
-        match range.map(|(_, value)| value) {
+        // "The value compares without regard to case, as that of VALUE does." A quoted one
+        // is another value.
+        let value = range.map(|(_, value)| value.to_ascii_uppercase());
+        match value.as_deref() {
             None => Ok(false),
             Some("THISANDFUTURE") => Ok(true),
             Some("THISANDPRIOR") => Err(Fault::Parameter),
