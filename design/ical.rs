@@ -1,5 +1,5 @@
-//! The tests of the model of the reader of calendar files. Nothing here uses
-//! Occura, because the engine does not read calendar files yet.
+//! The tests of the model of the reader of calendar files, and in `compared` its comparison
+//! with the reader. Nothing outside `compared` uses Occura.
 //!
 //! `examples!` holds every example of `docs/icalendar.md` except those of file C, which
 //! are in `vtimezone.rs`, with the outcome that the document states, and `the_examples_are_those_of_the_profile` compares the two
@@ -7,8 +7,14 @@
 //! hand from that document, from `docs/rfc5545.md` and from a calendar. Never paste
 //! what the model printed.
 mod ical_reference;
+#[allow(dead_code)]
+#[path = "kit.rs"]
+mod kit;
 #[allow(dead_code, unused_imports, clippy::duplicate_mod)]
 mod series_reference;
+#[allow(dead_code)]
+#[path = "ical_sides.rs"]
+mod sides;
 
 use ical_reference::*;
 use std::cell::RefCell;
@@ -4534,4 +4540,1389 @@ fn a_damaged_file_gives_an_answer() {
         answers[&true] > 1_000 && answers[&false] > 1_000,
         "{answers:?}"
     );
+}
+
+// ---------------------------------------------------------------- the reader
+
+mod generated {
+    //! Files drawn from their parts, so that proptest can shrink them. Each file is given to
+    //! both sides, and the answers are compared.
+    //!
+    //! Most values fit the row that they stand in, and the times lie around a change of the
+    //! offset. The others come from lists of odd values, and some lines or octets of the
+    //! finished file are damaged. A difference is reported with the shrunk file and decided
+    //! by the profile. Do not change the generator to avoid it.
+    use super::sides::cases::{Answer, Fault, Gap, Overlap, Setting, IANA};
+    use super::sides::{self, instant, Given};
+    use proptest::prelude::*;
+    use proptest::sample::{select, Index};
+
+    /// Which clock a value has.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Clock {
+        Zone(&'static str),
+        Utc,
+        Floating,
+        Date,
+    }
+
+    /// Hours from the start of the row.
+    type Hours = i64;
+
+    /// The value of a date property.
+    #[derive(Clone, Debug)]
+    pub enum Value {
+        /// On the clock of the row.
+        Own(Hours),
+        Other(Clock, Hours),
+        /// Everything after the name.
+        Odd(&'static str),
+    }
+
+    #[derive(Clone, Debug)]
+    pub enum Line {
+        Date(&'static str, Value),
+        /// The name, whether the values are on the clock of the row or in UTC, and each value
+        /// with the hours to the end if it is a period.
+        List(&'static str, bool, Vec<(Hours, Option<Hours>)>),
+        Raw(&'static str),
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct Row {
+        kind: &'static str,
+        uid: &'static str,
+        clock: Clock,
+        /// Hours and minutes after a day before a change of the offset.
+        change: &'static str,
+        start: (i64, i64),
+        master: Option<Vec<Line>>,
+        overrides: Vec<Vec<Line>>,
+    }
+
+    /// One damage of the finished file.
+    #[derive(Clone, Debug)]
+    pub enum Edit {
+        Remove,
+        Repeat,
+        SwapWithNext,
+        Before(&'static str),
+        /// After the name of the property.
+        Parameter(&'static str),
+        /// At the end of the line.
+        Append(&'static str),
+        Octet(Index, u8),
+        Fold(Index),
+        LowerCase,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct File {
+        /// Lines after VERSION in the first object.
+        calendar: Vec<&'static str>,
+        rows: Vec<Row>,
+        /// The place where a second object begins.
+        second: Option<Index>,
+        /// Whether the overrides stand before their masters.
+        backwards: bool,
+        edits: Vec<(Index, Edit)>,
+        line_feed_alone: bool,
+        projection: Option<&'static str>,
+        other: Option<&'static str>,
+        gap: Gap,
+        overlap: Overlap,
+        /// Hours after March 9 or November 2 where a narrow window begins, and how long it is.
+        /// Without it the window has every item.
+        window: Option<(bool, Hours, Hours)>,
+    }
+
+    const NEW_YORK: &str = "America/New_York";
+
+    fn hours() -> impl Strategy<Value = Hours> {
+        prop_oneof![
+            6 => (0..6_i64).prop_map(|days| days * 24),
+            2 => -30..150_i64,
+        ]
+    }
+
+    fn clock() -> impl Strategy<Value = Clock> {
+        prop_oneof![
+            6 => Just(Clock::Zone(NEW_YORK)),
+            2 => Just(Clock::Zone("Europe/Berlin")),
+            1 => Just(Clock::Zone("Depot")),
+            3 => Just(Clock::Utc),
+            2 => Just(Clock::Floating),
+            3 => Just(Clock::Date),
+        ]
+    }
+
+    /// What stands after the name of a date property.
+    const ODD: &[&str] = &[
+        ":",
+        ":x",
+        ":2024",
+        ":2024Z",
+        ";VALUE=DATE:20240309T120000",
+        ";VALUE=DATE:2024060",
+        ";VALUE=DATE:2024060x",
+        ";VALUE=DATE:20240309Z",
+        ";VALUE=DATE:20240230",
+        ";VALUE=DATE:20240309,20240310",
+        ";VALUE=DATE:20240309,x",
+        ";VALUE=DATE;TZID=America/New_York:20240309",
+        ";VALUE=date:20240309",
+        ";VALUE=\"DATE\":20240309",
+        ";VALUE=DATE-TIME:20240309T120000Z",
+        ";VALUE=TIME:120000",
+        ";VALUE=PERIOD:20240309T120000Z/PT1H",
+        ";VALUE=:20240309T120000Z",
+        ":20240309T120000Z,20240310T120000Z",
+        ";TZID=America/New_York:20240309T120000,20240310T120000",
+        ":20240309t120000z",
+        ":20240309T120060Z",
+        ":20240309T120061Z",
+        ":20240309T240000Z",
+        ":20240230T120000Z",
+        ":00000309T120000Z",
+        ":00010101T000000Z",
+        ":99991231T235959Z",
+        ":99991231T235959",
+        ";TZID=America/New_York:00010101T000000",
+        ";TZID=America/New_York:99991231T235959",
+        ";TZID=America/New_York:20240309T120000Z",
+        ";TZID=America/New_York;TZID=America/New_York:20240309T120000",
+        ";TZID=America/New_York,UTC:20240309T120000",
+        ";TZID=\"America/New_York\":20240309T120000",
+        ";TZID=\"America/New_York:20240309T120000",
+        ";TZID=America\"/New_York:20240309T120000",
+        ";TZID=:20240309T120000",
+        ";TZID=\"\":20240309T120000",
+        ";TZID=New^'York:20240309T120000",
+        ";TZID=New^nYork:20240309T120000",
+        ";TZID=Depot^^1:20240309T120000",
+        ";TZID=/America/New_York:20240309T120000",
+        ";TZID=Failing:20240309T120000",
+        ";TZID=America/New_York",
+        ";X-A:20240309T120000Z",
+        ";X-A=\"1;2:3\",4:20240309T120000Z",
+        ";RANGE=ALL:20240309T120000Z",
+        ";=:20240309T120000Z",
+        "",
+    ];
+
+    fn value() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            60 => hours().prop_map(Value::Own),
+            3 => (clock(), hours()).prop_map(|(clock, hours)| Value::Other(clock, hours)),
+            2 => select(ODD).prop_map(Value::Odd),
+        ]
+    }
+
+    /// The hours between a start and an end are few, and seldom none or negative.
+    fn end(name: &'static str) -> impl Strategy<Value = Line> {
+        let own = prop_oneof![
+            4 => 1..30_i64,
+            4 => (1..4_i64).prop_map(|days| days * 24),
+            1 => -2..1_i64,
+        ];
+        prop_oneof![
+            12 => own.prop_map(move |hours| Line::Date(name, Value::Own(hours))),
+            1 => value().prop_map(move |value| Line::Date(name, value)),
+        ]
+    }
+
+    fn duration() -> impl Strategy<Value = Line> {
+        let usual = &[
+            "DURATION:PT1H",
+            "DURATION:P1D",
+            "DURATION:P1DT2H",
+            "DURATION:P2W",
+        ];
+        let odd = &[
+            "DURATION:PT0S",
+            "DURATION:-PT1H",
+            "DURATION:+P1D",
+            "DURATION:p1dt1h",
+            "DURATION:P1W1D",
+            "DURATION:PT1H1S",
+            "DURATION:P",
+            "DURATION:1H",
+            "DURATION:P3652058D",
+            "DURATION:P3652059D",
+            "DURATION:P99999999999999999999D",
+            "DURATION;VALUE=DURATION:PT1H",
+            "DURATION;VALUE=TEXT:PT1H",
+            "DURATION;TZID=:PT1H",
+            "DURATION",
+        ];
+        prop_oneof![12 => select(usual), 1 => select(odd)].prop_map(Line::Raw)
+    }
+
+    fn rule() -> impl Strategy<Value = Line> {
+        let usual = &[
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "RRULE:FREQ=DAILY;COUNT=3",
+            "RRULE:FREQ=DAILY;INTERVAL=2;COUNT=4",
+            "RRULE:FREQ=DAILY",
+            "RRULE:FREQ=WEEKLY;COUNT=3",
+            "RRULE:FREQ=MONTHLY",
+            "RRULE:FREQ=YEARLY",
+            "RRULE:FREQ=HOURLY;INTERVAL=7;COUNT=9",
+            "RRULE:FREQ=HOURLY;COUNT=60",
+            "RRULE:FREQ=MINUTELY;INTERVAL=50;COUNT=80",
+            "RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,12,23;COUNT=20",
+            "RRULE:FREQ=WEEKLY;BYDAY=SA,SU,MO,TU",
+            "RRULE:FREQ=MONTHLY;BYDAY=SA,SU,FR,MO;BYSETPOS=1,2,3,4,-1;COUNT=8",
+            "RRULE:FREQ=DAILY;UNTIL=20240312T160000Z",
+            "RRULE:FREQ=DAILY;UNTIL=20241104T073000Z",
+        ];
+        let odd = &[
+            "RRULE:FREQ=DAILY;UNTIL=20240312",
+            "RRULE:FREQ=DAILY;UNTIL=20240312T120000",
+            "RRULE:FREQ=DAILY;UNTIL=20200101T000000Z",
+            "RRULE:FREQ=DAILY;UNTIL=2024031",
+            "RRULE:FREQ=DAILY;UNTIL=20240312T160060Z",
+            "RRULE:FREQ=DAILY;UNTIL=20240312T160000Z;COUNT=2",
+            "RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=3",
+            "RRULE:FREQ=WEEKLY;BYMONTHDAY=9",
+            "RRULE:FREQ=WEEKLY;BYDAY=1SA",
+            "RRULE:FREQ=DAILY;COUNT=0",
+            "RRULE:FREQ=DAILY;COUNT=+2",
+            "RRULE:FREQ=DAILY;COUNT=00002",
+            "RRULE:FREQ=DAILY;COUNT=2;COUNT=2",
+            "RRULE:FREQ=DAILY;X-A=1",
+            "RRULE:FREQ=DAILY;BYSECOND=60",
+            "RRULE:FREQ=DAILY;BYSECOND=0,60",
+            "RRULE:FREQ=DAILY;BYHOUR=24",
+            "RRULE:FREQ=DAILY;BYSETPOS=1",
+            "RRULE:FREQ=DAILY;BYHOUR=12;BYSETPOS=1",
+            "RRULE:FREQ=DAILY;",
+            "RRULE:FREQ= DAILY",
+            "RRULE:FREQ=DAILY;COUNT=2 ",
+            "RRULE:COUNT=2",
+            "RRULE:FREQ=OFTEN",
+            "RRULE:FREQ=",
+            "RRULE:freq=daily;count=2",
+            "RRULE:FREQ=DAILY;COUNT=2\u{e9}",
+            "RRULE:",
+            "RRULE",
+            "RRULE;VALUE=RECUR:FREQ=DAILY;COUNT=2",
+            "RRULE;VALUE=TEXT:FREQ=DAILY;COUNT=2",
+            "RRULE;TZID=;X-A=1:FREQ=DAILY;COUNT=2",
+            "RRULE;X-A:FREQ=DAILY;COUNT=2",
+        ];
+        prop_oneof![16 => select(usual), 1 => select(odd)].prop_map(Line::Raw)
+    }
+
+    fn list(name: &'static str) -> impl Strategy<Value = Line> {
+        let period = match name {
+            "RDATE" => {
+                prop::option::weighted(0.3, prop_oneof![9 => 1..30_i64, 1 => -1..1_i64]).boxed()
+            }
+            _ => Just(None).boxed(),
+        };
+        let values = prop::collection::vec((hours(), period), 1..4);
+        let odd: &[&'static str] = match name {
+            "RDATE" => &[
+                "RDATE;VALUE=PERIOD:20240311T160000Z/PT2H",
+                "RDATE;VALUE=PERIOD:20240311T160000Z/20240311T170000Z",
+                "RDATE;VALUE=PERIOD:20240311T160000Z/20240311T150000Z",
+                "RDATE;VALUE=PERIOD:20240311T160000Z/20240311T170000",
+                "RDATE;VALUE=PERIOD:20240311T160000Z",
+                "RDATE;VALUE=PERIOD:20240311T160060Z/PT0S",
+                "RDATE;VALUE=PERIOD:20240311T160060Z",
+                "RDATE;VALUE=PERIOD:20240311T160000Z/-PT1H",
+                "RDATE;VALUE=PERIOD:20240311T160000Z/x",
+                "RDATE;VALUE=PERIOD:/",
+                "RDATE;VALUE=PERIOD;TZID=America/New_York:20240311T120000/P1D,20240310T023000/PT1H",
+                "RDATE;VALUE=PERIOD;TZID=America/New_York:20240311T120000/20240310T023000",
+                "RDATE;VALUE=PERIOD;TZID=America/New_York:20240311T120000Z/PT1H",
+            ],
+            _ => &["EXDATE;VALUE=PERIOD:20240311T160000Z/PT2H", "EXDATE:,"],
+        };
+        let raw = select(ODD).prop_map(move |text| Line::Date(name, Value::Odd(text)));
+        prop_oneof![
+            24 => (any::<bool>(), values).prop_map(move |(own, values)| Line::List(name, own, values)),
+            1 => select(odd).prop_map(Line::Raw),
+            1 => raw,
+        ]
+    }
+
+    /// Lines that can stand in any component.
+    const ANY: &[&str] = &[
+        "SUMMARY:A meeting\\, with a comma",
+        "SUMMARY;X-A=\"x:Lunch",
+        "STATUS:CONFIRMED",
+        "STATUS:cancelled",
+        "STATUS;VALUE=TEXT:CANCELLED",
+        "STATUS;X-A:CANCELLED",
+        "STATUS: CANCELLED",
+        "SEQUENCE:2",
+        "SEQUENCE:-1",
+        "DTSTAMP:20240102T000000Z",
+        "DTSTAMP:x",
+        "UID:a",
+        "UID:",
+        "EXRULE:FREQ=DAILY",
+        "EXRULE;X-A",
+        "DUE:20240311T160000Z",
+        "DTEND:20240311T160000Z",
+        "DURATION:PT1H",
+        "BEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM",
+        "BEGIN:VALARM\r\nRoom 4\r\nEND:VALARM",
+        "BEGIN:X-A\r\nBEGIN:VEVENT\r\nUID:c\r\nEND:VEVENT\r\nEND:X-A",
+        "BEGIN:VEVENT\r\nEND:VEVENT",
+        "Room 4",
+        "",
+        " ",
+        ":x",
+        "END",
+    ];
+
+    fn master() -> impl Strategy<Value = Vec<Line>> {
+        let start = prop_oneof![
+            60 => Just(vec![Line::Date("DTSTART", Value::Own(0))]),
+            2 => value().prop_map(|value| vec![Line::Date("DTSTART", value)]),
+            1 => Just(vec![]),
+            1 => value().prop_map(|value| {
+                vec![Line::Date("DTSTART", Value::Own(0)), Line::Date("DTSTART", value)]
+            }),
+        ];
+        let end = prop_oneof![
+            4 => Just(None),
+            5 => end("DTEND").prop_map(Some),
+            4 => duration().prop_map(Some),
+        ];
+        let lists = prop_oneof![list("RDATE"), list("EXDATE")];
+        let more = prop::collection::vec(select(ANY).prop_map(Line::Raw), 1);
+        (
+            start,
+            end,
+            prop::option::weighted(0.75, rule()),
+            prop::collection::vec(lists, 0..3),
+            prop::option::weighted(0.1, more),
+            prop::option::weighted(0.2, any::<Index>()),
+        )
+            .prop_map(|(start, end, rule, lists, more, turn)| {
+                let mut lines = start;
+                lines.extend(end);
+                lines.extend(rule);
+                lines.extend(lists);
+                lines.extend(more.into_iter().flatten());
+                if let Some(turn) = turn.filter(|_| !lines.is_empty()) {
+                    let turn = turn.index(lines.len());
+                    lines.rotate_left(turn);
+                }
+                lines
+            })
+    }
+
+    fn overriding() -> impl Strategy<Value = Vec<Line>> {
+        let range = select(
+            &[
+                ";RANGE=THISANDFUTURE:20240311T160000Z",
+                ";RANGE=\"thisandfuture\";TZID=America/New_York:20240311T120000",
+                ";RANGE=THISANDPRIOR:20240311T160000Z",
+                ";RANGE=THISANDPRIOR,THISANDFUTURE:20240311T160000Z",
+                ";RANGE=ALL;VALUE=TIME:120000",
+                ";RANGE=;TZID=America/New_York:20240311T120000",
+            ][..],
+        );
+        let key = prop_oneof![
+            30 => value(),
+            1 => range.prop_map(Value::Odd),
+        ];
+        // Hours from the start of the row, and an override often starts days later.
+        let late = (4..9_i64).prop_map(|days| Line::Date("DTEND", Value::Own(days * 24)));
+        let end = prop_oneof![
+            10 => Just(None),
+            4 => late.prop_map(Some),
+            1 => end("DTEND").prop_map(Some),
+            3 => duration().prop_map(Some),
+        ];
+        let usual = &[
+            "SEQUENCE:0",
+            "SEQUENCE:1",
+            "SEQUENCE:+1",
+            "SEQUENCE:2",
+            "SEQUENCE:-0",
+            "SEQUENCE:2147483647",
+            "DTSTAMP:20240101T000000Z",
+            "DTSTAMP:20240102T000000Z",
+            "DTSTAMP:20240102t000000z",
+            "DTSTAMP;TZID=America/New_York:20240102T000000Z",
+        ];
+        let odd = &[
+            "SEQUENCE:-1",
+            "SEQUENCE:one",
+            "SEQUENCE:",
+            "SEQUENCE:2147483648",
+            "SEQUENCE;VALUE=TEXT:1",
+            "DTSTAMP:20240102T000000",
+            "DTSTAMP:2024Z",
+            "DTSTAMP;VALUE=DATE:20240102",
+            "DTSTAMP:20240630T235960Z",
+            "DTSTAMP:20240230T000000Z",
+        ];
+        let order = prop_oneof![9 => select(usual), 1 => select(odd)];
+        let recurring = select(
+            &[
+                "RRULE:FREQ=DAILY",
+                "RDATE;VALUE=TIME;X-A:1",
+                "EXDATE",
+                "EXRULE:x",
+            ][..],
+        );
+        let more = prop_oneof![
+            8 => Just("STATUS:CANCELLED").boxed(),
+            2 => select(ANY).boxed(),
+            1 => recurring.boxed(),
+        ];
+        (
+            key,
+            prop::option::weighted(0.7, value()),
+            end,
+            prop::collection::vec(order.prop_map(Line::Raw), 0..2),
+            prop::option::weighted(0.25, more.prop_map(Line::Raw)),
+            prop::option::weighted(0.02, value()),
+            prop::option::weighted(0.2, any::<Index>()),
+        )
+            .prop_map(|(key, start, end, order, more, again, turn)| {
+                let mut lines = vec![Line::Date("RECURRENCE-ID", key)];
+                lines.extend(start.map(|value| Line::Date("DTSTART", value)));
+                lines.extend(end);
+                lines.extend(order);
+                lines.extend(more);
+                lines.extend(again.map(|value| Line::Date("RECURRENCE-ID", value)));
+                if let Some(turn) = turn {
+                    let turn = turn.index(lines.len());
+                    lines.rotate_left(turn);
+                }
+                lines
+            })
+    }
+
+    fn row() -> impl Strategy<Value = Row> {
+        let kind = prop_oneof![8 => Just("VEVENT"), 2 => Just("VTODO"), 1 => Just("VJOURNAL")];
+        let uid = prop_oneof![
+            12 => select(&["UID:a", "UID:b", "UID:c", "UID:d"][..]),
+            1 => select(&[
+                "UID;X-A=1:a", "uid:a", "UID:A", "UID:a\\,b", "UID:a,b", "UID:a\\nb\\", "UID:", "UID", "UID;X-A:a", "UID;VALUE=URI:a",
+                "UID:a\r\nUID:b", "UID:\u{e9}", "",
+            ][..]),
+        ];
+        let start = (
+            prop_oneof![2 => Just(0), 1 => Just(1), 2 => Just(2), 1 => Just(3), 2 => Just(12), 1 => Just(23)],
+            select(&[0, 30][..]),
+        );
+        let overrides = prop_oneof![
+            4 => Just(vec![]).boxed(),
+            5 => prop::collection::vec(overriding(), 1..4).boxed(),
+        ];
+        (
+            kind,
+            uid,
+            clock(),
+            select(&["20240309", "20241102"][..]),
+            start,
+            prop::option::weighted(0.85, master()),
+            overrides,
+        )
+            .prop_map(|(kind, uid, clock, change, start, master, overrides)| Row {
+                kind,
+                uid,
+                clock,
+                change,
+                start,
+                master,
+                overrides,
+            })
+    }
+
+    pub fn edit() -> impl Strategy<Value = Edit> {
+        prop_oneof![
+            4 => Just(Edit::Remove),
+            2 => Just(Edit::Repeat),
+            2 => Just(Edit::SwapWithNext),
+            2 => select(ANY).prop_map(Edit::Before),
+            2 => select(&[";X-A=1", ";X-A", ";VALUE=DATE", ";TZID=UTC", ";=1", ";X-A=\"", ";X-A=a\"b"][..])
+                .prop_map(Edit::Parameter),
+            2 => select(&[" ", ",x", ";", "\t", "\u{1}", "\u{7f}", "\r", "\r\n ", "\r\n"][..]).prop_map(Edit::Append),
+            4 => (any::<Index>(), select(&b"\x00\t\n\r \"^,:;=\\0189TZz-+/\x7f\xc3\xe9\xff"[..]))
+                .prop_map(|(place, octet)| Edit::Octet(place, octet)),
+            3 => any::<Index>().prop_map(Edit::Fold),
+            1 => Just(Edit::LowerCase),
+        ]
+    }
+
+    pub fn file() -> impl Strategy<Value = File> {
+        let calendar = &[
+            "VERSION:2.0",
+            "VERSION:1.0",
+            "CALSCALE:gregorian",
+            "CALSCALE:JULIAN",
+            "METHOD:REQUEST",
+            "METHOD;X-A=1:cancel",
+            "METHOD:",
+            "METHOD;X-A:x",
+            "X-WR-TIMEZONE:Asia/Tokyo",
+            "X_A:1",
+            "BEGIN:VFREEBUSY\r\nUID:a\r\nEND:VFREEBUSY",
+            "BEGIN:VTIMEZONE\r\nTZID:Depot\r\nEND:VTIMEZONE",
+        ];
+        let calendar = prop_oneof![
+            4 => Just(vec![]),
+            2 => Just(vec!["METHOD:REQUEST"]),
+            1 => prop::collection::vec(select(calendar), 1..3),
+        ];
+        let gap = prop_oneof![4 => Just(Gap::Default), 1 => Just(Gap::Skip), 1 => Just(Gap::Error)];
+        let overlap = prop_oneof![
+            4 => Just(Overlap::Default),
+            1 => Just(Overlap::Later),
+            1 => Just(Overlap::Both),
+        ];
+        let edits = prop_oneof![
+            3 => Just(vec![]).boxed(),
+            1 => prop::collection::vec((any::<Index>(), edit()), 1..3).boxed(),
+        ];
+        let given = (
+            prop::option::weighted(0.85, select(&[NEW_YORK, "Europe/Berlin", "UTC"][..])),
+            prop::option::weighted(0.7, Just("Europe/Berlin")),
+            gap,
+            overlap,
+            prop::option::weighted(0.3, (any::<bool>(), -2..120_i64, 1..80_i64)),
+        );
+        (
+            calendar,
+            prop::collection::vec(row(), 1..3),
+            prop::option::weighted(0.1, any::<Index>()),
+            prop::bool::weighted(0.2),
+            edits,
+            prop::bool::weighted(0.1),
+            given,
+        )
+            .prop_map(
+                |(calendar, rows, second, backwards, edits, line_feed_alone, given)| {
+                    let (projection, other, gap, overlap, window) = given;
+                    File {
+                        calendar,
+                        rows,
+                        second,
+                        backwards,
+                        edits,
+                        line_feed_alone,
+                        projection,
+                        other,
+                        gap,
+                        overlap,
+                        window,
+                    }
+                },
+            )
+    }
+
+    impl Row {
+        /// A date after the name of its property.
+        fn date(&self, clock: Clock, hours: Hours) -> String {
+            let (parameters, value) = self.value(clock, hours);
+            format!("{parameters}:{value}")
+        }
+
+        fn value(&self, clock: Clock, hours: Hours) -> (String, String) {
+            let day = chrono::NaiveDate::parse_from_str(self.change, "%Y%m%d").unwrap();
+            let start = day.and_hms_opt(self.start.0 as u32, self.start.1 as u32, 0);
+            let time = start.unwrap() + chrono::TimeDelta::hours(hours);
+            let local = time.format("%Y%m%dT%H%M%S").to_string();
+            match clock {
+                Clock::Zone(name) => (format!(";TZID={name}"), local),
+                Clock::Utc => (String::new(), local + "Z"),
+                Clock::Floating => (String::new(), local),
+                Clock::Date => (";VALUE=DATE".into(), local[..8].into()),
+            }
+        }
+
+        fn line(&self, line: &Line) -> String {
+            match line {
+                Line::Raw(text) => text.to_string(),
+                Line::Date(name, value) => {
+                    let name = match (*name, self.kind) {
+                        ("DTEND", "VTODO") => "DUE",
+                        (name, _) => name,
+                    };
+                    let rest = match value {
+                        Value::Own(hours) => self.date(self.clock, *hours),
+                        Value::Other(clock, hours) => self.date(*clock, *hours),
+                        Value::Odd(text) => text.to_string(),
+                    };
+                    name.to_string() + &rest
+                }
+                Line::List(name, own, values) => {
+                    let period = values[0].1.is_some();
+                    let clock = match (self.clock, own) {
+                        (Clock::Zone(_), false) => Clock::Utc,
+                        (Clock::Date, _) if period => Clock::Floating,
+                        (clock, _) => clock,
+                    };
+                    let (mut parameters, _) = self.value(clock, 0);
+                    if period {
+                        parameters += ";VALUE=PERIOD";
+                    }
+                    let one = |&(hours, long): &(Hours, Option<Hours>)| {
+                        let start = self.value(clock, hours).1;
+                        match (period, long) {
+                            (true, Some(long)) if long % 2 == 0 => {
+                                format!("{start}/{}", self.value(clock, hours + long).1)
+                            }
+                            (true, long) => format!("{start}/PT{}H", long.unwrap_or(1).max(0)),
+                            (false, _) => start,
+                        }
+                    };
+                    let values: Vec<_> = values.iter().map(one).collect();
+                    format!("{name}{parameters}:{}", values.join(","))
+                }
+            }
+        }
+
+        fn components(&self) -> Vec<Vec<String>> {
+            let component = |lines: &Vec<Line>| {
+                let mut out = vec![format!("BEGIN:{}", self.kind)];
+                out.extend((!self.uid.is_empty()).then(|| self.uid.to_string()));
+                out.extend(lines.iter().map(|line| self.line(line)));
+                out.push(format!("END:{}", self.kind));
+                out
+            };
+            self.master
+                .iter()
+                .chain(&self.overrides)
+                .map(component)
+                .collect()
+        }
+    }
+
+    pub fn damage(lines: &mut Vec<Vec<u8>>, place: &Index, edit: &Edit) {
+        if lines.is_empty() {
+            return;
+        }
+        let place = place.index(lines.len());
+        let line = &mut lines[place];
+        match edit {
+            Edit::Remove => {
+                lines.remove(place);
+            }
+            Edit::Repeat => {
+                let line = line.clone();
+                lines.insert(place, line);
+            }
+            Edit::SwapWithNext => {
+                let next = (place + 1).min(lines.len() - 1);
+                lines.swap(place, next);
+            }
+            Edit::Before(text) => lines.insert(place, text.as_bytes().to_vec()),
+            Edit::Parameter(text) => {
+                let name = line.iter().position(|o| b":;".contains(o));
+                let name = name.unwrap_or(line.len());
+                line.splice(name..name, text.bytes());
+            }
+            Edit::Append(text) => line.extend(text.bytes()),
+            Edit::Octet(at, octet) if !line.is_empty() => {
+                let at = at.index(line.len());
+                line[at] = *octet;
+            }
+            Edit::Octet(_, octet) => line.push(*octet),
+            Edit::Fold(at) => {
+                let at = at.index(line.len() + 1);
+                line.splice(at..at, *b"\r\n ");
+            }
+            Edit::LowerCase => line.make_ascii_lowercase(),
+        }
+    }
+
+    /// The octets of a file, and what the caller gives with them.
+    pub fn write(file: &File) -> (Vec<u8>, Given) {
+        let mut components: Vec<_> = file.rows.iter().flat_map(Row::components).collect();
+        if file.backwards {
+            components.reverse();
+        }
+        let second = file.second.map(|place| place.index(components.len() + 1));
+        let mut lines = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into()];
+        lines.extend(file.calendar.iter().map(|line| line.to_string()));
+        for (place, component) in components.into_iter().enumerate() {
+            if second == Some(place) {
+                lines.extend(["END:VCALENDAR".into(), "BEGIN:VCALENDAR".into()]);
+            }
+            lines.extend(component);
+        }
+        lines.push("END:VCALENDAR".into());
+        let parts = lines.iter().flat_map(|line| line.split("\r\n"));
+        let mut lines: Vec<Vec<u8>> = parts.map(|line| line.as_bytes().to_vec()).collect();
+        for (place, edit) in &file.edits {
+            damage(&mut lines, place, edit);
+        }
+        let end: &[u8] = if file.line_feed_alone { b"\n" } else { b"\r\n" };
+        let octets: Vec<u8> = lines.iter().flat_map(|line| [line, end].concat()).collect();
+        let setting = Setting {
+            names: &[
+                ("Failing", Answer::Fails(Fault::OutOfRange)),
+                ("Depot^1", Answer::Zone(NEW_YORK)),
+            ],
+            projection: file.projection,
+            gap: file.gap,
+            overlap: file.overlap,
+            ..IANA
+        };
+        let window = match file.window {
+            // A DST error before the window does not fail a page, and the model gives the
+            // first of them all. So these files have the whole window.
+            Some((march, from, length)) if file.gap != Gap::Error => {
+                let day = ["20241102T000000Z", "20240309T000000Z"][usize::from(march)];
+                let from = instant(day) + from * 3_600;
+                (from, from + length * 3_600)
+            }
+            _ => sides::window(&octets),
+        };
+        let given = Given {
+            setting,
+            other: file.other,
+            defined: false,
+            window,
+        };
+        (octets, given)
+    }
+}
+
+mod compared {
+    //! The model against the reader, `occura::recurrence::ical`: on every file of the corpus,
+    //! on files that are drawn from their parts, and on damaged files of the corpus.
+    //!
+    //! The model, the reader, the written cases and this comparison have different authors.
+    //! A difference is reported with the smallest file and decided by the profile. Change
+    //! neither side, nor the generator, nor a pinned count, only to make this pass.
+    //!
+    //! [`DECIDED`] has the smallest files of each class of difference that is known, with
+    //! both answers. A class that is corrected on the side at fault fails there and has to
+    //! be removed, with its variant of `Known`.
+    use super::generated::{damage, edit, file, write, Edit};
+    use super::kit;
+    use super::sides::{cases, *};
+    use proptest::prelude::*;
+    use proptest::sample::Index;
+    use proptest::test_runner::RngSeed;
+    use std::sync::{Mutex, OnceLock};
+
+    const SEED: u64 = 0x0202_2026_1226;
+    /// The generated and the damaged files of a full run, and of the default one.
+    const CASES: [u32; 2] = [100_000, 60_000];
+    const SAMPLED: [u32; 2] = [3_000, 2_000];
+
+    // ------------------------------------------------------------ the corpus
+
+    /// The settings of a file that is no case: no projection zone and only the names of the
+    /// bundled data, and a projection zone with a zone for every other name.
+    fn settings(octets: &[u8]) -> [Given; 2] {
+        [
+            (None, None),
+            (Some("Europe/Paris"), Some("America/New_York")),
+        ]
+        .map(|(projection, other)| Given {
+            setting: cases::Setting {
+                projection,
+                ..cases::IANA
+            },
+            other,
+            defined: false,
+            window: window(octets),
+        })
+    }
+
+    /// Every file of the corpus, those that a case describes included, with its settings.
+    /// The files in `written/zones` are read without the zones that they define.
+    fn corpus() -> Vec<(String, Vec<u8>, Given)> {
+        let cases = cases::ALL.iter().copied().flatten();
+        let mut inputs: Vec<_> = cases
+            .map(|case| (case.name.to_string(), octets(case), Given::case(case)))
+            .collect();
+        for path in ["written", "vendored"].map(paths).concat() {
+            let octets = stored(&path);
+            for given in settings(&octets) {
+                inputs.push((path.clone(), octets.clone(), given));
+            }
+        }
+        inputs
+    }
+
+    #[test]
+    fn every_file_of_the_corpus() {
+        let inputs = corpus();
+        let found = on_every_core(&inputs, |(name, octets, given)| {
+            let model = model(octets, given);
+            let rows = model.as_ref().map_or(0, Vec::len);
+            let differ = differences(octets, &model, &reader(octets, given));
+            (name.clone(), rows, differ)
+        });
+        let rows: usize = found.iter().map(|(_, rows, _)| rows).sum();
+        for (name, _, differ) in &found {
+            assert!(differ.is_empty(), "{name}: {differ:?}");
+        }
+        assert_eq!((inputs.len(), rows), (1_994, 133_091));
+    }
+
+    // ------------------------------------------------------------ the known classes
+
+    /// The only row of a file with these lines in a VEVENT, whose BEGIN is line 3. An `@`
+    /// begins a further component of the same UID.
+    fn both(body: &str) -> (Vec<Difference>, [Result<Vec<Item>, Place>; 2]) {
+        let body = body
+            .replace('@', "|END:VEVENT|BEGIN:VEVENT|UID:a|")
+            .replace('|', "\r\n");
+        let file = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\n{body}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let file = file.as_bytes();
+        let given = Given {
+            setting: cases::IANA,
+            other: None,
+            defined: false,
+            window: window(file),
+        };
+        let answers = [model(file, &given), reader(file, &given)];
+        let differ = differences(file, &answers[0], &answers[1]);
+        let only = answers.map(|answer| match &answer.unwrap()[..] {
+            [row] => row.gives.clone(),
+            rows => panic!("{} rows", rows.len()),
+        });
+        (differ, only)
+    }
+
+    /// The class, the lines after the UID, the fault of the model, that of the reader, and the
+    /// line of both. The sentence above an entry says which side is at fault.
+    const DECIDED: &[(Known, &str, &str, &str, usize)] = &[
+        // docs/rfc5545.md, "The faults of a rule": "A second of 60 is
+        // `Unsupported(LeapSecond)`, except on a DATE start". There is no start, and its want
+        // is found after the faults of the rule. The reader is at fault.
+        (
+            Known::LeapWithoutStart,
+            "RDATE;VALUE=DATE:20240604|RRULE:FREQ=DAILY;BYSECOND=60",
+            "Unsupported(LeapSecond)",
+            "Invalid(MissingStart)",
+            3,
+        ),
+    ];
+
+    #[test]
+    fn the_known_differences() {
+        for &(class, body, model, reader, line) in DECIDED {
+            let expected = [model, reader].map(|fault| Err((fault.to_string(), line)));
+            let (differ, answers) = both(body);
+            assert_eq!(answers, expected, "{body}");
+            assert_eq!(differ.len(), 1, "{body}");
+            assert_eq!(differ[0].known, Some(class), "{body}");
+        }
+    }
+
+    /// docs/rfc5545.md, "An override for this and all later occurrences". Daily at 16:00Z for four
+    /// days, and from the third on an hour later or earlier, and an hour long. In the last window
+    /// the start of June 7 is before its end and the key is not.
+    #[test]
+    fn a_range_that_moves_both_ways() {
+        for (start, shift) in [("17", 3_600), ("15", -3_600)] {
+            let text = format!(
+                "BEGIN:VCALENDAR|BEGIN:VEVENT|UID:a|DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=4\
+                 |END:VEVENT|BEGIN:VEVENT|UID:a|RECURRENCE-ID;RANGE=THISANDFUTURE:20240606T160000Z\
+                 |DTSTART:20240606T{start}0000Z|DURATION:PT1H|END:VEVENT|END:VCALENDAR|"
+            );
+            let text = text.replace('|', "\r\n");
+            let [a, b, c, d] =
+                ["0604", "0605", "0606", "0607"].map(|day| instant(&format!("2024{day}T160000Z")));
+            let moved = |key| (key, key + shift, key + shift + 3_600);
+            let all = vec![(a, a, a), (b, b, b), moved(c), moved(d)];
+            for to in [d + 7_200, d - 1_800] {
+                let given = Given {
+                    setting: cases::IANA,
+                    other: None,
+                    defined: false,
+                    window: (a, to),
+                };
+                let mut expected = all.clone();
+                expected.retain(|item| item.1 < to);
+                for answer in [
+                    model(text.as_bytes(), &given),
+                    reader(text.as_bytes(), &given),
+                ] {
+                    assert_eq!(
+                        answer.unwrap()[0].gives,
+                        Ok(expected.clone()),
+                        "{shift} {to}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// docs/rfc5545.md: "A later range takes over from its key on." Daily at 16:00Z from June 4 to
+    /// 9: from June 5 on an hour later and an hour long, and from June 7 on an hour earlier than
+    /// 16:00Z and two hours long.
+    #[test]
+    fn the_later_of_two_ranges_wins() {
+        let (differ, answers) = both(
+            "DTSTART:20240604T160000Z|RRULE:FREQ=DAILY;COUNT=6\
+             @RECURRENCE-ID;RANGE=THISANDFUTURE:20240605T160000Z|DTSTART:20240605T170000Z|DURATION:PT1H\
+             @RECURRENCE-ID;RANGE=THISANDFUTURE:20240607T160000Z|DTSTART:20240607T150000Z|DURATION:PT2H",
+        );
+        let item = |day: i64, shift: i64, length: i64| {
+            let key = instant("20240604T160000Z") + (day - 4) * 86_400;
+            (key, key + shift * 3_600, key + (shift + length) * 3_600)
+        };
+        let expected = vec![
+            item(4, 0, 0),
+            item(5, 1, 1),
+            item(6, 1, 1),
+            item(7, -1, 2),
+            item(8, -1, 2),
+            item(9, -1, 2),
+        ];
+        assert!(differ.is_empty(), "{differ:?}");
+        assert_eq!(answers, [Ok(expected.clone()), Ok(expected)]);
+    }
+
+    /// The nearest files on which both sides give what the profile says.
+    #[test]
+    fn beside_the_known_differences() {
+        for (body, fault) in [
+            ("DTSTART;VALUE=DATE:20240230", "Invalid(DateOrTime)"),
+            ("DTSTART;VALUE=DATE:2024060", "Invalid(DateSyntax)"),
+            ("DTSTART;VALUE=DATE:20240604T120000", "Invalid(DateSyntax)"),
+            (
+                "DTSTART;VALUE=DATE:20240604|EXDATE;VALUE=DATE:20240604,",
+                "Invalid(DateSyntax)",
+            ),
+            // "A value with `VALUE=DATE` that isn't eight digits is `Invalid(DateSyntax)`,
+            // whatever its length."
+            ("DTSTART;VALUE=DATE:2024060x", "Invalid(DateSyntax)"),
+            (
+                "DTSTART;VALUE=DATE:20240604|DTEND;VALUE=DATE:2024060x",
+                "Invalid(DateSyntax)",
+            ),
+            (
+                "DTSTART;VALUE=DATE:20240604|RDATE;VALUE=DATE:20240605,+2024060",
+                "Invalid(DateSyntax)",
+            ),
+            (
+                "DTSTART;VALUE=DATE:20240604|EXDATE;VALUE=DATE:20240 04",
+                "Invalid(DateSyntax)",
+            ),
+            ("DTSTART:2024060", "Invalid(DateTimeSyntax)"),
+            // docs/rfc5545.md: "The values of a list in DTSTART or DTEND are read from left to
+            // right, each finished before the next: its form, its basis, and then whether it is a
+            // repetition."
+            (
+                "DTSTART;VALUE=DATE:20240604,20240605",
+                "Invalid(DuplicateStart)",
+            ),
+            (
+                "DTSTART:20240604T160000Z,20240605T160000Z",
+                "Invalid(DuplicateStart)",
+            ),
+            (
+                "DTSTART:20240604T160000Z,20240604T120000",
+                "Unsupported(MixedTimeBases)",
+            ),
+            (
+                "DTSTART:20240604T160000Z|DTEND:20240604T170000Z,20240604T180000Z",
+                "Invalid(DuplicateEnd)",
+            ),
+            (
+                "DTSTART:20240604T160000Z|DTEND;VALUE=DATE:20240605,x",
+                "Unsupported(MixedTimeBases)",
+            ),
+            (
+                "DTSTART;VALUE=DATE:20240604T160000Z,20240605",
+                "Invalid(DateParameters)",
+            ),
+            (
+                "DTSTART:20240230T160000Z,20240604T160000Z",
+                "Invalid(DateOrTime)",
+            ),
+            (
+                "DTSTART:20240604T160060Z,20240605T160000Z",
+                "Unsupported(LeapSecond)",
+            ),
+            // An override whose start has a zone and whose end is in UTC, twice. "A repetition is
+            // found at the second line, after the faults of that line" and of the first one, "its
+            // basis" included.
+            (
+                "RECURRENCE-ID:20240605T080000Z|DTSTART;TZID=Asia/Tokyo:20240605T180000\
+                 |DTEND:20240605T100000Z|DTEND:20240605T110000Z",
+                "Unsupported(MixedTimeBases)",
+            ),
+            ("DTSTART:20240604T120000,", "Invalid(DateTimeSyntax)"),
+            ("RRULE:FREQ=DAILY;BYSECOND=60", "Unsupported(LeapSecond)"),
+            (
+                "RDATE:20240604T160000Z|RRULE:FREQ=DAILY;BYSECOND=60",
+                "Unsupported(LeapSecond)",
+            ),
+            (
+                "RDATE;VALUE=DATE:20240604|RRULE:FREQ=DAILY",
+                "Invalid(MissingStart)",
+            ),
+        ] {
+            // The model can have the class alone.
+            let (differ, [_, reader]) = both(body);
+            assert!(differ.is_empty(), "{differ:?}");
+            assert_eq!(reader, Err((fault.to_string(), 3)), "{body}");
+        }
+    }
+
+    // ------------------------------------------------------------ drawn files
+
+    /// What a run compared.
+    type Tally = std::collections::BTreeMap<String, usize>;
+
+    /// Compares one input. A difference outside the known classes fails.
+    fn check(tally: &Mutex<Tally>, octets: &[u8], given: &Given, name: &dyn std::fmt::Display) {
+        let model = model(octets, given);
+        let mut found = Vec::new();
+        match &model {
+            Err(_) => found.push("a stream with a fault".to_string()),
+            Ok(rows) => found.extend(rows.iter().map(|row| {
+                let what = match &row.gives {
+                    Ok(items) if items.is_empty() => "a row without an item",
+                    Ok(_) => "a row with items",
+                    Err((_, 0)) => "a row with a fault of the query",
+                    Err(_) => "a row with a fault",
+                };
+                what.to_string()
+            })),
+        }
+        for difference in differences(octets, &model, &reader(octets, given)) {
+            let class = difference.known.unwrap_or_else(|| {
+                let Difference { row, text, .. } = &difference;
+                let Given { setting, other, window, .. } = given;
+                panic!("line {row}: {text}\n{setting:?}\nother names {other:?}, window {window:?}\n{name}")
+            });
+            found.push(format!("known: {class:?}"));
+        }
+        let mut tally = tally.lock().unwrap();
+        for found in found {
+            *tally.entry(found).or_default() += 1;
+        }
+    }
+
+    fn drawn(config: ProptestConfig) -> Tally {
+        let tally = Mutex::default();
+        kit::on_every_core(config, file!(), file, |file| {
+            let (octets, given) = write(&file);
+            check(&tally, &octets, &given, &String::from_utf8_lossy(&octets));
+        });
+        tally.into_inner().unwrap()
+    }
+
+    /// The files of the corpus that are not long.
+    fn short() -> &'static [(String, Vec<u8>)] {
+        static FILES: OnceLock<Vec<(String, Vec<u8>)>> = OnceLock::new();
+        FILES.get_or_init(|| {
+            let all = ["written", "vendored"].map(paths).concat().into_iter();
+            let all = all.map(|path| (path.clone(), stored(&path)));
+            // The rule without an end or an item is searched to the year 9999.
+            all.filter(|(path, octets)| octets.len() < 8_192 && !path.contains("endless"))
+                .collect()
+        })
+    }
+
+    /// A file of the corpus with a few lines or octets damaged. The failure names the file
+    /// and the damage, and does not print a vendored file.
+    fn damaged(config: ProptestConfig) -> Tally {
+        let tally = Mutex::default();
+        let strategy = || {
+            let edits = prop::collection::vec((any::<Index>(), edit()), 1..4);
+            (any::<Index>(), any::<bool>(), edits)
+        };
+        kit::on_every_core(config, file!(), strategy, |(place, second, edits)| {
+            let (path, octets) = place.get(short());
+            let octets = apply(octets, &edits);
+            let given = settings(&octets)[usize::from(second)];
+            check(&tally, &octets, &given, &format!("{path} with {edits:?}"));
+        });
+        tally.into_inner().unwrap()
+    }
+
+    fn apply(octets: &[u8], edits: &[(Index, Edit)]) -> Vec<u8> {
+        let mut lines: Vec<Vec<u8>> = octets.split(|&o| o == b'\n').map(<[u8]>::to_vec).collect();
+        for line in &mut lines {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        for (place, edit) in edits {
+            damage(&mut lines, place, edit);
+        }
+        lines.join(&b"\r\n"[..])
+    }
+
+    /// A saved failure would be replayed on top of the cases and counted. The failure prints
+    /// the shrunk file: add it to the written files or to a test here.
+    fn sample(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(SEED),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn full(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            failure_persistence: None,
+            ..kit::config(cases, SEED)
+        }
+    }
+
+    /// The first files of the fixed seed. `PROPTEST_CASES` and `PROPTEST_RNG_SEED` don't
+    /// change them: the two tests that begin with `every_` take both.
+    #[test]
+    fn generated_files_sample() {
+        let tally = drawn(sample(SAMPLED[0]));
+        assert!(tally["a row with items"] > 1_000, "{tally:?}");
+        assert!(tally["a row with a fault"] > 1_000, "{tally:?}");
+    }
+
+    #[test]
+    fn damaged_files_sample() {
+        let tally = damaged(sample(SAMPLED[1]));
+        assert!(tally["a row with items"] > 300, "{tally:?}");
+        assert!(tally["a row with a fault"] > 300, "{tally:?}");
+    }
+
+    /// What the files of the fixed seed give. If a side, a class or the generator changes,
+    /// look at what moved and why.
+    const GENERATED: &[(&str, usize)] = &[
+        ("a row with a fault", 74_114),
+        ("a row with a fault of the query", 450),
+        ("a row with items", 35_587),
+        ("a row without an item", 9_803),
+        ("a stream with a fault", 18_125),
+    ];
+    const DAMAGED: &[(&str, usize)] = &[
+        ("a row with a fault", 21_014),
+        ("a row with items", 10_238),
+        ("a row without an item", 2_648),
+        ("a stream with a fault", 30_694),
+    ];
+
+    fn pinned(found: &Tally, expected: &[(&str, usize)]) {
+        let ours = ["PROPTEST_CASES", "PROPTEST_RNG_SEED"].map(std::env::var_os);
+        if ours == [None, None] {
+            let found: Vec<(&str, usize)> = found.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+            assert_eq!(found, expected);
+        }
+    }
+
+    #[test]
+    #[ignore = "100,000 files. `mise run fresh-properties` runs them"]
+    fn every_generated_file() {
+        pinned(&drawn(full(CASES[0])), GENERATED);
+    }
+
+    #[test]
+    #[ignore = "60,000 files. `mise run fresh-properties` runs them"]
+    fn every_generated_damage() {
+        pinned(&damaged(full(CASES[1])), DAMAGED);
+    }
+
+    // ------------------------------------------------------------ planted faults
+
+    /// A fault that one side is given.
+    #[derive(Clone, Copy)]
+    enum Plant {
+        /// The side reads this line of the file as another one. The lines that a caller reads
+        /// stay as they were, so that the fault has to show in what the row gives.
+        Line(fn(&str) -> String),
+        Given(fn(&mut Given)),
+        Row(fn(&mut Row)),
+    }
+
+    fn without(name: &str, line: &str) -> String {
+        let named = line
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with([':', ';']));
+        if named {
+            "X-A:1".into()
+        } else {
+            line.into()
+        }
+    }
+
+    const PLANTS: &[(&str, Plant)] = &[
+        (
+            "EXDATE is not read",
+            Plant::Line(|line| without("EXDATE", line)),
+        ),
+        (
+            "RDATE is not read",
+            Plant::Line(|line| without("RDATE", line)),
+        ),
+        (
+            "a cancelled component stands",
+            Plant::Line(|line| without("STATUS", line)),
+        ),
+        (
+            "SEQUENCE is not compared",
+            Plant::Line(|line| without("SEQUENCE", line)),
+        ),
+        (
+            "DTSTAMP is not compared",
+            Plant::Line(|line| without("DTSTAMP", line)),
+        ),
+        ("DUE is not read", Plant::Line(|line| without("DUE", line))),
+        (
+            "METHOD is not read",
+            Plant::Line(|line| without("METHOD", line)),
+        ),
+        (
+            "a day is 24 hours",
+            Plant::Line(|line| line.replace("DURATION:P1D", "DURATION:PT24H")),
+        ),
+        (
+            "one occurrence too many",
+            Plant::Line(|line| line.replace("COUNT=3", "COUNT=4")),
+        ),
+        (
+            "UTC is read as floating",
+            Plant::Line(|line| match line.strip_prefix("DTSTART:") {
+                Some(time) => format!("DTSTART:{}", time.trim_end_matches('Z')),
+                None => line.into(),
+            }),
+        ),
+        (
+            "UIDs compare without regard to case",
+            Plant::Line(|line| line.replace("UID:A", "UID:a")),
+        ),
+        (
+            "the fallback for a gap",
+            Plant::Given(|given| given.setting.gap = cases::Gap::Default),
+        ),
+        (
+            "the fallback for a fold",
+            Plant::Given(|given| given.setting.overlap = cases::Overlap::Default),
+        ),
+        (
+            "no projection zone",
+            Plant::Given(|given| given.setting.projection = None),
+        ),
+        (
+            "every name is known",
+            Plant::Given(|given| given.other = Some("Europe/Berlin")),
+        ),
+        (
+            "the end is a second late",
+            Plant::Row(|row| {
+                for item in row.gives.iter_mut().flatten() {
+                    item.2 += 1;
+                }
+            }),
+        ),
+        (
+            "the key is the start",
+            Plant::Row(|row| {
+                for item in row.gives.iter_mut().flatten() {
+                    item.0 = item.1;
+                }
+            }),
+        ),
+        (
+            "the last item is lost",
+            Plant::Row(|row| {
+                if let Ok(items) = &mut row.gives {
+                    items.pop();
+                }
+            }),
+        ),
+        (
+            "a fault has another reason",
+            Plant::Row(|row| {
+                if let Err((fault, _)) = &mut row.gives {
+                    *fault = fault.replace("(Tzid)", "(Parameter)");
+                }
+            }),
+        ),
+        (
+            "a fault names the next line",
+            Plant::Row(|row| {
+                if let Err((_, line)) = &mut row.gives {
+                    *line += 1;
+                }
+            }),
+        ),
+        ("a row begins a line early", Plant::Row(|row| row.line -= 1)),
+        (
+            "an early fault names the next line",
+            Plant::Row(|row| {
+                if let Some((_, line)) = &mut row.early {
+                    *line += 1;
+                }
+            }),
+        ),
+    ];
+
+    type Side = fn(&[u8], &Given) -> Answer;
+
+    /// The answer of a side with a planted fault. `clean` is its answer without one.
+    fn altered(side: Side, plant: Plant, octets: &[u8], given: &Given, clean: &Answer) -> Answer {
+        let mut given = *given;
+        let mut answer = match plant {
+            Plant::Row(_) => clean.clone(),
+            Plant::Given(change) => {
+                change(&mut given);
+                side(octets, &given)
+            }
+            Plant::Line(change) => {
+                let text = String::from_utf8_lossy(octets);
+                let lines: Vec<String> = text.split("\r\n").map(change).collect();
+                side(lines.join("\r\n").as_bytes(), &given)
+            }
+        };
+        if let (Ok(clean), Ok(rows)) = (clean, &mut answer) {
+            for (row, clean) in rows.iter_mut().zip(clean) {
+                row.lines.clone_from(&clean.lines);
+                if let Plant::Row(change) = plant {
+                    change(row);
+                }
+            }
+        }
+        answer
+    }
+
+    /// Each fault, planted in either side, gives a difference that is not known on some of the
+    /// first generated files.
+    #[test]
+    fn planted_faults_are_found() {
+        let files: Mutex<Vec<_>> = Mutex::default();
+        kit::on_every_core(sample(1_000), file!(), file, |file| {
+            let (octets, given) = write(&file);
+            let clean = [model(&octets, &given), reader(&octets, &given)];
+            files.lock().unwrap().push((octets, given, clean));
+        });
+        let files = files.into_inner().unwrap();
+        let found = on_every_core(PLANTS, |&(_, plant)| {
+            let mut found = [0; 2];
+            for (octets, given, [one, other]) in &files {
+                let in_model = altered(model, plant, octets, given, one);
+                let in_reader = altered(reader, plant, octets, given, other);
+                let both = [
+                    differences(octets, &in_model, other),
+                    differences(octets, one, &in_reader),
+                ];
+                for (found, differ) in found.iter_mut().zip(both) {
+                    *found += usize::from(differ.iter().any(|d| d.known.is_none()));
+                }
+            }
+            found
+        });
+        for ((name, _), found) in PLANTS.iter().zip(found) {
+            println!("{found:?} {name}");
+            assert!(
+                found.iter().all(|&n| n > 0),
+                "{name}: in the model and in the reader {found:?}"
+            );
+        }
+    }
 }

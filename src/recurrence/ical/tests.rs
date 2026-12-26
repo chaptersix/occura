@@ -8,7 +8,7 @@
     clippy::unwrap_used
 )]
 use super::super::{Gap, Overlap, Policy, PRE_TRANSITION};
-use super::{event::compile, read_counted, Fault, Stream};
+use super::{event::compile, read_counted, Fault, FileZones, Mode, Stream};
 use super::{Error, Reason, Zone};
 use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 
@@ -316,7 +316,12 @@ fn compiled(input: &str, zone: &str) -> usize {
     let zones = |_: &str| Ok(zone.clone());
     let (mut all, mut good) = (0, 0);
     for event in stream.events() {
-        let (series, octets) = compile(&event, &zones, Some(&zone), PRE_TRANSITION);
+        let (series, octets) = compile(
+            &event,
+            &mut FileZones::new(Mode::ResolverOnly, &zones),
+            Some(&zone),
+            PRE_TRANSITION,
+        );
         good += usize::from(series.is_ok());
         all += octets;
     }
@@ -334,7 +339,12 @@ fn compiling_counts_by_hand() {
     let stream = Stream::read(input.as_bytes()).unwrap();
     let event = stream.events().next().unwrap();
     let zones = |_: &str| Err(Error::MissingZone);
-    let (series, octets) = compile(&event, &zones, None, PRE_TRANSITION);
+    let (series, octets) = compile(
+        &event,
+        &mut FileZones::new(Mode::ResolverOnly, &zones),
+        None,
+        PRE_TRANSITION,
+    );
     assert!(series.is_ok());
     // As in `counts_by_hand`, but no value of BEGIN or END is read. No line
     // follows the END.
@@ -512,7 +522,12 @@ fn compiling_altered_events() {
         for event in stream.events() {
             let policy = [PRE_TRANSITION, strict][draw(2)];
             let projection = [None, Some(&zone)][draw(2)];
-            let (series, octets) = compile(&event, &zones, projection, policy);
+            let (series, octets) = compile(
+                &event,
+                &mut FileZones::new(Mode::ResolverOnly, &zones),
+                projection,
+                policy,
+            );
             assert!(octets <= 12 * text.len(), "{octets} octets for {text}");
             let Err(fault) = series else {
                 assert!(event.fault().is_none());
@@ -531,4 +546,190 @@ fn compiling_altered_events() {
     }
     assert!(good > 5_000, "{good} events");
     assert!(faults.len() > 20, "{faults:?}");
+}
+
+/// Compiles every row in the mode, with one [`FileZones`] for them all. How many
+/// rows have a series, the octets examined and handed on, together at most twelve
+/// for each of the input, and the days of the periods that were expanded.
+#[track_caller]
+fn compiled_with(input: &str, mode: Mode) -> (usize, usize, i64) {
+    let stream = Stream::read(input.as_bytes()).unwrap();
+    let nothing = |_: &str| Err(Error::MissingZone);
+    let mut zones = FileZones::new(mode, &nothing);
+    let (mut all, mut good) = (0, 0);
+    for event in stream.events() {
+        let (series, octets) = compile(&event, &mut zones, None, PRE_TRANSITION);
+        good += usize::from(series.is_ok());
+        all += octets;
+    }
+    let most = 12 * input.len();
+    assert!(all <= most, "{all} octets for {}", input.len());
+    (good, all, zones.work.days)
+}
+/// A definition with one onset, and this line in its observance if it isn't empty.
+fn definition(name: &str, line: &str) -> String {
+    let line = format!("DTSTART:19700101T000000\n{line}");
+    let line = line.trim_end();
+    format!(
+        "BEGIN:VTIMEZONE\nTZID:{name}\nBEGIN:STANDARD\n{line}\n\
+         TZOFFSETFROM:+0000\nTZOFFSETTO:+0000\nEND:STANDARD\nEND:VTIMEZONE\n"
+    )
+}
+fn asks(name: &str) -> String {
+    component(&format!("DTSTART;TZID={name}:20240603T160000"))
+}
+/// 731 days, from January 1, 1970 to January 1, 1972.
+const TWO_YEARS: &str = "RRULE:FREQ=DAILY;UNTIL=19720101T000000Z";
+
+/// In both modes that use definitions.
+#[track_caller]
+fn compiled_twice(input: &str) -> (usize, usize, i64) {
+    let found = compiled_with(input, Mode::UnknownNames);
+    assert_eq!(found, compiled_with(input, Mode::Always));
+    found
+}
+
+#[test]
+fn a_definition_counts_by_hand() {
+    let input = calendar(&(definition("D", "") + &asks("D")));
+    let stream = Stream::read(input.as_bytes()).unwrap();
+    let nothing = |_: &str| Err(Error::MissingZone);
+    let mut zones = FileZones::new(Mode::Always, &nothing);
+    let event = stream.events().next().unwrap();
+    assert!(compile(&event, &mut zones, None, PRE_TRANSITION).0.is_ok());
+    // Each line as in `compiling_counts_by_hand`, and the name of an observance.
+    let head = (16 + 1 + 15 + 6) + (7 + 1 + 6 + 5) + (15 + 1 + 14 + 6 + 8);
+    let inside = (24 + 1 + 23 + 8) + (19 + 1 + 18 + 13) + (17 + 1 + 16 + 11);
+    let lines = head + inside + (13 + 1 + 12 + 4) + (14 + 13 + 4);
+    // The name is decoded, and looked up before it is kept.
+    let name = lines + 1 + 1;
+    // The first octet of a branch of the tree is not compared, but looked up.
+    let asked = 1;
+    let read = lines + 15 + 5 + 5;
+    assert_eq!(zones.work.octets, name + asked + read);
+}
+
+#[test]
+fn a_definition_is_built_once() {
+    let events = |n: usize, line: &str| {
+        // Rows of their own, so each has another UID.
+        let rows = (0..n).map(|i| asks("Depot").replace("UID:a", &format!("UID:{i:04}")));
+        calendar(&(definition("Depot", line) + &rows.collect::<String>()))
+    };
+    let of = |n, line: &str| compiled_twice(&events(n, line));
+    let (one, two, many) = (of(1, TWO_YEARS), of(2, TWO_YEARS), of(1000, TWO_YEARS));
+    assert_eq!((one.0, two.0, many.0), (1, 2, 1000));
+    assert_eq!((one.2, two.2, many.2), (731, 731, 731));
+    // Each further event costs its own octets and nothing of the definition. The
+    // first line of an event is examined for a blank by the event before it.
+    let next = two.1 - one.1;
+    assert_eq!(many.1, one.1 + 999 * next);
+    assert!(next <= 12 * asks("Depot").len());
+    // One with a fault is read once too, and its rule isn't expanded. Another
+    // length of the definition changes nothing for a further event.
+    let forever = "RRULE:FREQ=SECONDLY";
+    for line in ["RRULE:FREQ=X", forever, "TZOFFSETTO:+0100"] {
+        let long = format!("COMMENT:{}\n{line}", "x".repeat(500));
+        let next = [line, &long].map(|line| {
+            let (one, two, many) = (of(1, line), of(2, line), of(1000, line));
+            assert_eq!((one.0, two.0, many.0), (0, 0, 0));
+            assert_eq!((one.2, two.2, many.2), (0, 0, 0));
+            assert_eq!(many.1, one.1 + 999 * (two.1 - one.1));
+            two.1 - one.1
+        });
+        assert_eq!(next[0], next[1]);
+    }
+}
+
+/// A definition that no event asks for is not read, and not even its name in the
+/// default mode.
+#[test]
+fn definitions_that_are_not_needed() {
+    let events = component("DTSTART:20240603T160000Z");
+    let alone = compiled_twice(&calendar(&events));
+    let with = compiled_twice(&calendar(&(definition("Depot", TWO_YEARS) + &events)));
+    assert_eq!(with, alone);
+    let alone = compiled_with(&calendar(&asks("Depot")), Mode::ResolverOnly);
+    let with = calendar(&(definition("Depot", TWO_YEARS) + &asks("Depot")));
+    assert_eq!(compiled_with(&with, Mode::ResolverOnly), alone);
+}
+
+/// Many objects, each with many definitions and an event for each. Reading the
+/// names again for each event would be quadratic.
+#[test]
+fn many_definitions_in_many_objects() {
+    // Names with a long common beginning, which a sorted map would compare again
+    // and again, in an order that is not sorted.
+    let head = "x".repeat(200);
+    let object = |n: usize| {
+        let names = (0..n).map(|i| format!("{head}{:04}", i * 7 % n));
+        let zones: String = names
+            .clone()
+            .map(|name| definition(&name, TWO_YEARS))
+            .collect();
+        let events = names
+            .enumerate()
+            .map(|(i, name)| asks(&name).replace("UID:a", &format!("UID:{i}")));
+        calendar(&(zones + &events.collect::<String>()))
+    };
+    let found = compiled_twice(&object(2003));
+    assert_eq!((found.0, found.2), (2003, 2003 * 731));
+    let found = compiled_twice(&object(3).repeat(500));
+    assert_eq!((found.0, found.2), (1500, 1500 * 731));
+}
+
+/// Many definitions of one name. All are read, and one zone is built.
+#[test]
+fn many_definitions_of_one_name() {
+    let zones = definition("Depot", TWO_YEARS).repeat(5000);
+    let found = compiled_twice(&calendar(&(zones.clone() + &asks("Depot"))));
+    assert_eq!((found.0, found.2), (1, 731));
+    // The last one differs, and so none is built.
+    let zones = zones + &definition("Depot", "");
+    let found = compiled_twice(&calendar(&(zones + &asks("Depot"))));
+    assert_eq!((found.0, found.2), (0, 0));
+}
+
+/// The parts of a definition that are read more than once.
+#[test]
+fn definitions_of_long_and_repeated_lines() {
+    let rule = format!("RRULE:FREQ=DAILY;COUNT={}2", "0".repeat(60_000));
+    let days = format!("RDATE:{}", ["19700101T000000"; 60_000].join(","));
+    let parameters = format!("COMMENT{}:x", ";a=\"b\"".repeat(60));
+    for line in [
+        rule,
+        days,
+        parameters.clone(),
+        vec![parameters; 4000].join("\n"),
+    ] {
+        let input = calendar(&(definition("Depot", &line) + &asks("Depot")));
+        compiled_twice(&input);
+    }
+    let observance = "END:STANDARD\nBEGIN:STANDARD\nTZOFFSETTO:+0000\nTZOFFSETFROM:+0000\n\
+                      DTSTART:19700101T000000\n";
+    let many = observance.repeat(1023);
+    let input =
+        definition("Depot", TWO_YEARS).replace("END:STANDARD\n", &(many + "END:STANDARD\n"));
+    let found = compiled_twice(&calendar(&(input + &asks("Depot"))));
+    assert_eq!(found.0, 1);
+    // A name of 1 MiB.
+    let name = "\\;".repeat(500_000);
+    let input = calendar(&(definition(&name, TWO_YEARS) + &asks("Depot")));
+    assert_eq!(compiled_twice(&input).0, 0);
+}
+
+/// The limit on the days holds for one definition. Those of a file add up, one
+/// definition for each call at most.
+#[test]
+fn days_of_several_definitions_add_up() {
+    let line = "RRULE:FREQ=DAILY;UNTIL=21000101T000000Z";
+    let input: String = (0..3)
+        .map(|i| {
+            definition(&format!("Z{i}"), line)
+                + &asks(&format!("Z{i}")).replace("UID:a", &format!("UID:{i}"))
+        })
+        .collect();
+    let found = compiled_twice(&calendar(&input));
+    // 130 years with 32 leap days, and the last day itself.
+    assert_eq!((found.0, found.2), (3, 3 * (130 * 365 + 32 + 1)));
 }
