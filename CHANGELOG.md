@@ -162,8 +162,8 @@ which a query returns `BudgetExceeded`.
   `next`, `next_at_or_after`, `matches`, `between`, `resume`, `overlapping` and
   `resume_overlapping`, can be a member of a `RecurrenceSet`, and lists the keys
   that name no instance with `unmatched`. `Occurrence::key` gives the key of an
-  item. A RECURRENCE-ID with `RANGE=THISANDFUTURE` is
-  `Unsupported(Parameter)` (#152).
+  item (#152). A RECURRENCE-ID with `RANGE=THISANDFUTURE` moves, changes or
+  cancels the later instances too (#198).
 - `SubDaily::Elapsed`, selected with `Policy::elapsed` or
   `Context::with_sub_daily`, steps SECONDLY, MINUTELY and HOURLY rules in
   real time, so a DST change neither merges nor omits occurrences.

@@ -5,11 +5,16 @@ use super::{
     content, date,
     length::{self, Ends, Length, Span},
     query::effort,
+    set::Fault,
     spans::{self, Collect, Items, Search, View},
     unfold, Basis, Error, Instant, IntoQueryTime, Limits, Next, Occurrence, Occurrences, Page,
     Parameters, Plan, Policy, QueryTime, Reason, Spans, Zone,
 };
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
 use core::ops::Range;
 
 #[cfg(feature = "iana")]
@@ -20,10 +25,11 @@ const MOST: usize = 65_536;
 /// The most bytes of one override, as of a fragment.
 const MOST_BYTES: usize = 65_536;
 
-/// A [`Plan`] with single instances replaced or cancelled: an event of a
-/// calendar with its overrides, the components that have a RECURRENCE-ID.
+/// A [`Plan`] with instances replaced or cancelled: an event of a calendar with
+/// its overrides, the components that have a RECURRENCE-ID.
 ///
-/// An override names the instance it replaces by its original start, the key.
+/// An override names the instance it replaces by its original start, the key. One
+/// with `RANGE=THISANDFUTURE` changes the later instances too.
 /// Each item of a series has a key, a start and an end. One that is not from an
 /// override has its start as the key.
 ///
@@ -82,6 +88,29 @@ struct Overrides {
     live: Vec<Live>,
     /// The most seconds from the start to the end of one.
     longest: i64,
+    /// The places of the ranges, ascending. Those that are cancelled are among them.
+    ranges: Vec<usize>,
+    /// What the ranges do to later instances, by the least start that they give.
+    segments: Vec<Segment>,
+}
+
+/// A range that is not cancelled, over the instances of the master between its key
+/// and that of the next range. The instances before the first range are one too.
+#[derive(Debug, Clone)]
+struct Segment {
+    /// The key of the range, or -1.
+    after: i64,
+    /// The key of the next range, or the end of the supported instants.
+    until: i64,
+    /// The places of the keys between the two.
+    places: Range<usize>,
+    /// Seconds from the clock reading of an instance to that of its new start.
+    shift: i64,
+    /// How far a new start can be from the instance and the shift, on both sides.
+    width: i64,
+    /// The length of the range and the most seconds that it lasts. `None` for that
+    /// of the master, periods included.
+    length: Option<(Span, i64)>,
 }
 
 /// The parts of a [`Series`], from [`Series::builder`] or
@@ -119,6 +148,12 @@ impl SeriesBuilder {
     ///
     /// RRULE, RDATE, EXDATE and EXRULE are refused. Any other property, such as
     /// SUMMARY, is ignored.
+    ///
+    /// A RECURRENCE-ID with `RANGE=THISANDFUTURE` changes the instance of its key
+    /// and every later one, up to the key of the next range. They are cancelled, or
+    /// move by the difference of the local times of the new start and the key, and
+    /// get the length of the override. Instances with an override of their own keep
+    /// that.
     pub fn with_override(mut self, properties: &str) -> Self {
         self.given = self.given.saturating_add(1);
         self.long |= properties.len() > MOST_BYTES;
@@ -148,7 +183,7 @@ impl SeriesBuilder {
     ///   basis or a TZID other than that of the plan
     /// * [`Error::Unsupported`] with
     ///   [`Reason::Parameter`](super::Reason::Parameter) for a RECURRENCE-ID with
-    ///   `RANGE=THISANDFUTURE`, which is not implemented, or `THISANDPRIOR`
+    ///   `RANGE=THISANDPRIOR`
     /// * [`Error::MissingTime`] and [`Error::RepeatedTime`] for a date that the
     ///   policy rejects. Any other date has one instant, also if the policy
     ///   skips it or gives it two in a rule.
@@ -175,18 +210,27 @@ impl SeriesBuilder {
                 .is_none_or(|&next| given[next].0.key != key)
             {
                 places[i] = Some(overrides.keys.len());
+                if given[i].0.range {
+                    overrides.ranges.push(overrides.keys.len());
+                }
                 overrides.keys.push(key);
             }
         }
         let mut times = Vec::new();
         for ((known, lines), place) in given.iter().zip(places) {
             if let (Some(place), false) = (place, known.cancelled) {
-                times.push((place, reader.time(known, lines)?));
+                times.push((place, known, reader.time(known, lines)?));
             }
         }
         // Now the zone of the series is known, which the days of a length need.
-        for (place, time) in times {
+        for (place, known, time) in times {
             let end = reader.end(&time)?;
+            if known.range && self.master.is_some() {
+                let segment = overrides.after(place);
+                overrides
+                    .segments
+                    .push(reader.segment(segment, known, &time)?);
+            }
             overrides.longest = overrides.longest.max(end - time.start);
             overrides.live.push(Live {
                 start: time.start,
@@ -196,6 +240,9 @@ impl SeriesBuilder {
             });
         }
         overrides.live.sort_unstable();
+        overrides
+            .segments
+            .sort_by_key(|segment| segment.after + segment.shift);
         let zoned = reader.found.is_some();
         Ok(Series {
             overrides,
@@ -284,6 +331,7 @@ struct Known {
     /// SEQUENCE and DTSTAMP, which a missing one precedes.
     revision: (u32, Option<i64>),
     cancelled: bool,
+    range: bool,
 }
 
 /// When an override takes place.
@@ -389,14 +437,13 @@ impl<'a> Reader<'a> {
             };
             keys.push((Parameters::read(parameters, false, other)?, value));
         }
-        match range.map(str::to_ascii_uppercase).as_deref() {
-            None => (),
-            // The first is not implemented, and the second is deprecated.
-            Some("THISANDFUTURE" | "THISANDPRIOR") => {
-                return Err(Error::Unsupported(Reason::Parameter));
-            }
+        let range = match range.map(str::to_ascii_uppercase).as_deref() {
+            None => false,
+            Some("THISANDFUTURE") => true,
+            // Deprecated.
+            Some("THISANDPRIOR") => return Err(Error::Unsupported(Reason::Parameter)),
             Some(_) => return Err(Error::Invalid(Reason::Parameter)),
-        }
+        };
         if lines.of(Name::Rule).next().is_some() {
             return Err(Error::Unsupported(Reason::Property));
         }
@@ -420,6 +467,7 @@ impl<'a> Reader<'a> {
             date: written.1,
             revision: (sequence, stamps.first().map(|stamp| stamp.1)),
             cancelled: status.is_some_and(|(_, value)| value.eq_ignore_ascii_case("CANCELLED")),
+            range,
         })
     }
     /// Step 5: the start and the length of an override that counts.
@@ -477,6 +525,29 @@ impl<'a> Reader<'a> {
             start: at,
             date,
             length,
+        })
+    }
+    /// What a range does to the instances of a segment.
+    fn segment(&self, segment: Segment, known: &Known, time: &Time) -> Result<Segment, Error> {
+        let ends = self.ends();
+        let shift = if time.start == known.key {
+            0
+        } else {
+            ends.label(time.start, time.date)? - ends.label(known.key, known.date)?
+        };
+        let width = match ends.zone {
+            Some(zone) if shift != 0 => zone.offset_width(),
+            _ => 0,
+        };
+        let length = match time.length {
+            Lasting::Span(span) => Some((span, ends.reach(span))),
+            Lasting::Master => None,
+        };
+        Ok(Segment {
+            shift,
+            width,
+            length,
+            ..segment
         })
     }
     /// The end, which can be after the last supported instant.
@@ -552,22 +623,50 @@ enum Form {
     Items,
 }
 
-/// The items of an answer, from the overrides and from the instances of the
-/// master that a [`Search`] finds.
-struct Merged<'a> {
+impl Overrides {
+    /// The instances from the range at a place to the next one, still unchanged.
+    fn after(&self, place: usize) -> Segment {
+        self.between(self.keys[place], place + 1)
+    }
+    /// The instances after a key, where the keys after it begin with `first`.
+    fn between(&self, after: i64, first: usize) -> Segment {
+        let next = self.ranges.partition_point(|&place| place < first);
+        let last = self.ranges.get(next).copied();
+        Segment {
+            after,
+            until: last.map_or(END, |place| self.keys[place]),
+            places: first..last.unwrap_or(self.keys.len()),
+            shift: 0,
+            width: 0,
+            length: None,
+        }
+    }
+}
+
+/// Reads the overrides in the order of their starts, and the keys at the instances
+/// of the master.
+struct Reading<'a> {
     overrides: &'a Overrides,
     form: Form,
-    items: Items,
     /// Only what overlaps this window, which has no cursor.
     view: View,
     /// The overrides after this start and key are left.
     after: (i64, i64),
     /// The next one of them, once it was looked for.
     next: Option<usize>,
-    /// The first key at or after the last instance, once one was looked for.
+    /// The places of the keys among the instances searched.
+    keys: Range<usize>,
+    /// The first of them at or after the last instance, once one was looked for.
     key: Option<usize>,
     /// The places of the overrides read so far. A second reading is free.
     read: BTreeSet<usize>,
+}
+
+/// The items of an answer, from the overrides and from the instances of the
+/// master that a [`Search`] finds. For a series without ranges.
+struct Merged<'a> {
+    reading: Reading<'a>,
+    items: Items,
 }
 
 /// The number of leading `items` that `before` selects.
@@ -587,9 +686,15 @@ fn partition(
     Ok(low)
 }
 
-/// Pay for the override at a place, unless this query has read it.
-fn examine(read: &mut BTreeSet<usize>, place: usize, work: &mut usize) -> Result<(), Error> {
-    if !read.contains(&place) {
+/// Pay for the override at a place, unless this query has read it. A query reads
+/// every range before anything else.
+fn examine(
+    ranges: &[usize],
+    read: &mut BTreeSet<usize>,
+    place: usize,
+    work: &mut usize,
+) -> Result<(), Error> {
+    if !read.contains(&place) && ranges.binary_search(&place).is_err() {
         *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
         effort::end();
         read.insert(place);
@@ -597,13 +702,12 @@ fn examine(read: &mut BTreeSet<usize>, place: usize, work: &mut usize) -> Result
     Ok(())
 }
 
-impl<'a> Merged<'a> {
+impl<'a> Reading<'a> {
     fn new(
         overrides: &'a Overrides,
         form: Form,
         window: Range<QueryTime>,
         last: Option<(i64, i64)>,
-        want: usize,
     ) -> Self {
         let view = View {
             window,
@@ -617,21 +721,21 @@ impl<'a> Merged<'a> {
         Self {
             overrides,
             form,
-            items: Items::new(want),
             view,
             after: last.map_or(least, |last| last.max(least)),
             next: None,
+            keys: 0..overrides.keys.len(),
             key: None,
             read: BTreeSet::new(),
         }
     }
     /// The next override that is an item.
     fn peek(&mut self, work: &mut usize) -> Result<Option<Live>, Error> {
-        let live = &self.overrides.live;
+        let Overrides { live, ranges, .. } = self.overrides;
         let mut next = match self.next {
             Some(next) => next,
             None => partition(live.len(), |i| {
-                examine(&mut self.read, live[i].place, work)?;
+                examine(ranges, &mut self.read, live[i].place, work)?;
                 Ok((live[i].start, live[i].key) <= self.after)
             })?,
         };
@@ -639,7 +743,7 @@ impl<'a> Merged<'a> {
             let Some(item) = live.get(next) else {
                 break None;
             };
-            examine(&mut self.read, item.place, work)?;
+            examine(ranges, &mut self.read, item.place, work)?;
             if item.start >= self.view.stop() {
                 break None;
             }
@@ -651,26 +755,55 @@ impl<'a> Merged<'a> {
         self.next = Some(next);
         Ok(found)
     }
+    /// Whether the instance at `start` has an override. Later calls have later
+    /// starts.
+    fn replaced(&mut self, start: i64, work: &mut usize) -> Result<bool, Error> {
+        let Overrides { keys, ranges, .. } = self.overrides;
+        let Range { start: first, end } = self.keys.clone();
+        let mut key = match self.key {
+            Some(key) => key,
+            None => {
+                let found = partition(end - first, |i| {
+                    examine(ranges, &mut self.read, first + i, work)?;
+                    Ok(keys[first + i] < start)
+                })?;
+                first + found
+            }
+        };
+        while key < end {
+            examine(ranges, &mut self.read, key, work)?;
+            if keys[key] >= start {
+                break;
+            }
+            key += 1;
+        }
+        self.key = Some(key);
+        Ok(key < end && keys[key] == start)
+    }
+}
+
+impl Merged<'_> {
     /// Take the overrides that are items up to this start and key, as far as
     /// more are wanted.
     fn merge(&mut self, last: (i64, i64), work: &mut usize) -> Result<(), Error> {
         // The latest end can be that of a further item.
-        while self.items.missing() > 0 || self.form == Form::Latest {
+        while self.items.missing() > 0 || self.reading.form == Form::Latest {
             let Some(item) = self
+                .reading
                 .peek(work)?
                 .filter(|item| (item.start, item.key) <= last)
             else {
                 break;
             };
             // A query for starts reports no end, so none can fail it.
-            let end = match self.form {
+            let end = match self.reading.form {
                 Form::Starts => item.start,
                 Form::Latest | Form::Items => item.end,
             };
             if !self.push(item.key, item.start, end)? {
                 break;
             }
-            self.next = self.next.map(|next| next + 1);
+            self.reading.next = self.reading.next.map(|next| next + 1);
         }
         Ok(())
     }
@@ -679,7 +812,7 @@ impl<'a> Merged<'a> {
     /// An end that cannot be reported fails here. The master has been searched up
     /// to an instance at or after this item, so its faults came first.
     fn push(&mut self, key: i64, start: i64, end: i64) -> Result<bool, Error> {
-        if self.form != Form::Items {
+        if self.reading.form != Form::Items {
             if let Some(last) = self.items.last_mut().filter(|last| last.is_at(start)) {
                 last.extend(end);
                 return Ok(true);
@@ -688,30 +821,13 @@ impl<'a> Merged<'a> {
         if self.items.missing() == 0 {
             return Ok(false);
         }
-        let key = if self.form == Form::Items { key } else { start };
+        let key = if self.reading.form == Form::Items {
+            key
+        } else {
+            start
+        };
         self.items.push_as(key, start, end)?;
         Ok(true)
-    }
-    /// Whether the instance at `start` has an override. Later calls have later
-    /// starts.
-    fn replaced(&mut self, start: i64, work: &mut usize) -> Result<bool, Error> {
-        let keys = &self.overrides.keys;
-        let mut key = match self.key {
-            Some(key) => key,
-            None => partition(keys.len(), |i| {
-                examine(&mut self.read, i, work)?;
-                Ok(keys[i] < start)
-            })?,
-        };
-        while key < keys.len() {
-            examine(&mut self.read, key, work)?;
-            if keys[key] >= start {
-                break;
-            }
-            key += 1;
-        }
-        self.key = Some(key);
-        Ok(keys.get(key) == Some(&start))
     }
 }
 
@@ -727,11 +843,11 @@ impl Collect for Merged<'_> {
         span: Span,
         work: &mut usize,
     ) -> Result<bool, Error> {
-        if self.replaced(start, work)? {
+        if self.reading.replaced(start, work)? {
             return Ok(false);
         }
         let mut end = start;
-        if self.form != Form::Starts {
+        if self.reading.form != Form::Starts {
             *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
             effort::end();
             end = ends.end(start, span)?;
@@ -745,6 +861,152 @@ impl Collect for Merged<'_> {
         self.push(start, start, end)?;
         self.merge((start, i64::MAX), work)?;
         Ok(true)
+    }
+}
+
+/// The first items found so far, as many as are wanted, in a query on a series with
+/// ranges. Its last start is the T of "Errors on a series" in docs/engine.md once
+/// every source has been searched.
+struct Pool {
+    form: Form,
+    want: usize,
+    /// The end by start and key. In a query for starts the key is the start.
+    items: BTreeMap<(i64, i64), i64>,
+    /// The first item of a page whose end cannot be reported.
+    late: Option<(i64, i64)>,
+}
+
+impl Pool {
+    fn add(&mut self, key: i64, start: i64, end: i64) {
+        let key = if self.form == Form::Items { key } else { start };
+        let latest = self.items.entry((start, key)).or_insert(end);
+        *latest = end.max(*latest);
+        if self.form == Form::Items && end >= END {
+            self.late = Some(
+                self.late
+                    .map_or((start, key), |late| late.min((start, key))),
+            );
+        }
+        if self.items.len() > self.want {
+            let dropped = self.items.pop_last().map(|(place, _)| place);
+            self.late = self.late.filter(|&late| Some(late) != dropped);
+        }
+    }
+    /// The start after which no item is wanted, if one is known. It never increases.
+    fn last(&self) -> Option<i64> {
+        let full = self.items.len() == self.want;
+        let last = self.items.last_key_value().filter(|_| full);
+        self.late.or(last.map(|(&place, _)| place)).map(|(t, _)| t)
+    }
+    fn into_vec(self) -> Result<Vec<Occurrence>, Error> {
+        let mut items = Items::new(self.want);
+        for ((start, key), end) in self.items {
+            items.push_as(key, start, end)?;
+        }
+        Ok(items.into_vec())
+    }
+}
+
+/// The search of the master for the items of one [`Segment`]. It ends with the first
+/// one at or after the last start wanted, as that of a member of a set does.
+struct Source<'a, 'b> {
+    segment: &'b Segment,
+    reading: &'b mut Reading<'a>,
+    /// Only items after this start and key.
+    cursor: (i64, i64),
+    pool: &'b mut Pool,
+    /// The starts of the items found here.
+    starts: BTreeSet<i64>,
+    /// Whether nothing can fail the search, so that it need not find an item of its
+    /// own.
+    unfailing: bool,
+    limit: i64,
+    done: bool,
+    /// The first projection of the rejected label that ended the search.
+    fault: Option<i64>,
+}
+
+impl Source<'_, '_> {
+    /// Keep the instances that can start up to the first item at or after the last
+    /// start wanted.
+    fn narrow(&mut self) {
+        let last = self.pool.last();
+        let start = match last {
+            Some(last) if !self.unfailing => self.starts.range(last..).next().copied(),
+            _ => last,
+        };
+        if let Some(start) = start {
+            let last = start - self.segment.shift + self.segment.width;
+            self.limit = self.limit.min(last + 1);
+        }
+    }
+    /// The last start of an item that was found, with every one before it, although the
+    /// search ended with a rejected label. Its first projection is `fault`.
+    fn reached(&self, fault: i64) -> Option<i64> {
+        let last = fault + self.segment.shift - self.segment.width;
+        self.starts.range(..=last).next_back().copied()
+    }
+}
+
+impl Collect for Source<'_, '_> {
+    fn missing(&self) -> usize {
+        usize::from(!self.done)
+    }
+    fn limit(&self) -> i64 {
+        self.limit
+    }
+    fn fail(&mut self, first: i64) {
+        self.fault = Some(first);
+    }
+    /// Never an item for the [`Search`], which so looks for one more instance.
+    fn take(
+        &mut self,
+        t: i64,
+        _: &View,
+        ends: Ends<'_>,
+        span: Span,
+        work: &mut usize,
+    ) -> Result<bool, Error> {
+        self.done = t >= self.limit;
+        if self.done || self.reading.replaced(t, work)? {
+            return Ok(false);
+        }
+        let mut pay = || {
+            *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+            effort::end();
+            Ok(())
+        };
+        let shift = self.segment.shift;
+        let (start, label) = if shift == 0 {
+            (t, t)
+        } else {
+            pay()?;
+            ends.shifted(t, shift)?
+        };
+        let view = &self.reading.view;
+        if !(0..view.stop()).contains(&start) || (start, t) <= self.cursor {
+            return Ok(false);
+        }
+        let mut end = start;
+        if self.pool.form != Form::Starts {
+            pay()?;
+            // The length of a range replaces the periods of the master.
+            let periods = ends.periods.filter(|_| self.segment.length.is_none());
+            let ends = Ends { periods, ..ends };
+            end = if ends.date && shift != 0 {
+                ends.end_of_date(start, label, span)?
+            } else {
+                ends.end(start, span)?
+            };
+        }
+        if view.meets(start, end) {
+            self.pool.add(t, start, end);
+            self.starts.insert(start);
+            self.narrow();
+            // The instances come in their order.
+            self.done = t + 1 >= self.limit;
+        }
+        Ok(false)
     }
 }
 
@@ -837,7 +1099,9 @@ impl Series {
     /// The query costs what the plan spends and one unit for each override that
     /// it reads. Those that start in the window or before it, by no more than the
     /// longest override lasts, are read, and those whose key is among the
-    /// instances searched.
+    /// instances searched. So is every override with a range. For each of them the
+    /// plan is searched where its instances can start in the window, for one unit
+    /// more for each instance that moves.
     pub fn overlapping<T: IntoQueryTime>(
         &self,
         window: Range<T>,
@@ -911,7 +1175,14 @@ impl Series {
         if self.cancelled || window.start >= window.end {
             return Ok(Vec::new());
         }
-        let merged = Merged::new(&self.overrides, form, window.clone(), last, want);
+        let reading = Reading::new(&self.overrides, form, window.clone(), last);
+        if !self.overrides.ranges.is_empty() {
+            return self.gather_ranges(reading, window, last, want, &mut work);
+        }
+        let merged = Merged {
+            reading,
+            items: Items::new(want),
+        };
         // The one instance at the start of a cursor has that start as its key.
         let after = last.map(|(start, key)| Instant(start - i64::from(key < start)));
         self.gather(merged, View::new(window, after), &mut work)
@@ -926,7 +1197,7 @@ impl Series {
         if let (Some(plan), Some(view)) = (&self.master, view) {
             let ends = plan.ends();
             let span = ends.span_or_default(plan.length());
-            let reach = match merged.form {
+            let reach = match merged.reading.form {
                 Form::Starts => 0,
                 Form::Latest | Form::Items => ends.reach(span),
             };
@@ -937,6 +1208,110 @@ impl Series {
         }
         merged.merge((i64::MAX, i64::MAX), work)?;
         Ok(merged.items.into_vec())
+    }
+    /// The same for a series with ranges: the overrides first, and then each segment
+    /// up to where it cannot change the answer.
+    fn gather_ranges(
+        &self,
+        mut reading: Reading<'_>,
+        window: Range<QueryTime>,
+        last: Option<(i64, i64)>,
+        want: usize,
+        work: &mut usize,
+    ) -> Result<Vec<Occurrence>, Error> {
+        let form = reading.form;
+        let stop = reading.view.stop();
+        // A start with every key was taken, and none is left before the end.
+        if last.is_some_and(|last| last >= (stop - 1, i64::MAX)) {
+            return Ok(Vec::new());
+        }
+        // A shift can send any range to the window, so all of them are read.
+        for _ in &self.overrides.ranges {
+            *work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
+            effort::end();
+        }
+        let mut pool = Pool {
+            form,
+            want,
+            items: BTreeMap::new(),
+            late: None,
+        };
+        while let Some(item) = reading.peek(work)? {
+            if pool.last().is_some_and(|last| last < item.start) {
+                break;
+            }
+            let end = match form {
+                Form::Starts => item.start,
+                Form::Latest | Form::Items => item.end,
+            };
+            pool.add(item.key, item.start, end);
+            reading.next = reading.next.map(|next| next + 1);
+        }
+        let Some(plan) = &self.master else {
+            return pool.into_vec();
+        };
+        let ends = plan.ends();
+        let own = ends.span_or_default(plan.length());
+        let unfailing = plan.0.unfailing();
+        // The faults, each with the last start found before it.
+        let mut faults = Vec::new();
+        let first = self.overrides.between(-1, 0);
+        for segment in core::iter::once(&first).chain(&self.overrides.segments) {
+            let &Segment { shift, width, .. } = segment;
+            let (span, reach) = segment.length.unwrap_or_else(|| (own, ends.reach(own)));
+            let reach = if form == Form::Starts { 0 } else { reach };
+            // Under a range, an instance of any key can start at the cursor.
+            let passed = last.map(|(start, key)| match key {
+                i64::MAX => start,
+                _ if segment.after < 0 => start - i64::from(key < start),
+                _ => start - 1,
+            });
+            let view = View {
+                window: window.clone(),
+                after: passed.map(Instant),
+            };
+            let least = (view.least(reach) - shift - width).max(0);
+            let from = least.max(segment.after + 1);
+            let to = segment.until.min(stop - shift + width);
+            let mut source = Source {
+                segment,
+                reading: &mut reading,
+                cursor: last.unwrap_or((-1, i64::MAX)),
+                pool: &mut pool,
+                starts: BTreeSet::new(),
+                unfailing,
+                limit: i64::MAX,
+                done: false,
+                fault: None,
+            };
+            source.narrow();
+            if from >= to.min(source.limit) {
+                continue;
+            }
+            source.reading.keys = segment.places.clone();
+            // Without a search if every key here is after the first instance.
+            source.reading.key = (from == segment.after + 1).then_some(segment.places.start);
+            let view = View {
+                window: Instant(from).into()..Instant(to).into(),
+                after: None,
+            };
+            let mut search = Search::over(view, from, span, source);
+            if let Err(error) = plan.0.gather(&mut search, work) {
+                match search.items.fault {
+                    Some(first) => faults.push((error, search.items.reached(first))),
+                    None => return Err(error),
+                }
+            }
+        }
+        let mut fault = Fault::default();
+        for (error, reached) in faults {
+            // The segment has an item at or after the last start wanted.
+            if reached.is_none_or(|reached| pool.last().is_none_or(|last| reached < last)) {
+                fault.note(Err(error));
+            }
+        }
+        fault.or(())?;
+        pool.into_vec()
     }
     /// The first start at or after a second.
     fn from(&self, second: i64, mut work: usize) -> Result<Next, Error> {
@@ -951,8 +1326,15 @@ impl Series {
             return Ok(Next::Exhausted);
         }
         let window = |from| Instant(from).into()..Instant(END).into();
+        if !self.overrides.ranges.is_empty() {
+            let found = self.search(Form::Starts, window(second), None, 1, work)?;
+            return Ok(next(&found));
+        }
         #[allow(unused_mut)]
-        let mut merged = Merged::new(&self.overrides, Form::Starts, window(second), None, 1);
+        let mut merged = Merged {
+            reading: Reading::new(&self.overrides, Form::Starts, window(second), None),
+            items: Items::new(1),
+        };
         #[allow(unused_mut)]
         let mut from = second;
         #[cfg(feature = "iana")]
@@ -963,7 +1345,7 @@ impl Series {
                 work = work.checked_sub(1).ok_or(Error::BudgetExceeded)?;
                 effort::spend();
                 let last = match reply {
-                    Reply::At(t) if merged.replaced(t, &mut work)? => {
+                    Reply::At(t) if merged.reading.replaced(t, &mut work)? => {
                         from = t + 1;
                         continue;
                     }

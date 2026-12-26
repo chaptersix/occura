@@ -157,6 +157,13 @@ impl Items {
 pub(super) trait Collect {
     /// How many more starts can be wanted. None ends the search.
     fn missing(&self) -> usize;
+    /// No start from here on is wanted. It can decrease with each start taken, but
+    /// not below the instant after it.
+    fn limit(&self) -> i64 {
+        i64::MAX
+    }
+    /// The search ends with the rejected label that has this first projection.
+    fn fail(&mut self, _first: i64) {}
     /// Look at the next start of the search, for one unit if its end is
     /// computed. False if it is no item.
     fn take(
@@ -243,8 +250,9 @@ impl<I: Collect> Search<I> {
             from: least,
         }
     }
+    /// The end of the search, as far as it is known.
     pub fn stop(&self) -> i64 {
-        self.view.stop()
+        self.view.stop().min(self.items.limit())
     }
     /// Report a start in the window of the search, more than once if need be.
     pub fn insert(&mut self, start: i64) {
@@ -274,7 +282,7 @@ impl<I: Collect> Search<I> {
     pub fn cutoff(&self) -> i64 {
         let last = match self.pending.last() {
             // More than are missing, if a collection had items of its own.
-            Some(&t) if self.pending.len() >= self.items.missing() => t,
+            Some(&t) if self.pending.len() >= self.items.missing() => t.min(self.stop()),
             _ => self.stop(),
         };
         let fault = self.fault.as_ref().map_or(last, |&(t, _)| t + 1);
@@ -290,7 +298,10 @@ impl<I: Collect> Search<I> {
             return Ok(self.pending.pop_first());
         }
         match self.fault.take_if(|&mut (t, _)| t < known) {
-            Some((_, error)) => Err(error),
+            Some((first, error)) => {
+                self.items.fail(first);
+                Err(error)
+            }
             None => Ok(None),
         }
     }

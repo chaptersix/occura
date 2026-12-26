@@ -1444,7 +1444,8 @@ fn a_range_reaches_a_window_far_from_its_instances() {
         &times("20250605T120000", "20250605T130000"),
     );
     let series = june(&[&year]);
-    let day = |n| at(&format!("202506{n}T160000Z"));
+    // The zone of these tests stays at -05:00 in 2023 and 2025.
+    let day = |n| at(&format!("202506{n}T170000Z"));
     let item = |key: &str, n| (at(key), day(n), plus(day(n), HOUR));
     let page = series
         .overlapping(day("07")..plus(day("07"), 1), limits(9))
@@ -1458,12 +1459,12 @@ fn a_range_reaches_a_window_far_from_its_instances() {
         &times("20230605T120000", "20230605T130000"),
     );
     let series = june(&[&back]);
-    let first = at("20230605T160000Z");
+    let first = at("20230605T170000Z");
     assert_eq!(
         series.next(at("20230101T000000Z"), 100),
         Ok(Next::At(first))
     );
-    let third = at("20230607T160000Z");
+    let third = at("20230607T170000Z");
     assert_eq!(series.next(third, 100), Ok(Next::At(at("0603T1600"))));
 }
 
@@ -1615,6 +1616,42 @@ fn the_fault_of_several_sources_has_the_order_of_a_set() {
     assert_eq!(got.map(|page| page.items), Err(Error::RepeatedTime));
 }
 
+/// The end of an instance under a range cannot be reported: `OutOfRange`, unless it is
+/// the lookahead, or a rejected label comes before it. The zone changes from 0 to
+/// +01:00 at 01:00 on December 30, 9999, so 01:30 is missing there.
+#[test]
+fn an_end_under_a_range_past_the_last_second() {
+    let change = Transition {
+        at: at("99991230T010000Z"),
+        offset: 3600,
+    };
+    let zone = Zone::new("Late", "v", 0, &[change]).unwrap();
+    let schedule = Schedule::parse("DTSTART;TZID=Late:99991226T013000\nRRULE:FREQ=DAILY").unwrap();
+    let get = |policy, lines: &str, items| {
+        let plan = schedule.compile_in(zone.clone(), policy).unwrap();
+        let range = "RECURRENCE-ID;RANGE=THISANDFUTURE:99991227T013000Z\n\
+                     DTSTART:99991227T233000Z\nDURATION:";
+        let single = "RECURRENCE-ID:99991228T013000Z\nDTSTART:99991231T050000Z\nDURATION:P9D";
+        let series = build(
+            Series::builder(plan),
+            &[&format!("{range}{lines}"), single][..if lines == "P3D" { 1 } else { 2 }],
+        );
+        let all = at("99991226T000000Z")..at("99991231T235959Z");
+        let page = series.unwrap().overlapping(all, limits(items));
+        page.map(|page| page.items().len())
+    };
+    // The instance of December 29 ends on January 1. The missing 01:30 is after it.
+    assert_eq!(get(REJECT, "P3D", 3), Ok(3));
+    assert_eq!(get(REJECT, "P3D", 4), Err(Error::OutOfRange));
+    // The single override of December 31 ends in the year 10000. Before that the search
+    // under the range meets 01:30. It has two items, and the plan has one.
+    assert_eq!(get(REJECT, "PT1H", 2), Ok(2));
+    assert_eq!(get(REJECT, "PT1H", 3), Err(Error::MissingTime));
+    assert_eq!(get(REJECT, "PT1H", 4), Err(Error::MissingTime));
+    assert_eq!(get(SKIP, "PT1H", 3), Ok(3));
+    assert_eq!(get(SKIP, "PT1H", 4), Err(Error::OutOfRange));
+}
+
 /// "Periods in a series": the length of a range replaces that of a period. A range
 /// with no time of its own has the lengths of the plan, those of periods included.
 #[test]
@@ -1629,6 +1666,42 @@ fn a_range_and_the_periods_of_its_plan() {
     let item = |k, s, e| vec![(at(k), at(s), at(e))];
     assert_eq!(half, item("0604T2200", "0604T2300", "0604T2330"));
     assert_eq!(keyed(""), item("0604T2200", "0604T2200", "0605T0000"));
+    let shorter = keyed("DURATION:PT30M");
+    assert_eq!(shorter, item("0604T2200", "0604T2200", "0604T2230"));
+
+    // June 5 at 12:00 moves to 18:00, where a period without a shift starts.
+    let text = format!("{JUNE}\nRDATE;VALUE=PERIOD;TZID=America/New_York:20240605T180000/PT2H");
+    let lines = times("20240604T180000", "20240604T183000");
+    let series = series_by(&text, PRE_TRANSITION, &[&range("20240604T120000", &lines)]);
+    let fifth = ("0605T1600", "0605T2200", "0605T2230");
+    has(&series, "0605T1200", "0606T0000", &[fifth]);
+}
+
+/// A rejected label after the first item that a source has at or after the lookahead
+/// fails no query, also if the search met it before another source gave the lookahead.
+#[test]
+fn a_missing_time_behind_the_lookahead() {
+    // Before the range: March 7, 8 and 9 at 02:30, 07:30Z. March 10 is missing.
+    let text = "DTSTART;TZID=America/New_York:20240307T023000\nRRULE:FREQ=DAILY";
+    // March 12 -> March 7 at 03:00, 08:00Z, so March 13 -> March 8 at 08:00Z.
+    let earlier = range("20240312T023000", "DTSTART{NY}:20240307T030000");
+    let series = series_by(text, REJECT, &[&earlier]);
+    let page = |size| series.overlapping(window("0307T0000", "0315T0000"), limits(size));
+    let item = |k, s| (at(k), at(s), at(s));
+    let first = [
+        item("0307T0730", "0307T0730"),
+        item("0312T0630", "0307T0800"),
+        item("0308T0730", "0308T0730"),
+        item("0313T0630", "0308T0800"),
+    ];
+    // The lookahead is March 8 at 08:00Z, and the master has March 9 after it.
+    let (items, more) = read(&page(3).unwrap());
+    assert_eq!(items, first[..3]);
+    assert_eq!(more, Some((first[2].1, first[2].0)));
+    // With March 9 as the lookahead the master still has an item there.
+    assert_eq!(read(&page(4).unwrap()).0, first);
+    // With March 9 at 08:00Z it has none before the missing time.
+    assert_eq!(page(5), Err(Error::MissingTime));
 }
 
 /// A page of the window's last second, and cursors before and at its end.
@@ -1938,4 +2011,545 @@ fn queries_fail_as_the_plan_does() {
         }
     }
     assert!(failed > 100 && passed > 300, "{failed} {passed}");
+}
+
+/// A series with ranges as its definition has it: "The items of a series" and
+/// "Errors on a series", with offsets and dates worked out here.
+#[cfg_attr(not(feature = "iana"), allow(dead_code))]
+struct Ranged {
+    text: String,
+    schedule: Schedule,
+    texts: Vec<String>,
+    series: Series,
+    /// The plan with its errors, and its instances without them.
+    plan: Plan,
+    starts: Vec<Instant>,
+    policy: Policy,
+    date: bool,
+    counted: bool,
+    /// By key, one of each: whether it is a range, and its start and length, unless
+    /// it is cancelled.
+    overrides: Vec<Given>,
+}
+type Given = (Instant, bool, Option<(Instant, Lasts)>);
+/// Days and seconds.
+type Lasts = (i64, i64);
+
+const DAY: i64 = 86_400;
+/// March 10 07:00Z and November 3 06:00Z.
+fn offset(t: i64) -> i64 {
+    let summer = at("0310T0700").unix_seconds()..at("1103T0600").unix_seconds();
+    if summer.contains(&t) {
+        -4 * HOUR
+    } else {
+        -5 * HOUR
+    }
+}
+/// R of the profile, for a label as if it were in UTC.
+fn resolved(label: i64, policy: Policy) -> i64 {
+    let hits: Vec<_> = [4, 5]
+        .map(|hours| label + hours * HOUR)
+        .into_iter()
+        .filter(|&t| t + offset(t) == label)
+        .collect();
+    match (&hits[..], policy.overlap) {
+        // Missing on March 10: the offset before the gap.
+        ([], _) => label + 5 * HOUR,
+        (&[_, later], Overlap::Later) => later,
+        (&[first, ..], _) => first,
+    }
+}
+
+impl Ranged {
+    /// The clock reading, or the midnight of the date. No midnight is missing or
+    /// repeated here.
+    fn label(&self, t: Instant) -> i64 {
+        let t = t.unix_seconds();
+        t + offset(t)
+    }
+    fn end(&self, t: Instant, (days, seconds): Lasts) -> Instant {
+        let end = match days {
+            0 => t.unix_seconds(),
+            _ => resolved(self.label(t) + days * DAY, self.policy),
+        };
+        Instant::from_unix(end.max(t.unix_seconds()) + seconds).unwrap()
+    }
+    /// Each source: the keys that it is between, the shift, W, N + V, and its items.
+    fn sources(&self, own: Lasts) -> Vec<Part> {
+        let mut parts = vec![Part::new(-1, 0, own)];
+        for &(key, range, new) in &self.overrides {
+            if range {
+                parts.last_mut().unwrap().until = key.unix_seconds();
+                let shift = new.map(|(start, _)| self.label(start) - self.label(key));
+                let length = new.map_or((0, 0), |(_, length)| length);
+                let mut part = Part::new(key.unix_seconds(), shift.unwrap_or(0), length);
+                part.cancelled = new.is_none();
+                parts.push(part);
+            }
+        }
+        for part in &mut parts {
+            for &t in &self.starts {
+                let replaced = self.overrides.iter().any(|item| item.0 == t);
+                let inside = part.after < t.unix_seconds() && t.unix_seconds() < part.until;
+                if part.cancelled || replaced || !inside {
+                    continue;
+                }
+                let start = match part.shift {
+                    0 => t,
+                    shift => {
+                        let start = resolved(self.label(t) + shift, self.policy);
+                        Instant::from_unix(start).unwrap()
+                    }
+                };
+                part.items.push((t, start, self.end(start, part.length)));
+            }
+            part.items.sort_by_key(|&(key, start, _)| (start, key));
+        }
+        parts.retain(|part| !part.cancelled);
+        parts
+    }
+    fn own(&self) -> Vec<Item> {
+        let live = self.overrides.iter();
+        live.filter_map(|&(key, _, new)| new.map(|(s, n)| (key, s, self.end(s, n))))
+            .collect()
+    }
+}
+#[derive(Debug)]
+struct Part {
+    after: i64,
+    until: i64,
+    cancelled: bool,
+    shift: i64,
+    length: Lasts,
+    items: Vec<Item>,
+}
+impl Part {
+    fn new(after: i64, shift: i64, length: Lasts) -> Self {
+        Self {
+            after,
+            until: i64::MAX,
+            cancelled: false,
+            shift,
+            length,
+            items: vec![],
+        }
+    }
+    fn width(&self) -> i64 {
+        if self.shift == 0 {
+            0
+        } else {
+            HOUR
+        }
+    }
+    fn reach(&self) -> i64 {
+        let (days, seconds) = self.length;
+        days * DAY + seconds + if days == 0 { 0 } else { HOUR }
+    }
+}
+
+/// A series with some ranges among its overrides.
+fn ranged(draw: &mut Draw, policy: Policy) -> Option<(Ranged, Lasts)> {
+    let date = draw.below(5) == 0;
+    let rule = draw.pick(&[
+        "FREQ=HOURLY;INTERVAL=7",
+        "FREQ=HOURLY;BYMINUTE=0,30;BYHOUR=1,2,3,4",
+        "FREQ=DAILY;BYHOUR=1,2,3;BYMINUTE=10,30",
+        "FREQ=DAILY;COUNT=25",
+        "FREQ=WEEKLY;BYDAY=TU,SU;BYHOUR=2",
+        "FREQ=HOURLY;COUNT=500",
+        "FREQ=DAILY",
+    ]);
+    let (own, length) = draw.pick(&[
+        ((0, 0), ""),
+        ((0, 3000), "\nDURATION:PT50M"),
+        ((1, 25_200), "\nDURATION:P1DT7H"),
+    ]);
+    // The plan begins on February 20 or October 15.
+    let month = draw.pick(&["0220", "1015"]);
+    let (text, own) = if date {
+        let days = draw.pick(&[1, 3]);
+        let rule = draw.pick(&["", ";COUNT=30", ";INTERVAL=2"]);
+        let text =
+            format!("DTSTART;VALUE=DATE:2024{month}\nDURATION:P{days}D\nRRULE:FREQ=DAILY{rule}");
+        (text, (days, 0))
+    } else {
+        let dates = draw.pick(&[
+            "",
+            "RDATE{TZID}:20240309T121500,20240310T033000,20241103T123000",
+        ]);
+        let text = format!("DTSTART{{TZID}}:2024{month}T023000{length}\nRRULE:{rule}\n{dates}");
+        (text.replace("{TZID}", TZID), own)
+    };
+    let schedule = Schedule::parse(&text).ok()?;
+    let compile = |policy| schedule.compile_in(new_york(), policy).ok();
+    let (plan, quiet) = (compile(policy)?, compile(silent(policy))?);
+    let first = plus(at(&format!("{month}T0000")), 0);
+    let span = first..plus(first, 90 * DAY);
+    let starts = quiet.between(span, limits(9_999)).unwrap().items;
+    let mut overrides: Vec<Given> = vec![];
+    let mut texts = vec![];
+    let name = if date { ";VALUE=DATE" } else { "" };
+    let write = |t: Instant| match date {
+        false => t.to_string(),
+        true => plus(t, -5 * HOUR + HOUR).to_string()[..8].to_owned(),
+    };
+    let near: Vec<_> = starts
+        .iter()
+        .filter(|t| **t < plus(first, 35 * DAY))
+        .copied()
+        .collect();
+    for _ in 0..draw.pick(&[1, 2, 5, 12]) {
+        let off = if date {
+            0
+        } else {
+            draw.pick(&[0, 0, 0, 1, -600])
+        };
+        let key = plus(draw.pick(&near), off);
+        if overrides.iter().any(|item| item.0 == key) {
+            continue;
+        }
+        let range = draw.below(3) > 0;
+        let mut text = format!(
+            "RECURRENCE-ID{}{name}:{}",
+            if range { ";RANGE=THISANDFUTURE" } else { "" },
+            write(key)
+        );
+        let new = match draw.below(7) {
+            0 => None,
+            1 => Some((key, own)),
+            _ => {
+                let start = match draw.below(4) {
+                    0 => draw.pick(&near),
+                    1 if !date => plus(key, draw.pick(&[-HOUR, 1800, HOUR, 5400, 23 * HOUR])),
+                    _ if date => draw.pick(&near),
+                    _ => plus(key, draw.below(30 * DAY as u64) as i64 - 15 * DAY),
+                };
+                let length = if date {
+                    (draw.pick(&[1, 2, 9]), 0)
+                } else {
+                    draw.pick(&[(0, 0), (0, 60), (0, 90_000), (1, 0), (2, 3600)])
+                };
+                text += &format!("\nDTSTART{name}:{}", write(start));
+                match length {
+                    (0, 0) => (),
+                    (days, 0) => text += &format!("\nDURATION:P{days}D"),
+                    (days, seconds) => text += &format!("\nDURATION:P{days}DT{seconds}S"),
+                }
+                Some((start, length))
+            }
+        };
+        if new.is_none() {
+            text += "\nSTATUS:CANCELLED";
+        }
+        overrides.push((key, range, new));
+        texts.push(text);
+    }
+    overrides.sort_by_key(|item| item.0);
+    let builder = Series::builder(plan.clone());
+    let series = texts.iter().fold(builder, |b, t| b.with_override(t));
+    let text = format!("{text} {policy:?} {texts:#?}");
+    let series = series.build().expect(&text);
+    let counted = text.contains("COUNT");
+    let ranged = Ranged {
+        text,
+        schedule,
+        texts,
+        series,
+        plan,
+        starts,
+        policy,
+        date,
+        counted,
+        overrides,
+    };
+    Some((ranged, own))
+}
+/// The policy without its errors. A shifted start and an end follow the same rule.
+fn silent(policy: Policy) -> Policy {
+    Policy {
+        gap: if policy.gap == Gap::Error {
+            Gap::Skip
+        } else {
+            policy.gap
+        },
+        overlap: match policy.overlap {
+            Overlap::Error => Overlap::Skip,
+            overlap => overlap,
+        },
+        ..policy
+    }
+}
+
+/// Every query on a series with ranges gives the items of the definition, and fails
+/// exactly when `between` on the plan fails over one of the intervals of "Errors on a
+/// series". So pages join too.
+#[test]
+fn queries_with_ranges_equal_the_definition() {
+    let mut draw = Draw(198);
+    let (mut failed, mut passed, mut shifted, mut dates) = (0, 0, 0, 0);
+    for round in 0..400 {
+        let policy = draw.pick(&[
+            PRE_TRANSITION,
+            LITERAL_CLOCK,
+            SKIP,
+            REJECT,
+            REJECT,
+            PRE_TRANSITION.elapsed(),
+            Policy {
+                overlap: Overlap::Later,
+                gap: Gap::Error,
+                ..PRE_TRANSITION
+            },
+        ]);
+        let Some((of, own)) = ranged(&mut draw, policy) else {
+            continue;
+        };
+        dates += usize::from(of.date);
+        let case = format!("{round}: {}", of.text);
+        let parts = of.sources(own);
+        shifted += parts.iter().filter(|part| part.shift != 0).count();
+        let mut items: Vec<_> = parts.iter().flat_map(|part| part.items.clone()).collect();
+        items.extend(of.own());
+        items.sort_by_key(|&(key, start, _)| (start, key));
+        let first = of.starts[0];
+        // A cancelled range can leave nothing.
+        let nothing = [(first, first, first)];
+        let picked = if items.is_empty() {
+            &nothing[..]
+        } else {
+            &items[..]
+        };
+        for _ in 0..10 {
+            let a = plus(first, draw.below(30 * DAY as u64) as i64);
+            let soon = |t: &Instant| *t < plus(first, 30 * DAY);
+            let a = match draw.below(3) {
+                0 => a,
+                1 => Some(draw.pick(picked).1).filter(soon).map_or(a, |t| {
+                    let by = draw.pick(&[0, 1, -1]);
+                    plus(t, by)
+                }),
+                _ => {
+                    let change = ["0310T0700", "1103T0600"].map(at);
+                    let change = change.into_iter().find(|t| *t > first).unwrap();
+                    plus(change, draw.pick(&[0, -HOUR, 1800]))
+                }
+            };
+            let window = a..plus(a, 1 + draw.pick(&[0, 600, 20_000, 90_000, 300_000]));
+            let size = draw.pick(&[1, 2, 6, 500]);
+            for kind in [Kind::Items, Kind::Starts, Kind::Latest] {
+                let passing = check(&of, &parts, &items, &window, None, size, kind, &case);
+                failed += usize::from(!passing);
+                passed += usize::from(passing);
+            }
+            // A cursor with any key, and one of an item.
+            let near = draw.pick(picked);
+            let start = if draw.below(2) == 0 { near.1 } else { a };
+            if start < window.end {
+                let last = (start, plus(near.0, draw.pick(&[0, 0, 1, -1])));
+                let last = Some(last);
+                check(&of, &parts, &items, &window, last, size, Kind::Items, &case);
+            }
+        }
+        let missing: Vec<_> = of.overrides.iter().map(|item| item.0).collect();
+        let missing = missing.into_iter().filter(|key| !of.starts.contains(key));
+        if let Ok(keys) = of.series.unmatched(1_000_000) {
+            assert_eq!(keys, missing.collect::<Vec<_>>(), "{case}");
+        }
+    }
+    let counts = (failed, passed, shifted, dates);
+    assert!(
+        failed > 300 && passed > 3_000 && shifted > 300 && dates > 40,
+        "{counts:?}"
+    );
+}
+
+/// The same in the bundled zone, where no label of the plan can fail and a search can
+/// so end before its first item. The hand-made one has the same offsets in 2024.
+#[cfg(feature = "iana")]
+#[test]
+fn ranges_in_a_bundled_zone_give_the_same_answers() {
+    let mut draw = Draw(199);
+    let zone = IanaZone::load(NEW_YORK).unwrap().as_zone();
+    for round in 0..200 {
+        let policy = draw.pick(&[PRE_TRANSITION, PRE_TRANSITION.elapsed()]);
+        let Some((of, _)) = ranged(&mut draw, policy) else {
+            continue;
+        };
+        let plan = of.schedule.compile_in(zone.clone(), policy).unwrap();
+        let builder = Series::builder(plan);
+        let bundled = of.texts.iter().fold(builder, |b, t| b.with_override(t));
+        let (bundled, hand) = (bundled.build().unwrap(), &of.series);
+        let case = format!("{round}: {}", of.text);
+        for _ in 0..12 {
+            let a = plus(of.starts[0], draw.below(30 * DAY as u64) as i64);
+            let window = a..plus(a, 1 + draw.pick(&[0, 20_000, 300_000]));
+            let size = limits(draw.pick(&[1, 3, 500]));
+            let page = |series: &Series| series.overlapping(window.clone(), size);
+            assert_eq!(page(&bundled), page(hand), "{case}");
+            let page = |series: &Series| series.between(window.clone(), size);
+            assert_eq!(page(&bundled), page(hand), "{case}");
+            let times = window.start.into()..window.end.into();
+            let first = |series: &Series| Occurrences::spans(series, times.clone(), None, 99_999);
+            assert_eq!(first(&bundled), first(hand), "{case}");
+            assert_eq!(
+                bundled.matches(a, 99_999),
+                hand.matches(a, 99_999),
+                "{case}"
+            );
+            let next = bundled.next(a, 99_999).unwrap();
+            // The hand-made zone looks at every range up to the end of the years.
+            let days = a..plus(a, 5 * DAY);
+            let found = hand.between(days.clone(), limits(9_999)).unwrap().items;
+            let found = found.into_iter().find(|&t| t > a);
+            let near = match next {
+                Next::At(t) if t < days.end => Some(t),
+                _ => None,
+            };
+            assert_eq!(near, found, "{case} {a:?}");
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Items,
+    /// The starts, without ends.
+    Starts,
+    /// One occurrence for each start with the latest end, as in a set.
+    Latest,
+}
+
+/// One query against the definition. False if it fails, as it has to.
+#[allow(clippy::too_many_arguments)]
+fn check(
+    of: &Ranged,
+    parts: &[Part],
+    items: &[Item],
+    window: &Range<Instant>,
+    last: Option<(Instant, Instant)>,
+    size: usize,
+    kind: Kind,
+    case: &str,
+) -> bool {
+    let case = format!("{case} {window:?} {last:?} {size} {kind:?}");
+    let (a, b) = (window.start.unix_seconds(), window.end.unix_seconds());
+    let meets = |&&(key, start, end): &&Item| {
+        let end = if kind == Kind::Starts { start } else { end };
+        let after = last.is_none_or(|last| (start, key) > last);
+        after && start < window.end && (end > window.start || start >= window.start)
+    };
+    let mut expected: Vec<Item> = vec![];
+    for &(key, start, end) in items.iter().filter(meets) {
+        match expected.last_mut() {
+            Some(last) if kind != Kind::Items && last.1 == start => last.2 = last.2.max(end),
+            _ if kind == Kind::Items => expected.push((key, start, end)),
+            _ => expected.push((start, start, end)),
+        }
+    }
+    // A member of a set is asked for one occurrence.
+    let wanted = if kind == Kind::Latest { 0 } else { size };
+    let t = expected.get(wanted).map_or(b, |item| item.1.unix_seconds());
+    let mut faults = vec![];
+    for part in parts {
+        let reach = if kind == Kind::Starts {
+            0
+        } else {
+            part.reach()
+        };
+        let mut least = a.min(a - reach + 1);
+        if let Some((start, key)) = last {
+            let whole = part.after < 0 && key >= start;
+            least = least.max(start.unix_seconds() + i64::from(whole));
+        }
+        let from = (least - part.shift - part.width()).max(part.after + 1);
+        let end = part.until.min(b - part.shift + part.width());
+        if from >= end {
+            continue;
+        }
+        let own = part
+            .items
+            .iter()
+            .filter(meets)
+            .map(|item| item.1.unix_seconds());
+        let first = own.filter(|&start| start >= t).min();
+        let end = first.map_or(end, |s| end.min(s - part.shift + part.width()));
+        let instant = |t| Instant::from_unix(t).unwrap();
+        // The interval of a counted rule begins at DTSTART.
+        let from = if of.counted {
+            of.starts[0].unix_seconds().min(end - 1)
+        } else {
+            from
+        };
+        let found = if from < end {
+            let found = of.plan.between(instant(from)..instant(end), limits(9_999));
+            found.err()
+        } else {
+            // Cut at its beginning, it is not empty: a label counts if its first
+            // projection is before the end and its last one is not. In the hour up to
+            // a change that is every rejected label from the second before.
+            let last = |t: &str| (0..HOUR).contains(&(at(t).unix_seconds() - end));
+            if last("0310T0700") || last("1103T0600") {
+                let second = instant(end - 1)..instant(end);
+                of.plan.between(second, limits(9)).err()
+            } else {
+                of.plan.matches(instant(end), 1_000_000).err()
+            }
+        };
+        faults.extend(found);
+    }
+    // In the order of the members of a set.
+    let rank = |error: &Error| match error {
+        Error::MissingTime => 0,
+        Error::RepeatedTime => 1,
+        error => panic!("{error:?} {case}"),
+    };
+    faults.sort_by_key(rank);
+    let more = expected.len() > size;
+    let page: Vec<_> = expected.iter().copied().take(size).collect();
+    let got = match kind {
+        Kind::Items => {
+            let page = match last {
+                None => of.series.overlapping(window.clone(), limits(size)),
+                Some(last) => of
+                    .series
+                    .resume_overlapping(window.clone(), last, limits(size)),
+            };
+            page.map(|page| (read(&page).0, page.more().is_some()))
+        }
+        Kind::Starts => {
+            let page = of.series.between(window.clone(), limits(size));
+            if size == 1 {
+                let found = of.series.matches(window.start, 1_000_000);
+                if let (Ok(found), Ok(page)) = (found, &page) {
+                    assert_eq!(found, page.items.first() == Some(&window.start), "{case}");
+                }
+            }
+            let item = |t: Instant| (t, t);
+            page.map(|page| {
+                (
+                    page.items.into_iter().map(item).collect::<Vec<_>>(),
+                    page.more,
+                )
+            })
+            .map(|(page, more)| {
+                let ends = expected.iter().map(|item| item.2);
+                let page = page.into_iter().zip(ends).map(|((k, s), e)| (k, s, e));
+                (page.collect(), more.is_some())
+            })
+        }
+        Kind::Latest => {
+            let times = window.start.into()..window.end.into();
+            let found = Occurrences::spans(&of.series, times, None, 1_000_000);
+            let found = found.map(|found| found.map(|(start, end)| (start, start, end.unwrap())));
+            let one = expected.first().copied();
+            let expected = faults.first().map_or(Ok(one), |error| Err(error.clone()));
+            assert_eq!(found, expected, "{case}");
+            return faults.is_empty();
+        }
+    };
+    let expected = faults
+        .first()
+        .map_or(Ok((page, more)), |error| Err(error.clone()));
+    assert_eq!(got, expected, "{case}");
+    faults.is_empty()
 }

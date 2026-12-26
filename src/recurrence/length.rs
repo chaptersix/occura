@@ -369,6 +369,22 @@ impl Ends<'_> {
         let moved = self.resolve(label + span.days * DAY)?;
         Ok(start.max(moved) + span.seconds)
     }
+    /// The label of a start that an override writes, and of its key: the clock reading
+    /// or the midnight of its date. `date` is the one written, as in
+    /// [`Self::end_of_date`].
+    pub(super) fn label(self, start: i64, date: i64) -> Result<i64, Error> {
+        if self.date {
+            Ok(self.midnight(start).max(date))
+        } else {
+            self.reading(start)
+        }
+    }
+    /// The start of the instance `t` of a plan under a range with this shift of the
+    /// label, and the label. Both can be outside the supported range.
+    pub(super) fn shifted(self, t: i64, shift: i64) -> Result<(i64, i64), Error> {
+        let label = self.label(t, 0)? + shift;
+        Ok((self.resolve(label)?, label))
+    }
     /// The instant of a label that is written as one date. Only an error policy
     /// rejects it. One that is skipped or has two instants still has the one of
     /// `resolve`, whose range is checked.
