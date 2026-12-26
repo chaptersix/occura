@@ -6,10 +6,12 @@
 //! [`RRule::readings`] is public because the reader uses public items only, and
 //! hidden because no budget bounds a step of it. Every other entry point has one.
 //! The reader bounds the periods of a definition before it asks.
-use super::calendar::{date, DAY};
-use super::period::{Grid, Product};
-use super::rule::Freq::Yearly;
+use super::calendar::{date, jan, Date, DAY};
+use super::period::{Grid, Period, Product};
+use super::rule::Freq::{Monthly, Yearly};
 use super::{LocalDateTime, RRule};
+use crate::days_in_month;
+use alloc::vec::Vec;
 
 impl RRule {
     /// The clock readings that the parts of this rule select from `start`
@@ -46,8 +48,8 @@ impl RRule {
     /// # Cost
     ///
     /// Each step examines the periods up to the next reading and keeps the
-    /// days of one period, at most 366, and of a yearly rule with BYMONTH and
-    /// without BYSETPOS only the days of those months, and the positions that BYSETPOS lists. It
+    /// days of one period, at most 366, and the positions that BYSETPOS lists. Of a
+    /// month or a year it tests only the days that short lists of parts can select. It
     /// does not walk through the readings before `start`. No budget bounds a step: a rule that
     /// selects nothing examines every period through `end`, which for a SECONDLY
     /// rule is every second. Choose `end` with that in mind.
@@ -60,22 +62,10 @@ impl RRule {
         let (LocalDateTime(seed), LocalDateTime(end)) = (start, end);
         let grid = Grid::new(self, seed);
         let anchor = date(seed / DAY);
-        // The rules of real zones are yearly and name a month. BYMONTH only
-        // filters the days of a year, so the other months need no search. A
-        // position counts in the whole year.
-        let named = self.freq == Yearly && !self.months.is_empty() && self.positions.is_empty();
-        let months = move |month: &u8| match named {
-            true => self.months.contains(&(*month as i8)),
-            false => *month == 1,
-        };
         (0..)
             .map_while(move |i| grid.period(i).filter(|period| period.start <= end))
-            .flat_map(move |period| {
-                let part = move |month| if named { period.only(month) } else { period };
-                (1..=12).filter(months).map(part)
-            })
             .filter_map(move |period| {
-                let product = self.product(seed, anchor, period)?;
+                let product = self.product_of(seed, period, || self.dates_of(anchor, period))?;
                 // Only the first year begins before the start. It can have a
                 // year of seconds there, so search for the place of the start.
                 let first = match period.start < seed {
@@ -87,6 +77,138 @@ impl RRule {
             .flatten()
             .take_while(move |&label| label <= end)
             .map(LocalDateTime)
+    }
+}
+
+/// A longer list is not searched for days. Its rule tests each day instead, so a
+/// month never costs more than its days and a few short lists.
+const SHORT: usize = 31;
+
+/// A month and the days where it and its year begin and end.
+struct Month {
+    month: u8,
+    first: i64,
+    len: u8,
+    january: i64,
+    next: i64,
+}
+
+impl Month {
+    /// The bit of a day, the lowest for the first of the month. 0 for a day of
+    /// another month.
+    fn bit(&self, day: i64) -> u32 {
+        let at = day - self.first;
+        match (0..i64::from(self.len)).contains(&at) {
+            true => 1 << at,
+            false => 0,
+        }
+    }
+    /// The bits of all days on a weekday. Day 0 is a Monday.
+    fn weekday(&self, weekday: i64) -> u32 {
+        const WEEKLY: u32 = 1 | 1 << 7 | 1 << 14 | 1 << 21 | 1 << 28;
+        WEEKLY << (weekday - self.first).rem_euclid(7)
+    }
+    /// The nth weekday from the start or the end of the month, or of the year.
+    fn nth(&self, of_year: bool, n: i64, weekday: i64) -> u32 {
+        let (first, end) = match of_year {
+            true => (self.january, self.next),
+            false => (self.first, self.first + i64::from(self.len)),
+        };
+        self.bit(match n > 0 {
+            true => first + (weekday - first).rem_euclid(7) + 7 * (n - 1),
+            false => end - 1 - (end - 1 - weekday).rem_euclid(7) + 7 * (n + 1),
+        })
+    }
+}
+
+impl RRule {
+    /// What [`dates`](Self::dates) gives, for less work in a month or a year.
+    fn dates_of(&self, anchor: Date, period: Period) -> Vec<i64> {
+        if !matches!(self.freq, Monthly | Yearly) {
+            return self.dates(anchor, period);
+        }
+        let from = date(period.start / DAY);
+        let (january, next) = (jan(from.y), jan(from.y + 1));
+        let mut first = from.day;
+        let mut out = Vec::new();
+        for month in match self.freq {
+            Monthly => from.m..=from.m,
+            _ => 1..=12,
+        } {
+            // The month is one of the twelve.
+            let len = days_in_month(from.y, month).unwrap_or(0);
+            let year = from.y;
+            let part = Month {
+                month,
+                first,
+                len,
+                january,
+                next,
+            };
+            first += i64::from(len);
+            if !self.months.is_empty() && !self.months.contains(&(month as i8)) {
+                continue;
+            }
+            let mut left = self.candidates(anchor, &part);
+            while left != 0 {
+                let at = left.trailing_zeros();
+                left &= left - 1;
+                super::query::effort::end();
+                let day = part.first + i64::from(at);
+                let d = at as u8 + 1;
+                if self.selects(
+                    anchor,
+                    Date {
+                        y: year,
+                        m: month,
+                        d,
+                        day,
+                    },
+                ) {
+                    out.push(day);
+                }
+            }
+        }
+        out
+    }
+    /// Bits of days, among them all that [`selects`](Self::selects) takes.
+    fn candidates(&self, anchor: Date, month: &Month) -> u32 {
+        let mut all = u32::MAX >> (32 - u32::from(month.len));
+        let end = month.first + i64::from(month.len);
+        if !self.days.is_empty() {
+            all &= self.days.iter().fold(0, |bits, &n| {
+                let n = i64::from(n);
+                bits | month.bit(if n > 0 { month.first + n - 1 } else { end + n })
+            });
+        }
+        if (1..=SHORT).contains(&self.year_days.len()) {
+            all &= self.year_days.iter().fold(0, |bits, &n| {
+                let n = i64::from(n);
+                bits | month.bit(if n > 0 {
+                    month.january + n - 1
+                } else {
+                    month.next + n
+                })
+            });
+        }
+        let of_year = self.freq == Yearly && self.months.is_empty();
+        if (1..=SHORT).contains(&self.weekdays.len()) {
+            all &= self.weekdays.iter().fold(0, |bits, &(n, weekday)| {
+                bits | match n {
+                    0 => month.weekday(weekday.into()),
+                    n => month.nth(of_year, n.into(), weekday.into()),
+                }
+            });
+        }
+        if self.days.is_empty() && self.year_days.is_empty() && self.weekdays.is_empty() {
+            // The start gives what the rule leaves out.
+            all &= match self.weeks.is_empty() {
+                false => month.weekday(anchor.day % 7),
+                true if of_year && anchor.m != month.month => 0,
+                true => month.bit(month.first + i64::from(anchor.d) - 1),
+            };
+        }
+        all
     }
 }
 
@@ -102,4 +224,132 @@ fn at_or_after(product: &Product<'_>, t: i64) -> usize {
         }
     }
     lo
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::super::query::effort::measure;
+    use super::super::RRule;
+    use super::*;
+    use alloc::{format, string::String};
+
+    /// Numbers of a fixed sequence, below `n`.
+    struct Draw(u64);
+    impl Draw {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+        /// From 1 to `most`, and as often from the end.
+        fn signed(&mut self, most: u64) -> i64 {
+            let n = self.below(most) as i64 + 1;
+            if self.below(2) == 0 {
+                n
+            } else {
+                -n
+            }
+        }
+        /// A part of a rule in one of three cases, seldom with a long list.
+        fn part(&mut self, name: &str, mut value: impl FnMut(&mut Self) -> String) -> String {
+            if self.below(3) != 0 {
+                return String::new();
+            }
+            let most = if self.below(8) == 0 { 60 } else { 4 };
+            let values: Vec<_> = (0..=self.below(most)).map(|_| value(self)).collect();
+            format!(";{name}={}", values.join(","))
+        }
+        fn rule(&mut self) -> String {
+            let yearly = self.below(3) != 0;
+            let mut rule = String::from(if yearly {
+                "FREQ=YEARLY"
+            } else {
+                "FREQ=MONTHLY"
+            });
+            rule += &self.part("BYMONTH", |draw| format!("{}", draw.below(12) + 1));
+            rule += &self.part("BYMONTHDAY", |draw| format!("{}", draw.signed(31)));
+            let mut ordinal = true;
+            if yearly {
+                rule += &self.part("BYYEARDAY", |draw| format!("{}", draw.signed(366)));
+                let weeks = self.part("BYWEEKNO", |draw| format!("{}", draw.signed(53)));
+                ordinal = weeks.is_empty();
+                rule += &weeks;
+            }
+            let most = if yearly { 53 } else { 5 };
+            rule += &self.part("BYDAY", |draw| {
+                let day = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][draw.below(7) as usize];
+                match ordinal && draw.below(3) != 0 {
+                    true => format!("{}{day}", draw.signed(most)),
+                    false => day.into(),
+                }
+            });
+            rule
+        }
+    }
+
+    /// The search that leaves days out against the one that tests each, in the
+    /// year or month of the start and in later ones.
+    #[test]
+    fn no_day_is_lost() {
+        let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+        let (mut some, mut none) = (0, 0);
+        for round in 0..5_000 {
+            let text = draw.rule();
+            let rule = RRule::parse(&text).unwrap();
+            let start = draw.below(9_990 * 365) as i64;
+            // Often the last days of a month or a leap day.
+            let start = match round % 8 {
+                0 => jan(date(start).y / 4 * 4 + 4) + 59,
+                1 => jan(date(start).y + 1) - 1,
+                _ => start,
+            };
+            let anchor = date(start);
+            let grid = Grid::new(&rule, start * DAY);
+            for i in [0, 1, 2, 3, 4, 5, 6, 7, 11, 28] {
+                let Some(period) = grid.period(i) else {
+                    continue;
+                };
+                let expected = rule.dates(anchor, period);
+                assert_eq!(
+                    rule.dates_of(anchor, period),
+                    expected,
+                    "{text} from {start}"
+                );
+                match expected.is_empty() {
+                    true => none += 1,
+                    false => some += 1,
+                }
+            }
+        }
+        assert!(some > 10_000 && none > 10_000, "{some} and {none}");
+    }
+
+    /// A unit for each period and each day tested. The rule of a real zone tests
+    /// the days that it gives and no other.
+    #[test]
+    fn work_of_a_rule() {
+        let work = |rule: &str| {
+            let rule = RRule::parse(rule).unwrap();
+            let [start, end] = ["20010101T020000", "24001231T235959"].map(|t| t.parse().unwrap());
+            measure(|| rule.readings(start, end).count())
+        };
+        // 400 years.
+        assert_eq!(work("FREQ=YEARLY;BYMONTH=3;BYDAY=2SU"), (400, 400 + 400));
+        assert_eq!(work("FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"), (400, 400 + 400));
+        assert_eq!(work("FREQ=YEARLY;BYDAY=20MO"), (400, 400 + 400));
+        assert_eq!(work("FREQ=YEARLY"), (400, 400 + 400));
+        assert_eq!(work("FREQ=MONTHLY;BYMONTHDAY=1"), (4_800, 4_800 + 4_800));
+        // One of the seven is a Sunday.
+        let sunday = "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=8,9,10,11,12,13,14;BYDAY=SU";
+        assert_eq!(work(sunday), (400, 400 + 400));
+        // February 30 is never a day.
+        assert_eq!(work("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"), (0, 400));
+        // A list of more than 31 is no help: every day is tested. 400 years have
+        // 146,097 days.
+        let days: Vec<_> = (1..=32).map(|n| format!("{n}")).collect();
+        let long = format!("FREQ=YEARLY;BYYEARDAY={}", days.join(","));
+        assert_eq!(work(&long), (400 * 32, 400 + 146_097));
+    }
 }

@@ -312,10 +312,11 @@ fn check(
     if let Some(first) = next(at(start - 1)) {
         match page.items.first() {
             Some(&t) => assert_eq!(first, Next::At(t)),
-            None => match first {
-                Next::At(t) => assert!(t >= window.end, "page omits {t}"),
-                _ => {}
-            },
+            None => {
+                if let Next::At(t) = first {
+                    assert!(t >= window.end, "page omits {t}");
+                }
+            }
         }
     }
     for w in page.items.windows(2) {
