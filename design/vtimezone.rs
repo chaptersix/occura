@@ -1155,6 +1155,53 @@ fn the_three_modes() {
     assert_eq!(run(&other, Always, &iana), fault("MissingZone at 19"));
 }
 
+/// "Two TZIDs of one row whose zones have the same own name but different versions are
+/// `Invalid(Tzid)`", at the place of a `MissingZone`.
+#[test]
+fn two_zones_with_one_name() {
+    use Mode::*;
+    let run = |file: &[u8], mode, zones: Zones| {
+        let rows = rows(file, mode, context(zones)).unwrap();
+        rows.into_iter().next().unwrap().1
+    };
+    let at = |name: &str, hours: i64| Ok(Zone::table(name, hours * 3_600, &[]));
+    let both = change(
+        "C: 21 = `DTSTART;TZID=Annex:20240309T120000` and \
+         22 = `DTEND;TZID=Depot:20240309T130000`",
+    );
+    // Noon at +09:00 is 03:00Z, and 13:00 is 04:00Z.
+    let nine: Items = &["0309 0300-0400", "0310 0300-0400", "0311 0300-0400"];
+    let knows_both = |_: &str| at("Depot", 9);
+    let knows_annex = |name: &str| match name {
+        "Annex" => at("Depot", 9),
+        _ => Err(Fault::MissingZone),
+    };
+    let twice = || fault("Invalid(Tzid) at 19");
+    for (mode, known, unknown) in [
+        (ResolverOnly, items(nine), fault("MissingZone at 19")),
+        (UnknownNames, items(nine), twice()),
+        (Always, twice(), twice()),
+    ] {
+        assert_eq!(run(&both, mode, &knows_both), known, "{mode:?}");
+        assert_eq!(run(&both, mode, &knows_annex), unknown, "{mode:?}");
+    }
+    // Two zones of the resolver.
+    let differ = |name: &str| at("Depot", if name == "Annex" { 9 } else { 8 });
+    assert_eq!(run(&both, ResolverOnly, &differ), twice());
+    // With another own name both are used. 13:00 at -05:00 is 18:00Z.
+    let apart = |_: &str| at("Annex", 9);
+    let long: Items = &["0309 0300-1800", "0310 0300-1800", "0311 0300-1800"];
+    assert_eq!(run(&both, Always, &apart), items(long));
+    // An override that asks for the second zone has the fault. It begins on line 25.
+    let moved = change(
+        "C: 21 = `DTSTART;TZID=Annex:20240309T120000` and 24 + `BEGIN:VEVENT`, \
+         `UID:a@example.com`, `RECURRENCE-ID;TZID=Annex:20240310T120000`, \
+         `DTSTART;TZID=Depot:20240310T150000`, `END:VEVENT`",
+    );
+    let later = fault("Invalid(Tzid) at 25");
+    assert_eq!(run(&moved, Always, &knows_both), later);
+}
+
 /// "A definition is a VTIMEZONE directly in a calendar object", before or after the event.
 #[test]
 fn where_a_definition_stands() {
