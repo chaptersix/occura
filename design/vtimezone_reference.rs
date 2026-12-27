@@ -21,7 +21,7 @@ pub mod ical_reference;
 
 use ical_reference::enumeration::Frequency::{self, *};
 use ical_reference::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// "Limits of a definition".
@@ -36,6 +36,7 @@ const OFFSET: Fault = Fault::Invalid(Some("IcalOffset"));
 const ONSET: Fault = Fault::Invalid(Some("IcalOnset"));
 const OBSERVANCE: Fault = Fault::Invalid(Some("IcalObservance"));
 const CONFLICT: Fault = Fault::Invalid(Some("IcalConflict"));
+const NAMED_TWICE: Fault = Fault::Invalid(Some("Tzid"));
 const SPACING: Fault = Fault::Unsupported(Some("TransitionSpacing"));
 
 /// "When a definition is used".
@@ -135,20 +136,32 @@ impl File {
         let defined = |name: &str| {
             let zone = self.definition(row, name)?;
             taken(name);
-            Some(zone.map(|defined| defined.zone).map_err(|error| {
+            Some(zone.map(|defined| (defined.zone, true)).map_err(|error| {
                 failed.set(Some(error));
                 error.fault
             }))
         };
+        // The version of each zone so far, by the zone's own name.
+        let versions = RefCell::new(BTreeMap::new());
         let zones = |name: &str| {
-            let resolved = || (context.zones)(name);
-            match mode {
+            let resolved = || (context.zones)(name).map(|zone| (zone, false));
+            let (zone, of_file) = match mode {
                 Mode::ResolverOnly => resolved(),
                 Mode::UnknownNames => match resolved() {
                     Err(Fault::MissingZone) => defined(name).unwrap_or(Err(Fault::MissingZone)),
                     answer => answer,
                 },
                 Mode::Always => defined(name).unwrap_or_else(resolved),
+            }?;
+            // "Two TZIDs of one row whose zones have the same own name but different
+            // versions". The version of a definition is never that of a resolver's zone.
+            // Two zones of a resolver have one version here if their offsets are equal.
+            let version = (of_file, zone.offset(FIRST), zone.changes());
+            let mut versions = versions.borrow_mut();
+            let first = versions.entry(zone.name.clone());
+            match *first.or_insert_with(|| version.clone()) == version {
+                true => Ok(zone),
+                false => Err(NAMED_TWICE),
             }
         };
         let zones: Zones = &zones;
