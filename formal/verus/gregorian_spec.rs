@@ -1,5 +1,7 @@
 //! Contract of the calendar kernels: the proleptic Gregorian calendar over
-//! integers, stated without reading the closed forms of the code.
+//! integers. Month lengths and month starts are stated by rule and by
+//! recursion; `year_start` is the same closed formula as the contract of
+//! `jan`, tied to the year lengths by `year_step` in `calendar_proof.rs`.
 //! Read by Verus only. Spec division and remainder are Euclidean, so both
 //! hold for years at and below zero.
 use vstd::prelude::*;

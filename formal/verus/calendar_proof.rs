@@ -1,6 +1,7 @@
 //! Laws of `gregorian_spec.rs` and what `date` needs of them.
 //! Read by Verus only.
 use super::super::super::gregorian_spec::*;
+use super::{civil_tick, date, days_before_month, jan, DAY};
 use vstd::prelude::*;
 
 verus! {
@@ -62,9 +63,7 @@ proof fn range(y: int, m: int, d: int)
     }
 }
 
-/// No two valid dates share a day number. With the contract of `date`, which
-/// returns a valid date with the day number it was given, this makes `date`
-/// and `ordinal` inverses in both directions.
+/// No two valid dates share a day number.
 proof fn injective(y: int, m: int, d: int, z: int, n: int, e: int)
     requires valid(y, m, d), valid(z, n, e), ordinal(y, m, d) == ordinal(z, n, e),
     ensures y == z, m == n, d == e,
@@ -86,6 +85,38 @@ proof fn injective(y: int, m: int, d: int, z: int, n: int, e: int)
     if n < m {
         assert(month_start(y, n) + month_len(y, n) <= month_start(y, m));
     }
+}
+
+// The two round trips through the shipped functions. These are theorems
+// written as functions, since a `proof fn` cannot call them. Nothing runs them.
+
+/// The midnight of the date of a day number is that day.
+fn day_round_trip(day: i64) -> (tick: i64)
+    requires 0 <= day < year_start(10000),
+    ensures tick == day * DAY,
+{
+    let r = date(day);
+    proof {
+        within(r.y as int, r.m as int, r.d as int);
+    }
+    civil_tick(jan(r.y), days_before_month(r.y, r.m), r.d as i64, 0, 0, 0)
+}
+
+/// The day of the midnight of a date is that date.
+fn date_round_trip(y: i32, m: u8, d: u8) -> (r: (i32, u8, u8))
+    requires valid(y as int, m as int, d as int), 1 <= y <= 9999,
+    ensures r == (y, m, d),
+{
+    proof {
+        range(y as int, m as int, d as int);
+        within(y as int, m as int, d as int);
+    }
+    let tick = civil_tick(jan(y), days_before_month(y, m), d as i64, 0, 0, 0);
+    let r = date(tick / DAY);
+    proof {
+        injective(r.y as int, r.m as int, r.d as int, y as int, m as int, d as int);
+    }
+    (r.y, r.m, r.d)
 }
 
 } // verus!
