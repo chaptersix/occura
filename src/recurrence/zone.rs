@@ -6,6 +6,17 @@ use super::{
     Error, Instant, Policy, Reason,
 };
 use alloc::boxed::Box;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
+// Ghost code for Verus. The published package leaves the files out, and an
+// ordinary build never looks for them.
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/zone_proof.rs"]
+mod proof;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/zone_spec.rs"]
+mod spec;
 // Clones of a zone share its table where the target has reference counts that
 // are safe to use from several threads. Elsewhere each clone copies it.
 #[cfg(not(target_has_atomic = "ptr"))]
@@ -85,6 +96,7 @@ impl Neighborhood {
 }
 
 /// At this UTC instant the offset changes to the new number of seconds east of UTC.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
 pub struct Transition {
     pub at: Instant,
@@ -153,7 +165,7 @@ impl Zone {
         initial: i32,
         changes: &[Transition],
     ) -> Result<Self, Error> {
-        let (min, max) = Self::validate(name, version, initial, changes)?;
+        let (min, max) = validate(name, version, initial, changes)?;
         // Found once, since a query can ask for it for each range or member.
         let (least, greatest) = match changes.split_first() {
             // No supported instant has the initial offset.
@@ -172,35 +184,10 @@ impl Zone {
             max,
         })
     }
-    /// The least and greatest offsets of an acceptable table.
-    fn validate(
-        name: &str,
-        version: &str,
-        initial: i32,
-        changes: &[Transition],
-    ) -> Result<(i64, i64), Error> {
-        if changes.len() > 65536 {
-            return Err(Error::InputLimit);
-        }
-        if name.is_empty() || version.is_empty() {
-            return Err(Error::Invalid(Reason::ZoneIdentity));
-        }
-        let (min, max) = offset_range(initial, changes);
-        if min <= -DAY || max >= DAY {
-            return Err(Error::Unsupported(Reason::ZoneOffset));
-        }
-        match first_close(changes) {
-            Some(i) if changes[i].at <= changes[i - 1].at => {
-                Err(Error::Invalid(Reason::TransitionOrder))
-            }
-            Some(_) => Err(Error::Unsupported(Reason::TransitionSpacing)),
-            None => Ok((min, max)),
-        }
-    }
     pub(super) fn overlap_transition(&self, earlier: i64, later: i64) -> Result<Instant, Error> {
         match &self.source {
             Source::Table(table) => {
-                let i = table.changes.partition_point(|t| t.at.0 <= earlier);
+                let i = passed(&table.changes, earlier);
                 table
                     .changes
                     .get(i)
@@ -295,7 +282,7 @@ impl Zone {
         let before = self.reading(t).ok()? - t;
         match &self.source {
             Source::Table(table) => {
-                let i = table.changes.partition_point(|c| c.at.0 <= t);
+                let i = passed(&table.changes, t);
                 let change = table.changes.get(i)?;
                 Some((change.at.0, before, change.offset.into()))
             }
@@ -321,7 +308,7 @@ impl Zone {
     pub(super) fn reading(&self, t: i64) -> Result<i64, Error> {
         let offset = match &self.source {
             Source::Table(table) => {
-                let i = table.changes.partition_point(|c| c.at.0 <= t);
+                let i = passed(&table.changes, t);
                 i.checked_sub(1)
                     .map_or(table.initial, |i| table.changes[i].offset)
             }
@@ -339,47 +326,183 @@ impl Zone {
     }
 }
 
+/// The least and greatest offsets of an acceptable table.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        spec::validated(name@.len() == 0 || version@.len() == 0, initial, changes@, r),
+        r is Ok ==> spec::valid(initial, changes@) && spec::sorted(changes@),
+))]
+fn validate(
+    name: &str,
+    version: &str,
+    initial: i32,
+    changes: &[Transition],
+) -> Result<(i64, i64), Error> {
+    if changes.len() > 65536 {
+        return Err(Error::InputLimit);
+    }
+    if name.is_empty() || version.is_empty() {
+        return Err(Error::Invalid(Reason::ZoneIdentity));
+    }
+    let (min, max) = offset_range(initial, changes);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if spec::spaced(changes@) {
+            proof::spaced_sorted(changes@);
+        }
+    }
+    if min <= -DAY || max >= DAY {
+        return Err(Error::Unsupported(Reason::ZoneOffset));
+    }
+    match first_close(changes) {
+        Some(i) if changes[i].at.0 <= changes[i - 1].at.0 => {
+            Err(Error::Invalid(Reason::TransitionOrder))
+        }
+        Some(_) => Err(Error::Unsupported(Reason::TransitionSpacing)),
+        None => Ok((min, max)),
+    }
+}
+
 /// The least and greatest offsets of a table.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures spec::extremes(initial, changes@, r.0 as int, r.1 as int),
+))]
 fn offset_range(initial: i32, changes: &[Transition]) -> (i64, i64) {
     let mut min = i64::from(initial);
     let mut max = min;
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= changes.len(),
+            spec::extremes(initial, changes@.take(i as int), min as int, max as int),
+        decreases changes.len() - i,
+    ))]
     while i < changes.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::widened(initial, changes@, i as int, (min, max));
+        }
         (min, max) = widen((min, max), changes[i].offset);
         i += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(changes@.take(i as int) == changes@);
+    }
     (min, max)
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.0 == if offset < min { offset as i64 } else { min },
+        r.1 == if offset > max { offset as i64 } else { max },
+))]
 fn widen((min, max): (i64, i64), offset: i32) -> (i64, i64) {
     (min.min(offset.into()), max.max(offset.into()))
 }
 /// The first change that is not two days or more after the one before it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is None <==> spec::spaced(changes@),
+        r matches Some(i) ==> spec::first_unspaced(changes@, i as int),
+))]
 fn first_close(changes: &[Transition]) -> Option<usize> {
     let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i,
+            forall|k: int| 1 <= k < i && k < changes.len() ==> #[trigger] spec::spaced_at(changes@, k),
+        decreases changes.len() - i,
+    ))]
     while i < changes.len() {
         if !apart(changes[i - 1].at, changes[i].at) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!spec::spaced_at(changes@, i as int));
+            }
             return Some(i);
         }
         i += 1;
     }
     None
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (second.0 - first.0 >= 2 * DAY),
+))]
 fn apart(first: Instant, second: Instant) -> bool {
-    // Saturation keeps the sign and any distance beyond two days.
-    second.0.saturating_sub(first.0) >= 2 * DAY
+    // Wide enough for the distance between any two ticks.
+    i128::from(second.0) - i128::from(first.0) >= i128::from(2 * DAY)
+}
+/// The number of changes at or before `t`, by binary search.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires spec::sorted(changes@),
+    ensures
+        r == spec::rank(changes@, t as int),
+        r <= changes.len(),
+))]
+fn passed(changes: &[Transition], t: i64) -> usize {
+    let (mut low, mut high) = (0, changes.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            spec::sorted(changes@),
+            low <= high <= changes.len(),
+            forall|k: int| 0 <= k < low ==> #[trigger] spec::at(changes@, k) <= t,
+            forall|k: int| high <= k < changes.len() ==> #[trigger] spec::at(changes@, k) > t,
+        decreases high - low,
+    ))]
+    while low < high {
+        let mid = low + (high - low) / 2;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert forall|k: int| 0 <= k < mid implies
+                #[trigger] spec::at(changes@, k) < spec::at(changes@, mid as int) by {}
+            assert forall|k: int| mid < k < changes.len() implies
+                spec::at(changes@, mid as int) < #[trigger] spec::at(changes@, k) by {}
+        }
+        if changes[mid].at.0 <= t {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::split_is_rank(changes@, t as int, low as int);
+    }
+    low
 }
 /// Classify a label by the last offset before it and the first change that
 /// can affect it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        spec::valid(initial, changes@),
+        i64::MIN + DAY <= local <= i64::MAX - DAY,
+    ensures
+        r matches Ok(m)
+            && spec::looked_up(initial, changes@, local) == Ok::<Mapping, resolution::Error>(m)
+            && resolution::spec::ordered(m)
+            && spec::agrees(initial, changes@, local as int, m),
+))]
 fn table_mapping(initial: i32, changes: &[Transition], local: i64) -> Result<Mapping, Error> {
     // Every possible UTC image lies within one day of the nominal coordinate.
-    let i = changes.partition_point(|t| t.at.0 <= local - DAY);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::spaced_sorted(changes@);
+        proof::rank_splits(changes@, local - DAY);
+        proof::lookup_agrees(initial, changes@, local);
+    }
+    let i = passed(changes, local - DAY);
     let old = if i == 0 {
         initial
     } else {
         changes[i - 1].offset
     };
     let mapping = if let Some(t) = changes.get(i) {
-        resolution::classify(local, t.at.0, old, t.offset).map_err(|_| Error::OutOfRange)?
+        resolution::classify(local, t.at.0, old, t.offset).map_err(
+            #[cfg_attr(verus_keep_ghost, verus_spec(e: Error =>
+                ensures e == Error::OutOfRange,
+            ))]
+            |_e| Error::OutOfRange,
+        )?
     } else {
         Mapping::Unique(local - i64::from(old))
     };
