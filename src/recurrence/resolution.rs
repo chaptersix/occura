@@ -3,6 +3,12 @@
 #[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/resolution_proof.rs"]
+mod proof;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/resolution_spec.rs"]
+pub(super) mod spec;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gap {
@@ -52,6 +58,7 @@ pub const LITERAL_CLOCK: Policy = Policy {
     sub_daily: SubDaily::LocalLabels,
 };
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mapping {
     Unique(i64),
@@ -65,12 +72,14 @@ pub enum Mapping {
         later: i64,
     },
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     MissingTime,
     RepeatedTime,
     OutOfRange,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Hits {
     Skipped,
@@ -80,6 +89,12 @@ pub enum Hits {
 
 /// The old offset applies strictly before at. The new offset applies at and
 /// after at. Local seconds are measured on the same nominal axis as UTC.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == spec::classified(local, at, old, new),
+        r is Err <==> spec::outside(local, old) || spec::outside(local, new),
+        r matches Ok(m) ==> spec::ordered(m),
+))]
 pub fn classify(local: i64, at: i64, old: i32, new: i32) -> Result<Mapping, Error> {
     let before = local.checked_sub(i64::from(old)).ok_or(Error::OutOfRange)?;
     let after = local.checked_sub(i64::from(new)).ok_or(Error::OutOfRange)?;
@@ -98,6 +113,7 @@ pub fn classify(local: i64, at: i64, old: i32, new: i32) -> Result<Mapping, Erro
     })
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Policy {
     /// This policy with [`SubDaily::Elapsed`].
     ///
@@ -128,6 +144,12 @@ impl Policy {
             ..self
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == spec::resolved(self, m),
+            spec::ordered(m) ==> (r matches Ok(h) ==>
+                spec::instants(h).len() <= 2 && spec::increasing(spec::instants(h))),
+    ))]
     pub fn resolve(self, m: Mapping) -> Result<Hits, Error> {
         use Hits::*;
         Ok(match m {

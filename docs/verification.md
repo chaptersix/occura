@@ -3705,6 +3705,29 @@ which includes it. Rely on the CI job there, or use a linux-x64 container.
 If the release has an archive for the platform, add a `platforms` entry with
 its checksum. The other tasks do not need Verus.
 
+## Verus proof of DST resolution and table lookup
+
+`mise run verus` also checks two pure kernels against the
+[resolution contract](../formal/verus/resolution_spec.rs) and the
+[table contract](../formal/verus/zone_spec.rs).
+
+* `classify` returns `OutOfRange` exactly when the label less either offset
+  leaves `i64`, and otherwise the unique image, gap or overlap, with the
+  images in order. `Policy::resolve` gives the stated result for each of the
+  25 pairs of a gap and an overlap policy, at most two hits in increasing
+  order.
+* `Zone::new` validation returns each of its errors exactly on its condition
+  and in its order of precedence. An accepted table has offsets under a day
+  and changes at least two days apart.
+* The binary search returns the number of changes at or before a tick.
+* For such a table and a label at least a day inside `i64`, the lookup lists
+  exactly the instants at which the table's clock reads the label.
+
+Not proved: that `Zone` stores only tables that validation accepted, that
+its methods pass labels inside that range, the code around the search in
+`reading`, `change_after` and `overlap_transition`, the error conversion in
+`apply`, and anything about IANA zones.
+
 ## Counted weekday cycles
 
 [WeekdayCycle](../formal/WeekdayCycle.lean) proves weekday repetition
