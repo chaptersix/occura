@@ -175,6 +175,9 @@ pub struct Versions {
     pub tzdb: String,
     /// Every format with [`Format::profile`].
     pub profiles: Vec<(Format, &'static str)>,
+    /// The profile of [`open_temporal_spec`](crate::open_temporal_spec), which
+    /// is no text format. Its cron strings have that of `cron-temporal`.
+    pub temporal_spec: &'static str,
 }
 
 /// The versions of the engine, the zone data and each format's profile.
@@ -186,5 +189,6 @@ pub fn versions() -> Versions {
         engine: ENGINE,
         tzdb: zone.map_or_else(String::new, |z| z.as_zone().version().into()),
         profiles: Format::ALL.iter().map(|&f| (f, f.profile())).collect(),
+        temporal_spec: "temporal-calendar-v1",
     }
 }

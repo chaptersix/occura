@@ -26,6 +26,7 @@ mod calendar;
 mod format;
 mod handle;
 mod status;
+mod temporal;
 
 pub use batch::{
     After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW,
@@ -35,3 +36,4 @@ pub use calendar::{open_calendar, Calendar, CalendarStop, ZoneSource};
 pub use format::{versions, Format, NamedPolicy, Versions};
 pub use handle::{open, Handle, Occurrence, Page, Spans};
 pub use status::{Detail, Status, Stop};
+pub use temporal::{open_temporal_spec, TemporalCalendar, TemporalSpec};
