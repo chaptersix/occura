@@ -183,6 +183,8 @@ which a query returns `BudgetExceeded`.
 
 ### Added
 
+- `ZoneCache` and `Rows::with_cache` in the host API keep loaded zones from one
+  batch call to the next, without changing a result or its effort (#274).
 - `Length`, the length of an occurrence in days and seconds. A plan takes it
   from DTEND or DURATION, or from `lasting` on `Plan`, `CronPlan` and
   `SpecPlan`, and `end_of` on them gives the end of the occurrence at a start.
