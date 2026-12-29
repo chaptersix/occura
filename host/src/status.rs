@@ -1,3 +1,4 @@
+use alloc::string::{String, ToString};
 use core::fmt;
 use occura::recurrence::{Error, Reason};
 
@@ -67,6 +68,14 @@ impl Status {
         self as u32
     }
 
+    /// The status with this [code](Self::code), or nothing for an unknown one.
+    pub fn from_code(code: u32) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|status| status.code() == code)
+    }
+
     /// A stable name.
     pub const fn name(self) -> &'static str {
         match self {
@@ -134,6 +143,25 @@ impl Detail {
             Self::Engine(reason) => reason_code(reason).unwrap_or(1),
         }
     }
+
+    /// The reason with this [code](Self::code), or nothing for an unknown one.
+    /// Without the feature `ical`, the codes of its reasons are unknown.
+    pub fn from_code(code: u32) -> Option<Self> {
+        Some(match code {
+            0 => Self::None,
+            1 => Self::Unlisted,
+            2 => Self::UnknownFormat,
+            3 => Self::UnknownPolicy,
+            4 => Self::UnexpectedStart,
+            5 => Self::BatchShape,
+            6 => Self::PreviousQuery,
+            #[cfg(feature = "ical")]
+            7 => Self::EndQuery,
+            #[cfg(feature = "ical")]
+            8 => Self::UnknownZones,
+            code => Self::Engine(engine_reason(code)?),
+        })
+    }
 }
 
 impl fmt::Display for Detail {
@@ -183,6 +211,16 @@ impl fmt::Display for Stop {
 }
 impl core::error::Error for Stop {}
 
+/// The text of a status code and a reason code, such as those of a row of a
+/// [batch](crate::Batch): the displayed [`Stop`], and `ok` for the codes of a
+/// value. Nothing if either code is unknown. The codes are not checked against
+/// each other.
+pub fn status_message(status: u32, reason: u32) -> Option<String> {
+    let status = Status::from_code(status)?;
+    let detail = Detail::from_code(reason)?;
+    Some(Stop::new(status, detail).to_string())
+}
+
 impl From<Error> for Stop {
     fn from(error: Error) -> Self {
         let status = match error {
@@ -212,6 +250,12 @@ macro_rules! reason_codes {
             match reason {
                 $($(#[$when])* Reason::$name => Some($code),)*
                 // Reason is non-exhaustive. A test finds one missing here.
+                _ => None,
+            }
+        }
+        fn engine_reason(code: u32) -> Option<Reason> {
+            match code {
+                $($(#[$when])* $code => Some(Reason::$name),)*
                 _ => None,
             }
         }
@@ -398,7 +442,7 @@ reason_codes! {
 mod tests {
     extern crate std;
     use super::*;
-    use std::{collections::BTreeSet, format, string::String, vec::Vec};
+    use std::{collections::BTreeSet, format, vec::Vec};
 
     const CONTRACT: &str = include_str!("../../docs/host.md");
 
@@ -409,6 +453,57 @@ mod tests {
         let rows = body.lines().filter(|l| l.starts_with("| ")).skip(1);
         rows.map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
             .collect()
+    }
+
+    /// The reasons of this crate. The engine's are in `REASONS`.
+    const OWN: &[Detail] = &[
+        Detail::None,
+        Detail::Unlisted,
+        Detail::UnknownFormat,
+        Detail::UnknownPolicy,
+        Detail::UnexpectedStart,
+        Detail::BatchShape,
+        Detail::PreviousQuery,
+        #[cfg(feature = "ical")]
+        Detail::EndQuery,
+        #[cfg(feature = "ical")]
+        Detail::UnknownZones,
+    ];
+
+    #[test]
+    fn status_codes_round_trip() {
+        for &status in Status::ALL {
+            assert_eq!(Status::from_code(status.code()), Some(status));
+        }
+        let known = (0..1_000).filter(|&code| Status::from_code(code).is_some());
+        assert_eq!(known.count(), Status::ALL.len());
+        assert_eq!(Status::from_code(u32::MAX), None);
+    }
+
+    #[test]
+    fn reason_codes_round_trip() {
+        let engine = REASONS.iter().map(|&(_, reason)| Detail::Engine(reason));
+        let all: Vec<_> = OWN.iter().copied().chain(engine).collect();
+        for &detail in &all {
+            assert_eq!(Detail::from_code(detail.code()), Some(detail));
+        }
+        let known = (0..1_000).filter(|&code| Detail::from_code(code).is_some());
+        assert_eq!(known.count(), all.len());
+        assert_eq!(Detail::from_code(u32::MAX), None);
+    }
+
+    #[test]
+    fn messages_of_codes() {
+        assert_eq!(status_message(0, 0).as_deref(), Some("ok"));
+        assert_eq!(status_message(8, 0).as_deref(), Some("budget-exceeded"));
+        assert_eq!(
+            status_message(3, 138).as_deref(),
+            Some("invalid: frequency")
+        );
+        let stop = Stop::new(Status::Unsupported, Detail::UnknownFormat);
+        assert_eq!(status_message(4, 2), Some(stop.to_string()));
+        assert_eq!(status_message(13, 0), None);
+        assert_eq!(status_message(3, 9), None);
     }
 
     #[test]
@@ -445,20 +540,7 @@ mod tests {
         let documented: Vec<(u32, String)> = documented
             .filter(|(_, name): &(u32, String)| cfg!(feature = "ical") || !calendar(name))
             .collect();
-        let own = [
-            Detail::None,
-            Detail::Unlisted,
-            Detail::UnknownFormat,
-            Detail::UnknownPolicy,
-            Detail::UnexpectedStart,
-            Detail::BatchShape,
-            Detail::PreviousQuery,
-            #[cfg(feature = "ical")]
-            Detail::EndQuery,
-            #[cfg(feature = "ical")]
-            Detail::UnknownZones,
-        ];
-        let own = own.iter().map(|d| (d.code(), format!("{d:?}")));
+        let own = OWN.iter().map(|d| (d.code(), format!("{d:?}")));
         let engine = REASONS.iter().map(|(n, r)| (*n, format!("{r:?}")));
         let actual: Vec<_> = own.chain(engine).collect();
         assert_eq!(documented, actual);
