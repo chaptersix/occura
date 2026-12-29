@@ -75,7 +75,7 @@ theorem rejected (bs : List Nat) :
   simp only [← exactValue]
   cases scan bs 0 <;> simp
 
-/-- The independent widened accumulator used by the bounded Rust check. -/
+/-- An independent widened accumulator, without overflow checks. -/
 def wide (bs : List Nat) (acc : Nat) :=
   bs.foldl (fun a b => 10 * a + (b - 48)) acc
 

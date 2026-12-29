@@ -1,4 +1,4 @@
-//! Finite oracle shared by the collector tests and the core proof audit.
+//! Finite oracle for the filtered UTC collector test in `tests/audit.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Budget,

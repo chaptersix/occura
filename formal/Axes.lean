@@ -196,8 +196,8 @@ theorem projection_order (a : Table) (hour minute second : Nat → Int × Nat)
   have pair := List.pairwise_iff_getElem.mp sorted i j (by simpa) (by simpa) lt
   simpa using pair
 
-/-- Preconditions and result of the Rust projection harness, expressed
-    without any division in its inputs. -/
+/-- Preconditions and result of a rank projection, expressed without any
+    division in its inputs. -/
 def projectionTrace (i j k d len : Nat) (day h m s t : Int) :=
   i < 31622400 ∧ j ≤ i ∧ k ≤ j ∧ d ≤ k ∧ d < len ∧ len ≤ 366 ∧
   0 ≤ day ∧ day < 3652059 ∧ clock h m s ∧
@@ -225,7 +225,7 @@ theorem decoder_trace (a : Table) (bd : bounded a)
   unfold x at *
   omega
 
-/-- The six observations shared by the clock and projection harnesses. -/
+/-- The six observations shared by the clock and projection contracts. -/
 structure Reads where
   j : Nat
   k : Nat
