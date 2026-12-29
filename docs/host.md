@@ -18,7 +18,7 @@ selects the parser and translates the result.
 | `overlapping(start, end, max_items, effort)` | A page of the [occurrences that overlap](#overlapping-occurrences) `[start, end)`, with their ends |
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
-| `versions()` | The versions below. It cannot fail |
+| `versions()` | The [versions](#versions). It cannot fail |
 | `open_temporal_spec(spec, zone, policy, length)` | A handle of [a Temporal spec](#temporal-specs) |
 | `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
 
@@ -449,9 +449,13 @@ There is no call yet for the changed instances that no rule contains.
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
-IANA data, the profile of each format and, as `temporal_spec`, that of
-[a Temporal spec](#temporal-specs). A profile changes when the
-documented meaning of an input that it accepts changes. Store the versions
+IANA data, the profile of each format, as `temporal_spec` that of
+[a Temporal spec](#temporal-specs) and, as `icalendar`, that by which
+[calendar files](#calendars) are read. A profile changes when the
+documented meaning of an input that it accepts changes. `icalendar` is the
+[profile of calendar files](icalendar.md), and exists only with the feature
+`ical`. The [WebAssembly module](wasm.md) without calendar files does not
+report it. Store the versions
 beside instants or cursors that you keep, and compute them again when one
 changes.
 

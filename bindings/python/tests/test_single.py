@@ -305,6 +305,7 @@ class Errors(unittest.TestCase):
         versions = occura.versions()
         self.assertRegex(versions.tzdb, r"^20\d\d[a-z]+$")
         self.assertEqual(versions.profiles["cron-vixie"], "cron-vixie-v1")
+        self.assertEqual(versions.icalendar, "icalendar-v1")
 
     def test_threads_share_a_schedule(self):
         schedule = daily(NEW_YORK)

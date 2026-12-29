@@ -4,6 +4,9 @@
 
 ### Host API
 
+- `versions()` reports the profile by which calendar files are read, as
+  `icalendar`, `icalendar-v1`. It is in the Python package and in
+  `occura_calendar.wasm` (#261).
 - `Rows::until` and `Batch::until` take an `AtomicBool` that cancels a batch
   call before its next row. The call returns the row to continue from, as when
   its effort runs out (#276).

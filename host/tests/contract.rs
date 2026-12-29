@@ -699,4 +699,6 @@ fn reported_versions() {
     for policy in NamedPolicy::ALL {
         assert!(has(format!("| `{}` |", policy.name()), "|".into()));
     }
+    #[cfg(feature = "ical")]
+    assert_eq!(versions.icalendar, "icalendar-v1");
 }

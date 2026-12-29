@@ -246,7 +246,7 @@ Unless the status is 0, nothing but the record is written.
 | `occura_end_of(handle, start, effort, out)` | `value`: the end. `count`: 0 if no occurrence starts at `start`, else 1 |
 | `occura_overlapping(handle, start, end, max_items, effort, keys, starts, ends, cursor, room, out)` | `count` occurrences in the columns `keys`, `starts` and `ends`, each of `room` `i64`. With `more` 1, `cursor`, two `i64`, has the start and the key to resume after. `value` is 0 |
 | `occura_resume_overlapping(handle, start, end, last_start, last_key, max_items, effort, keys, starts, ends, cursor, room, out)` | The same |
-| `occura_versions(text, room, out)` | `count` bytes of JSON at `text`: `engine`, `tzdb` and `profiles` |
+| `occura_versions(text, room, out)` | `count` bytes of JSON at `text`: `engine`, `tzdb`, `profiles` and, in `occura_calendar.wasm`, `icalendar` |
 | `occura_message(text, room, out)` | `count` bytes at `text`: why the last call had no value. The calls of this one, `occura_alloc` and `occura_free` do not count |
 | `occura_batch_open(cells, rows, keep, out)` | `value`: a handle. For bad text, the row |
 | `occura_batch_row(handle, row, out)` | `value`: the handle of a schedule |

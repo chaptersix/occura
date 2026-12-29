@@ -79,6 +79,8 @@ export interface Versions {
   tzdb: string;
   /** The profile of each format. */
   profiles: Record<string, string>;
+  /** That by which calendar files are read. Only `occura_calendar.wasm` has it. */
+  icalendar?: string;
 }
 
 /** One value for every row, or one per row. */
