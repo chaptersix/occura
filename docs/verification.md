@@ -3245,8 +3245,7 @@ harnesses in `design/`.
 ### What a verification build changes
 
 The functions that Kani and Verus check are the ones that ship. A
-[design test](../design/formats.rs) fails if a verification flag appears in
-`src/` in any way but these:
+verification flag appears in `src/` only in these ways:
 
 * A whole item that only a verification build has: a harness, its stubs and
   models, or a specification. An item for Kani cannot be a `use`, implement a
@@ -3265,8 +3264,7 @@ The functions that Kani and Verus check are the ones that ship. A
   then, which changes nothing in it.
 * Compiler features for the whole crate in `lib.rs`, which the harnesses need.
 
-What a harness checks can still differ from a shipped call in these ways, which
-the test does not see:
+What a harness checks can still differ from a shipped call in these ways:
 
 * The evaluator, `query::Plan`, is generic over its set of instants. Shipped
   code runs it with `BTreeSet`, and the harnesses that need a small state run
@@ -3291,20 +3289,6 @@ the test does not see:
 * [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
   `resolution.rs` and `reason.rs` unchanged with models of the modules around
   them.
-
-The test reads source lines and not the compiled program. It also misses, in an
-item for Kani:
-
-* What a macro call or a `derive` adds, such as a trait for a shipped type.
-* A method in a plain `impl` of a shipped type that is then called instead of a
-  trait method or a method reached by dereferencing.
-* A name that hides a glob import in another file, such as a child module with
-  `use super::*`.
-* What a file holds that only a Kani `mod` includes, such as
-  [calendar/verification.rs](../src/recurrence/calendar/verification.rs).
-
-A new flag must be listed in `Cargo.toml`, from which the test reads the names.
-A `[target.'cfg(..)']` table there with such a flag fails the test too.
 
 ### Kani versions
 

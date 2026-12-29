@@ -1,7 +1,6 @@
 #![cfg(feature = "recurrence")]
 //! Documented limits, exercised at the limit and one past it through each
 //! entry point. Expected values come from the documents, not from the engine.
-//! design/limits.toml says which limit each test covers.
 // With the feature `ical` the reader is compiled here from its own sources, as design/ical_outside.rs
 // does, since only its parent sees the count of the octets examined. It uses
 // the public API through `super`, and its unit tests run here once more.
