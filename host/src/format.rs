@@ -178,9 +178,14 @@ pub struct Versions {
     /// The profile of [`open_temporal_spec`](crate::open_temporal_spec), which
     /// is no text format. Its cron strings have that of `cron-temporal`.
     pub temporal_spec: &'static str,
+    /// The profile by which [`open_calendar`](crate::open_calendar) reads a
+    /// calendar file, as docs/icalendar.md says. It changes when the documented
+    /// reading of a file changes.
+    #[cfg(feature = "ical")]
+    pub icalendar: &'static str,
 }
 
-/// The versions of the engine, the zone data and each format's profile.
+/// The versions of the engine, the zone data and each profile.
 /// Store them beside persisted instants, which another version can move.
 pub fn versions() -> Versions {
     // The bundled data always has UTC, which a test checks.
@@ -190,5 +195,7 @@ pub fn versions() -> Versions {
         tzdb: zone.map_or_else(String::new, |z| z.as_zone().version().into()),
         profiles: Format::ALL.iter().map(|&f| (f, f.profile())).collect(),
         temporal_spec: "temporal-calendar-v1",
+        #[cfg(feature = "ical")]
+        icalendar: "icalendar-v1",
     }
 }

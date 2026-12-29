@@ -18,7 +18,8 @@ selects the parser and translates the result.
 | `overlapping(start, end, max_items, effort)` | A page of the [occurrences that overlap](#overlapping-occurrences) `[start, end)`, with their ends |
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
-| `versions()` | The versions below. It cannot fail |
+| `unmatched(effort)` | The keys of the [changed instances that no rule contains](#calls-on-rows) |
+| `versions()` | The [versions](#versions). It cannot fail |
 | `open_temporal_spec(spec, zone, policy, length)` | A handle of [a Temporal spec](#temporal-specs) |
 | `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
 
@@ -245,7 +246,9 @@ with its values. Two values accept the same calls:
   for `earliest`, a copy of `best`.
 * `Rows::open()` opens every row and returns a `Batch`, which owns the
   compiled plans for repeated calls. It cannot fail: a row that does not open
-  keeps its status. `Batch::get(row)` gives the handle of one row.
+  keeps its status. `Batch::get(row)` gives the handle of one row. That is
+  `batch.row(row)` in [Python](../bindings/python/README.md) and `batch.row(row)`
+  in [WebAssembly](wasm.md).
 
 A caller that reads many sets of rows, such as one chunk of a column at a time,
 can keep the loaded zones between them. `rows.with_cache(&mut cache)` is a
@@ -361,8 +364,9 @@ instances. A component without a UID has a row of its own, and is
 | `method(row)` | The METHOD of the row's calendar object as written, or nothing |
 | `line(row)` | The line where the first component of the row begins, from 1 |
 | `fault_line(row)` | The line that [the fault](icalendar.md#faults-of-a-row) of the row names, or nothing for a row that opened |
+| `zone_versions(row)` | The name and version of every [time zone that the row used](engine.md#zone-snapshots-and-stored-results), or nothing for a row that did not open |
 
-The last five have no value past the last row. A row with a METHOD is
+The last six have no value past the last row. `zone_versions` is in Rust alone. A row with a METHOD is
 [a message](icalendar.md#method) about an event and not a stored event. It is
 opened as any other.
 
@@ -418,7 +422,9 @@ object can define names of its own, each by a [VTIMEZONE](icalendar.md#zones-fro
   that no row asks for has no effect, whatever is in it.
 * `versions()` does not describe an answer that used a definition. The version of the IANA
   data can change without a change of that answer, and the file can change without a
-  change of the version. Keep the file, or a hash of it, beside such an answer.
+  change of the version. `zone_versions` of the row names the definition, by a hash of
+  its offsets. Elsewhere than in Rust, keep the file, or a hash of it, beside such an
+  answer.
 * All definitions of one call can take at most 100,000,000
   [units of work](icalendar.md#the-allowance-of-a-file), about a second. That is enough
   for at least 100 different definitions with two yearly rules each, and in fact for some
@@ -444,14 +450,24 @@ schedule in these points:
 
 For both, an instant out of range comes first.
 
-There is no call yet for the changed instances that no rule contains.
+`unmatched(effort)` on the handle of a row gives the keys of the changed
+instances that no rule contains, in ascending order. Each stands as an
+occurrence at its own time. A handle of any other kind has no changed instances
+and gives none. The [engine contract](engine.md#queries-for-starts) says what a
+key that names no instance is, and `effort` is for all keys together. The call
+is in Rust alone. The batches, the Python package and the WebAssembly module do
+not have it.
 
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
-IANA data, the profile of each format and, as `temporal_spec`, that of
-[a Temporal spec](#temporal-specs). A profile changes when the
-documented meaning of an input that it accepts changes. Store the versions
+IANA data, the profile of each format, as `temporal_spec` that of
+[a Temporal spec](#temporal-specs) and, as `icalendar`, that by which
+[calendar files](#calendars) are read. A profile changes when the
+documented meaning of an input that it accepts changes. `icalendar` is the
+[profile of calendar files](icalendar.md), and exists only with the feature
+`ical`. The [WebAssembly module](wasm.md) without calendar files does not
+report it. Store the versions
 beside instants or cursors that you keep, and compute them again when one
 changes.
 

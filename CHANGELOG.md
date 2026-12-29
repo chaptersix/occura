@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+### Engine
+
+- `Plan::zone_versions` and `Series::zone_versions` give the name and version of
+  every time zone that the plan or series used, the zone of a DTEND and those of
+  overrides included (#261).
+
+### Python package
+
+- `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file
+  (#261).
+
 ### Host API
 
+- `Calendar::zone_versions` gives them for a row of a calendar file (#261).
+- `Handle::unmatched` gives the keys of the changed instances that no rule
+  contains, for a row of a calendar file (#261).
+- `versions()` reports the profile by which calendar files are read, as
+  `icalendar`, `icalendar-v1`. It is in the Python package and in
+  `occura_calendar.wasm` (#261).
 - `Rows::until` and `Batch::until` take an `AtomicBool` that cancels a batch
   call before its next row. The call returns the row to continue from, as when
   its effort runs out (#276).

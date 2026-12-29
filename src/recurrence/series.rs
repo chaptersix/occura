@@ -4,6 +4,7 @@ use super::{
     calendar::END,
     content, date,
     length::{self, Ends, Span},
+    plan::versions_of,
     query::effort,
     set::Fault,
     spans::{self, Collect, Items, Search, View},
@@ -68,6 +69,9 @@ pub struct Series {
     cancelled: bool,
     /// That of the overrides without a master, if they need one.
     zone: Option<Zone>,
+    /// Those of a DTSTART or DTEND of an override that are not that of the
+    /// series. One can be in it more than once.
+    others: Vec<Zone>,
     overrides: Overrides,
 }
 
@@ -280,6 +284,7 @@ impl SeriesBuilder {
             .sort_by_key(|segment| segment.after + segment.shift);
         let zoned = reader.found.is_some();
         Ok(Series {
+            others: reader.others,
             overrides,
             cancelled: self.cancelled,
             zone: self.zone.filter(|_| zoned),
@@ -413,6 +418,8 @@ enum Lasting {
 /// Checks the overrides in the order of "Building a series" in docs/rfc5545.md.
 struct Reader<'a> {
     zones: &'a BTreeMap<String, Zone>,
+    /// Those of `zones` that a DTSTART or DTEND names.
+    others: Vec<Zone>,
     master: Option<&'a Plan>,
     /// The basis of the series, unless every value is in UTC. Without a master
     /// it is that of the first value which is not.
@@ -428,6 +435,7 @@ impl<'a> Reader<'a> {
         let master = of.master.as_ref();
         Self {
             zones: &of.zones,
+            others: Vec::new(),
             master,
             found: master.map(|plan| plan.0.schedule.basis.clone()),
             utc: false,
@@ -487,7 +495,14 @@ impl<'a> Reader<'a> {
             (Some(Basis::Utc | Basis::Zoned(_)), Basis::Zoned(name))
                 if self.found.as_ref() != Some(basis) && !range =>
             {
-                self.zones.get(name).map(Some).ok_or(Error::MissingZone)
+                let zone = self.zones.get(name).ok_or(Error::MissingZone)?;
+                // Only the last few are compared, so that the work stays linear
+                // in the overrides. `zone_versions` lists each once all the same.
+                let mut last = self.others.iter().rev().take(4);
+                if !last.any(|other| other.name() == zone.name()) {
+                    self.others.push(zone.clone());
+                }
+                Ok(Some(zone))
             }
             _ => self.agree(basis).map(|()| None),
         }
@@ -1132,11 +1147,22 @@ impl Series {
             long: false,
         }
     }
+    /// The name and version of every zone snapshot that the series used: those
+    /// of [`Plan::zone_versions`], or without a plan the zone of the series, and
+    /// those that a DTSTART or DTEND of an override that counts names besides.
+    /// A zone of [`with_zone`](SeriesBuilder::with_zone) that no such override
+    /// names is not among them. They are in the order of the names, each once,
+    /// and there are none for a series that is all in UTC. Store them beside
+    /// persisted occurrences, pages and cursors, and recompute those when one
+    /// changes.
+    pub fn zone_versions(&self) -> Vec<(&str, &str)> {
+        let master = self.master.iter().flat_map(Plan::zones);
+        versions_of(master.chain(&self.zone).chain(&self.others))
+    }
     /// The version of the zone snapshot, as [`Plan::snapshot`]. It names only the
-    /// zone of the series, and is `None` for a series in UTC. The starts and ends of
-    /// overrides also depend on the zones given with
-    /// [`with_zone`](SeriesBuilder::with_zone), and the ends of a plan on the zone of
-    /// its DTEND. Store the versions of those too, and recompute when one changes.
+    /// zone of the series, and is `None` for a series in UTC.
+    /// [`zone_versions`](Self::zone_versions) has every zone that the answers
+    /// depend on.
     pub fn snapshot(&self) -> Option<&str> {
         match &self.master {
             Some(plan) => plan.snapshot(),

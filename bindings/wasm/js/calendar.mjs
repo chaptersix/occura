@@ -325,5 +325,7 @@ test("the module has every export of the small one, which cannot open a calendar
     message: "this module cannot open calendar files: load occura_calendar.wasm",
   });
   // The wrapper of the small module can load either.
-  assert.deepEqual((await Occura.load(module)).versions(), (await Occura.load(small)).versions());
+  const { icalendar, ...rest } = (await Occura.load(module)).versions();
+  assert.equal(icalendar, "icalendar-v1");
+  assert.deepEqual(rest, (await Occura.load(small)).versions());
 });

@@ -1,3 +1,4 @@
+use crate::batch::Batch;
 use crate::error::raise;
 use crate::instant::{read, read_window, Form};
 use crate::EFFORT;
@@ -7,7 +8,34 @@ use pyo3::types::{PyTuple, PyType};
 
 /// An open schedule. It is immutable and can be shared between threads.
 #[pyclass(frozen, module = "occura")]
-pub struct Schedule(Handle);
+pub struct Schedule(Opened);
+
+/// Where the handle of a schedule is.
+enum Opened {
+    Own(Handle),
+    /// A row of a batch that opened. The batch is kept alive for it.
+    Row(Py<Batch>, usize),
+}
+
+impl Schedule {
+    /// The schedule of a row of a batch, or why it could not be opened. `None`
+    /// past the last row.
+    pub fn row(batch: &Bound<'_, Batch>, row: usize) -> Option<Result<Self, Stop>> {
+        let opened = batch.get().handle(row)?;
+        Some(opened.map(|_| Self(Opened::Row(batch.clone().unbind(), row))))
+    }
+
+    fn handle(&self) -> &Handle {
+        match &self.0 {
+            Opened::Own(handle) => handle,
+            // `row` has found the handle, and a batch never changes.
+            Opened::Row(batch, row) => match batch.get().handle(*row) {
+                Some(Ok(handle)) => handle,
+                _ => unreachable!("a row that opened"),
+            },
+        }
+    }
+}
 
 /// The first occurrences of a window. `more` is the cursor for `resume`, or
 /// None if there are no others.
@@ -44,7 +72,8 @@ pub fn open(
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
         occura_host::open(format, text, start, zone, policy, length)
     });
-    handle.map(Schedule).map_err(|stop| raise(py, stop))
+    let schedule = handle.map(|handle| Schedule(Opened::Own(handle)));
+    schedule.map_err(|stop| raise(py, stop))
 }
 
 /// Run a query, without the interpreter lock if its limit allows long work.
@@ -142,7 +171,7 @@ impl Schedule {
     #[pyo3(signature = (after, *, effort=100_000))]
     fn next(&self, py: Python<'_>, after: &Bound<'_, PyAny>, effort: u32) -> PyResult<Py<PyAny>> {
         let (after, form) = read(after)?;
-        let found = query(py, effort, || self.0.next(after, effort))?;
+        let found = query(py, effort, || self.handle().next(after, effort))?;
         form.write(py, found)
     }
 
@@ -156,7 +185,7 @@ impl Schedule {
         effort: u32,
     ) -> PyResult<Py<PyAny>> {
         let (before, form) = read(before)?;
-        let found = query(py, effort, || self.0.previous(before, effort))?;
+        let found = query(py, effort, || self.handle().previous(before, effort))?;
         form.write(py, found)
     }
 
@@ -164,7 +193,7 @@ impl Schedule {
     #[pyo3(signature = (at, *, effort=100_000))]
     fn matches(&self, py: Python<'_>, at: &Bound<'_, PyAny>, effort: u32) -> PyResult<bool> {
         let (at, _) = read(at)?;
-        query(py, effort, || self.0.matches(at, effort))
+        query(py, effort, || self.handle().matches(at, effort))
     }
 
     /// The first `max_items` occurrences in `[start, end)`.
@@ -178,7 +207,9 @@ impl Schedule {
         effort: u32,
     ) -> PyResult<Page> {
         let (start, end, form) = read_window(start, end)?;
-        let page = query(py, effort, || self.0.between(start, end, max_items, effort))?;
+        let page = query(py, effort, || {
+            self.handle().between(start, end, max_items, effort)
+        })?;
         Page::new(py, page, form)
     }
 
@@ -196,7 +227,7 @@ impl Schedule {
         let (from, to, form) = read_window(start, end)?;
         let (last, _, _) = read_window(last, start)?;
         let page = query(py, effort, || {
-            self.0.resume(from, to, last, max_items, effort)
+            self.handle().resume(from, to, last, max_items, effort)
         })?;
         Page::new(py, page, form)
     }
@@ -211,7 +242,7 @@ impl Schedule {
         effort: u32,
     ) -> PyResult<Option<Py<PyAny>>> {
         let (start, form) = read(start)?;
-        let end = query(py, effort, || self.0.end_of(start, effort))?;
+        let end = query(py, effort, || self.handle().end_of(start, effort))?;
         end.map(|end| form.write(py, end)).transpose()
     }
 
@@ -228,7 +259,7 @@ impl Schedule {
     ) -> PyResult<Spans> {
         let (start, end, form) = read_window(start, end)?;
         let page = query(py, effort, || {
-            self.0.overlapping(start, end, max_items, effort)
+            self.handle().overlapping(start, end, max_items, effort)
         })?;
         Spans::new(py, page, form)
     }
@@ -250,7 +281,7 @@ impl Schedule {
         let (last_start, _, _) = read_window(last_start, start)?;
         let (last_key, _, _) = read_window(last_key, start)?;
         let page = query(py, effort, || {
-            self.0
+            self.handle()
                 .resume_overlapping(from, to, last_start, last_key, max_items, effort)
         })?;
         Spans::new(py, page, form)

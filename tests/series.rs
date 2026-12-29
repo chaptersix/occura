@@ -3194,3 +3194,50 @@ fn check(
     assert_eq!(got, expected, "{case}");
     faults.is_empty()
 }
+
+#[test]
+fn zone_versions_name_every_zone_that_is_used() {
+    let zone = |name: &str, version: &str| Zone::new(name, version, 3600, &[]).unwrap();
+    let own = |name| (name, "v-other");
+    let text = "DTSTART;TZID=Home:20240603T120000\nDTEND;TZID=Away:20240603T140000\n\
+        RRULE:FREQ=DAILY;COUNT=5";
+    let zones = [zone("Home", "v-home"), zone("Away", "v-away")];
+    let schedule = Schedule::parse(text).unwrap();
+    let plan = schedule.compile_zones(&zones, PRE_TRANSITION).unwrap();
+    let both = [("Away", "v-away"), ("Home", "v-home")];
+    assert_eq!(plan.zone_versions(), both);
+    assert_eq!(plan.snapshot(), Some("v-home"));
+    let builder = |plan: &Plan| {
+        let builder = Series::builder(plan.clone()).with_zone(zone("Unused", "v-other"));
+        builder
+            .with_zone(zone("Start", "v-other"))
+            .with_zone(zone("End", "v-other"))
+            .with_zone(zone("Gone", "v-other"))
+    };
+    let none = build(builder(&plan), &[]).unwrap();
+    assert_eq!(none.zone_versions(), both);
+    // The second line replaces the first one of its key, and a cancelled
+    // override has no DTSTART that is read.
+    let lines = [
+        "RECURRENCE-ID;TZID=Home:20240604T120000\nDTSTART;TZID=Gone:20240604T120000",
+        "RECURRENCE-ID;TZID=Home:20240604T120000\nDTSTART;TZID=Start:20240604T130000\n\
+         DTEND;TZID=End:20240604T150000",
+        "RECURRENCE-ID;TZID=Home:20240605T120000\nSTATUS:CANCELLED\n\
+         DTSTART;TZID=Gone:20240605T120000",
+    ];
+    let series = build(builder(&plan), &lines).unwrap();
+    let all = [both[0], own("End"), both[1], own("Start")];
+    assert_eq!(series.zone_versions(), all);
+    // The zone of the plan's DTEND is also that of an override's DTSTART.
+    let line = "RECURRENCE-ID;TZID=Home:20240604T120000\nDTSTART;TZID=Away:20240604T130000";
+    let series = build(builder(&plan).with_zone(zone("Away", "v-away")), &[line]).unwrap();
+    assert_eq!(series.zone_versions(), both);
+    // Without a plan, the zone of the series counts if a value is in it.
+    let alone = |zone_of: Zone| Series::without_master(Some(zone_of), PRE_TRANSITION);
+    let local = "RECURRENCE-ID;TZID=Home:20240605T120000";
+    let series = build(alone(zone("Home", "v-home")), &[local]).unwrap();
+    assert_eq!(series.zone_versions(), [both[1]]);
+    let utc = "RECURRENCE-ID:20240605T120000Z";
+    let series = build(alone(zone("Home", "v-home")), &[utc]).unwrap();
+    assert_eq!(series.zone_versions(), []);
+}
