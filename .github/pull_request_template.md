@@ -1,18 +1,21 @@
-<!-- For a new or extended format, keep every section (docs/formats.md).
-     For anything else, delete the sections that do not apply. -->
+## Issue & Scope
+
+Closes / Part of: #
 
 ## What changed
 
-## Upstream behaviour not ported
+## Verification
 
-<!-- Each deviation, its evidence and the upstream issue. -->
+<!-- Exact commands run and their results (e.g. `mise run check`, `mise run verus`, `mise run proofs`, `mise run mutants -- --in-diff ...`). -->
 
-## How correctness was checked
+## Adversarial Review Checklist
 
-<!-- Commands run and their results. What each check covers. -->
+- [ ] Matches the issue scope only — no unrequested `Cargo.toml`, CI workflow, `cfg` flag, abstraction, or meta-linter added.
+- [ ] Every requested deletion is actually deleted (nothing commented out, `#[ignore]`d, or shimmed).
+- [ ] No existing behavioral test, independent model, fuzzer, or `conformance.json` case was weakened or removed.
+- [ ] Tool-to-layer policy respected (Lean = math laws, Verus = approved pure kernels only, oracles/proptest/fuzz/mutants = parsers & loops).
+- [ ] Net LOC / complexity delta makes sense for the change.
 
-## What remains unimplemented
+## Not covered / Deviations
 
-## Not covered
-
-<!-- Gaps in the evidence, and assumptions a reviewer should know. -->
+<!-- Any gaps in evidence, upstream deviations, or assumptions a reviewer should know. -->
