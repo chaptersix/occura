@@ -251,9 +251,9 @@ whatever its query needs or its status is. A call therefore attempts at most
 `call` has no effect. The engine does not report what a query used, so `call`
 is a bound and not a measurement.
 
-**Continuing.** If `call` runs out, or the items of a row do not fit in the
-room that is left, the call returns the row to continue from. That row and
-those after it are `not-attempted`, and no item belongs to them. Call again
+**Continuing.** If `call` runs out, the items of a row do not fit in the
+room that is left, or the call is [cancelled](#cancellation), the call returns
+the row to continue from. That row and those after it are `not-attempted`, and no item belongs to them. Call again
 with a range from that row and the matching part of each slice. The outputs
 together equal those of one call without the limit. A row whose pairs did not
 fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
@@ -262,6 +262,24 @@ fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
 `due` and `spans` write at most `max_items` for a row in all. For a row with
 more, pass its last instant to `resume` of its handle after `due`, and the
 start and key of its last entry to `resume_overlapping` after `spans`.
+
+### Cancellation
+
+`rows.until(&flag)` and `batch.until(&flag)` take an `AtomicBool` and have the
+five calls above. So does `rows.until(&flag).with_cache(&mut cache)`. A call
+reads the flag before each row, and `Rows` also before it opens a chunk. Once
+the flag is true, the call returns as when `effort.call` runs out, with the row
+to continue from. That row and those after it are `not-attempted` and have no
+items. The rows before it are answered in full. A flag that is already true
+gives the first row of the range. A range without rows, or one whose rows are all answered,
+returns no row whatever the flag says. A call that does not fit together fails
+as it does without one.
+
+This is cooperative. A query that has started ends by itself, within
+`effort.row`, and so does opening a chunk, of at most 4,096 rows. `open` takes
+no flag. The call only reads it, so clear it before the call that resumes. The
+load is relaxed and orders no other memory. The result does not say why a call
+stopped, so read the flag to tell. The bindings cannot cancel.
 
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row

@@ -1,9 +1,12 @@
 use super::columns::{same, span, SHAPE};
 use super::{After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows};
-use super::{ZoneCache, NO_ROW};
+use super::{CachedRows, ZoneCache, NO_ROW};
 use crate::{Detail, Handle, Occurrence, Status, Stop};
 use alloc::{collections::BinaryHeap, vec::Vec};
-use core::ops::Range;
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// A chunk has as many rows as the call has passed, from the first number to
 /// the second. A call that stops early then opens few rows in vain. A chunk
@@ -15,12 +18,21 @@ pub(super) const CHUNK_BYTES: usize = 1 << 20;
 /// Where the schedules of a call come from.
 ///
 /// The batch functions take it as `&dyn Source`, so that each is compiled once
-/// for both kinds. It costs one indirect call for each chunk, not for each row.
+/// for all kinds. It costs one indirect call for each chunk, and one for each
+/// row to ask about cancellation.
 pub(super) trait Source {
     fn rows(&self) -> usize;
     /// Pass every row of a valid range in order, as opened rows and the range
     /// of them that is meant, until `each` returns false.
     fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool);
+    /// Whether the call is to stop before its next row.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn is_set(flag: Option<&AtomicBool>) -> bool {
+    flag.is_some_and(|f| f.load(Ordering::Relaxed))
 }
 
 impl Source for Batch {
@@ -39,6 +51,21 @@ impl Source for Rows<'_> {
     fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
         chunked(self, range, &mut ZoneCache::new(), each);
     }
+    fn cancelled(&self) -> bool {
+        is_set(self.cancel)
+    }
+}
+
+impl Source for Until<'_> {
+    fn rows(&self) -> usize {
+        self.batch.len()
+    }
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
+        each(self.batch, range);
+    }
+    fn cancelled(&self) -> bool {
+        is_set(Some(self.cancel))
+    }
 }
 
 /// [`Source::chunks`] of rows that are still to be opened.
@@ -49,7 +76,8 @@ pub(super) fn chunked(
     each: &mut dyn FnMut(&Batch, Range<usize>) -> bool,
 ) {
     let mut from = range.start;
-    while from < range.end {
+    // A chunk that the call would not answer is not opened.
+    while from < range.end && !is_set(rows.cancel) {
         let most = (from - range.start).clamp(CHUNK_FIRST, CHUNK_ROWS);
         let (mut to, mut bytes) = (from, 0);
         while to < range.end && to - from < most && bytes < CHUNK_BYTES {
@@ -94,12 +122,17 @@ pub(super) fn next(
     let mut done = 0;
     source.chunks(range.start..range.start + attempts, &mut |batch, rows| {
         let first = batch.repeats(rows.clone(), |i| after.at(done + i));
-        for (i, row) in rows.clone().enumerate() {
-            let at = done + i;
+        let base = done;
+        for (i, row) in rows.enumerate() {
+            if source.cancelled() {
+                return false;
+            }
+            let at = done;
+            done += 1;
             if let Some(&f) = first.get(i).filter(|&&f| f < i) {
-                out.status[at] = out.status[done + f];
-                out.reason[at] = out.reason[done + f];
-                out.unix[at] = out.unix[done + f];
+                out.status[at] = out.status[base + f];
+                out.reason[at] = out.reason[base + f];
+                out.unix[at] = out.unix[base + f];
                 continue;
             }
             let answer = batch.handle(row);
@@ -107,10 +140,9 @@ pub(super) fn next(
             (out.status[at], out.reason[at]) = codes(&answer);
             out.unix[at] = answer.unwrap_or(0);
         }
-        done += rows.len();
         true
     });
-    Ok(position(range.start, attempts, n))
+    Ok(position(range.start, done, n))
 }
 
 /// The items that a call writes for its rows, in columns of one length.
@@ -180,6 +212,9 @@ fn write_pages<T: Table>(
         let first = batch.repeats(rows.clone(), |_| 0);
         let base = done;
         for (i, row) in rows.enumerate() {
+            if source.cancelled() {
+                return false;
+            }
             let number = (range.start + done) as u64;
             if let Some(&f) = first.get(i).filter(|&&f| f < i) {
                 // The items are in row order, so those of a row are together.
@@ -342,11 +377,29 @@ fn found<'a>(start: usize, out: &'a Answers<'_>) -> impl Iterator<Item = (i64, u
         .map(move |(i, (_, &unix))| (unix, (start + i) as u64))
 }
 
+/// A [`Batch`] whose calls can be cancelled, from [`Batch::until`].
+#[derive(Debug, Clone, Copy)]
+pub struct Until<'a> {
+    batch: &'a Batch,
+    cancel: &'a AtomicBool,
+}
+
 impl Batch {
+    /// The same schedules, whose calls stop before the next row once `cancel`
+    /// is true, as [`Rows::until`] does. A batch can be shared between threads,
+    /// each with a flag of its own.
+    pub fn until<'a>(&'a self, cancel: &'a AtomicBool) -> Until<'a> {
+        Until {
+            batch: self,
+            cancel,
+        }
+    }
+
     /// [`Handle::next`](crate::Handle::next) for each row of `range`.
     ///
-    /// Returns the row to continue from if `effort.call` ran out. That row
-    /// and those after it are [`Status::NotAttempted`].
+    /// Returns the row to continue from if `effort.call` ran out, or the call
+    /// was [cancelled](Batch::until). That row and those after it are
+    /// [`Status::NotAttempted`].
     ///
     /// # Errors
     ///
@@ -366,8 +419,9 @@ impl Batch {
     /// with at most `max_items` items per row.
     ///
     /// Returns the number of `pairs` written, and the row to continue from if
-    /// `effort.call` ran out or the items of that row did not fit. That row
-    /// and those after it are [`Status::NotAttempted`] and have no items.
+    /// `effort.call` ran out, the items of that row did not fit, or the call
+    /// was [cancelled](Batch::until). That row and those after it are
+    /// [`Status::NotAttempted`] and have no items.
     ///
     /// # Errors
     ///
@@ -388,8 +442,9 @@ impl Batch {
     /// `range`, with at most `max_items` occurrences per row.
     ///
     /// Returns the number of `entries` written, and the row to continue from
-    /// if `effort.call` ran out or the items of that row did not fit. That
-    /// row and those after it are [`Status::NotAttempted`] and have no items.
+    /// if `effort.call` ran out, the items of that row did not fit, or the
+    /// call was [cancelled](Batch::until). That row and those after it are
+    /// [`Status::NotAttempted`] and have no items.
     ///
     /// # Errors
     ///
@@ -525,3 +580,95 @@ impl Rows<'_> {
         least(self, range, group, after, effort, out, best)
     }
 }
+
+/// The calls of the views of rows, which are those of [`Batch`].
+macro_rules! calls {
+    ($view:ty) => {
+        impl $view {
+            /// [`Batch::next`] of these rows.
+            ///
+            /// # Errors
+            ///
+            /// As [`Batch::next`].
+            pub fn next(
+                &self,
+                range: Range<usize>,
+                after: After<'_>,
+                effort: Effort,
+                out: &mut Answers<'_>,
+            ) -> Result<Option<usize>, Stop> {
+                next(self, range, after, effort, out)
+            }
+
+            /// [`Batch::due`] of these rows.
+            ///
+            /// # Errors
+            ///
+            /// As [`Batch::due`].
+            pub fn due(
+                &self,
+                range: Range<usize>,
+                window: Range<i64>,
+                max_items: u32,
+                effort: Effort,
+                out: &mut Due<'_>,
+                pairs: &mut Pairs<'_>,
+            ) -> Result<(usize, Option<usize>), Stop> {
+                due(self, range, window, max_items, effort, out, pairs)
+            }
+
+            /// [`Batch::spans`] of these rows.
+            ///
+            /// # Errors
+            ///
+            /// As [`Batch::spans`].
+            pub fn spans(
+                &self,
+                range: Range<usize>,
+                window: Range<i64>,
+                max_items: u32,
+                effort: Effort,
+                out: &mut Due<'_>,
+                entries: &mut Entries<'_>,
+            ) -> Result<(usize, Option<usize>), Stop> {
+                spans(self, range, window, max_items, effort, out, entries)
+            }
+
+            /// [`Batch::earliest`] of these rows.
+            ///
+            /// # Errors
+            ///
+            /// As [`Batch::earliest`].
+            pub fn earliest(
+                &self,
+                range: Range<usize>,
+                after: After<'_>,
+                effort: Effort,
+                out: &mut Answers<'_>,
+                best: &mut Earliest<'_>,
+            ) -> Result<Option<usize>, Stop> {
+                earliest(self, range, after, effort, out, best)
+            }
+
+            /// [`Batch::least`] of these rows.
+            ///
+            /// # Errors
+            ///
+            /// As [`Batch::least`].
+            pub fn least(
+                &self,
+                range: Range<usize>,
+                group: &[u32],
+                after: After<'_>,
+                effort: Effort,
+                out: &mut Answers<'_>,
+                best: &mut Groups<'_>,
+            ) -> Result<Option<usize>, Stop> {
+                least(self, range, group, after, effort, out, best)
+            }
+        }
+    };
+}
+
+calls!(CachedRows<'_>);
+calls!(Until<'_>);

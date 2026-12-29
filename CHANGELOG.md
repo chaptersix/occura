@@ -4,6 +4,9 @@
 
 ### Host API
 
+- `Rows::until` and `Batch::until` take an `AtomicBool` that cancels a batch
+  call before its next row. The call returns the row to continue from, as when
+  its effort runs out (#276).
 - `Status::from_code`, `Detail::from_code` and `status_message` turn the codes
   of a batch row back into a status, a reason and their text (#275).
 

@@ -3,9 +3,9 @@
 use occura::recurrence::Instant;
 use occura_host::{
     open, After, Answers, Batch, Detail, Due, Earliest, Effort, Entries, Format, Groups, Handle,
-    NamedPolicy, Pairs, Rows, Status, Stop, NO_ROW,
+    NamedPolicy, Pairs, Rows, Status, Stop, ZoneCache, NO_ROW,
 };
-use std::{collections::BTreeSet, ops::Range};
+use std::{collections::BTreeSet, ops::Range, sync::atomic::AtomicBool};
 
 const DAY: i64 = 86_400;
 const NEW_YORK: Option<&str> = Some("America/New_York");
@@ -1200,4 +1200,118 @@ fn a_batch_can_be_shared_between_threads() {
     fn check<T: Send + Sync + 'static>() {}
     check::<Batch>();
     check::<Handle>();
+}
+
+// ------------------------------------------------------------- cancellation
+
+/// The calls of one kind of batch with a flag, as (resume, results).
+macro_rules! every_call {
+    ($calls:expr, $n:expr) => {{
+        let calls = $calls;
+        let n = $n;
+        let (mut status, mut reason, mut unix) = (vec![99; n], vec![99; n], vec![99; n]);
+        let (mut due_status, mut due_reason, mut more) = (vec![99; n], vec![99; n], vec![true; n]);
+        let (mut row, mut pair) = (vec![0; 2 * n], vec![0; 2 * n]);
+        let (mut key, mut start, mut end) = (vec![0; 2 * n], vec![0; 2 * n], vec![0; 2 * n]);
+        let (mut best_row, mut best_unix) = (vec![0; n], vec![0; n]);
+        let (mut least_row, mut least_unix) = (vec![NO_ROW; n], vec![0; n]);
+        let group: Vec<u32> = (0..n as u32).collect();
+        let mut resumes = Vec::new();
+        let mut out = Answers {
+            status: &mut status,
+            reason: &mut reason,
+            unix: &mut unix,
+        };
+        let after = After::All(0);
+        resumes.push(calls.next(0..n, after, all(1_000), &mut out).unwrap());
+        let mut best = Earliest {
+            row: &mut best_row,
+            unix: &mut best_unix,
+            len: 0,
+        };
+        let resume = calls.earliest(0..n, after, all(1_000), &mut out, &mut best);
+        resumes.push(resume.unwrap());
+        let found = best.len;
+        let mut best = Groups {
+            row: &mut least_row,
+            unix: &mut least_unix,
+        };
+        let resume = calls.least(0..n, &group, after, all(1_000), &mut out, &mut best);
+        resumes.push(resume.unwrap());
+        let mut state = Due {
+            status: &mut due_status,
+            reason: &mut due_reason,
+            more: &mut more,
+        };
+        let mut pairs = Pairs {
+            row: &mut row,
+            unix: &mut pair,
+        };
+        let window = 0..3 * DAY;
+        let (pairs, resume) = calls
+            .due(0..n, window.clone(), 2, all(1_000), &mut state, &mut pairs)
+            .unwrap();
+        resumes.push(resume);
+        let mut entries = Entries {
+            row: &mut row,
+            key: &mut key,
+            start: &mut start,
+            end: &mut end,
+        };
+        let (entries, resume) = calls
+            .spans(0..n, window, 2, all(1_000), &mut state, &mut entries)
+            .unwrap();
+        resumes.push(resume);
+        (
+            resumes,
+            status,
+            due_status,
+            [found, pairs, entries],
+            least_row,
+        )
+    }};
+}
+
+#[test]
+fn every_call_can_be_cancelled() {
+    let row = ("cron-vixie", "0 0 * * *", None, None, None);
+    let table = Table::new([row; 3]);
+    let rows = table.rows();
+    let batch = rows.open();
+    let mut caches = [ZoneCache::new(), ZoneCache::new()];
+    let [a, b] = &mut caches;
+
+    let set = AtomicBool::new(true);
+    let left = Status::NotAttempted.code();
+    let nothing = (
+        vec![Some(0); 5],
+        vec![left; 3],
+        vec![left; 3],
+        [0; 3],
+        vec![NO_ROW; 3],
+    );
+    assert_eq!(every_call!(rows.until(&set), 3), nothing);
+    assert_eq!(every_call!(rows.until(&set).with_cache(a), 3), nothing);
+    assert_eq!(every_call!(batch.until(&set), 3), nothing);
+
+    let clear = AtomicBool::new(false);
+    let want = every_call!(&rows, 3);
+    assert_eq!(want.0, [None; 5]);
+    assert_eq!(every_call!(rows.until(&clear), 3), want);
+    assert_eq!(every_call!(rows.until(&clear).with_cache(b), 3), want);
+    assert_eq!(every_call!(batch.until(&clear), 3), want);
+}
+
+/// A call without rows has none to continue from.
+#[test]
+fn an_empty_range_is_complete_even_if_cancelled() {
+    let table = Table::new([]);
+    let set = AtomicBool::new(true);
+    let mut out = Answers {
+        status: &mut [],
+        reason: &mut [],
+        unix: &mut [],
+    };
+    let rows = table.rows().until(&set);
+    assert_eq!(rows.next(0..0, After::All(0), all(1), &mut out), Ok(None));
 }
