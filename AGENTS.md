@@ -1,56 +1,52 @@
 # Occura development
 
-Use Rust for implementation, prototypes, tests and tooling. Use Lean only
-for formal proofs and the definitions they require, except as listed under
-[Verus](#verus). Other languages are
-permitted for comparisons against external implementations. Keep those
-comparisons separate from the engine.
+Use Rust for implementation, prototypes, tests and tooling. Bindings may use
+their host language (`bindings/python`, `bindings/wasm`); recurrence logic stays
+in Rust. Other languages are permitted only for external-library comparisons.
 
-A binding may use the language it serves for its wrapper, types, tests,
-benchmarks and demo: Python in `bindings/python`, TypeScript and JavaScript in
-`bindings/wasm`. Recurrence logic stays in Rust.
+Run `mise run check` before every commit and `mise run verify` for everything CI
+runs. [mise.toml](mise.toml) pins every external tool. Keep commits on the
+GitHub noreply identity. Do not publish a crate release without explicit
+authorization.
 
-Run `mise run check` before every commit and `mise run verify` for
-everything CI runs. [mise.toml](mise.toml) defines the tasks and pins every
-external tool. Add new tools and CI commands there. See
-[verification](docs/verification.md) for the Lean and Verus checks.
+## Workflow & PR Discipline
 
-Keep commits on the GitHub noreply identity. Do not publish a crate release
-without explicit authorization for that release.
+* **One issue = one bounded PR.** Never expand scope beyond the issue.
+* **Require explicit human approval** before adding a new `Cargo.toml`, CI
+  workflow, custom `cfg` flag, external dependency, or meta-linter.
+* **No squirming on deletions.** When asked to remove code or tooling, delete it
+  completely — never comment it out, `#[ignore]` it, or keep shims "for later".
+* **Test-first, oracle-first.** Start recurrence fixes with a minimal failing
+  test/counterexample. Extend the independent model (`design/*_reference.rs`)
+  before the evaluator. Never read `src/recurrence/<format>` while writing its
+  model, never call Occura inside `*_reference.rs`, and derive expected values
+  by hand. Follow the RFC/profile, not an upstream bug.
+* **Diff-scoped mutation testing.** For changes to evaluator/collector loops in
+  `src/`, run `mise run mutants -- --in-diff <diff>` to verify tests kill
+  off-by-ones.
 
-For recurrence changes, start with an example or property that fails on the
-current implementation. Check the expected result against the relevant profile.
-Keep the smallest counterexample as a regression. Extend the independent
-model for new semantics before updating the evaluator. See docs/testing.md
-for shrink, replay, differential and fuzz commands.
+## Verification Policy (Tool-to-Layer)
 
-## Verus
+Use the right tool for each layer. Do not add Kani harnesses.
 
-Lean stays the tool for models and mathematics. Use Verus only to prove the
-production functions listed here:
+| Layer | Required tool | Do NOT use |
+|---|---|---|
+| Algorithmic / mathematical laws (seek, cutoffs, DST, pagination, week-year, overlap bounds, cron cycles) | **Lean** (`formal/*.lean`) | Generated trace-replay certificates (`*Certificate`, `*Replay.lean`) |
+| Pure integer-heavy Rust kernels | **Verus** (`formal/verus/`, `--no-cheating`) | Kani, fake collections, or `#[cfg(...)]` harnesses inside `src/` |
+| Parsers, `Series`, `ical`, `BTreeSet` collector loops | **Brute-force reference models + proptest + libFuzzer + cross-library diffs + `cargo mutants`** | Verus, Kani, Lean mirrors |
 
-* `Lattice::successor`, with its helpers `tick`, `index`, `least`, `earlier`,
-  `consumes_every_label`, `first_index` and `jan`.
+### Verus
 
-Adding a function needs the user's agreement. Keep `--no-cheating` on. Do not
-weaken a contract to make a proof pass. Keep the ordinary tests. See
-[the Verus checks](docs/verification.md#verus-proof-of-the-one-change-successor).
+Keep all Verus specs/proofs isolated under `formal/verus/` behind
+`#[cfg(verus_keep_ghost)]`. Keep `--no-cheating` on, never weaken a contract to
+make a proof pass, and keep ordinary tests. Approved Verus kernels (#264):
 
-## Limits
+* `transition.rs`: `Lattice::successor` and helpers (`tick`, `index`, `least`,
+  `earlier`, `consumes_every_label`, `first_index`)
+* `calendar.rs`: `jan`, `date`, civil↔ordinal conversion, `days_in_month`,
+  `is_valid_date`
+* `resolution.rs` & `zone.rs`: DST `classify`/`resolve`, table lookup & validation
+* `period.rs`: `Grid::seek`, `Grid::period`, `Grid::counted_next`, `Product` rank/decode
+* `spans.rs`: overlap search lower-bound arithmetic
 
-* A new documented limit gets an entry in `design/limits.toml`, with a test at
-  it and one past it for each entry point. `mise run limits` lists what is
-  missing.
-
-## Formats
-
-To add or extend a schedule format, follow [docs/formats.md](docs/formats.md).
-`mise run formats` lists what a format in `design/formats.toml` still lacks.
-
-* The profile document is the authority. Follow the documented meaning,
-  not an upstream bug. Record each deviation with evidence.
-* Never read `src/recurrence/<format>` while writing its model, and never
-  use Occura in a `*_reference.rs`.
-* Derive expected values by hand. Report disagreements. Do not edit the
-  other side, a generator or a pinned count to make a test pass.
-* A new format has every artifact in the manifest. A waiver needs a reason.
+Adding any other function to Verus requires explicit user approval.
