@@ -86,7 +86,7 @@ theorem positioned (r : Selectors) (seed step : Int) (i : Nat)
   rfl
 
 
-/-- Local contract checked separately on Rust position_rank by Kani. -/
+/-- Local contract of Rust position_rank. -/
 def rankContract (n : Nat) (p : Int) (out : Option Nat) :=
   (∀ i, out = some i → i < n) ∧
   ∀ i : Nat, i < n → (out = some i ↔ Periods.selects p i ((n : Int)-1-i))

@@ -2509,7 +2509,7 @@ fn explicit_dates_do_not_repair_a_filtered_start() {
 mod filtered_oracle;
 
 #[test]
-fn parsed_seconds_match_every_certified_budget_class() {
+fn parsed_seconds_match_every_budget_class() {
     use filtered_oracle::{decision, Decision};
     let seed = t("00010101T000000Z");
     let second = t("00010101T000002Z");
@@ -3742,7 +3742,7 @@ fn ranked_retry_recomputes_quota_after_explicit_cursor() {
 
 #[test]
 fn ranked_next_after_two_hits() {
-    // Same boundary as the collector harness, through parsing and compilation.
+    // The boundary after two hits, through parsing and compilation.
     // Repeat with a non-midnight seed and a partial first week.
     for seed in [t("00010101T000017Z"), t("20240229T235959Z")] {
         for (freq, width) in [

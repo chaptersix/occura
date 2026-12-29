@@ -24,10 +24,9 @@ recorded checksum. With Elan already on PATH, the task's command is
 cargo test --locked --manifest-path design/Cargo.toml --test proof_audit -- --ignored --nocapture
 ```
 
-The [Rust audit](../design/proof_audit.rs) compiles 88 core modules and seven generated modules with
+The [Rust audit](../design/proof_audit.rs) compiles 85 core modules with
 Lean 4.35.0 and warnings as errors, replays them with leanchecker and sends
-796 core theorems, 2,082 generated theorems and their dependencies through
-leanexport to con-ron
+788 theorems and their dependencies through leanexport to con-ron
 in verified mode. It checks each name occurs as a theorem in the export.
 Only propext, Classical.choice and Quot.sound are permitted as exported
 axioms. Keep top-level `theorem NAME` headers and fully qualified namespaces
@@ -668,25 +667,8 @@ flags and numbered weekdays from the decoded parts. It checks syntax
 before requiring FREQ and applying RuleShape. Lean proves that success
 is equivalent to successful decoding with a frequency and an allowed
 shape. The resulting tags are distinct and there are at most 13. This
-model ends before DTSTART binding and DATE clock erasure.
-
-The audit generates 70 category comparisons from RRule::parse. The first
-58 cover every name, all seven frequencies and each UNTIL basis. Twelve
-more distinguish missing FREQ, every applicability diagnostic and syntax
-errors that take precedence over an incompatible combination. The order
-of competing diagnostics is an Occura choice.
-
-Another 30 DecoderCertificate theorems compare all 14 fields for the 25
-successful samples and five combined rules. A standalone [Rust observer](../design/decoder_trace.rs)
-includes the production parser and calendar sources, with local error and
-basis types, to inspect private fields without changing the public API.
-The generator also checks source preservation via the public crate.
-[DecoderReplay](../formal/DecoderReplay.lean) uses a slot per tag and
-canonicalizes lists independently. An omitted weekday ordinal maps to
-zero. UNTIL stores the basis and seconds since the start of year 1.
-Lean proves lookup for distinct tags and numeric membership preservation.
-These finite comparisons trust the observer build, encoding, generator
-and native observations. They do not prove general parser equivalence.
+model ends before DTSTART binding and DATE clock erasure. The order of
+competing diagnostics is an Occura choice.
 
 [PartScan](../formal/PartScan.lean) models each decoded part as one of
 14 tags or a token failure. It proves the first failing index after any
@@ -966,23 +948,6 @@ checks error precedence, strict next, membership and one-item pagination
 with exact and insufficient budgets. These 100 cases exercise the public
 Rust API. The general theorems concern the model.
 
-[ExplicitReplay](../formal/ExplicitReplay.lean) checks 100 recorded Rust
-compilations on a two-transition table with validated partition indices.
-The source has a gap start and a duplicated fold addition. Four exclusion
-lists are crossed with all 25 policy pairs. For 36 rejected compilations
-Lean checks the exact first error. For the 64 successful ones it checks
-the complete sequence of 12 paired successor and membership observations
-per plan, including zero work, cancellation and exhaustion. The proof
-relates each recorded result to the local-label specification above.
-The generator also requests a full page for each successful compilation
-and rejects a remaining cursor. Lean checks that the recorded items are
-strictly increasing, contain every included image surviving exclusion,
-and contain no other instants. This witness avoids reducing the library
-sort during replay.
-The [generator](../design/proof_audit.rs), fixture encoding, timestamp
-conversion and execution are trusted. This replay does not verify the
-Rust compiler or establish universal implementation correspondence.
-
 ### Explicit UTC dates without a rule
 
 For arbitrary finite lists of resolved inclusions and exclusions,
@@ -1096,20 +1061,6 @@ a correct partition index for the single transition and no RDATEs.
 For any list of in-domain EXDATE labels, x is hidden exactly when the
 list contains x or x+d. Only x+2d can suppress the next result x+d.
 The proof uses list membership, so duplicates have no effect on visibility.
-
-[CollisionReplay](../formal/CollisionReplay.lean) proves the partition
-index for a single transition and connects recorded answers to
-`compiled_collision`. The [Rust audit](../design/proof_audit.rs) records
-288 public API calls on 48 parsed TZID schedules. The four (jump, clock)
-pairs in seconds are (1, 0), (1800, 899), (3600, 3599) and (86399, 86398).
-Each uses COUNT two or three and six exclusion lists, including both
-local labels of the shared instant. The audit queries first and resumed
-pages at one unit short, exact cost and maximum work. Each generated
-theorem requires successful exclusion compilation and agreement on the
-budget outcome or full item list and cursor for any modeled expansion
-containing at least three periods. An unexpected Rust error aborts the
-audit. The source encoding, timestamp conversion, trace generator and
-execution remain trusted. These are finite native observations.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani gap_collision -- --ignored
@@ -1347,12 +1298,6 @@ Resuming after that tick costs one unit and returns just the addition.
 
 [RankedWindow.suffix_retry](../formal/RankedWindow.lean) proves the three
 public responses together for any such window and legal retry size.
-The [audit](../design/proof_audit.rs) parses and compiles four UTC schedules,
-then records the native first page, zero-work resume and funded retry for
-sizes 1, 2 and 65,536. Each of the 12 generated theorems instantiates
-the general result with the observed items, cursors and budget error.
-This checks concrete executions through the native collections. It trusts
-the Rust driver to construct the inputs and report the replies faithfully.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_suffix_page -- --ignored
@@ -1464,24 +1409,9 @@ addressable objects during symbolic execution. Their runner uses 14 object
 bits and nine loop iterations for the comparison of eight bytes, and retains
 the unwinding assertions.
 
-The [proof audit](../design/proof_audit.rs) also records 192 native page
-observations from the public Rust API. It parses the unsorted selector
-BYSECOND=2,0, validates and compiles 16 UTC schedules, then calls
-`between` and `resume` with work budgets zero through four and
-`usize::MAX`. These calls use production date conversion, selection and
-collections. For every call Lean checks the observed budget error or the
-entire item list and cursor by reduction against `Filtered.pageOracle`.
-`Filtered.filtered_page` relates that oracle to the recurrence denotation.
-Unexpected Rust errors fail generation. A modeled failure cannot match a
-budget error or a successful page.
-
-The Rust generator, input translation, conversion to seconds relative to
-the seed, and fidelity of the recorded execution are trusted. Each proof
-certifies one recorded result. It gives no universal guarantee about the
-parser or compiled executable. Attempts to run the entire structured
-validation, compiler and page collector together under Kani were stopped
-without a verdict due to solver cost. The separate Kani checks still
-meet at the shared reference plan.
+Attempts to run the entire structured validation, compiler and page
+collector together under Kani were stopped without a verdict due to solver
+cost. The separate Kani checks still meet at the shared reference plan.
 
 ### DTSTART inside the first minute
 
@@ -1510,13 +1440,9 @@ replaces slice sorting with an identity operation after asserting the
 slice contains at most one rank. The translation of the formula to
 Rust and the input plan are manually matched to Lean.
 
-The [proof audit](../design/proof_audit.rs) records 480 public Rust
-`matches` results for both parsed schedules, every second in the first
-minute and work budgets 0, 1, 2 and `usize::MAX`. Lean checks eight
-ordered lists against `OffsetSeed.point`. The theorem `public_result`
-derives that prediction from the budgeted model for any nonempty
-expansion horizon. The native run trusts the input mapping and capture
-code. It does not prove the parser or compiler correct for other inputs.
+[OffsetSeed.public_result](../formal/OffsetSeed.lean) derives the
+`OffsetSeed.point` prediction from the budgeted model for any nonempty
+expansion horizon.
 
 ### Filtered UTC seconds
 
@@ -1580,17 +1506,8 @@ adding one unit to the SECONDLY budget gives the same outcome as MINUTELY
 for every budget. COUNT exhaustion makes the remaining suffix
 irrelevant, even when EXDATE removes the second occurrence.
 
-The [proof audit](../design/proof_audit.rs) evaluates the same
-[Rust oracle](../src/recurrence/filtered_oracle.rs) used by Kani.
-It generates 80 Lean theorems covering both frequencies, two counts, both inclusion and
-exclusion choices, and five work classes. Only the oracle input is
-capped at four. Lean checks the last class for every budget of four or
-more. The Rust generator, interpretation of result variants and consistent
-oracle execution between the host and Kani remain trusted.
-Parsing and general selector combinations remain open.
-
 For membership at second two, `Filtered.matches_second` relates the
-same oracle to `Denotation.denotes` and the exact work threshold. The
+[Filtered.oracle](../formal/Filtered.lean) to `Denotation.denotes` and the exact work threshold. The
 window is [2, 3), so RDATE at second three costs nothing even when present
 in the plan. The seed still consumes COUNT. `matches_filtered` and
 `matches_minute` check the public Rust call against the oracle with the
@@ -1659,21 +1576,7 @@ interval and two widths after the transition must still fit in the era.
 There is one addition and no exclusion. The in-crate Kani checks use
 the narrower day-zero inputs described above.
 
-The [Rust audit](../design/proof_audit.rs) calls the [same oracle](../src/recurrence/civil_oracle.rs)
-as the Kani harness. It writes `design/target/proofs/CivilCertificate.lean`
-and checks five policy pairs and 120 decision cases against `civilMode`
-and `civilOracle`. The cases cover both transition directions, both
-inclusion choices, five modes, equality or inequality with the transition
-instant, and zero, one or at least two work units. Only the oracle input
-is capped at two. The collector receives the full symbolic budget. Lean
-checks the last class for every budget of two or more, with symbolic
-transition times, widths and local labels.
-
-This finite check relies on the Rust generator, the translation of enum
-variants and timestamps, and consistent execution of the oracle in the
-host build and Kani. The proof audit runs in CI. Kani runs nightly.
-Parsing, general transitions and a composed Rust execution proof remain
-open. The [native test](../tests/audit.rs)
+The [native test](../tests/audit.rs)
 parses each case, uses the real set and calendar, and compares 72,000
 queries with an independent
 clock inversion at the exact budget and one unit below it.
@@ -3476,62 +3379,13 @@ The [property tests](../design/properties.rs) exercise those operations
 through public daily expansion and check diagnostic precedence separately.
 Validation in context and composed parser correspondence remain open.
 
-## Scalar functions compared with their models
-
-`mise run proofs` generates ScalarCertificate from 1,161 calls to five Rust
-functions. Rust supplies each value. Lean checks one theorem per call, that
-its own definition gives the same value. All of them agree.
-
-| Rust | Lean | Cases |
-|---|---|---|
-| `period::position_rank` | `Positions.rankContract` | 160 |
-| `resolution::classify`, then `Policy::resolve` | `Resolution.resolve` | 525 |
-| `calendar::days_before_month` | `Civil.before` | 224 |
-| `period::first_index` | `Optimization.firstIndex` | 204 |
-| `calendar::jan` | `Series.jan` | 48 |
-
-`scalar_cases` in the [audit](../design/proof_audit.rs) lists the inputs,
-chosen by hand for the branches, their boundaries and the edges of the
-preconditions:
-
-* Period sizes from 0 to 31,622,400, with positions 0, ±1, ±2, the size and
-  one either side of it, the parser's limit and one past it, and the ends
-  of i16.
-* All 25 policy pairs before, inside and after a gap and an overlap. Each
-  policy again at ten other shifts and at 12 inputs near the i64 and i32
-  limits.
-* Months 0 through 13 in 16 years, including years 0, −1 and 9999 and both
-  i32 limits. Month 13 is the end of December, which cron asks for.
-* Lower bounds before, at and after the seed and either side of exact
-  multiples of the stride, up to the widest stride a rule allows. Then
-  equality in `lower - seed + stride <= i64::MAX`.
-* Years either side of multiples of 4, 100 and 400 of both signs.
-
-rankContract quantifies over every natural number, so Lean cannot decide it
-as written. Each case decides that `PreparedVisits.rank` gives the Rust
-result and applies `PreparedVisits.translation`, which proves the contract
-for that function. The theorem states the contract itself. The contract
-admits one result for each input, so a wrong result has no proof.
-
-A standalone [observer](../design/scalar_trace.rs) includes the production
-sources to call the private functions. It stands in for the error and basis
-types and a test counter, and reads a copy of `period.rs` whose `//!` lines
-are plain comments.
-
-Still trusted: the observer and its stand-ins, the encoding of inputs,
-policies and results as Lean terms, and rustc's debug build of the sources.
-The sample is finite, so a fault that shows only on other inputs passes.
-The models have no machine range, so no case takes the `OutOfRange` branch
-of `classify`. Tests cover it. Callers are outside this check.
-
 ## Trust boundary
 
 The mathematical proofs rely on the Lean kernel, standard logical axioms
 and execution environment. Human review connects the definitions to the
 intended calendar and RFC semantics. The proofs provide no guarantee about
 compiled Rust, timezone data or the rest of the recurrence engine.
-[Scalar comparisons](#scalar-functions-compared-with-their-models) sample five
-Rust functions. The
+The
 [Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
 the functions it names and states its own trust. Tests check the
 [zone provider](#zone-provider-contract) separately.
