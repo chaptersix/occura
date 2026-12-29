@@ -350,7 +350,7 @@ When every period after the first holds the same number of candidates,
 the collector skips the periods that end before the window and spends the
 same COUNT as the scan. The skip costs at most one unit. The
 [argument](verification.md#counted-uniform-periods) has differential
-test evidence only. No Lean theorem or Kani harness covers the skip.
+test evidence only. No Lean theorem or Verus contract covers the skip.
 The in-repository tests compare each accepted shape with an equivalent
 rule that disables the skip. When the skip was added, a separate comparison
 with the engine before the change agreed on result and minimal work

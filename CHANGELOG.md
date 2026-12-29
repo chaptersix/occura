@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Packaging
+
+- The `jiff-tzdb` requirement is `1.0.0` and no longer exactly `=1.0.0`, so an
+  application can resolve a later compatible release, with its zone data.
+- The published crate no longer holds the `tests/` directory, `docs/` or the
+  Lean proofs. Unit tests under `src/` still ship.
+
 ### Observable behaviour changes
 
 List here any change to results, errors, defaults or the work budget at

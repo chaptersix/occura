@@ -72,7 +72,31 @@ jobs:
           version: 2026.12.15
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
-          cache: false
+          cache: true
+      # Tools, toolchains and dependencies. A job saves a new entry when a lock
+      # file or mise.toml changes.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/mise/installs
+            ~/.rustup/toolchains/1.*
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes
+            ~/.elan
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            host/target
+            bindings/python/target/*
+            !bindings/python/target/wheels
+            bindings/wasm/target
+            fuzz/target
+            design/target/debug
+            design/target/release
+            design/target/sweep
+          key: ${{ runner.os }}-${{ matrix.task }}-${{ hashFiles('mise.toml', 'formal/lean-toolchain', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.task }}-
       - run: mise run ${{ matrix.task }}
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -97,7 +121,31 @@ jobs:
           version: 2026.12.15
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
-          cache: false
+          cache: true
+      # Tools, toolchains and dependencies. A job saves a new entry when a lock
+      # file or mise.toml changes.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/mise/installs
+            ~/.rustup/toolchains/1.*
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes
+            ~/.elan
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            host/target
+            bindings/python/target/*
+            !bindings/python/target/wheels
+            bindings/wasm/target
+            fuzz/target
+            design/target/debug
+            design/target/release
+            design/target/sweep
+          key: ${{ runner.os }}-python-${{ hashFiles('mise.toml', 'formal/lean-toolchain', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-python-
       - run: mise run python
   # The one result to require. It fails unless every job above succeeded, so
   # also if one was skipped or cancelled. Only a run for a pull request may
