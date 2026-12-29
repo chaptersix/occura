@@ -8,11 +8,12 @@ permissions:
 jobs:
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -20,9 +21,24 @@ jobs:
           version: 2026.12.15
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
-          cache: false
+          cache: true
+      # Tools, toolchains and dependencies. A job saves a new entry when a lock
+      # file or mise.toml changes.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/mise/installs
+            ~/.rustup/toolchains/1.*
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes
+            ~/.elan
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-mutants-${{ hashFiles('mise.toml', 'formal/lean-toolchain', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-mutants-
       # The job fails while any mutant is missed or times out.
-      - run: mise run mutants -- --shard ${{ matrix.shard }}/8 -j 2
+      - run: mise run mutants -- --shard ${{ matrix.shard }}/32 -j 2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

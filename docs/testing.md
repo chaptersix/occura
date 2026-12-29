@@ -29,8 +29,7 @@ included.
 | `mise run newest-rust` | [`check` with the newest stable Rust](#rust-version). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
-| `mise run verus` | [The Verus proof](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, about ten seconds. Pinned for Linux x64 and Apple silicon |
-| `mise run kani-types` | [Compiles the Kani harnesses](verification.md#running-the-kani-harnesses) in `src/` and `design/collector.rs` against stand-in types, in seconds. It proves nothing |
+| `mise run verus` | [The Verus proofs](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor and [of DST resolution and table lookup](verification.md#verus-proof-of-dst-resolution-and-table-lookup). Pinned for Linux x64 and Apple silicon |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
@@ -41,8 +40,6 @@ included.
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
 | `mise run compare-ends` | [The comparison of the overlap model](#event-ends-and-overlap) with ical-rs, ical4j and libical. Needs a C compiler. Not part of `verify` |
-| `mise run kani` | [Every Kani harness](verification.md#running-the-kani-harnesses), on Linux x64. Hours of work, so a nightly workflow runs it in shards. Not part of `verify` |
-| `mise run kani-unproved` | The Kani harnesses that are not proved, and whether their issues are open. Needs `GH_TOKEN`. Not part of `verify` |
 | `mise run compare-js` | [The JavaScript comparison](#zoned-javascript-comparison) |
 | `mise run duckdb` | [The DuckDB prototype](../design/duckdb.md). Not part of `verify` |
 | `mise run record-temporal` | Regenerate [the recorded Temporal results](#temporal) |
@@ -863,9 +860,12 @@ the model counts none.
 `mise run mutants` uses cargo-mutants to make one small change to the code at
 a time and run the crate's tests in all features against each. A change that
 no test notices shows a condition that nothing checks.
-[.cargo/mutants.toml](../.cargo/mutants.toml) limits the default run to the
-cron parser and field sets and to the period, calendar, zone and context
-code, where preconditions have been relied on only by callers.
+[.cargo/mutants.toml](../.cargo/mutants.toml) limits the default run to two
+groups. The cron parser and field sets and the period, calendar, zone and
+context code have preconditions that only callers rely on. The collector and
+state-machine loops in `query.rs`, `spans.rs`, `series.rs` and `set.rs` are
+where off-by-ones live. The tests are built with the `mutants` profile of
+`Cargo.toml`, optimized and incremental.
 
 ```sh
 mise run mutants -- -j 2
@@ -896,22 +896,10 @@ Say which in the pull request. Only the crate's own tests run, so the design
 tests may already cover a miss. A crate test is still the cheaper place to
 keep it.
 
-cargo-mutants does not know `cfg(kani)`, and `cargo test` compiles no Kani
-harness, so every mutant inside one survives. The `exclude_re` list in the
-settings names every function in `period.rs` and `zone.rs` that only Kani
-compiles, and a design test fails if a name is missing or belongs to shipped
-code. The list does not reach a deleted struct field: a harness that has one
-carries `#[cfg_attr(test, mutants::skip)]`. A negated constant outside a
-function of `period.rs` is excluded as well, since only harnesses have one. A
-miss in code that all features compile out needs no test.
-
-A sample of 53 mutants, mostly from `context.rs`, took about 15 minutes with
-`-j 2` on a loaded 4-CPU machine: 25 caught, 10 missed and 18 unviable. Two
-of the misses were in a Kani harness. The default scope has about 1,200
-mutants, which is hours of work. It is therefore in neither `check` nor
-`verify`. [A weekly workflow](../.github/workflows/mutants-scheduled.yml) runs
-it in eight shards, keeps `mutants.out` for each and fails while anything is
-missed.
+The default scope has about 2,600 mutants, which is many hours of work. It is
+therefore in neither `check` nor `verify`. [A weekly
+workflow](../.github/workflows/mutants-scheduled.yml) runs it in 32 shards,
+keeps `mutants.out` for each and fails while anything is missed or times out.
 
 ## Adversarial audit
 

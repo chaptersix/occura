@@ -1,7 +1,8 @@
 # Settings for `mise run mutants`. See docs/testing.md, "Mutation testing".
 
-# Files where preconditions have been relied on only by callers. --file adds
-# to this list and --re narrows it.
+# Core arithmetic, where preconditions have been relied on only by callers,
+# and the collector and state-machine loops, where off-by-ones live. --file
+# adds to this list and --re narrows it.
 examine_globs = [
   "src/recurrence/cron/parse.rs",
   "src/recurrence/cron/fields.rs",
@@ -10,6 +11,10 @@ examine_globs = [
   "src/recurrence/zone.rs",
   "src/recurrence/context.rs",
   "src/recurrence/mod.rs",
+  "src/recurrence/query.rs",
+  "src/recurrence/spans.rs",
+  "src/recurrence/series.rs",
+  "src/recurrence/set.rs",
 ]
 # Keeps a wider --file off code that the crate's tests cannot reach.
 exclude_globs = ["design/**", "fuzz/**", "formal/**"]
@@ -17,7 +22,10 @@ exclude_globs = ["design/**", "fuzz/**", "formal/**"]
 all_features = true
 # Do not copy design/target, fuzz/target and the other ignored directories.
 gitignore = true
+# [profile.mutants] of Cargo.toml.
+profile = "mutants"
 
 # A mutant that loops is reported as a timeout.
 timeout_multiplier = 3.0
-minimum_test_timeout = 60.0
+# The tests take about a minute, and longer beside a second job.
+minimum_test_timeout = 240.0

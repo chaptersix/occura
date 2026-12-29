@@ -16,7 +16,30 @@ jobs:
           version: 2026.12.15
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
-          cache: false
+          cache: true
+      # Tools, toolchains and dependencies. A job saves a new entry when a lock
+      # file or mise.toml changes.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/mise/installs
+            ~/.rustup/toolchains/1.*
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes
+            ~/.elan
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            host/target
+            bindings/python/target
+            bindings/wasm/target
+            fuzz/target
+            design/target/debug
+            design/target/release
+            design/target/sweep
+          key: ${{ runner.os }}-properties-${{ hashFiles('mise.toml', 'formal/lean-toolchain', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-properties-
       # The first line of the output has the seed. See docs/testing.md.
       - run: mise run fresh-properties
       - uses: actions/upload-artifact@v4

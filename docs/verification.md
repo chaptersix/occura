@@ -9,9 +9,14 @@ proofs and replay instructions are preserved on branch
 captures that were never rerun together. They make no claim about the
 current Rust.
 
-CI checks the core Lean model and the
-[Verus proof](#verus-proof-of-the-one-change-successor) of one Rust function.
-[A nightly workflow](#running-the-kani-harnesses) runs every Kani harness.
+The checks have separate jobs. [Lean](#core-model-checks) proves laws of
+mathematical models of the algorithms. Verus proves stated contracts of
+selected Rust functions: the
+[one-change successor](#verus-proof-of-the-one-change-successor) with its
+helpers, and [DST resolution and table lookup](#verus-proof-of-dst-resolution-and-table-lookup).
+[Independent reference models, property tests and fuzzers](testing.md) test
+the rest of the Rust. CI runs all three, and no proof covers the engine as a
+whole.
 
 ## Core model checks
 
@@ -71,12 +76,6 @@ with explicit weekday or month day. Run `cargo test --locked --lib
 numbered_week_selection_over_representatives`. General Rust predicate
 equivalence across years and selector lists remains open.
 
-`cargo kani --harness week_start_partition` checks that the Rust week
-start has the requested weekday and contains the input day for all
-seven starts and days −366 through 3,652,428, including adjacent
-January 4 anchors. This does not establish correspondence of the full
-Rust computation with Lean.
-
 [Candidates](../formal/Candidates.lean) defines periods for all seven
 frequencies from a valid local seed, positive interval and validated
 selectors. It enumerates civil seconds mathematically. Membership, strict
@@ -98,20 +97,7 @@ and binary search contracts on the appropriate tables.
 For rules without BY selectors, [Ranked.plain_date_selection](../formal/Ranked.lean)
 reduces the date predicate to four cases. SECONDLY through DAILY accept
 the day. WEEKLY requires the same weekday, MONTHLY the same day number
-within the month, and YEARLY the same month and day. Replay the matching
-[production predicate check](../src/recurrence/rule.rs) with Kani 0.68.0.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani plain_date_selection -- --ignored
-```
-
-The check ranges over all seven frequencies, every pair of civil day
-indices and arbitrary labels with month 1–12, day 1–31 and any i32 year.
-It includes inconsistent labels. Relating a given label to its day index
-requires correct date conversion. The fixture fixes interval one and
-Monday week start, with no COUNT or UNTIL. The production predicate
-ignores these parameters for this fixture. The Lean and Rust contracts
-are matched by inspection. Explicit selectors remain outside this check.
+within the month, and YEARLY the same month and day.
 
 [Clipping.scan_contract](../formal/Clipping.lean) lifts agreement with
 `DateSelection.test` on supported day indices to equality of the ordered
@@ -120,36 +106,24 @@ and any finite prefix of periods, preserving all other rule fields.
 Agreement of the Rust predicate with the lookup model is a premise.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani month_intersection -- --ignored
 cargo test --locked --manifest-path design/Cargo.toml --test reference monthly_intersection_over_gregorian_cycle
 ```
 
-Kani checks the monthly Rust predicate with independently omitted or
-singleton BYMONTH, BYMONTHDAY and BYDAY, including signed ordinals.
-It allows any supported day index independently of the valid Gregorian
-label, and any anchor day number from 1 to 31. The expected predicate
-counts earlier and later days in the original month. The harness uses
-Rust month lengths and assumes the correspondence to Lean by inspection.
 The public range test covers one multi-value intersection from 2000
 through 2399 using Chrono to enumerate months and weekdays. Arbitrary
-selector lists and other frequencies remain outside this Kani check.
+selector lists and other frequencies remain outside it.
 
-`DateSelection.yearly_contract` proves the yearly harness formula
-against `Candidates.dates` for one BYDAY entry, optional singleton
+`DateSelection.yearly_contract` proves a counting formula equal to `Candidates.dates` for one BYDAY entry, optional singleton
 BYYEARDAY, and either no BYMONTH or a singleton matching the candidate.
 The ordinal counts weekdays in the whole year without BYMONTH and in
 the original month with it, before intersection with BYYEARDAY.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani year_ordinal_scope -- --ignored
 cargo test --locked --lib yearly_representative_dates
 cargo test --locked --manifest-path design/Cargo.toml --test reference yearly_weekday_scope_over_gregorian_cycle
 ```
 
-The yearly Kani check covers 14 representative years, one per January 1
-weekday and leap status. `DateSelection.yearly_reduction` proves that
-every supported civil date has a representative with the same date
-selection result for YEARLY with explicit BYDAY and no BYWEEKNO. This
+`DateSelection.yearly_reduction` proves that every supported civil date has a representative among 14 years, one per January 1 weekday and leap status, with the same date selection result for YEARLY with explicit BYDAY and no BYWEEKNO. This
 includes multi-value selectors. Matching calendars preserve month lengths,
 weekday, and counts to both year boundaries. The theorem permits different
 anchors because explicit BYDAY suppresses day inheritance in this case.
@@ -162,15 +136,9 @@ multi-value rules at each date. This finite comparison cannot establish
 that the compiled predicate respects the reduction for all selector lists.
 The representative lists in Lean and Rust are matched manually.
 
-The Rust harness allows a valid month and day label independently of
-the offset inside its year. It uses the same date for anchor and candidate
-and assumes the January and month-length helpers agree with Lean. The
-formula translation is manual. Rust measures from the January boundaries.
-Lean rewrites the year offset and width to those differences. The harness
-assumes 365 or 366 days and in-range January and candidate indices.
-The native range test enumerates the
-first Saturday, last Friday, 53rd Sunday and 53rd Monday from the end
-over 400 years, both annually and within January, February and December.
+The native range test enumerates the first Saturday, last Friday, 53rd
+Sunday and 53rd Monday from the end over 400 years, both annually and
+within January, February and December.
 
 ### Numeric selector tokens
 
@@ -182,20 +150,14 @@ sign. The first four productions allow one or two digits and the last two
 allow one to three digits. A missing BYDAY prefix is handled separately.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani selector_token -- --ignored
 cargo test --locked --test periods selector_numeric_grammar
 ```
 
 Lean proves successful decoding, rejection and the four-byte bound on
-accepted tokens. Kani compares the production Rust `number` and `ordinal`
-results with an independent decimal fold for ASCII lengths zero through
-five, covering all supported limits. It compares values and rejection,
-ignoring diagnostic text. Longer tokens necessarily exceed the width
-after removing at most one sign. This last observation about Rust is by
-inspection. Token extraction, part dispatch and the translation of the
-oracle to Lean remain manual. Public parser tests exercise all six parts,
-including omitted weekday ordinals, signed zero, padding and malformed
-lists. They do not establish arbitrary list parsing correspondence.
+accepted tokens. Public parser tests exercise all six parts, including
+omitted weekday ordinals, signed zero, padding and malformed lists. They
+do not establish that the Rust `number` and `ordinal` functions match the
+model.
 
 ### Weekday tokens
 
@@ -207,18 +169,13 @@ discharges `DateSelection.validKeys` for any weekday table whose entries
 originate in successful decodes, regardless of order or duplication.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani weekday_token -- --ignored
 cargo test --locked --lib weekday_name_dispatch
 ```
 
-Kani checks the production weekday decoder on all ASCII strings of length
-zero through six, including the first length beyond the grammar. The
-oracle matches numeric byte pairs and reuses the separately checked
-`number` helper for nonempty prefixes. It compares rejection and returned
-keys. The link to Lean is manual. Native parser tests exercise all 2,704
-ASCII letter pairs, including mixed case, and check ordinal handling for
-BYDAY and rejection for WKST. The uppercase conversion and construction
-of arbitrary lists from submitted text remain outside the proof.
+Native parser tests exercise all 2,704 ASCII letter pairs, including mixed
+case, and check ordinal handling for BYDAY and rejection for WKST. The Rust
+decoder, the uppercase conversion and the construction of arbitrary lists
+from submitted text remain outside the proof.
 
 ### Date and position lists
 
@@ -279,23 +236,13 @@ miss because an omitted list can enable inheritance. The answers must
 be recomputed for each date.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani date_probes -- --ignored
 cargo test --locked --lib date_probe_equivalence
 ```
 
-The [Kani harness](../design/date_probes.rs) compiles the extracted
-`RRule::selects` body against symbolic membership tables. It checks all
-seven frequencies, independent flags and answers, and rejects unexpected
-lookup keys. Synthetic labels encode the January weekday, year and month
-lengths, year offset and positive and negative week ranks for 52- or
-53-week years. The anchor preserves only weekday and month/day equality.
-This checks control flow and probe selection under those substitutions.
-Source extraction, the calendar encoding and translation of the expected
-predicate to Lean are trusted. It assumes sorted lists and standard
-membership contracts. Equivalence to the compiled function with real
-dates and vectors is open. The native test compares six parsed rules
-with reduced lists on every date in years 1–28, keeping one nonmatching
-entry when a nonempty list misses every probe.
+The native test compares six parsed rules with reduced lists on every date
+in years 1–28, keeping one nonmatching entry when a nonempty list misses
+every probe. Equivalence of this reduction to the compiled `RRule::selects`
+is not proved.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions
@@ -354,70 +301,6 @@ succeeds. It gives no bound on per-call work. The
 contents against independent enumeration for generated gap and overlap
 cases with additions and exclusions.
 
-The [Rust query checks](../src/recurrence/query.rs) can be replayed with
-Kani 0.68.0 on the 64-bit target.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani query_ -- --ignored
-```
-
-For arbitrary representable instants and machine-sized limits,
-`query_windows` checks cursor, range and page-size error precedence,
-exclusive resume, the half-open interval and one extra lookahead item.
-`query_points` checks the known-empty shortcut, strict next and single
-tick membership, including the upper sentinel. Both check work forwarding
-and propagation of a forced budget error. The collector stub records
-arguments and rejects a second request. The window check selects either
-a plain SECONDLY plan or a rule-free plan, both without a zone. The
-point check uses a rule-free plan and a stub for explicit set emptiness.
-
-`query_page_conversion` supplies zero to two ordered hits through the
-two-entry set model. For every legal size, it checks successful page
-conversion, lookahead removal and cursor selection for both entry points.
-The window starts at zero and ends after the larger symbolic timestamp.
-These checks assume the Kani translation, stubs and solver. They leave
-collector execution and conversion of larger result sets open.
-
-`query_point_outcomes` checks the Rust `next` and `matches` wrappers with
-a plain SECONDLY rule or no rule, independently varying whether the plan
-has explicit additions. A stub supplies an empty result, any one hit in
-the requested interval, or a budget, range, gap or overlap error. It records
-the range, capacity and work and rejects a second call. The check covers
-the known-empty shortcut, exhaustion, successful conversion and error
-propagation. It does not establish which response the collector produces.
-The two-entry set model holds at most one hit here.
-
-The point harness uses ordinary Rust destruction. Its reply register
-starts at `i64::MIN`, outside the encoded response range. It checks the
-initial marker, the stored reply and zero capacity of the fixture's
-empty additions vector. These checks guard against a Kani 0.68.0 issue
-observed before the query ran. With a zero-initialized register, the
-counterexample assigned the reply value to empty vector capacities and
-later reported deallocation failures. The following standalone input
-reproduced the capacity failure with `kani repro.rs` on the pinned setup.
-
-```rust
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
-static REPLY: AtomicI64 = AtomicI64::new(0);
-#[kani::proof]
-fn probe() {
-    let r = kani::any::<i64>();
-    REPLY.store(r, Relaxed);
-    let v = Vec::<i64>::new();
-    assert!(v.capacity() == 0);
-    assert!(REPLY.load(Relaxed) == r);
-}
-```
-
-Changing only the initializer to `i64::MIN` made this check pass. Native
-debug and optimized runs with the witness value 1 passed with the original
-initializer. The exact cause in the verification toolchain remains open.
-The same standalone check failed with `AtomicUsize` and a symbolic
-`usize` value when initialized to zero and passed with `usize::MAX`.
-The query, timezone and calendar harnesses use nonzero static initializers
-as a precaution. The month conversion counter is explicitly reset to
-zero at harness entry. These changes affect verification builds only.
-
 [Audit tests](../tests/audit.rs) exercise concrete successes and distinguish
 known emptiness from exhaustion after counted exclusions.
 
@@ -443,71 +326,17 @@ then equal the reference suffix. The native test
 cursors through repeated failures and size changes for COUNT and UNTIL.
 Linking the model to the compiled Rust guards and collector remains open.
 
-The separate [collector harness](../design/collector.rs) includes the
-production query, timezone and policy sources unchanged in a standalone
-Rust 2021 translation unit. Run with the same Kani version.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani collector_ -- --ignored
-```
-
-`collector_points` executes `Plan::collect`, `next` and `matches` for two supplied
-strictly increasing UTC ticks. Each is the sole candidate at the start of
-its period. DTSTART equals the first tick, COUNT is one or two and the
-rank shortcut is disabled. The compiled plan may have one explicit date
-and one exclusion, including coincidences. A value of −1 represents
-absence in the harness only. For every civil cursor and 64-bit work
-budget the oracle takes the minimum eligible set member and computes
-the exact debit threshold from the two period starts and the visible
-explicit date. This checks clipping after COUNT, displacement, duplicates,
-exhaustion, membership and budget errors. The runner requires both
-result assertions and seven reachable witnesses.
-
-`collector_fold` checks strict next and the work threshold when both
-local ticks fall in one overlap. Each starts its own supplied period.
-The initial offset is 2 through 86,399 seconds, the new offset is zero
-and the repeated interval and both images lie inside the civil domain.
-COUNT is one or two, the overlap policy emits both images, and there
-are no explicit additions or exclusions. The first local tick can have
-a later UTC image than the second tick's earliest image. The check
-requires witnesses for that displacement, both images under COUNT one,
-the final image and a budget failure after a hidden group.
-
 [Resolution.fold_successor](../formal/Resolution.lean) proves the
 chronological case split for arbitrary integer offsets from the inverse
-clock relation. The Kani oracle manually specializes it to the zero
-final offset and adds the expected work threshold. The
+clock relation.  The
 [native test](../tests/audit.rs) checks both exact and insufficient
 budgets with parsed SECONDLY rules at four overlap widths.
 
-`collector_gap` checks strict next for three supplied singleton periods
-with COUNT two. The offset increases from zero by 1 to 86,399 seconds.
-A valid seed precedes one nonexistent label and a valid final label.
-The transition is far enough from both civil limits for either shift.
-The check varies all five gap policies, every representable cursor and
-every 64-bit work budget. A skip leaves quota for the last period.
-A shifted duplicate still uses quota. A backward shift may displace
-the retained seed. The error policy can fail even for a gap before the
-cursor, since COUNT requires history. The final civil cursor bypasses
-collection. Seven witnesses exercise these policy and debit decisions.
-
 [Relevance](../formal/Relevance.lean) proves the two counted images
 or error for arbitrary offsets, the rejection cutoff at a retained seed,
-and the strict successor of an unordered pair. The Rust oracle manually
-combines these laws with the budget threshold. The
+and the strict successor of an unordered pair.  The
 [native test](../tests/audit.rs) uses parsed rules with three interval
 lengths and checks both sides of the budget threshold for every policy.
-
-`collector_until` checks strict next with a single repeated label, both
-images enabled, a UTC UNTIL at or after the earlier image, and one
-explicit addition beyond both the bound and the overlap. The offset
-falls from 1 through 86,399 seconds to zero. The oracle compares each
-image independently to the inclusive bound. It charges for the visible
-addition and for one period exactly when the cursor precedes UNTIL.
-This cost assumes the supplied grid seeks to period zero. The check
-does not verify the production seek algorithm. Six witnesses cover both
-inclusive endpoints, an interior split, the explicit-only suffix,
-exhaustion and an insufficient budget.
 
 [Denotation](../formal/Denotation.lean) proves UTC and civil membership
 for arbitrary finite periods, resolved images and exception sets.
@@ -517,18 +346,6 @@ exclusions. A civil bound applies to local labels before projection.
 The [midnight test](../tests/audit.rs) checks UTC, floating and DATE
 bounds across the same overlap with an inclusion and an exclusion.
 
-`collector_page` checks the production `between`, `resume`, page conversion
-and collector for one repeated label under COUNT one. Both UTC images
-are enabled. The offset falls from 1 through 86,399 seconds to zero.
-The query varies over all valid windows, in-window resume cursors,
-permitted page sizes and 64-bit work budgets. The oracle filters the
-two inverse images, then checks items and continuation independently.
-A nonempty window costs one visit if its end exceeds the earlier image,
-even when neither image survives lower clipping. The harness models
-the result vector by two ordered optional entries and asserts that the
-iterator supplies no third item. Seven witnesses include a trimmed
-pair, a full terminal page and resumption between the images.
-
 For arbitrary finite expansions, `Query.merge_pages` proves that taking
 a page of size n and resuming with size m yields the same items and
 continuation as a request for n + m, provided the first page has a
@@ -536,107 +353,17 @@ cursor and all requests succeed. It makes no equality claim for work
 costs. The [fold pagination test](../tests/audit.rs) varies the second
 page size with interleaved images, duplicates and exclusions.
 
-**Collector dispatch at the first period**
+The native test `ranked_weekly_inherits_seed_weekday_across_every_week_start`
+checks ranked `next` for WEEKLY on all seven week starts, including a
+clipped initial week with WKST=TU. The [native regression](../tests/audit.rs)
+covers the third hit through parsing and compilation for five fixed
+frequencies, two seeds and five COUNT values.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani collector_dispatch -- --ignored
-```
+A [native test](../tests/audit.rs) exercises a ranked retry beyond two
+billion seconds with parsed rules and the production candidate generator.
 
-The [Kani harness](../src/recurrence/query.rs) calls the production
-collector with zero work, empty explicit sets, a one-hit cap and a lower
-bound one second before the fourth nominal hit or one second before
-the fourth period start. For SECONDLY both coincide since the period
-origin is the seed, as in [Seek.index](../formal/Seek.lean). For wider
-grids the two lower bounds straddle a period start. It checks the first period
-index and whether COUNT is already exhausted before the first debit.
-The five fixed frequencies use interval three, Monday week start and
-DTSTART at second 17 of day zero. COUNT is absent or any positive signed
-32-bit value. The zone is absent or fixed at −17 seconds. All 256
-presence masks for the eight selector lists in `RRule::plain` are covered,
-including combinations the parser would reject. BYSETPOS is empty.
-The harness unwinds eight times, because `RRule::weekday_cycle` reads seven
-periods. With its first bound of four it failed on that loop.
-
-The harness supplies a plan directly, substitutes the day-zero date,
-uses the two-entry set model and records the index at `Grid::period`.
-The probe returns a synthetic period with a start before the cutoff
-to isolate the quota guard. Reaching product generation fails the check.
-Real period bounds, parsing, zone binding,
-candidate generation and later visits are outside this check.
-
-**Ranked next through candidate generation**
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_next ranked_weekly -- --ignored
-```
-
-[ranked_next_through_daily](../src/recurrence/query.rs) exercises the
-production UTC grid, plain candidate calculation, collector and strict next for plain SECONDLY
-through DAILY at interval one. The seed is second 17 of day zero and
-the cursor is one second before the third nominal hit. COUNT ranges from
-1 through 2147483647, work spans usize and EXDATE may remove the third
-hit. There are no additions. Skipping two hits costs zero. Visiting the
-third costs one unit even when excluded. Only an exclusion with COUNT
-at least four requires a second debit to return the fourth hit.
-
-The check supplies a plan, uses the two-entry set model and substitutes
-January 0001 date conversion with an assertion that each day is in range.
-The separate `ranked_next_weekly` harness checks the same assertions for
-WEEKLY with a Monday week start. Plain fixed periods use the seed plus
-the period index times the stride, with no date scan. The native test
-`ranked_weekly_inherits_seed_weekday_across_every_week_start` checks all
-seven week starts, including a clipped initial week with WKST=TU.
-The [native regression](../tests/audit.rs) covers the same boundary via
-parsing and compilation for five fixed frequencies including WEEKLY,
-two seeds and five COUNT values. These cases leave arbitrary cursors,
-other intervals and general filtered traversal open.
-
-`collector_ranked` runs the production Grid constructor, rank calculation,
-period lookup, collector and strict next together for plain UTC SECONDLY
-rules with interval one, valid COUNT and up to one EXDATE. There are no
-additions. The runner extracts the grid definitions directly from
-`period.rs` on each run. Calls to calendar-month or week helpers fail
-the check. The harness supplies a plain rule. Grid::plain_tick computes each
-candidate. It bypasses date conversion, parsing and compilation.
-
-The oracle intersects [seed, seed + COUNT) with the civil domain and
-the strict cursor suffix, then removes the excluded second. Each
-attempt costs one unit, including an excluded hit. A second attempt
-is necessary only when the first hit is excluded and another remains.
-Six witnesses include a retry beyond two billion seconds, insufficient
-budget, and exclusions at the COUNT and civil boundaries. A
-[native test](../tests/audit.rs) exercises the distant retry with parsed
-rules and the production candidate generator.
-
-`collector_civil` connects production SECONDLY seek, period construction,
-zone lookup, policy resolution and strict next for floating UNTIL.
-The interval is one second. A single transition changes the offset
-between zero and a positive width below one day. The seed precedes the
-transition. The first queried second is any label inside the gap or
-overlap and UNTIL includes that label or ends one second earlier.
-A compiled addition follows the affected interval. Every work budget
-and all five relevant choices for each transition direction are checked.
-The unused half of the policy pair is fixed by the relevant choice.
-
-The earlier inverse precedes the window. The later inverse equals the
-first queried second. A gap shifted to the transition remains visible
-only at the first missing second. The oracle charges one unit for the
-addition and one for the label exactly when included. Six witnesses
-exercise rejection, budget precedence, a surviving later image and
-a transition behind the cursor. The harness supplies the compiled plan
-and uses Grid::plain_tick. CaDiCaL checks an unwind bound of three with
-unwinding assertions enabled. The [parsed test](../tests/audit.rs) exercises
-all 25 pairs with production candidate generation and a distant seed. The link
-to `Seek.civil_policy` is a manual translation of this restricted case.
-
-The five supplied-grid checks trust their period streams. All seven
-standalone checks trust a two-element ordered set model (including
-transient overflow), the standalone types,
-Kani and its solver. The two-element bound is asserted at insertion.
-Parsing, compilation, general period generation, longer streams, general zones,
-general page conversion and the translation of the mathematical specification
-into the Rust oracle remain open. The [native matrix](../tests/audit.rs)
-exercises 2,000 queries with parsed SECONDLY rules and real collections.
+The [native matrix](../tests/audit.rs) exercises 2,000 queries with parsed
+SECONDLY rules and real collections.
 
 ### RRULE part combinations
 
@@ -704,13 +431,6 @@ Length and ASCII checks inspect the whole input first. The native
 rule_part_scan_horizon test exercises both checks at 65,536 and 65,537
 bytes, including a non-ASCII suffix after an earlier duplicate.
 
-The [duplicate guard](../design/part_duplicate.rs) check compares the
-extracted Rust discriminant search with an explicit tag membership mask
-for any incoming part and zero through 14 prior parts. It assumes the
-same payload abstraction as assembly and a faithful decoded prefix.
-The tag mapping and source extraction are trusted. This check does not
-compose token decoding, appending to the prefix and early return.
-
 [Rust tests](../design/properties.rs) check error precedence for all 14
 names and compare occurrences and source preservation for shuffled,
 lowercase 13-part rules with either bound. Concrete Rust dispatch and Rust
@@ -720,56 +440,18 @@ Given prebound FREQ and defaults, PartScan proves that folding distinct
 decoded parts writes each supplied payload, retains all absent fields and
 FREQ, and yields the same fields for every permutation. Option wrapping
 for COUNT and UNTIL is represented by supplying the wrapped payload.
-The [Kani harness](../design/part_assignment.rs) checks the extracted defaults
-for arbitrary source and frequency, then one arbitrary
-iteration of the extracted Rust assignment loop against a field-by-field
-postcondition for all 14 variants. It models vectors, finalized selector slices and source strings
-as opaque 64-bit identities (zero for empty vectors) and Instants as
-signed seconds. Vector-to-slice conversion preserves the payload by assumption. Extraction,
-representation and the translation between postconditions are trusted.
-The extracted frequency lookup must return the first frequency or the
-missing-FREQ error for every slice of zero to 14 symbolic parts, including
-repeated names. Fourteen covers the entire distinct-name domain before
-semantic validation. The reference scans backwards, overwriting each hit.
 
-[Assembly](../design/part_assembly.rs) checks frequency lookup, defaults
-and the full assignment loop together, from the return of syntax to the
-first applicability check. An independent reverse lookup per field gives
-the first FREQ and last value of every other supplied field. For distinct
-tags these are the unique payloads in PartScan. Repetitions in this check
-exercise a larger input domain than syntax permits. The check uses all
-lengths through 14, symbolic payloads under the same identity abstraction
-and a copied slice iterator in place of consuming a vector. It trusts
-iteration order and payload preservation. The native yearly_field_assembly
-test exercises 44,032 real parser inputs with fixed payloads, every subset
-of eleven optional fields, no bound or either bound and each position for
-FREQ. It checks every stored field or the lone BYSETPOS error.
+The native yearly_field_assembly test exercises 44,032 real parser inputs
+with fixed payloads, every subset of eleven optional fields, no bound or
+either bound and each position for FREQ. It checks every stored field or
+the lone BYSETPOS error.
 
-The part_assignment harness checks the extracted name match on all 14 uppercase
-names plus UNKNOWN, crossed with the seven frequencies, MO, 1 and 1MO
-and both DATE flags. Successful decoder stubs encode numeric limits,
-sign permissions and clock flags as payloads. This checks routing,
-including the WKST length guard on these inputs.
-
-[Decoder failure probes](../design/part_failure.rs) check the extracted
-match for all 13 names that delegate decoding, both DATE flags and every
-ASCII value of 1–16 bytes. The stub error records the decoder family,
-slice pointer and length. Kani checks that the entire supplied value
-reaches the expected decoder and its error survives unchanged, except
-when WKST rejects the length before decoding. The list stub fails at
-entry. It does not exercise individual list elements. Native tests cover
-real first errors through RRule and Schedule, including the DATE exception
-for leap seconds. Longer values, raw input splitting and case conversion,
-arbitrary unknown spellings and composition
-with actual decoders remain outside these Kani checks.
+Native tests cover real first errors through RRule and Schedule, including
+the DATE exception for leap seconds.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties rule_part_
-cargo test --locked --manifest-path design/Cargo.toml --test kani part_assignment -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani part_assembly -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani part_duplicate -- --ignored
 cargo test --locked --lib yearly_field_assembly
-cargo test --locked --manifest-path design/Cargo.toml --test kani part_failure -- --ignored
 ```
 
 [RuleShape](../formal/RuleShape.lean) proves that the ordered checks
@@ -781,22 +463,12 @@ dependency. The first diagnostic among simultaneous violations is an
 Occura choice. DATE clock erasure and synchronization occur later.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani rule_shape -- --ignored
 cargo test --locked --test periods recur_selector_combinations
 ```
 
-The [Kani runner](../design/kani.rs) extracts the frequency enum, final
-checks from `RRule::parse_for` and `plain` from the current Rust source.
-The [harness](../design/rule_shape.rs) checks acceptance against the
-positive applicability conditions for all frequencies, ten independent
-presence flags and zero through two arbitrary weekday entries. The other
-lists use empty or singleton slices because these checks only inspect
-emptiness. The list representation, presence encoding, extraction and
-translation of the Lean predicate into assertions are trusted. Kani
-checks acceptance and the plain-rule predicate. The [native test](../tests/periods.rs)
-checks exact diagnostics and source retention on 21,504 combinations in
-two part orders. These checks leave general parsing and arbitrary-length
-Rust weekday scans open.
+The [native test](../tests/periods.rs) checks exact diagnostics and source
+retention on 21,504 combinations in two part orders. It leaves general
+parsing and arbitrary-length Rust weekday scans open.
 
 The same Lean module proves when a fresh rule binds to DTSTART and
 that successful DATE clock erasure preserves applicability. The endpoint
@@ -821,20 +493,13 @@ match DTSTART. These finite checks compare acceptance or the binding
 error and rely on the generator for the decoded start and source mapping.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani rule_bind -- --ignored
 cargo test --locked --test periods recur_binding_matrix
 ```
 
-The in-crate Kani harness calls `RRule::bind` with all four bases, all
-seven frequencies, optional bounds of every type anywhere in the years 1 to
-9999, and independent empty or singleton hour, minute, second, weekday and
-position lists. Other selectors are absent. It checks acceptance, list
-presence and the erased-clock flag. A stub fails if binding a fresh rule
-tries to reparse the source. The translation of the predicate to Rust
-assertions is manual. The native matrix checks diagnostic precedence for
-504 inputs and compares compilation under opposite offsets in 84 cases.
-Rebinding a previously erased rule, arbitrary lists, synchronization
-and general Rust correspondence through zone resolution remain open.
+The native matrix checks diagnostic precedence for 504 inputs and compares
+compilation under opposite offsets in 84 cases. Rebinding a previously
+erased rule, arbitrary lists, synchronization and general Rust
+correspondence through zone resolution remain open.
 
 #### From bound RRULEs to first-period membership
 
@@ -995,26 +660,11 @@ uses the set difference of inclusions and exclusions (RFC 5545 §3.8.5.1).
 The four outcomes and their costs are Occura API choices.
 
 `pair_exact` specializes this result to two inclusions and one exclusion.
-It proves the minimum/maximum formula in the [Kani harness](../design/collector.rs)
-against the full materialized set, including duplicates and cancellation.
+It proves the minimum/maximum formula against the full materialized set, including duplicates and cancellation.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani compile_explicit -- --ignored
-```
-
-The standalone input contains one DTSTART, one RDATE and one EXDATE.
-Single-element arrays replace the two input vectors. The library run
-with allocated vectors was stopped without a verdict.
-The harness calls UTC compilation and strict next with arbitrary civil
-ticks, cursor and work budget. It uses production UTC resolution and a
-[two-element set model](../src/recurrence/query_set.rs) with checked
-capacity, including insertion and retention during compilation.
-Kani with CaDiCaL verified the outcome and all five witnesses.
-Translation of the Lean formula into Rust is manual. The text parser,
-longer lists, zones and rule-bearing plans are outside this check.
-The [native audit](../tests/audit.rs) parses all combinations of these
-three dates and cursor drawn from the civil endpoints and Unix epoch at
-three budgets, using the real collections.
+The [native audit](../tests/audit.rs) parses all combinations of one
+DTSTART, one RDATE, one EXDATE and a cursor drawn from the civil endpoints
+and Unix epoch at three budgets, using the real collections.
 
 ### Explicit dates at a repeated time
 
@@ -1030,23 +680,11 @@ two different labels to the same UTC instant. In the [native test](../tests/audi
 the excluded 02:30 cancels 03:30 after a one-hour forward shift.
 The literal policy skips the missing time and keeps 03:30.
 
-`repeated_exact` derives the formula used in the [standalone Kani check](../design/collector.rs).
-The structured input repeats DTSTART in RDATE, with EXDATE anywhere
-inside the same overlap. The offset drops from 1–86,399 seconds to zero.
-Both images fit in the domain by construction. Compilation must remove
-both images for an equal EXDATE. Otherwise the strict cursor can select
-either image or exhaust the set. A visible image costs one work unit.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani compile_fold -- --ignored
-```
-
-The check runs Zone construction, compile_in, resolution, exclusion
-and strict next for arbitrary in-domain cursors and work budgets.
-Kani verified the outcome and reached all five witnesses.
-It shares the UTC check's array and set assumptions. The Lean formula
-is translated manually. Arbitrary transition tables, general inputs
-and parsing remain outside this check.
+`repeated_exact` treats an input that repeats DTSTART in RDATE, with EXDATE
+anywhere inside the same overlap. Compilation must remove both images for
+an equal EXDATE. Otherwise the strict cursor can select either image or
+exhaust the set. A visible image costs one work unit. This is a theorem
+about the model.
 
 ### Explicit dates across transition tables
 
@@ -1111,20 +749,7 @@ containing at least three periods. An unexpected Rust error aborts the
 audit. The source encoding, timestamp conversion, trace generator and
 execution remain trusted. These are finite native observations.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani gap_collision -- --ignored
-```
-
-The [Kani harness](../design/collector.rs) fixes the transition at civil
-second 86,400 and varies the jump from 1 through 86,399 seconds, the
-missing label, COUNT two or three, exclusions of each of the two possible
-instants, first or resumed page and work budget.
-It constructs a floating schedule and calls Rust `compile_in` with local
-EXDATE labels. Either label can remove the shared instant. Kani checks
-the exact compiled sets and runs the Rust grid and collector with direct
-candidate calculation and modeled collections.
-The expected answers are transcribed manually
-from the model. The [native regression](../tests/audit.rs) also parses
+The [native regression](../tests/audit.rs) also parses
 TZID inputs and checks strict successor and membership at five jump sizes.
 A one-hour jump fixture exercises all four exclusion combinations through
 the parser, zone compiler and both page operations, including duplicate
@@ -1143,16 +768,7 @@ resuming after the seed returns the third day's instant, exactly
 COUNT one stops after the first visit even on resume, where the seed
 is outside the window. The proof allows any remaining expansion suffix.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani daily_gap_skip -- --ignored
-```
-
-The [Rust check](../design/collector.rs) fixes the transition at the start
-of civil day three and varies d, k, COUNT one or two, the operation and
-the work budget. It uses the daily grid, collector and zone code with the
-same direct candidate calculation and modeled collections as the overlap check.
-It starts from a prebuilt plan. The Lean and Rust assertions are paired
-manually. [Native tests](../tests/audit.rs) cover parsed TZID schedules,
+[Native tests](../tests/audit.rs) cover parsed TZID schedules,
 the first and last missing seconds and interior values, with `next`
 and `matches` checks as well as first and resumed pages.
 
@@ -1174,16 +790,7 @@ after the first two daily periods. `daily_prefix` derives the period starts
 and candidate ticks from the selector model. `daily_fold` composes this
 with the page result for any expansion of at least two days.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani daily_fold_pair -- --ignored
-```
-
-The [standalone harness](../design/collector.rs) uses the production grid,
-zone and query methods with a prebuilt floating plan and a transition at
-the start of civil day two. It varies the offset, clock, count, query
-mode and work budget. It calculates the plain candidate at the inherited
-time of day and models the ordered set and output vector with two entries.
-The mapping to the proof is manual. [Native tests](../tests/audit.rs)
+[Native tests](../tests/audit.rs)
 start from parsed TZID schedules, use real collections and check the
 following day as well as the exact midnight guard boundary.
 
@@ -1262,21 +869,12 @@ gap's backward edge and checks exhaustion at the last civil second.
 These examples use the real Rust collector. The general proofs concern
 the model and inherit its zone index and input assumptions.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani zoned_page_error -- --ignored
-```
-
 `reject_fields` derives a concrete boundary case from three supplied daily
 labels under COUNT three. The third is the first label in a gap or fold.
 Both policies reject. A one-item first page requires two visits and stops
 before the transition. Larger first pages and resumes after the first
 tick require three visits to report the error. With less work the caller
-gets a budget error. The [Kani harness](../design/collector.rs) checks the
-Rust query and zone methods for a single change between zero and a
-positive offset below one day, all valid page sizes and all work budgets.
-It supplies the plan and three singleton periods and models the set and
-output vector with two entries. The correspondence to the Lean assertion
-is manual. [Parsed tests](../tests/audit.rs) also exercise retries inside
+gets a budget error. [Parsed tests](../tests/audit.rs) also exercise retries inside
 the affected interval for all four rule bounds.
 
 ### Pagination after a ranked seek
@@ -1354,21 +952,7 @@ the general result with the observed items, cursors and budget error.
 This checks concrete executions through the native collections. It trusts
 the Rust driver to construct the inputs and report the replies faithfully.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani ranked_suffix_page -- --ignored
-```
-
-The [standalone harness](../design/collector.rs) checks those assertions
-with symbolic ordered ticks, every valid page size and every work budget.
-When a page returns a cursor, the harness passes it back to the same plan
-with the original bounds. A zero-work resume fails, then one work unit
-returns only the later addition with no cursor at any legal retry size.
-Coverage checks require adjacent ticks and a maximum-size retry at the
-last representable exclusive endpoint.
-It includes the production grid and query methods, starts with an
-assembled plan and computes the candidate with Grid::plain_tick.
-The two-entry set and output vector are modeled. The mapping to the Lean
-formula is manual. [Native tests](../tests/audit.rs) exercise the parser,
+[Native tests](../tests/audit.rs) exercise the parser,
 actual product, collections and compilation for all five frequencies,
 an interval of three, a distant start and equivalent COUNT and UNTIL
 rules. Correspondence for arbitrary Rust grids remains open.
@@ -1417,21 +1001,8 @@ and four requests with work budgets 1, 2, 0, 1. The first and third
 requests exhaust their budgets. The second returns a and its cursor.
 The last returns b with no continuation.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani explicit_retry_pages -- --ignored
-```
-
-The [standalone Kani harness](../design/collector.rs) includes the
-production query methods. It starts with a structured UTC DTSTART, one
-later RDATE and an EXDATE at the exclusive upper bound. It runs compilation
-and all four calls with arbitrary ordered civil ticks admitting that bound.
-The first and last calls share an arbitrary valid size from 1 to 65,536.
-The middle calls request one item. The harness uses fixed input arrays,
-a two-entry set and a two-item output vector model with capacity assertions.
-An integrated build with the standard vector was stopped without a verdict.
 Native tests use the parser and standard collections at civil and Unix
-boundaries, with and without the EXDATE. The mapping between Lean and
-the Rust assertions for this sequence is manual.
+boundaries, with and without the EXDATE.
 
 The [native page test](../tests/audit.rs) checks one-item pages and every
 returned cursor for the filtered SECONDLY and MINUTELY fixtures below.
@@ -1449,21 +1020,6 @@ Only a surviving second two followed by the addition at three yields a
 cursor. The proof requires one MINUTELY period or three SECONDLY periods,
 enough to exhaust both possible counts.
 
-The page harnesses exercise `between` and `resume` on the shared plan.
-`page_minute` leaves the query, COUNT, EXDATE and RDATE symbolic. SECONDLY runs
-out of memory that way, so 16 harnesses fix these values and leave the work
-budget symbolic. The runner test `page_filtered` runs them all, and a design test
-checks that they cover every combination. The page harnesses compare the budget
-error, item count, first item and cursor for every work budget and require
-witnesses for lookahead, a resumed addition, an empty result and insufficient
-work on resume. Each witness is required in a part that can reach it. The
-two-entry set model suffices here because the seed precedes the window. Its
-insertion assertion remains active. Native tests also compare the same window with resuming
-after the seed in [0, 4). The SECONDLY harnesses require more than 4,096
-addressable objects during symbolic execution. Their runner uses 14 object
-bits and nine loop iterations for the comparison of eight bytes, and retains
-the unwinding assertions.
-
 The [proof audit](../design/proof_audit.rs) also records 192 native page
 observations from the public Rust API. It parses the unsorted selector
 BYSECOND=2,0, validates and compiles 16 UTC schedules, then calls
@@ -1478,10 +1034,7 @@ budget error or a successful page.
 The Rust generator, input translation, conversion to seconds relative to
 the seed, and fidelity of the recorded execution are trusted. Each proof
 certifies one recorded result. It gives no universal guarantee about the
-parser or compiled executable. Attempts to run the entire structured
-validation, compiler and page collector together under Kani were stopped
-without a verdict due to solver cost. The separate Kani checks still
-meet at the shared reference plan.
+parser or compiled executable.
 
 ### DTSTART inside the first minute
 
@@ -1496,19 +1049,11 @@ because the minute starts before the query's exclusive upper bound.
 
 ```sh
 cargo test --locked --features recurrence --test audit first_minute_position
-cargo test --locked --manifest-path design/Cargo.toml --test kani matches_offset_seed -- --ignored
 ```
 
 The [native test](../tests/audit.rs) checks parsed schedules with the real
 calendar and sets at and one below the threshold for each second of
-minute zero. The two [Kani harnesses](../src/recurrence/query.rs) start with
-a supplied plan and check the production product, its lookup by index, the
-collector and membership query against the same formula for every first-minute
-second and machine work budget. They use the day-zero date stub and
-bounded set model described below. For BYSETPOS=-1 the harness also
-replaces slice sorting with an identity operation after asserting the
-slice contains at most one rank. The translation of the formula to
-Rust and the input plan are manually matched to Lean.
+minute zero. 
 
 The [proof audit](../design/proof_audit.rs) records 480 public Rust
 `matches` results for both parsed schedules, every second in the first
@@ -1520,49 +1065,9 @@ code. It does not prove the parser or compiler correct for other inputs.
 
 ### Filtered UTC seconds
 
-Run the [integrated Rust harness](../src/recurrence/query.rs)
-with Kani 0.68.0.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani compile_filtered -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani collector_filtered -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani compile_minute -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani collector_minute -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani matches_filtered -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani matches_minute -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani page_filtered -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani page_minute -- --ignored
-```
-
-The checks share a structured schedule and a reference plan.
-`compile_filtered` and `compile_minute` verify that schedule validation preserves
-the valid input and rejects a seed at second one with `Error::Unsynchronized`.
-They compare schedules part by part with the dates as written, because `==` sorts
-the dates and Kani unrolls that sort. For valid inputs each
-check compares every field returned by `compile()` against the reference plan.
-`collector_filtered` and `collector_minute` run strict next from that plan in a separate check.
-Period generation, date filtering, candidate iteration and work charging
-use production code. The evaluator is generic over the set, and the harnesses
-run it with the [two-entry set model](../src/recurrence/query_set.rs)
-used by the standalone checks instead of BTreeSet. Insertion asserts capacity.
-The compiler check allows nine loop iterations for the byte comparison
-of singleton 64-bit date lists. Unwinding assertions remain enabled.
-The date stub asserts every lookup
-is day zero and returns January 1 of year 1. The set model, that date
-identity, Kani translation and solver are trusted.
-
-The input is a structured SECONDLY or MINUTELY rule at the first civil second,
-interval one, BYSECOND 0 and 2, COUNT one or two. EXDATE at second two
-and RDATE at second three vary independently. For every work budget,
-strict next after the seed must match a closed formula. COUNT one
-requires just the seed visit. COUNT two requires three SECONDLY visits, including
-the rejected middle second. MINUTELY expands both hits in one period
-and charges two visits. An addition costs one more unit regardless
-of whether it wins. The excluded second still consumes COUNT. Kani
-verified the query equality and reached all five query witnesses. Earlier
-combined attempts with real BTreeSet operations or plan construction
-proved expensive. Those
-runs were stopped without a verdict.
+The results below concern a structured SECONDLY or MINUTELY rule at the
+first civil second, interval one, BYSECOND 0 and 2, COUNT one or two.
+EXDATE at second two and RDATE at second three vary independently.
 
 The [native matrix](../tests/audit.rs) compares parsed schedules using the real
 date converter and BTreeSet with all 80 certified cases and the maximum
@@ -1580,23 +1085,18 @@ adding one unit to the SECONDLY budget gives the same outcome as MINUTELY
 for every budget. COUNT exhaustion makes the remaining suffix
 irrelevant, even when EXDATE removes the second occurrence.
 
-The [proof audit](../design/proof_audit.rs) evaluates the same
-[Rust oracle](../src/recurrence/filtered_oracle.rs) used by Kani.
+The [proof audit](../design/proof_audit.rs) evaluates a
+[Rust oracle](../src/recurrence/filtered_oracle.rs).
 It generates 80 Lean theorems covering both frequencies, two counts, both inclusion and
 exclusion choices, and five work classes. Only the oracle input is
 capped at four. Lean checks the last class for every budget of four or
-more. The Rust generator, interpretation of result variants and consistent
-oracle execution between the host and Kani remain trusted.
+more. The Rust generator, interpretation of result variants and execution of the oracle remain trusted.
 Parsing and general selector combinations remain open.
 
 For membership at second two, `Filtered.matches_second` relates the
 same oracle to `Denotation.denotes` and the exact work threshold. The
 window is [2, 3), so RDATE at second three costs nothing even when present
-in the plan. The seed still consumes COUNT. `matches_filtered` and
-`matches_minute` check the public Rust call against the oracle with the
-addition flag cleared only in the expected result. They cover a hit with
-an outside addition, an excluded hit, a budget one unit short and a point
-past COUNT. Native checks use both addition choices in the parsed source.
+in the plan. The seed still consumes COUNT. Native checks use both addition choices in the parsed source.
 
 `Filtered.synchronized` and `Filtered.minute_synchronized` prove that only starts at seconds zero and two
 match this rule in the first minute. Occura rejects unsynchronized starts
@@ -1605,39 +1105,6 @@ under its [RFC profile](rfc5545.md). The native parser test covers all
 choices, including an explicit addition at the proposed start.
 
 ### Floating SECONDLY from compilation to next
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani civil_compile -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani civil_product -- --ignored
-```
-
-The [in-crate checks](../src/recurrence/query.rs) share a structured
-floating SECONDLY rule with interval one and one RDATE. `civil_compile` runs
-`compile_in`, including resolution of DTSTART and RDATE. It checks the
-copied schedule, explicit zone snapshot, policy, singleton addition
-and empty exclusions. `civil_product` starts with these fields and runs
-production seek, period generation, date selection, candidate iteration,
-timezone resolution, work charging and strict next. The offset changes
-between zero and 1800 seconds at 01:00 UTC on day zero. DTSTART is 00:30
-local. The first queried second ranges over the entire affected half
-hour. Local UNTIL includes that label or ends one second earlier.
-The explicit addition resolves to 01:30 UTC in both directions.
-
-The oracle charges one unit for the addition and one when the final
-label is included. It checks each transition direction, all five choices
-relevant to that direction and every work budget. The earlier inverse
-precedes the window. The later inverse is at the lower bound, and
-shifting to the transition is visible only at the first missing label.
-Six witnesses cover both rejection errors, budget precedence, the
-explicit-only suffix, the transition boundary and a surviving fold image.
-
-The checks use the two-entry set model and a date stub asserting day zero.
-Both harnesses construct the same reference plan before branching. The
-compiler check compares all fields against it, including both storage
-slots of each modeled set. Exhaustive patterns on Plan and Zone require
-new fields to be considered. The query check consumes that reference
-plan. These are separate Kani runs. A combined run was stopped during
-symbolic execution without a verdict.
 
 [BudgetQuery.civil_oracle](../formal/BudgetQuery.lean) derives the
 decision table from the budgeted loop and an isolated transition.
@@ -1656,11 +1123,9 @@ zero offset and a positive offset below one day. The seed precedes the
 transition by at least one second and is at least one offset width from
 the start of the era. The query lower bound lies inside the affected
 interval and two widths after the transition must still fit in the era.
-There is one addition and no exclusion. The in-crate Kani checks use
-the narrower day-zero inputs described above.
+There is one addition and no exclusion.
 
-The [Rust audit](../design/proof_audit.rs) calls the [same oracle](../src/recurrence/civil_oracle.rs)
-as the Kani harness. It writes `design/target/proofs/CivilCertificate.lean`
+The [Rust audit](../design/proof_audit.rs) calls a [Rust oracle](../src/recurrence/civil_oracle.rs). It writes `design/target/proofs/CivilCertificate.lean`
 and checks five policy pairs and 120 decision cases against `civilMode`
 and `civilOracle`. The cases cover both transition directions, both
 inclusion choices, five modes, equality or inequality with the transition
@@ -1670,8 +1135,7 @@ checks the last class for every budget of two or more, with symbolic
 transition times, widths and local labels.
 
 This finite check relies on the Rust generator, the translation of enum
-variants and timestamps, and consistent execution of the oracle in the
-host build and Kani. The proof audit runs in CI. Kani runs nightly.
+variants and timestamps, and execution of the oracle in the host build. The proof audit runs in CI.
 Parsing, general transitions and a composed Rust execution proof remain
 open. The [native test](../tests/audit.rs)
 parses each case, uses the real set and calendar, and compares 72,000
@@ -1976,30 +1440,6 @@ starting there yields a guarded suffix of the local candidate sequence.
 Every skipped candidate lies strictly before the supplied local lower
 bound. This result does not permit dropping COUNT history.
 
-The [Kani check](../src/recurrence/period.rs) calls the production grid
-constructor and seek for both frequencies, valid seeds and intervals
-and a lower bound with one day of offset slack. It records the day
-passed to month conversion and substitutes arbitrary month keys in
-0–119987. MiniSat checks base, stride, width, a nonnegative seed day,
-clamping on both outer edges, arithmetic safety and a nonnegative index.
-The month keys are independent of the supplied days. Exact conversion
-and quotient equality remain open in this check.
-Attempts to check the quotient directly were stopped
-without a verdict. An experimental Bitwuzla encoding with Z3 reported
-subtraction overflow despite the bounded keys. That result conflicts
-with the checked MiniSat run and the mathematical bounds and is excluded.
-See the [encoding limitation](#rust-period-indexing).
-
-`calendar_day_arguments` separates the conversion input from the month
-key arithmetic. It replaces month conversion with the identity on valid
-day numbers. The monthly constructor exposes the seed day directly.
-A calendar grid with base zero and unit stride exposes the day for
-every signed 64-bit lower bound through the shared seek path. The harness
-asserts that the converter input is in range, checks the exact quotient
-after clamping and requires both signed extremes and an interior midnight
-to be reachable. It uses CBMC's Bitwuzla encoding with Z3 4.15.4 on PATH.
-The combined arbitrary-key and exact-day check was stopped without a verdict.
-
 The [native test](../design/properties.rs) uses Chrono to derive query
 ticks at all 119,988 month starts and 9,999 year starts. For unit-stride
 UTC rules seeded at the start of year one it checks membership there
@@ -2008,8 +1448,6 @@ both budget exhaustion with zero work and a negative result with one.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test properties calendar_seek_every_month
-cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_grid_seek -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_day_arguments -- --ignored
 ```
 
 #### Calendar traversal from parsed rules
@@ -2070,15 +1508,6 @@ start of year 10000. Stopping before the missing period preserves the
 budgeted model outcome for any starting index, quota, preloaded dates
 and work limit when the civil stop is within the supported era.
 
-The [Kani harness](../src/recurrence/period.rs) exercises the Rust
-`Grid::period` method under those bounds. It substitutes an identity
-function for month conversion to expose the arguments and reject any
-call outside 0–119988. It verifies exactly two conversions for a live
-period and zero for a missing period. It checks both edges and the
-absence of a period from the exclusive end onward. The harness assumes
-the live-end inequality proved in Lean. The correspondence of these
-preconditions to the running Rust loop remains a manual connection.
-
 The [native test](../tests/audit.rs) checks exact budgets for strict next
 and a full range with COUNT replay and with seeking. It varies the stride
 to land on the final period, the exclusive end, just beyond it and at
@@ -2086,7 +1515,6 @@ the largest supported interval.
 
 ```sh
 cargo test --locked --test audit terminal_calendar_probe_never_costs_a_visit
-cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_period_probe -- --ignored
 ```
 
 #### Month conversion
@@ -2096,20 +1524,15 @@ whose ordinal is the input day gives a month interval containing that
 day. `CalendarSeek.unique_key` proves any such interval identifies
 the reference search key, including for lower bounds outside the era.
 
-The [Kani check](../src/recurrence/period.rs) calls Rust `month` for every
-supported day, substituting a date with any valid year and month. It
-checks that the decoder receives the original day and that the result
-equals the widened month formula and lies in 0–119987. The [native
-partition test](../src/recurrence/period.rs) uses the actual decoder and
-independently accumulates Gregorian month lengths. It checks all 3,652,059
-day keys and 119,989 start boundaries including the exclusive end.
-The Kani formula is manually matched to Lean. The native run is exhaustive
-for this finite domain on the tested build. Linking the compiled decoder
-to the converter in a single execution proof remains open.
+The [native partition test](../src/recurrence/period.rs) uses the actual
+decoder and independently accumulates Gregorian month lengths. It checks all
+3,652,059 day keys and 119,989 start boundaries including the exclusive end.
+The native run is exhaustive for this finite domain on the tested build.
+Linking the compiled decoder to the converter in a single execution proof
+remains open.
 
 ```sh
 cargo test --locked --lib calendar_month_partition
-cargo test --locked --manifest-path design/Cargo.toml --test kani calendar_month_key -- --ignored
 ```
 
 ### Seek contracts and fixed grids
@@ -2135,15 +1558,10 @@ base addition, period width and subsequent probe after any live period
 for fixed grids. The domain includes weekly starts six days before the
 era, one day of offset slack at both ends and INTERVAL up to 2147483647.
 
-Run `cargo kani --harness fixed_seek_safety` to check the fixed branch of
-[Grid::seek](../src/recurrence/period.rs) for arithmetic safety and
-nonnegative indices over those base and lower bounds and every positive
-stride up to the weekly maximum. Width is unused in this method. Both
-cover checks were reached. Separate attempts at symbolic quotient equality
-with CaDiCaL and Z3 were stopped without a verdict. The Rust test
-`fixed_seek_period_edges` checks quotient inequalities in i128 and probes
-neighboring periods on a finite boundary matrix. Full method
-correspondence is still open.
+The Rust test `fixed_seek_period_edges` checks quotient inequalities in i128
+and probes neighboring periods of the fixed branch of
+[Grid::seek](../src/recurrence/period.rs) on a finite boundary matrix. Full
+method correspondence is still open.
 
 [ZoneTable](../formal/ZoneTable.lean) models a complete UTC transition
 table with offsets strictly inside ±24 hours and changes at least 48
@@ -2157,17 +1575,12 @@ the maximum offset and local time minus the minimum offset, including
 boundary snaps. This assumes integer time without range
 errors. It does not certify Rust lookup, TZif parsing or IANA data.
 
-Run `cargo kani --harness transition_classification` to check the actual
-[isolated classifier](../src/recurrence/resolution.rs) for all i64 local
-and transition seconds and all i32 offsets. The independent oracle widens
-to i128 and compares against local interval endpoints. It reports overflow
-if either inverse subtraction fails, even for an unused image. All six
-cover conditions were reached. [Transitions](../formal/Transitions.lean)
-proves this range test equivalent to checking both subtractions and the
-interval cases equivalent to the UTC inverse tests. `civil_images` proves
-representability for civil inputs. The Rust oracle and its Lean counterpart
-are manually matched. Neither checker certifies that translation or the
-link between toolchains.
+[Transitions](../formal/Transitions.lean) proves the range test of the
+[isolated classifier](../src/recurrence/resolution.rs) equivalent to checking
+both subtractions and the interval cases equivalent to the UTC inverse tests.
+`civil_images` proves representability for civil inputs.
+[Verus](#verus-proof-of-dst-resolution-and-table-lookup) proves the contract of
+the Rust `classify` directly.
 
 For explicit tables, `accepted_exact` characterizes the two constructor
 passes in [ZoneTable](../formal/ZoneTable.lean). The running extrema fit
@@ -2184,52 +1597,15 @@ With valid metadata, length and offsets, `diagnosis_pairs` and
 ending at its left member. A nonpositive delta means an order error. A
 positive delta below 172,800 seconds means a spacing error.
 
-Run `cargo kani --harness zone_constructor` with default features for
-the actual constructor on zero through three changes, all civil instants
-and i32 offsets, and empty or single fixed nonempty metadata strings.
-It checks the first failing error category and, on success, the exact
-extrema and that the owned metadata, initial offset and table equal the
-inputs. All three cover conditions were
-reached with unwind bound five. [Boundary tests](../tests/audit.rs)
-check error ordering at lengths 65,536 and 65,537.
+[Boundary tests](../tests/audit.rs) check the constructor's error ordering at
+lengths 65,536 and 65,537.
 
-Run `cargo test --locked --manifest-path design/Cargo.toml --test kani validated_offsets -- --ignored`
-for the two inductive safety checks on all supported lengths. It runs
-`Zone::validate`, which `Zone::new` calls before it copies its inputs. The
-[runner](../design/kani.rs) uses Kani 0.68.0 with MiniSat and requires
-both entry and preservation checks for the loops of `offset_range` and
-`first_close`. The loops call `widen` for each entry and `apart` for each
-adjacent pair. Stubs of these two keep the bookkeeping of the proof, so the
-loops themselves have only the contracts. The stubs answer by a formula of
-their own. `mise run kani -- validation_steps` checks that `widen` and `apart`
-equal those formulas on all i64 and i32 inputs.
+[Verus](#verus-proof-of-dst-resolution-and-table-lookup) proves that
+`Zone::validate`, which `Zone::new` calls before it copies its inputs, returns
+each of its errors exactly on its condition and in order of precedence.
 
-An arbitrary probe tracks one offset and one adjacent pair. Witnesses identify
-the initial offset or an actual transition for each bound. The bounds contain
-all offsets, so they are exact. The second loop checks that every earlier pair
-meets the spacing requirement. After an order or spacing error the harness
-compares the pair that ended the loop with the table at that index, and checks
-that it is out of order or too close. On success the bounds lie strictly inside
-±24 hours and all adjacent pairs are separated by at least 172,800 seconds. The
-harness uses empty or fixed nonempty names and versions, arbitrary slice
-lengths including oversized inputs, and any i64 as an instant. It checks the
-precedence of an oversized input, a missing identity and an offset error, both
-returned bounds and all five error values. The copies that `Zone::new` then
-makes are outside this check and are compared by `zone_constructor` for up to
-three changes. The unwind bound of 32 accommodates the string comparisons. The
-two table loops use inductive contracts. The loop contracts abstract iteration.
-Coverage in this abstraction is not a concrete witness for a complete
-traversal. The public boundary tests exercise actual traversal.
-
-Trust includes Kani stubbing and the loop contract transformation. Scratch
-mutations that start at the second pair, compare each change with the first
-one, take equal instants for a spacing error, swap the returned extrema or
-widen the minimum to include zero all failed `validated_offsets`. One that
-accepts 172,799 seconds failed `apart_domain`. All nine cover conditions were
-reached. General metadata contents and mechanized translation between Lean and
-Kani remain open. The public
-[budget test](../tests/audit.rs) exercises both signs of the offset with
-the last entry supplying the new extremum.
+The public [budget test](../tests/audit.rs) exercises both signs of the offset
+with the last entry supplying the new extremum.
 
 For explicit tables, `lookup_project` in [ZoneTable](../formal/ZoneTable.lean)
 proves that indexed lookup followed by policy resolution agrees with the
@@ -2244,41 +1620,9 @@ civil range. The
 [maximum table test](../tests/audit.rs) compares 42 boundary lookups
 with full UTC segment inversion on 65,536 changes at minimum spacing.
 
-Run `cargo test --locked --manifest-path design/Cargo.toml --test kani indexed_mapping -- --ignored`
-with Kani 0.68.0. The harness checks Rust `table_mapping`, which
-`Zone::mapping` calls for an explicit table, on arbitrary
-transition slices of length 0–65,536 and civil local seconds. Its library
-stub evaluates the actual predicate at an arbitrary element and returns
-any index from zero through the slice length, independent of that probe.
-The harness checks the one-day predicate and compares the returned mapping
-with the last offset in the prefix and first change in the suffix, calling
-the separately checked classifier. It permits even unsorted slices here.
-The constructor, sortedness and library partition contract are needed to
-interpret that index as the right split. The runner requires coverage of
-an empty table and three splits of a maximum-size table. Trust includes
-Kani stubbing, symbolic slice allocation and sequential execution of the
-harness bookkeeping. The unwind bound is three. The manual Lean translation
-and IANA adapter remain outside this check.
-
-Run `cargo kani --harness counted_transition_image` with default features
-for a bounded check of [Rust zone lookup and resolution](../src/recurrence/zone.rs).
-The harness constructs one transition with arbitrary valid offsets, transition
-and local ticks, all 25 policy pairs and any nonempty i64 relevance range.
-It compares `relevant_hits` with a local interval specification for the exact
-hit pair, COUNT consumption and errors, including civil range overflow.
-A hidden successful group consumes once if nonempty. Hidden policy errors
-consume nothing. The unwind bound is five with unwinding assertions enabled.
-The Rust oracle is a manual translation. General tables, the IANA adapter,
-query cutoff selection and the loop updating COUNT remain outside this check.
-
-Run `cargo kani --harness two_transition_inverse` for the Rust lookup on
-exactly two valid transitions. The oracle inverts all three UTC segments
-independently and compares the complete mapping, including gap boundaries
-and ordered overlap images. It also checks the search bounds computed by
-`Zone::new` against all three offsets. All six cover assertions were reached,
-including the minimum 48-hour spacing and a lookup beyond the last change.
-This uses default features and an unwind bound of five. Policy application
-and query execution are outside this harness.
+The same [Verus proof](#verus-proof-of-dst-resolution-and-table-lookup) covers
+the binary search and the lookup of a label on an accepted table. It does not
+cover the IANA adapter.
 
 [Horizon](../formal/Horizon.lean) proves a finite upper bound on the
 number of periods for each frequency given a valid seed and positive
@@ -2426,43 +1770,7 @@ It is the period start plus the seed modulo the period width. The proof
 uses the independent candidate predicate and requires no alignment
 between the period and DTSTART.
 
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani subday_product -- --ignored
-```
-
-The [Kani check](../src/recurrence/period.rs) runs the production builder
-and iterator on the first civil day. It admits all 86,400 seed clock values
-independently of all 86,400 target clock values and all four frequencies.
-It checks the sole hit against the formula above and requires iterator
-exhaustion. Four covers reach the last second of the day via four different
-combinations of inherited fields. It uses the date stub described below,
-interval one and Monday week start. The Rust check does not establish
-invariance under changing either day index. The all-day-index proof in
-Lean concerns the reference model and the formula is translated manually.
-
 ### Plain SECONDLY candidate
-
-The independent iterator check runs with
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani singleton_iteration -- --ignored
-```
-
-Kani 0.68.0 checked the production iterator for a supplied one-day
-vector, three singleton clock fields, no positions and size one.
-Every valid combination of day index, hour, minute and second must
-emit the civil tick in the formula of [Clock.tick](../formal/Clock.lean)
-exactly once and stay within the civil domain. Both extreme ticks were
-reachable. This checks the assumptions on the output side of the
-product builder. It does not establish that the builder creates these
-axes, which the checks below do. It does not connect the Rust expression to
-Lean automatically.
-
-[Ranked.secondly_domain](../formal/Ranked.lean) proves that every
-supported seed and exclusive period end fits in the 39-bit inputs,
-that the projected days and clock fields satisfy the harness bounds
-before narrowing, and that recomposition returns the input tick.
-These input lemmas do not prove the builder's output assertions.
 
 A separate [native audit](../design/audit.rs) checks membership and
 strict next with a one-unit budget at one instant per civil day for a
@@ -2475,130 +1783,33 @@ second is checked separately. This samples day and clock combinations.
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit secondly_across_civil_days -- --ignored
 ```
 
-The builder has its own checks:
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani secondly_built -- --ignored
-```
-
-For any valid seed and any civil second t, five [harnesses](../src/recurrence/period.rs)
-construct a plain SECONDLY rule with interval one, Monday week start
-and no limits. They exercise the production product builder, date predicate
-and clock selection on [t, t + 1). Each checks one part of the product:
-
-* `secondly_built_shape`: one day, no positions and size one
-* `secondly_built_day`: the day is t / 86400
-* `secondly_built_hour`: the hour is the single value t / 3600 % 24
-* `secondly_built_minute`: the minute is the single value t / 60 % 60
-* `secondly_built_second`: the second is the single value t % 60
-
-These are the products that `singleton_iteration` accepts. Together the six
-harnesses therefore show that the first item is
+For a plain SECONDLY rule with interval one, the candidate at a civil second
+t is
 
 ```text
 (t / 86400) * 86400 + (t / 3600 % 24) * 3600 + (t / 60 % 60) * 60 + t % 60
 ```
 
-and that the next call returns None. This composition is by inspection. One
-harness for the builder and the iterator together ran out of time at 60 minutes
-([#78](https://github.com/chaptersix/occura/issues/78)). Each of the five
-requires both civil extremes as witnesses. The date stub asserts the day input
-is in range and preserves it, with arbitrary year and day-of-month and any month
-from 1 to 12.
-This includes all correct Gregorian conversions. The plain predicate
-still calls days_in_month, so it requires a valid month.
-
-[Ranked.secondly_product](../formal/Ranked.lean) proves this expression
-gives the unique mathematical candidate at every supported rank. All
+[Ranked.secondly_product](../formal/Ranked.lean) proves that this expression gives the unique mathematical candidate at every supported rank. All
 division operands are nonnegative and the divisors are positive, so
-Rust truncation and Lean Euclidean division agree. The expression and
-its translation between tools are manually matched. The ranked collector
-still uses a singleton model. Its COUNT and optional EXDATE do not enter
-the product code, a dependency checked by inspection. Neither automatic
-composition nor rules with explicit selectors are covered here.
-
-### Rust clock field selection
-
-Run `cargo kani --harness field_selection` with the
-[pinned Kani setup](#public-unix-conversion-with-kani). The
-[harness](../src/recurrence/period.rs) invokes Field::select on a
-symbolic prefix of a 60-byte array. Seed and current values span all
-bytes and both expansion modes are checked. Sixty covers a deduplicated
-minute or second list because this profile rejects leap seconds.
-
-* Expansion of an empty list returns the seed. A nonempty expansion
-  returns the original slice with its length unchanged.
-* Filtering returns the current value exactly when the list is empty
-  or contains that value. A separate scan supplies the membership check.
-
-The unwind bound is 65 with unwinding assertions enabled. All five
-result assertions passed. Four covers reached empty expansion, nonempty
-expansion and both outcomes of filtering at length 60. This check uses
-one backing array layout. It does not establish the caller's length
-bound, field arguments or downstream use of the returned values.
-
-The mapping from these Kani assertions to Fields.choose is manual.
-A composed proof remains open.
+Rust truncation and Lean Euclidean division agree. The expression is matched to the Rust product builder by hand. Rules with explicit selectors are not covered here.
 
 ### Rust period indexing
 
-Use the commands below with Kani 0.68.0. The variable-width checks also
-require Z3 4.15.4 as `z3` on PATH, which `mise run kani` supplies. CBMC 6.11 fails to
-translate Rust formatting types in its default Z3 mode. The runner uses
-the Bitwuzla SMT-LIB encoding with Z3 as the external solver for the
-two division and indexing checks only. Both the encoding and solver
-are trust assumptions. Do not generalize this result to checked arithmetic.
-In a standalone test of the timestamp expression, CBMC 6.11 concatenated
-the multiplication result with its overflow flag in the low bit and then
-read the low 64 bits as the result. That encoding produced a spurious
-range failure. The Vec export also included a zero-width allocation symbol.
-The combined SMT run is excluded. The separate CaDiCaL projection check
-retains checked arithmetic and real day storage.
+Native tests exercise the Rust indexing:
 
-* product_field_decode checks the real `Field::take` for every rank below
-  31,622,400 and widths 1 through 60 with arbitrary byte values. Both
-  singleton and slice representations are covered. The reference uses
-  Rust division and remainder as the integer operations in Product.decode.
-* product_clock_indices chains the three production `Field::take` calls
-  for all eight combinations of singleton and slice storage. Each slice
-  ranges over nonempty prefixes of arbitrary arrays of 24, 60 and 60
-  bytes respectively, including one-element slices. The runner compares
-  the three returned values and all three successive indices with Product.decode
-  and requires witnesses at rank zero and each layout’s maximum rank.
-  The day index bound follows from Product.decode_valid.
 * mixed_clock_order exercises real day lookup, timestamp construction,
   iteration and binary search with 27 combinations of singleton values,
   one-element slices and sparse lists, including the last civil tick.
-* product_interior_decode retains the independent CaDiCaL run at width
-  37 and with singleton storage. The exhaustive native test separately
-  compares nested iteration with one distinct-value array at each width.
-* product_annual_rank calls Product::at at a symbolic rank in a
-  366 × 24 × 60 × 60 product. It reads the expected entries directly
-  using Product.decode's projections. Only the selected entries need
-  valid civil values. The check compares the resulting timestamp with
-  Axes.tick's arithmetic and checks the supported civil range. Covers
-  exercise both rank endpoints and both civil extremes. The maximum
-  rank paired with the maximum timestamp is synthetic because year
-  9999 has 365 days. The [public tests](../tests/periods.rs) separately
-  exercise dense rules from leap year 9996 through exhaustion in 9999.
-* product_projection checks the Rust `Product::at` caller with a stub
-  for `Field::take`. Each field supplies its expected input index, next
-  index and selected value. The harness checks index handoff, day lookup,
-  timestamp arithmetic and civil bounds for all nonincreasing index
-  sequences starting below 31,622,400 and ending inside a day vector
-  of length 1 through 366. It assumes valid selected civil values.
-  `Axes.decoder_trace` proves these premises for each modeled slot and
-  equates the expanded timestamp with nested civil arithmetic. The
-  trace encoding and translation between Rust and Lean are manual.
 * clock_width_rollovers exercises the real field reads at minute, hour
   and day boundaries over all 86,400 nonempty clock width combinations
   with two selected days and consecutive clock values starting at zero.
+* every_product_rank_and_width compares nested iteration with one
+  distinct-value array at each width.
+* The [public tests](../tests/periods.rs) exercise dense rules from leap
+  year 9996 through exhaustion in 9999.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_field_decode -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_clock_indices -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_interior_decode -- --ignored
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_projection -- --ignored
 cargo test --locked --lib clock_width_rollovers
 cargo test --locked --lib mixed_clock_order
 cargo test --locked --lib --release every_product_rank_and_width -- --ignored
@@ -2609,7 +1820,7 @@ field reads yield strictly increasing timestamps when each read returns
 the remainder-indexed value and the remaining quotient. It assumes ordered
 axes, bounded clock values and the annual capacity bound.
 
-`Axes.compose_reads` joins the two harness contracts. For an in-range
+`Axes.compose_reads` joins two contracts, one for the field reads and one for their caller. For an in-range
 rank, `clockContract` supplies the three successive indices and values.
 `decoder_trace` proves that these meet every premise of `callerContract`,
 so the composed timestamp equals `tick` and lies in the civil era.
@@ -2617,12 +1828,9 @@ so the composed timestamp equals `tick` and lies in the civil era.
 and arbitrary BYSETPOS lists, assuming the selected axes meet the model’s
 ordering, size and value conditions. The theorem includes empty products.
 
-The proof is conditional. The Kani assertions and their Lean counterparts
-are connected by hand. The projection harness uses synthetic field storage,
-sets size to rank plus one and supplies no positions. Applying its result
-to real products relies on `at` using the fields only through `take` and
-ignoring size and positions. Verification of that substitution, caller
-rank bounds and general Rust selection remains open.
+The proof is conditional. No machine check shows that the Rust field reads and
+their caller meet these contracts. Caller rank bounds and general Rust
+selection remain open.
 
 ### Signed position selection
 
@@ -2634,16 +1842,10 @@ membership. Every resulting rank is in bounds. An omitted selector iterates
 the whole period. A supplied selector with no in-range ranks yields an
 empty list. The proof composes with Clipping for each complete period.
 
-Run `cargo kani --harness signed_position_domain` to check the Rust
-position_rank helper on every size from 0 through 31,622,400 and every
-nonzero position from −366 through 366. For each candidate, the output
-identifies that rank exactly when its preceding or following count
-satisfies the signed selector. The harness also checks rejection and
-index bounds. Positions.assembled lifts that local contract to the
-ordered list given the sort and deduplication contract. The link from
-the Kani assertions to Positions.rankContract is manual. The audit also
-checks [160 results](#scalar-functions-compared-with-their-models) of the
-Rust helper against the contract.
+Positions.assembled lifts a local rank contract to the ordered list given
+the sort and deduplication contract. The audit checks
+[160 results](#scalar-functions-compared-with-their-models) of the Rust
+`position_rank` helper against the contract.
 
 The caller must establish the size and position bounds, execute the
 correct calls, and retain exactly their successful ranks in strict order.
@@ -2652,11 +1854,8 @@ adapter to the model is manual. Tests cover all 732 distinct signed
 positions together, including the boundary between overlapping and disjoint
 groups, and generated aliases under COUNT.
 
-Run `cargo kani --harness positioned_product_iteration` to check the Rust
-iterator over all subsets of three fixed candidates plus the omitted
-selector case. The harness supplies the normalized ranks and iterator
-length. [Public tests](../tests/periods.rs) check signed aliases, empty
-February selections and COUNT across periods.
+[Public tests](../tests/periods.rs) check signed aliases, empty February
+selections and COUNT across periods.
 
 `Positions.signed_capacity` bounds the deduplicated legal input at 732
 positions. `storage_bounds` bounds stored ranks by both the submitted
@@ -2665,37 +1864,20 @@ that decoding only those ranks, in order, agrees with selecting from
 the full civil period under the decoder and normalization contracts.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani positioned_lookup -- --ignored
 cargo test --locked --lib positioned_iteration_at_capacity
 ```
 
-The [runner](../design/kani.rs) extracts the body of the range map from
-`Product::iter`. The [harness](../design/positioned_lookup.rs) checks
-the rank supplied to `at` at any valid iterator index, for product sizes
-up to 31,622,400 and up to 732 stored ranks. It assumes the probed
-stored rank is in bounds, observes that rank in place of decoding it and
-uses a slice for the vector. The collector reads the same expression
-through `Product::label`, which a native test compares with the
-iterator. Empty selections have no valid index. A cover checks that this
-case is reachable. The native test exercises the real iterator and
-decoder at both maximum sizes. Source extraction, slice equivalence, the
-range and map contracts and the translation to Lean are trusted.
+The native test exercises the real iterator and decoder at both maximum
+sizes.
 
 `Positions.collection` proves the result of a manual transcription of
 `collect_positions` given the rank and standard library contracts.
 `collection_reads` connects its returned length and vector to the full
 selection. `lookup_bounds` supplies storage and index bounds for the
-lookup harness given distinct, legal selector values. The ordinary
+stored ranks given distinct, legal selector values. The ordinary
 `position_collection_source` test flags changes to the transcribed
 Rust body for review. It cannot establish semantic equivalence. The
 compiled adapter remains open for general selector lists.
-
-Run `cargo kani -Z stubbing --harness position_collection_pair` for
-the Rust collector on zero, one or two legal signed positions at any
-supported product size. A compare-and-swap replaces the standard sort
-and asserts its input has at most two entries. The checks cover length,
-strict ordering, bounds and membership against the counts on either side
-of an arbitrary candidate. This bound allows aliases and empty selections.
 
 `Positions.sync_indexed` proves that membership in the indexed first
 period is equivalent to finding DTSTART in the complete civil period
@@ -2727,34 +1909,22 @@ day scan spans at most 366 days by `Fields.day_span`. Strictly ordered
 clock lists within their legal ranges give at most 24 hours, 60 minutes
 and 60 seconds, including fields inherited from the seed.
 
-The `product_presence` Kani check runs Rust `RRule::product` for all seven
-frequencies on a synthetic one-second window in day zero with the seed
-at its start and singleton clock selectors. It substitutes a day predicate,
-date conversion and a missed second position on a one-slot product.
-The native test uses real grids and selectors at both civil limits.
+The native test `product_presence_at_civil_limits` uses real grids and
+selectors at both civil limits.
 
-The `product_block` check uses a synthetic three-day window and a weekly
-rule. It checks every subset of those days with fixed lists of two hours,
-three minutes and four seconds. Kani checks the ordered days, size and
-any decoded slot. Date conversion, the day predicate and the omitted
-position selector are stubbed. The annual native test uses all clock
-values and real date selection for a 400-year Gregorian cycle, checking
-the full size and four signed positions per year. General Rust construction
-for arbitrary lists and day predicates remains open.
+The annual native test uses all clock values and real date selection for a
+400-year Gregorian cycle, checking the full size and four signed positions
+per year. General Rust construction for arbitrary lists and day predicates
+remains open.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani position_membership -- --ignored
 cargo test --locked --test periods weekly_start_rank_in_full_period
 cargo test --locked --lib first_period_membership_across_signed_boundaries
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_presence -- --ignored
 cargo test --locked --lib product_presence_at_civil_limits
-cargo test --locked --manifest-path design/Cargo.toml --test kani product_block -- --ignored
 cargo test --locked --lib annual_product_size_over_gregorian_cycle
 ```
 
-Kani checks both branches of Rust `Product::contains` for any i64 seed,
-all subsets of three slots and omitted BYSETPOS. It supplies normalized
-ranks and stubs `at` with the ordered slots 2, 17 and 59. The public
+The public
 parser test checks 105,791 weekly cases with all seven week starts,
 all nonempty weekday masks, every start weekday and either no position
 or a single signed position of magnitude 1 through 8. A native test probes
@@ -2771,23 +1941,11 @@ remaining comparisons are greater. The bit is true exactly for a
 synchronized DTSTART. This also covers a missing start between slots.
 
 ```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani rank_search -- --ignored
 cargo test --locked --test periods dense_annual_start_membership
 ```
 
-The Kani loop contract checks the binary branch of `Product::contains`
-for every size from zero through 31,622,400 and every such rank and bit.
-The harness encodes them in the day vector and replaces `at` with a
-bounds check and the corresponding comparison against zero. The search
-retains the insertion point and keeps a present slot strictly below the
-upper bound. The replacement of `at` also counts the probes. After n of them
-the remaining width is at most the size divided by 2ⁿ. This gives at most 25
-probes since 31,622,400 is below 2²⁵. Scratch mutations that keep the middle
-slot, drop one slot too many or split at a third failed verification.
-The translation of the comparison contract is manual. Actual Rust
-slot decoding and ordering are separate obligations. The native test
-uses the real decoder with descending clock lists at both ends of a
-leap year and on February 29, then removes each seed's second.
+The native test uses the real decoder with descending clock lists at both
+ends of a leap year and on February 29, then removes each seed's second.
 
 ### Ends and the start of an overlap search
 
@@ -2868,7 +2026,7 @@ unverified connection from a checked function to its callers as open.
 ### Zone provider contract
 
 For a bundled zone the provider is jiff 1.1.1 reading the TZif data in
-jiff-tzdb 1.0.0 (IANA 2026f). [zone.rs](../src/recurrence/zone.rs) relies on
+jiff-tzdb 1.0.0 (IANA 2026f), the versions of `Cargo.lock`. [zone.rs](../src/recurrence/zone.rs) relies on
 the following. Ticks run from 0001-01-01 up to but excluding 10000-01-01.
 
 1. **Offset.** The offset at every instant is the one in the data, and it
@@ -2984,25 +2142,10 @@ The audit compares [first_index](../src/recurrence/period.rs) with
 firstIndex on [204 inputs](#scalar-functions-compared-with-their-models).
 General Rust correspondence of it and its callers remains open.
 
-Two Kani checks exercise the production [fixed grid](../src/recurrence/period.rs)
-without replacing arithmetic or enumerating the intervening periods.
-Replay with Kani 0.68.0 on the 64-bit target.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani -- ranked_period fixed_period_edges --ignored
-```
-
-`ranked_period` constructs a plain rule directly and checks grid base,
-width and stride across SECONDLY through WEEKLY, every valid interval,
-every week start and every supported seed. `fixed_period_edges` checks
-the existence and clipped endpoints of a period against widened arithmetic
-for arbitrary fixed grids in the declared ranges. The harness admits ranks
-through 315,537,984,001 whose elapsed seconds are at most the exclusive
-civil end plus one day and two strides. It checks partial weeks at both ends and
-requires witnesses beyond the maximum COUNT and beyond the civil era.
-A positive minimum zone offset can place a SECONDLY seek thousands of
-seconds past the era. The native test `fixed_zone_seek_past_era_costs_no_work`
-checks the last supported hit and exhaustion with zero remaining work.
+The native test `fixed_zone_seek_past_era_costs_no_work` checks the last
+supported hit and exhaustion with zero remaining work after a seek past the
+civil era. A positive minimum zone offset can place a SECONDLY seek
+thousands of seconds past the era.
 
 In [Ranked](../formal/Ranked.lean), `constructor_domain` derives the
 alignment and arithmetic premises from the base formula.
@@ -3013,8 +2156,7 @@ an initial seek with one day of offset slack, and the successor of any
 live period. It includes the potentially negative weekly origin.
 `grid_bounds_exact`, `clipped_slots` and `grid_candidates` relate these
 endpoints to the complete ordered candidate list for arbitrary selectors
-on the five fixed frequencies. The Rust assertions are a manual translation.
-The checks leave Rust product generation, parsing and composition with
+on the five fixed frequencies. These results leave Rust product generation, parsing and composition with
 the actual seek and collector open. A [native test](../tests/audit.rs)
 queries the final hit of schedules starting on day zero for each frequency,
 week start and three intervals including the maximum.
@@ -3142,8 +2284,7 @@ They exclude the final January lookup.
 [Clock.lean](../formal/Clock.lean) extends both round trips to all
 315,537,897,600 whole-second ticks in the UTC domain. Unix seconds range
 from −62,135,596,800 through 253,402,300,799 inclusive. Accepted conversions
-fit signed 64-bit integers. This model excludes leap seconds. Kani checks
-the [public Unix conversion](#public-unix-conversion-with-kani) separately.
+fit signed 64-bit integers. This model excludes leap seconds. [Boundary tests](../tests/audit.rs) exercise the public Unix conversion.
 Correspondence for parsing and formatting remains open.
 
 [DateTime.lean](../formal/DateTime.lean) models numeric fields after lexical
@@ -3159,8 +2300,7 @@ accepted spelling by the tick's decoded fields, exact decimal widths
 and allowed letter cases. The other outcomes distinguish an absent UTC
 suffix, invalid syntax or fields, and an unsupported leap second. This
 specification takes natural numbers as byte codes and covers all list
-lengths. The [bounded Kani checks](#bounded-date-time-parser-check) cover
-part of the parser. Full correspondence with the Rust parser remains open.
+lengths. [Tests](#calendar-and-parser-tests) check the parser. Full correspondence with the Rust parser remains open.
 
 [MonthSum.lean](../formal/MonthSum.lean) proves that the forward scan
 starting at January needs exactly one lookup per preceding month. Eleven
@@ -3186,200 +2326,30 @@ No Lean proof covers the compiled is_leap_year, days_in_month,
 is_valid_date or date conversion. [Gregorian tests](../tests/gregorian.rs)
 check the three public functions over a full 400-year cycle and on invalid
 months. The [conformance matrix](conformance.md) lists the tests for the
-remaining helpers. The Kani checks below cover the public Unix conversion,
-bounded parsers and numeric items.
-
-### Running the Kani harnesses
-
-`mise run kani` installs Kani and Z3 on Linux x86-64 and runs every harness
-in the crate and in `design/`. To run some of them, name their tests in the
-[runner](../design/kani.rs):
-
-```sh
-mise run kani -- numeric_loop product_clock_indices
-```
-
-A name that matches no test runs nothing and still passes, so read the printed
-times. This also works for each command below that names a `--test kani` test.
-For `cargo kani --harness NAME`, use `mise run kani -- NAME`.
-
-The runner requires a successful verdict and the listed assertions and
-witnesses, and prints the time and result of each harness. It stops a harness
-after 60 minutes or before it uses the last GiB of free memory. The result
-tells a failed check from no verdict for lack of time or memory, and for the
-latter the runner prints the line of Kani's output that shows it. All of them
-fail the test, except for the harnesses in the next paragraph. A design test
-fails if no test in the runner names a `#[kani::proof]`.
-
-[A list](../design/unproved.rs) names the harnesses that give no verdict on
-the nightly runner, each with its issue and the one cause that it may have.
-An entry also names a defect in the harness itself if one is known. They still
-run, and the runner prints `not proved` with the issue and the defect. A failed
-check, another cause or a pass fails the test. After a pass, remove the entry.
-A design test compares the list with the harnesses and with this document,
-which says at each of them that it is not proved. The list is empty now.
-
-[A scheduled workflow](../.github/workflows/kani-scheduled.yml) runs the task
-every night in shards. `OCCURA_KANI_SHARD=K/N` selects shard K of N, counted
-from 0. The harness name decides the shard, so a new harness needs no change
-to the workflow. In a sharded run, a test whose harness is in another shard
-passes without running it. Only the printed times show what ran. The workflow
-also runs `mise run kani-unproved`, which names the unproved harnesses in the
-job summary and fails if one of their issues is not open.
-
-[The recorded times](../design/results/kani-time.csv), in seconds, are from
-the first run that reached every harness, on 24 December 2026 at commit
-`3970d97`. Each harness ran alone on a GitHub-hosted `ubuntu-latest` runner,
-which GitHub lists with 4 CPUs and 16 GB of memory. 97 harnesses were verified, in
-79 minutes together, and five gave no verdict. The file is a record of that run
-and does not follow later changes: the list above says what is not proved now.
-
-A pull request runs no harness. `mise run kani-types`, a part of `verify`, only
-compiles the harnesses in `src/`, without a flag and with each of the four
-flags. It uses [stand-in types](../design/kani_types/kani.rs) for Kani and
-proves nothing: no assertion, bound, stub or witness is checked. It also
-compiles `design/collector.rs` with the current `query.rs`, except for its ranked
-model, which takes a part of `period.rs`. It does not compile the other standalone
-harnesses in `design/`.
+remaining helpers.
 
 ### What a verification build changes
 
-The functions that Kani and Verus check are the ones that ship. A
-verification flag appears in `src/` only in these ways:
+The functions that Verus checks are the ones that ship. The verification
+flag, `verus_keep_ghost`, appears in `src/` only in these ways:
 
-* A whole item that only a verification build has: a harness, its stubs and
-  models, or a specification. An item for Kani cannot be a `use`, implement a
-  trait or have a name that shipped code of the same file uses. Each of these
-  could change the code around it, for example by hiding a name from a glob
-  import. No code is left out under a flag, except tests under Kani.
-* `kani::loop_invariant` and `kani::loop_modifies` on the loops of
-  `positive_scan`, `offset_range`, `first_close` and `Product::contains`. They
-  exist only with `occura_loop` or `occura_rank`. Kani replaces the iterations by
-  an induction over the unchanged loop body. The conditions only read, and Kani
-  checks that the loop writes nothing outside the listed places.
-* Verus contracts, which are attributes, and `proof!` blocks behind
-  `verus_keep_ghost`. Verus checks that a proof block cannot affect the code
-  around it and erases it. The [Verus section](#verus-proof-of-the-one-change-successor)
-  has the details. `transition.rs` is also compiled without the `iana` feature
-  then, which changes nothing in it.
-* Compiler features for the whole crate in `lib.rs`, which the harnesses need.
+* Specifications and proofs that only Verus reads, in `formal/verus/`, and the
+  declarations that include them.
+* Verus contracts, which are attributes, and `proof!` blocks. Verus checks
+  that a proof block cannot affect the code around it and erases it. The
+  [Verus section](#verus-proof-of-the-one-change-successor) has the details.
+  `transition.rs` is also compiled without the `iana` feature then, which
+  changes nothing in it.
+* A compiler feature for the whole crate in `lib.rs`, which the annotations
+  need.
 
-What a harness checks can still differ from a shipped call in these ways:
+### Calendar and parser tests
 
-* The evaluator, `query::Plan`, is generic over its set of instants. Shipped
-  code runs it with `BTreeSet`, and the harnesses that need a small state run
-  it with the [two-entry set](../src/recurrence/query_set.rs). The function
-  bodies are the same. The public `Plan` only passes calls on to the evaluator.
-  The harnesses call the evaluator, so that step is not checked by Kani.
-
-  The two-entry set holds two integers and a length. It assumes that a harness
-  never needs a third entry, and an insertion of one fails an assertion. The
-  integers past the length keep old values, which no method reads and `==`
-  ignores. That it behaves as `BTreeSet` is trusted for all `i64`. The native
-  test `the_set_model_behaves_as_the_real_set` in the
-  [runner](../design/kani.rs) compares every method and the failed assertion
-  for each sequence of five changes with the values 0 to 3. The test
-  `the_set_model_lends_no_value_to_an_enum` checks that the set has no spare
-  value, in which the compiler could store the variant of `Retained`. An earlier
-  set of two options had some. That fitted while `Retained` had two variants.
-  With a third one, for a search for spans, the formula of the page harnesses
-  contained that search, which they cannot reach, and ran out of memory. With a
-  separate word for the variant it does not contain it.
-* `kani::stub` replaces a called function. Each harness names its stubs.
-* [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
-  `resolution.rs` and `reason.rs` unchanged with models of the modules around
-  them.
-
-### Kani versions
-
-mise.toml pins the Kani bundle and Z3 by checksum. Cargo checks kani-verifier
-against the crates.io index and its dependencies against its lock file. rustup
-installs nightly-2026-08-21, the compiler that the bundle needs, and checks it
-against the channel manifest. No checksum for kani-verifier or the nightly is
-recorded here. The Z3 build needs glibc 2.38 or later.
-
-### Public Unix conversion with Kani
-
-The [Rust harness](../src/recurrence/calendar/verification.rs) passes an
-unconstrained i64 to Instant::from_unix. It computes the mathematical sum
-in i128, using the numerical constants from Clock.unix_domain independently
-of the engine. It checks the exact stored tick and unix_seconds round trip
-on success, and exactly Error::OutOfRange on rejection. There are no input
-assumptions or data-dependent loops in this check.
-
-Reproduce with `mise run kani -- unix_public`. Without mise, install Kani on
-Linux x86-64 from the repository root with rustup available. This download is
-not checked against a recorded checksum.
-
-```sh
-cargo install --locked --version 0.68.0 kani-verifier
-cargo kani setup
-cargo kani
-```
-
-[Kani](https://github.com/model-checking/kani/releases/tag/kani-0.68.0)
-uses bounded model checking. This harness covers the full finite input
-space under Kani's translation and checks. It uses nightly-2026-08-21
-and CBMC 6.11.0. Trust extends to that compiler, Kani, CBMC, its solver
-and the manual translation of the specification into Rust assertions.
-[Boundary tests](../tests/audit.rs) exercise the public API using widened
-arithmetic. Composing the public wrapper with the numeric theorem in Lean
-remains open.
-
-### Bounded DATE-TIME parser check
-
-The same cargo kani command runs local_grammar with an unwind bound of
-16 and unwinding assertions enabled. It checks the actual local_fields
-helper on an arbitrary 15-byte array. The harness checks all six numeric
-fields against their decimal weights and rejects malformed syntax.
-The domain includes non-UTF-8 bytes. The check ends before interpreting
-field values as dates or times. The assertions are a manual translation
-of the grammar and share the Kani trust boundary above.
-
-The utc_adapter harness compares the public Instant parser with the
-byte-level adapter rules for all ASCII strings of length 0 through 17.
-It checks suffix priority, length, all diagnostic strings and the exact
-Instant returned on success. Both sides use parse_basic. This isolates
-the wrapper from the date arithmetic. The unwind bound of
-25 includes the comparison of the longest diagnostic (24 bytes). Native
-[regressions](../tests/recurrence.rs) exercise multibyte replacements and
-longer inputs.
-
-The non_ascii_utc harness covers the remaining valid UTF-8 strings up
-to 17 bytes with the same unwind bound. It takes the first valid prefix
-of an arbitrary 17-byte array and requires at least one non-ASCII byte.
-Every shorter string can be followed by 0xff to terminate that prefix.
-This coverage argument relies on the standard library's utf8_chunks
-contract. [BasicUTC.nonASCII](../formal/BasicUTC.lean) proves at every
-length that such bytes rule out even a leap-second diagnosis. The
-harness checks the exact syntax error for a Z or z suffix and the UTC
-requirement otherwise. Public Rust inputs longer than 17 bytes remain
-outside both bounded checks.
-
-The utc_numeric_status harness uses an unwind bound of 20. It checks the
-public Instant parser on all 14 independent decimal digits with uppercase
-T and Z. An independent month table and Gregorian leap-year predicate
-select the expected outcome. The harness checks success, Invalid or
-Unsupported, including the precedence of second 60. Exact error strings
-and the numeric tick on success are outside this check.
-
-The unix_epoch_time_fields harness runs with an unwind
-bound of 20 and unwinding assertions enabled. It varies all six ASCII
-digits in 19700101THHMMSSZ independently and both letter cases at each
-separator. Each digit is constrained to 0–9. The Kani-only harness uses
-the pinned nightly’s ascii_char feature
-to form a fixed-size string. The public parser must return the exact Unix
-second for a valid time or the expected Invalid or Unsupported variant.
-All three assertions are reachable. The [native audit](../design/audit.rs)
-enumerates all one million uppercase tokens in this family.
-
-With the same unwind bound, malformed_utc_ascii checks every 16-byte
-ASCII input that violates the digit, separator or suffix grammar. The
-assumptions exclude well-shaped tokens even when their dates are invalid.
-Both rejection assertions are reachable. A missing Z or z takes precedence
-over other syntax errors. Neither check verifies diagnostic text. Other
-lengths, non-ASCII inputs and well-shaped tokens on other dates remain
-outside these checks. The same Kani trust boundary applies.
+[Boundary tests](../tests/audit.rs) exercise the public Unix conversion using
+widened arithmetic. [Regressions](../tests/recurrence.rs) exercise multibyte
+replacements and long inputs of the UTC DATE-TIME parser. The
+[native audit](../design/audit.rs) enumerates all one million uppercase time
+tokens on the Unix epoch date:
 
 ```sh
 cargo test --locked --release --manifest-path design/Cargo.toml --test audit -- every_epoch_time_token --ignored
@@ -3393,51 +2363,9 @@ length. The guard ensures both multiplication and addition stay within
 2,147,483,647. The [profile](rfc5545.md#rule-bounds-and-set-operations)
 requires a nonempty digit string and a positive result.
 
-The positive_step_domain Kani harness checks the Rust byte step for every
-byte and in-range prefix against a widened i128 expression.
-positive_finish_domain checks the finalizer on the entire prefix domain.
-
-Two Kani harnesses check the [Rust positive helper](../src/recurrence/rule.rs)
-on all ASCII lengths 0–11 with unwind bound 20. This covers both the
-profile and u32 overflow thresholds, including a leading zero.
-positive_integer compares acceptance with a widened u64 accumulator.
-positive_result checks the exact error or, on success, the low 32 bits
-of the decimal value. The Lean theorems wideSafe and lowAccepted justify
-the width and the modular comparison respectively. The translation to
-assertions is manual. [Native tests](../tests/periods.rs)
-also exercise leading zeros at the rule byte limit.
-
-The separate numeric_loop harness checks positive_bytes on arbitrary
-byte slices of length 0–65,536. Run with Kani 0.68.0 on PATH.
-
-```sh
-cargo test --locked --manifest-path design/Cargo.toml --test kani -- --ignored
-```
-
-Only this build enables the experimental loop contract. The loop calls
-`positive_step` for each byte. A stub of it keeps the bookkeeping of the proof,
-so the loop itself has only the contract. In the stub a second cursor counts
-down from the slice length, and a u64 reference accumulator follows
-Positive.scan, checking the decimal bound before multiplication. The stub
-answers with the reference step. `positive_step_domain` checks that
-`positive_step` gives the same answer for every accepted prefix and byte. The
-invariant relates both cursors and accumulators at entry and after each
-successful step. The second cursor moves by one in each step, so the first one
-does too, and the loop ends. Each byte that the loop passes on is compared
-with the input at the second cursor, for an arbitrary cursor. Assertions check
-rejection, the final value and the exact error. The unwind bound of 20 covers
-auxiliary loops such as error string comparison. The numeric loop uses
-induction.
-
-The [runner](../design/kani.rs) requires successful entry and step checks and a
-reachable maximum length and rejection. Trust includes Kani's stubbing and loop
-transformation and CBMC's symbolic array representation. Scratch mutations to
-stall, skip a byte, read a wrong byte or suppress a rejection all failed
-verification.
-
-The outer loop invariant, cursor updates and final assertions rely on
-manual translation. Correspondence of the reference step with the model
-and the end-to-end proof through the str adapter remain open.
+[Tests](../tests/periods.rs) check numeric boundaries and leading zeros of
+the [Rust positive helper](../src/recurrence/rule.rs), also at the rule byte
+limit. Correspondence of the Rust with the model is not proved.
 
 ### Clock selector items
 
@@ -3455,13 +2383,9 @@ list. One or two digits are allowed, including a leading zero.
 The Rust helper pads single digits with ASCII zero and calls the same
 decimal_pair as the DATE-TIME parser.
 
-`cargo kani --harness clock_item` checks the [Rust helper](../src/recurrence/rule.rs)
-for all ASCII inputs of zero through three bytes with each of the three
-limits, both DATE and timed contexts and an unwind bound of 25. The assertions distinguish syntax and
-range errors within the model's invalid outcome. The public parser rejects
-an empty part before calling the helper. [Integration tests](../tests/periods.rs)
-cover this distinction and all decimal spellings. The Kani assertions
-are a manual translation. Wider inputs remain outside this check.
+[Integration tests](../tests/periods.rs) cover all decimal spellings and the
+rejection of an empty part. Correspondence of the Rust helper with the model
+is not proved.
 
 [ClockList](../formal/ClockList.lean) proves that splitting on ASCII
 comma accepts exactly one or more valid items joined by commas.
@@ -3532,8 +2456,9 @@ intended calendar and RFC semantics. The proofs provide no guarantee about
 compiled Rust, timezone data or the rest of the recurrence engine.
 [Scalar comparisons](#scalar-functions-compared-with-their-models) sample five
 Rust functions. The
-[Verus proof](#verus-proof-of-the-one-change-successor) covers the source of
-the functions it names and states its own trust. Tests check the
+[Verus proofs](#verus-proof-of-the-one-change-successor) cover the source of
+the functions they name and state their own trust and gaps, also for
+[DST resolution and table lookup](#verus-proof-of-dst-resolution-and-table-lookup). Tests check the
 [zone provider](#zone-provider-contract) separately.
 
 ## Dense IANA successor
@@ -3753,7 +2678,7 @@ PRE_TRANSITION and LITERAL_CLOCK, including insufficient budgets.
 
 ## Counted uniform periods
 
-No Lean theorem or Kani harness covers this skip yet. The evidence is
+No Lean theorem or Verus contract covers this skip yet. The evidence is
 differential testing. Treat the argument below as a proof obligation.
 
 The [collector](../src/recurrence/query.rs) separates seeking from
@@ -3763,8 +2688,7 @@ work. The contract of each seek is stated at its method. `Scan::visit` then
 searches one period at a time in a single loop, and `Scan::candidate`
 examines one label of it. Neither depends on the seek. `Candidates` says
 which labels a period can hold: one tick, a tick on the days of a
-weekday mask, or a calendar product. It is separate from the seek so
-that a model checker can fix it for a given rule. Rules in elapsed time
+weekday mask, or a calendar product. It is separate from the seek so that it can be fixed for a given rule. Rules in elapsed time
 step by instant and have a scan of their own, `Plan::step`.
 
 `Scan::seek_uniform` skips whole periods of a counted rule when
@@ -3805,7 +2729,7 @@ are included to show they still agree.
 
 ## Offsets near a window
 
-No Lean theorem, Verus contract or Kani harness covers this seek. The
+No Lean theorem or Verus contract covers this seek. The
 evidence is the argument below and tests. The existing proofs did not change.
 Their models use supplied offset bounds or the plain successor.
 

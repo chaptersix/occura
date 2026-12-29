@@ -517,7 +517,7 @@ range normalization and the successor search over inclusions, bounds and
 exclusions, given exact calendar searches. See
 [verification](verification.md#temporal-specs) for its scope. The
 correspondence between the Rust code and that model is not proved, and
-paging, membership and work accounting are not modelled. No Kani harness
+paging, membership and work accounting are not modelled. No Verus contract
 covers this module.
 
 [TemporalCron.lean](../formal/TemporalCron.lean) proves that the field

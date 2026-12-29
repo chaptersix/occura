@@ -113,9 +113,12 @@ The default recurrence feature requires an allocator. Use
 for an embedded timezone database and `std` for direct `SystemTime` queries. See [the engine contract](docs/engine.md)
 for limitations, [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
-The core Lean models run in CI. So does a
-[Verus](https://github.com/verus-lang/verus) proof of one Rust function,
-the successor across a single offset change. An earlier Anneal experiment, which checked
+CI checks three things. Lean proves laws of mathematical models of the
+algorithms. [Verus](https://github.com/verus-lang/verus) proves stated
+contracts of selected Rust functions: the successor across a single offset
+change, DST resolution of a local label, and the validation and lookup of a
+transition table. Independent reference models, property tests and fuzzers
+test the rest. An earlier Anneal experiment, which checked
 selected Rust functions on a pinned compiler, is archived on the
 `archive/anneal-experiment` branch. End-to-end verification of the recurrence
 engine remains open.
