@@ -145,10 +145,18 @@ statuses.
 
 ```
 
-For a row whose `more` is true, open its schedule with `occura.open` and pass
-the start and key of its last entry to `resume_overlapping`.
+`batch.row(row)` is the schedule of one row of a `Batch`, with every call of
+one that `occura.open` returns. It stays valid without the batch. A row that did
+not open raises its error, and a number that is not a row is an `IndexError`. For
+a row whose `more` is true, pass the start and key of its last entry to its
+`resume_overlapping`. `Rows` has no `row`: open the schedule with `occura.open`.
 
-A row of [a calendar file](#calendar-files) has no such call.
+```pycon
+>>> batch = rows_with_lengths.open()
+>>> batch.row(1).next(monday)
+1736154000
+
+```
 
 **Limits and continuing.** `effort` limits each row. `call_effort` limits the
 call: every row that is attempted takes `effort` from it, whatever it needs, so

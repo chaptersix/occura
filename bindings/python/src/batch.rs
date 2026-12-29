@@ -1,7 +1,9 @@
 use crate::columns::{array, filled, groups, room, texts, Column, Cursors};
+use crate::error::raise;
 use crate::instant::read_window;
-use occura_host::{After, Effort, Pairs, Status, NO_ROW};
-use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
+use crate::schedule::Schedule;
+use occura_host::{After, Effort, Handle, Pairs, Status, Stop, NO_ROW};
+use pyo3::exceptions::{PyIndexError, PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyRange, PyString};
 use std::cell::{Cell, RefCell};
@@ -45,6 +47,10 @@ pub struct Batch(occura_host::Batch);
 impl Batch {
     pub fn new(batch: occura_host::Batch) -> Self {
         Self(batch)
+    }
+
+    pub fn handle(&self, row: usize) -> Option<Result<&Handle, Stop>> {
+        self.0.get(row)
     }
 }
 
@@ -1012,6 +1018,23 @@ impl Rows {
 impl Batch {
     fn __len__(&self) -> usize {
         self.0.len()
+    }
+
+    /// The schedule of a row, which stays valid without the batch. A row that
+    /// did not open raises its error, and a number that is not a row is an
+    /// `IndexError`.
+    fn row(slf: &Bound<'_, Self>, row: isize) -> PyResult<Schedule> {
+        let opened = usize::try_from(row)
+            .ok()
+            .and_then(|row| Schedule::row(slf, row));
+        match opened {
+            Some(opened) => opened.map_err(|stop| raise(slf.py(), stop)),
+            None => {
+                let rows = slf.get().0.len();
+                let text = format!("row {row} is not one of the {rows} rows");
+                Err(PyIndexError::new_err(text))
+            }
+        }
     }
 
     /// The least occurrence of each row strictly after `after`.

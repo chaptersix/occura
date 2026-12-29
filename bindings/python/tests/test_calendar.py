@@ -225,6 +225,19 @@ class Rows(unittest.TestCase):
         self.assertEqual(len(answers.best), 0)
 
 
+class OneRow(unittest.TestCase):
+    def test_a_row_of_a_calendar(self):
+        calendar = occura.open_calendar(joined(A))
+        row = calendar.row(0)
+        self.assertEqual(row.next(FIRST), SECOND)
+        page = row.overlapping(FIRST, SECOND + 1, 1)
+        self.assertEqual(page.more, (FIRST, FIRST))
+        rest = row.resume_overlapping(FIRST, SECOND + 1, *page.more, 5)
+        self.assertEqual(rest.items[0][:2], (SECOND, SECOND))
+        with self.assertRaises(occura.Unsupported):
+            row.end_of(FIRST)
+
+
 class Faults(unittest.TestCase):
     def fault(self, text, kind, **options):
         with self.assertRaises(occura.OccuraError) as caught:

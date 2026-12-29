@@ -246,7 +246,9 @@ with its values. Two values accept the same calls:
   for `earliest`, a copy of `best`.
 * `Rows::open()` opens every row and returns a `Batch`, which owns the
   compiled plans for repeated calls. It cannot fail: a row that does not open
-  keeps its status. `Batch::get(row)` gives the handle of one row.
+  keeps its status. `Batch::get(row)` gives the handle of one row. That is
+  `batch.row(row)` in [Python](../bindings/python/README.md) and `batch.row(row)`
+  in [WebAssembly](wasm.md).
 
 A caller that reads many sets of rows, such as one chunk of a column at a time,
 can keep the loaded zones between them. `rows.with_cache(&mut cache)` is a

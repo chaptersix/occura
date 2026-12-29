@@ -235,6 +235,7 @@ class Rows:
 @disjoint_base
 class Batch:
     def __len__(self) -> int: ...
+    def row(self, row: SupportsIndex) -> Schedule: ...
     def next(
         self,
         after: _Cursors,

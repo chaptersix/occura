@@ -588,6 +588,29 @@ class Parts(Long):
         self.assertEqual((first.row.tolist(), second.row.tolist()), ([0], [1]))
 
 
+class OneRow(unittest.TestCase):
+    def test_a_row_is_a_schedule_of_its_own(self):
+        rows = occura.Rows("cron-posix-2017", ["0 9 * * *", "bad", "0 9 * * *"])
+        batch = rows.open()
+        first, last = batch.row(0), batch.row(numpy.int64(2))
+        del batch
+        # 1970-01-01 09:00:00 UTC.
+        self.assertEqual((first.next(0), last.next(0)), (32_400, 32_400))
+
+    def test_a_row_that_did_not_open_raises(self):
+        batch = occura.Rows("cron-posix-2017", ["0 9 * * *", "bad"]).open()
+        status = batch.next(0).status[1]
+        with self.assertRaises(occura.OccuraError) as caught:
+            batch.row(1)
+        self.assertEqual(caught.exception.status, status)
+
+    def test_a_number_that_is_not_a_row(self):
+        batch = occura.Rows("cron-posix-2017", ["0 9 * * *"]).open()
+        for row in (-1, 1):
+            with self.assertRaises(IndexError):
+                batch.row(row)
+
+
 class Arguments(unittest.TestCase):
     text = ["0 9 * * *", "0 10 * * *", "0 11 * * *"]
 
