@@ -209,6 +209,14 @@ with its values. Two values accept the same calls:
   compiled plans for repeated calls. It cannot fail: a row that does not open
   keeps its status. `Batch::get(row)` gives the handle of one row.
 
+A caller that reads many sets of rows, such as one chunk of a column at a time,
+can keep the loaded zones between them. `rows.with_cache(&mut cache)` is a
+`CachedRows` with the calls of `Rows` and `open`, over a `ZoneCache` that
+starts as `ZoneCache::new()`. Each call loads only the zones that the cache does
+not have, and leaves them there. Only bundled names enter, so it cannot grow
+past the number of those. It changes no result, status, reason or effort. A
+call borrows it mutably, so threads that run at the same time need one each.
+
 | Call | Value |
 |---|---|
 | `next(range, after, effort, out)` | `next` of each row, after one cursor or a cursor per row |
@@ -270,7 +278,7 @@ Any division into ranges gives the same results, so threads can share a
 **Sharing.** Equal rows are opened once, and equal rows with an equal cursor
 are answered once in a call. Each zone is loaded once. For `Rows` this holds
 within a chunk of at most 4,096 rows, which ends early once its text has 1
-MiB, and zones are kept for the whole call. The first chunks of a call are
+MiB, and zones are kept for the whole call, or in a `ZoneCache` for later ones. The first chunks of a call are
 smaller: 16 rows, then as many as the call has passed. Rows with text over
 65,536 bytes or a name or start over 255 are refused one by one. A length over
 255 bytes can be valid and is opened by itself. A `Batch` call with repeated

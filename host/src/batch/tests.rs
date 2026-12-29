@@ -1,7 +1,6 @@
 //! What the public API cannot show: sharing turned off, and chunk edges.
 extern crate std;
 use super::call::{due, next, Source, CHUNK_BYTES, CHUNK_ROWS};
-use super::open::Zones;
 use super::*;
 use crate::Status;
 use std::{ops::Range, string::String, vec, vec::Vec};
@@ -80,7 +79,7 @@ fn with_rows<T>(rows: &[(&str, &str, Option<&str>)], f: impl for<'a> FnOnce(Rows
 fn results_do_not_depend_on_sharing() {
     with_rows(&repeated(200), |rows| {
         let shared = rows.open();
-        let apart = Batch::build(&rows, 0..200, &mut Zones::new(), false);
+        let apart = Batch::build(&rows, 0..200, &mut ZoneCache::new(), false);
         assert_eq!(shared.entries(), 8);
         assert_eq!(apart.entries(), 200);
         let cursors: Vec<i64> = (0..200).map(|i| i * 7 % 3 * 86_400).collect();
@@ -119,7 +118,7 @@ fn repeats_need_an_equal_cursor() {
 fn chunks_equal_one_batch() {
     let n = 2 * CHUNK_ROWS + 100;
     with_rows(&repeated(n), |rows| {
-        let apart = Batch::build(&rows, 0..n, &mut Zones::new(), false);
+        let apart = Batch::build(&rows, 0..n, &mut ZoneCache::new(), false);
         let cursors: Vec<i64> = (0..n as i64).map(|i| i * 7 % 3 * 86_400).collect();
         for after in [After::All(-1), After::Each(&cursors)] {
             let want = run_next(&apart, after, EFFORT);
@@ -212,6 +211,15 @@ fn chunks_end_at_their_limits() {
     ] {
         with_rows(&repeated(n), |rows| assert_eq!(chunks(rows), want));
     }
+    // Chunks grow from the start of the range, not from the first row.
+    with_rows(&repeated(200), |rows| {
+        let mut sizes = Vec::new();
+        rows.visit(100..200, |_, r| {
+            sizes.push(r.len());
+            true
+        });
+        assert_eq!(sizes, [16, 16, 32, 36]);
+    });
     // Equal rows after the first chunk, with cursors a day apart.
     let n = CHUNK_ROWS + 2;
     with_rows(&vec![("cron-vixie", "0 0 * * *", None); n], |rows| {
@@ -225,4 +233,32 @@ fn chunks_end_at_their_limits() {
     let sizes = |texts: [&str; 3]| with_rows(&texts.map(|t| ("cron-vixie", t, None)), chunks);
     assert_eq!(sizes([&half, &half, ""]), [2, 1]);
     assert_eq!(sizes([&half, &less, ""]), [3]);
+}
+
+/// A later call reads the zones that an earlier one left. A zone put there
+/// under the name of another shows that it is read and not loaded again.
+#[test]
+fn a_cache_is_read_by_later_calls() {
+    let rows = [
+        ("cron-vixie", "0 0 * * *", Some("Europe/Paris")),
+        ("cron-vixie", "0 0 * * *", Some("Asia/Tokyo")),
+        ("cron-vixie", "0 0 * * *", Some("Europe/Paris")),
+        ("cron-vixie", "0 0 * * *", Some("Mars/Olympus")),
+    ];
+    with_rows(&rows, |rows| {
+        let mut cache = ZoneCache::new();
+        let cold = run_next(&rows.with_cache(&mut cache), After::All(0), EFFORT);
+        assert_eq!(cold, run_next(&rows, After::All(0), EFFORT));
+        // Each bundled name once, and no other name.
+        let names: Vec<_> = cache.zones.keys().collect();
+        assert_eq!(names, ["Asia/Tokyo", "Europe/Paris"]);
+
+        let tokyo = cache.zones["Asia/Tokyo"].clone();
+        cache.zones.insert("Europe/Paris".into(), tokyo);
+        let (_, _, _, unix) = run_next(&rows.with_cache(&mut cache), After::All(0), EFFORT);
+        assert_eq!(unix, [cold.3[1], cold.3[1], cold.3[1], 0]);
+        let batch = rows.with_cache(&mut cache).open();
+        assert_eq!(run_next(&batch, After::All(0), EFFORT).3, unix);
+        assert_eq!(cache.zones.len(), 2);
+    });
 }

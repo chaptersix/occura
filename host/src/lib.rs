@@ -28,7 +28,8 @@ mod handle;
 mod status;
 
 pub use batch::{
-    After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW,
+    After, Answers, Batch, CachedRows, Due, Earliest, Effort, Entries, Groups, Pairs, Rows,
+    ZoneCache, NO_ROW,
 };
 #[cfg(feature = "ical")]
 pub use calendar::{open_calendar, Calendar, CalendarStop, ZoneSource};
