@@ -8,8 +8,8 @@ mod file;
 use file::File;
 use occura::recurrence::{Instant, Reason};
 use occura_host::{
-    open_calendar, Calendar, CalendarStop, Detail, NamedPolicy, Occurrence, Status, Stop,
-    ZoneSource,
+    open, open_calendar, Calendar, CalendarStop, Detail, Format, NamedPolicy, Occurrence, Status,
+    Stop, ZoneSource,
 };
 
 const EFFORT: u32 = 100_000;
@@ -117,6 +117,29 @@ fn a_handle_of_a_row() {
     assert_eq!(page.more, None);
     let page = handle.resume_overlapping(from, to, to, from, 9, EFFORT);
     assert_eq!(codes(page), invalid(Reason::Cursor));
+}
+
+#[test]
+fn the_keys_that_no_rule_contains() {
+    let none = read(&b()).unwrap();
+    let handle = none.batch().get(0).unwrap().unwrap();
+    assert_eq!(handle.unmatched(EFFORT), Ok(vec![]));
+    // The rule ends on June 7.
+    let stray = [
+        "BEGIN:VEVENT",
+        "UID:a@example.com",
+        "RECURRENCE-ID;TZID=America/New_York:20240610T120000",
+        "DTSTART;TZID=America/New_York:20240610T150000",
+        "END:VEVENT",
+    ];
+    let calendar = read(&b().after(10, stray)).unwrap();
+    let handle = calendar.batch().get(0).unwrap().unwrap();
+    assert_eq!(handle.unmatched(EFFORT), Ok(vec![at("20240610T160000Z")]));
+    let short = (Status::BudgetExceeded, Detail::None);
+    assert_eq!(codes(handle.unmatched(0)), short);
+    // No other handle has changed instances.
+    let daily = open(Format::CronKubernetes, "0 9 * * *", None, None, None, None);
+    assert_eq!(daily.unwrap().unmatched(0), Ok(vec![]));
 }
 
 #[test]

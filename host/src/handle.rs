@@ -253,6 +253,32 @@ impl Handle {
         }
     }
 
+    /// The keys of the changed instances that no rule contains, in ascending
+    /// order, as Unix seconds. Each stands as an occurrence at its own time.
+    /// Only a row of a calendar file has changed instances, so every other
+    /// handle gives none.
+    ///
+    /// `effort` bounds the work of all keys together, as
+    /// [`Series::unmatched`](occura::recurrence::Series::unmatched) counts it.
+    ///
+    /// # Errors
+    ///
+    /// Faults only. No key is an answer.
+    pub fn unmatched(&self, effort: u32) -> Result<Vec<i64>, Stop> {
+        match &self.0 {
+            #[cfg(feature = "ical")]
+            Query::Series(series) => {
+                let keys = series.unmatched(effort as usize)?;
+                Ok(keys.into_iter().map(Instant::unix_seconds).collect())
+            }
+            _ => {
+                // Without the feature no kind of handle has keys.
+                let _ = effort;
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Whether `at` is an occurrence.
     ///
     /// # Errors

@@ -18,6 +18,7 @@ selects the parser and translates the result.
 | `overlapping(start, end, max_items, effort)` | A page of the [occurrences that overlap](#overlapping-occurrences) `[start, end)`, with their ends |
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
+| `unmatched(effort)` | The keys of the [changed instances that no rule contains](#calls-on-rows) |
 | `versions()` | The [versions](#versions). It cannot fail |
 | `open_temporal_spec(spec, zone, policy, length)` | A handle of [a Temporal spec](#temporal-specs) |
 | `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
@@ -447,7 +448,13 @@ schedule in these points:
 
 For both, an instant out of range comes first.
 
-There is no call yet for the changed instances that no rule contains.
+`unmatched(effort)` on the handle of a row gives the keys of the changed
+instances that no rule contains, in ascending order. Each stands as an
+occurrence at its own time. A handle of any other kind has no changed instances
+and gives none. The [engine contract](engine.md#queries-for-starts) says what a
+key that names no instance is, and `effort` is for all keys together. The call
+is in Rust alone. The batches, the Python package and the WebAssembly module do
+not have it.
 
 ## Versions
 

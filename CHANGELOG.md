@@ -11,6 +11,8 @@
 ### Host API
 
 - `Calendar::zone_versions` gives them for a row of a calendar file (#261).
+- `Handle::unmatched` gives the keys of the changed instances that no rule
+  contains, for a row of a calendar file (#261).
 - `versions()` reports the profile by which calendar files are read, as
   `icalendar`, `icalendar-v1`. It is in the Python package and in
   `occura_calendar.wasm` (#261).
