@@ -34,4 +34,4 @@ pub use batch::{
 pub use calendar::{open_calendar, Calendar, CalendarStop, ZoneSource};
 pub use format::{versions, Format, NamedPolicy, Versions};
 pub use handle::{open, Handle, Occurrence, Page, Spans};
-pub use status::{Detail, Status, Stop};
+pub use status::{status_message, Detail, Status, Stop};

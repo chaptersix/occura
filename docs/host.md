@@ -28,6 +28,12 @@ value. In Rust that is `Result<T, Stop>`, where `Ok` is status 0 and `Stop`
 holds the status and a [reason code](#reason-codes). `Status::of` gives the
 status of either.
 
+A batch gives the two codes as numbers. `Status::from_code` and
+`Detail::from_code` turn them back, with nothing for a number that they do not
+know, and `status_message(status, reason)` gives the displayed `Stop` of both,
+or `ok`. No row has to be asked again for its message. The bindings do not have
+these functions.
+
 Instants are signed Unix seconds, without leap seconds, in years 1 through
 9999. Any other number is `out-of-range`. The end of a window is an instant
 too, so no window contains the last second of year 9999. `next` and `matches`

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Host API
+
+- `Status::from_code`, `Detail::from_code` and `status_message` turn the codes
+  of a batch row back into a status, a reason and their text (#275).
+
 ### Packaging
 
 - The `jiff-tzdb` requirement is `1.0.0` and no longer exactly `=1.0.0`, so an
