@@ -238,6 +238,10 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
+- `open_temporal_spec` in the host API compiles a Temporal `ScheduleSpec` from
+  `TemporalSpec`, flat lists of integers and cron strings, without JSON or
+  Protobuf. `versions()` reports its profile as `temporal_spec`
+  ([the contract](docs/host.md#temporal-specs), #277).
 - `open_calendar` in the host API opens a calendar file as a batch with one row for
   each event, with its type, UID, METHOD, line and the line of its fault. Rows can be moved instances, so
   the key of an item can differ from its start. It is behind the default feature

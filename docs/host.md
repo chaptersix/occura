@@ -19,6 +19,7 @@ selects the parser and translates the result.
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
 | `versions()` | The versions below. It cannot fail |
+| `open_temporal_spec(spec, zone, policy, length)` | A handle of [a Temporal spec](#temporal-specs) |
 | `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
 
 The same schedules can be queried [many at a time](#batches).
@@ -123,6 +124,42 @@ This table is about the argument. In the text of a fragment, a DURATION of zero 
 [a DTEND equal to DTSTART](rfc5545.md#an-end-equal-to-the-start) are valid: an occurrence
 then ends when it starts, or after one day for a DATE.
 
+## Temporal specs
+
+`open_temporal_spec(spec, zone, policy, length)` compiles the time selection of
+a [Temporal `ScheduleSpec`](temporal.md) from flat values, so no JSON or
+Protobuf is read. A `TemporalSpec` holds:
+
+| Member | `ScheduleSpec` field | Value |
+|---|---|---|
+| `calendars` | `structured_calendar` | A list of `TemporalCalendar` |
+| `intervals` | `interval` | A list of `[every, phase]` in seconds |
+| `cron_strings` | `cron_string` | A list of [strings](temporal.md#cron-strings), `@every` included |
+| `exclusions` | `exclude_structured_calendar` | A list of `TemporalCalendar` |
+| `start`, `end` | `start_time`, `end_time` | Inclusive instants, or none |
+
+A `TemporalCalendar` has the lists `second`, `minute`, `hour`, `day_of_month`,
+`month`, `year` and `day_of_week` of ranges `[start, end, step]`, and a
+`comment`. No default is filled in: an empty `year` is every year and any other
+empty field selects nothing.
+
+The zone is that of [`open`](#opening-a-schedule), and stands for
+`timezone_name`. A cron string that names a zone needs it: without one the
+status is `missing-zone`, and another one is `invalid` with the reason
+`TemporalZoneConflict`. No policy is `literal-clock`. The length is that of
+`open`.
+
+The call reports the first problem of these steps: the members of the spec in
+the order of the table, the syntax of the length, loading the zone, compiling,
+and attaching the length.
+
+The handle answers as the plan of the engine does. It has every query of a
+handle but `previous`, which is `unsupported` with the reason `PreviousQuery`.
+The call is not in [the batches](#batches), the Python package or the
+WebAssembly module, and [the conformance file](testing.md#conformance-cases) has
+no case for it. The [tests](../host/tests/temporal_spec.rs) compare it with the
+engine.
+
 ## Effort
 
 `effort` is an upper bound on the work of one query, from 0 through 2³² − 1.
@@ -184,7 +221,8 @@ occurs before the cursor, back to year 1, and never `known-empty`. The last
 second of year 9999 is an occurrence that `next` reaches and `previous` does
 not.
 
-With an RRULE format it is `unsupported` with the reason `PreviousQuery`,
+With an RRULE format or [a Temporal spec](#temporal-specs) it is `unsupported`
+with the reason `PreviousQuery`,
 even if the schedule is empty. A cursor that is not an instant is
 `out-of-range` before that. Batches have no `previous`.
 
@@ -411,7 +449,8 @@ There is no call yet for the changed instances that no rule contains.
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
-IANA data and the profile of each format. A profile changes when the
+IANA data, the profile of each format and, as `temporal_spec`, that of
+[a Temporal spec](#temporal-specs). A profile changes when the
 documented meaning of an input that it accepts changes. Store the versions
 beside instants or cursors that you keep, and compute them again when one
 changes.
