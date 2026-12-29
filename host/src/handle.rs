@@ -25,7 +25,9 @@ enum Query {
 }
 
 /// The queries of [`SpecPlan`] that a handle makes.
-trait Temporal: fmt::Debug + Send + Sync {
+trait Temporal:
+    fmt::Debug + Send + Sync + core::panic::UnwindSafe + core::panic::RefUnwindSafe
+{
     fn next(&self, after: Instant, work: usize) -> Result<Next, Error>;
     fn matches(&self, at: Instant, work: usize) -> Result<bool, Error>;
     fn between(&self, window: Range<Instant>, limits: Limits) -> Result<engine::Page, Error>;

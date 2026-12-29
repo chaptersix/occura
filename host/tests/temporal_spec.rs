@@ -444,3 +444,11 @@ fn the_profile_is_reported() {
     let contract = include_str!("../../docs/temporal.md");
     assert!(contract.contains(&format!("The profile is `{profile}`.")));
 }
+
+/// A binding can call a handle inside `catch_unwind`.
+#[test]
+fn handles_are_unwind_safe() {
+    fn unwind_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    unwind_safe::<occura_host::Handle>();
+    unwind_safe::<occura_host::Batch>();
+}
