@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Host API
+
+- `Status::from_code`, `Detail::from_code` and `status_message` turn the codes
+  of a batch row back into a status, a reason and their text (#275).
+
 ### Packaging
 
 - The `jiff-tzdb` requirement is `1.0.0` and no longer exactly `=1.0.0`, so an
@@ -183,6 +188,8 @@ which a query returns `BudgetExceeded`.
 
 ### Added
 
+- `ZoneCache` and `Rows::with_cache` in the host API keep loaded zones from one
+  batch call to the next, without changing a result or its effort (#274).
 - `Length`, the length of an occurrence in days and seconds. A plan takes it
   from DTEND or DURATION, or from `lasting` on `Plan`, `CronPlan` and
   `SpecPlan`, and `end_of` on them gives the end of the occurrence at a start.

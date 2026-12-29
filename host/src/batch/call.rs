@@ -1,6 +1,6 @@
 use super::columns::{same, span, SHAPE};
-use super::open::Zones;
-use super::{After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW};
+use super::{After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows};
+use super::{ZoneCache, NO_ROW};
 use crate::{Detail, Handle, Occurrence, Status, Stop};
 use alloc::{collections::BinaryHeap, vec::Vec};
 use core::ops::Range;
@@ -37,21 +37,30 @@ impl Source for Rows<'_> {
         self.len()
     }
     fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
-        let mut zones = Zones::new();
-        let mut from = range.start;
-        while from < range.end {
-            let most = (from - range.start).clamp(CHUNK_FIRST, CHUNK_ROWS);
-            let (mut to, mut bytes) = (from, 0);
-            while to < range.end && to - from < most && bytes < CHUNK_BYTES {
-                bytes += self.text[to].len();
-                to += 1;
-            }
-            let chunk = Batch::build(self, from..to, &mut zones, true);
-            if !each(&chunk, 0..to - from) {
-                return;
-            }
-            from = to;
+        chunked(self, range, &mut ZoneCache::new(), each);
+    }
+}
+
+/// [`Source::chunks`] of rows that are still to be opened.
+pub(super) fn chunked(
+    rows: &Rows<'_>,
+    range: Range<usize>,
+    zones: &mut ZoneCache,
+    each: &mut dyn FnMut(&Batch, Range<usize>) -> bool,
+) {
+    let mut from = range.start;
+    while from < range.end {
+        let most = (from - range.start).clamp(CHUNK_FIRST, CHUNK_ROWS);
+        let (mut to, mut bytes) = (from, 0);
+        while to < range.end && to - from < most && bytes < CHUNK_BYTES {
+            bytes += rows.text[to].len();
+            to += 1;
         }
+        let chunk = Batch::build(rows, from..to, zones, true);
+        if !each(&chunk, 0..to - from) {
+            return;
+        }
+        from = to;
     }
 }
 

@@ -29,11 +29,12 @@ mod status;
 mod temporal;
 
 pub use batch::{
-    After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, NO_ROW,
+    After, Answers, Batch, CachedRows, Due, Earliest, Effort, Entries, Groups, Pairs, Rows,
+    ZoneCache, NO_ROW,
 };
 #[cfg(feature = "ical")]
 pub use calendar::{open_calendar, Calendar, CalendarStop, ZoneSource};
 pub use format::{versions, Format, NamedPolicy, Versions};
 pub use handle::{open, Handle, Occurrence, Page, Spans};
-pub use status::{Detail, Status, Stop};
+pub use status::{status_message, Detail, Status, Stop};
 pub use temporal::{open_temporal_spec, TemporalCalendar, TemporalSpec};
