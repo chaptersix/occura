@@ -29,7 +29,7 @@ mod status;
 mod temporal;
 
 pub use batch::{
-    After, Answers, Batch, CachedRows, Due, Earliest, Effort, Entries, Groups, Pairs, Rows,
+    After, Answers, Batch, CachedRows, Due, Earliest, Effort, Entries, Groups, Pairs, Rows, Until,
     ZoneCache, NO_ROW,
 };
 #[cfg(feature = "ical")]

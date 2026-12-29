@@ -3,7 +3,14 @@ extern crate std;
 use super::call::{due, next, Source, CHUNK_BYTES, CHUNK_ROWS};
 use super::*;
 use crate::Status;
-use std::{ops::Range, string::String, vec, vec::Vec};
+use std::{
+    cell::Cell,
+    ops::Range,
+    string::String,
+    sync::atomic::{AtomicBool, Ordering},
+    vec,
+    vec::Vec,
+};
 
 const EFFORT: Effort = Effort {
     row: 1_000,
@@ -106,9 +113,9 @@ fn repeats_need_an_equal_cursor() {
     with_rows(&[row; 5], |rows| {
         let batch = rows.open();
         let cursors = [5, 7, 5, 9, 7];
-        assert_eq!(batch.repeats(0..5, |i| cursors[i]), [0, 1, 0, 3, 1]);
+        assert_eq!(batch.repeats(0..5, &|i| cursors[i]), [0, 1, 0, 3, 1]);
         // Positions count from the start of the range.
-        assert_eq!(batch.repeats(1..5, |i| cursors[i + 1]), [0, 1, 2, 0]);
+        assert_eq!(batch.repeats(1..5, &|i| cursors[i + 1]), [0, 1, 2, 0]);
     });
 }
 
@@ -260,5 +267,226 @@ fn a_cache_is_read_by_later_calls() {
         let batch = rows.with_cache(&mut cache).open();
         assert_eq!(run_next(&batch, After::All(0), EFFORT).3, unix);
         assert_eq!(cache.zones.len(), 2);
+    });
+}
+
+/// A source that asks for cancellation from the check numbered `after`,
+/// counted from 0, so that every point of a call can be cancelled.
+struct CancelAfter<'a> {
+    source: &'a dyn Source,
+    after: usize,
+    checks: Cell<usize>,
+}
+
+impl<'a> CancelAfter<'a> {
+    fn new(source: &'a dyn Source, after: usize) -> Self {
+        Self {
+            source,
+            after,
+            checks: Cell::new(0),
+        }
+    }
+}
+
+impl Source for CancelAfter<'_> {
+    fn rows(&self) -> usize {
+        self.source.rows()
+    }
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
+        self.source.chunks(range, each);
+    }
+    fn cancelled(&self) -> bool {
+        let checks = self.checks.get();
+        self.checks.set(checks + 1);
+        checks >= self.after
+    }
+}
+
+/// Cancel a `next` call at each of the checks in `points`, resume from the row
+/// it returns, and compare with the call that nothing cancels.
+fn next_resumes(source: &dyn Source, cursors: &[i64], points: impl Iterator<Item = usize>) {
+    let n = source.rows();
+    let (mut status, mut reason, mut unix) = (vec![99; n], vec![99; n], vec![99; n]);
+    let want = {
+        let mut out = Answers {
+            status: &mut status,
+            reason: &mut reason,
+            unix: &mut unix,
+        };
+        let resume = next(source, 0..n, After::Each(cursors), EFFORT, &mut out);
+        assert_eq!(resume, Ok(None));
+        (status.clone(), reason.clone(), unix.clone())
+    };
+    for point in points {
+        status.fill(99);
+        reason.fill(99);
+        unix.fill(99);
+        let mut out = Answers {
+            status: &mut status,
+            reason: &mut reason,
+            unix: &mut unix,
+        };
+        let cancelled = CancelAfter::new(source, point);
+        let resume = next(&cancelled, 0..n, After::Each(cursors), EFFORT, &mut out).unwrap();
+        let Some(from) = resume else {
+            assert_eq!((&status, &reason, &unix), (&want.0, &want.1, &want.2));
+            continue;
+        };
+        let left = Status::NotAttempted.code();
+        assert!(status[from..].iter().all(|&s| s == left), "{point}");
+        assert!(reason[from..].iter().all(|&r| r == 0), "{point}");
+        assert!(unix[from..].iter().all(|&t| t == 0), "{point}");
+        let mut out = Answers {
+            status: &mut status[from..],
+            reason: &mut reason[from..],
+            unix: &mut unix[from..],
+        };
+        let after = After::Each(&cursors[from..]);
+        assert_eq!(next(source, from..n, after, EFFORT, &mut out), Ok(None));
+        assert_eq!((&status, &reason, &unix), (&want.0, &want.1, &want.2));
+    }
+}
+
+/// As `next_resumes`, for the pairs of `due`.
+fn due_resumes(source: &dyn Source, points: impl Iterator<Item = usize>) {
+    let n = source.rows();
+    let call = |source: &dyn Source, from: usize| {
+        let (mut status, mut reason, mut more) =
+            (vec![99; n - from], vec![99; n - from], vec![true; n - from]);
+        let (mut row, mut unix) = (vec![0; 3 * n], vec![0; 3 * n]);
+        let mut out = Due {
+            status: &mut status,
+            reason: &mut reason,
+            more: &mut more,
+        };
+        let mut pairs = Pairs {
+            row: &mut row,
+            unix: &mut unix,
+        };
+        let window = 0..4 * 86_400;
+        let (used, resume) = due(source, from..n, window, 3, EFFORT, &mut out, &mut pairs).unwrap();
+        let pairs: Vec<(u64, i64)> = row.into_iter().zip(unix).take(used).collect();
+        (resume, status, reason, more, pairs)
+    };
+    let want = call(source, 0);
+    assert_eq!(want.0, None);
+    for point in points {
+        let (resume, mut status, mut reason, mut more, mut pairs) =
+            call(&CancelAfter::new(source, point), 0);
+        if let Some(from) = resume {
+            let left = Status::NotAttempted.code();
+            assert!(status[from..].iter().all(|&s| s == left), "{point}");
+            assert!(reason[from..].iter().all(|&r| r == 0), "{point}");
+            assert!(!more[from..].contains(&true), "{point}");
+            assert!(pairs.iter().all(|&(r, _)| r < from as u64), "{point}");
+            let rest = call(source, from);
+            assert_eq!(rest.0, None);
+            status.splice(from.., rest.1);
+            reason.splice(from.., rest.2);
+            more.splice(from.., rest.3);
+            pairs.extend(rest.4);
+        }
+        assert_eq!((None, status, reason, more, pairs), want, "{point}");
+    }
+}
+
+/// Every check of a call is a point to cancel at: before each chunk's rows
+/// and between them, in an opened batch too, which is one chunk.
+#[test]
+fn a_cancelled_call_resumes_to_the_same_result() {
+    let n = 100;
+    let cursors: Vec<i64> = (0..n as i64).map(|i| i * 7 % 3 * 86_400).collect();
+    with_rows(&repeated(n), |rows| {
+        let batch = rows.open();
+        for source in [&rows as &dyn Source, &batch] {
+            // Past the last check, nothing is cancelled.
+            next_resumes(source, &cursors, 0..n + 20);
+            due_resumes(source, 0..n + 20);
+        }
+    });
+}
+
+/// The same at the edges of the largest chunks.
+#[test]
+fn a_call_cancelled_at_a_chunk_edge_resumes() {
+    let n = 2 * CHUNK_ROWS + 1;
+    let cursors: Vec<i64> = (0..n as i64).map(|i| i * 7 % 3 * 86_400).collect();
+    with_rows(&repeated(n), |rows| {
+        let edges = [16, CHUNK_ROWS, 2 * CHUNK_ROWS];
+        // A chunk adds a check or a few to those of its rows.
+        let points = || edges.iter().flat_map(|&e| e - 1..e + 12);
+        next_resumes(&rows, &cursors, points());
+        due_resumes(&rows, points());
+    });
+}
+
+/// The calls stop at the row where they are cancelled, not at the end of its
+/// chunk.
+#[test]
+fn a_call_stops_at_the_cancelled_row() {
+    with_rows(&repeated(100), |rows| {
+        let batch = rows.open();
+        for k in [0, 1, 57] {
+            let cancelled = CancelAfter::new(&batch, k);
+            let (resume, ..) = run_next(&cancelled, After::All(0), EFFORT);
+            assert_eq!(resume, Some(k));
+        }
+    });
+}
+
+/// A flag that is already set opens nothing, so loads no zone.
+#[test]
+fn a_cancelled_call_opens_nothing() {
+    let row = ("cron-vixie", "0 0 * * *", Some("Europe/Paris"));
+    with_rows(&[row; 3], |rows| {
+        let flag = AtomicBool::new(true);
+        let mut cache = ZoneCache::new();
+        let cached = rows.until(&flag).with_cache(&mut cache);
+        let (resume, ..) = run_next(&cached, After::All(0), EFFORT);
+        assert_eq!(resume, Some(0));
+        assert!(cache.zones.is_empty());
+    });
+}
+
+/// A source that sets the flag of another once its first chunk is open, which
+/// only that source's own check can then see.
+struct SetWhenOpen<'a> {
+    source: &'a dyn Source,
+    flag: &'a AtomicBool,
+}
+
+impl Source for SetWhenOpen<'_> {
+    fn rows(&self) -> usize {
+        self.source.rows()
+    }
+    fn chunks(&self, range: Range<usize>, each: &mut dyn FnMut(&Batch, Range<usize>) -> bool) {
+        self.source.chunks(range, &mut |batch, rows| {
+            self.flag.store(true, Ordering::Relaxed);
+            each(batch, rows)
+        });
+    }
+    fn cancelled(&self) -> bool {
+        self.source.cancelled()
+    }
+}
+
+/// Each view reads its flag before a row, not only before a chunk.
+#[test]
+fn a_flag_set_in_an_open_chunk_stops_it() {
+    with_rows(&repeated(3), |rows| {
+        let flag = AtomicBool::new(false);
+        let stops = |source: &dyn Source| {
+            flag.store(false, Ordering::Relaxed);
+            let source = SetWhenOpen {
+                source,
+                flag: &flag,
+            };
+            let (resume, ..) = run_next(&source, After::All(0), EFFORT);
+            assert_eq!(resume, Some(0));
+        };
+        let batch = rows.open();
+        stops(&rows.until(&flag));
+        stops(&rows.until(&flag).with_cache(&mut ZoneCache::new()));
+        stops(&batch.until(&flag));
     });
 }

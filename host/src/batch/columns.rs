@@ -1,5 +1,5 @@
 use crate::{Detail, Status, Stop};
-use core::ops::Range;
+use core::{ops::Range, sync::atomic::AtomicBool};
 
 /// No row. See [`Groups`].
 pub const NO_ROW: u64 = u64::MAX;
@@ -29,6 +29,7 @@ pub struct Rows<'a> {
     pub(super) zone: &'a [Option<&'a str>],
     pub(super) policy: &'a [Option<&'a str>],
     pub(super) length: &'a [Option<&'a str>],
+    pub(super) cancel: Option<&'a AtomicBool>,
 }
 
 impl<'a> Rows<'a> {
@@ -62,7 +63,24 @@ impl<'a> Rows<'a> {
             zone,
             policy,
             length,
+            cancel: None,
         })
+    }
+
+    /// The same rows, whose calls stop before the next row once `cancel` is
+    /// true, as if their effort had run out there. [`Rows::with_cache`] keeps
+    /// this. [`Rows::open`] takes no notice of it, and neither does the
+    /// [`Batch`](crate::Batch) that it returns: see
+    /// [`Batch::until`](crate::Batch::until).
+    ///
+    /// The call only reads the flag, so whoever sets it has to clear it before
+    /// the call that resumes. The load is relaxed: the flag orders no other
+    /// memory.
+    pub fn until(self, cancel: &'a AtomicBool) -> Self {
+        Self {
+            cancel: Some(cancel),
+            ..self
+        }
     }
 
     /// The number of rows.
