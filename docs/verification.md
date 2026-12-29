@@ -472,14 +472,6 @@ preservation of frequency and applicability, and exact removal of clock
 parts for DATE. The output carries the effective parts in source order.
 It precedes synchronization and zone resolution.
 
-The decoder audit also generates 16 binding comparisons from
-Schedule::parse, each exercised with both property orders. All four
-bases use the civil label at the start of 1970. The cases cover equality,
-earlier bounds, type mismatches, deferred TZID comparison, DATE clock
-erasure and diagnostic precedence. Successful inputs were selected to
-match DTSTART. These finite checks compare acceptance or the binding
-error and rely on the generator for the decoded start and source mapping.
-
 ```sh
 cargo test --locked --test periods recur_binding_matrix
 ```
