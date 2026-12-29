@@ -1022,7 +1022,8 @@ impl Batch {
 
     /// The schedule of a row, which stays valid without the batch. A row that
     /// did not open raises its error, and a number that is not a row is an
-    /// `IndexError`.
+    /// `IndexError`, or an `OverflowError` if it does not fit in 64 bits. The
+    /// schedule keeps the whole batch in memory.
     fn row(slf: &Bound<'_, Self>, row: isize) -> PyResult<Schedule> {
         let opened = usize::try_from(row)
             .ok()

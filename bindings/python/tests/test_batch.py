@@ -609,6 +609,8 @@ class OneRow(unittest.TestCase):
         for row in (-1, 1):
             with self.assertRaises(IndexError):
                 batch.row(row)
+        with self.assertRaises(OverflowError):
+            batch.row(2**63)
 
 
 class Arguments(unittest.TestCase):

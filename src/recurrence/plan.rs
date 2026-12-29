@@ -40,8 +40,8 @@ use core::{fmt, ops::Range};
 #[derive(Clone)]
 pub struct Plan(
     pub(super) query::Plan,
-    /// The zone of a DTEND with a TZID of its own.
-    Option<Zone>,
+    /// The zone of a DTEND with a TZID of its own, boxed to keep a plan small.
+    Option<Box<Zone>>,
 );
 
 // Print the fields of the plan, not the wrapper.
@@ -178,7 +178,7 @@ impl Plan {
         if let (Some(start), Some(end)) = (schedule.start, schedule.end.as_deref()) {
             let span = end.span(start, plan.ends(), end_zone)?;
             plan.set_length(span);
-            plan.1 = end_zone.cloned();
+            plan.1 = end_zone.cloned().map(Box::new);
         }
         if let Some(mut periods) = plan.0.schedule.periods.take() {
             periods.resolve(&plan.0.schedule.additions, plan.ends())?;
@@ -221,7 +221,7 @@ impl Plan {
         versions_of(self.zones())
     }
     pub(super) fn zones(&self) -> impl Iterator<Item = &Zone> {
-        self.0.zone.iter().chain(&self.1)
+        self.0.zone.iter().chain(self.1.as_deref())
     }
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and

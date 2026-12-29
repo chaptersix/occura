@@ -700,5 +700,9 @@ fn reported_versions() {
         assert!(has(format!("| `{}` |", policy.name()), "|".into()));
     }
     #[cfg(feature = "ical")]
-    assert_eq!(versions.icalendar, "icalendar-v1");
+    {
+        let profile = include_str!("../../docs/icalendar.md");
+        let reported = format!("reports as `{}`", versions.icalendar);
+        assert!(profile.contains(&reported));
+    }
 }

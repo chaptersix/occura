@@ -146,9 +146,10 @@ statuses.
 ```
 
 `batch.row(row)` is the schedule of one row of a `Batch`, with every call of
-one that `occura.open` returns. It stays valid without the batch. A row that did
-not open raises its error, and a number that is not a row is an `IndexError`. For
-a row whose `more` is true, pass the start and key of its last entry to its
+one that `occura.open` returns. It stays valid without the batch, and so keeps
+the whole batch in memory. A row that did not open raises its error, and a number
+that is not a row is an `IndexError`, or an `OverflowError` if it does not fit in
+64 bits. For a row whose `more` is true, pass the start and key of its last entry to its
 `resume_overlapping`. `Rows` has no `row`: open the schedule with `occura.open`.
 
 ```pycon

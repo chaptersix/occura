@@ -3228,6 +3228,10 @@ fn zone_versions_name_every_zone_that_is_used() {
     let series = build(builder(&plan), &lines).unwrap();
     let all = [both[0], own("End"), both[1], own("Start")];
     assert_eq!(series.zone_versions(), all);
+    // The zone of the plan's DTEND is also that of an override's DTSTART.
+    let line = "RECURRENCE-ID;TZID=Home:20240604T120000\nDTSTART;TZID=Away:20240604T130000";
+    let series = build(builder(&plan).with_zone(zone("Away", "v-away")), &[line]).unwrap();
+    assert_eq!(series.zone_versions(), both);
     // Without a plan, the zone of the series counts if a value is in it.
     let alone = |zone_of: Zone| Series::without_master(Some(zone_of), PRE_TRANSITION);
     let local = "RECURRENCE-ID;TZID=Home:20240605T120000";
